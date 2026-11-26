@@ -2,6 +2,16 @@
 # PreToolUse(Read|Grep|Glob): secret material (defaults/secret-paths + .aiops/config/secret-paths) is never read into
 # the session, in every repo where the plugin is installed. .env.example / .sample / .template stay readable.
 set -euo pipefail
+# Fail closed (0020, G-FAIL-05): Claude Code blocks a PreToolUse call only on exit 2, so any other exit (an
+# unexpected error under set -e/-u, a missing lib.sh) becomes 2. Set before `source`, and self-contained for that.
+_guard_exit() {
+  local rc=$? hook=${0##*/}
+  [[ $rc == 0 || $rc == 2 ]] && return 0
+  printf 'BLOCKED [G-FAIL-05] by %s: the guard failed internally (exit %s), so it fails closed.\n' "${hook%.sh}" "$rc" >&2
+  printf 'Procedure: tell the human; the plugin or its environment is broken (see the error above). (details: `sdlc why G-FAIL-05`)\n' >&2
+  exit 2
+}
+trap _guard_exit EXIT
 # shellcheck source=lib.sh
 source "$(dirname "$0")/lib.sh"
 
