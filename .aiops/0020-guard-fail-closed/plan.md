@@ -85,7 +85,7 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
       `|| fail_closed` sites (spec R-8).
   - **Test first:** the message says "neither jq nor python3 is installed" for exit 5.
   - Covers: AC-3
-- [ ] **S4**: Document the change.
+- [x] **S4**: Document the change.
   - **Files:** `CHANGELOG.md` (`[Unreleased]` `### Fixed`: the guards fail closed on internal errors and unreadable
     pattern lists, `G-FAIL-05/06`, the last-line behaviour, no macOS claim); `docs/enforcement.md` (the fail-closed
     paragraph names the two new ids and the E7/timeout residual).
@@ -128,3 +128,4 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
 | Date | Step | Deviation from plan | Reason | Commit |
 |---|---|---|---|---|
 | 2026-11-26 | S3 | `defaults/rules` (G-FAIL-02 summary) and `defaults/rules.md` (its Why/Instead) also changed; the plan listed only `hooks/lib.sh` and the guards | the registry and `sdlc why G-FAIL-02` would otherwise describe only the no-parser case the new message no longer covers alone | 6e196ff |
+| 2026-11-26 | S4 | `docs/enforcement.md`'s Definition of done row and the Stop entry in Components now describe when the Stop hook runs `make check` and when it doesn't (clean tree, second stop, spike without a test lock, `SKIP_STOP_VERIFY=1`, no `make`); the plan's S4 named only the fail-closed paragraph | requested by zoujagger for S4 (audit finding F3: the doc said the Stop hook "requires `make check` green"); docs only, matching `hooks/stop-verify.sh` | b8f4f63 |
