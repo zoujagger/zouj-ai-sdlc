@@ -77,7 +77,7 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
   - **Test first:** the error cases return 1 today (or exit 0 at the call sites); the fall-through and the
     last-line tests fail.
   - Covers: AC-2, AC-4
-- [ ] **S3**: `fail_closed` reports the parser status.
+- [x] **S3**: `fail_closed` reports the parser status.
   - **Files:**
     - `tests/test_shell_hooks.py` (modify): `test_parser_failure_reports_its_status` (E4: stub `jq` exits 5 →
       G-FAIL-02, `"5"` in the message); the existing `Ids.test_fail_closed_paths_carry_ids` (no parser) stays green.
@@ -127,3 +127,4 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
 ## Deviation log
 | Date | Step | Deviation from plan | Reason | Commit |
 |---|---|---|---|---|
+| 2026-11-26 | S3 | `defaults/rules` (G-FAIL-02 summary) and `defaults/rules.md` (its Why/Instead) also changed; the plan listed only `hooks/lib.sh` and the guards | the registry and `sdlc why G-FAIL-02` would otherwise describe only the no-parser case the new message no longer covers alone | 6e196ff |
