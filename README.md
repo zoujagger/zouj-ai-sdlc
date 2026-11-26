@@ -42,7 +42,7 @@ flowchart TD
   A["1 BRAINSTORMING<br/>intent.md"] -->|"✋ Intent Approved NNNN"| B["2 SPECIFICATION<br/>spec.md"]
   B -->|"✋ Spec Approved NNNN"| C["3 PLAN · code read-only<br/>plan.md"]
   C -->|"✋ Plan Approved NNNN"| D["4 EXECUTION · autonomous TDD<br/>code + tests"]
-  D -->|"all steps [x] · make check green"| E["5 PRE-REVIEW<br/>review.md + pr.md"]
+  D -->|"all steps [x]"| E["5 PRE-REVIEW<br/>review.md + pr.md"]
   E -->|"CHANGES_REQUESTED"| D
   E -->|"✋ the human merges"| F(["DONE"])
 ```
