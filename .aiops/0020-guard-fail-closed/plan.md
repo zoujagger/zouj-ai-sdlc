@@ -53,7 +53,7 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
       would otherwise fail `Coverage`; else in S2) (spec R-9).
   - **Test first:** E1, E2, E5, E6 fail today with exit 1/127 instead of 2; the structure test fails (no trap).
   - Covers: AC-1, AC-4
-- [ ] **S2**: Pattern-list read errors become `G-FAIL-06` through every caller.
+- [x] **S2**: Pattern-list read errors become `G-FAIL-06` through every caller.
   - **Files:**
     - `tests/test_shell_hooks.py` (modify): new class `PatternListErrors(RepoCase)`.
       `test_glob_match_status_contract`: sourcing the copied `lib.sh` in `bash -c`, `glob_match` returns 1 for an
