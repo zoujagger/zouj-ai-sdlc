@@ -5,6 +5,20 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 ## [Unreleased]
 
+### Fixed
+- **The PreToolUse bash guards fail closed on internal errors** (`.aiops/0020-guard-fail-closed/`). Claude Code blocks
+  a call only on exit 2, and the five bash guards (`guard-bash`, `guard-files`, `guard-read`, `guard-tests`,
+  `guard-deploy`) could end with another status and let the call through.
+  - **`G-FAIL-05`:** any unexpected exit (a failing or missing command, an unset variable, a missing `lib.sh`)
+    becomes exit 2, with the original status in the message.
+  - **`G-FAIL-06`:** a pattern list that exists but can't be read, or whose path can't be resolved (an unsearchable
+    or non-directory parent, a dangling link, a loop), blocks instead of reading as "no patterns". An absent optional
+    list still means no rule. A last line without a final newline is now read too (it used to be skipped).
+  - **`G-FAIL-02`:** when jq (or python3) is installed but fails, the message gives its exit status instead of
+    saying that no parser is installed.
+
+  A hook that can't start or times out is not covered. Tested on Linux; macOS is not verified yet.
+
 ## [0.2.1] - 2026-11-25
 
 Positions zouj-ai-sdlc as an AI-native software engineering framework, currently implemented as a Claude Code plugin
