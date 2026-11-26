@@ -28,10 +28,17 @@ hook_profile() {
   esac
 }
 
-# fail_closed <hook-name>: block when no JSON parser is available rather than silently allowing.
+# fail_closed <hook-name> [status]: block when the JSON input can't be read rather than silently allowing. The
+# status is json_get's: 127 (or none) means no parser is installed; any other is the parser's own failure (0020).
 fail_closed() {
-  echo "BLOCKED [G-FAIL-02] by $1: neither jq nor python3 is installed, so the guardrail cannot inspect this call." >&2
-  echo "Procedure: install jq (or python3). (details: \`sdlc why G-FAIL-02\`)" >&2
+  local status=${2:-127}
+  if [[ "$status" == 127 ]]; then
+    echo "BLOCKED [G-FAIL-02] by $1: neither jq nor python3 is installed, so the guardrail cannot inspect this call." >&2
+    echo "Procedure: install jq (or python3). (details: \`sdlc why G-FAIL-02\`)" >&2
+  else
+    echo "BLOCKED [G-FAIL-02] by $1: the JSON parser (jq, else python3) failed (exit $status), so the guardrail cannot inspect this call." >&2
+    echo "Procedure: tell the human; check that jq (or python3) works and that the hook input is valid JSON. (details: \`sdlc why G-FAIL-02\`)" >&2
+  fi
   exit 2
 }
 

@@ -252,8 +252,9 @@ Why: a guard that crashes must never silently allow.
 Instead: tell the human; they fix the plugin or run `/plugin disable zouj-ai-sdlc`.
 
 ## G-FAIL-02
-Why: without jq or python3 the hook can't read the call, so it blocks rather than allow blindly.
-Instead: install jq (or python3).
+Why: without jq or python3, or when the one it found fails (the message gives its exit status), the hook can't read
+the call, so it blocks rather than allow blindly.
+Instead: install jq (or python3); if one is installed, tell the human so they can check that it works.
 
 ## G-FAIL-03
 Why: the secret-read scan couldn't run, so it blocks rather than allow blindly.

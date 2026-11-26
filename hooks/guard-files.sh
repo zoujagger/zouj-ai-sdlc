@@ -16,7 +16,7 @@ trap _guard_exit EXIT
 source "$(dirname "$0")/lib.sh"
 
 input=$(cat)
-path=$(json_get tool_input.file_path <<<"$input") || fail_closed guard-files
+path=$(json_get tool_input.file_path <<<"$input") || fail_closed guard-files $?
 root=${CLAUDE_PROJECT_DIR:-$PWD}
 rel=$(rel_path "$path" "$root")
 

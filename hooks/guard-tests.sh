@@ -19,7 +19,7 @@ root=${CLAUDE_PROJECT_DIR:-$PWD}
 input=$(cat)
 [[ -f "$(test_lock "$root")" ]] || exit 0
 
-path=$(json_get tool_input.file_path <<<"$input") || fail_closed guard-tests
+path=$(json_get tool_input.file_path <<<"$input") || fail_closed guard-tests $?
 rel=$(rel_path "$path" "$root")
 
 if [[ "$rel" == ".aiops/state/test-lock" ]]; then

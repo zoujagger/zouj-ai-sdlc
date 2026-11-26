@@ -16,7 +16,7 @@ trap _guard_exit EXIT
 source "$(dirname "$0")/lib.sh"
 
 input=$(cat)
-cmd=$(json_get tool_input.command <<<"$input") || fail_closed guard-bash
+cmd=$(json_get tool_input.command <<<"$input") || fail_closed guard-bash $?
 root=${CLAUDE_PROJECT_DIR:-$PWD}
 enabled=0; aiops_enabled "$root" && enabled=1   # SDLC rules below only apply in initialized repos
 

@@ -17,7 +17,7 @@ source "$(dirname "$0")/lib.sh"
 
 input=$(cat)
 root=${CLAUDE_PROJECT_DIR:-$PWD}
-tool=$(json_get tool_name <<<"$input") || fail_closed guard-read
+tool=$(json_get tool_name <<<"$input") || fail_closed guard-read $?
 
 block() {   # the rule is G-SEC-06 (defaults/rules)
   echo "BLOCKED [G-SEC-06] by guard-read: $1" >&2
@@ -29,7 +29,7 @@ block() {   # the rule is G-SEC-06 (defaults/rules)
 fields="tool_input.file_path tool_input.path tool_input.glob"
 [[ "$tool" == Glob ]] && fields+=" tool_input.pattern"
 for field in $fields; do
-  v=$(json_get "$field" <<<"$input") || fail_closed guard-read
+  v=$(json_get "$field" <<<"$input") || fail_closed guard-read $?
   [[ -z "$v" ]] && continue
   v=${v/#\~/$HOME}
   # Check the path as given AND its symlink-resolved target (a docs/x.md -> ../.env link is still .env).
