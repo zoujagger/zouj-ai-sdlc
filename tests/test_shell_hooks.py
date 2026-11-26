@@ -1251,6 +1251,48 @@ class GuardFailClosed(PluginCopyCase):
                 self.assertEqual(r.returncode, 0, r.stderr)
 
 
+class ParserStatus(PluginCopyCase):
+    """0020 S3 (E4): when the JSON parser runs but fails, G-FAIL-02 reports its exit status instead of claiming that no
+    parser is installed; with no parser at all the message is today's. Both still block (exit 2)."""
+
+    PAYLOADS = {
+        "guard-bash.sh": {"tool_name": "Bash", "tool_input": {"command": "ls"}},
+        "guard-files.sh": {"tool_name": "Write", "tool_input": {"file_path": "src/app.py", "content": "x"}},
+        "guard-read.sh": {"tool_name": "Read", "tool_input": {"file_path": "README.md"}},
+        "guard-tests.sh": {"tool_name": "Write", "tool_input": {"file_path": "src/app.py", "content": "x"}},
+        "guard-deploy.sh": {"tool_name": "Bash", "tool_input": {"command": "ls"}},
+    }
+
+    def test_failing_parser_reports_its_status(self):
+        (self.root / ".aiops" / "state" / "test-lock").write_text("")  # guard-tests reads its input only under a lock
+        self.stub("jq", 5)
+        for name in GUARDS:
+            with self.subTest(name):
+                r = self.guard(name, self.PAYLOADS[name])
+                self.assertId(r, name.removesuffix(".sh"), "G-FAIL-02")
+                self.assertIn("exit 5", r.stderr)
+                self.assertNotIn("neither jq nor python3 is installed", r.stderr)
+
+    def test_missing_parser_keeps_its_message(self):
+        import shutil
+
+        bindir = pathlib.Path(self._plug.name) / "noparser"  # a PATH with neither jq nor python3
+        bindir.mkdir()
+        for tool in ("cat", "dirname", "tr", "bash", "git", "head"):
+            if shutil.which(tool):
+                (bindir / tool).symlink_to(shutil.which(tool))
+        r = subprocess.run(
+            [shutil.which("bash"), str(self.plugin / "hooks" / "guard-deploy.sh")],
+            input=json.dumps(self.PAYLOADS["guard-deploy.sh"]),
+            capture_output=True,
+            text=True,
+            env={**self.env, "PATH": str(bindir), "CLAUDE_PROJECT_DIR": str(self.root), "CLAUDE_PLUGIN_ROOT": str(self.plugin)},
+            cwd=self.root,
+        )
+        self.assertId(r, "guard-deploy", "G-FAIL-02")
+        self.assertIn("neither jq nor python3 is installed", r.stderr)
+
+
 AS_ROOT = os.geteuid() == 0
 ROOT_SKIP = "root reads mode-000 files and enters mode-000 directories, so this case can't fail; run it as non-root"
 
