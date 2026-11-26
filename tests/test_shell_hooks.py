@@ -1120,5 +1120,134 @@ class EnvRound4(EnvSpellings):
             self.assertEqual(self.bash(cmd).returncode, 2, cmd)
 
 
+GUARDS = ("guard-bash.sh", "guard-files.sh", "guard-read.sh", "guard-tests.sh", "guard-deploy.sh")
+
+
+class GuardFailClosed(RepoCase):
+    """0020 S1 (F8): an unexpected exit of a PreToolUse bash guard (anything but 0 or 2, which Claude Code would treat as
+    a non-blocking error and let the call through) becomes exit 2 with G-FAIL-05. Faults are injected into temporary
+    copies of the plugin, with stub commands first on PATH; the real hooks are never altered."""
+
+    def setUp(self):
+        import shutil
+        import tempfile
+
+        super().setUp()
+        self._plug = tempfile.TemporaryDirectory()
+        self.plugin = pathlib.Path(self._plug.name) / "plugin"
+        for part in ("hooks", "defaults", "lib"):
+            shutil.copytree(ROOT / part, self.plugin / part, ignore=shutil.ignore_patterns("__pycache__"))
+        self.stubs = pathlib.Path(self._plug.name) / "stubs"
+        self.stubs.mkdir()
+        self.home = pathlib.Path(self._plug.name) / "home"
+        self.home.mkdir()
+
+    assertId = Ids.assertId  # the shared check, without re-running the Ids tests
+
+    def tearDown(self):
+        self._plug.cleanup()
+        super().tearDown()
+
+    def stub(self, name, status):
+        (self.stubs / name).write_text(f"#!/bin/sh\nexit {status}\n")
+        (self.stubs / name).chmod(0o755)
+
+    def guard(self, name, payload, drop=()):
+        """Run the copied guard `name` with the stubs first on PATH; `drop` removes variables from its environment."""
+        env = {
+            **self.env,
+            "PATH": f"{self.stubs}:{self.env.get('PATH', '/usr/bin:/bin')}",
+            "HOME": str(self.home),
+            "CLAUDE_PROJECT_DIR": str(self.root),
+            "CLAUDE_PLUGIN_ROOT": str(self.plugin),
+        }
+        for k in drop:
+            env.pop(k, None)
+        return subprocess.run(
+            ["bash", str(self.plugin / "hooks" / name)],
+            input=json.dumps(payload),
+            capture_output=True,
+            text=True,
+            env=env,
+            cwd=self.root,
+        )
+
+    def assertFailClosed(self, r, hook, status):
+        self.assertId(r, hook.removesuffix(".sh"), "G-FAIL-05")
+        self.assertIn(f"exit {status}", r.stderr)
+
+    def test_unexpected_exit_from_a_failing_command(self):
+        """E1: `tr` exits 1 inside `c=$(… | tr …)` (pipefail): today guard-bash ends with 1 and the call goes ahead."""
+        self.stub("tr", 1)
+        self.assertFailClosed(self.guard("guard-bash.sh", {"tool_input": {"command": "rm -rf /"}}), "guard-bash", 1)
+
+    def test_unexpected_exit_127(self):
+        """E2: a missing `realpath` (127) in guard-files' plugin check."""
+        self.stub("realpath", 127)
+        write = {"tool_name": "Write", "tool_input": {"file_path": str(self.home / ".bashrc"), "content": "x"}}
+        self.assertFailClosed(self.guard("guard-files.sh", write), "guard-files", 127)
+
+    def test_missing_lib_sh_in_every_guard(self):
+        """E5: every guard sources lib.sh; without it the normaliser (set before `source`) still blocks."""
+        (self.plugin / "hooks" / "lib.sh").unlink()
+        payloads = {
+            "guard-bash.sh": {"tool_name": "Bash", "tool_input": {"command": "ls"}},
+            "guard-files.sh": {"tool_name": "Write", "tool_input": {"file_path": "README.md", "content": "x"}},
+            "guard-read.sh": {"tool_name": "Read", "tool_input": {"file_path": "README.md"}},
+            "guard-tests.sh": {"tool_name": "Write", "tool_input": {"file_path": "README.md", "content": "x"}},
+            "guard-deploy.sh": {"tool_name": "Bash", "tool_input": {"command": "ls"}},
+        }
+        for name in GUARDS:
+            with self.subTest(name):
+                r = self.guard(name, payloads[name])
+                self.assertId(r, name.removesuffix(".sh"), "G-FAIL-05")
+                self.assertRegex(r.stderr, r"exit [1-9]")
+
+    def test_unset_home(self):
+        """E6: `set -u` stops guard-files on an unset HOME (outside-repo branch)."""
+        write = {"tool_name": "Write", "tool_input": {"file_path": str(self.home / ".bashrc"), "content": "x"}}
+        self.assertFailClosed(self.guard("guard-files.sh", write, drop=("HOME",)), "guard-files", 1)
+
+    def test_normaliser_before_source_and_no_err_trap(self):
+        """The EXIT trap is set before lib.sh is sourced in all five guards, and no hook uses an ERR trap."""
+        import re
+
+        for name in GUARDS:
+            lines = (HOOKS / name).read_text().splitlines()
+            trap = next((i for i, ln in enumerate(lines) if re.match(r"^trap\b.*\bEXIT\s*$", ln)), None)
+            src = next(i for i, ln in enumerate(lines) if re.match(r"^source\b.*lib\.sh", ln))
+            self.assertIsNotNone(trap, f"{name}: no EXIT trap")
+            self.assertLess(trap, src, f"{name}: the EXIT trap must come before `source lib.sh`")
+        for f in HOOKS.glob("*.sh"):
+            self.assertNotRegex(f.read_text(), r"(?m)^\s*trap\b.*\bERR\b", f.name)
+
+    def test_intentional_exits_unchanged(self):
+        """Baselines B1-B4 keep their own ids and exit 2; harmless calls keep exit 0."""
+        cases = [
+            ("guard-bash.sh", {"tool_input": {"command": "rm -rf /"}}, "G-BASH-02"),
+            (
+                "guard-files.sh",
+                {"tool_name": "Write", "tool_input": {"file_path": str(self.home / ".bashrc"), "content": "x"}},
+                "G-TOOL-04",
+            ),
+            ("guard-read.sh", {"tool_name": "Read", "tool_input": {"file_path": str(self.root / ".env")}}, "G-SEC-06"),
+            ("guard-files.sh", {"tool_name": "Write", "tool_input": {"file_path": ".env", "content": "x"}}, "G-SEC-04"),
+        ]
+        for name, payload, rid in cases:
+            with self.subTest(rid):
+                self.assertId(self.guard(name, payload), name.removesuffix(".sh"), rid)
+        allowed = [
+            ("guard-bash.sh", {"tool_name": "Bash", "tool_input": {"command": "ls"}}),
+            ("guard-files.sh", {"tool_name": "Write", "tool_input": {"file_path": "src/app.py", "content": "x"}}),
+            ("guard-read.sh", {"tool_name": "Read", "tool_input": {"file_path": "README.md"}}),
+            ("guard-tests.sh", {"tool_name": "Write", "tool_input": {"file_path": "src/app.py", "content": "x"}}),
+            ("guard-deploy.sh", {"tool_name": "Bash", "tool_input": {"command": "ls"}}),
+        ]
+        for name, payload in allowed:
+            with self.subTest(name):
+                r = self.guard(name, payload)
+                self.assertEqual(r.returncode, 0, r.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
