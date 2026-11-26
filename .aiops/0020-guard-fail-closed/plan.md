@@ -35,7 +35,7 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
 (`tests/test_rules.py:112`, which requires every emitted id to be registered and vice versa).
 
 ## Steps
-- [ ] **S1**: Unexpected exits become `G-FAIL-05`.
+- [x] **S1**: Unexpected exits become `G-FAIL-05`.
   - **Files:**
     - `tests/test_shell_hooks.py` (modify): new class `GuardFailClosed(RepoCase)` with a helper that copies the plugin
       to a temp dir and runs a copied guard with a given `PATH`/env. Tests:
