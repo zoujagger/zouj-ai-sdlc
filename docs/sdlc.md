@@ -35,8 +35,10 @@ is stated.
   `/zouj-ai-sdlc:fix` locks the failing test the human approved.
 - **Small planned steps.** `plan.md` lists file-by-file `## Steps`, each one TDD cycle; changing the Steps re-closes
   the plan gate. Scope sizing keeps specs to 3-5 acceptance criteria ([below](#keeping-the-work-reviewable)).
-- **Continuous validation.** The post-edit hook validates every artifact against `schemas/`; the Stop hook requires
-  `make check` green before work counts as done; CI (`aiops-gates`) audits every open gate.
+- **Continuous validation.** The post-edit hook validates every artifact against `schemas/`; when Claude stops with
+  uncommitted changes outside `.aiops/state/` (or a test lock active), the Stop hook runs `make check` and a failure
+  blocks the stop (`G-STOP-01`; skip conditions in [what is enforced](enforcement.md)); CI (`aiops-gates`) audits every
+  open gate.
 - **Fresh-context review.** `/zouj-ai-sdlc:review` runs the verifier, code-reviewer and security-reviewer in fresh
   contexts, given only the intent folder and the base branch. Nothing checks how a `review.md` was produced, so
   the human reviewing the pull request still decides.
