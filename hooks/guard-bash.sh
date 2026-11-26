@@ -93,7 +93,10 @@ if [[ -f "$(test_lock "$root")" ]] && [[ "$c" =~ $re_write_op ]]; then
   read -ra toks <<<"$c"   # split without glob expansion
   for tok in "${toks[@]}"; do
     tok=${tok#\'}; tok=${tok%\'}; tok=${tok#\"}; tok=${tok%\"}; tok=${tok#>}
-    if [[ -n "$tok" ]] && is_test_path "$tok" "$root"; then
+    [[ -n "$tok" ]] || continue
+    rc=0; is_test_path "$tok" "$root" || rc=$?   # 2: the test-paths list can't be read (0020)
+    if (( rc > 1 )); then list_error guard-bash test-paths; fi
+    if (( rc == 0 )); then
       block G-TEST-02 "test files are locked during /zouj-ai-sdlc:fix ($tok)" "change production code only; the approved failing test defines done."
     fi
   done

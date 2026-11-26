@@ -43,10 +43,33 @@ rel_path() {
   printf '%s' "$p"
 }
 
-# glob_match <rel-path> <patterns-file>: print the first matching line ("<glob> <reason...>"), exit 0 on match.
+# list_absent <path>: true only for a genuinely absent optional list: not a symlink (a dangling one included), and
+# its nearest existing ancestor is a searchable directory. An unsearchable or non-directory ancestor, a dangling link
+# or a loop also makes `[[ -e ]]` false, but those are path errors, never "no patterns" (0020).
+list_absent() {
+  local d=$1
+  [[ -e "$d" || -L "$d" ]] && return 1
+  while [[ "$d" == */* ]]; do
+    d=${d%/*}; [[ -n "$d" ]] || d=/
+    if [[ -e "$d" || -L "$d" ]]; then
+      [[ -d "$d" && -x "$d" ]] && return 0
+      return 1
+    fi
+    [[ "$d" == / ]] && return 1
+  done
+  return 1
+}
+
+# glob_match <rel-path> <patterns-file>: print the first matching line ("<glob> <reason...>"). Status: 0 match,
+# 1 no match or the list is absent, 2 the list exists but can't be read, or its path can't be resolved (0020: a read
+# error is never a non-match). `cat` reports both a failed open and a read error after the open; the loop is unchanged.
 glob_match() {
-  local rel=$1 file=$2 glob rest
-  [[ -f "$file" ]] || return 1
+  local rel=$1 file=$2 glob rest content
+  if ! [[ -e "$file" ]]; then
+    list_absent "$file" && return 1
+    return 2
+  fi
+  content=$(cat < "$file") || return 2
   while read -r glob rest; do
     [[ -z "$glob" || "$glob" == \#* ]] && continue
     # shellcheck disable=SC2053  # unquoted RHS = glob match on purpose
@@ -54,8 +77,16 @@ glob_match() {
       printf '%s %s\n' "$glob" "$rest"
       return 0
     fi
-  done < "$file"
+  done <<<"$content"
   return 1
+}
+
+# list_error <hook> <list>: block because a pattern list can't be read (G-FAIL-06). Only from a guard's top level:
+# an `exit` inside $(…) would end only the subshell.
+list_error() {
+  echo "BLOCKED [G-FAIL-06] by $1: the pattern list '$2' exists but can't be read, so the guard fails closed." >&2
+  echo "Procedure: tell the human; they fix its permissions or path (defaults/$2 in the plugin, .aiops/config/$2 in the repo). (details: \`sdlc why G-FAIL-06\`)" >&2
+  exit 2
 }
 
 # Plugin root (hooks run with CLAUDE_PLUGIN_ROOT set; fall back to this file's location for tests).
@@ -76,15 +107,19 @@ secret_template() {
   return 1
 }
 
-# config_match <rel-path> <root> <name>: glob_match against the plugin default list and .aiops/config/<name>.
+# config_match <rel-path> <root> <name>: glob_match against the plugin default list and .aiops/config/<name>, with
+# glob_match's status. Only "no match" (1) moves on to the project list: an error (2) on the first is returned at once.
 config_match() {
-  glob_match "$1" "$PLUGIN_ROOT/defaults/$3" || glob_match "$1" "$2/.aiops/config/$3"
+  local rc=0
+  glob_match "$1" "$PLUGIN_ROOT/defaults/$3" || rc=$?
+  (( rc == 1 )) || return "$rc"
+  glob_match "$1" "$2/.aiops/config/$3"
 }
 
 # test_lock <root>: path of the /fix test lock.
 test_lock() { printf '%s/.aiops/state/test-lock' "$1"; }
 
-# is_test_path <path> <root>: true if the path matches the test-paths lists.
+# is_test_path <path> <root>: config_match's status for the test-paths lists (0 test path, 1 not, 2 read error).
 is_test_path() {
   local rel
   rel=$(rel_path "$1" "$2")

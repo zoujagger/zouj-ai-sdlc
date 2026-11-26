@@ -29,7 +29,9 @@ if [[ "$rel" == ".aiops/state/test-lock" ]]; then
   } >&2
   exit 2
 fi
-if is_test_path "$path" "$root"; then
+rc=0; is_test_path "$path" "$root" || rc=$?   # 2: the test-paths list can't be read (0020)
+if (( rc > 1 )); then list_error guard-tests test-paths; fi
+if (( rc == 0 )); then
   {
     echo "BLOCKED [G-TEST-02] by guard-tests: '$rel' is a test file and tests are locked during this fix."
     echo "Reason: the approved failing test defines done; changing it would hide the bug."

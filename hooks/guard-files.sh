@@ -24,11 +24,17 @@ rel=$(rel_path "$path" "$root")
 block() { printf 'BLOCKED [%s] by guard-files: %s\nProcedure: %s (details: `sdlc why %s`)\n' "$1" "$2" "$3" "$1" >&2; exit 2; }
 
 if ! secret_template "$rel"; then
-  if hit=$(config_match "$rel" "$root" secret-paths); then
+  rc=0; hit=$(config_match "$rel" "$root" secret-paths) || rc=$?   # 2: the list can't be read (0020)
+  if (( rc > 1 )); then list_error guard-files secret-paths; fi
+  if (( rc == 0 )); then
     block G-SEC-04 "'$rel' is secret material (${hit#* })." "use env vars / the secret manager; document names in .env.example."
   fi
-  if aiops_enabled "$root" && hit=$(config_match "$rel" "$root" protected-paths); then
-    block G-FILE-04 "'$rel' is protected (${hit#* })." "propose the change in chat; a human edits protected files."
+  if aiops_enabled "$root"; then
+    rc=0; hit=$(config_match "$rel" "$root" protected-paths) || rc=$?
+    if (( rc > 1 )); then list_error guard-files protected-paths; fi
+    if (( rc == 0 )); then
+      block G-FILE-04 "'$rel' is protected (${hit#* })." "propose the change in chat; a human edits protected files."
+    fi
   fi
 fi
 
@@ -43,7 +49,9 @@ fi
 if [[ "$path_real" != "$root_real"/* ]]; then
   home_real=$(realpath -m -- "$HOME")
   toolchain=""
-  if hit=$(config_match "$path_real" "$root" toolchain-paths); then toolchain=${hit#* }
+  rc=0; hit=$(config_match "$path_real" "$root" toolchain-paths) || rc=$?
+  if (( rc > 1 )); then list_error guard-files toolchain-paths; fi
+  if (( rc == 0 )); then toolchain=${hit#* }
   elif [[ "$path_real" == "$home_real/bin/"* ]]; then toolchain="$home_real/bin"
   else
     IFS=: read -ra path_dirs <<<"${PATH:-}"

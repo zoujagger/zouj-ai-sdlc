@@ -94,6 +94,7 @@ G-FAIL-02 safety every-repo no JSON parser (jq or python3), so the hook fails cl
 G-FAIL-03 safety every-repo the secret-read scan failed to run, so it fails closed
 G-FAIL-04 safety every-repo the state engine failed to run, so the guard fails closed
 G-FAIL-05 safety every-repo a bash guard failed internally, so it fails closed
+G-FAIL-06 safety every-repo a pattern list can't be read, so the guard fails closed
 
 # Heuristics (every repo): the only rules an exact-command allowance can lift
 G-BASH-07 heuristic every-repo a privileged or dangerous system command (sudo, mkfs, dd if=, chmod -R 777)

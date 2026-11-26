@@ -269,6 +269,13 @@ Why: a bash guard stopped on an unexpected error (a failing or missing command, 
 Instead: tell the human; the message shows the original exit status and the error above it. They repair or reinstall
 the plugin, or fix the environment (for example a missing `realpath`).
 
+## G-FAIL-06
+Why: a pattern list the guard consults (`defaults/<list>` in the plugin or `.aiops/config/<list>` in the repo) exists
+but can't be read, or its path can't be resolved (permissions, a directory or a broken link in its place). Reading it
+as "no patterns" would let calls through that the list was meant to stop, so the guard blocks instead. An absent
+optional list still means no rule.
+Instead: tell the human; they fix the list's permissions or path. The message names the list.
+
 ## G-BASH-01
 Why: shells nested more than three deep can't be inspected, so the guard can't tell what they write.
 Instead: run the inner command directly.
