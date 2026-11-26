@@ -30,8 +30,8 @@ auditable.
 - **Core mechanism:** a deterministic state machine whose state is derived on every call from Markdown artifacts and
   Git, never stored.
 - **Engineering practices:** specification-driven development; a test-first step for each planned change (proof
-  test, see it fail, code, green); `sdlc validate` on every artifact edit and `make check` before work counts as
-  done; a review skill that runs fresh-context reviewer agents; and a human in the loop at every gate
+  test, see it fail, code, green); `sdlc validate` on every artifact edit, and `make check` when Claude stops with
+  uncommitted changes; a review skill that runs fresh-context reviewer agents; and a human in the loop at every gate
   ([details](docs/sdlc.md#engineering-practices)).
 - **Workflow model:** Anthropic's *AI-Native SDLC Playbook* ([playbook mapping](docs/sdlc.md)).
 - **Objective:** more predictable, traceable and auditable AI-assisted development; the local hooks are a deterrent,
@@ -203,7 +203,7 @@ Skill and prompt workflows describe a good process and hope the model follows it
 | Enforcement | advice in the context window | hooks that block the tool call (`BLOCKED [G-…]`, `sdlc why <id>`) |
 | Planning states | the model may start coding early | code is read-only until the plan is approved |
 | Where state lives | the conversation | derived from Markdown artifacts and git on every call |
-| Definition of done | the model says so | the Stop hook requires `make check` green |
+| Definition of done | the model says so | with uncommitted changes outside `.aiops/state/` (or a `/fix` test lock), the Stop hook runs `make check` and a failure blocks the stop (`G-STOP-01`); it's skipped on a clean tree and in the cases listed in [what is enforced](docs/enforcement.md) |
 | Audit | none | CI traces every open gate to a signed, single-file approval commit |
 | Drift | a changed plan goes unnoticed | editing an approved artifact re-closes its gate |
 
