@@ -1123,10 +1123,9 @@ class EnvRound4(EnvSpellings):
 GUARDS = ("guard-bash.sh", "guard-files.sh", "guard-read.sh", "guard-tests.sh", "guard-deploy.sh")
 
 
-class GuardFailClosed(RepoCase):
-    """0020 S1 (F8): an unexpected exit of a PreToolUse bash guard (anything but 0 or 2, which Claude Code would treat as
-    a non-blocking error and let the call through) becomes exit 2 with G-FAIL-05. Faults are injected into temporary
-    copies of the plugin, with stub commands first on PATH; the real hooks are never altered."""
+class PluginCopyCase(RepoCase):
+    """A temporary copy of the plugin (hooks/, defaults/, lib/) to inject faults into, stub commands first on PATH, and
+    a throwaway HOME. The real hooks are never altered (0020)."""
 
     def setUp(self):
         import shutil
@@ -1141,12 +1140,9 @@ class GuardFailClosed(RepoCase):
         self.stubs.mkdir()
         self.home = pathlib.Path(self._plug.name) / "home"
         self.home.mkdir()
+        self.addCleanup(self._plug.cleanup)  # cleanups run LIFO, so later ones (permission restores) come first
 
     assertId = Ids.assertId  # the shared check, without re-running the Ids tests
-
-    def tearDown(self):
-        self._plug.cleanup()
-        super().tearDown()
 
     def stub(self, name, status):
         (self.stubs / name).write_text(f"#!/bin/sh\nexit {status}\n")
@@ -1171,6 +1167,12 @@ class GuardFailClosed(RepoCase):
             env=env,
             cwd=self.root,
         )
+
+
+
+class GuardFailClosed(PluginCopyCase):
+    """0020 S1 (F8): an unexpected exit of a PreToolUse bash guard (anything but 0 or 2, which Claude Code would treat as
+    a non-blocking error and let the call through) becomes exit 2 with G-FAIL-05."""
 
     def assertFailClosed(self, r, hook, status):
         self.assertId(r, hook.removesuffix(".sh"), "G-FAIL-05")
@@ -1247,6 +1249,268 @@ class GuardFailClosed(RepoCase):
             with self.subTest(name):
                 r = self.guard(name, payload)
                 self.assertEqual(r.returncode, 0, r.stderr)
+
+
+AS_ROOT = os.geteuid() == 0
+ROOT_SKIP = "root reads mode-000 files and enters mode-000 directories, so this case can't fail; run it as non-root"
+
+# Today's hooks/lib.sh glob_match, kept as the reference for the matching semantics (0020 S2 must not change them,
+# except that a last line without a final newline now counts).
+REFERENCE_GLOB_MATCH = r"""
+ref_glob_match() {
+  local rel=$1 file=$2 glob rest
+  [[ -f "$file" ]] || return 1
+  while read -r glob rest; do
+    [[ -z "$glob" || "$glob" == \#* ]] && continue
+    if [[ "$rel" == $glob ]]; then
+      printf '%s %s\n' "$glob" "$rest"
+      return 0
+    fi
+  done < "$file"
+  return 1
+}
+"""
+
+
+class PatternListErrors(PluginCopyCase):
+    """0020 S2 (F8, E3): a pattern list that exists but can't be read, or whose path can't be resolved, is an error
+    (status 2) that every caller turns into G-FAIL-06 / exit 2, never a non-match. A genuinely absent optional list
+    keeps today's meaning (no rule): glob_match 0 match · 1 no match or absent · 2 read or path error."""
+
+    LISTS = ("secret-paths", "protected-paths", "toolchain-paths", "test-paths")
+
+    def setUp(self):
+        super().setUp()
+        self.fx = pathlib.Path(self._plug.name) / "fx"  # fixtures for the lib-level tests
+        self.fx.mkdir()
+        self.config = self.root / ".aiops" / "config"
+
+    def lock_out(self, path):
+        """chmod 000, restored at cleanup so the temporary trees can be removed."""
+        mode = path.stat().st_mode & 0o777
+        path.chmod(0)
+
+        def restore():
+            try:
+                path.chmod(mode)
+            except FileNotFoundError:  # already removed with its tree
+                pass
+
+        self.addCleanup(restore)
+
+    def lib(self, script, *args):
+        """Run `script` in bash with the copied lib.sh sourced, under the guards' shell options; return stdout."""
+        r = subprocess.run(
+            ["bash", "-c", f'set -euo pipefail\nsource "$LIB"\n{script}', "lib-test", *args],
+            capture_output=True,
+            text=True,
+            env={**self.env, "LIB": str(self.plugin / "hooks" / "lib.sh"), "CLAUDE_PLUGIN_ROOT": str(self.plugin)},
+        )
+        self.assertEqual(r.returncode, 0, f"harness error: {r.stderr}")  # the snippet itself must never fail
+        return r.stdout
+
+    def status(self, func, *args):
+        """(status, output) of a lib.sh function, captured with `|| rc=$?` as the guards will (safe under set -e)."""
+        out = self.lib(f'rc=0; out=$({func} "$@") || rc=$?; printf "%s\\n%s" "$rc" "$out"', *args)
+        rc, _, text = out.partition("\n")
+        return int(rc), text
+
+    # ---------------------------------------------------------------- glob_match's status contract
+
+    def test_glob_match_match_no_match_absent_empty(self):
+        good = self.fx / "list"
+        good.write_text("# comment\n\n.env secrets\n*.pem keys\n")
+        (self.fx / "empty").write_text("")
+        (self.fx / "conf").mkdir()
+        for label, rel, path, want in [
+            ("match", ".env", good, 0),
+            ("match with glob", "a/b.pem", good, 0),
+            ("no match", "src/app.py", good, 1),
+            ("empty file", ".env", self.fx / "empty", 1),
+            ("absent file in an existing directory", ".env", self.fx / "conf" / "secret-paths", 1),
+            ("absent: no .aiops/config/", ".env", self.fx / "repo" / ".aiops" / "config" / "secret-paths", 1),
+            ("absent: no .aiops/", ".env", self.fx / "bare" / ".aiops" / "config" / "secret-paths", 1),
+        ]:
+            with self.subTest(label):
+                self.assertEqual(self.status("glob_match", rel, str(path))[0], want)
+        self.assertEqual(self.status("glob_match", ".env", str(good))[1], ".env secrets")
+
+    @unittest.skipIf(AS_ROOT, ROOT_SKIP)
+    def test_glob_match_unreadable_list_is_an_error(self):
+        f = self.fx / "secret-paths"
+        f.write_text(".env secrets\n")
+        self.assertEqual(self.status("glob_match", ".env", str(f))[0], 0)  # control: readable, it matches
+        self.lock_out(f)
+        self.assertEqual(self.status("glob_match", ".env", str(f))[0], 2)
+
+    @unittest.skipIf(AS_ROOT, ROOT_SKIP)
+    def test_glob_match_inaccessible_parent_is_an_error(self):
+        parent = self.fx / ".aiops"
+        (parent / "config").mkdir(parents=True)
+        f = parent / "config" / "secret-paths"
+        f.write_text(".env secrets\n")
+        self.assertEqual(self.status("glob_match", ".env", str(f))[0], 0)  # control
+        self.lock_out(parent)
+        self.assertEqual(self.status("glob_match", ".env", str(f))[0], 2)
+
+    def test_glob_match_path_errors(self):
+        (self.fx / "afile").write_text("x\n")
+        (self.fx / "adir").mkdir()
+        (self.fx / "dangling").symlink_to(self.fx / "nowhere")
+        (self.fx / "loop").symlink_to(self.fx / "loop")
+        for label, path in [
+            ("a directory at the list's path (read fails after the open)", self.fx / "adir"),
+            ("a regular file as an ancestor", self.fx / "afile" / "config" / "secret-paths"),
+            ("a dangling symlink", self.fx / "dangling"),
+            ("a symlink loop", self.fx / "loop"),
+        ]:
+            with self.subTest(label):
+                self.assertEqual(self.status("glob_match", ".env", str(path))[0], 2)
+
+    def test_last_line_without_newline_matches(self):
+        f = self.fx / "nonl"
+        f.write_text(".env secrets\n*.pem keys")  # no final newline: today the last pattern is silently ignored
+        self.assertEqual(self.status("glob_match", "k.pem", str(f)), (0, "*.pem keys"))
+
+    def test_matching_equivalent_on_shipped_lists(self):
+        """Today's glob_match (the reference) and lib.sh's agree on every shipped list for a spread of paths. The
+        shipped lists end with a newline (checked), so the last-line change can't show here."""
+        paths = [
+            ".env", ".env.local", "a/.env", ".env.example", "secrets/x", "id_rsa", "x.pem", "k.pub", ".git/config",
+            "package-lock.json", ".aiops/config.json", ".aiops/state/active", ".claude/settings.json", "governance/x",
+            ".github/workflows/deploy.yml", "/home/u/.bashrc", "/home/u/.local/bin/x", "/home/u/.claude/plugins/p",
+            "/home/u/.gitconfig", "tests/test_a.py", "src/a.test.ts", "a_test.go", "spec/x_spec.rb", "src/main.py",
+            "README.md", "docs/a b.md",
+        ]
+        script = REFERENCE_GLOB_MATCH + r"""
+for list in "$@"; do
+  f="$CLAUDE_PLUGIN_ROOT/defaults/$list"
+  while IFS= read -r p; do
+    a=0; ao=$(ref_glob_match "$p" "$f") || a=$?
+    b=0; bo=$(glob_match "$p" "$f") || b=$?
+    [[ "$a:$ao" == "$b:$bo" ]] || printf 'DIFF %s %s: old=%s[%s] new=%s[%s]\n' "$list" "$p" "$a" "$ao" "$b" "$bo"
+  done <<<"$PATHS"
+done
+"""
+        for name in self.LISTS:
+            self.assertTrue((self.plugin / "defaults" / name).read_text().endswith("\n"), name)
+        self.env["PATHS"] = "\n".join(paths)
+        self.assertEqual(self.lib(script, *self.LISTS), "")
+
+    # ---------------------------------------------------------------- propagation through config_match / is_test_path
+
+    @unittest.skipIf(AS_ROOT, ROOT_SKIP)
+    def test_config_match_does_not_fall_through(self):
+        """An error on the plugin list returns 2 at once, even when the project list would match."""
+        self.config.joinpath("secret-paths").write_text("src/* project-secret\n")
+        self.assertEqual(self.status("config_match", "src/app.py", str(self.root), "secret-paths")[0], 0)  # control
+        self.lock_out(self.plugin / "defaults" / "secret-paths")
+        self.assertEqual(self.status("config_match", "src/app.py", str(self.root), "secret-paths")[0], 2)
+        self.assertEqual(self.status("config_match", "README.md", str(self.root), "secret-paths")[0], 2)
+
+    @unittest.skipIf(AS_ROOT, ROOT_SKIP)
+    def test_config_match_project_list_error(self):
+        f = self.config / "secret-paths"
+        f.write_text("src/* project-secret\n")
+        self.lock_out(f)
+        self.assertEqual(self.status("config_match", "README.md", str(self.root), "secret-paths")[0], 2)
+
+    def test_config_match_absent_project_list(self):
+        self.assertFalse((self.config / "secret-paths").exists())
+        self.assertEqual(self.status("config_match", ".env", str(self.root), "secret-paths")[0], 0)
+        self.assertEqual(self.status("config_match", "README.md", str(self.root), "secret-paths")[0], 1)
+
+    @unittest.skipIf(AS_ROOT, ROOT_SKIP)
+    def test_is_test_path_propagates(self):
+        self.assertEqual(self.status("is_test_path", f"{self.root}/tests/test_a.py", str(self.root))[0], 0)
+        self.assertEqual(self.status("is_test_path", f"{self.root}/src/app.py", str(self.root))[0], 1)
+        for where in ("plugin", "project"):
+            with self.subTest(where):
+                f = self.plugin / "defaults" / "test-paths" if where == "plugin" else self.config / "test-paths"
+                if where == "project":
+                    f.write_text("qa/* tests\n")
+                mode = f.stat().st_mode & 0o777
+                f.chmod(0)
+                try:
+                    self.assertEqual(self.status("is_test_path", f"{self.root}/src/app.py", str(self.root))[0], 2)
+                finally:
+                    f.chmod(mode)
+
+    # ---------------------------------------------------------------- the six call sites
+
+    def call_sites(self):
+        """(label, hook, list, payload, setup): each guard call site that consults a list, with a call that consults it
+        but matches nothing, so a readable list allows it (exit 0) and only the read error can block it."""
+        lock = lambda: (self.root / ".aiops" / "state" / "test-lock").write_text("")  # noqa: E731
+        outside = str(pathlib.Path(self._plug.name) / "elsewhere" / "notes.txt")
+        return [
+            ("guard-read secret-paths", "guard-read.sh", "secret-paths",
+             {"tool_name": "Read", "tool_input": {"file_path": "README.md"}}, None),
+            ("guard-files secret-paths", "guard-files.sh", "secret-paths",
+             {"tool_name": "Write", "tool_input": {"file_path": "src/app.py", "content": "x"}}, None),
+            ("guard-files protected-paths", "guard-files.sh", "protected-paths",
+             {"tool_name": "Write", "tool_input": {"file_path": "src/app.py", "content": "x"}}, None),
+            ("guard-files toolchain-paths", "guard-files.sh", "toolchain-paths",
+             {"tool_name": "Write", "tool_input": {"file_path": outside, "content": "x"}}, None),
+            ("guard-tests test-paths", "guard-tests.sh", "test-paths",
+             {"tool_name": "Write", "tool_input": {"file_path": "src/app.py", "content": "x"}}, lock),
+            ("guard-bash test-paths", "guard-bash.sh", "test-paths",
+             {"tool_name": "Bash", "tool_input": {"command": "echo x > src/app.py"}}, lock),
+        ]  # fmt: skip
+
+    @unittest.skipIf(AS_ROOT, ROOT_SKIP)
+    def test_every_call_site_fails_closed_on_a_read_error(self):
+        for label, hook, name, payload, setup in self.call_sites():
+            for where in ("plugin", "project"):
+                with self.subTest(f"{label}, {where} list"):
+                    if setup:
+                        setup()
+                    f = self.plugin / "defaults" / name if where == "plugin" else self.config / name
+                    if where == "project":
+                        f.write_text("no-such-dir/* nothing\n")
+                    control = self.guard(hook, payload)
+                    self.assertEqual(control.returncode, 0, f"control (list readable) must allow: {control.stderr}")
+                    mode = f.stat().st_mode & 0o777
+                    f.chmod(0)
+                    try:
+                        r = self.guard(hook, payload)
+                    finally:
+                        f.chmod(mode)
+                        if where == "project":
+                            f.unlink()
+                    self.assertId(r, hook.removesuffix(".sh"), "G-FAIL-06")
+                    self.assertIn(name, r.stderr)
+
+    def test_absent_project_lists_keep_todays_behaviour(self):
+        """No .aiops/config/<list> (the default) and no .aiops/config/ at all: the guards decide as today."""
+        cases = [
+            ("guard-read.sh", {"tool_name": "Read", "tool_input": {"file_path": "README.md"}}, None),
+            ("guard-read.sh", {"tool_name": "Read", "tool_input": {"file_path": ".env"}}, "G-SEC-06"),
+            ("guard-files.sh", {"tool_name": "Write", "tool_input": {"file_path": "src/app.py", "content": "x"}}, None),
+            ("guard-files.sh", {"tool_name": "Write", "tool_input": {"file_path": ".env", "content": "x"}}, "G-SEC-04"),
+            (
+                "guard-files.sh",
+                {"tool_name": "Write", "tool_input": {"file_path": ".claude/settings.json", "content": "{}"}},
+                "G-FILE-04",
+            ),
+        ]
+        import shutil
+
+        for state in ("no list files", "no .aiops/config/"):
+            if state == "no .aiops/config/":
+                shutil.rmtree(self.config)
+            for name, payload, rid in cases:
+                with self.subTest(f"{state}: {name} {payload['tool_input']['file_path']}"):
+                    r = self.guard(name, payload)
+                    if rid:
+                        self.assertId(r, name.removesuffix(".sh"), rid)
+                    else:
+                        self.assertEqual(r.returncode, 0, r.stderr)
+        (self.root / ".aiops" / "state" / "test-lock").write_text("")
+        r = self.guard("guard-tests.sh", {"tool_name": "Write", "tool_input": {"file_path": "tests/t.py", "content": ""}})
+        self.assertId(r, "guard-tests", "G-TEST-02")
+        r = self.guard("guard-tests.sh", {"tool_name": "Write", "tool_input": {"file_path": "src/app.py", "content": ""}})
+        self.assertEqual(r.returncode, 0, r.stderr)
 
 
 if __name__ == "__main__":
