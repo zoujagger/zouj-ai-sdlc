@@ -1,0 +1,129 @@
+---
+id: 0020
+title: Bash guards fail closed on internal errors (F8)
+status: Approved
+spec: ./spec.md
+created: 2026-11-26
+approved-by: zoujagger <ulrichjagger@gmail.com>
+approved-at: 2026-11-26T12:14:06Z
+approved-via: cli
+approved-sha256: ea4fa3bfa208c3a8618a3e649c0ce368f79094822a42d2c0ea155fb909a338ad
+---
+
+# Plan: Bash guards fail closed on internal errors (F8)
+
+<!-- State 3 PLAN, produced read-only: no source or test file was edited to write it.
+     Steps are chronological and file-by-file. Each step is one TDD cycle: proof test first (red), then code (green).
+     Ticking boxes and appending to the Deviation log keep the approval valid; any other change needs re-approval. -->
+
+## Approach
+Three TDD steps, one docs step, one verification step. Each TDD step commits its tests alone first (red, CLAUDE.md
+rule 2), then the code that turns them green. Fault-injection tests run **temporary copies** of the plugin
+(`hooks/`, `defaults/`, `lib/` copied into a `tempfile.TemporaryDirectory`) with stub commands first on `PATH`, as
+the F8 investigation did, so the real files are never altered; they follow the existing patterns in
+`tests/test_shell_hooks.py` (`Ids.test_fail_closed_paths_carry_ids`, `test_secret_scan_failure_carries_id`,
+`hook_err`, `assertId`). Fixture content that names deploys or secrets goes in files, not on command lines
+(CLAUDE.md Lessons).
+
+1. **S1** `G-FAIL-05`: the EXIT-trap normaliser in the five guards, and the registry.
+2. **S2** `G-FAIL-06`: `list_absent`, `glob_match`, `config_match`, `is_test_path`, `list_error`, the six call sites.
+3. **S3** `fail_closed` reports the parser status.
+4. **S4** docs: CHANGELOG `[Unreleased]`, the fail-closed paragraph in `docs/enforcement.md`.
+5. **S5** verification, including Bash 3.2 in Docker.
+
+Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules.load()` and the `Coverage` test
+(`tests/test_rules.py:112`, which requires every emitted id to be registered and vice versa).
+
+## Steps
+- [ ] **S1**: Unexpected exits become `G-FAIL-05`.
+  - **Files:**
+    - `tests/test_shell_hooks.py` (modify): new class `GuardFailClosed(RepoCase)` with a helper that copies the plugin
+      to a temp dir and runs a copied guard with a given `PATH`/env. Tests:
+      `test_unexpected_exit_from_a_failing_command` (E1: stub `tr` exits 1; guard-bash, `rm -rf /` payload from a
+      fixture) → `assertId(…, "guard-bash", "G-FAIL-05")` and `"exit 1"` in stderr;
+      `test_unexpected_exit_127` (E2: stub `realpath` exits 127; guard-files, write `~/.bashrc`) → G-FAIL-05,
+      `"exit 127"`; `test_missing_lib_sh_in_every_guard` (E5: `lib.sh` removed from the copy, each of the five
+      guards) → G-FAIL-05; `test_unset_home` (E6: guard-files without `HOME`) → G-FAIL-05;
+      `test_normaliser_before_source_and_no_err_trap` (structure: in each of the five guards the `trap … EXIT` line
+      precedes the `source` line; no `trap … ERR` in `hooks/*.sh`); `test_intentional_exits_unchanged` (baselines
+      B1-B4 still exit 2 with their own ids, and a harmless call such as `ls` / Read `README.md` still exits 0).
+    - `hooks/guard-bash.sh`, `hooks/guard-files.sh`, `hooks/guard-read.sh`, `hooks/guard-tests.sh`,
+      `hooks/guard-deploy.sh` (modify): the one-line trap after `set -euo pipefail`, before `source` (spec R-1).
+    - `defaults/rules`, `defaults/rules.md` (modify): `G-FAIL-05` (and `G-FAIL-06`, registered here only if S2's id
+      would otherwise fail `Coverage`; else in S2) (spec R-9).
+  - **Test first:** E1, E2, E5, E6 fail today with exit 1/127 instead of 2; the structure test fails (no trap).
+  - Covers: AC-1, AC-4
+- [ ] **S2**: Pattern-list read errors become `G-FAIL-06` through every caller.
+  - **Files:**
+    - `tests/test_shell_hooks.py` (modify): new class `PatternListErrors(RepoCase)`.
+      `test_glob_match_status_contract`: sourcing the copied `lib.sh` in `bash -c`, `glob_match` returns 1 for an
+      absent file (existing `.aiops/config/`, no `.aiops/config/`, no `.aiops/`), 1 for an empty file, 0/1 for a
+      match/no match, **2** for mode 000, a directory, an unsearchable ancestor (mode 000 `.aiops/`), a regular file
+      as ancestor, a dangling symlink and a symlink loop (skipped as root, where mode 000 is readable);
+      `test_last_line_without_newline_matches`; `test_config_match_does_not_fall_through` (error in the `defaults/`
+      copy with a match in `.aiops/config/` → 2); `test_is_test_path_propagates`;
+      one test per call site, each expecting `assertId(…, <hook>, "G-FAIL-06")`: guard-read secret-paths,
+      guard-files secret-paths, guard-files protected-paths (initialized repo), guard-files toolchain-paths (a path
+      outside the repo), guard-tests test-paths (test lock present), guard-bash test-paths (test lock present, a write
+      command); each run once with the unreadable list in the `defaults/` copy and once in `.aiops/config/`;
+      `test_absent_project_lists_unchanged` (no `.aiops/config/<list>` → today's exits);
+      `test_matching_equivalent_on_shipped_lists` (today's `glob_match`, embedded in the test as a reference, vs the
+      new one: 21 paths × 4 shipped lists, identical results).
+    - `hooks/lib.sh` (modify): `list_absent`, `glob_match`, `config_match`, `is_test_path`, `list_error` (spec R-2
+      to R-5, R-7).
+    - `hooks/guard-read.sh`, `hooks/guard-files.sh`, `hooks/guard-tests.sh`, `hooks/guard-bash.sh` (modify): the six
+      call sites (spec R-6).
+    - `defaults/rules`, `defaults/rules.md` (modify): `G-FAIL-06` if not added in S1.
+  - **Test first:** the error cases return 1 today (or exit 0 at the call sites); the fall-through and the
+    last-line tests fail.
+  - Covers: AC-2, AC-4
+- [ ] **S3**: `fail_closed` reports the parser status.
+  - **Files:**
+    - `tests/test_shell_hooks.py` (modify): `test_parser_failure_reports_its_status` (E4: stub `jq` exits 5 →
+      G-FAIL-02, `"5"` in the message); the existing `Ids.test_fail_closed_paths_carry_ids` (no parser) stays green.
+    - `hooks/lib.sh` (modify): `fail_closed <hook> [status]`; `hooks/guard-*.sh` (modify): pass `$?` at their
+      `|| fail_closed` sites (spec R-8).
+  - **Test first:** the message says "neither jq nor python3 is installed" for exit 5.
+  - Covers: AC-3
+- [ ] **S4**: Document the change.
+  - **Files:** `CHANGELOG.md` (`[Unreleased]` `### Fixed`: the guards fail closed on internal errors and unreadable
+    pattern lists, `G-FAIL-05/06`, the last-line behaviour, no macOS claim); `docs/enforcement.md` (the fail-closed
+    paragraph names the two new ids and the E7/timeout residual).
+  - **Test first:** none (docs).
+  - Covers: AC-4
+- [ ] **S5**: Prove the change.
+  - **Commands:**
+    - `make check`; `make validate`;
+    - Bash 3.2 (spec AC-5), all in the local `bash:3.2` Docker image, never in CI:
+      `bash -n` on the five guards and `hooks/lib.sh`; the S1-S3 test classes run with the hooks executed by Bash 3.2
+      as a non-root user (a container with `bash:3.2` plus `python3` and `git` added by `apk` at run time; if that
+      can't be built, the same E1-E6, read-error and baseline scenarios as a plain-bash script run in `bash:3.2`, as
+      in the investigation);
+    - `git diff --name-only main...HEAD`: only the files of S1-S4 and `.aiops/0020-*`.
+  - **Files:** none. Results, including any part of the Bash 3.2 check that couldn't run and the outstanding macOS
+    validation, go in the Deviation log and review.md.
+  - **Test first:** none; this step is the verification.
+  - Covers: AC-5
+
+## Risks
+| Risk | Likelihood | Impact | Mitigation |
+|---|---|---|---|
+| The EXIT trap changes an intentional exit | low | high (an allow becomes a block, or the reverse) | it keeps 0 and 2; `test_intentional_exits_unchanged` and the whole existing suite |
+| A call-site rewrite trips `set -e` (an unguarded `rc` capture) | medium | high (exit 1 → now G-FAIL-05: blocks everything) | only `\|\| rc=$?` and `&&` forms; S2 tests per call site |
+| mode-000 tests pass vacuously as root | medium in CI containers | medium | skip with a reason when `os.geteuid() == 0`; S5 runs Bash 3.2 as uid 65534 |
+| Bash 3.2 container needs packages (`apk add`) | medium | low | fall back to the plain-bash scenario script; log it |
+| Anaconda's `ruff` reformats the repo if the hooks load | high if loaded | high | `git status` after each edit; restore anything outside the step |
+| macOS behaviour differs (BSD `cat`, `/bin/bash`) | unknown | medium | not claimed; listed as outstanding in review.md |
+
+## Test definitions
+| AC | Test (file::name) | Type | Proves |
+|---|---|---|---|
+| AC-1 | `tests/test_shell_hooks.py::GuardFailClosed::test_unexpected_exit_from_a_failing_command`, `test_unexpected_exit_127`, `test_missing_lib_sh_in_every_guard`, `test_unset_home` | integration (hook copies) | E1, E2, E5, E6 → exit 2, G-FAIL-05, original status |
+| AC-2 | `tests/test_shell_hooks.py::PatternListErrors` (status contract, no fall-through, `is_test_path`, six call sites × two list locations, absent lists unchanged) | unit + integration | read errors fail closed through every caller; absent lists unchanged |
+| AC-3 | `tests/test_shell_hooks.py::GuardFailClosed::test_parser_failure_reports_its_status`; `Ids::test_fail_closed_paths_carry_ids` | integration | the parser status in G-FAIL-02 |
+| AC-4 | `GuardFailClosed::test_normaliser_before_source_and_no_err_trap`, `test_intentional_exits_unchanged`; `PatternListErrors::test_last_line_without_newline_matches`, `test_matching_equivalent_on_shipped_lists`; the existing suite; `tests/test_rules.py::Coverage` | unit + structure | exits unchanged, trap placement, no ERR trap, matching identical but for the last line |
+| AC-5 | S5 commands (`make check`, `bash -n` and the scenarios under `bash:3.2` as non-root) | repo + container | green on Linux bash 5.3 and Bash 3.2 |
+
+## Deviation log
+| Date | Step | Deviation from plan | Reason | Commit |
+|---|---|---|---|---|
