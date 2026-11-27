@@ -1863,18 +1863,18 @@ class RealPath(PluginCopyCase):
         self.fx = pathlib.Path(os.path.realpath(tempfile.mkdtemp(dir=self._plug.name)))  # physical, for comparisons
         self.stub("realpath", 1)
 
-    def real_path(self, path, cwd=None):
+    def real_path(self, path, cwd=None, env=None):
         """(status, stdout, stderr) of real_path from the copied lib.sh; the harness itself must not fail."""
-        return self.call("real_path", path, cwd)
+        return self.call("real_path", path, cwd, env)
 
-    def call(self, fn, path, cwd=None):
+    def call(self, fn, path, cwd=None, env=None):
         """(status, stdout, stderr) of the lib.sh function `fn` on `path`, captured as the guards do."""
         r = subprocess.run(
             ["bash", "-c", 'set -euo pipefail\nsource "$LIB"\nrc=0; out=$("$0" "$1") || rc=$?\nprintf "%s\\n%s" "$rc" "$out"', fn, path],
             capture_output=True,
             text=True,
             cwd=cwd or self.fx,
-            env={**self.env, "LIB": str(self.plugin / "hooks" / "lib.sh"), "CLAUDE_PLUGIN_ROOT": str(self.plugin)},
+            env={**self.env, "LIB": str(self.plugin / "hooks" / "lib.sh"), "CLAUDE_PLUGIN_ROOT": str(self.plugin), **(env or {})},
         )
         self.assertEqual(r.returncode, 0, f"harness error: {r.stderr}")
         rc, _, out = r.stdout.partition("\n")
@@ -1980,10 +1980,17 @@ class RealPath(PluginCopyCase):
             ]
             if os.path.islink("/dev/fd"):
                 cases.append(("/dev/fd (a link into /proc/self/fd)", "/dev/fd/x", proc))
-        cases.append(("a resolved path of 1024 bytes or more", f"{self.long_link(B)}/x", "the resolved path is too long to check"))
+        too_long = "the resolved path is too long to check"
+        cases.append(("a resolved path of 1024 bytes or more", f"{self.long_link(B)}/x", too_long))
+        # 0020 S17 (review round 3): the limit covers missing parts too, and counts bytes, not characters.
+        cases.append(("1500 bytes of missing components", f"{B}/missing/" + "/".join(["a" * 200] * 7) + "/x", too_long))
+        mb = f"{B}/missing/" + "/".join(["\u20ac" * 80] * 5) + "/x"  # 80 x '€' = 240 bytes, 80 characters
+        self.assertLess(len(mb), 1024)
+        self.assertGreaterEqual(len(mb.encode()), 1024)
+        cases.append(("1024 bytes or more in fewer than 1024 multi-byte characters", mb, too_long))
         for label, path, reason in cases:
             with self.subTest(label):
-                rc, out, err = self.real_path(path)
+                rc, out, err = self.real_path(path, env={"LC_ALL": "C.UTF-8", "LANG": "C.UTF-8"})
                 self.assertEqual((rc, out), (1, ""), err)
                 self.assertIn(self.CANT, err)
                 self.assertIn(reason, err)
@@ -2180,6 +2187,8 @@ class RealPath(PluginCopyCase):
             ("Read /proc/self/cwd/<project secret>", "guard-read.sh", "Read", "/proc/self/cwd/config/prod.yml"),
             ("Write <repo>/t/h/evil, h -> ~/bin, resolved past 1024 bytes", "guard-files.sh", "Write",
              f"{self.long_link(R, H / 'bin')}/h/evil"),
+            ("Write <repo>/missingdir/<1500 bytes>/x (S17: missing parts count too)", "guard-files.sh", "Write",
+             f"{R}/missingdir/" + "/".join(["a" * 200] * 7) + "/x"),
         ]  # fmt: skip
         for label, hook, tool, p in cases:
             with self.subTest(label):
