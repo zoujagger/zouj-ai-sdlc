@@ -181,7 +181,7 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
     - `hooks/guard-files.sh`, `hooks/guard-read.sh` (modify): the two-form checks (R-12).
   - **Test first:** the new table rows return the unresolved path today; the guard cases exit 0 (the base code: 2).
   - Covers: AC-6
-- [ ] **S9**: Non-regular pattern lists fail fast.
+- [x] **S9**: Non-regular pattern lists fail fast.
   - **Files:**
     - `tests/test_shell_hooks.py` (modify): `PatternListErrors.test_glob_match_non_regular_list` (a FIFO made with
       `mkfifo`, a symlink to `/dev/zero`, a directory → status 2; each run with a 10 s subprocess timeout, so a hang
