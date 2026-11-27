@@ -1187,8 +1187,9 @@ class GuardFailClosed(PluginCopyCase):
         self.assertFailClosed(self.guard("guard-bash.sh", {"tool_input": {"command": "rm -rf /"}}), "guard-bash", 1)
 
     def test_unexpected_exit_127(self):
-        """E2: a missing `realpath` (127) in guard-files' plugin check."""
-        self.stub("realpath", 127)
+        """E2: a command that exits 127 (as a missing one does). The original E2 stubbed `realpath`, which the guards no
+        longer use (0020 S6), so this stubs `cat`, which every guard runs to read its input."""
+        self.stub("cat", 127)
         write = {"tool_name": "Write", "tool_input": {"file_path": str(self.home / ".bashrc"), "content": "x"}}
         self.assertFailClosed(self.guard("guard-files.sh", write), "guard-files", 127)
 
