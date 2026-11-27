@@ -1448,10 +1448,14 @@ class GuardFailClosed(PluginCopyCase):
                 time.sleep(0.4)
                 proc.send_signal(getattr(signal, f"SIG{sig}"))
                 try:
-                    out, err = proc.communicate(timeout=15)
+                    proc.wait(timeout=15)  # not communicate(): stdin is already closed, which Python 3.12 rejects there
                 except subprocess.TimeoutExpired:
                     os.killpg(proc.pid, signal.SIGKILL)
+                    proc.wait()
                     self.fail(f"{name} still running 15 s after SIG{sig}")
+                err = proc.stderr.read()
+                proc.stdout.close()
+                proc.stderr.close()
                 self.assertEqual(proc.returncode, 2, err)
                 self.assertIn(f"stopped by a signal ({sig})", err)
                 self.assertIn(f"BLOCKED [G-FAIL-05] by {name.removesuffix('.sh')}", err)
