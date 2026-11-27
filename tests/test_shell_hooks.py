@@ -2168,6 +2168,11 @@ class RealPath(PluginCopyCase):
                 self.assertIn(self.CANT, r.stderr)
                 self.assertIn("can't be resolved (see the reason above)", r.stderr)
                 self.assertNotIn("the plugin or its environment is broken", r.stderr)
+                # 0020 S18 (review round 3): the Procedure names every reason real_path can give (R-12).
+                self.assertIn(
+                    "a symlink loop, a parent that isn't a searchable directory, a newline, a link under /proc, or a path of 1024 bytes or more can't be checked",
+                    r.stderr,
+                )
 
     @unittest.skipUnless(os.path.exists("/proc/self/root"), "needs /proc")
     def test_guard_proc_and_long_paths(self):
