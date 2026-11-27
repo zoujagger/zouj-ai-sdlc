@@ -24,7 +24,10 @@ status (`G-FAIL-02`), when the secret-read scan can't run (`G-FAIL-03`), on any 
 didn't go through `_guard_allow`, a TERM/INT/HUP signal, or a path it can't resolve (`G-FAIL-05`, with the status, the
 signal or the path), and when a pattern list isn't a readable regular file (it can't be read; it's a FIFO, a device or
 a directory; it's over 1 MiB) or its path can't be resolved (`G-FAIL-06`; an absent optional list still means no
-rule). Not covered: SIGKILL, and a hook script that can't start or times out, still let the call through.
+rule). Not covered, so these still let the call through: SIGKILL; a stream of signals, or any signal other than a
+single TERM, INT or HUP, including one the agent sends to the guard processes; a pattern list swapped by another
+process between the guard's checks and its read, which can hold the guard until the hook times out; and a hook script
+that can't start or times out.
 
 ## Components
 | Kind | Location | Contents |

@@ -27,7 +27,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
     reaches a plugin, toolchain or secret path. A path that can't be resolved (a loop, a parent that isn't a
     searchable directory, a newline) blocks with `G-FAIL-05` and says so, and so does a path through a link under
     `/proc` (`/proc/self`, `/proc/thread-self`, `/dev/fd`: its target depends on the process that reads it) or one
-    whose resolved form reaches 1024 bytes, missing parts included (where a later link could hide).
+    whose resolved form reaches 1024 bytes, missing parts included (where a later link could hide). A Glob `pattern`
+    or Grep `glob` is checked against that limit only where it is looked up on disk, since its tail never exists.
   - **Pattern lists that aren't readable regular files** (a FIFO, a device, a directory, or a link to one) or that are
     over 1 MiB block with `G-FAIL-06` before `cat` reads them; a FIFO, or a huge sparse list, used to hang the guard
     until the hook timed out (or read as an empty list).
