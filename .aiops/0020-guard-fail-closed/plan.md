@@ -354,7 +354,7 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
   - **Files:** none. Results in the Deviation log; then stop for the human.
   - **Test first:** none; this step is the verification.
   - Covers: AC-5, AC-6
-- [ ] **S27**: A budget for the whole walk (review round 6, 40e0ba9).
+- [x] **S27**: A budget for the whole walk (review round 6, 40e0ba9).
   - **Tests (red first):** a chain of 40 links (`L_i` → `L_{i+1}/` + about 4 KB of `x/../`) built in the fixture:
     `real_path` on `L1/x` → status 1, "too long to check (over 8192 bytes)", within 15 s; guard level, each under a
     15 s bound → `G-FAIL-05`: Read `L1/x`, Grep with `path` and `glob` through the chain, Write `L1/x`. A chain of 3
