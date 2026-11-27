@@ -27,13 +27,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
     reaches a plugin, toolchain or secret path. A path that can't be resolved (a loop, a parent that isn't a
     searchable directory, a newline) blocks with `G-FAIL-05` and says so, and so does a path through a link under
     `/proc` (`/proc/self`, `/proc/thread-self`, `/dev/fd`: its target depends on the process that reads it) or one
-    whose resolved form reaches 1024 bytes (where a later link could hide).
+    whose resolved form reaches 1024 bytes, missing parts included (where a later link could hide).
   - **Pattern lists that aren't readable regular files** (a FIFO, a device, a directory, or a link to one) or that are
     over 1 MiB block with `G-FAIL-06` before `cat` reads them; a FIFO, or a huge sparse list, used to hang the guard
     until the hook timed out (or read as an empty list).
   - **An empty `file_path`** (NotebookEdit has none) skips the path checks again, as before 0020.
 
-  SIGKILL, and a hook that can't start or times out, are not covered. Tested on Linux; macOS is not verified yet.
+  Not covered: SIGKILL, a stream of signals or any signal other than a single TERM, INT or HUP (including one the
+  agent sends to the guard processes), a pattern list swapped by another process between the guard's checks and its
+  read (which can still hold the guard until the hook times out), and a hook that can't start or times out. Tested on
+  Linux; macOS is not verified yet.
 
 ## [0.2.1] - 2026-11-25
 
