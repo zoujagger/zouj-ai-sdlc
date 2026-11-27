@@ -1207,7 +1207,9 @@ class GuardFailClosed(PluginCopyCase):
             with self.subTest(name):
                 r = self.guard(name, payloads[name])
                 self.assertId(r, name.removesuffix(".sh"), "G-FAIL-05")
-                self.assertRegex(r.stderr, r"exit [1-9]")
+                # bash 5.3 reports the failed `source` as exit 1; Bash 3.2 reports it to the EXIT trap as status 0,
+                # which only the explicit allow (0020 S5) turns into a block. Either way the message says which.
+                self.assertRegex(r.stderr, r"exit [1-9]|exited 0 without an explicit allow")
 
     def test_unset_home(self):
         """E6: `set -u` stops guard-files on an unset HOME (outside-repo branch)."""
