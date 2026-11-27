@@ -27,7 +27,10 @@ approved-sha256: 4d54eddbd16763588672c0a3a77ce45ca7496f958402f7ab4e9fe2619b40e73
      Amended a fourth time 2026-11-27 after review round 3 (ebf9b23, CHANGES_REQUESTED): the 1024-byte check covers
      every component, missing ones included (R-11, so AC-6's wording holds); `path_error` names every reason (R-12);
      the E7, time-of-check and Signals flags state what the code does; the pattern-list swap race and agent-sent
-     signals recorded for the future intent. -->
+     signals recorded for the future intent.
+     Amended a fifth time 2026-11-27 after review round 4 (2e09b74, PASS 96 with four MINOR items): a pattern mode in
+     `real_path` for Glob `pattern` and Grep `glob`, whose tail never exists, so the 1024-byte limit applies there only
+     to the parts looked up on disk (R-11, AC-6, the "Not exhaustive" flag); S17 had made long patterns a false block. -->
 
 ## Summary
 Claude Code blocks a PreToolUse call only on exit 2; any other non-zero exit lets the call through. The five
@@ -104,7 +107,10 @@ EXIT trap as status 0, and `guard-files`/`guard-read` resolve paths with a porta
     parent inside a missing part; a name: **first**, a candidate `prefix/name` of **1024 bytes or more** fails, whether
     or not it exists and before the searchable-directory check (`lstat` could fail with ENAMETOOLONG and hide a later
     link; 1024 is macOS's PATH_MAX and below Linux's; bytes are counted, not characters, with `LC_ALL=C`; a genuinely
-    new path that long is refused too, which is rare and fails closed);
+    new path that long is refused too, which is rare and fails closed; **pattern mode** (`real_path <path> pattern`, used
+    by `guard-read` only for Glob `pattern` and Grep `glob`, whose tail never exists): the limit applies only to
+    candidates looked up on disk, i.e. outside a missing part, so every `lstat` still gets fewer than 1024 bytes;
+    everything else, the `/proc`, newline, loop and parent rules included, is the same in both modes);
     when `prefix/name` is a
     symlink **under `/proc/`** it fails (its target depends on the process that reads it: `/proc/self`,
     `/proc/thread-self`, `/proc/<n>/…`; `/dev/fd` is a link into `/proc/self/fd`, so it is caught on the way); any
@@ -189,8 +195,9 @@ EXIT trap as status 0, and `guard-files`/`guard-read` resolve paths with a porta
   path can't be resolved, after the `can't resolve` reason. No resolution failure falls back to the unresolved path.
   A path through a symlink under `/proc/` (including `/proc/self`, `/proc/thread-self`, `/proc/<n>/…`, and `/dev/fd`,
   which links there), whose target depends on the process that reads it, and a path whose resolved form reaches 1024
-  bytes, block with `G-FAIL-05` after a `can't resolve` reason. Guard-level tests also cover a newline in `file_path`
-  and a lexical-only route into the plugin.
+  bytes, block with `G-FAIL-05` after a `can't resolve` reason. For a Glob `pattern` or a Grep `glob`, whose tail never
+  exists, the 1024-byte limit applies only to the parts looked up on disk; a long pattern is checked as before 0020
+  S17. Guard-level tests also cover a newline in `file_path` and a lexical-only route into the plugin.
 
 ## Data model
 None (no changes)
@@ -242,7 +249,9 @@ resolve '<path>': <reason>` to stderr and returns 1 [AC-6].
 - ⚠️ **Not exhaustive:** the path cases are the ones listed in AC-6 and tested on Linux (GNU and BusyBox tools);
   macOS's `readlink`, `cat`, `head` and `/bin/bash` are not run. Round 2 found two classes the fuzzing missed and R-11
   now refuses: links under `/proc/` (resolved in the wrong process) and resolved paths long enough for `lstat` to
-  fail. The 1024-byte limit can block a genuine path that long (fail closed, rare). (zoujagger)
+  fail. The 1024-byte limit can block a genuine path that long (fail closed, rare). Glob `pattern` and Grep `glob` are
+  exempt from the limit inside their missing tail (pattern mode, R-11): no `lstat` happens there, and S17's wider rule
+  made a 1200-byte pattern a false `G-FAIL-05` block (review round 4). (zoujagger)
 - **Out of scope, recorded for a future intent (W17):** `guard-files` checks `secret-paths` and `protected-paths`
   against the unresolved relative path, so a Write through a repo symlink to a secret or protected file isn't blocked
   by them. Exists today; unchanged by 0020. Also for that intent, both found in the 0020 review and existing before

@@ -299,6 +299,37 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
   - **Files:** none. Results in the Deviation log; then a fourth `/zouj-ai-sdlc:review 0020`.
   - **Test first:** none; this step is the verification.
   - Covers: AC-5, AC-6
+- [ ] **S20**: Long Glob/Grep patterns are checked as before S17 (review round 4, 2e09b74).
+  - **Tests (red first):** in `RealPath`, a 1200-byte Glob `pattern` and a 1200-byte Grep `glob` → exit 0; a long
+    pattern whose `..` collapse it onto a project secret → `G-SEC-06`; a pattern under a real directory more than 1024
+    bytes deep (through `long_link`) → `G-FAIL-05`; a `real_path` row: pattern mode on 1500 bytes of missing components
+    → status 0, while the default mode still fails. The existing `file_path` and Grep `path` cases stay as they are.
+  - **Code:** `hooks/lib.sh` `real_path <path> [pattern]`: in pattern mode the length check runs only when the
+    candidate is outside a missing part; `hooks/guard-read.sh` passes `pattern` to its two `real_path` calls for the
+    Glob `pattern` and Grep `glob` fields only.
+  - **Files:** `tests/test_shell_hooks.py`, `hooks/lib.sh`, `hooks/guard-read.sh`.
+  - Covers: AC-6
+- [ ] **S21**: The multi-byte length row doesn't depend on `C.UTF-8`.
+  - **Test:** the row tries `C.UTF-8`, `C.utf8`, `en_US.UTF-8`, `en_US.utf8` and uses the first in which bash counts
+    `€` as one character (a probe); with none, it is skipped with that reason (bash can't count characters, so nothing
+    can regress). Shown red on a scratch copy of `lib.sh` without `LC_ALL=C`, under Bash 3.2 (Docker) and bash 5.3.
+  - **Files:** `tests/test_shell_hooks.py`.
+  - **Test first:** the mutation run is the red evidence (the production code doesn't change); logged.
+  - Covers: AC-6
+- [ ] **S22**: Docs state the residuals and the pattern exception.
+  - **Docs:** `docs/enforcement.md` "Not covered" names what the spec and CHANGELOG name (SIGKILL; a stream of signals
+    or any signal other than a single TERM/INT/HUP, one the agent sends included; a pattern list swapped between the
+    checks and the read; a hook that can't start or times out), claiming no deferred weakness fixed; `CHANGELOG.md`
+    names the pattern exception to the 1024-byte rule.
+  - **Files:** `docs/enforcement.md`, `CHANGELOG.md`.
+  - **Test first:** none (docs only).
+  - Covers: AC-6
+- [ ] **S23**: Prove the corrections.
+  - **Commands:** the focused classes, `make check`, `make validate`, the Bash 3.2 suite (as S19) and bash 5.3; the final
+    diff inspected for unintended changes. If Docker can't run, the Bash 3.2 part is recorded as not verified.
+  - **Files:** none. Results in the Deviation log; then stop for the human (no new review is started by the agent).
+  - **Test first:** none; this step is the verification.
+  - Covers: AC-5, AC-6
 
 ## Risks
 | Risk | Likelihood | Impact | Mitigation |
@@ -328,8 +359,8 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
 | AC-2 | `tests/test_shell_hooks.py::PatternListErrors` (status contract, no fall-through, `is_test_path`, six call sites × two list locations, absent lists unchanged); S9: `test_glob_match_non_regular_list`, `test_fifo_list_at_a_call_site`; S11: `test_list_absent_relative_path`; S14: `test_glob_match_oversized_list`, `test_oversized_list_at_a_call_site` | unit + integration | read errors, non-regular and oversized lists fail closed through every caller; absent lists unchanged |
 | AC-3 | `tests/test_shell_hooks.py::ParserStatus::test_failing_parser_reports_its_status`, `test_missing_parser_keeps_its_message`; `Ids::test_fail_closed_paths_carry_ids` | integration | the parser status in G-FAIL-02 |
 | AC-4 | `GuardFailClosed::test_normaliser_before_source_and_no_err_trap`, `test_intentional_exits_unchanged`, `test_explicit_allow_structure`; `RealPath::test_no_realpath_in_hooks`; `PatternListErrors::test_last_line_without_newline_matches`, `test_matching_equivalent_on_shipped_lists`; S10: `RealPath::test_empty_file_path_is_allowed`; the existing suite; `tests/test_rules.py::Coverage` | unit + structure | exits unchanged (an empty `file_path` too), flag/allow/trap placement, no bare `exit 0`/`exec`/ERR trap/`realpath`, matching identical but for the last line |
-| AC-5 | S7, S12, S16 and S19 commands (`make check`, `make validate`, `bash -n` and the classes under `bash:3.2` as non-root and under bash 5.3) | repo + container | green on Linux bash 5.3 and Bash 3.2 |
-| AC-6 | `tests/test_shell_hooks.py::RealPath::test_real_path_table`, `test_real_path_failures`, `test_guard_files_decisions_without_gnu_realpath`, `test_guard_read_decisions_without_gnu_realpath`; S8: `test_lexical_path_table`, `test_guard_files_reappearing_symlinks`, `test_guard_files_lexical_form`, `test_guard_read_reappearing_and_lexical`; S11: `test_unresolvable_path_message`; S13: `test_guard_proc_and_long_paths`, `test_guard_newline_and_lexical_plugin` (and the new `test_real_path_failures` rows); S17: the missing-tail and multi-byte rows, the missing-tail Write; S18: the Procedure wording; S7, S12, S16 and S19 under Bash 3.2 | unit + integration | the same decisions without GNU `realpath`, reappearing components included; either path form blocks; loops, bad parents, newlines, `/proc` links and over-long paths block with a clear message; no unresolved fallback |
+| AC-5 | S7, S12, S16, S19 and S23 commands (`make check`, `make validate`, `bash -n` and the classes under `bash:3.2` as non-root and under bash 5.3) | repo + container | green on Linux bash 5.3 and Bash 3.2 |
+| AC-6 | `tests/test_shell_hooks.py::RealPath::test_real_path_table`, `test_real_path_failures`, `test_guard_files_decisions_without_gnu_realpath`, `test_guard_read_decisions_without_gnu_realpath`; S8: `test_lexical_path_table`, `test_guard_files_reappearing_symlinks`, `test_guard_files_lexical_form`, `test_guard_read_reappearing_and_lexical`; S11: `test_unresolvable_path_message`; S13: `test_guard_proc_and_long_paths`, `test_guard_newline_and_lexical_plugin` (and the new `test_real_path_failures` rows); S17: the missing-tail and multi-byte rows, the missing-tail Write; S18: the Procedure wording; S20: the long Glob/Grep pattern cases and the pattern-mode row; S21: the locale-probed multi-byte row; S7, S12, S16, S19 and S23 under Bash 3.2 | unit + integration | the same decisions without GNU `realpath`, reappearing components included; either path form blocks; loops, bad parents, newlines, `/proc` links and over-long paths block with a clear message; no unresolved fallback |
 
 ## Deviation log
 | Date | Step | Deviation from plan | Reason | Commit |
@@ -354,3 +385,4 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
 | 2026-11-27 | S16 | Results. **Bash 3.2** (`bash:3.2`, GNU bash 3.2.57 musl, BusyBox `readlink` and `head`, no `realpath -m`; python3 3.12.16, jq 1.8.2, git, ssh-keygen and make added by `apk`; `/bin/bash` linked; tests run as uid 65534 on a read-only `git archive` export of 06ea7ce): `bash -n` OK on the five guards and `lib.sh`; `GuardFailClosed`, `PatternListErrors`, `ParserStatus`, `RealPath`, `Ids`, `ShellHooks`: 80 tests OK, none skipped (the mode-000, signal, `/proc` and oversized-list cases ran). **bash 5.3.9** (host): the same 80 tests OK; `make check` 625 tests OK, 3 skipped (`test_playbook` `CommandWalk`/`CoreWalk`/`Mutation.test_detection_changes_only_the_makefile`, run once on `Playbook` by design; unrelated); `make validate` passed with the existing root `CLAUDE.md` warning. `grep`: no bare `exit 0` and no `exec` in the five guards; no `realpath` in `hooks/`; four `trap` lines per guard. Scope (`git diff --name-only <merge-base>...HEAD`): S1-S15's files, `.aiops/0020-*`, and the README/docs fixes logged above. **Not verified:** native macOS (`/bin/bash` 3.2, BSD `cat`, `head`, `readlink`); SIGKILL, and a hook that can't start or times out (outside 0020) | the verification itself | 06ea7ce |
 | 2026-11-27 | S17-S19 | Round-3 review CHANGES_REQUESTED (ebf9b23, 90/100): S17-S19 added; spec R-11 (the length check first, missing parts included), R-12 (the Procedure names every reason) and the E7, time-of-check and Signals flags amended; the pattern-list swap race (f) and agent-sent signals (g) deferred to the future intent by zoujagger's decision | AC-6 partial on its wording; three flags overstated two pre-existing MEDIUMs | (this commit) |
 | 2026-11-27 | S19 | Results. **Bash 3.2** (`bash:3.2`, GNU bash 3.2.57 musl, BusyBox tools, no `realpath -m`; packages by `apk`; `/bin/bash` linked; uid 65534; read-only `git archive` export of 408bc80): `bash -n` OK on the five guards and `lib.sh`; the six classes: 80 tests OK, none skipped. **bash 5.3.9**: the same 80 OK; `make check` 625 OK, 3 skipped (the inherited `test_playbook` ones, by design); `make validate` passed (existing root `CLAUDE.md` warning). `grep`: no bare `exit 0`, no `exec`, no `realpath`, four `trap` lines per guard. Scope: unchanged from S16. **Not verified:** native macOS; SIGKILL, signal streams, a swapped list, and hooks that can't start or time out (recorded residuals) | the verification itself | 408bc80 |
+| 2026-11-27 | S20-S23 | Review round 4 PASS 96 (2e09b74) with four MINOR items, corrected by zoujagger's decision: S20-S23 added; spec R-11, AC-6 and the "Not exhaustive" flag amended for pattern mode (S17 had made Glob/Grep patterns of 1024+ bytes a false `G-FAIL-05` block, reproduced: rc 2 at HEAD, rc 0 before S17 and at the base). The fourth item: the S17/S18 red commits (128c51e, 102962e) carry no `Red:` trailer; history is not rewritten for it; two reviewers independently re-ran both from `git archive` exports and reproduced the expected failures (3 for S17, 2 for S18) | review round 4 | (this commit) |
