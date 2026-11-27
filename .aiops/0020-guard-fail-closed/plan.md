@@ -198,7 +198,7 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
     - `hooks/guard-files.sh` (modify): the empty-path skip (spec R-12).
   - **Test first:** fails today with `G-TOOL-04`.
   - Covers: AC-4
-- [ ] **S11**: Messages and clean-ups.
+- [x] **S11**: Messages and clean-ups.
   - **Files:**
     - `tests/test_shell_hooks.py` (modify): `GuardFailClosed.test_signal_is_reported` (SIGTERM to a guard paused by an
       injected `sleep` → exit 2, "stopped by a signal (TERM)"); `RealPath.test_unresolvable_path_message` (a loop →
