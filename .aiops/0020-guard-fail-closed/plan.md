@@ -190,7 +190,7 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
     - `hooks/lib.sh` (modify): `[[ -f "$file" ]] || return 2` in `glob_match` before `cat` (spec R-3).
   - **Test first:** the FIFO and `/dev/zero` cases time out today.
   - Covers: AC-2
-- [ ] **S10**: An empty file_path skips path resolution.
+- [x] **S10**: An empty file_path skips path resolution.
   - **Files:**
     - `tests/test_shell_hooks.py` (modify): `RealPath.test_empty_file_path_is_allowed`: the repo's parent directory put
       on PATH as a writable directory; a `NotebookEdit` payload (no `file_path`) and a Write with `file_path: ""` →
