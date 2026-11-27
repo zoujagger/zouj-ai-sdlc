@@ -5,9 +5,9 @@ status: Approved
 spec: ./spec.md
 created: 2026-11-26
 approved-by: zoujagger <ulrichjagger@gmail.com>
-approved-at: 2026-11-27T09:01:10Z
+approved-at: 2026-11-27T10:30:03Z
 approved-via: cli
-approved-sha256: d5e3691322bd64ae5fef1117720f7008e5ec57c17ddb461e118285baab22f74d
+approved-sha256: db6dd57446c49dbb9e4d3375c0cae73d51d4e1186edb41116990c514e5b30ae9
 ---
 
 # Plan: Bash guards fail closed on internal errors (F8)
