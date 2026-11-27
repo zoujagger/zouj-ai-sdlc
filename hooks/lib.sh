@@ -168,11 +168,14 @@ from sdlc_engine.rules import allowed; sys.exit(0 if allowed(sys.argv[2], sys.ar
 # prefix exists, text inside a missing part); a name that is a symlink is replaced by its target (read with
 # `readlink`; a relative target counts from the prefix) and the walk goes on through it, at most 40 links; an existing
 # name extends the prefix; a missing one is kept as text, only below a searchable directory. Every component is
-# checked, also after a `..` leaves a missing part, so `missing/../<link>` resolves through the link. On failure:
+# checked, also after a `..` leaves a missing part, so `missing/../<link>` resolves through the link. A link under
+# /proc fails (its target depends on the process that reads it: /proc/self, /proc/thread-self, /proc/<n>/..., and
+# /dev/fd, which links there), and so does a candidate of 1024 bytes or more (lstat could fail with ENAMETOOLONG and
+# hide a later link; 1024 is macOS's PATH_MAX, below Linux's) (0020 S13). On failure:
 # status 1, nothing on stdout, and "zouj-ai-sdlc: can't resolve '<path>': <reason>" on stderr. Never a truncated or
 # unresolved path.
 real_path() {
-  local in=$1 rest prefix="" comp q t n=0 missing=0 nl=$'\n'
+  local in=$1 rest prefix="" comp q t n=0 missing=0 nl=$'\n' LC_ALL=C   # C: ${#q} counts bytes
   _real_path_fail() { printf "zouj-ai-sdlc: can't resolve '%s': %s\n" "$1" "$2" >&2; }
   case $in in *"$nl"*) _real_path_fail "$1" "the path contains a newline"; return 1 ;; esac
   [[ "$in" == /* ]] || in="$PWD/$in"
@@ -194,7 +197,13 @@ real_path() {
       _real_path_fail "$1" "'${prefix:-/}' is not a searchable directory"; return 1
     fi
     q="$prefix/$comp"
+    if (( ${#q} >= 1024 )); then
+      _real_path_fail "$1" "the resolved path is too long to check (1024 bytes or more)"; return 1
+    fi
     if [[ -L "$q" ]]; then
+      if [[ "$q" == /proc/* ]]; then
+        _real_path_fail "$1" "a link under /proc depends on the process that reads it"; return 1
+      fi
       n=$((n + 1))
       if [[ $n -gt 40 ]]; then _real_path_fail "$1" "too many levels of symbolic links"; return 1; fi
       t=$(readlink "$q" && printf .) || { _real_path_fail "$1" "readlink failed"; return 1; }
