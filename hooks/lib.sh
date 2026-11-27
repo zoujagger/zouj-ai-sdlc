@@ -177,9 +177,9 @@ from sdlc_engine.rules import allowed; sys.exit(0 if allowed(sys.argv[2], sys.ar
 # /dev/fd, which links there), and so does a candidate of 1024 bytes or more, checked first and inside a missing part
 # too (lstat could fail with ENAMETOOLONG and hide a later link; 1024 is macOS's PATH_MAX, below Linux's) (0020 S13,
 # S17). An input of more than 4096 bytes (Linux's PATH_MAX) fails before the walk, which copies the rest of the string
-# for each component and so takes time quadratic in its length (0020 S24). `real_path <path> pattern` (for a Glob pattern or a Grep glob, whose tail never exists): the limit applies only
-# to candidates looked up on disk, outside a missing part, so every lstat still gets fewer than 1024 bytes (0020 S20).
-# On failure:
+# for each component and so takes time quadratic in its length (0020 S24). `real_path <path> pattern` (for a Glob
+# pattern or a Grep glob, whose tail never exists): the limit applies only to candidates looked up on disk, outside a
+# missing part, so every lstat still gets fewer than 1024 bytes (0020 S20). On failure:
 # status 1, nothing on stdout, and "zouj-ai-sdlc: can't resolve '<path>': <reason>" on stderr. Never a truncated or
 # unresolved path.
 real_path() {
