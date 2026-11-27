@@ -34,7 +34,11 @@ approved-sha256: 926f34ca6179e933f7e0574bd96416f1ea4df3519351b6016856188a7026e12
      Amended a sixth time 2026-11-27 after review round 5 (c5056b2, CHANGES_REQUESTED 93): `real_path` and
      `lexical_path` refuse an input over 4096 bytes before walking it, in both modes, because their walk is quadratic
      in the input's length and a long input made a path guard run until the hook timed out (R-11, AC-6, E7); the
-     pre-existing Glob `path`/`pattern` gap recorded as (h). -->
+     pre-existing Glob `path`/`pattern` gap recorded as (h).
+     Amended a seventh time 2026-11-27 after review round 6 (40e0ba9, CHANGES_REQUESTED 86): `real_path` caps the input
+     plus every symlink target it splices in at 8192 bytes (a link chain re-grew the walk past the input bound); the
+     guards bound a raw path before any path work, and guard-bash a token under the test lock; guard-bash reads each
+     test-paths list once per run (R-3, R-6); echoed paths are truncated; E7 corrected. -->
 
 ## Summary
 Claude Code blocks a PreToolUse call only on exit 2; any other non-zero exit lets the call through. The five
@@ -82,14 +86,19 @@ EXIT trap as status 0, and `guard-files`/`guard-read` resolve paths with a porta
   hang the guard until the hook times out); then the size, without reading the whole file:
   `size=$(head -c 1048577 < "$file" | wc -c) || return 2; (( size <= 1048576 )) || return 2` (a list over 1 MiB,
   such as a sparse file of any apparent size, is refused at once); then `content=$(cat < "$file") || return 2`; the
-  loop reads `<<<"$content"`. Status contract: **0** match, **1** no match or absent, **2** read error.
+  loop reads `<<<"$content"`. Status contract: **0** match, **1** no match or absent, **2** read error. It is built
+  from two parts (0020 S29): **`read_list <file>`** prints a list's content with those checks and statuses (1 and no
+  output when absent), and **`match_list <rel>`** runs the loop on content given on stdin; `glob_match` is read then
+  match, unchanged for its callers.
 - **R-4: `config_match`** returns 0 on a match in `$PLUGIN_ROOT/defaults/<name>`, 2 at once on an error there, and
   only on 1 consults `<root>/.aiops/config/<name>`, returning its status. Written with `|| rc=$?`, safe under `set -e`.
 - **R-5: `is_test_path`** returns `config_match`'s status unchanged.
 - **R-6: the call sites.** Each of `guard-read.sh` (secret-paths), `guard-files.sh` (secret-paths, protected-paths,
   toolchain-paths), `guard-tests.sh` (test-paths) and `guard-bash.sh` (test-paths, in the test-lock loop) captures the
   status (`rc=0; hit=$(…) || rc=$?`), calls `list_error <hook> <list>` when `rc > 1`, and keeps its existing block
-  on `rc == 0`. The `protected-paths` check still runs only when `aiops_enabled`.
+  on `rc == 0`. The `protected-paths` check still runs only when `aiops_enabled`. **`guard-bash.sh`** reads each
+  test-paths list once per run, before its token loop (`read_list`, `list_error` on status 2), and matches every token
+  against that content, so a long command costs one read per list, not one per token (review round 6).
 - **R-7: `list_error <hook> <list>`** (new, `hooks/lib.sh`): prints
   `BLOCKED [G-FAIL-06] by <hook>: the pattern list '<list>' isn't a readable regular file, so the guard fails closed.`
   (it names a list that can't be read, isn't a regular file, is over 1 MiB, or whose path can't be resolved) and
@@ -118,7 +127,10 @@ EXIT trap as status 0, and `guard-files`/`guard-read` resolve paths with a porta
     walk**, in both modes, an input of **more than 4096 bytes** (Linux's PATH_MAX; bytes, with `LC_ALL=C`) fails with
     "the path is too long to check (over 4096 bytes)": the walk copies the rest of the string for each component, so
     its time grows with the square of the input's length, and an unbounded input could hold the guard until the hook
-    times out;
+    times out; **during the walk**, the input's length plus the length of every symlink target spliced into it may not
+    exceed **8192 bytes**, else it fails with "the path and its link targets are too long to check (over 8192 bytes)"
+    (a chain of up to 40 links with 4 KB targets would otherwise re-grow the walk to about 160 KB; within the budget
+    one walk takes about a second at most);
     when `prefix/name` is a
     symlink **under `/proc/`** it fails (its target depends on the process that reads it: `/proc/self`,
     `/proc/thread-self`, `/proc/<n>/…`; `/dev/fd` is a link into `/proc/self/fd`, so it is caught on the way); any
@@ -138,7 +150,15 @@ EXIT trap as status 0, and `guard-files`/`guard-read` resolve paths with a porta
 - **R-12: the call sites.**
   - **`lexical_path <path>`** (new, `hooks/lib.sh`): makes the path absolute from `$PWD` and removes `//`, `.` and
     `..` as text, with no filesystem access (the form Claude Code's path normalisation gives before the kernel follows
-    links). An input of more than 4096 bytes fails before the walk, as in `real_path`.
+    links). An input of more than 4096 bytes fails before the walk, as in `real_path`. Its output (the root plus the
+    input) goes to `real_path`, so a relative input just under 4096 bytes can still be refused under a long project
+    root (fails closed).
+  - **The raw input** (0020 S28): `guard-files.sh` and `guard-tests.sh` check a non-empty `file_path` against 4096
+    bytes before `rel_path` or any list match (`path_bound <hook> <path>`, new in `hooks/lib.sh`: the `can't resolve`
+    reason, then `path_error`); `guard-bash.sh`, under the test lock, refuses a token over 4096 bytes the same way.
+    `rel_path`'s prefix strip is quadratic in its input too.
+  - **Echoed paths** (0020 S30): every `can't resolve` reason and `path_error` print at most the first 200 bytes of a
+    path, then `…`.
   - **`guard-files.sh`:** `plugin_real=$(real_path "$PLUGIN_ROOT")`, `root_real=$(real_path "$root")`,
     `home_real=$(real_path "$HOME")`, each writable PATH directory resolved with `real_path` **before** the comparison
     (never inside `[[ … ]]`), and **two forms of the target**: `path_real=$(cd "$root" && real_path "$path")` and
@@ -152,8 +172,8 @@ EXIT trap as status 0, and `guard-files`/`guard-read` resolve paths with a porta
   - **A resolution failure** is caught at the call site: `x=$(…) || path_error <hook> "<path>"`. `path_error` (new,
     `hooks/lib.sh`) prints `BLOCKED [G-FAIL-05] by <hook>: the path '<path>' can't be resolved (see the reason above),
     so it fails closed.` and `Procedure: check the path: a symlink loop, a parent that isn't a searchable directory,
-    a newline, a link under /proc, or a path of 1024 bytes or more can't be checked. (details: \`sdlc why
-    G-FAIL-05\`)`, then exits 2; it is called only at a guard's top level. No fallback to the unresolved path; no
+    a newline, a link under /proc, a path of 1024 bytes or more, or a link chain too long to walk can't be checked.
+    (details: \`sdlc why G-FAIL-05\`)`, then exits 2; it is called only at a guard's top level. No fallback to the unresolved path; no
     `realpath` call remains in `hooks/`.
 - **R-13: no new dependency.** No Python and no GNU-only tool in the Edit/Write or Read guards for path resolution:
   `real_path` uses bash 3.2 builtins and `readlink` (GNU, BusyBox, macOS).
@@ -179,7 +199,8 @@ EXIT trap as status 0, and `guard-files`/`guard-read` resolve paths with a porta
   non-directory ancestor, a dangling symlink, a symlink loop), when any caller consults it, then the guard exits 2
   with `G-FAIL-06`, and no caller reads that error as a normal non-match (`config_match` doesn't fall through; each
   call site of R-6 fails closed; tests drive an error through every one of them). Given a genuinely absent optional
-  list, or a readable empty one, behaviour is unchanged (E3).
+  list, or a readable empty one, behaviour is unchanged (E3). `guard-bash` under the test lock decides a command of
+  4000 tokens within seconds, and still fails closed on a list error.
 - **AC-3**: Given a JSON parser that fails, when `fail_closed` runs, then the message includes the parser's exit
   status (E4) and the exit is still 2.
 - **AC-4**: Given the existing test suite, then every intentional exit 0 and 2 is unchanged; a structure test shows,
@@ -206,8 +227,10 @@ EXIT trap as status 0, and `guard-files`/`guard-read` resolve paths with a porta
   bytes, block with `G-FAIL-05` after a `can't resolve` reason. For a Glob `pattern` or a Grep `glob`, whose tail never
   exists, the 1024-byte limit applies only to the parts looked up on disk; a long pattern is checked as before 0020
   S17. An input of more than 4096 bytes (a `file_path`, a `path`, a Glob `pattern` or a Grep `glob`) blocks with
-  `G-FAIL-05` within seconds, before either path form is walked. Guard-level tests also cover a newline in `file_path`
-  and a lexical-only route into the plugin.
+  `G-FAIL-05` within seconds, before either path form is walked, and before any list match in `guard-files` and
+  `guard-tests`. A short path through a chain of symlinks whose targets, with the input, exceed 8192 bytes blocks with
+  `G-FAIL-05` within seconds in `guard-read` (Read, and Grep with `path` and `glob`) and `guard-files`. Guard-level
+  tests also cover a newline in `file_path` and a lexical-only route into the plugin.
 
 ## Data model
 None (no changes)
@@ -237,8 +260,12 @@ resolve '<path>': <reason>` to stderr and returns 1 [AC-6].
   a plain FIFO). Recorded for the future intent: one bounded read with a deadline, from which both the size and the
   patterns are taken, would close it. Through a **path**, the agent could also make `guard-read` or `guard-files` run
   until the hook timed out with one long input (`x/../` repeated, then the target: 26.5 s at 40 KB in the round-5
-  review, against 0.4 s at the base); R-11's 4096-byte bound closes that route, and within the bound the walk takes
-  well under the hook timeout. (zoujagger)
+  review, against 0.4 s at the base). R-11's 4096-byte input bound closed the direct route, but a short path through
+  a chain of symlinks with long targets re-grew the walk (204 s through 40 links in the round-6 review, against
+  0.27 s at the base), and `guard-bash` under the test lock read the test-paths lists once per token (0.9 s at the
+  base, 7.3 s at 500 tokens). Round 7's 8192-byte walk budget, the raw-input bound and the single list read close
+  those routes as measured; any guard can still time out on a slow enough host or filesystem, which only
+  `onFailure: "block"` covers. (zoujagger)
 - ⚠️ **macOS unverified:** the design relies on POSIX `cat` exit status; Linux GNU and BusyBox `cat` are verified,
   BSD `cat` and macOS `/bin/bash` are not (intent: Read-error detection). (zoujagger)
 - ⚠️ **Residual "absent" misreads:** a `stat` failure under searchable ancestors (`ENAMETOOLONG`, filesystem faults)
