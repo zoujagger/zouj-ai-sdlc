@@ -1984,18 +1984,37 @@ class RealPath(PluginCopyCase):
                 cases.append(("/dev/fd (a link into /proc/self/fd)", "/dev/fd/x", proc))
         too_long = "the resolved path is too long to check"
         cases.append(("a resolved path of 1024 bytes or more", f"{self.long_link(B)}/x", too_long))
-        # 0020 S17 (review round 3): the limit covers missing parts too, and counts bytes, not characters.
+        # 0020 S17 (review round 3): the limit covers missing parts too (bytes vs characters: test_real_path_counts_bytes).
         cases.append(("1500 bytes of missing components", f"{B}/missing/" + "/".join(["a" * 200] * 7) + "/x", too_long))
-        mb = f"{B}/missing/" + "/".join(["\u20ac" * 80] * 5) + "/x"  # 80 x '€' = 240 bytes, 80 characters
-        self.assertLess(len(mb), 1024)
-        self.assertGreaterEqual(len(mb.encode()), 1024)
-        cases.append(("1024 bytes or more in fewer than 1024 multi-byte characters", mb, too_long))
         for label, path, reason in cases:
             with self.subTest(label):
-                rc, out, err = self.real_path(path, env={"LC_ALL": "C.UTF-8", "LANG": "C.UTF-8"})
+                rc, out, err = self.real_path(path)
                 self.assertEqual((rc, out), (1, ""), err)
                 self.assertIn(self.CANT, err)
                 self.assertIn(reason, err)
+
+    def utf8_locale(self):
+        """A locale in which bash counts '€' as one character, or None. Probed, not assumed: stock macOS has no
+        C.UTF-8, Alpine's musl accepts it without `locale -a` listing it (0020 S21)."""
+        for loc in ("C.UTF-8", "C.utf8", "en_US.UTF-8", "en_US.utf8"):
+            r = subprocess.run(["bash", "-c", 'x=$1; printf %s "${#x}"', "_", "\u20ac"], capture_output=True, text=True,
+                               env={**self.env, "LC_ALL": loc, "LANG": loc})  # fmt: skip
+            if r.stdout == "1":
+                return loc
+        return None
+
+    def test_real_path_counts_bytes(self):
+        """0020 S17/S21: the 1024-byte limit counts bytes, not characters (`local LC_ALL=C` in real_path). Run in a
+        locale where bash counts characters, else a character count couldn't differ from a byte count."""
+        loc = self.utf8_locale()
+        if loc is None:
+            self.skipTest("no locale in which bash counts '€' as one character, so bytes and characters can't differ")
+        mb = f"{self.fx}/missing/" + "/".join(["\u20ac" * 80] * 5) + "/x"  # 80 x '€' = 240 bytes, 80 characters
+        self.assertLess(len(mb), 1024)
+        self.assertGreaterEqual(len(mb.encode()), 1024)
+        rc, out, err = self.real_path(mb, env={"LC_ALL": loc, "LANG": loc})
+        self.assertEqual((rc, out), (1, ""), f"locale {loc}: {err}")
+        self.assertIn("the resolved path is too long to check", err)
 
     def long_link(self, base, target=None):
         """A short link `<base>/t` to a directory nested deep enough that its resolved path passes 1024 bytes; with
