@@ -46,10 +46,12 @@ for field in $fields; do
   v=$(json_get "$field" <<<"$input") || fail_closed guard-read $?
   [[ -z "$v" ]] && continue
   v=${v/#\~/$HOME}
+  mode=""   # a Glob pattern or Grep glob never exists past its literal part: real_path's pattern mode (0020 S20)
+  [[ "$field" == tool_input.glob || "$field" == tool_input.pattern ]] && mode=pattern
   # Check the path as given AND its symlink-resolved target (a docs/x.md -> ../.env link is still .env).
-  real=$(cd "$root" && real_path "$v") || path_error guard-read "$v"   # no fallback (G-FAIL-05)
+  real=$(cd "$root" && real_path "$v" "$mode") || path_error guard-read "$v"   # no fallback (G-FAIL-05)
   lex=$(cd "$root" && lexical_path "$v") || path_error guard-read "$v"   # the form Claude Code reads (0020 S8)
-  lex=$(real_path "$lex") || path_error guard-read "$v"
+  lex=$(real_path "$lex" "$mode") || path_error guard-read "$v"
   # A Grep/Glob path that is a secret directory (~/.ssh, ~/.aws, secrets/) would read everything inside it, so also
   # probe "<path>/x" (not for templates or public keys, which are files).
   candidates=("$v" "$real" "$lex")
