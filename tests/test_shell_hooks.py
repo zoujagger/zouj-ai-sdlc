@@ -2287,6 +2287,31 @@ class RealPath(PluginCopyCase):
                 self.assertId(r, hook.removesuffix(".sh"), "G-FAIL-05")
                 self.assertIn("too long to check (over 8192 bytes)", r.stderr)
 
+    def test_raw_input_bound_before_path_work(self):
+        """0020 S28 (review round 6): rel_path and the list matches run before real_path and are quadratic too, so the
+        guards bound a raw file_path (and guard-bash a token under the test lock) at 4096 bytes before any path work.
+        Before S28: guard-files took 87 s on 1 MB, guard-tests 24 s on 500 KB."""
+        (self.root / ".aiops" / "state" / "test-lock").write_text("x")
+        big = "a/" * (512 * 1024) + "x.py"  # about 1 MB
+        too_long = "the path is too long to check (over 4096 bytes)"
+        cases = [
+            ("guard-files, Write", "guard-files.sh", {"tool_name": "Write", "tool_input": {"file_path": big, "content": "x"}}),
+            ("guard-tests, Write under the lock", "guard-tests.sh", {"tool_name": "Write", "tool_input": {"file_path": big, "content": "x"}}),
+            ("guard-bash, a 1 MB token under the lock", "guard-bash.sh", {"tool_name": "Bash", "tool_input": {"command": f"echo hi > {big}"}}),
+        ]  # fmt: skip
+        for label, hook, payload in cases:
+            with self.subTest(label):
+                r = self.guard(hook, payload, timeout=15)
+                self.assertIsNotNone(r, "the guard was still running after 15 s")
+                self.assertId(r, hook.removesuffix(".sh"), "G-FAIL-05")
+                self.assertIn(too_long, r.stderr)
+        with self.subTest("a 4096-byte file_path isn't refused by the bound"):
+            at = "a/" * 2046 + "x.py"
+            self.assertEqual(len(at), 4096)
+            r = self.guard("guard-files.sh", {"tool_name": "Write", "tool_input": {"file_path": at, "content": "x"}}, timeout=15)
+            self.assertIsNotNone(r)
+            self.assertNotIn(too_long, r.stderr)
+
     def test_guard_long_inputs_block_quickly(self):
         """0020 S24 (review round 5): a 200 KB path or pattern (`x/../` repeated, then the target) blocks with G-FAIL-05
         well inside the hook timeout; before S24 the walk ran for minutes and a timed-out hook lets the call through."""
