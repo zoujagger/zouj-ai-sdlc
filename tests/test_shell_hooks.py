@@ -1668,6 +1668,7 @@ class PatternListErrors(PluginCopyCase):
         self.assertIsNotNone(r, "guard-files still running after 10 s: a FIFO list must not hang it")
         self.assertId(r, "guard-files", "G-FAIL-06")
         self.assertIn("secret-paths", r.stderr)
+        self.assertIn("isn't a readable regular file", r.stderr)  # 0020 S15: a FIFO is not "a list that can't be read"
 
     def test_glob_match_oversized_list(self):
         """0020 S14 (review round 2, the E7 flag): a list over 1 MiB is refused with status 2 before `cat` reads it, sparse
@@ -1813,6 +1814,7 @@ done
                             f.unlink()
                     self.assertId(r, hook.removesuffix(".sh"), "G-FAIL-06")
                     self.assertIn(name, r.stderr)
+                    self.assertIn(f"the pattern list '{name}' isn't a readable regular file", r.stderr)  # 0020 S15
 
     def test_absent_project_lists_keep_todays_behaviour(self):
         """No .aiops/config/<list> (the default) and no .aiops/config/ at all: the guards decide as today."""
