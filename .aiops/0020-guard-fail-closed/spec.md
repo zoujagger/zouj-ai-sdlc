@@ -17,7 +17,10 @@ approved-sha256: 2ba5572105f1bad4e3ea492506cbb39d998013662eeca6586eefdaff650e12b
      approval: option (b) with `cat < file` and `list_absent`, Bash 3.2 verified locally in Docker, G-FAIL-05/06.
      risk: medium because the change touches every always-on safety guard; it only adds blocks.
      Amended 2026-11-27 after the S5 verification failed under Bash 3.2: explicit authorization (R-1, C1-C2),
-     portable path resolution (R-11 to R-13, C3-C4), AC-1/AC-4/AC-5 extended, AC-6 added. -->
+     portable path resolution (R-11 to R-13, C3-C4), AC-1/AC-4/AC-5 extended, AC-6 added.
+     Amended again 2026-11-27 after the review (2d4173a, CHANGES_REQUESTED): component-by-component `real_path` and the
+     lexical-then-physical form (R-11, R-12, AC-6); non-regular lists refused (R-3, AC-2); an empty `file_path` skips
+     path resolution (R-12, AC-4); signals exit 2 (R-1, AC-1); `path_error` wording (R-12); `list_absent` (R-2). -->
 
 ## Summary
 Claude Code blocks a PreToolUse call only on exit 2; any other non-zero exit lets the call through. The five
@@ -44,18 +47,26 @@ EXIT trap as status 0, and `guard-files`/`guard-read` resolve paths with a porta
   - **C1:** every write in the trap is `printf … >&2 || :`, so a closed or broken stderr can't stop it before
     `exit 2`.
 
+  Also before `source`: `trap '_guard_signal TERM' TERM`, and the same for `INT` and `HUP`. `_guard_signal <SIG>`
+  prints `BLOCKED [G-FAIL-05] by <hook>: the guard was stopped by a signal (<SIG>), so it fails closed.` and the
+  `Procedure:` line (both `|| :`), then exits 2; the EXIT trap then sees 2 and adds nothing. SIGKILL can't be trapped.
+
   The 8 intentional successes call `_guard_allow`: `guard-bash` ×2, `guard-files` ×1, `guard-read` ×1,
   `guard-tests` ×2, `guard-deploy` ×2. **C2:** no bare `exit 0` and no `exec` in the five guards; `_guard_allow`
   appears only alone on a line or after a `[[ … ]] ||` / `(( … )) ||` test (never after a command that can fail); no
-  `source … ||` / `if source …`. The trap is self-contained (it can't call `lib.sh`). No ERR trap anywhere. Not added
+  `source … ||` / `if source …`; the only `trap` lines are the EXIT trap and the three signal traps. The trap is
+  self-contained (it can't call `lib.sh`). No ERR trap anywhere. Not added
   to `engine.sh`, `post-edit-format.sh` or `stop-verify.sh`.
 - **R-2: `list_absent <path>`** (new, `hooks/lib.sh`): returns 0 only when the path is not a symlink (`! [[ -L ]]`),
   doesn't exist, and its nearest existing ancestor (walking up with `${d%/*}`) is a searchable directory
-  (`[[ -d && -x ]]`); otherwise 1.
+  (`[[ -d && -x ]]`); otherwise 1. A relative path is first made absolute from `$PWD`; its callers pass absolute
+  paths, and the comment says so.
 - **R-3: `glob_match <rel> <file>`** keeps its output (the matching `<glob> <reason>` line) and its matching loop
   (`while read -r glob rest` with the `#`/blank skip and `[[ "$rel" == $glob ]]`), and changes only its input:
-  if `! [[ -e "$file" ]]`, return 1 when `list_absent` says absent, else 2; then `content=$(cat < "$file") || return
-  2`; the loop reads `<<<"$content"`. Status contract: **0** match, **1** no match or absent, **2** read error.
+  if `! [[ -e "$file" ]]`, return 1 when `list_absent` says absent, else 2; then **`[[ -f "$file" ]] || return 2`**
+  before anything reads it (a FIFO, a socket, a device, a directory, or a symlink to one is never opened, so it can't
+  hang the guard until the hook times out); then `content=$(cat < "$file") || return 2`; the loop reads
+  `<<<"$content"`. Status contract: **0** match, **1** no match or absent, **2** read error.
 - **R-4: `config_match`** returns 0 on a match in `$PLUGIN_ROOT/defaults/<name>`, 2 at once on an error there, and
   only on 1 consults `<root>/.aiops/config/<name>`, returning its status. Written with `|| rc=$?`, safe under `set -e`.
 - **R-5: `is_test_path`** returns `config_match`'s status unchanged.
@@ -76,25 +87,41 @@ EXIT trap as status 0, and `guard-files`/`guard-read` resolve paths with a porta
   `local -n`, `;&`, `${x@Q}`, `{fd}` redirections, negative indices), and never relies on the EXIT trap's `$?` to
   report a fatal shell error (Bash 3.2 reports 0: R-1 handles it by explicit authorization).
 - **R-11: `real_path <path>`** (new, `hooks/lib.sh`), the canonical absolute path in the sense of GNU
-  `realpath -m`:
-  - a relative input is resolved from `$PWD`;
-  - final and intermediate symlinks are followed with `readlink` (no options), relative targets from the link's own
-    directory, the whole path re-walked after each link, at most 40 links;
-  - the existing part is resolved physically (`cd -P -- <dir> && pwd -P`; an existing file through its directory),
-    so `..` crossing existing components follows the filesystem, not the text;
-  - a missing tail is kept and normalised lexically (`.`, `..`), only below an existing **searchable directory**;
+  `realpath -m`, resolved **component by component**:
+  - a relative input is resolved from `$PWD`; the walk starts from `/` and keeps a resolved prefix;
+  - each component in turn: `.` and empty components are skipped; `..` takes the prefix's **physical** parent when
+    the prefix exists (`cd -P -- "$prefix/.." && pwd -P`), else its text parent; a name: when `prefix/name` is a
+    symlink it is replaced by its target (read with `readlink`, no options; a relative target counts from the
+    prefix), the remaining components are appended and the walk restarts (at most 40 links in all); when it exists
+    it becomes the prefix (a directory resolved physically); when it doesn't, the prefix keeps it as text, but only
+    below a **searchable directory**;
+  - every component is checked, including those that exist again after a `..` leaves a missing part, so
+    `missing/../<link>` resolves through the link;
   - the result is printed on one line; status 0.
   - **Failures** return 1, print nothing on stdout, and print `zouj-ai-sdlc: can't resolve '<path>': <reason>` on
     stderr (**C4**), with `<reason>` one of: `too many levels of symbolic links` (a loop); `'<dir>' is not a
     searchable directory` (a non-directory or unsearchable parent above a missing tail); `the path contains a
     newline`; `a symlink target contains a newline` or `a symlink target is empty` (**C3**: never a truncated or
     altered path); `readlink failed`; `cd failed`.
-- **R-12: the call sites.** In `guard-files.sh`: `plugin_real=$(real_path "$PLUGIN_ROOT")`,
-  `root_real=$(real_path "$root")`, `path_real=$(cd "$root" && real_path "$path")`,
-  `home_real=$(real_path "$HOME")`, and each writable PATH directory resolved with `real_path` **before** the
-  comparison (never inside `[[ … ]]`). In `guard-read.sh`: `real=$(cd "$root" && real_path "$v")`. All are plain
-  assignments under `set -e`, so a failure ends the guard and the trap turns it into `G-FAIL-05` after the
-  `can't resolve` line. No fallback to the unresolved path; no `realpath` call remains in `hooks/`.
+- **R-12: the call sites.**
+  - **`lexical_path <path>`** (new, `hooks/lib.sh`): makes the path absolute from `$PWD` and removes `//`, `.` and
+    `..` as text, with no filesystem access (the form Claude Code's path normalisation gives before the kernel follows
+    links).
+  - **`guard-files.sh`:** `plugin_real=$(real_path "$PLUGIN_ROOT")`, `root_real=$(real_path "$root")`,
+    `home_real=$(real_path "$HOME")`, each writable PATH directory resolved with `real_path` **before** the comparison
+    (never inside `[[ … ]]`), and **two forms of the target**: `path_real=$(cd "$root" && real_path "$path")` and
+    `path_lex=$(cd "$root" && real_path "$(lexical_path "$path")")`. G-TOOL-01 and the outside-repo toolchain checks
+    (`toolchain-paths`, `$HOME/bin`, writable PATH directories) run on **each** form, and the guard blocks if **either**
+    matches; "outside the repo" holds if either form is outside. An **empty `$path`** (NotebookEdit has no
+    `file_path`) skips everything from the plugin check to the end of the toolchain checks, as the code before S6 did
+    in effect.
+  - **`guard-read.sh`:** `real=$(cd "$root" && real_path "$v")` and `lex=$(cd "$root" && real_path "$(lexical_path
+    "$v")")`; both, and their `/x` probes, join the candidates checked against `secret-paths`.
+  - **A resolution failure** is caught at the call site: `x=$(…) || path_error <hook> "<path>"`. `path_error` (new,
+    `hooks/lib.sh`) prints `BLOCKED [G-FAIL-05] by <hook>: the path '<path>' can't be resolved (see the reason above),
+    so it fails closed.` and `Procedure: check the path: a symlink loop, a parent that isn't a searchable directory, or a
+    newline can't be checked. (details: \`sdlc why G-FAIL-05\`)`, then exits 2; it is called only at a guard's top
+    level. No fallback to the unresolved path; no `realpath` call remains in `hooks/`.
 - **R-13: no new dependency.** No Python and no GNU-only tool in the Edit/Write or Read guards for path resolution:
   `real_path` uses bash 3.2 builtins and `readlink` (GNU, BusyBox, macOS).
 
@@ -108,10 +135,13 @@ EXIT trap as status 0, and `guard-files`/`guard-read` resolve paths with a porta
   exit that didn't go through `_guard_allow`, including the fatal errors Bash 3.2 reports to the EXIT trap as
   status 0), when it runs, then it exits 2 and stderr names `G-FAIL-05` and the guard (and the original status where
   the shell provides one), also when stderr is closed. An allow inside a subshell, a command substitution or a
-  pipeline doesn't authorize the guard, and an allow flag preset in the environment is ignored. An intentional
-  `_guard_allow` exits 0 and an intentional block exits 2, unchanged (E1, E2, E5, E6, S5 investigation).
+  pipeline doesn't authorize the guard, and an allow flag preset in the environment is ignored. A guard stopped by
+  SIGTERM, SIGINT or SIGHUP exits 2 with a `G-FAIL-05` message naming the signal (SIGKILL and Claude Code's own
+  timeout handling remain residuals). An intentional `_guard_allow` exits 0 and an intentional block exits 2,
+  unchanged (E1, E2, E5, E6, S5 investigation).
 - **AC-2**: Given a pattern list (`defaults/*` or `.aiops/config/*`) that exists but can't be read (can't be opened,
-  is a directory, or the read fails after the open), or whose path can't be resolved (an unsearchable or
+  is a directory, or the read fails after the open), **or isn't a regular file (a FIFO, a socket, a device, a
+  directory, or a symlink to one), which is refused before anything reads it**, or whose path can't be resolved (an unsearchable or
   non-directory ancestor, a dangling symlink, a symlink loop), when any caller consults it, then the guard exits 2
   with `G-FAIL-06`, and no caller reads that error as a normal non-match (`config_match` doesn't fall through; each
   call site of R-6 fails closed; tests drive an error through every one of them). Given a genuinely absent optional
@@ -122,17 +152,21 @@ EXIT trap as status 0, and `guard-files`/`guard-read` resolve paths with a porta
   in all five guards, `_guard_allowed=0`, `_guard_allow` and the EXIT trap before `source`, no bare `exit 0`, no
   `exec`, `_guard_allow` only alone or after a `[[ … ]] ||` / `(( … )) ||` test, no ERR trap, and no `realpath` in
   `hooks/`; matching on the shipped `defaults/` lists is identical to today's, except that a last line without a final
-  newline is now matched.
+  newline is now matched; an `Edit`/`Write`/`NotebookEdit` call with an **empty `file_path`** (NotebookEdit has none)
+  is allowed as before: the path-resolution checks don't run on it.
 - **AC-5**: Given the change, then `make check` and `make validate` pass, and the five guards and `lib.sh` pass
   `bash -n` and the E1-E6, read-error, baseline, explicit-allow and path-resolution scenarios under Bash 3.2, run
   locally in Docker (`bash:3.2`) as a non-root user, and under bash 5.3.
 - **AC-6**: Given a system whose `realpath` rejects `-m`, or that has no `realpath`, then `guard-files` and
-  `guard-read` make the same decisions as with GNU `realpath -m` for existing files and directories, `..` (resolved
-  physically where it crosses existing components), intermediate and final symlinks, symlink chains, relative and
-  absolute targets, dangling links (also with missing parents), symlinks out of the repository, missing tails, and
-  names with spaces or glob characters. A symlink loop, a non-directory or unsearchable parent above a missing tail,
-  or a newline in the path or in a symlink target blocks with `G-FAIL-05` after a `can't resolve` message. No
-  resolution failure falls back to the unresolved path.
+  `guard-read` make the same decisions as with GNU `realpath -m` for existing files and directories, missing tails,
+  `..` (resolved physically where it crosses existing components), intermediate and final symlinks, symlink chains,
+  relative and absolute targets, dangling links (also with missing parents), symlinks out of the repository,
+  **components that exist again after a `..` leaves a missing part** (`missing/../<link>`, `missing/../<linkdir>/x`,
+  resolved through the link), and names with spaces or glob characters. They also check the **lexical-then-physical
+  form** (`.` and `..` removed as text first, as Claude Code's path normalisation does, then symlinks resolved) and
+  **block when either form** reaches a plugin, toolchain or secret path. A symlink loop, a non-directory or
+  unsearchable parent, or a newline in the path or in a symlink target blocks with `G-FAIL-05` and a message saying the
+  path can't be resolved, after the `can't resolve` reason. No resolution failure falls back to the unresolved path.
 
 ## Data model
 None (no changes)
@@ -155,7 +189,8 @@ resolve '<path>': <reason>` to stderr and returns 1 [AC-6].
   every Bash/Edit/Read call instead of silently allowing it. Intended (fail closed); the messages name the cause and
   `sdlc why G-FAIL-05/06` explains the fix. (zoujagger)
 - ⚠️ **Not covered by this change:** a hook script that can't start or times out (E7) still lets the call through;
-  only `onFailure: "block"` can cover it, investigated separately. (zoujagger)
+  only `onFailure: "block"` can cover it, investigated separately. The agent-triggerable route to a timeout (a FIFO or
+  device as a pattern list) is closed by R-3. (zoujagger)
 - ⚠️ **macOS unverified:** the design relies on POSIX `cat` exit status; Linux GNU and BusyBox `cat` are verified,
   BSD `cat` and macOS `/bin/bash` are not (intent: Read-error detection). (zoujagger)
 - ⚠️ **Residual "absent" misreads:** a `stat` failure under searchable ancestors (`ENAMETOOLONG`, filesystem faults)
@@ -165,14 +200,20 @@ resolve '<path>': <reason>` to stderr and returns 1 [AC-6].
   `_guard_allow` blocks (fail closed); the structure test of AC-4 catches it. (zoujagger)
 - ⚠️ **Time of check vs time of use:** the hook resolves and checks the path; Claude Code performs the call afterwards,
   and a concurrent process (for example a background command) can swap a symlink or a parent in between. No hook can
-  close this; it is the same with GNU `realpath`. Documented, not tested (a timing test would be flaky). (zoujagger)
-- ⚠️ **Signals:** SIGKILL and a hook timeout can't be trapped, and SIGTERM ends the guard with 143 even though the
-  trap runs; Claude Code then lets the call through. Same residual as E7. (zoujagger)
+  close this; it is the same with GNU `realpath`. It also covers a pattern list's file type (checked, then read).
+  Documented, not tested (a timing test would be flaky). (zoujagger)
+- ⚠️ **Signals:** SIGTERM, SIGINT and SIGHUP now exit 2 (R-1). SIGKILL can't be trapped, and Claude Code doesn't
+  block on a hook that times out, whatever it exits with. Same residual as E7. (zoujagger)
+- ⚠️ **Two path forms:** a path that only one form (physical, or lexical-then-physical) brings to a protected file
+  blocks. Conservative: it can block a call the tool would have sent elsewhere; the review reports any false block.
+  (zoujagger)
 - ⚠️ **Not exhaustive:** the path cases are the ones listed in AC-6 and tested on Linux (GNU and BusyBox tools);
   macOS's `readlink`, `cat` and `/bin/bash` are not run. (zoujagger)
 - **Out of scope, recorded for a future intent (W17):** `guard-files` checks `secret-paths` and `protected-paths`
   against the unresolved relative path, so a Write through a repo symlink to a secret or protected file isn't blocked
-  by them. Exists today; unchanged by 0020. (zoujagger)
+  by them. Exists today; unchanged by 0020. Also for that intent, both found in the 0020 review and existing before
+  it: `guard-files` doesn't expand `~/` or trim whitespace in `file_path` (Claude Code does), and it ignores
+  `tool_input.notebook_path`. (zoujagger)
 - No secret is printed: messages name the hook, the status, the list name or the unresolvable path, never file
   contents.
 

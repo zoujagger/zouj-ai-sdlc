@@ -17,8 +17,9 @@ approved-sha256: d5e3691322bd64ae5fef1117720f7008e5ec57c17ddb461e118285baab22f74
      Ticking boxes and appending to the Deviation log keep the approval valid; any other change needs re-approval. -->
 
 ## Approach
-Five TDD steps (S1-S3, S5, S6), one docs step (S4), one verification step (S7); S5-S7 were added on 2026-11-27
-after the first verification failed under Bash 3.2 (see the Deviation log). Each TDD step commits its tests alone first (red, CLAUDE.md
+TDD steps S1-S3, S5, S6, S8-S11, one docs step (S4), verification steps S7 and S12. S5-S7 were added on 2026-11-27
+after the first verification failed under Bash 3.2; S8-S12 after the review (2d4173a) requested changes (see the
+Deviation log). Each TDD step commits its tests alone first (red, CLAUDE.md
 rule 2), then the code that turns them green. Fault-injection tests run **temporary copies** of the plugin
 (`hooks/`, `defaults/`, `lib/` copied into a `tempfile.TemporaryDirectory`) with stub commands first on `PATH`, as
 the F8 investigation did, so the real files are never altered; they follow the existing patterns in
@@ -34,6 +35,12 @@ the F8 investigation did, so the real files are never altered; they follow the e
    errors, closed stderr).
 6. **S6** `real_path` in `lib.sh` and its call sites in `guard-files` and `guard-read` (no GNU `realpath`, no Python).
 7. **S7** verification under Bash 3.2 and bash 5.3, `make check`, `make validate`.
+8. **S8** `real_path` component by component; `lexical_path`; both path forms checked in `guard-files` and
+   `guard-read` (review finding 1).
+9. **S9** non-regular pattern lists refused before `cat` (review finding 2).
+10. **S10** an empty `file_path` skips path resolution in `guard-files` (review finding 3).
+11. **S11** messages and clean-ups: signal traps, `path_error`, `list_absent`, `rules.md`, CHANGELOG, a test docstring.
+12. **S12** verification again (Bash 3.2 and bash 5.3, `make check`, `make validate`), then a new review.
 
 Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules.load()` and the `Coverage` test
 (`tests/test_rules.py:112`, which requires every emitted id to be registered and vice versa).
@@ -159,6 +166,67 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
   - **Test first:** none; this step is the verification.
   - Covers: AC-5, AC-6
 
+- [ ] **S8**: real_path resolves component by component; both path forms are checked.
+  - **Files:**
+    - `tests/test_shell_hooks.py` (modify): `RealPath.test_real_path_table` gains `missing/../<link to a file>`,
+      `missing/../<linkdir>/x` and `m1/../m2/../c1/new` (a chain after two missing parts), each compared with GNU
+      `realpath -m` where present; new `RealPath.test_lexical_path_table` (`a/./b`, `a//b`, `a/x/../b`, `../x` from a
+      deep cwd, `/..`, a relative input); `test_guard_files_reappearing_symlinks`: `nope/../out-file` and
+      `nope/../out-dir/.bashrc` → `G-TOOL-04`, `nope/../pl/hooks/x` → `G-TOOL-01`; `test_guard_files_lexical_form`: a
+      case only the lexical form catches (`<repo>/ld2/../rc` with `ld2 → <elsewhere>/sub`, `<repo>/rc → ~/.bashrc`,
+      no `<elsewhere>/rc` → `G-TOOL-04`) and one only the physical form catches (`ldeep/../.bashrc` with
+      `ldeep → ~/sub` → `G-TOOL-04`); `test_guard_read_reappearing_and_lexical`: `nope/../docs/key`
+      (`docs/key → ~/.ssh/id_rsa`) and the lexical-only analogue → `G-SEC-06`. The existing RealPath tests keep passing.
+    - `hooks/lib.sh` (modify): `real_path` (spec R-11), `lexical_path` (R-12).
+    - `hooks/guard-files.sh`, `hooks/guard-read.sh` (modify): the two-form checks (R-12).
+  - **Test first:** the new table rows return the unresolved path today; the guard cases exit 0 (the base code: 2).
+  - Covers: AC-6
+- [ ] **S9**: Non-regular pattern lists fail fast.
+  - **Files:**
+    - `tests/test_shell_hooks.py` (modify): `PatternListErrors.test_glob_match_non_regular_list` (a FIFO made with
+      `mkfifo`, a symlink to `/dev/zero`, a directory → status 2; each run with a 10 s subprocess timeout, so a hang
+      fails the test instead of stalling the suite); `PatternListErrors.test_fifo_list_at_a_call_site` (a FIFO
+      `.aiops/config/secret-paths`, a Write outside the repo → `G-FAIL-06`, within the timeout).
+    - `hooks/lib.sh` (modify): `[[ -f "$file" ]] || return 2` in `glob_match` before `cat` (spec R-3).
+  - **Test first:** the FIFO and `/dev/zero` cases time out today.
+  - Covers: AC-2
+- [ ] **S10**: An empty file_path skips path resolution.
+  - **Files:**
+    - `tests/test_shell_hooks.py` (modify): `RealPath.test_empty_file_path_is_allowed`: the repo's parent directory put
+      on PATH as a writable directory; a `NotebookEdit` payload (no `file_path`) and a Write with `file_path: ""` →
+      exit 0 (today: `G-TOOL-04`, the repo root taken for the target).
+    - `hooks/guard-files.sh` (modify): the empty-path skip (spec R-12).
+  - **Test first:** fails today with `G-TOOL-04`.
+  - Covers: AC-4
+- [ ] **S11**: Messages and clean-ups.
+  - **Files:**
+    - `tests/test_shell_hooks.py` (modify): `GuardFailClosed.test_signal_is_reported` (SIGTERM to a guard paused by an
+      injected `sleep` → exit 2, "stopped by a signal (TERM)"); `RealPath.test_unresolvable_path_message` (a loop →
+      "can't be resolved", not "environment is broken"); `PatternListErrors.test_list_absent_relative_path`; the
+      structure test (`test_explicit_allow_structure`) allows the `trap … TERM|INT|HUP` lines and no others; the
+      syntax-error test's docstring says bash 5.3's block carries no id.
+    - `hooks/guard-*.sh` (modify): `_guard_signal` and the three signal traps (spec R-1); `hooks/lib.sh` (modify):
+      `path_error`, `list_absent` (R-2); `guard-files.sh`, `guard-read.sh` (modify): call sites use `path_error`
+      (R-12).
+    - `defaults/rules.md` (modify): `G-FAIL-05`'s Instead without the `realpath` example; it names signals and
+      unresolvable paths.
+    - `CHANGELOG.md` (modify): `[Unreleased]` bullets for S5 (only an explicit allow succeeds; Bash 3.2's status-0
+      fatal exits; closed stderr), S6 and S8 (portable, component-by-component `real_path`; both path forms checked;
+      `guard-files` no longer fails open without GNU `realpath`), S9 (non-regular lists), S10 (empty `file_path`), S11
+      (signals, messages). No macOS claim.
+  - **Test first:** the signal, message and `list_absent` tests fail today; the docs have none.
+  - Covers: AC-1, AC-4, AC-6
+- [ ] **S12**: Prove the change again.
+  - **Commands:** as S7, on a clean `git archive` export of HEAD: Bash 3.2 (`bash:3.2`; `python3`, `git`, `jq`,
+    `ssh-keygen`, `make` by `apk`; `/bin/bash` linked to `/usr/local/bin/bash`; tests as uid 65534): `bash -n` on the
+    five guards and `hooks/lib.sh`; `GuardFailClosed`, `PatternListErrors`, `ParserStatus`, `RealPath`, `Ids` and
+    `ShellHooks` with no skips; bash 5.3 (host): the same classes, `make check`, `make validate`; `grep` (no bare
+    `exit 0` and no `exec` in the five guards, no `realpath` in `hooks/`, only the EXIT and three signal traps); the
+    scope check. If Docker can't run, the Bash 3.2 part is recorded as not verified, never claimed.
+  - **Files:** none. Results go in the Deviation log; then a new `/zouj-ai-sdlc:review 0020`.
+  - **Test first:** none; this step is the verification.
+  - Covers: AC-5, AC-6
+
 ## Risks
 | Risk | Likelihood | Impact | Mitigation |
 |---|---|---|---|
@@ -172,16 +240,20 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
 | `_guard_allow` placed after a command that can fail turns an error into an allow | low | high | the structure test allows it only alone or after a `[[ … ]]`/`(( … ))` test |
 | `real_path` differs from GNU `-m` in an untested case | low | high (a missed plugin or toolchain path) | the table test, compared with GNU where available, and the guard decision tests |
 | `readlink` missing or different on a platform | low | medium (resolution fails → blocks) | no options used; part of the outstanding macOS validation |
+| The component-by-component `real_path` disagrees with GNU somewhere | low | high (a missed plugin, toolchain or secret path) | the table compared with GNU, plus the guard decision tests (S8) |
+| The two-form check blocks a path only one form reaches | medium | low (a false block, fail closed) | accepted design (spec flag "Two path forms"); the review reports any |
+| A FIFO test hangs the suite | low | medium | every non-regular-list case runs with a subprocess timeout (S9) |
+| Signal traps change an intentional exit | low | high | the existing exit tests, the structure test, `test_signal_is_reported` |
 
 ## Test definitions
 | AC | Test (file::name) | Type | Proves |
 |---|---|---|---|
-| AC-1 | `tests/test_shell_hooks.py::GuardFailClosed::test_unexpected_exit_from_a_failing_command`, `test_unexpected_exit_127`, `test_missing_lib_sh_in_every_guard`, `test_unset_home`; S5: `test_lib_sh_load_failures`, `test_lib_sh_exit_0`, `test_unset_variable_after_source`, `test_bare_exit_0_is_not_an_allow`, `test_error_before_allow`, `test_allow_in_a_child_does_not_authorize`, `test_preset_allow_flag_is_ignored`, `test_closed_stderr_still_blocks`; S7 under Bash 3.2 | integration (hook copies) | every unexpected exit, and every exit 0 without `_guard_allow`, → exit 2, G-FAIL-05 |
-| AC-2 | `tests/test_shell_hooks.py::PatternListErrors` (status contract, no fall-through, `is_test_path`, six call sites × two list locations, absent lists unchanged) | unit + integration | read errors fail closed through every caller; absent lists unchanged |
+| AC-1 | `tests/test_shell_hooks.py::GuardFailClosed::test_unexpected_exit_from_a_failing_command`, `test_unexpected_exit_127`, `test_missing_lib_sh_in_every_guard`, `test_unset_home`; S5: `test_lib_sh_load_failures`, `test_lib_sh_exit_0`, `test_unset_variable_after_source`, `test_bare_exit_0_is_not_an_allow`, `test_error_before_allow`, `test_allow_in_a_child_does_not_authorize`, `test_preset_allow_flag_is_ignored`, `test_closed_stderr_still_blocks`; S11: `test_signal_is_reported`; S7 and S12 under Bash 3.2 | integration (hook copies) | every unexpected exit, and every exit 0 without `_guard_allow`, → exit 2, G-FAIL-05 |
+| AC-2 | `tests/test_shell_hooks.py::PatternListErrors` (status contract, no fall-through, `is_test_path`, six call sites × two list locations, absent lists unchanged); S9: `test_glob_match_non_regular_list`, `test_fifo_list_at_a_call_site`; S11: `test_list_absent_relative_path` | unit + integration | read errors and non-regular lists fail closed through every caller; absent lists unchanged |
 | AC-3 | `tests/test_shell_hooks.py::ParserStatus::test_failing_parser_reports_its_status`, `test_missing_parser_keeps_its_message`; `Ids::test_fail_closed_paths_carry_ids` | integration | the parser status in G-FAIL-02 |
-| AC-4 | `GuardFailClosed::test_normaliser_before_source_and_no_err_trap`, `test_intentional_exits_unchanged`, `test_explicit_allow_structure`; `RealPath::test_no_realpath_in_hooks`; `PatternListErrors::test_last_line_without_newline_matches`, `test_matching_equivalent_on_shipped_lists`; the existing suite; `tests/test_rules.py::Coverage` | unit + structure | exits unchanged, flag/allow/trap placement, no bare `exit 0`/`exec`/ERR trap/`realpath`, matching identical but for the last line |
-| AC-5 | S7 commands (`make check`, `make validate`, `bash -n` and the classes under `bash:3.2` as non-root and under bash 5.3) | repo + container | green on Linux bash 5.3 and Bash 3.2 |
-| AC-6 | `tests/test_shell_hooks.py::RealPath::test_real_path_table`, `test_real_path_failures`, `test_guard_files_decisions_without_gnu_realpath`, `test_guard_read_decisions_without_gnu_realpath`; S7 under Bash 3.2 | unit + integration | the same decisions without GNU `realpath`; loops, bad parents and newlines block; no unresolved fallback |
+| AC-4 | `GuardFailClosed::test_normaliser_before_source_and_no_err_trap`, `test_intentional_exits_unchanged`, `test_explicit_allow_structure`; `RealPath::test_no_realpath_in_hooks`; `PatternListErrors::test_last_line_without_newline_matches`, `test_matching_equivalent_on_shipped_lists`; S10: `RealPath::test_empty_file_path_is_allowed`; the existing suite; `tests/test_rules.py::Coverage` | unit + structure | exits unchanged (an empty `file_path` too), flag/allow/trap placement, no bare `exit 0`/`exec`/ERR trap/`realpath`, matching identical but for the last line |
+| AC-5 | S7 and S12 commands (`make check`, `make validate`, `bash -n` and the classes under `bash:3.2` as non-root and under bash 5.3) | repo + container | green on Linux bash 5.3 and Bash 3.2 |
+| AC-6 | `tests/test_shell_hooks.py::RealPath::test_real_path_table`, `test_real_path_failures`, `test_guard_files_decisions_without_gnu_realpath`, `test_guard_read_decisions_without_gnu_realpath`; S8: `test_lexical_path_table`, `test_guard_files_reappearing_symlinks`, `test_guard_files_lexical_form`, `test_guard_read_reappearing_and_lexical`; S11: `test_unresolvable_path_message`; S7 and S12 under Bash 3.2 | unit + integration | the same decisions without GNU `realpath`, reappearing components included; either path form blocks; loops, bad parents and newlines block with a clear message; no unresolved fallback |
 
 ## Deviation log
 | Date | Step | Deviation from plan | Reason | Commit |
@@ -196,3 +268,4 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
 | 2026-11-27 | S6 | `GuardFailClosed::test_unexpected_exit_127` (E2, an S1 test) changed: it stubbed `realpath` to exit 127, which no longer reaches any guard once S6 removes `realpath`; it now stubs `cat` (run by every guard) to exit 127. Same assertion: exit 2, `G-FAIL-05`, "exit 127" | the S6 code removed the fault the test injected; the test passes before and after S6 (10c3e4f), so it isn't weakened | d768c5b |
 | 2026-11-27 | S7 | `GuardFailClosed::test_missing_lib_sh_in_every_guard` (E5, an S1 test) now accepts `exit N` or `exited 0 without an explicit allow`: under Bash 3.2 the failed `source` reaches the trap as 0, so the guard blocks with the second message. Still exit 2 and `G-FAIL-05` in all five guards | the first S7 run under Bash 3.2 failed only on this assertion (the guards blocked correctly); fixed by zoujagger's decision | e8641c2 |
 | 2026-11-27 | S7 | Results. **Bash 3.2** (`bash:3.2` sha256:2556c2da…, GNU bash 3.2.57 musl, BusyBox `readlink`, no `realpath -m`; python3 3.12.16, jq 1.8.2, git, ssh-keygen and make added by `apk`; `/bin/bash` linked to `/usr/local/bin/bash`; tests run as uid 65534 on a read-only `git archive` export of e8641c2): `bash -n` OK on the five guards and `lib.sh`; `GuardFailClosed`, `PatternListErrors`, `ParserStatus`, `RealPath`, `Ids`, `ShellHooks`: 66 tests OK, none skipped (the mode-000 cases ran). The first run's two errors and one failure were the container setup (no `make`; `/bin/bash` absent; `.ruff_cache` unreadable to uid 65534 in the working-tree mount), fixed by the setup above. **bash 5.3.9** (host, GNU tools): the same classes OK; `make check` 611 tests OK, 3 skipped (`test_playbook` `CommandWalk`/`CoreWalk`/`Mutation.test_detection_changes_only_the_makefile`, which runs once on the `Playbook` base class by design; unrelated to 0020); `make validate` passed with the existing root `CLAUDE.md` warning. `grep`: no bare `exit 0` and no `exec` in the five guards, no `realpath` in `hooks/`. Scope (`git diff --name-only <merge-base>...HEAD`): S1-S6's files, `.aiops/0020-*`, and the README/docs fixes logged above. **Not verified:** native macOS (`/bin/bash` 3.2, BSD `cat` and `readlink`); a hook that can't start, times out or is killed (outside 0020) | the verification itself | e8641c2 |
+| 2026-11-27 | S8-S12 | The review (2d4173a) requested changes: `real_path` left a symlink after `missing/..` unresolved (`G-TOOL-04`/`G-SEC-06` bypass); a FIFO or device pattern list hung the guard; an empty `file_path` resolved to the repo root. S8-S12 added; spec AC-1, AC-2, AC-4, AC-6 and R-1, R-2, R-3, R-11, R-12 amended; zoujagger chose both path forms (either blocks), signal traps that exit 2, and `path_error` under `G-FAIL-05`. Spec and plan re-approved by zoujagger | requested and approved by zoujagger after the review | the amendment commit |
