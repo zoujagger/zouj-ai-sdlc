@@ -6,9 +6,9 @@ risk: medium           # low | medium | high (high: involve the tech lead before
 intent: ./intent.md
 created: 2026-11-26
 approved-by: zoujagger <ulrichjagger@gmail.com>
-approved-at: 2026-11-27T14:01:49Z
+approved-at: 2026-11-27T15:11:25Z
 approved-via: cli
-approved-sha256: 12206afa5b87d41f474bf479a2ef06e88629e53ccf452ab5cba26fd3bc994ccc
+approved-sha256: 4d54eddbd16763588672c0a3a77ce45ca7496f958402f7ab4e9fe2619b40e735
 ---
 
 # Spec: Bash guards fail closed on internal errors (F8)
