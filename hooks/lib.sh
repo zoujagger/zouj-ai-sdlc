@@ -68,21 +68,27 @@ list_absent() {   # callers pass absolute paths; a relative one is made absolute
   return 1
 }
 
-# glob_match <rel-path> <patterns-file>: print the first matching line ("<glob> <reason...>"). Status: 0 match,
-# 1 no match or the list is absent, 2 the list can't be read, isn't a regular file, is over 1 MiB, or its path can't
-# be resolved (0020: a read error is never a non-match). Non-regular and oversized lists are refused before `cat`
-# reads them; `cat` reports both a failed open and a read error after the open; the loop is unchanged.
-glob_match() {
-  local rel=$1 file=$2 glob rest content
+# read_list <patterns-file>: print a pattern list's content. Status: 0 read, 1 absent (nothing printed), 2 it can't be
+# read, isn't a regular file, is over 1 MiB, or its path can't be resolved (0020: a read error is never a non-match).
+# Non-regular and oversized lists are refused before `cat` reads them; `cat` reports both a failed open and a read
+# error after the open (0020 S29: split out of glob_match so a caller can read a list once).
+read_list() {
+  local file=$1 size
   if ! [[ -e "$file" ]]; then
     list_absent "$file" && return 1
     return 2
   fi
   [[ -f "$file" ]] || return 2   # a FIFO, a device, a directory (or a link to one) is never opened: it could hang (0020 S9)
-  local size   # over 1 MiB is refused, reading at most 1 MiB + 1 byte, so a huge (or sparse) list can't run it out (0020 S14)
+  # over 1 MiB is refused, reading at most 1 MiB + 1 byte, so a huge (or sparse) list can't run it out (0020 S14)
   size=$(head -c 1048577 < "$file" | wc -c) || return 2
   (( size <= 1048576 )) || return 2
-  content=$(cat < "$file") || return 2
+  cat < "$file" || return 2
+}
+
+# match_list <rel-path>: print the first line of the list on stdin that matches ("<glob> <reason...>"); status 0 match,
+# 1 none. Feed it with <<<"$content", which ends the last line for `read`.
+match_list() {
+  local rel=$1 glob rest
   while read -r glob rest; do
     [[ -z "$glob" || "$glob" == \#* ]] && continue
     # shellcheck disable=SC2053  # unquoted RHS = glob match on purpose
@@ -90,8 +96,17 @@ glob_match() {
       printf '%s %s\n' "$glob" "$rest"
       return 0
     fi
-  done <<<"$content"
+  done
   return 1
+}
+
+# glob_match <rel-path> <patterns-file>: read_list, then match_list. Status: 0 match, 1 no match or the list is absent,
+# 2 read_list's error.
+glob_match() {
+  local rel=$1 content rc=0
+  content=$(read_list "$2") || rc=$?
+  (( rc == 0 )) || return "$rc"
+  match_list "$rel" <<<"$content"
 }
 
 # list_error <hook> <list>: block because a pattern list can't be used (G-FAIL-06): it can't be read, isn't a regular

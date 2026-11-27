@@ -104,13 +104,19 @@ if [[ "$c" =~ $re_lock ]] && [[ "$c" =~ $re_write_op ]]; then
   block G-TEST-01 "modifying the test lock" "fix the code until make check passes; the Stop hook releases the lock."
 fi
 if [[ -f "$(test_lock "$root")" ]] && [[ "$c" =~ $re_write_op ]]; then
+  # Each test-paths list is read once per run, not once per token (0020 S29); 2: it can't be read (G-FAIL-06).
+  rc=0; tp_default=$(read_list "$PLUGIN_ROOT/defaults/test-paths") || rc=$?
+  if (( rc > 1 )); then list_error guard-bash test-paths; fi
+  rc=0; tp_project=$(read_list "$root/.aiops/config/test-paths") || rc=$?
+  if (( rc > 1 )); then list_error guard-bash test-paths; fi
   read -ra toks <<<"$c"   # split without glob expansion
   for tok in "${toks[@]}"; do
     tok=${tok#\'}; tok=${tok%\'}; tok=${tok#\"}; tok=${tok%\"}; tok=${tok#>}
     [[ -n "$tok" ]] || continue
-    path_bound guard-bash "$tok"   # before rel_path and the list match (0020 S28)
-    rc=0; is_test_path "$tok" "$root" || rc=$?   # 2: the test-paths list can't be read (0020)
-    if (( rc > 1 )); then list_error guard-bash test-paths; fi
+    path_bound guard-bash "$tok"   # before the prefix strip and the list match (0020 S28)
+    rel=${tok#"$root"/}; rel=${rel#./}   # rel_path, without a subshell per token
+    rc=1
+    if match_list "$rel" <<<"$tp_default" >/dev/null || match_list "$rel" <<<"$tp_project" >/dev/null; then rc=0; fi
     if (( rc == 0 )); then
       block G-TEST-02 "test files are locked during /zouj-ai-sdlc:fix ($tok)" "change production code only; the approved failing test defines done."
     fi
