@@ -284,7 +284,7 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
     before the searchable-directory check (R-11).
   - **Files:** `tests/test_shell_hooks.py`, `hooks/lib.sh`.
   - Covers: AC-6
-- [ ] **S18**: `G-FAIL-05` texts name every reason; residuals in the CHANGELOG.
+- [x] **S18**: `G-FAIL-05` texts name every reason; residuals in the CHANGELOG.
   - **Tests (red first):** `RealPath::test_unresolvable_path_message` asserts the new Procedure line ("a newline, a link
     under /proc, or a path of 1024 bytes or more can't be checked").
   - **Code and docs:** `path_error`'s Procedure line (`hooks/lib.sh`, R-12); `defaults/rules.md` `## G-FAIL-05` (the
