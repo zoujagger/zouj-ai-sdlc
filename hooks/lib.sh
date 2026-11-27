@@ -158,3 +158,59 @@ allowance() {
 from sdlc_engine.rules import allowed; sys.exit(0 if allowed(sys.argv[2], sys.argv[3], sys.stdin.read()) else 1)' \
     "$PLUGIN_ROOT/lib" "$1" "$2" 2>/dev/null
 }
+
+# real_path <path>: the canonical absolute path, as GNU `realpath -m` gives it, without GNU coreutils or Python (0020
+# S6; BusyBox and macOS have no `realpath -m`). Symlinks are followed with `readlink` (final, intermediate, chains;
+# relative targets from the link's directory; at most 40), the existing part is resolved physically with `cd -P` and
+# `pwd -P` (so `..` crossing existing parts follows the filesystem), and a missing tail is kept and normalised as text
+# below a searchable directory. A relative path counts from $PWD. On failure: status 1, nothing on stdout, and
+# "zouj-ai-sdlc: can't resolve '<path>': <reason>" on stderr. Never a truncated or unresolved path.
+real_path() {
+  local p=$1 rest d t n=0 out part nl=$'\n'
+  _real_path_fail() { printf "zouj-ai-sdlc: can't resolve '%s': %s\n" "$1" "$2" >&2; }
+  case $p in *"$nl"*) _real_path_fail "$1" "the path contains a newline"; return 1 ;; esac
+  [[ "$p" == /* ]] || p="$PWD/$p"
+  while :; do
+    d=$p; rest=""
+    while [[ ! -e "$d" && ! -L "$d" && "$d" != / ]]; do   # up to the nearest existing (or symlink) ancestor
+      rest="/${d##*/}$rest"; d=${d%/*}; [[ -n "$d" ]] || d=/
+    done
+    if [[ -L "$d" ]]; then
+      n=$((n + 1))
+      if [[ $n -gt 40 ]]; then _real_path_fail "$1" "too many levels of symbolic links"; return 1; fi
+      t=$(readlink "$d" && printf .) || { _real_path_fail "$1" "readlink failed"; return 1; }
+      t=${t%.}; t=${t%"$nl"}                                # keep a target's own trailing newline visible
+      case $t in
+        '') _real_path_fail "$1" "a symlink target is empty"; return 1 ;;
+        *"$nl"*) _real_path_fail "$1" "a symlink target contains a newline"; return 1 ;;
+      esac
+      [[ "$t" == /* ]] || t="${d%/*}/$t"
+      p=$t$rest
+      continue
+    fi
+    if [[ -n "$rest" ]] && ! [[ -d "$d" && -x "$d" ]]; then
+      _real_path_fail "$1" "'$d' is not a searchable directory"; return 1
+    fi
+    if [[ -d "$d" ]]; then
+      t=$(cd -P -- "$d" && pwd -P && printf .) || { _real_path_fail "$1" "cd failed"; return 1; }
+      d=${t%.}; d=${d%"$nl"}
+    else
+      t=$(cd -P -- "${d%/*}/" && pwd -P && printf .) || { _real_path_fail "$1" "cd failed"; return 1; }
+      t=${t%.}; t=${t%"$nl"}
+      d=${t%/}/${d##*/}
+    fi
+    break
+  done
+  case $d in *"$nl"*) _real_path_fail "$1" "the path contains a newline"; return 1 ;; esac
+  out=$d
+  while [[ -n "$rest" ]]; do
+    rest=${rest#/}; part=${rest%%/*}
+    if [[ "$rest" == */* ]]; then rest=/${rest#*/}; else rest=""; fi
+    case $part in
+      ''|.) ;;
+      ..) out=${out%/*}; [[ -n "$out" ]] || out=/ ;;
+      *) out=${out%/}/$part ;;
+    esac
+  done
+  printf '%s\n' "$out"
+}

@@ -38,7 +38,7 @@ for field in $fields; do
   [[ -z "$v" ]] && continue
   v=${v/#\~/$HOME}
   # Check the path as given AND its symlink-resolved target (a docs/x.md -> ../.env link is still .env).
-  real=$( (cd "$root" 2>/dev/null && realpath -m -- "$v") 2>/dev/null || printf '%s' "$v")
+  real=$(cd "$root" && real_path "$v")   # no fallback: a path that can't be resolved ends the guard (G-FAIL-05)
   # A Grep/Glob path that is a secret directory (~/.ssh, ~/.aws, secrets/) would read everything inside it, so also
   # probe "<path>/x" (not for templates or public keys, which are files).
   candidates=("$v" "$real")

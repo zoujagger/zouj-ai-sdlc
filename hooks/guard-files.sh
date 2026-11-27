@@ -44,15 +44,18 @@ if ! secret_template "$rel"; then
 fi
 
 # The installed plugin is the code the human runs to approve: never edited from a session in another repo.
-plugin_real=$(realpath -m -- "$PLUGIN_ROOT"); root_real=$(realpath -m -- "$root")
-path_real=$( (cd "$root" 2>/dev/null && realpath -m -- "$path") || printf '%s' "$path")
+# Resolved with real_path (0020: no GNU `realpath -m`); a path that can't be resolved ends the guard (G-FAIL-05), never
+# a check on the unresolved path.
+plugin_real=$(real_path "$PLUGIN_ROOT")
+root_real=$(real_path "$root")
+path_real=$(cd "$root" && real_path "$path")
 if [[ "$plugin_real" != "$root_real" && "$path_real/" == "$plugin_real/"* ]]; then
   block G-TOOL-01 "'$path' is inside the installed plugin, which the human runs to approve." "change it through its own repo."
 fi
 
 # Outside the repo: shell startup, git's global config, user PATH and installed plugins run inside the human's approval.
 if [[ "$path_real" != "$root_real"/* ]]; then
-  home_real=$(realpath -m -- "$HOME")
+  home_real=$(real_path "$HOME")
   toolchain=""
   rc=0; hit=$(config_match "$path_real" "$root" toolchain-paths) || rc=$?
   if (( rc > 1 )); then list_error guard-files toolchain-paths; fi
@@ -61,7 +64,9 @@ if [[ "$path_real" != "$root_real"/* ]]; then
   else
     IFS=: read -ra path_dirs <<<"${PATH:-}"
     for d in "${path_dirs[@]}"; do   # every user-writable PATH directory
-      [[ "$d" == /* && -w "$d" && "$path_real" == "$(realpath -m -- "$d")"/* ]] && { toolchain="PATH: $d"; break; }
+      [[ "$d" == /* && -w "$d" ]] || continue
+      d_real=$(real_path "$d")   # resolved before the comparison: a failure inside [[ ]] would read as no match
+      [[ "$path_real" == "$d_real"/* ]] && { toolchain="PATH: $d"; break; }
     done
   fi
   [[ -n "$toolchain" ]] && block G-TOOL-04 "'$path' is part of what runs when the human approves ($toolchain)." "ask the human to change it."
