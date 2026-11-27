@@ -30,8 +30,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
     whose resolved form reaches 1024 bytes, missing parts included (where a later link could hide). A Glob `pattern`
     or Grep `glob` is checked against that limit only where it is looked up on disk: its tail never exists, but its
     first missing component is looked up, so a pattern whose first missing component reaches 1024 bytes is still
-    refused. Any input of more than 4096 bytes is refused before it is walked: the walk takes time quadratic in the
-    input's length, so one long path could hold a guard until the hook timed out, which lets the call through.
+    refused. Any input of more than 4096 bytes is refused before it is walked, and so is a walk whose input plus the
+    symlink targets it follows exceed 8192 bytes: the walk takes time quadratic in its length, so one long path, or a
+    short one through a chain of links with long targets, could hold a guard until the hook timed out, which lets the
+    call through. `guard-files` and `guard-tests` check a raw `file_path` against 4096 bytes before any other path
+    work, and `guard-bash` each token under the test lock; refused paths are echoed cut to 200 bytes.
+  - **`guard-bash` under the `/fix` test lock** reads each test-paths list once per run instead of once per command
+    token (since the list checks above, a 500-token command took 7.3 s, against 0.9 s before 0020).
   - **Pattern lists that aren't readable regular files** (a FIFO, a device, a directory, or a link to one) or that are
     over 1 MiB block with `G-FAIL-06` before `cat` reads them; a FIFO, or a huge sparse list, used to hang the guard
     until the hook timed out (or read as an empty list).
@@ -39,8 +44,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
   Not covered: SIGKILL, a stream of signals or any signal other than a single TERM, INT or HUP (including one the
   agent sends to the guard processes), a pattern list swapped by another process between the guard's checks and its
-  read (which can still hold the guard until the hook times out), and a hook that can't start or times out. Tested on
-  Linux; macOS is not verified yet.
+  read (which can still hold the guard until the hook times out), a command of about 100 KB or more, which holds
+  `guard-bash`'s secret-read scan past a 60 s hook timeout (its shell tokenizer is quadratic in the command's length;
+  as before 0020, to be fixed separately), and a hook that can't start or times out. Tested on Linux; macOS is not
+  verified yet.
 
 ## [0.2.1] - 2026-11-25
 

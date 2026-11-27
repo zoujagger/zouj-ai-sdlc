@@ -26,8 +26,10 @@ signal or the path), and when a pattern list isn't a readable regular file (it c
 a directory; it's over 1 MiB) or its path can't be resolved (`G-FAIL-06`; an absent optional list still means no
 rule). Not covered, so these still let the call through: SIGKILL; a stream of signals, or any signal other than a
 single TERM, INT or HUP, including one the agent sends to the guard processes; a pattern list swapped by another
-process between the guard's checks and its read, which can hold the guard until the hook times out; and a hook script
-that can't start or times out.
+process between the guard's checks and its read, which can hold the guard until the hook times out; a command of
+about 100 KB or more, which holds `guard-bash`'s secret-read scan past a 60 s hook timeout (its shell tokenizer is
+quadratic in the command's length; known before 0020, to be fixed separately); and a hook script that can't start or
+times out.
 
 ## Components
 | Kind | Location | Contents |
