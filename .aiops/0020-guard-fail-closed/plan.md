@@ -389,7 +389,7 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
     the Procedure wording.
   - **Files:** `tests/test_shell_hooks.py`, `hooks/lib.sh`.
   - Covers: AC-6
-- [ ] **S31**: Docs.
+- [x] **S31**: Docs.
   - **Docs:** `CHANGELOG.md` (the walk budget, the raw-input bound, the single list read; the residual: a slow enough
     host or filesystem); `defaults/rules.md` `G-FAIL-05` (a link chain too long to walk); `docs/enforcement.md` if its
     fail-closed paragraph needs it.
