@@ -3,6 +3,7 @@
 import json
 import os
 import pathlib
+import posixpath
 import subprocess
 import unittest
 
@@ -1714,8 +1715,12 @@ class RealPath(PluginCopyCase):
 
     def real_path(self, path, cwd=None):
         """(status, stdout, stderr) of real_path from the copied lib.sh; the harness itself must not fail."""
+        return self.call("real_path", path, cwd)
+
+    def call(self, fn, path, cwd=None):
+        """(status, stdout, stderr) of the lib.sh function `fn` on `path`, captured as the guards do."""
         r = subprocess.run(
-            ["bash", "-c", 'set -euo pipefail\nsource "$LIB"\nrc=0; out=$(real_path "$1") || rc=$?\nprintf "%s\\n%s" "$rc" "$out"', "rp", path],
+            ["bash", "-c", 'set -euo pipefail\nsource "$LIB"\nrc=0; out=$("$0" "$1") || rc=$?\nprintf "%s\\n%s" "$rc" "$out"', fn, path],
             capture_output=True,
             text=True,
             cwd=cwd or self.fx,
@@ -1749,6 +1754,10 @@ class RealPath(PluginCopyCase):
         os.symlink(str(B / "nope" / "deeper" / "t"), B / "dang2")
         os.symlink(str(B / "d" / "sub"), B / "ldeep")
         cases = [
+            # 0020 S8: components that exist again after `..` leaves a missing part are resolved through their links
+            ("missing/../<link to a file>", f"{B}/nope/../lf", f"{B}/d/f"),
+            ("missing/../<linkdir>/x", f"{B}/nope/../ld/x", f"{B}/d/x"),
+            ("a chain after two missing parts", f"{B}/m1/../m2/../c1/new", f"{B}/d/new"),
             ("existing directory", f"{B}/d", f"{B}/d"),
             ("existing file", f"{B}/d/f", f"{B}/d/f"),
             ("missing file", f"{B}/d/new", f"{B}/d/new"),
@@ -1771,6 +1780,28 @@ class RealPath(PluginCopyCase):
                 gnu = self.gnu(path)
                 if gnu is not None:  # a reference for these cases, not the specification
                     self.assertEqual(gnu, want, "GNU realpath -m disagrees")
+
+    def test_lexical_path_table(self):
+        """0020 S8: lexical_path makes a path absolute and removes //, . and .. as text, touching nothing on disk (a
+        symlink is not followed), as Claude Code's path normalisation does."""
+        B = self.fx
+        (B / "d" / "sub").mkdir(parents=True)
+        os.symlink(str(B / "d" / "sub"), B / "ld")
+        cases = [
+            ("a dot", "a/./b", B, f"{B}/a/b"),
+            ("a double slash", "a//b", B, f"{B}/a/b"),
+            ("a dot-dot", "a/x/../b", B, f"{B}/a/b"),
+            ("a trailing slash", "a/b/", B, f"{B}/a/b"),
+            ("../x from a deep cwd", "../x", B / "d" / "sub", f"{B}/d/x"),
+            ("/..", "/..", B, "/"),
+            ("above the root", "/a/b/../../..", B, "/"),
+            ("an absolute mix", "/x/./y//z/..", B, "/x/y"),
+            ("a link is not followed", "ld/../x", B, f"{B}/x"),
+        ]
+        for label, path, cwd, want in cases:
+            with self.subTest(label):
+                self.assertEqual(self.call("lexical_path", path, cwd)[:2], (0, want))
+                self.assertEqual(posixpath.normpath(os.path.join(str(cwd), path)), want, "the reference disagrees")
 
     def test_real_path_failures(self):
         B = self.fx
@@ -1874,6 +1905,55 @@ class RealPath(PluginCopyCase):
             r = read(R / "loop")
             self.assertId(r, "guard-read", "G-FAIL-05")
             self.assertIn(self.CANT, r.stderr)
+
+    def test_guard_files_reappearing_symlinks(self):
+        """0020 S8 (review finding 1): a link that comes after `missing/..` is resolved, so the toolchain and plugin
+        checks see where the write really goes. The base code (GNU realpath -m) blocked these; S6's real_path didn't."""
+        R, H = self.root, self.home
+        (H / ".bashrc").write_text("x")
+        os.symlink(str(H / ".bashrc"), R / "out-file")
+        os.symlink(str(H), R / "out-dir")
+        os.symlink(str(self.plugin), R / "pl")
+        for label, p, rid in [
+            ("nope/../out-file", f"{R}/nope/../out-file", "G-TOOL-04"),
+            ("nope/../out-dir/.bashrc", f"{R}/nope/../out-dir/.bashrc", "G-TOOL-04"),
+            ("nope/../pl/hooks/x", f"{R}/nope/../pl/hooks/x", "G-TOOL-01"),
+        ]:
+            with self.subTest(label):
+                self.assertId(self.write(p), "guard-files", rid)
+
+    def test_guard_files_lexical_form(self):
+        """0020 S8: both forms are checked and either blocks. Lexical-only: `ld2/../rc`, with ld2 a link elsewhere,
+        resolves physically to a harmless `<elsewhere>/rc`, but Claude Code removes `..` first and writes `<repo>/rc`,
+        a link to ~/.bashrc. Physical-only: `ldeep/../.bashrc`, with ldeep a link to ~/sub, reaches ~/.bashrc."""
+        R, H = self.root, self.home
+        elsewhere = pathlib.Path(self._plug.name) / "elsewhere"
+        (elsewhere / "sub").mkdir(parents=True)
+        (H / "sub").mkdir()
+        (H / ".bashrc").write_text("x")
+        os.symlink(str(elsewhere / "sub"), R / "ld2")
+        os.symlink(str(H / ".bashrc"), R / "rc")
+        os.symlink(str(H / "sub"), R / "ldeep")
+        for label, p in (("lexical form only", f"{R}/ld2/../rc"), ("physical form only", f"{R}/ldeep/../.bashrc")):
+            with self.subTest(label):
+                self.assertId(self.write(p), "guard-files", "G-TOOL-04")
+
+    def test_guard_read_reappearing_and_lexical(self):
+        """0020 S8: guard-read checks both forms too: a key reached through `missing/..`, and one only the lexical form
+        reaches."""
+        R, H = self.root, self.home
+        (R / "docs").mkdir()
+        (H / ".ssh").mkdir()
+        (H / ".ssh" / "id_rsa").write_text("k")
+        elsewhere = pathlib.Path(self._plug.name) / "elsewhere"
+        (elsewhere / "sub").mkdir(parents=True)
+        os.symlink(str(H / ".ssh" / "id_rsa"), R / "docs" / "key")
+        os.symlink(str(elsewhere / "sub"), R / "ld3")
+        os.symlink(str(H / ".ssh" / "id_rsa"), R / "kk")
+        read = lambda p: self.guard("guard-read.sh", {"tool_name": "Read", "tool_input": {"file_path": p}})  # noqa: E731
+        for label, p in (("nope/../docs/key", f"{R}/nope/../docs/key"), ("lexical form only: ld3/../kk", f"{R}/ld3/../kk")):
+            with self.subTest(label):
+                self.assertId(read(p), "guard-read", "G-SEC-06")
 
     def test_no_realpath_in_hooks(self):
         import re
