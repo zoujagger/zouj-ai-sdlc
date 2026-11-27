@@ -1863,14 +1863,16 @@ class RealPath(PluginCopyCase):
         self.fx = pathlib.Path(os.path.realpath(tempfile.mkdtemp(dir=self._plug.name)))  # physical, for comparisons
         self.stub("realpath", 1)
 
-    def real_path(self, path, cwd=None, env=None):
-        """(status, stdout, stderr) of real_path from the copied lib.sh; the harness itself must not fail."""
-        return self.call("real_path", path, cwd, env)
+    def real_path(self, path, cwd=None, env=None, mode=None):
+        """(status, stdout, stderr) of real_path from the copied lib.sh; the harness itself must not fail. `mode`
+        is real_path's optional second argument (`pattern`, 0020 S20)."""
+        return self.call("real_path", path, cwd, env, mode)
 
-    def call(self, fn, path, cwd=None, env=None):
+    def call(self, fn, path, cwd=None, env=None, mode=None):
         """(status, stdout, stderr) of the lib.sh function `fn` on `path`, captured as the guards do."""
+        args = [fn, path] + ([mode] if mode else [])
         r = subprocess.run(
-            ["bash", "-c", 'set -euo pipefail\nsource "$LIB"\nrc=0; out=$("$0" "$1") || rc=$?\nprintf "%s\\n%s" "$rc" "$out"', fn, path],
+            ["bash", "-c", 'set -euo pipefail\nsource "$LIB"\nrc=0; out=$("$0" "$@") || rc=$?\nprintf "%s\\n%s" "$rc" "$out"', *args],
             capture_output=True,
             text=True,
             cwd=cwd or self.fx,
@@ -2201,6 +2203,50 @@ class RealPath(PluginCopyCase):
                 r = self.guard(hook, key)
                 self.assertId(r, hook.removesuffix(".sh"), "G-FAIL-05")
                 self.assertIn(self.CANT, r.stderr)
+
+    def test_real_path_pattern_mode(self):
+        """0020 S20 (review round 4): in pattern mode the 1024-byte limit applies only to candidates looked up on disk;
+        a pattern's missing tail is text, as before S17. The default mode still refuses it, and pattern mode still
+        refuses a lookup of 1024 bytes or more."""
+        B = self.fx
+        tail = f"{B}/missing/" + "/".join(["a" * 200] * 7) + "/x"
+        rc, out, err = self.real_path(tail, mode="pattern")
+        self.assertEqual((rc, out), (0, tail), err)
+        rc, out, err = self.real_path(tail)
+        self.assertEqual((rc, out), (1, ""), err)
+        rc, out, err = self.real_path(f"{self.long_link(B)}/x", mode="pattern")
+        self.assertEqual((rc, out), (1, ""), err)
+        self.assertIn("the resolved path is too long to check", err)
+
+    def test_guard_read_long_patterns(self):
+        """0020 S20 (review round 4): Glob `pattern` and Grep `glob` of 1024 bytes or more are checked as before S17
+        (S17 made them a false G-FAIL-05 block); a long pattern that collapses onto a secret still blocks, and a pattern
+        under a real directory over 1024 bytes deep still fails closed."""
+        R = self.root
+        (R / "config").mkdir()
+        (R / "config" / "prod.yml").write_text("k: v\n")
+        (R / ".aiops" / "config" / "secret-paths").write_text("config/prod.yml project secret\n")
+        long_glob = "src/**/*.{" + ",".join(f"ext{i:03d}" for i in range(170)) + "}"
+        self.assertGreaterEqual(len(long_glob), 1200)
+        to_secret = "/".join(["a" * 200] * 6) + "/.." * 6 + "/config/prod.yml"
+        allowed = [
+            ("Glob, 1200-byte pattern", {"tool_name": "Glob", "tool_input": {"pattern": long_glob}}),
+            ("Grep, 1200-byte glob", {"tool_name": "Grep", "tool_input": {"pattern": "TODO", "glob": long_glob}}),
+        ]
+        for label, payload in allowed:
+            with self.subTest(label):
+                r = self.guard("guard-read.sh", payload)
+                self.assertEqual(r.returncode, 0, r.stderr)
+        with self.subTest("Glob, long pattern collapsing onto a project secret"):
+            r = self.guard("guard-read.sh", {"tool_name": "Glob", "tool_input": {"pattern": to_secret}})
+            self.assertId(r, "guard-read", "G-SEC-06")
+        with self.subTest("Glob under a real directory over 1024 bytes deep"):
+            r = self.guard("guard-read.sh", {"tool_name": "Glob", "tool_input": {"pattern": f"{self.long_link(R)}/**/*.py"}})
+            self.assertId(r, "guard-read", "G-FAIL-05")
+            self.assertIn("the resolved path is too long to check", r.stderr)
+        with self.subTest("Grep path (not a pattern) keeps the full rule"):
+            r = self.guard("guard-read.sh", {"tool_name": "Grep", "tool_input": {"pattern": "TODO", "path": f"{R}/missingdir/" + "/".join(["a" * 200] * 7)}})
+            self.assertId(r, "guard-read", "G-FAIL-05")
 
     def test_guard_newline_and_lexical_plugin(self):
         """0020 S13 (AC-6 guard-level gaps): a newline in the path blocks in both guards; a lexical-only route into the
