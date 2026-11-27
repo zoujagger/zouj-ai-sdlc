@@ -1669,6 +1669,37 @@ class PatternListErrors(PluginCopyCase):
         self.assertId(r, "guard-files", "G-FAIL-06")
         self.assertIn("secret-paths", r.stderr)
 
+    def test_glob_match_oversized_list(self):
+        """0020 S14 (review round 2, the E7 flag): a list over 1 MiB is refused with status 2 before `cat` reads it, sparse
+        ones of any apparent size included (they used to make the guard run until the hook timed out); a list of
+        exactly 1 MiB is still read."""
+        sparse = self.fx / "sparse-list"
+        with open(sparse, "wb") as f:
+            os.truncate(f.fileno(), 2 * 1024**3)  # 2 GB apparent size, no disk used
+        limit = 1024 * 1024
+        exact = self.fx / "exact-list"
+        head = b".env secrets\n"
+        filler = (b"#" * 1023 + b"\n") * ((limit - len(head)) // 1024)
+        body = head + filler
+        exact.write_bytes(body + b"#" * (limit - len(body) - 1) + b"\n")
+        self.assertEqual(exact.stat().st_size, limit)
+        over = self.fx / "over-list"
+        over.write_bytes(exact.read_bytes() + b"\n")
+        for label, path, want in (("a sparse 2 GB list", sparse, 2), ("one byte over 1 MiB", over, 2), ("exactly 1 MiB", exact, 0)):
+            with self.subTest(label):
+                got = self.bounded_status("glob_match", ".env", str(path))
+                self.assertIsNotNone(got, f"glob_match still running after 5 s on {label}")
+                self.assertEqual(got[0], want)
+
+    def test_oversized_list_at_a_call_site(self):
+        """0020 S14: a sparse .aiops/config/secret-paths blocks guard-files with G-FAIL-06 instead of running it out."""
+        with open(self.config / "secret-paths", "wb") as f:
+            os.truncate(f.fileno(), 2 * 1024**3)
+        write = {"tool_name": "Write", "tool_input": {"file_path": str(pathlib.Path(self._plug.name) / "notes.txt"), "content": "x"}}
+        r = self.guard("guard-files.sh", write, timeout=10)
+        self.assertIsNotNone(r, "guard-files still running after 10 s: an oversized list must not run it out")
+        self.assertId(r, "guard-files", "G-FAIL-06")
+
     def test_last_line_without_newline_matches(self):
         f = self.fx / "nonl"
         f.write_text(".env secrets\n*.pem keys")  # no final newline: today the last pattern is silently ignored
