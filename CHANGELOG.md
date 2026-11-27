@@ -20,14 +20,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
     (Bash 3.2 reports a failed `source`, an unset variable or a syntax error to the exit trap as status 0) blocks with
     `G-FAIL-05`, and so does a guard stopped by SIGTERM, SIGINT or SIGHUP. The trap's own messages can't fail, so a
     closed stderr no longer turns a block into exit 1.
-  - **Portable path resolution:** `guard-files` and `guard-read` resolve paths with a new `real_path` (bash, `cd`,
-    `pwd` and `readlink` only) instead of GNU `realpath -m`, which BusyBox and macOS lack (without it, `guard-files`
+  - **Portable path resolution:** `guard-files` and `guard-read` resolve paths with a new `real_path` (bash and
+    `readlink` only) instead of GNU `realpath -m`, which BusyBox and macOS lack (without it, `guard-files`
     used to fail open on every Edit/Write). It resolves component by component, so a symlink after `missing/..` is
     followed; the guards also check the lexical-then-physical form Claude Code writes to, and block if either form
     reaches a plugin, toolchain or secret path. A path that can't be resolved (a loop, a parent that isn't a
-    searchable directory, a newline) blocks with `G-FAIL-05` and says so.
-  - **Pattern lists that aren't regular files** (a FIFO, a device, a directory, or a link to one) block with
-    `G-FAIL-06` before anything reads them; a FIFO used to hang the guard until the hook timed out.
+    searchable directory, a newline) blocks with `G-FAIL-05` and says so, and so does a path through a link under
+    `/proc` (`/proc/self`, `/proc/thread-self`, `/dev/fd`: its target depends on the process that reads it) or one
+    whose resolved form reaches 1024 bytes (where a later link could hide).
+  - **Pattern lists that aren't readable regular files** (a FIFO, a device, a directory, or a link to one) or that are
+    over 1 MiB block with `G-FAIL-06` before `cat` reads them; a FIFO, or a huge sparse list, used to hang the guard
+    until the hook timed out (or read as an empty list).
   - **An empty `file_path`** (NotebookEdit has none) skips the path checks again, as before 0020.
 
   SIGKILL, and a hook that can't start or times out, are not covered. Tested on Linux; macOS is not verified yet.

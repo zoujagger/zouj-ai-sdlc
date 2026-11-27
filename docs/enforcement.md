@@ -20,10 +20,11 @@ Local hooks are a strong deterrent, not a sandbox. The CI audit plus CODEOWNERS 
 **Fail closed.** Claude Code blocks a tool call only when a PreToolUse hook exits 2; any other non-zero exit lets the
 call through. So a guard that can't do its job blocks instead: the gate guard (`G-FAIL-01`) and the state engine
 (`G-FAIL-04`) map a crash to exit 2; the bash guards block without a JSON parser, or when it fails, with its exit
-status (`G-FAIL-02`), when the secret-read scan can't run (`G-FAIL-03`), on any other unexpected exit (`G-FAIL-05`,
-with the original status), and when a pattern list exists but can't be read or its path can't be resolved
-(`G-FAIL-06`; an absent optional list still means no rule). Not covered: a hook script that can't start, or one that
-times out, still lets the call through.
+status (`G-FAIL-02`), when the secret-read scan can't run (`G-FAIL-03`), on any other unexpected exit, an exit 0 that
+didn't go through `_guard_allow`, a TERM/INT/HUP signal, or a path it can't resolve (`G-FAIL-05`, with the status, the
+signal or the path), and when a pattern list isn't a readable regular file (it can't be read; it's a FIFO, a device or
+a directory; it's over 1 MiB) or its path can't be resolved (`G-FAIL-06`; an absent optional list still means no
+rule). Not covered: SIGKILL, and a hook script that can't start or times out, still let the call through.
 
 ## Components
 | Kind | Location | Contents |
