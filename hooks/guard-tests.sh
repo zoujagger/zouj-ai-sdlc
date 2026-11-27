@@ -34,6 +34,7 @@ input=$(cat)
 [[ -f "$(test_lock "$root")" ]] || _guard_allow
 
 path=$(json_get tool_input.file_path <<<"$input") || fail_closed guard-tests $?
+[[ -z "$path" ]] || path_bound guard-tests "$path"   # before rel_path and the list match (0020 S28)
 rel=$(rel_path "$path" "$root")
 
 if [[ "$rel" == ".aiops/state/test-lock" ]]; then

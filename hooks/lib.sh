@@ -247,6 +247,16 @@ path_error() {
   exit 2
 }
 
+# path_bound <hook> <path>: block (G-FAIL-05) a raw path of more than 4096 bytes before any path work: rel_path and the
+# list matches are quadratic in their input too, and run before real_path's own bound (0020 S28). Only from a guard's
+# top level (path_error exits).
+path_bound() {
+  local LC_ALL=C   # bytes
+  (( ${#2} <= 4096 )) && return 0
+  printf "zouj-ai-sdlc: can't resolve '%s': the path is too long to check (over 4096 bytes)\n" "$2" >&2
+  path_error "$1" "$2"
+}
+
 # lexical_path <path>: the path made absolute (a relative one from $PWD) with `//`, `.` and `..` removed as text,
 # touching nothing on disk: the form Claude Code's path normalisation gives before the kernel follows links (0020 S8).
 # Status 1 and a message for a path with a newline in it, or one of more than 4096 bytes (0020 S24).

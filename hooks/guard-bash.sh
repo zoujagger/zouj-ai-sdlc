@@ -108,6 +108,7 @@ if [[ -f "$(test_lock "$root")" ]] && [[ "$c" =~ $re_write_op ]]; then
   for tok in "${toks[@]}"; do
     tok=${tok#\'}; tok=${tok%\'}; tok=${tok#\"}; tok=${tok%\"}; tok=${tok#>}
     [[ -n "$tok" ]] || continue
+    path_bound guard-bash "$tok"   # before rel_path and the list match (0020 S28)
     rc=0; is_test_path "$tok" "$root" || rc=$?   # 2: the test-paths list can't be read (0020)
     if (( rc > 1 )); then list_error guard-bash test-paths; fi
     if (( rc == 0 )); then

@@ -31,6 +31,7 @@ source "$(dirname "$0")/lib.sh"
 
 input=$(cat)
 path=$(json_get tool_input.file_path <<<"$input") || fail_closed guard-files $?
+[[ -z "$path" ]] || path_bound guard-files "$path"   # before rel_path and the list matches (0020 S28)
 root=${CLAUDE_PROJECT_DIR:-$PWD}
 rel=$(rel_path "$path" "$root")
 
