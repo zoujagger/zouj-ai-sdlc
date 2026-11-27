@@ -2,13 +2,18 @@
 # PreToolUse(Read|Grep|Glob): secret material (defaults/secret-paths + .aiops/config/secret-paths) is never read into
 # the session, in every repo where the plugin is installed. .env.example / .sample / .template stay readable.
 set -euo pipefail
-# Fail closed (0020, G-FAIL-05): Claude Code blocks a PreToolUse call only on exit 2, so any other exit (an
-# unexpected error under set -e/-u, a missing lib.sh) becomes 2. Set before `source`, and self-contained for that.
+# Fail closed (0020, G-FAIL-05): Claude Code blocks a PreToolUse call only on exit 2. So the guard succeeds only
+# through _guard_allow; every other exit becomes 2, including the status 0 that Bash 3.2 reports after a fatal shell
+# error (a missing or broken lib.sh, set -u). Set before `source`, self-contained, and its writes can't fail.
+_guard_allowed=0
+_guard_allow() { _guard_allowed=1; exit 0; }
 _guard_exit() {
-  local rc=$? hook=${0##*/}
-  [[ $rc == 0 || $rc == 2 ]] && return 0
-  printf 'BLOCKED [G-FAIL-05] by %s: the guard failed internally (exit %s), so it fails closed.\n' "${hook%.sh}" "$rc" >&2
-  printf 'Procedure: tell the human; the plugin or its environment is broken (see the error above). (details: `sdlc why G-FAIL-05`)\n' >&2
+  local rc=$? hook=${0##*/} why
+  [[ $rc == 2 ]] && return 0
+  [[ $rc == 0 && $_guard_allowed == 1 ]] && return 0
+  if [[ $rc == 0 ]]; then why="exited 0 without an explicit allow"; else why="failed internally (exit $rc)"; fi
+  printf 'BLOCKED [G-FAIL-05] by %s: the guard %s, so it fails closed.\n' "${hook%.sh}" "$why" >&2 || :
+  printf 'Procedure: tell the human; the plugin or its environment is broken (see the error above). (details: `sdlc why G-FAIL-05`)\n' >&2 || :
   exit 2
 }
 trap _guard_exit EXIT
@@ -53,4 +58,4 @@ done
 if [[ "$tool" == Grep || "$tool" == Glob ]]; then
   secret_scan "$input" || exit 2
 fi
-exit 0
+_guard_allow

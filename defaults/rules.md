@@ -265,8 +265,9 @@ Why: the state engine couldn't run, so the gate guard blocks rather than allow b
 Instead: tell the human; they fix the plugin (python3 >= 3.9) or run `/plugin disable zouj-ai-sdlc`.
 
 ## G-FAIL-05
-Why: a bash guard stopped on an unexpected error (a failing or missing command, an unset variable, a missing
-`lib.sh`). Claude Code would let the call through on any exit other than 2, so the guard blocks instead.
+Why: a bash guard stopped on an unexpected error (a failing or missing command, an unset variable, a missing or
+broken `lib.sh`), or exited 0 without explicitly allowing the call (`_guard_allow`): Bash 3.2 reports some fatal
+shell errors as status 0. Claude Code would let the call through on any exit other than 2, so the guard blocks.
 Instead: tell the human; the message shows the original exit status and the error above it. They repair or reinstall
 the plugin, or fix the environment (for example a missing `realpath`).
 

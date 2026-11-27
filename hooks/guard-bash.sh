@@ -2,13 +2,18 @@
 # PreToolUse(Bash): block destructive, exfiltrating, or guardrail-bypassing commands.
 # Exit 2 = block; stderr is shown to Claude. Every block states the reason and the procedure.
 set -euo pipefail
-# Fail closed (0020, G-FAIL-05): Claude Code blocks a PreToolUse call only on exit 2, so any other exit (an
-# unexpected error under set -e/-u, a missing lib.sh) becomes 2. Set before `source`, and self-contained for that.
+# Fail closed (0020, G-FAIL-05): Claude Code blocks a PreToolUse call only on exit 2. So the guard succeeds only
+# through _guard_allow; every other exit becomes 2, including the status 0 that Bash 3.2 reports after a fatal shell
+# error (a missing or broken lib.sh, set -u). Set before `source`, self-contained, and its writes can't fail.
+_guard_allowed=0
+_guard_allow() { _guard_allowed=1; exit 0; }
 _guard_exit() {
-  local rc=$? hook=${0##*/}
-  [[ $rc == 0 || $rc == 2 ]] && return 0
-  printf 'BLOCKED [G-FAIL-05] by %s: the guard failed internally (exit %s), so it fails closed.\n' "${hook%.sh}" "$rc" >&2
-  printf 'Procedure: tell the human; the plugin or its environment is broken (see the error above). (details: `sdlc why G-FAIL-05`)\n' >&2
+  local rc=$? hook=${0##*/} why
+  [[ $rc == 2 ]] && return 0
+  [[ $rc == 0 && $_guard_allowed == 1 ]] && return 0
+  if [[ $rc == 0 ]]; then why="exited 0 without an explicit allow"; else why="failed internally (exit $rc)"; fi
+  printf 'BLOCKED [G-FAIL-05] by %s: the guard %s, so it fails closed.\n' "${hook%.sh}" "$why" >&2 || :
+  printf 'Procedure: tell the human; the plugin or its environment is broken (see the error above). (details: `sdlc why G-FAIL-05`)\n' >&2 || :
   exit 2
 }
 trap _guard_exit EXIT
@@ -83,7 +88,7 @@ secret_scan "$input" || exit 2
 [[ "$c" =~ $re_system ]]     && heuristic G-BASH-07 "privileged or dangerous system command"
 (( enabled )) && [[ "$c" =~ $re_gate ]] && block G-MERGE-04 "merging/approving/deleting is a human gate" "a CODEOWNER approves and merges the PR (state 5 is the human's decision); the agent never approves its own work."
 
-(( enabled )) || exit 0
+(( enabled )) || _guard_allow
 
 # Test lock: the lock may only be released by the Stop hook (make check green) or a human.
 if [[ "$c" =~ $re_lock ]] && [[ "$c" =~ $re_write_op ]]; then
@@ -102,4 +107,4 @@ if [[ -f "$(test_lock "$root")" ]] && [[ "$c" =~ $re_write_op ]]; then
   done
 fi
 
-exit 0
+_guard_allow
