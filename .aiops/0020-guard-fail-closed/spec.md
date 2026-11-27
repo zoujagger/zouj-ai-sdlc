@@ -30,7 +30,11 @@ approved-sha256: b5e3277a38db3a0627ea5e4d60e6533a225fa84a505a8141f1b3f905c8d4eda
      signals recorded for the future intent.
      Amended a fifth time 2026-11-27 after review round 4 (2e09b74, PASS 96 with four MINOR items): a pattern mode in
      `real_path` for Glob `pattern` and Grep `glob`, whose tail never exists, so the 1024-byte limit applies there only
-     to the parts looked up on disk (R-11, AC-6, the "Not exhaustive" flag); S17 had made long patterns a false block. -->
+     to the parts looked up on disk (R-11, AC-6, the "Not exhaustive" flag); S17 had made long patterns a false block.
+     Amended a sixth time 2026-11-27 after review round 5 (c5056b2, CHANGES_REQUESTED 93): `real_path` and
+     `lexical_path` refuse an input over 4096 bytes before walking it, in both modes, because their walk is quadratic
+     in the input's length and a long input made a path guard run until the hook timed out (R-11, AC-6, E7); the
+     pre-existing Glob `path`/`pattern` gap recorded as (h). -->
 
 ## Summary
 Claude Code blocks a PreToolUse call only on exit 2; any other non-zero exit lets the call through. The five
@@ -110,7 +114,11 @@ EXIT trap as status 0, and `guard-files`/`guard-read` resolve paths with a porta
     new path that long is refused too, which is rare and fails closed; **pattern mode** (`real_path <path> pattern`, used
     by `guard-read` only for Glob `pattern` and Grep `glob`, whose tail never exists): the limit applies only to
     candidates looked up on disk, i.e. outside a missing part, so every `lstat` still gets fewer than 1024 bytes;
-    everything else, the `/proc`, newline, loop and parent rules included, is the same in both modes);
+    everything else, the `/proc`, newline, loop and parent rules included, is the same in both modes); **before the
+    walk**, in both modes, an input of **more than 4096 bytes** (Linux's PATH_MAX; bytes, with `LC_ALL=C`) fails with
+    "the path is too long to check (over 4096 bytes)": the walk copies the rest of the string for each component, so
+    its time grows with the square of the input's length, and an unbounded input could hold the guard until the hook
+    times out;
     when `prefix/name` is a
     symlink **under `/proc/`** it fails (its target depends on the process that reads it: `/proc/self`,
     `/proc/thread-self`, `/proc/<n>/…`; `/dev/fd` is a link into `/proc/self/fd`, so it is caught on the way); any
@@ -130,7 +138,7 @@ EXIT trap as status 0, and `guard-files`/`guard-read` resolve paths with a porta
 - **R-12: the call sites.**
   - **`lexical_path <path>`** (new, `hooks/lib.sh`): makes the path absolute from `$PWD` and removes `//`, `.` and
     `..` as text, with no filesystem access (the form Claude Code's path normalisation gives before the kernel follows
-    links).
+    links). An input of more than 4096 bytes fails before the walk, as in `real_path`.
   - **`guard-files.sh`:** `plugin_real=$(real_path "$PLUGIN_ROOT")`, `root_real=$(real_path "$root")`,
     `home_real=$(real_path "$HOME")`, each writable PATH directory resolved with `real_path` **before** the comparison
     (never inside `[[ … ]]`), and **two forms of the target**: `path_real=$(cd "$root" && real_path "$path")` and
@@ -197,7 +205,9 @@ EXIT trap as status 0, and `guard-files`/`guard-read` resolve paths with a porta
   which links there), whose target depends on the process that reads it, and a path whose resolved form reaches 1024
   bytes, block with `G-FAIL-05` after a `can't resolve` reason. For a Glob `pattern` or a Grep `glob`, whose tail never
   exists, the 1024-byte limit applies only to the parts looked up on disk; a long pattern is checked as before 0020
-  S17. Guard-level tests also cover a newline in `file_path` and a lexical-only route into the plugin.
+  S17. An input of more than 4096 bytes (a `file_path`, a `path`, a Glob `pattern` or a Grep `glob`) blocks with
+  `G-FAIL-05` within seconds, before either path form is walked. Guard-level tests also cover a newline in `file_path`
+  and a lexical-only route into the plugin.
 
 ## Data model
 None (no changes)
@@ -225,7 +235,10 @@ resolve '<path>': <reason>` to stderr and returns 1 [AC-6].
   checks and the read (a regular file and a FIFO, or a small and a huge file, from a background loop) can still make
   the guard wait until the hook times out (about 60% of tries in the round-3 review; the base code hung every time on
   a plain FIFO). Recorded for the future intent: one bounded read with a deadline, from which both the size and the
-  patterns are taken, would close it. (zoujagger)
+  patterns are taken, would close it. Through a **path**, the agent could also make `guard-read` or `guard-files` run
+  until the hook timed out with one long input (`x/../` repeated, then the target: 26.5 s at 40 KB in the round-5
+  review, against 0.4 s at the base); R-11's 4096-byte bound closes that route, and within the bound the walk takes
+  well under the hook timeout. (zoujagger)
 - ⚠️ **macOS unverified:** the design relies on POSIX `cat` exit status; Linux GNU and BusyBox `cat` are verified,
   BSD `cat` and macOS `/bin/bash` are not (intent: Read-error detection). (zoujagger)
 - ⚠️ **Residual "absent" misreads:** a `stat` failure under searchable ancestors (`ENAMETOOLONG`, filesystem faults)
@@ -261,7 +274,9 @@ resolve '<path>': <reason>` to stderr and returns 1 [AC-6].
   link to a project-only secret passes; (d) a pattern list that links to a secret file echoes its lines in block
   messages; (e) Grep with `path` set to a symlink to `$HOME` isn't caught by the secret scan. From the round-3 review,
   both pre-existing: (f) a pattern list swapped between the checks and the read (see E7); (g) agent-sent signals that
-  end a guard (see Signals). (zoujagger)
+  end a guard (see Signals). From the round-5 review, pre-existing: (h) `guard-read` resolves a Glob `pattern` from the
+  project root, not from the call's `path`, so `{path: "src", pattern: "keys/*"}` with `src/keys` → `~/.ssh` lists the
+  file names there (not their contents). (zoujagger)
 - No secret is printed: messages name the hook, the status, the list name or the unresolvable path, never file
   contents.
 

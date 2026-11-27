@@ -330,6 +330,30 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
   - **Files:** none. Results in the Deviation log; then stop for the human (no new review is started by the agent).
   - **Test first:** none; this step is the verification.
   - Covers: AC-5, AC-6
+- [ ] **S24**: Bound the path walk (review round 5, c5056b2).
+  - **Tests (red first):** `real_path` (both modes) and `lexical_path` on a 5000-byte input → status 1, "too long to
+    check (over 4096 bytes)", and on a 4096-byte pattern with a missing tail (pattern mode) → status 0 (the boundary);
+    guard level, each under a 15 s subprocess bound: a 200 KB Read `file_path`, a 200 KB Glob `pattern`, a 200 KB Grep
+    `glob` (guard-read) and a 200 KB Write `file_path` (guard-files), all `x/../` repeated → exit 2, `G-FAIL-05`, the
+    reason above it.
+  - **Code:** `hooks/lib.sh`: `real_path` and `lexical_path` check the input's byte length (`LC_ALL=C`) before the walk.
+  - **Files:** `tests/test_shell_hooks.py`, `hooks/lib.sh`.
+  - Covers: AC-6
+- [ ] **S25**: Docs for the bound and the pattern wording.
+  - **Docs:** `CHANGELOG.md`: the 4096-byte bound and why; the pattern sentence says that a pattern's first component
+    that doesn't exist, if 1024 bytes or more, is still refused (review NIT). `defaults/rules.md` `## G-FAIL-05`: a path
+    over 4096 bytes among the reasons. `hooks/lib.sh` `path_error`'s Procedure already says "a path of 1024 bytes or more",
+    which covers it.
+  - **Files:** `CHANGELOG.md`, `defaults/rules.md`.
+  - **Test first:** none (docs only).
+  - Covers: AC-6
+- [ ] **S26**: Prove the corrections.
+  - **Commands:** as S23 (the focused classes, `make check`, `make validate`, Bash 3.2 in Docker as uid 65534 on a clean
+    export, bash 5.3), plus the round-5 timing case at 10, 20 and 40 KB and at 200 KB on HEAD, recorded; the diff since
+    c5056b2 inspected. If Docker can't run, the Bash 3.2 part is recorded as not verified.
+  - **Files:** none. Results in the Deviation log; then stop for the human.
+  - **Test first:** none; this step is the verification.
+  - Covers: AC-5, AC-6
 
 ## Risks
 | Risk | Likelihood | Impact | Mitigation |
@@ -348,6 +372,7 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
 | The two-form check blocks a path only one form reaches | medium | low (a false block, fail closed) | accepted design (spec flag "Two path forms"); the review reports any |
 | A FIFO test hangs the suite | low | medium | every non-regular-list case runs with a subprocess timeout (S9) |
 | Signal traps change an intentional exit | low | high | the existing exit tests, the structure test, `test_signal_is_reported` |
+| The 4096-byte bound blocks a genuine input that long | very low | low (a false block, fail closed) | no path the kernel can open is longer (Linux PATH_MAX); a Glob pattern that long is unusual |
 | The 1024-byte limit blocks a genuine long path (since S17 also a new one, missing parts included) | low | low (a false block, fail closed) | accepted (spec flag "Not exhaustive", R-11) |
 | Refusing every link under `/proc/` blocks a harmless one | low | low | Write never needs `/proc`; Read of a `/proc` link fails closed |
 | The size check slows every list read | low | low | it reads at most 1 MiB + 1 byte of a list; shipped lists are under 2 KB |
@@ -359,8 +384,8 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
 | AC-2 | `tests/test_shell_hooks.py::PatternListErrors` (status contract, no fall-through, `is_test_path`, six call sites × two list locations, absent lists unchanged); S9: `test_glob_match_non_regular_list`, `test_fifo_list_at_a_call_site`; S11: `test_list_absent_relative_path`; S14: `test_glob_match_oversized_list`, `test_oversized_list_at_a_call_site` | unit + integration | read errors, non-regular and oversized lists fail closed through every caller; absent lists unchanged |
 | AC-3 | `tests/test_shell_hooks.py::ParserStatus::test_failing_parser_reports_its_status`, `test_missing_parser_keeps_its_message`; `Ids::test_fail_closed_paths_carry_ids` | integration | the parser status in G-FAIL-02 |
 | AC-4 | `GuardFailClosed::test_normaliser_before_source_and_no_err_trap`, `test_intentional_exits_unchanged`, `test_explicit_allow_structure`; `RealPath::test_no_realpath_in_hooks`; `PatternListErrors::test_last_line_without_newline_matches`, `test_matching_equivalent_on_shipped_lists`; S10: `RealPath::test_empty_file_path_is_allowed`; the existing suite; `tests/test_rules.py::Coverage` | unit + structure | exits unchanged (an empty `file_path` too), flag/allow/trap placement, no bare `exit 0`/`exec`/ERR trap/`realpath`, matching identical but for the last line |
-| AC-5 | S7, S12, S16, S19 and S23 commands (`make check`, `make validate`, `bash -n` and the classes under `bash:3.2` as non-root and under bash 5.3) | repo + container | green on Linux bash 5.3 and Bash 3.2 |
-| AC-6 | `tests/test_shell_hooks.py::RealPath::test_real_path_table`, `test_real_path_failures`, `test_guard_files_decisions_without_gnu_realpath`, `test_guard_read_decisions_without_gnu_realpath`; S8: `test_lexical_path_table`, `test_guard_files_reappearing_symlinks`, `test_guard_files_lexical_form`, `test_guard_read_reappearing_and_lexical`; S11: `test_unresolvable_path_message`; S13: `test_guard_proc_and_long_paths`, `test_guard_newline_and_lexical_plugin` (and the new `test_real_path_failures` rows); S17: the missing-tail and multi-byte rows, the missing-tail Write; S18: the Procedure wording; S20: the long Glob/Grep pattern cases and the pattern-mode row; S21: the locale-probed multi-byte row; S7, S12, S16, S19 and S23 under Bash 3.2 | unit + integration | the same decisions without GNU `realpath`, reappearing components included; either path form blocks; loops, bad parents, newlines, `/proc` links and over-long paths block with a clear message; no unresolved fallback |
+| AC-5 | S7, S12, S16, S19, S23 and S26 commands (`make check`, `make validate`, `bash -n` and the classes under `bash:3.2` as non-root and under bash 5.3) | repo + container | green on Linux bash 5.3 and Bash 3.2 |
+| AC-6 | `tests/test_shell_hooks.py::RealPath::test_real_path_table`, `test_real_path_failures`, `test_guard_files_decisions_without_gnu_realpath`, `test_guard_read_decisions_without_gnu_realpath`; S8: `test_lexical_path_table`, `test_guard_files_reappearing_symlinks`, `test_guard_files_lexical_form`, `test_guard_read_reappearing_and_lexical`; S11: `test_unresolvable_path_message`; S13: `test_guard_proc_and_long_paths`, `test_guard_newline_and_lexical_plugin` (and the new `test_real_path_failures` rows); S17: the missing-tail and multi-byte rows, the missing-tail Write; S18: the Procedure wording; S20: `test_real_path_pattern_mode`, `test_guard_read_long_patterns`; S21: `test_real_path_counts_bytes`; S24: the over-4096-byte rows and guard cases; S7, S12, S16, S19, S23 and S26 under Bash 3.2 | unit + integration | the same decisions without GNU `realpath`, reappearing components included; either path form blocks; loops, bad parents, newlines, `/proc` links and over-long paths block with a clear message; no unresolved fallback |
 
 ## Deviation log
 | Date | Step | Deviation from plan | Reason | Commit |
@@ -388,3 +413,4 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
 | 2026-11-27 | S20-S23 | Review round 4 PASS 96 (2e09b74) with four MINOR items, corrected by zoujagger's decision: S20-S23 added; spec R-11, AC-6 and the "Not exhaustive" flag amended for pattern mode (S17 had made Glob/Grep patterns of 1024+ bytes a false `G-FAIL-05` block, reproduced: rc 2 at HEAD, rc 0 before S17 and at the base). The fourth item: the S17/S18 red commits (128c51e, 102962e) carry no `Red:` trailer; history is not rewritten for it; two reviewers independently re-ran both from `git archive` exports and reproduced the expected failures (3 for S17, 2 for S18) | review round 4 | (this commit) |
 | 2026-11-27 | S21 | The multi-byte row moved out of `test_real_path_failures` into its own `test_real_path_counts_bytes` (a skip needs its own test). Red evidence by mutation (production code unchanged): a scratch copy of `lib.sh` without `LC_ALL=C` fails it under bash 5.3 and Bash 3.2.57 (`bash:3.2`, uid 65534); the unchanged copy passes, not skipped, on both (the probe chose `C.UTF-8`) | the plan named only the row; test-only step | 1290a90 |
 | 2026-11-27 | S23 | Results. **Bash 3.2** (`bash:3.2`, GNU bash 3.2.57 musl, no `realpath -m`; packages by `apk`; `/bin/bash` linked; uid 65534; read-only `git archive` export of f495bfa): `bash -n` OK on the five guards and `lib.sh`; the six classes: 83 tests OK, none skipped (the new `test_real_path_counts_bytes` ran). **bash 5.3.9**: the same 83 OK; `make check` 628 OK, 3 skipped (the inherited `test_playbook` ones, by design); `make validate` passed (existing root `CLAUDE.md` warning). `grep`: no bare `exit 0`, no `exec`, no `realpath`, four `trap` lines per guard. Diff since 2e09b74 inspected: only `hooks/lib.sh` (pattern mode), `hooks/guard-read.sh` (mode for the Glob `pattern` and Grep `glob` fields), the tests, `docs/enforcement.md`, `CHANGELOG.md` and the two artifacts. The round-4 review is now stale (code changed after its commit). **Not verified:** native macOS; the recorded residuals | the verification itself | f495bfa |
+| 2026-11-27 | S24-S26 | Review round 5 CHANGES_REQUESTED 93 (c5056b2): `real_path` and `lexical_path` are quadratic in the input's length, so a long path made a guard run until the hook timed out (new against the base since S6; reproduced: 2.0/7.1/26.5 s at 10/20/40 KB, base 0.1-0.4 s). S24-S26 added by zoujagger's decision ("fix all"); spec R-11, the `lexical_path` requirement, AC-6 and E7 amended; (h) recorded; the AC-6 test definition now names the S20/S21 tests (round-5 MINOR) | review round 5 | (this commit) |
