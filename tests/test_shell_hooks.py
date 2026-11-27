@@ -1149,9 +1149,29 @@ class PluginCopyCase(RepoCase):
         (self.stubs / name).write_text(f"#!/bin/sh\nexit {status}\n")
         (self.stubs / name).chmod(0o755)
 
-    def guard(self, name, payload, drop=(), extra=None, closed_stderr=False):
+    @staticmethod
+    def run_bounded(cmd, stdin, env, cwd, timeout):
+        """subprocess.run with a hard limit: the command runs in its own session and, if it outlives `timeout`, the whole
+        process group is killed (a `cat` blocked on a FIFO would otherwise outlive its shell). None when it hung
+        (0020 S9)."""
+        import signal
+
+        proc = subprocess.Popen(
+            cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, cwd=cwd,
+            start_new_session=True,
+        )  # fmt: skip
+        try:
+            out, err = proc.communicate(stdin, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.communicate()
+            return None
+        return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+
+    def guard(self, name, payload, drop=(), extra=None, closed_stderr=False, timeout=None):
         """Run the copied guard `name` with the stubs first on PATH; `drop` removes variables from its environment,
-        `extra` adds some, and `closed_stderr` runs it with file descriptor 2 closed (0020 S5, C1)."""
+        `extra` adds some, and `closed_stderr` runs it with file descriptor 2 closed (0020 S5, C1). With `timeout`,
+        returns None if the guard is still running then (0020 S9)."""
         env = {
             **self.env,
             "PATH": f"{self.stubs}:{self.env.get('PATH', '/usr/bin:/bin')}",
@@ -1163,8 +1183,11 @@ class PluginCopyCase(RepoCase):
         for k in drop:
             env.pop(k, None)
         script = str(self.plugin / "hooks" / name)
+        cmd = ["bash", "-c", 'exec 2>&-; exec bash "$0"', script] if closed_stderr else ["bash", script]
+        if timeout is not None:
+            return self.run_bounded(cmd, json.dumps(payload), env, self.root, timeout)
         return subprocess.run(
-            ["bash", "-c", 'exec 2>&-; exec bash "$0"', script] if closed_stderr else ["bash", script],
+            cmd,
             input=json.dumps(payload),
             capture_output=True,
             text=True,
@@ -1551,6 +1574,46 @@ class PatternListErrors(PluginCopyCase):
         ]:
             with self.subTest(label):
                 self.assertEqual(self.status("glob_match", ".env", str(path))[0], 2)
+
+    def bounded_status(self, func, *args, timeout=5):
+        """status(), but a call still running after `timeout` seconds returns None instead of stalling the suite."""
+        script = f'set -euo pipefail\nsource "$LIB"\nrc=0; out=$({func} "$@") || rc=$?\nprintf "%s\\n%s" "$rc" "$out"'
+        env = {**self.env, "LIB": str(self.plugin / "hooks" / "lib.sh"), "CLAUDE_PLUGIN_ROOT": str(self.plugin)}
+        r = self.run_bounded(["bash", "-c", script, "lib-test", *args], "", env, self.fx, timeout)
+        if r is None:
+            return None
+        self.assertEqual(r.returncode, 0, f"harness error: {r.stderr}")
+        rc, _, text = r.stdout.partition("\n")
+        return int(rc), text
+
+    def test_glob_match_non_regular_list(self):
+        """0020 S9 (review finding 2): a list that isn't a regular file (a FIFO, a device, a directory, or a link to one)
+        is refused with status 2 before anything reads it. Before S9 a FIFO blocked `cat` until the hook timed out
+        (Claude Code then lets the call through), and a device read as an empty list."""
+        fifo = self.fx / "fifo-list"
+        os.mkfifo(fifo)
+        (self.fx / "a-dir").mkdir()
+        cases = [("a FIFO", fifo), ("a directory", self.fx / "a-dir")]
+        for label, target in (("a link to /dev/zero", "/dev/zero"), ("a link to /dev/null", "/dev/null")):
+            if os.path.exists(target):
+                link = self.fx / label.replace(" ", "-").replace("/", "")
+                os.symlink(target, link)
+                cases.append((label, link))
+        for label, path in cases:
+            with self.subTest(label):
+                got = self.bounded_status("glob_match", ".env", str(path))
+                self.assertIsNotNone(got, f"glob_match still running after 5 s on {label}")
+                self.assertEqual(got[0], 2)
+
+    def test_fifo_list_at_a_call_site(self):
+        """0020 S9: a FIFO in place of .aiops/config/secret-paths blocks guard-files with G-FAIL-06 instead of hanging
+        it (the agent could create one with mkfifo)."""
+        os.mkfifo(self.config / "secret-paths")
+        write = {"tool_name": "Write", "tool_input": {"file_path": str(pathlib.Path(self._plug.name) / "notes.txt"), "content": "x"}}
+        r = self.guard("guard-files.sh", write, timeout=10)
+        self.assertIsNotNone(r, "guard-files still running after 10 s: a FIFO list must not hang it")
+        self.assertId(r, "guard-files", "G-FAIL-06")
+        self.assertIn("secret-paths", r.stderr)
 
     def test_last_line_without_newline_matches(self):
         f = self.fx / "nonl"
