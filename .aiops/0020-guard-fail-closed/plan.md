@@ -95,7 +95,7 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
     paragraph names the two new ids and the E7/timeout residual).
   - **Test first:** none (docs).
   - Covers: AC-4
-- [ ] **S5**: Only an explicit allow succeeds (Bash 3.2 fatal errors, closed stderr).
+- [x] **S5**: Only an explicit allow succeeds (Bash 3.2 fatal errors, closed stderr).
   - **Files:**
     - `tests/test_shell_hooks.py` (modify), in `GuardFailClosed` (copied plugin, every case in all five guards):
       `test_lib_sh_load_failures` (`lib.sh` missing; mode 000, skipped as root; a syntax error appended) → exit 2;
@@ -191,4 +191,5 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
 | 2026-11-26 | S4 | `README.md` also changed: the comparison table's Definition of done and the Engineering practices bullet now say when the Stop hook runs `make check`; the plan didn't list the README | requested by zoujagger after S4, to match `docs/enforcement.md` and `hooks/stop-verify.sh`; docs only | 1bb00ce |
 | 2026-11-26 | S4 | `README.md` (How it works, state 4, and the note under the table) and `docs/sdlc.md` (Continuous validation) also changed: state 4 ends when the plan's steps are ticked, and the Stop hook runs `make check` only on uncommitted changes or a test lock | requested by zoujagger before S5, to match `lib/sdlc_engine/machine.py` (`_evaluate`) and `hooks/stop-verify.sh`; docs only | ed00ca2 |
 | 2026-11-26 | S4 | `README.md`'s state diagram: the 4 → 5 edge reads `all steps [x]` (it also said `make check green`) | requested by zoujagger, same correction as the How it works table; docs only | 7215685 |
-| 2026-11-27 | S5-S7 | The old S5 (verification) failed under Bash 3.2 (fatal shell errors reach the EXIT trap as status 0; GNU `realpath -m` is missing on BusyBox; a closed stderr turns a block into exit 1). It is replaced by S5 (explicit authorization, C1-C2), S6 (`real_path`, C3-C4) and S7 (verification). The intent, spec and plan were amended; AC-1, AC-4 and AC-5 extended, AC-6 added; the three gates are re-approved by zoujagger | requested and approved by zoujagger after the S5 investigation and its review | the amendment commit |
+| 2026-11-27 | S5-S7 | The old S5 (verification) failed under Bash 3.2 (fatal shell errors reach the EXIT trap as status 0; GNU `realpath -m` is missing on BusyBox; a closed stderr turns a block into exit 1). It is replaced by S5 (explicit authorization, C1-C2), S6 (`real_path`, C3-C4) and S7 (verification). The intent, spec and plan were amended; AC-1, AC-4 and AC-5 extended, AC-6 added; the three gates are re-approved by zoujagger | requested and approved by zoujagger after the S5 investigation and its review | b6b7266 |
+| 2026-11-27 | S5 | The closed-stderr fail-open (C1) also occurs on bash 5.3, not only Bash 3.2: the committed S1 `guard-bash` exited 1 on a block with stderr closed in every form tested; the review's probe that showed 2 was flawed. `test_closed_stderr_still_blocks` is red on bash 5.3 (7c792e6) and green after S5 | found while writing the S5 tests; no change to the plan's steps | 725478b |
