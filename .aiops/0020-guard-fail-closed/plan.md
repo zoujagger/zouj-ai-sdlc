@@ -119,7 +119,7 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
     fail today (exit 0, or no `_guard_allow`); the syntax-error message and closed-stderr cases differ only under
     Bash 3.2 and are checked there in S7.
   - Covers: AC-1, AC-4
-- [ ] **S6**: Portable path resolution.
+- [x] **S6**: Portable path resolution.
   - **Files:**
     - `tests/test_shell_hooks.py` (modify): new class `RealPath(PluginCopyCase)`.
       `test_real_path_table`: sourcing the copied `lib.sh`, `real_path` over existing dir and file, missing file and
@@ -193,3 +193,4 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
 | 2026-11-26 | S4 | `README.md`'s state diagram: the 4 → 5 edge reads `all steps [x]` (it also said `make check green`) | requested by zoujagger, same correction as the How it works table; docs only | 7215685 |
 | 2026-11-27 | S5-S7 | The old S5 (verification) failed under Bash 3.2 (fatal shell errors reach the EXIT trap as status 0; GNU `realpath -m` is missing on BusyBox; a closed stderr turns a block into exit 1). It is replaced by S5 (explicit authorization, C1-C2), S6 (`real_path`, C3-C4) and S7 (verification). The intent, spec and plan were amended; AC-1, AC-4 and AC-5 extended, AC-6 added; the three gates are re-approved by zoujagger | requested and approved by zoujagger after the S5 investigation and its review | b6b7266 |
 | 2026-11-27 | S5 | The closed-stderr fail-open (C1) also occurs on bash 5.3, not only Bash 3.2: the committed S1 `guard-bash` exited 1 on a block with stderr closed in every form tested; the review's probe that showed 2 was flawed. `test_closed_stderr_still_blocks` is red on bash 5.3 (7c792e6) and green after S5 | found while writing the S5 tests; no change to the plan's steps | 725478b |
+| 2026-11-27 | S6 | `GuardFailClosed::test_unexpected_exit_127` (E2, an S1 test) changed: it stubbed `realpath` to exit 127, which no longer reaches any guard once S6 removes `realpath`; it now stubs `cat` (run by every guard) to exit 127. Same assertion: exit 2, `G-FAIL-05`, "exit 127" | the S6 code removed the fault the test injected; the test passes before and after S6 (10c3e4f), so it isn't weakened | d768c5b |
