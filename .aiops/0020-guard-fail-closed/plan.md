@@ -316,7 +316,7 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
   - **Files:** `tests/test_shell_hooks.py`.
   - **Test first:** the mutation run is the red evidence (the production code doesn't change); logged.
   - Covers: AC-6
-- [ ] **S22**: Docs state the residuals and the pattern exception.
+- [x] **S22**: Docs state the residuals and the pattern exception.
   - **Docs:** `docs/enforcement.md` "Not covered" names what the spec and CHANGELOG name (SIGKILL; a stream of signals
     or any signal other than a single TERM/INT/HUP, one the agent sends included; a pattern list swapped between the
     checks and the read; a hook that can't start or times out), claiming no deferred weakness fixed; `CHANGELOG.md`
