@@ -1694,5 +1694,192 @@ done
         self.assertEqual(r.returncode, 0, r.stderr)
 
 
+class RealPath(PluginCopyCase):
+    """0020 S6 (AC-6): `real_path` in lib.sh resolves paths without GNU `realpath -m` (BusyBox and macOS lack it) and
+    without Python: symlinks followed, the existing part resolved physically, a missing tail normalised; a loop, a bad
+    parent or a newline fails with a `can't resolve` message and no fallback. The guards' decisions are tested with a
+    `realpath` stub that always fails, first on PATH. GNU `realpath -m` is a reference for the normal cases only."""
+
+    CANT = "zouj-ai-sdlc: can't resolve '"
+
+    def setUp(self):
+        import tempfile
+
+        super().setUp()
+        self.fx = pathlib.Path(os.path.realpath(tempfile.mkdtemp(dir=self._plug.name)))  # physical, for comparisons
+        self.stub("realpath", 1)
+
+    def real_path(self, path, cwd=None):
+        """(status, stdout, stderr) of real_path from the copied lib.sh; the harness itself must not fail."""
+        r = subprocess.run(
+            ["bash", "-c", 'set -euo pipefail\nsource "$LIB"\nrc=0; out=$(real_path "$1") || rc=$?\nprintf "%s\\n%s" "$rc" "$out"', "rp", path],
+            capture_output=True,
+            text=True,
+            cwd=cwd or self.fx,
+            env={**self.env, "LIB": str(self.plugin / "hooks" / "lib.sh"), "CLAUDE_PLUGIN_ROOT": str(self.plugin)},
+        )
+        self.assertEqual(r.returncode, 0, f"harness error: {r.stderr}")
+        rc, _, out = r.stdout.partition("\n")
+        return int(rc), out, r.stderr
+
+    def gnu(self, path, cwd=None):
+        """GNU `realpath -m`'s answer, or None where it isn't available."""
+        import shutil
+
+        exe = shutil.which("realpath")
+        if not exe:
+            return None
+        r = subprocess.run([exe, "-m", "--", path], capture_output=True, text=True, cwd=cwd or self.fx)
+        return r.stdout.rstrip("\n") if r.returncode == 0 else None
+
+    def test_real_path_table(self):
+        B = self.fx
+        (B / "d" / "sub").mkdir(parents=True)
+        (B / "d" / "a b*").mkdir()
+        (B / "d" / "f").write_text("x")
+        os.symlink("d", B / "ld")
+        os.symlink(str(B / "d" / "f"), B / "lf")
+        os.symlink("c2", B / "c1")
+        os.symlink("d", B / "c2")
+        os.symlink(str(B / "nowhere"), B / "dang")
+        os.symlink("../target-missing", B / "d" / "rdang")
+        os.symlink(str(B / "nope" / "deeper" / "t"), B / "dang2")
+        os.symlink(str(B / "d" / "sub"), B / "ldeep")
+        cases = [
+            ("existing directory", f"{B}/d", f"{B}/d"),
+            ("existing file", f"{B}/d/f", f"{B}/d/f"),
+            ("missing file", f"{B}/d/new", f"{B}/d/new"),
+            ("missing nested directories", f"{B}/d/x/y/new", f"{B}/d/x/y/new"),
+            (".. through existing components", f"{B}/d/../d/f", f"{B}/d/f"),
+            (".. through a missing component", f"{B}/d/missing/../f", f"{B}/d/f"),
+            ("symlinked directory mid-path", f"{B}/ld/f", f"{B}/d/f"),
+            ("symlink to a file (absolute target)", f"{B}/lf", f"{B}/d/f"),
+            ("chain c1 -> c2 -> d", f"{B}/c1/new", f"{B}/d/new"),
+            ("dangling symlink, absolute target", f"{B}/dang", f"{B}/nowhere"),
+            ("dangling symlink, relative target", f"{B}/d/rdang", f"{B}/target-missing"),
+            ("dangling symlink with missing parents", f"{B}/dang2", f"{B}/nope/deeper/t"),
+            (".. after a symlink is physical", f"{B}/ldeep/../x", f"{B}/d/x"),
+            ("relative input", "d/f", f"{B}/d/f"),
+            ("spaces and * in a name", f"{B}/d/a b*/new", f"{B}/d/a b*/new"),
+        ]
+        for label, path, want in cases:
+            with self.subTest(label):
+                self.assertEqual(self.real_path(path)[:2], (0, want))
+                gnu = self.gnu(path)
+                if gnu is not None:  # a reference for these cases, not the specification
+                    self.assertEqual(gnu, want, "GNU realpath -m disagrees")
+
+    def test_real_path_failures(self):
+        B = self.fx
+        (B / "d").mkdir()
+        (B / "d" / "f").write_text("x")
+        os.symlink("loop", B / "loop")
+        os.symlink("x\ny", B / "nl")
+        cases = [
+            ("a symlink loop", f"{B}/loop", "too many levels of symbolic links"),
+            ("a regular-file parent", f"{B}/d/f/x", "is not a searchable directory"),
+            ("a newline in the path", f"{B}/d/a\nb", "the path contains a newline"),
+            ("a newline in a symlink target", f"{B}/nl", "a symlink target contains a newline"),
+        ]
+        if not AS_ROOT:
+            (B / "locked").mkdir()
+            PatternListErrors.lock_out(self, B / "locked")
+            cases.append(("an unsearchable parent", f"{B}/locked/x", "is not a searchable directory"))
+        for label, path, reason in cases:
+            with self.subTest(label):
+                rc, out, err = self.real_path(path)
+                self.assertEqual((rc, out), (1, ""), err)
+                self.assertIn(self.CANT, err)
+                self.assertIn(reason, err)
+
+    def write(self, path, extra=None):
+        return self.guard("guard-files.sh", {"tool_name": "Write", "tool_input": {"file_path": str(path), "content": "x"}}, extra=extra)
+
+    def test_guard_files_decisions_without_gnu_realpath(self):
+        R, H = self.root, self.home
+        (R / "a b*").mkdir()
+        (H / "bin").mkdir()
+        (H / "sub").mkdir()
+        (H / ".bashrc").write_text("x")
+        os.symlink(str(H / ".bashrc"), R / "out-file")
+        os.symlink(str(H), R / "out-dir")
+        os.symlink("c2", R / "c1")
+        os.symlink(str(H / ".bashrc"), R / "c2")
+        os.symlink(os.path.relpath(H / ".bashrc", R), R / "rel-out")
+        os.symlink(str(H / "sub"), R / "ldeep")
+        os.symlink(str(H / "nope" / "deeper" / ".bashrc"), R / "dang")
+        os.symlink(str(self.plugin), R / "pl")
+        os.symlink("loop", R / "loop")
+        pdir = pathlib.Path(self._plug.name) / "pdir"
+        pdir.mkdir()
+        plink = pathlib.Path(self._plug.name) / "plink"
+        os.symlink(str(pdir), plink)
+        path_env = {"PATH": f"{self.stubs}:{plink}:{self.env.get('PATH', '/usr/bin:/bin')}"}
+        allowed = [R / "src" / "new.py", "src/new.py", R / "a b*" / "new"]
+        for p in allowed:
+            with self.subTest(f"allowed: {p}"):
+                r = self.write(p)
+                self.assertEqual(r.returncode, 0, r.stderr)
+        toolchain = [
+            ("a final symlink out of the repo", R / "out-file"),
+            ("an intermediate symlink out of the repo", R / "out-dir" / ".bashrc"),
+            ("a chain to ~/.bashrc", R / "c1"),
+            ("a relative symlink target", R / "rel-out"),
+            (".. after a symlink, resolved physically", f"{R}/ldeep/../.bashrc"),
+            ("a dangling symlink with missing parents", R / "dang"),
+            ("$HOME/bin", H / "bin" / "tool"),
+        ]
+        for label, p in toolchain:
+            with self.subTest(label):
+                self.assertId(self.write(p), "guard-files", "G-TOOL-04")
+        for label, p in (("a writable PATH directory", pdir / "tool"), ("the same through its PATH symlink", plink / "tool")):
+            with self.subTest(label):
+                self.assertId(self.write(p, extra=path_env), "guard-files", "G-TOOL-04")
+        with self.subTest("a symlink into the plugin"):
+            self.assertId(self.write(R / "pl" / "hooks" / "x"), "guard-files", "G-TOOL-01")
+        failures = [("a symlink loop", R / "loop"), ("a regular-file parent", R / "README.md" / "x")]
+        if not AS_ROOT:
+            (R / "locked").mkdir()
+            PatternListErrors.lock_out(self, R / "locked")
+            failures.append(("an unsearchable parent", R / "locked" / "x"))
+        for label, p in failures:
+            with self.subTest(label):
+                r = self.write(p)
+                self.assertId(r, "guard-files", "G-FAIL-05")
+                self.assertIn(self.CANT, r.stderr)
+
+    def test_guard_read_decisions_without_gnu_realpath(self):
+        R, H = self.root, self.home
+        (R / ".env").write_text("S=1\n")
+        (R / "docs").mkdir()
+        (H / ".ssh").mkdir()
+        (H / ".ssh" / "id_rsa").write_text("k")
+        os.symlink("../.env", R / "docs" / "x.md")
+        os.symlink(str(H / ".ssh" / "id_rsa"), R / "docs" / "key")
+        os.symlink("loop", R / "loop")
+        read = lambda p: self.guard("guard-read.sh", {"tool_name": "Read", "tool_input": {"file_path": str(p)}})  # noqa: E731
+        for label, p in (("docs/x.md -> ../.env", R / "docs" / "x.md"), ("docs/key -> ~/.ssh/id_rsa", R / "docs" / "key")):
+            with self.subTest(label):
+                self.assertId(read(p), "guard-read", "G-SEC-06")
+        with self.subTest("README.md"):
+            r = read(R / "README.md")
+            self.assertEqual(r.returncode, 0, r.stderr)
+        with self.subTest("glob src/**/*.py"):
+            r = self.guard("guard-read.sh", {"tool_name": "Glob", "tool_input": {"pattern": "src/**/*.py"}})
+            self.assertEqual(r.returncode, 0, r.stderr)
+        with self.subTest("a symlink loop"):
+            r = read(R / "loop")
+            self.assertId(r, "guard-read", "G-FAIL-05")
+            self.assertIn(self.CANT, r.stderr)
+
+    def test_no_realpath_in_hooks(self):
+        import re
+
+        for f in sorted(HOOKS.glob("*.sh")):
+            code = [ln.split(" #", 1)[0] for ln in f.read_text().splitlines() if not ln.lstrip().startswith("#")]
+            hits = [ln for ln in code if re.search(r"\brealpath\b", ln)]
+            self.assertEqual(hits, [], f.name)
+
+
 if __name__ == "__main__":
     unittest.main()
