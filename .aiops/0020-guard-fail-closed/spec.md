@@ -23,7 +23,11 @@ approved-sha256: 12206afa5b87d41f474bf479a2ef06e88629e53ccf452ab5cba26fd3bc994cc
      path resolution (R-12, AC-4); signals exit 2 (R-1, AC-1); `path_error` wording (R-12); `list_absent` (R-2).
      Amended a third time 2026-11-27 after review round 2 (b490b3c, CHANGES_REQUESTED): `/proc` links and resolved
      paths of 1024 bytes or more refused (R-11, AC-6); pattern lists over 1 MiB refused (R-3, AC-2); `list_error`
-     wording (R-7); E7 flag corrected; pre-existing (c)-(e) recorded for a future intent. -->
+     wording (R-7); E7 flag corrected; pre-existing (c)-(e) recorded for a future intent.
+     Amended a fourth time 2026-11-27 after review round 3 (ebf9b23, CHANGES_REQUESTED): the 1024-byte check covers
+     every component, missing ones included (R-11, so AC-6's wording holds); `path_error` names every reason (R-12);
+     the E7, time-of-check and Signals flags state what the code does; the pattern-list swap race and agent-sent
+     signals recorded for the future intent. -->
 
 ## Summary
 Claude Code blocks a PreToolUse call only on exit 2; any other non-zero exit lets the call through. The five
@@ -97,8 +101,10 @@ EXIT trap as status 0, and `guard-files`/`guard-read` resolve paths with a porta
   - a relative input is resolved from `$PWD`; the walk starts from `/` and keeps a resolved prefix;
   - each component in turn: `.` and empty components are skipped; `..` takes the text parent of the prefix, which is
     its **physical** parent while the prefix exists (the prefix never contains a link; no `cd` is run) and its text
-    parent inside a missing part; a name: before anything else, a candidate `prefix/name` of **1024 bytes or more**
-    fails (`lstat` could fail with ENAMETOOLONG and hide a later link; 1024 is macOS's PATH_MAX and below Linux's);
+    parent inside a missing part; a name: **first**, a candidate `prefix/name` of **1024 bytes or more** fails, whether
+    or not it exists and before the searchable-directory check (`lstat` could fail with ENAMETOOLONG and hide a later
+    link; 1024 is macOS's PATH_MAX and below Linux's; bytes are counted, not characters, with `LC_ALL=C`; a genuinely
+    new path that long is refused too, which is rare and fails closed);
     when `prefix/name` is a
     symlink **under `/proc/`** it fails (its target depends on the process that reads it: `/proc/self`,
     `/proc/thread-self`, `/proc/<n>/…`; `/dev/fd` is a link into `/proc/self/fd`, so it is caught on the way); any
@@ -131,9 +137,10 @@ EXIT trap as status 0, and `guard-files`/`guard-read` resolve paths with a porta
     "$v")")`; both, and their `/x` probes, join the candidates checked against `secret-paths`.
   - **A resolution failure** is caught at the call site: `x=$(…) || path_error <hook> "<path>"`. `path_error` (new,
     `hooks/lib.sh`) prints `BLOCKED [G-FAIL-05] by <hook>: the path '<path>' can't be resolved (see the reason above),
-    so it fails closed.` and `Procedure: check the path: a symlink loop, a parent that isn't a searchable directory, or a
-    newline can't be checked. (details: \`sdlc why G-FAIL-05\`)`, then exits 2; it is called only at a guard's top
-    level. No fallback to the unresolved path; no `realpath` call remains in `hooks/`.
+    so it fails closed.` and `Procedure: check the path: a symlink loop, a parent that isn't a searchable directory,
+    a newline, a link under /proc, or a path of 1024 bytes or more can't be checked. (details: \`sdlc why
+    G-FAIL-05\`)`, then exits 2; it is called only at a guard's top level. No fallback to the unresolved path; no
+    `realpath` call remains in `hooks/`.
 - **R-13: no new dependency.** No Python and no GNU-only tool in the Edit/Write or Read guards for path resolution:
   `real_path` uses bash 3.2 builtins and `readlink` (GNU, BusyBox, macOS).
 
@@ -206,9 +213,12 @@ resolve '<path>': <reason>` to stderr and returns 1 [AC-6].
   every Bash/Edit/Read call instead of silently allowing it. Intended (fail closed); the messages name the cause and
   `sdlc why G-FAIL-05/06` explains the fix. (zoujagger)
 - ⚠️ **Not covered by this change:** a hook script that can't start or times out (E7) still lets the call through;
-  only `onFailure: "block"` can cover it, investigated separately. The agent-triggerable routes to a timeout through a
-  pattern list (a FIFO, a device, or a list over 1 MiB such as a sparse file) are closed by R-3; until round 2 this
-  flag said "closed" while a huge regular list still timed out. (zoujagger)
+  only `onFailure: "block"` can cover it, investigated separately. Through a pattern list, R-3 refuses a **static**
+  FIFO, device, directory, or list over 1 MiB (a sparse one included). A process that **swaps** the list between the
+  checks and the read (a regular file and a FIFO, or a small and a huge file, from a background loop) can still make
+  the guard wait until the hook times out (about 60% of tries in the round-3 review; the base code hung every time on
+  a plain FIFO). Recorded for the future intent: one bounded read with a deadline, from which both the size and the
+  patterns are taken, would close it. (zoujagger)
 - ⚠️ **macOS unverified:** the design relies on POSIX `cat` exit status; Linux GNU and BusyBox `cat` are verified,
   BSD `cat` and macOS `/bin/bash` are not (intent: Read-error detection). (zoujagger)
 - ⚠️ **Residual "absent" misreads:** a `stat` failure under searchable ancestors (`ENAMETOOLONG`, filesystem faults)
@@ -217,11 +227,15 @@ resolve '<path>': <reason>` to stderr and returns 1 [AC-6].
 - ⚠️ **Bash 3.2's status-0 fatal exits:** covered by explicit authorization (R-1). A future success path that forgets
   `_guard_allow` blocks (fail closed); the structure test of AC-4 catches it. (zoujagger)
 - ⚠️ **Time of check vs time of use:** the hook resolves and checks the path; Claude Code performs the call afterwards,
-  and a concurrent process (for example a background command) can swap a symlink or a parent in between. No hook can
-  close this; it is the same with GNU `realpath`. It also covers a pattern list's file type (checked, then read).
-  Documented, not tested (a timing test would be flaky). (zoujagger)
-- ⚠️ **Signals:** SIGTERM, SIGINT and SIGHUP now exit 2 (R-1). SIGKILL can't be trapped, and Claude Code doesn't
-  block on a hook that times out, whatever it exits with. Same residual as E7. (zoujagger)
+  and a concurrent process (for example a background command) can swap a symlink or a parent in between. For the
+  **target path** no hook can close this; it is the same with GNU `realpath`. For a **pattern list's type and size**
+  (checked, then read by separate opens) it could be closed by one bounded read; deferred to the future intent (see
+  E7). Documented, not tested (a timing test would be flaky). (zoujagger)
+- ⚠️ **Signals:** a **single** SIGTERM, SIGINT or SIGHUP exits 2 (R-1). A **stream** of signals (a second TERM lands
+  while bash exits), any other signal (USR1 ends the guard with 138), or SIGKILL lets the call through; the agent can
+  send them itself (a background `pkill -f hooks/guard-files.sh` loop; neither `guard-bash` nor the engine refuses
+  `kill`/`pkill`). Claude Code also doesn't block on a hook that times out. Recorded for the future intent: a
+  `guard-bash` safety rule refusing `kill`, `pkill` and `killall` aimed at the plugin's hooks. (zoujagger)
 - ⚠️ **Two path forms:** a path that only one form (physical, or lexical-then-physical) brings to a protected file
   blocks. Conservative: it can block a call the tool would have sent elsewhere; the review reports any false block.
   (zoujagger)
@@ -236,7 +250,9 @@ resolve '<path>': <reason>` to stderr and returns 1 [AC-6].
   `tool_input.notebook_path`. Recorded for the same future intent from the round-2 review, all pre-existing: (c) with
   a project root reached through a symlink, `guard-read` compares physical candidates with the logical root, so a repo
   link to a project-only secret passes; (d) a pattern list that links to a secret file echoes its lines in block
-  messages; (e) Grep with `path` set to a symlink to `$HOME` isn't caught by the secret scan. (zoujagger)
+  messages; (e) Grep with `path` set to a symlink to `$HOME` isn't caught by the secret scan. From the round-3 review,
+  both pre-existing: (f) a pattern list swapped between the checks and the read (see E7); (g) agent-sent signals that
+  end a guard (see Signals). (zoujagger)
 - No secret is printed: messages name the hook, the status, the list name or the unresolvable path, never file
   contents.
 
