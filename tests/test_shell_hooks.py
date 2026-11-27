@@ -1148,19 +1148,22 @@ class PluginCopyCase(RepoCase):
         (self.stubs / name).write_text(f"#!/bin/sh\nexit {status}\n")
         (self.stubs / name).chmod(0o755)
 
-    def guard(self, name, payload, drop=()):
-        """Run the copied guard `name` with the stubs first on PATH; `drop` removes variables from its environment."""
+    def guard(self, name, payload, drop=(), extra=None, closed_stderr=False):
+        """Run the copied guard `name` with the stubs first on PATH; `drop` removes variables from its environment,
+        `extra` adds some, and `closed_stderr` runs it with file descriptor 2 closed (0020 S5, C1)."""
         env = {
             **self.env,
             "PATH": f"{self.stubs}:{self.env.get('PATH', '/usr/bin:/bin')}",
             "HOME": str(self.home),
             "CLAUDE_PROJECT_DIR": str(self.root),
             "CLAUDE_PLUGIN_ROOT": str(self.plugin),
+            **(extra or {}),
         }
         for k in drop:
             env.pop(k, None)
+        script = str(self.plugin / "hooks" / name)
         return subprocess.run(
-            ["bash", str(self.plugin / "hooks" / name)],
+            ["bash", "-c", 'exec 2>&-; exec bash "$0"', script] if closed_stderr else ["bash", script],
             input=json.dumps(payload),
             capture_output=True,
             text=True,
@@ -1249,6 +1252,142 @@ class GuardFailClosed(PluginCopyCase):
             with self.subTest(name):
                 r = self.guard(name, payload)
                 self.assertEqual(r.returncode, 0, r.stderr)
+
+
+    # ---------------------------------------------------------------- 0020 S5: only an explicit allow succeeds
+
+    ALLOW = {
+        "guard-bash.sh": {"tool_name": "Bash", "tool_input": {"command": "ls"}},
+        "guard-files.sh": {"tool_name": "Write", "tool_input": {"file_path": "src/app.py", "content": "x"}},
+        "guard-read.sh": {"tool_name": "Read", "tool_input": {"file_path": "README.md"}},
+        "guard-tests.sh": {"tool_name": "Write", "tool_input": {"file_path": "src/app.py", "content": "x"}},
+        "guard-deploy.sh": {"tool_name": "Bash", "tool_input": {"command": "ls"}},
+    }
+    UNAUTHORIZED = "exited 0 without an explicit allow"
+
+    def inject(self, name, line):
+        """Insert `line` right after `source …lib.sh` in the copied guard `name`."""
+        f = self.plugin / "hooks" / name
+        lines = f.read_text().splitlines(keepends=True)
+        at = next(i for i, ln in enumerate(lines) if ln.startswith("source ") and "lib.sh" in ln)
+        lines.insert(at + 1, line + "\n")
+        f.write_text("".join(lines))
+
+    def assertBlocked(self, r, name, unauthorized=False):
+        self.assertId(r, name.removesuffix(".sh"), "G-FAIL-05")
+        if unauthorized:
+            self.assertIn(self.UNAUTHORIZED, r.stderr)
+
+    def test_lib_sh_load_failures(self):
+        """A missing, unreadable or syntactically broken lib.sh blocks in every guard. Bash 3.2 reports these fatal errors
+        to the EXIT trap as status 0 (checked there in S7); bash 5.3 exits 1, or 2 for a syntax error."""
+        lib = self.plugin / "hooks" / "lib.sh"
+        good = lib.read_text()
+        cases = [("missing", lambda: lib.unlink()), ("syntax error", lambda: lib.write_text(good + "\nf() {\n  if then fi\n}\n"))]
+        if not AS_ROOT:
+            cases.append(("unreadable", lambda: lib.chmod(0)))
+        for label, breakit in cases:
+            for name in GUARDS:
+                with self.subTest(f"{label}: {name}"):
+                    breakit()
+                    try:
+                        r = self.guard(name, self.ALLOW[name])
+                    finally:
+                        if lib.exists():
+                            lib.chmod(0o644)
+                        lib.write_text(good)
+                    self.assertEqual(r.returncode, 2, r.stderr)
+                    if "BLOCKED" in r.stderr:  # bash 5.3 ends a syntax error with 2 itself, without a G-FAIL line
+                        self.assertBlocked(r, name)
+
+    def test_lib_sh_exit_0(self):
+        """A lib.sh that runs `exit 0` at top level: the status-0 fatal exit of Bash 3.2, reproducible on any Bash."""
+        lib = self.plugin / "hooks" / "lib.sh"
+        lib.write_text(lib.read_text() + "\nexit 0\n")
+        for name in GUARDS:
+            with self.subTest(name):
+                self.assertBlocked(self.guard(name, self.ALLOW[name]), name, unauthorized=True)
+
+    def test_unset_variable_after_source(self):
+        for name in GUARDS:
+            with self.subTest(name):
+                self.inject(name, 'echo "$UNSET_0020_VAR" >/dev/null')
+                self.assertBlocked(self.guard(name, self.ALLOW[name]), name)
+
+    def test_bare_exit_0_is_not_an_allow(self):
+        for name in GUARDS:
+            with self.subTest(name):
+                self.inject(name, "exit 0")
+                self.assertBlocked(self.guard(name, self.ALLOW[name]), name, unauthorized=True)
+
+    def test_error_before_allow(self):
+        """An error stops the guard before a later allow can run."""
+        for name in GUARDS:
+            with self.subTest(name):
+                self.inject(name, "false; _guard_allow")
+                r = self.guard(name, self.ALLOW[name])
+                self.assertBlocked(r, name)
+                self.assertIn("exit 1", r.stderr)
+
+    def test_allow_in_a_child_does_not_authorize(self):
+        """_guard_allow in a command substitution, a subshell or a pipeline sets the flag only in the child."""
+        for child in ("x=$(_guard_allow)", "( _guard_allow )", "_guard_allow | cat"):
+            for name in GUARDS:
+                with self.subTest(f"{child}: {name}"):
+                    self.inject(name, f"{child}; exit 0")
+                    self.assertBlocked(self.guard(name, self.ALLOW[name]), name, unauthorized=True)
+                    self.plugin.joinpath("hooks", name).write_text((HOOKS / name).read_text())
+
+    def test_preset_allow_flag_is_ignored(self):
+        for name in GUARDS:
+            with self.subTest(name):
+                self.inject(name, "exit 0")
+                r = self.guard(name, self.ALLOW[name], extra={"_guard_allowed": "1"})
+                self.assertBlocked(r, name, unauthorized=True)
+
+    def test_closed_stderr_still_blocks(self):
+        """C1: with stderr closed, a block and an internal failure still end with 2 (under Bash 3.2 the committed S1
+        trap ended with 1: checked there in S7)."""
+        blocks = {
+            "guard-bash.sh": {"tool_name": "Bash", "tool_input": {"command": "rm -rf /"}},
+            "guard-files.sh": {"tool_name": "Write", "tool_input": {"file_path": ".env", "content": "x"}},
+            "guard-read.sh": {"tool_name": "Read", "tool_input": {"file_path": str(self.root / ".env")}},
+        }
+        for name, payload in blocks.items():
+            with self.subTest(f"block: {name}"):
+                self.assertEqual(self.guard(name, payload, closed_stderr=True).returncode, 2)
+        self.stub("tr", 1)  # E1: an internal failure in guard-bash
+        r = self.guard("guard-bash.sh", self.ALLOW["guard-bash.sh"], closed_stderr=True)
+        self.assertEqual(r.returncode, 2)
+
+    def test_explicit_allow_structure(self):
+        """C2, in all five guards: `_guard_allowed=0`, `_guard_allow` and the EXIT trap come before `source lib.sh`; the
+        trap's writes can't fail (`|| :`); no bare `exit 0` and no `exec`; `_guard_allow` only alone on its line or after
+        a `[[ … ]] ||` / `(( … )) ||` test; no `source … ||` / `if source`; no ERR trap."""
+        import re
+
+        allowed_use = re.compile(r"^\s*(\[\[ .+ \]\]|\(\( .+ \)\)) \|\| _guard_allow\s*(#.*)?$|^\s*_guard_allow\s*(#.*)?$")
+        for name in GUARDS:
+            with self.subTest(name):
+                src = (HOOKS / name).read_text()
+                lines = src.splitlines()
+                at = next(i for i, ln in enumerate(lines) if re.match(r"^source\b.*lib\.sh", ln))
+                head, body = lines[:at], lines[at:]
+                self.assertIn("_guard_allowed=0", head)
+                self.assertTrue(any(re.match(r"^_guard_allow\(\) \{ _guard_allowed=1; exit 0; \}$", ln) for ln in head))
+                self.assertTrue(any(re.match(r"^trap _guard_exit EXIT$", ln) for ln in head))
+                for ln in head:
+                    if re.search(r"\bprintf\b.*>&2", ln):
+                        self.assertRegex(ln, r"\|\| :\s*$", f"a trap write that can fail: {ln}")
+                code = [ln.split(" #", 1)[0] for ln in body if not ln.lstrip().startswith("#")]
+                for ln in code:
+                    self.assertNotRegex(ln, r"\bexit 0\b", f"bare exit 0: {ln}")
+                    self.assertNotRegex(ln, r"(^|[;&|]\s*)exec\b", f"exec: {ln}")
+                    if "_guard_allow" in ln:
+                        self.assertRegex(ln, allowed_use, f"_guard_allow after a command that can fail: {ln}")
+                self.assertNotRegex(src, r"source [^\n]*\|\||\bif source\b")
+                self.assertNotRegex(src, r"(?m)^\s*trap\b.*\bERR\b")
+                self.assertGreaterEqual(sum("_guard_allow" in ln for ln in code), 1)
 
 
 class ParserStatus(PluginCopyCase):
