@@ -39,10 +39,12 @@ for field in $fields; do
   v=${v/#\~/$HOME}
   # Check the path as given AND its symlink-resolved target (a docs/x.md -> ../.env link is still .env).
   real=$(cd "$root" && real_path "$v")   # no fallback: a path that can't be resolved ends the guard (G-FAIL-05)
+  lex=$(cd "$root" && lexical_path "$v")   # also the form Claude Code reads: `..` removed as text, then links (0020 S8)
+  lex=$(real_path "$lex")
   # A Grep/Glob path that is a secret directory (~/.ssh, ~/.aws, secrets/) would read everything inside it, so also
   # probe "<path>/x" (not for templates or public keys, which are files).
-  candidates=("$v" "$real")
-  secret_template "$(rel_path "$v" "$root")" || candidates+=("${v%/}/x" "${real%/}/x")
+  candidates=("$v" "$real" "$lex")
+  secret_template "$(rel_path "$v" "$root")" || candidates+=("${v%/}/x" "${real%/}/x" "${lex%/}/x")
   for candidate in "${candidates[@]}"; do
     rel=$(rel_path "$candidate" "$root")
     rel=${rel#\*\*/}   # **/.env → .env

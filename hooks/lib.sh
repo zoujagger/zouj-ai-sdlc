@@ -160,57 +160,73 @@ from sdlc_engine.rules import allowed; sys.exit(0 if allowed(sys.argv[2], sys.ar
 }
 
 # real_path <path>: the canonical absolute path, as GNU `realpath -m` gives it, without GNU coreutils or Python (0020
-# S6; BusyBox and macOS have no `realpath -m`). Symlinks are followed with `readlink` (final, intermediate, chains;
-# relative targets from the link's directory; at most 40), the existing part is resolved physically with `cd -P` and
-# `pwd -P` (so `..` crossing existing parts follows the filesystem), and a missing tail is kept and normalised as text
-# below a searchable directory. A relative path counts from $PWD. On failure: status 1, nothing on stdout, and
-# "zouj-ai-sdlc: can't resolve '<path>': <reason>" on stderr. Never a truncated or unresolved path.
+# S6, S8; BusyBox and macOS have no `realpath -m`). It walks the path component by component from `/` (a relative
+# path counts from $PWD), keeping a physical prefix: `.` is skipped; `..` takes the prefix's parent (physical while the
+# prefix exists, text inside a missing part); a name that is a symlink is replaced by its target (read with
+# `readlink`; a relative target counts from the prefix) and the walk goes on through it, at most 40 links; an existing
+# name extends the prefix; a missing one is kept as text, only below a searchable directory. Every component is
+# checked, also after a `..` leaves a missing part, so `missing/../<link>` resolves through the link. On failure:
+# status 1, nothing on stdout, and "zouj-ai-sdlc: can't resolve '<path>': <reason>" on stderr. Never a truncated or
+# unresolved path.
 real_path() {
-  local p=$1 rest d t n=0 out part nl=$'\n'
+  local in=$1 rest prefix="" comp q t n=0 missing=0 nl=$'\n'
   _real_path_fail() { printf "zouj-ai-sdlc: can't resolve '%s': %s\n" "$1" "$2" >&2; }
-  case $p in *"$nl"*) _real_path_fail "$1" "the path contains a newline"; return 1 ;; esac
-  [[ "$p" == /* ]] || p="$PWD/$p"
+  case $in in *"$nl"*) _real_path_fail "$1" "the path contains a newline"; return 1 ;; esac
+  [[ "$in" == /* ]] || in="$PWD/$in"
+  rest=$in
   while :; do
-    d=$p; rest=""
-    while [[ ! -e "$d" && ! -L "$d" && "$d" != / ]]; do   # up to the nearest existing (or symlink) ancestor
-      rest="/${d##*/}$rest"; d=${d%/*}; [[ -n "$d" ]] || d=/
-    done
-    if [[ -L "$d" ]]; then
+    while [[ "$rest" == /* ]]; do rest=${rest#/}; done
+    [[ -n "$rest" ]] || break
+    comp=${rest%%/*}
+    if [[ "$rest" == */* ]]; then rest=${rest#*/}; else rest=""; fi
+    case $comp in
+      .) continue ;;
+      ..)   # the prefix is physical, so its text parent is its physical parent; inside a missing part, text
+        prefix=${prefix%/*}
+        if (( missing > 0 )); then missing=$((missing - 1)); fi
+        continue ;;
+    esac
+    if (( missing > 0 )); then prefix="$prefix/$comp"; missing=$((missing + 1)); continue; fi
+    if ! [[ -d "${prefix:-/}" && -x "${prefix:-/}" ]]; then
+      _real_path_fail "$1" "'${prefix:-/}' is not a searchable directory"; return 1
+    fi
+    q="$prefix/$comp"
+    if [[ -L "$q" ]]; then
       n=$((n + 1))
       if [[ $n -gt 40 ]]; then _real_path_fail "$1" "too many levels of symbolic links"; return 1; fi
-      t=$(readlink "$d" && printf .) || { _real_path_fail "$1" "readlink failed"; return 1; }
+      t=$(readlink "$q" && printf .) || { _real_path_fail "$1" "readlink failed"; return 1; }
       t=${t%.}; t=${t%"$nl"}                                # keep a target's own trailing newline visible
       case $t in
         '') _real_path_fail "$1" "a symlink target is empty"; return 1 ;;
         *"$nl"*) _real_path_fail "$1" "a symlink target contains a newline"; return 1 ;;
       esac
-      [[ "$t" == /* ]] || t="${d%/*}/$t"
-      p=$t$rest
+      [[ "$t" == /* ]] && prefix=""                         # an absolute target restarts from /
+      rest="$t${rest:+/$rest}"
       continue
     fi
-    if [[ -n "$rest" ]] && ! [[ -d "$d" && -x "$d" ]]; then
-      _real_path_fail "$1" "'$d' is not a searchable directory"; return 1
-    fi
-    if [[ -d "$d" ]]; then
-      t=$(cd -P -- "$d" && pwd -P && printf .) || { _real_path_fail "$1" "cd failed"; return 1; }
-      d=${t%.}; d=${d%"$nl"}
-    else
-      t=$(cd -P -- "${d%/*}/" && pwd -P && printf .) || { _real_path_fail "$1" "cd failed"; return 1; }
-      t=${t%.}; t=${t%"$nl"}
-      d=${t%/}/${d##*/}
-    fi
-    break
+    prefix=$q
+    [[ -e "$q" ]] || missing=1
   done
-  case $d in *"$nl"*) _real_path_fail "$1" "the path contains a newline"; return 1 ;; esac
-  out=$d
-  while [[ -n "$rest" ]]; do
-    rest=${rest#/}; part=${rest%%/*}
-    if [[ "$rest" == */* ]]; then rest=/${rest#*/}; else rest=""; fi
-    case $part in
-      ''|.) ;;
-      ..) out=${out%/*}; [[ -n "$out" ]] || out=/ ;;
-      *) out=${out%/}/$part ;;
+  printf '%s\n' "${prefix:-/}"
+}
+
+# lexical_path <path>: the path made absolute (a relative one from $PWD) with `//`, `.` and `..` removed as text,
+# touching nothing on disk: the form Claude Code's path normalisation gives before the kernel follows links (0020 S8).
+# Status 1 and a message for a path with a newline in it.
+lexical_path() {
+  local p=$1 out="" comp nl=$'\n'
+  case $p in *"$nl"*) printf "zouj-ai-sdlc: can't resolve '%s': the path contains a newline\n" "$1" >&2; return 1 ;; esac
+  [[ "$p" == /* ]] || p="$PWD/$p"
+  while :; do
+    while [[ "$p" == /* ]]; do p=${p#/}; done
+    [[ -n "$p" ]] || break
+    comp=${p%%/*}
+    if [[ "$p" == */* ]]; then p=${p#*/}; else p=""; fi
+    case $comp in
+      .) ;;
+      ..) out=${out%/*} ;;
+      *) out="$out/$comp" ;;
     esac
   done
-  printf '%s\n' "$out"
+  printf '%s\n' "${out:-/}"
 }

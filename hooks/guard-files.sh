@@ -48,29 +48,35 @@ fi
 # a check on the unresolved path.
 plugin_real=$(real_path "$PLUGIN_ROOT")
 root_real=$(real_path "$root")
+# Two forms of the target, and either one blocks (0020 S8): the physical one, and the one Claude Code effectively
+# writes to (`..` removed as text first, then the links followed).
 path_real=$(cd "$root" && real_path "$path")
-if [[ "$plugin_real" != "$root_real" && "$path_real/" == "$plugin_real/"* ]]; then
-  block G-TOOL-01 "'$path' is inside the installed plugin, which the human runs to approve." "change it through its own repo."
-fi
-
-# Outside the repo: shell startup, git's global config, user PATH and installed plugins run inside the human's approval.
-if [[ "$path_real" != "$root_real"/* ]]; then
-  home_real=$(real_path "$HOME")
-  toolchain=""
-  rc=0; hit=$(config_match "$path_real" "$root" toolchain-paths) || rc=$?
-  if (( rc > 1 )); then list_error guard-files toolchain-paths; fi
-  if (( rc == 0 )); then toolchain=${hit#* }
-  elif [[ "$path_real" == "$home_real/bin/"* ]]; then toolchain="$home_real/bin"
-  else
-    IFS=: read -ra path_dirs <<<"${PATH:-}"
-    for d in "${path_dirs[@]}"; do   # every user-writable PATH directory
-      [[ "$d" == /* && -w "$d" ]] || continue
-      d_real=$(real_path "$d")   # resolved before the comparison: a failure inside [[ ]] would read as no match
-      [[ "$path_real" == "$d_real"/* ]] && { toolchain="PATH: $d"; break; }
-    done
+path_lex=$(cd "$root" && lexical_path "$path")
+path_lex=$(real_path "$path_lex")
+for target in "$path_real" "$path_lex"; do
+  if [[ "$plugin_real" != "$root_real" && "$target/" == "$plugin_real/"* ]]; then
+    block G-TOOL-01 "'$path' is inside the installed plugin, which the human runs to approve." "change it through its own repo."
   fi
-  [[ -n "$toolchain" ]] && block G-TOOL-04 "'$path' is part of what runs when the human approves ($toolchain)." "ask the human to change it."
-fi
+
+  # Outside the repo: shell startup, git's global config, user PATH and installed plugins run inside the human's approval.
+  if [[ "$target" != "$root_real"/* ]]; then
+    home_real=$(real_path "$HOME")
+    toolchain=""
+    rc=0; hit=$(config_match "$target" "$root" toolchain-paths) || rc=$?
+    if (( rc > 1 )); then list_error guard-files toolchain-paths; fi
+    if (( rc == 0 )); then toolchain=${hit#* }
+    elif [[ "$target" == "$home_real/bin/"* ]]; then toolchain="$home_real/bin"
+    else
+      IFS=: read -ra path_dirs <<<"${PATH:-}"
+      for d in "${path_dirs[@]}"; do   # every user-writable PATH directory
+        [[ "$d" == /* && -w "$d" ]] || continue
+        d_real=$(real_path "$d")   # resolved before the comparison: a failure inside [[ ]] would read as no match
+        [[ "$target" == "$d_real"/* ]] && { toolchain="PATH: $d"; break; }
+      done
+    fi
+    [[ -n "$toolchain" ]] && block G-TOOL-04 "'$path' is part of what runs when the human approves ($toolchain)." "ask the human to change it."
+  fi
+done
 
 # Credential patterns: scan the raw payload so content, new_string, and MultiEdit edits are all covered.
 if grep -qE -- '-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16}|sk-ant-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{36}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}' <<<"$input"; then
