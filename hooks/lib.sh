@@ -231,7 +231,7 @@ real_path() {
 # before). G-FAIL-05, worded for the path, not as a broken plugin (0020 S11). Only from a guard's top level.
 path_error() {
   echo "BLOCKED [G-FAIL-05] by $1: the path '$2' can't be resolved (see the reason above), so it fails closed." >&2
-  echo "Procedure: check the path: a symlink loop, a parent that isn't a searchable directory, or a newline can't be checked. (details: \`sdlc why G-FAIL-05\`)" >&2
+  echo "Procedure: check the path: a symlink loop, a parent that isn't a searchable directory, a newline, a link under /proc, or a path of 1024 bytes or more can't be checked. (details: \`sdlc why G-FAIL-05\`)" >&2
   exit 2
 }
 
