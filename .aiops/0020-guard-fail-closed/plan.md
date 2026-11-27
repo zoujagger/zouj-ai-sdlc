@@ -17,7 +17,8 @@ approved-sha256: ea4fa3bfa208c3a8618a3e649c0ce368f79094822a42d2c0ea155fb909a338a
      Ticking boxes and appending to the Deviation log keep the approval valid; any other change needs re-approval. -->
 
 ## Approach
-Three TDD steps, one docs step, one verification step. Each TDD step commits its tests alone first (red, CLAUDE.md
+Five TDD steps (S1-S3, S5, S6), one docs step (S4), one verification step (S7); S5-S7 were added on 2026-11-27
+after the first verification failed under Bash 3.2 (see the Deviation log). Each TDD step commits its tests alone first (red, CLAUDE.md
 rule 2), then the code that turns them green. Fault-injection tests run **temporary copies** of the plugin
 (`hooks/`, `defaults/`, `lib/` copied into a `tempfile.TemporaryDirectory`) with stub commands first on `PATH`, as
 the F8 investigation did, so the real files are never altered; they follow the existing patterns in
@@ -29,7 +30,10 @@ the F8 investigation did, so the real files are never altered; they follow the e
 2. **S2** `G-FAIL-06`: `list_absent`, `glob_match`, `config_match`, `is_test_path`, `list_error`, the six call sites.
 3. **S3** `fail_closed` reports the parser status.
 4. **S4** docs: CHANGELOG `[Unreleased]`, the fail-closed paragraph in `docs/enforcement.md`.
-5. **S5** verification, including Bash 3.2 in Docker.
+5. **S5** explicit authorization: `_guard_allowed=0`, `_guard_allow` and the trap in the five guards (Bash 3.2 fatal
+   errors, closed stderr).
+6. **S6** `real_path` in `lib.sh` and its call sites in `guard-files` and `guard-read` (no GNU `realpath`, no Python).
+7. **S7** verification under Bash 3.2 and bash 5.3, `make check`, `make validate`.
 
 Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules.load()` and the `Coverage` test
 (`tests/test_rules.py:112`, which requires every emitted id to be registered and vice versa).
@@ -91,19 +95,69 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
     paragraph names the two new ids and the E7/timeout residual).
   - **Test first:** none (docs).
   - Covers: AC-4
-- [ ] **S5**: Prove the change.
+- [ ] **S5**: Only an explicit allow succeeds (Bash 3.2 fatal errors, closed stderr).
+  - **Files:**
+    - `tests/test_shell_hooks.py` (modify), in `GuardFailClosed` (copied plugin, every case in all five guards):
+      `test_lib_sh_load_failures` (`lib.sh` missing; mode 000, skipped as root; a syntax error appended) → exit 2;
+      `test_lib_sh_exit_0` (a `lib.sh` that runs `exit 0` at top level: Bash 3.2's status-0 fatal exit, reproducible
+      on any Bash) → exit 2, `G-FAIL-05`, "without an explicit allow"; `test_unset_variable_after_source` (a line
+      `echo "$UNSET"` inserted after `source`) → `G-FAIL-05`; `test_bare_exit_0_is_not_an_allow` (a bare `exit 0`
+      inserted) → `G-FAIL-05`; `test_error_before_allow` (`false; _guard_allow` inserted) → `G-FAIL-05`;
+      `test_allow_in_a_child_does_not_authorize` (`x=$(_guard_allow)`, `( _guard_allow )` and `_guard_allow | cat`,
+      each followed by `exit 0`) → `G-FAIL-05`; `test_preset_allow_flag_is_ignored` (`_guard_allowed=1` in the
+      environment, then a bare `exit 0`) → `G-FAIL-05`; `test_closed_stderr_still_blocks` (a block and an internal
+      failure with stderr closed) → exit 2 (the C1 case fails only under Bash 3.2: checked in S7);
+      `test_explicit_allow_structure` (C2: `_guard_allowed=0`, `_guard_allow` and the trap before `source`; no bare
+      `exit 0`; no `exec`; every `_guard_allow` alone on its line or after `[[ … ]] ||` / `(( … )) ||`; no
+      `source … ||` / `if source`; no ERR trap). The existing baselines (`test_intentional_exits_unchanged`) keep
+      `_guard_allow` → 0 and blocks → 2.
+    - `hooks/guard-bash.sh`, `guard-files.sh`, `guard-read.sh`, `guard-tests.sh`, `guard-deploy.sh` (modify): the flag,
+      `_guard_allow`, the trap's allow check and its two messages, `printf … >&2 || :` (C1); the 8 intentional
+      `exit 0` become `_guard_allow` (spec R-1).
+    - `defaults/rules.md` (modify): `G-FAIL-05`'s Why also names an exit that wasn't explicitly allowed.
+  - **Test first:** on bash 5.3 the `lib.sh`-`exit 0`, bare-`exit 0`, child-allow, preset-flag and structure tests
+    fail today (exit 0, or no `_guard_allow`); the syntax-error message and closed-stderr cases differ only under
+    Bash 3.2 and are checked there in S7.
+  - Covers: AC-1, AC-4
+- [ ] **S6**: Portable path resolution.
+  - **Files:**
+    - `tests/test_shell_hooks.py` (modify): new class `RealPath(PluginCopyCase)`.
+      `test_real_path_table`: sourcing the copied `lib.sh`, `real_path` over existing dir and file, missing file and
+      missing nested dirs, `..` through existing and through missing components, a symlinked dir mid-path, a symlink
+      to a file, a chain (c1 → c2 → target), dangling links with absolute and relative targets and with missing
+      parents, a relative input, spaces and `*` in a name → the expected canonical path; and where GNU
+      `realpath -m` is available, the same output as it (a reference for these cases only, not the specification).
+      `test_real_path_failures` (C3, C4): a loop, a regular-file parent, an unsearchable parent (skipped as root), a
+      newline in the input, a newline in a symlink target → status 1, empty stdout, stderr
+      `zouj-ai-sdlc: can't resolve '<path>': <reason>` with the R-11 reason.
+      `test_guard_files_decisions_without_gnu_realpath` (a `realpath` stub that always fails, first on PATH):
+      repo file, relative input, spaces/`*` → 0; a final symlink out of the repo to `~/.bashrc`, an intermediate
+      symlink out (`out-dir/.bashrc`), a chain, a relative target `../home/.bashrc`, `..` after a symlink
+      (`ldeep → ~/sub`, `ldeep/../.bashrc`, resolved physically), a dangling link with missing parents into
+      `~/nope/…/.bashrc`, `$HOME/bin/tool`, a writable PATH directory reached directly and through a symlink in
+      PATH → `G-TOOL-04`; a symlink into the plugin → `G-TOOL-01`; a loop, a regular-file parent, an unsearchable
+      parent → `G-FAIL-05` after the `can't resolve` line.
+      `test_guard_read_decisions_without_gnu_realpath`: `docs/x.md → ../.env` and `docs/key → ~/.ssh/id_rsa` →
+      `G-SEC-06`; `README.md` and the glob `src/**/*.py` → 0; a loop → `G-FAIL-05`.
+      `test_no_realpath_in_hooks` (structure).
+    - `hooks/lib.sh` (modify): `real_path` (spec R-11).
+    - `hooks/guard-files.sh`, `hooks/guard-read.sh` (modify): the call sites (spec R-12).
+  - **Test first:** with the stub, the guard tests fail today (`G-FAIL-05` on every `guard-files` call, the
+    `guard-read` link check skipped); `real_path` is undefined.
+  - Covers: AC-6, AC-4
+- [ ] **S7**: Prove the change.
   - **Commands:**
-    - `make check`; `make validate`;
-    - Bash 3.2 (spec AC-5), all in the local `bash:3.2` Docker image, never in CI:
-      `bash -n` on the five guards and `hooks/lib.sh`; the S1-S3 test classes run with the hooks executed by Bash 3.2
-      as a non-root user (a container with `bash:3.2` plus `python3` and `git` added by `apk` at run time; if that
-      can't be built, the same E1-E6, read-error and baseline scenarios as a plain-bash script run in `bash:3.2`, as
-      in the investigation);
-    - `git diff --name-only main...HEAD`: only the files of S1-S4 and `.aiops/0020-*`.
-  - **Files:** none. Results, including any part of the Bash 3.2 check that couldn't run and the outstanding macOS
-    validation, go in the Deviation log and review.md.
+    - Bash 3.2 (`bash:3.2` Docker image; `python3`, `git`, `jq`, `ssh-keygen` added by `apk`; tests run as uid 65534;
+      repository mounted read-only): `bash -n` on the five guards and `hooks/lib.sh`; `GuardFailClosed`,
+      `PatternListErrors`, `ParserStatus`, `RealPath`, `Ids` and `ShellHooks`, with no permission test skipped;
+    - bash 5.3 (host): the same classes; `make check`; `make validate`;
+    - `grep` checks: no bare `exit 0` and no `exec` in the five guards; no `realpath` in `hooks/`;
+    - `git diff --name-only main...HEAD`: only the files of S1-S6, `.aiops/0020-*`, and the README/docs fixes in the
+      Deviation log.
+  - **Files:** none. Results, any part that couldn't run, and the outstanding macOS validation go in the Deviation
+    log and review.md.
   - **Test first:** none; this step is the verification.
-  - Covers: AC-5
+  - Covers: AC-5, AC-6
 
 ## Risks
 | Risk | Likelihood | Impact | Mitigation |
@@ -113,16 +167,21 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
 | mode-000 tests pass vacuously as root | medium in CI containers | medium | skip with a reason when `os.geteuid() == 0`; S5 runs Bash 3.2 as uid 65534 |
 | Bash 3.2 container needs packages (`apk add`) | medium | low | fall back to the plain-bash scenario script; log it |
 | Anaconda's `ruff` reformats the repo if the hooks load | high if loaded | high | `git status` after each edit; restore anything outside the step |
-| macOS behaviour differs (BSD `cat`, `/bin/bash`) | unknown | medium | not claimed; listed as outstanding in review.md |
+| macOS behaviour differs (BSD `cat`, `readlink`, `/bin/bash`) | unknown | medium | not claimed; listed as outstanding in review.md |
+| A future success path forgets `_guard_allow` | medium | medium (that call blocks: fail closed) | the structure test (no bare `exit 0`) |
+| `_guard_allow` placed after a command that can fail turns an error into an allow | low | high | the structure test allows it only alone or after a `[[ … ]]`/`(( … ))` test |
+| `real_path` differs from GNU `-m` in an untested case | low | high (a missed plugin or toolchain path) | the table test, compared with GNU where available, and the guard decision tests |
+| `readlink` missing or different on a platform | low | medium (resolution fails → blocks) | no options used; part of the outstanding macOS validation |
 
 ## Test definitions
 | AC | Test (file::name) | Type | Proves |
 |---|---|---|---|
-| AC-1 | `tests/test_shell_hooks.py::GuardFailClosed::test_unexpected_exit_from_a_failing_command`, `test_unexpected_exit_127`, `test_missing_lib_sh_in_every_guard`, `test_unset_home` | integration (hook copies) | E1, E2, E5, E6 → exit 2, G-FAIL-05, original status |
+| AC-1 | `tests/test_shell_hooks.py::GuardFailClosed::test_unexpected_exit_from_a_failing_command`, `test_unexpected_exit_127`, `test_missing_lib_sh_in_every_guard`, `test_unset_home`; S5: `test_lib_sh_load_failures`, `test_lib_sh_exit_0`, `test_unset_variable_after_source`, `test_bare_exit_0_is_not_an_allow`, `test_error_before_allow`, `test_allow_in_a_child_does_not_authorize`, `test_preset_allow_flag_is_ignored`, `test_closed_stderr_still_blocks`; S7 under Bash 3.2 | integration (hook copies) | every unexpected exit, and every exit 0 without `_guard_allow`, → exit 2, G-FAIL-05 |
 | AC-2 | `tests/test_shell_hooks.py::PatternListErrors` (status contract, no fall-through, `is_test_path`, six call sites × two list locations, absent lists unchanged) | unit + integration | read errors fail closed through every caller; absent lists unchanged |
-| AC-3 | `tests/test_shell_hooks.py::GuardFailClosed::test_parser_failure_reports_its_status`; `Ids::test_fail_closed_paths_carry_ids` | integration | the parser status in G-FAIL-02 |
-| AC-4 | `GuardFailClosed::test_normaliser_before_source_and_no_err_trap`, `test_intentional_exits_unchanged`; `PatternListErrors::test_last_line_without_newline_matches`, `test_matching_equivalent_on_shipped_lists`; the existing suite; `tests/test_rules.py::Coverage` | unit + structure | exits unchanged, trap placement, no ERR trap, matching identical but for the last line |
-| AC-5 | S5 commands (`make check`, `bash -n` and the scenarios under `bash:3.2` as non-root) | repo + container | green on Linux bash 5.3 and Bash 3.2 |
+| AC-3 | `tests/test_shell_hooks.py::ParserStatus::test_failing_parser_reports_its_status`, `test_missing_parser_keeps_its_message`; `Ids::test_fail_closed_paths_carry_ids` | integration | the parser status in G-FAIL-02 |
+| AC-4 | `GuardFailClosed::test_normaliser_before_source_and_no_err_trap`, `test_intentional_exits_unchanged`, `test_explicit_allow_structure`; `RealPath::test_no_realpath_in_hooks`; `PatternListErrors::test_last_line_without_newline_matches`, `test_matching_equivalent_on_shipped_lists`; the existing suite; `tests/test_rules.py::Coverage` | unit + structure | exits unchanged, flag/allow/trap placement, no bare `exit 0`/`exec`/ERR trap/`realpath`, matching identical but for the last line |
+| AC-5 | S7 commands (`make check`, `make validate`, `bash -n` and the classes under `bash:3.2` as non-root and under bash 5.3) | repo + container | green on Linux bash 5.3 and Bash 3.2 |
+| AC-6 | `tests/test_shell_hooks.py::RealPath::test_real_path_table`, `test_real_path_failures`, `test_guard_files_decisions_without_gnu_realpath`, `test_guard_read_decisions_without_gnu_realpath`; S7 under Bash 3.2 | unit + integration | the same decisions without GNU `realpath`; loops, bad parents and newlines block; no unresolved fallback |
 
 ## Deviation log
 | Date | Step | Deviation from plan | Reason | Commit |
@@ -132,3 +191,4 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
 | 2026-11-26 | S4 | `README.md` also changed: the comparison table's Definition of done and the Engineering practices bullet now say when the Stop hook runs `make check`; the plan didn't list the README | requested by zoujagger after S4, to match `docs/enforcement.md` and `hooks/stop-verify.sh`; docs only | 1bb00ce |
 | 2026-11-26 | S4 | `README.md` (How it works, state 4, and the note under the table) and `docs/sdlc.md` (Continuous validation) also changed: state 4 ends when the plan's steps are ticked, and the Stop hook runs `make check` only on uncommitted changes or a test lock | requested by zoujagger before S5, to match `lib/sdlc_engine/machine.py` (`_evaluate`) and `hooks/stop-verify.sh`; docs only | ed00ca2 |
 | 2026-11-26 | S4 | `README.md`'s state diagram: the 4 → 5 edge reads `all steps [x]` (it also said `make check green`) | requested by zoujagger, same correction as the How it works table; docs only | 7215685 |
+| 2026-11-27 | S5-S7 | The old S5 (verification) failed under Bash 3.2 (fatal shell errors reach the EXIT trap as status 0; GNU `realpath -m` is missing on BusyBox; a closed stderr turns a block into exit 1). It is replaced by S5 (explicit authorization, C1-C2), S6 (`real_path`, C3-C4) and S7 (verification). The intent, spec and plan were amended; AC-1, AC-4 and AC-5 extended, AC-6 added; the three gates are re-approved by zoujagger | requested and approved by zoujagger after the S5 investigation and its review | the amendment commit |

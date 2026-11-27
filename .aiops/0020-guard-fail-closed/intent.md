@@ -41,22 +41,45 @@ E3's root cause: `lib.sh` `glob_match` returns 1 both for "no match" and for "th
 (`done < "$file"` fails), and every caller (`config_match`, `is_test_path`, the guards' `if hit=$(…)`) runs in a
 conditional context where `set -e` is suspended; even an `exit 2` there would read as "no match".
 
+**Found during the S5 verification (2026-11-26) and its investigation (2026-11-27)**, on temporary copies and
+throwaway containers, repository untouched:
+- **Bash 3.2 reports fatal shell errors to the EXIT trap as status 0**: a missing, unreadable or syntactically
+  broken `lib.sh`, an unset variable (`set -u`), a syntax error. The S1 trap keeps 0, so the call goes ahead.
+  `source … ||` and `if source …` don't help: Bash 3.2 exits before the branch runs.
+- **With stderr closed**, the committed S1 trap under Bash 3.2 ends with 1 (its own `printf >&2` fails under
+  `set -e`), so a block becomes an allow.
+- **`guard-files` depends on GNU `realpath -m`**, which BusyBox rejects (and, to our knowledge, macOS's `realpath`
+  too): there every Edit/Write failed open before 0020 and is blocked by `G-FAIL-05` after S1. Its PATH-directory
+  check silently never matches when `realpath` fails, and `path_real` and `guard-read`'s symlink check fall back to
+  the unresolved path.
+
 ## Desired outcome
-- **Unexpected exits become blocks.** In each of the five PreToolUse bash guards, any exit status other than 0 or 2
-  reaches Claude Code as exit 2, with a diagnostic naming a dedicated `G-FAIL` rule id, the guard and the original
-  exit status. The mechanism is installed before `lib.sh` is sourced, so a missing or broken `lib.sh` is covered.
+- **Unexpected exits become blocks; only an explicit allow succeeds.** In each of the five PreToolUse bash guards,
+  any exit other than an intentional block (2) reaches Claude Code as exit 2 with `G-FAIL-05`, the guard and the
+  original status, unless the guard explicitly allowed the call through `_guard_allow`. This covers the fatal shell
+  errors that Bash 3.2 reports to the EXIT trap as status 0 (a missing, unreadable or broken `lib.sh`, an unset
+  variable, a syntax error) and a closed stderr. The flag, `_guard_allow` and the trap are installed before `lib.sh`
+  is sourced.
 - **A read failure is never a non-match.** `glob_match` tells a normal non-match from a genuine read error by a
   distinct non-zero status, and every caller, direct or indirect, propagates that error and fails closed. A pattern
   list that is absent keeps today's meaning (no rule). An upfront readability check alone isn't enough.
+- **Paths resolve the same way everywhere, or the guard blocks.** `guard-files` and `guard-read` resolve paths with a
+  shared `real_path` (Bash 3.2; `cd -P`, `pwd -P` and `readlink`; no GNU coreutils, no Python), so a system whose
+  `realpath` lacks `-m` (BusyBox, macOS) gets the same decisions. A path that can't be resolved blocks; an
+  unresolved path is never used as a fallback.
 - **`fail_closed` tells the truth:** its message reports the parser's real exit status instead of always saying no
   parser is installed.
 - **Nothing else moves:** every existing intentional exit 0 and exit 2, every rule and every message outside this
   remediation stay as they are, and the reproduced failures E1-E6 are covered by tests.
 
 ## Proposed acceptance criteria (for the spec)
-- **AC-1** Given a PreToolUse bash guard and an injected internal failure (a command exiting 1 or 127, `set -u`, a
-  missing `lib.sh`), when it runs, then it exits 2 and stderr names `G-FAIL-05`, the guard and the original status
-  (E1, E2, E5, E6).
+- **AC-1** Given a PreToolUse bash guard and an injected internal failure (a command exiting 1 or 127, `set -u`; a
+  missing, unreadable or syntactically broken `lib.sh`; a sourced `lib.sh` that runs `exit 0`; a bare `exit 0`; any
+  exit that didn't go through `_guard_allow`, including the fatal errors Bash 3.2 reports to the EXIT trap as
+  status 0), when it runs, then it exits 2 and stderr names `G-FAIL-05` and the guard (and the original status where
+  the shell provides one), also when stderr is closed. An allow inside a subshell, a command substitution or a
+  pipeline doesn't authorize the guard, and an allow flag preset in the environment is ignored. An intentional
+  `_guard_allow` exits 0 and an intentional block exits 2, unchanged (E1, E2, E5, E6, S5 investigation).
 - **AC-2** Given a pattern list (`defaults/*` or `.aiops/config/*`) that exists but can't be read (it can't be opened,
   it is a directory, or the read fails after the open), or whose path can't be resolved (an unsearchable or
   non-directory ancestor, a dangling symlink, a symlink loop), when any caller consults it, then the guard exits 2
@@ -65,13 +88,22 @@ conditional context where `set -e` is suspended; even an `exit 2` there would re
   them. Given a genuinely absent optional list, or a readable empty one, behaviour is unchanged (E3).
 - **AC-3** Given a JSON parser that fails, when `fail_closed` runs, then the message includes the parser's exit
   status (E4) and the exit is still 2.
-- **AC-4** Given the existing test suite, then every intentional exit 0 and 2 is unchanged; a structure test shows
-  the normaliser is set before `source` in all five guards and that no ERR trap exists; matching on the shipped
+- **AC-4** Given the existing test suite, then every intentional exit 0 and 2 is unchanged; a structure test shows,
+  in all five guards, `_guard_allowed=0`, `_guard_allow` and the EXIT trap before `source`, no bare `exit 0`, no
+  `exec`, `_guard_allow` only alone or after a `[[ … ]] ||` / `(( … )) ||` test, no ERR trap, and no `realpath` in
+  `hooks/`; matching on the shipped
   `defaults/` lists is identical to today's, except that a last line without a final newline is now matched like any
   other (today it is silently ignored: see Read-error detection).
-- **AC-5** `make check` passes, and the five guards and `lib.sh` pass a syntax check (`bash -n`) and the E1-E6,
-  read-error and baseline scenarios under **Bash 3.2**, run locally in Docker as a non-root user during this intent's
-  verification.
+- **AC-5** `make check` and `make validate` pass, and the five guards and `lib.sh` pass a syntax check (`bash -n`)
+  and the E1-E6, read-error, baseline, explicit-allow and path-resolution scenarios under **Bash 3.2**, run locally in
+  Docker as a non-root user during this intent's verification, and under bash 5.3.
+- **AC-6** Given a system whose `realpath` rejects `-m`, or that has no `realpath`, then `guard-files` and
+  `guard-read` make the same decisions as with GNU `realpath -m` for existing files and directories, `..` (resolved
+  physically where it crosses existing components), intermediate and final symlinks, symlink chains, relative and
+  absolute targets, dangling links (also with missing parents), symlinks out of the repository, missing tails, and
+  names with spaces or glob characters. A symlink loop, a non-directory or unsearchable parent above a missing tail,
+  or a newline in the path or in a symlink target blocks with `G-FAIL-05` after a `can't resolve` message. No
+  resolution failure falls back to the unresolved path.
 
 **Read-error detection (decided 2026-11-26, from experiments on temporary fixtures, repository untouched).**
 `glob_match` keeps its interface (print the matching line, return 0) and its matching loop, and changes only how it
@@ -212,6 +244,11 @@ possibly `docs/enforcement.md`.
   05 and 06 are unused and never retired. Same class and stage as `G-FAIL-02`/`03` (`safety every-repo`), with a
   `## G-FAIL-05` / `## G-FAIL-06` entry in `defaults/rules.md` (Why / Instead), and messages in the form
   `BLOCKED [<id>] by <hook>: …` plus `Procedure: …` (CLAUDE.md rule 2), kept in sync by `tests/test_rules.py`.
+- **Successful termination requires `_guard_allow`** (added 2026-11-27): each guard starts with `_guard_allowed=0`;
+  no bare `exit 0` remains in the five guards; the trap's own writes can't fail (`printf … >&2 || :`); no
+  `source … ||` or `if source …` (Bash 3.2 exits before the branch runs).
+- **No Python and no GNU coreutils** for path resolution in the Edit/Write and Read guards, and **no unresolved-path
+  fallback** (added 2026-11-27).
 
 ## Out of scope
 - `onFailure: "block"` and hook timeouts (separate investigation); a missing or non-executable hook script (E7),
@@ -219,13 +256,20 @@ possibly `docs/enforcement.md`.
 - The other audit findings (F1-F7, F9-F16).
 - A Bash 3.2 job in CI (`.github/workflows/ci.yml`): a separate intent if wanted.
 - `engine.sh`, `post-edit-format.sh`, `stop-verify.sh`.
+- **W17 (found 2026-11-27, for a future intent):** `guard-files` checks `secret-paths` and `protected-paths` against
+  the unresolved relative path, so a Write through a repo symlink to a secret or protected file (`docs/x.md →
+  ../.env`) isn't blocked by them. This exists today and is unchanged by 0020; `guard-read` does check the resolved
+  path.
+- **Signals and time of use:** a guard killed by SIGKILL, or by a timeout, or ended by SIGTERM (status 143) lets the
+  call through, like E7; and a path swapped between the hook's check and the tool's execution (time of check vs time
+  of use) can't be caught by any hook. Both exist today with GNU `realpath` too.
 
 ## Open questions
 - [x] **Read failure vs non-match:** option (b), decided by zoujagger (2026-11-26): a distinct status from
   `glob_match`, propagated and handled by every caller; not an upfront check alone.
 - [x] **Bash minimum:** 3.2, decided by zoujagger (2026-11-26), validated as in Constraints.
 - [x] **Rule ids:** `G-FAIL-05` and `G-FAIL-06`, decided by zoujagger (2026-11-26), checked for collisions.
-- [x] **The status value and its detection:** `2`, detected by `content=$(cat -- "$file") || return 2` before the
+- [x] **The status value and its detection:** `2`, detected by `content=$(cat < "$file") || return 2` before the
   unchanged loop, as in Read-error detection (decided 2026-11-26 after the experiments).
 - [x] **Where Bash 3.2 is verified:** locally, in this intent's implementation and verification steps, with the
   `bash:3.2` Docker image run as a non-root user (decided by zoujagger, 2026-11-26). `.github/workflows/ci.yml` is
