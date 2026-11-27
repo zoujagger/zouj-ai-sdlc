@@ -246,7 +246,7 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
   - **Test first:** the `/proc` and long-path cases resolve (or are allowed) today; the newline and lexical-plugin
     cases may already pass (they record behaviour AC-6 now names).
   - Covers: AC-6
-- [ ] **S14**: An oversized pattern list fails fast.
+- [x] **S14**: An oversized pattern list fails fast.
   - **Files:**
     - `tests/test_shell_hooks.py` (modify): `PatternListErrors.test_glob_match_oversized_list` (a sparse 2 GB list made
       with `os.truncate`, no disk used → status 2 within 5 s; a list of exactly 1 MiB of comment lines → still read);
