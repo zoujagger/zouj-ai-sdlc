@@ -299,7 +299,7 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
   - **Files:** none. Results in the Deviation log; then a fourth `/zouj-ai-sdlc:review 0020`.
   - **Test first:** none; this step is the verification.
   - Covers: AC-5, AC-6
-- [ ] **S20**: Long Glob/Grep patterns are checked as before S17 (review round 4, 2e09b74).
+- [x] **S20**: Long Glob/Grep patterns are checked as before S17 (review round 4, 2e09b74).
   - **Tests (red first):** in `RealPath`, a 1200-byte Glob `pattern` and a 1200-byte Grep `glob` → exit 0; a long
     pattern whose `..` collapse it onto a project secret → `G-SEC-06`; a pattern under a real directory more than 1024
     bytes deep (through `long_link`) → `G-FAIL-05`; a `real_path` row: pattern mode on 1500 bytes of missing components
