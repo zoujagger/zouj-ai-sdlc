@@ -94,10 +94,11 @@ glob_match() {
   return 1
 }
 
-# list_error <hook> <list>: block because a pattern list can't be read (G-FAIL-06). Only from a guard's top level:
+# list_error <hook> <list>: block because a pattern list can't be used (G-FAIL-06): it can't be read, isn't a regular
+# file, is over 1 MiB, or its path can't be resolved. Only from a guard's top level:
 # an `exit` inside $(…) would end only the subshell.
 list_error() {
-  echo "BLOCKED [G-FAIL-06] by $1: the pattern list '$2' exists but can't be read, so the guard fails closed." >&2
+  echo "BLOCKED [G-FAIL-06] by $1: the pattern list '$2' isn't a readable regular file, so the guard fails closed." >&2
   echo "Procedure: tell the human; they fix its permissions or path (defaults/$2 in the plugin, .aiops/config/$2 in the repo). (details: \`sdlc why G-FAIL-06\`)" >&2
   exit 2
 }

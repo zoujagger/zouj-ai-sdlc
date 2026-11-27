@@ -275,11 +275,13 @@ it. For a path, check it; otherwise they repair or reinstall the plugin, or fix 
 missing `cat` or `readlink`).
 
 ## G-FAIL-06
-Why: a pattern list the guard consults (`defaults/<list>` in the plugin or `.aiops/config/<list>` in the repo) exists
-but can't be read, or its path can't be resolved (permissions, a directory or a broken link in its place). Reading it
-as "no patterns" would let calls through that the list was meant to stop, so the guard blocks instead. An absent
-optional list still means no rule.
-Instead: tell the human; they fix the list's permissions or path. The message names the list.
+Why: a pattern list the guard consults (`defaults/<list>` in the plugin or `.aiops/config/<list>` in the repo) isn't a
+readable regular file: it can't be read (permissions), is a FIFO, a device or a directory (or a link to one), is over
+1 MiB, or its path can't be resolved (a dangling link, a loop, a parent that isn't a searchable directory). Reading it
+as "no patterns", or waiting on it until the hook times out, would let calls through that the list was meant to stop,
+so the guard blocks instead. An absent optional list still means no rule.
+Instead: tell the human; they replace the list with a readable regular file under 1 MiB, or fix its permissions or
+path. The message names the list.
 
 ## G-BASH-01
 Why: shells nested more than three deep can't be inspected, so the guard can't tell what they write.
