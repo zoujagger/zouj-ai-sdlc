@@ -68,14 +68,16 @@ list_absent() {
 }
 
 # glob_match <rel-path> <patterns-file>: print the first matching line ("<glob> <reason...>"). Status: 0 match,
-# 1 no match or the list is absent, 2 the list exists but can't be read, or its path can't be resolved (0020: a read
-# error is never a non-match). `cat` reports both a failed open and a read error after the open; the loop is unchanged.
+# 1 no match or the list is absent, 2 the list exists but can't be read, isn't a regular file, or its path can't be
+# resolved (0020: a read error is never a non-match). A non-regular list is refused before anything opens it; `cat`
+# reports both a failed open and a read error after the open; the loop is unchanged.
 glob_match() {
   local rel=$1 file=$2 glob rest content
   if ! [[ -e "$file" ]]; then
     list_absent "$file" && return 1
     return 2
   fi
+  [[ -f "$file" ]] || return 2   # a FIFO, a device, a directory (or a link to one) is never opened: it could hang (0020 S9)
   content=$(cat < "$file") || return 2
   while read -r glob rest; do
     [[ -z "$glob" || "$glob" == \#* ]] && continue
