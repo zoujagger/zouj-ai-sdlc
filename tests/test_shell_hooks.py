@@ -1936,12 +1936,38 @@ class RealPath(PluginCopyCase):
             (B / "locked").mkdir()
             PatternListErrors.lock_out(self, B / "locked")
             cases.append(("an unsearchable parent", f"{B}/locked/x", "is not a searchable directory"))
+        # 0020 S13: links under /proc resolve in the reading process, and a resolved path long enough for lstat to fail
+        # could hide a later link: both fail closed.
+        proc = "a link under /proc depends on the process that reads it"
+        if os.path.exists("/proc/self/root"):
+            cases += [
+                ("/proc/self/root", f"/proc/self/root{B}/x", proc),
+                ("/proc/self/cwd", "/proc/self/cwd/x", proc),
+                ("/proc/thread-self", f"/proc/thread-self/root{B}/x", proc),
+            ]
+            if os.path.islink("/dev/fd"):
+                cases.append(("/dev/fd (a link into /proc/self/fd)", "/dev/fd/x", proc))
+        cases.append(("a resolved path of 1024 bytes or more", f"{self.long_link(B)}/x", "the resolved path is too long to check"))
         for label, path, reason in cases:
             with self.subTest(label):
                 rc, out, err = self.real_path(path)
                 self.assertEqual((rc, out), (1, ""), err)
                 self.assertIn(self.CANT, err)
                 self.assertIn(reason, err)
+
+    def long_link(self, base, target=None):
+        """A short link `<base>/t` to a directory nested deep enough that its resolved path passes 1024 bytes; with
+        `target`, the deep directory also holds a link `h` to it. Returns the link's path (0020 S13)."""
+        deep = pathlib.Path(self._plug.name) / "deep"
+        for i in range(6):
+            deep = deep / (f"{i}" * 200)
+        deep.mkdir(parents=True)
+        self.assertGreaterEqual(len(str(deep)), 1024)
+        if target is not None:
+            os.symlink(str(target), deep / "h")
+        link = pathlib.Path(base) / "t"
+        os.symlink(str(deep), link)
+        return link
 
     def write(self, path, extra=None):
         return self.guard("guard-files.sh", {"tool_name": "Write", "tool_input": {"file_path": str(path), "content": "x"}}, extra=extra)
@@ -2102,6 +2128,48 @@ class RealPath(PluginCopyCase):
                 self.assertIn(self.CANT, r.stderr)
                 self.assertIn("can't be resolved (see the reason above)", r.stderr)
                 self.assertNotIn("the plugin or its environment is broken", r.stderr)
+
+    @unittest.skipUnless(os.path.exists("/proc/self/root"), "needs /proc")
+    def test_guard_proc_and_long_paths(self):
+        """0020 S13 (review round 2): a path through /proc/self is resolved by the process that makes the call, not by
+        the hook's `readlink`, so the guards refuse it; so do resolved paths long enough to hide a later link. Before
+        S13 each of these was allowed (the long path was resolved and blocked as G-TOOL-04)."""
+        R, H = self.root, self.home
+        (H / "bin").mkdir()
+        (R / "config").mkdir()
+        (R / "config" / "prod.yml").write_text("k: v\n")
+        (R / ".aiops" / "config" / "secret-paths").write_text("config/prod.yml project secret\n")
+        up = os.path.relpath(H / "bin" / "x", R)  # from the hook's cwd (the repo) to ~/bin/x
+        cases = [
+            ("Write /proc/self/root~/bin/x", "guard-files.sh", "Write", f"/proc/self/root{H}/bin/x"),
+            ("Write /proc/self/cwd/../…/bin/x", "guard-files.sh", "Write", f"/proc/self/cwd/{up}"),
+            ("Write /proc/self/root<plugin>/hooks/x", "guard-files.sh", "Write", f"/proc/self/root{self.plugin}/hooks/x"),
+            ("Read /proc/self/cwd/<project secret>", "guard-read.sh", "Read", "/proc/self/cwd/config/prod.yml"),
+            ("Write <repo>/t/h/evil, h -> ~/bin, resolved past 1024 bytes", "guard-files.sh", "Write",
+             f"{self.long_link(R, H / 'bin')}/h/evil"),
+        ]  # fmt: skip
+        for label, hook, tool, p in cases:
+            with self.subTest(label):
+                key = {"tool_name": tool, "tool_input": {"file_path": p, "content": "x"} if tool == "Write" else {"file_path": p}}
+                r = self.guard(hook, key)
+                self.assertId(r, hook.removesuffix(".sh"), "G-FAIL-05")
+                self.assertIn(self.CANT, r.stderr)
+
+    def test_guard_newline_and_lexical_plugin(self):
+        """0020 S13 (AC-6 guard-level gaps): a newline in the path blocks in both guards; a lexical-only route into the
+        plugin is G-TOOL-01 (physically `<elsewhere>/pl/hooks/x`, lexically `<repo>/pl/hooks/x`)."""
+        R = self.root
+        elsewhere = pathlib.Path(self._plug.name) / "elsewhere"
+        (elsewhere / "sub").mkdir(parents=True)
+        os.symlink(str(elsewhere / "sub"), R / "ld4")
+        os.symlink(str(self.plugin), R / "pl")
+        with self.subTest("newline, guard-files"):
+            self.assertId(self.write(f"{R}/src/a\nb"), "guard-files", "G-FAIL-05")
+        with self.subTest("newline, guard-read"):
+            r = self.guard("guard-read.sh", {"tool_name": "Read", "tool_input": {"file_path": f"{R}/docs/a\nb"}})
+            self.assertId(r, "guard-read", "G-FAIL-05")
+        with self.subTest("lexical-only route into the plugin"):
+            self.assertId(self.write(f"{R}/ld4/../pl/hooks/x"), "guard-files", "G-TOOL-01")
 
     def test_no_realpath_in_hooks(self):
         import re
