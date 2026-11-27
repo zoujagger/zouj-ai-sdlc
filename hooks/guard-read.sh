@@ -17,6 +17,15 @@ _guard_exit() {
   exit 2
 }
 trap _guard_exit EXIT
+_guard_signal() {   # a stopped guard can't check the call: block, and say so (0020 S11)
+  local hook=${0##*/}
+  printf 'BLOCKED [G-FAIL-05] by %s: the guard was stopped by a signal (%s), so it fails closed.\n' "${hook%.sh}" "$1" >&2 || :
+  printf 'Procedure: tell the human; a guard that is stopped cannot check the call. (details: `sdlc why G-FAIL-05`)\n' >&2 || :
+  exit 2
+}
+trap '_guard_signal TERM' TERM
+trap '_guard_signal INT' INT
+trap '_guard_signal HUP' HUP
 # shellcheck source=lib.sh
 source "$(dirname "$0")/lib.sh"
 
@@ -38,9 +47,9 @@ for field in $fields; do
   [[ -z "$v" ]] && continue
   v=${v/#\~/$HOME}
   # Check the path as given AND its symlink-resolved target (a docs/x.md -> ../.env link is still .env).
-  real=$(cd "$root" && real_path "$v")   # no fallback: a path that can't be resolved ends the guard (G-FAIL-05)
-  lex=$(cd "$root" && lexical_path "$v")   # also the form Claude Code reads: `..` removed as text, then links (0020 S8)
-  lex=$(real_path "$lex")
+  real=$(cd "$root" && real_path "$v") || path_error guard-read "$v"   # no fallback (G-FAIL-05)
+  lex=$(cd "$root" && lexical_path "$v") || path_error guard-read "$v"   # the form Claude Code reads (0020 S8)
+  lex=$(real_path "$lex") || path_error guard-read "$v"
   # A Grep/Glob path that is a secret directory (~/.ssh, ~/.aws, secrets/) would read everything inside it, so also
   # probe "<path>/x" (not for templates or public keys, which are files).
   candidates=("$v" "$real" "$lex")

@@ -266,10 +266,13 @@ Instead: tell the human; they fix the plugin (python3 >= 3.9) or run `/plugin di
 
 ## G-FAIL-05
 Why: a bash guard stopped on an unexpected error (a failing or missing command, an unset variable, a missing or
-broken `lib.sh`), or exited 0 without explicitly allowing the call (`_guard_allow`): Bash 3.2 reports some fatal
-shell errors as status 0. Claude Code would let the call through on any exit other than 2, so the guard blocks.
-Instead: tell the human; the message shows the original exit status and the error above it. They repair or reinstall
-the plugin, or fix the environment (for example a missing `realpath`).
+broken `lib.sh`), exited 0 without explicitly allowing the call (`_guard_allow`; Bash 3.2 reports some fatal shell
+errors as status 0), was stopped by a signal (TERM, INT, HUP), or couldn't resolve the path it checks (a symlink
+loop, a parent that isn't a searchable directory, a newline). Claude Code would let the call through on any exit
+other than 2, so the guard blocks.
+Instead: tell the human; the message shows the original exit status, the signal or the path, and the reason above
+it. For a path, check it; otherwise they repair or reinstall the plugin, or fix the environment (for example a
+missing `cat` or `readlink`).
 
 ## G-FAIL-06
 Why: a pattern list the guard consults (`defaults/<list>` in the plugin or `.aiops/config/<list>` in the repo) exists

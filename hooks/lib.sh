@@ -53,8 +53,9 @@ rel_path() {
 # list_absent <path>: true only for a genuinely absent optional list: not a symlink (a dangling one included), and
 # its nearest existing ancestor is a searchable directory. An unsearchable or non-directory ancestor, a dangling link
 # or a loop also makes `[[ -e ]]` false, but those are path errors, never "no patterns" (0020).
-list_absent() {
+list_absent() {   # callers pass absolute paths; a relative one is made absolute from $PWD (0020 S11)
   local d=$1
+  [[ "$d" == /* ]] || d="$PWD/$d"
   [[ -e "$d" || -L "$d" ]] && return 1
   while [[ "$d" == */* ]]; do
     d=${d%/*}; [[ -n "$d" ]] || d=/
@@ -210,6 +211,14 @@ real_path() {
     [[ -e "$q" ]] || missing=1
   done
   printf '%s\n' "${prefix:-/}"
+}
+
+# path_error <hook> <path>: block because a path can't be resolved (real_path or lexical_path printed the reason just
+# before). G-FAIL-05, worded for the path, not as a broken plugin (0020 S11). Only from a guard's top level.
+path_error() {
+  echo "BLOCKED [G-FAIL-05] by $1: the path '$2' can't be resolved (see the reason above), so it fails closed." >&2
+  echo "Procedure: check the path: a symlink loop, a parent that isn't a searchable directory, or a newline can't be checked. (details: \`sdlc why G-FAIL-05\`)" >&2
+  exit 2
 }
 
 # lexical_path <path>: the path made absolute (a relative one from $PWD) with `//`, `.` and `..` removed as text,

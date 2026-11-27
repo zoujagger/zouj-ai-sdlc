@@ -17,6 +17,15 @@ _guard_exit() {
   exit 2
 }
 trap _guard_exit EXIT
+_guard_signal() {   # a stopped guard can't check the call: block, and say so (0020 S11)
+  local hook=${0##*/}
+  printf 'BLOCKED [G-FAIL-05] by %s: the guard was stopped by a signal (%s), so it fails closed.\n' "${hook%.sh}" "$1" >&2 || :
+  printf 'Procedure: tell the human; a guard that is stopped cannot check the call. (details: `sdlc why G-FAIL-05`)\n' >&2 || :
+  exit 2
+}
+trap '_guard_signal TERM' TERM
+trap '_guard_signal INT' INT
+trap '_guard_signal HUP' HUP
 # shellcheck source=lib.sh
 source "$(dirname "$0")/lib.sh"
 
@@ -48,13 +57,13 @@ fi
 # a check on the unresolved path.
 # An empty path (NotebookEdit has no file_path) has nothing to resolve: it would read as the repo root (0020 S10).
 if [[ -n "$path" ]]; then
-  plugin_real=$(real_path "$PLUGIN_ROOT")
-  root_real=$(real_path "$root")
+  plugin_real=$(real_path "$PLUGIN_ROOT") || path_error guard-files "$PLUGIN_ROOT"
+  root_real=$(real_path "$root") || path_error guard-files "$root"
   # Two forms of the target, and either one blocks (0020 S8): the physical one, and the one Claude Code effectively
   # writes to (`..` removed as text first, then the links followed).
-  path_real=$(cd "$root" && real_path "$path")
-  path_lex=$(cd "$root" && lexical_path "$path")
-  path_lex=$(real_path "$path_lex")
+  path_real=$(cd "$root" && real_path "$path") || path_error guard-files "$path"
+  path_lex=$(cd "$root" && lexical_path "$path") || path_error guard-files "$path"
+  path_lex=$(real_path "$path_lex") || path_error guard-files "$path"
   for target in "$path_real" "$path_lex"; do
     if [[ "$plugin_real" != "$root_real" && "$target/" == "$plugin_real/"* ]]; then
       block G-TOOL-01 "'$path' is inside the installed plugin, which the human runs to approve." "change it through its own repo."
@@ -62,7 +71,7 @@ if [[ -n "$path" ]]; then
 
     # Outside the repo: shell startup, git's global config, user PATH and installed plugins run inside the human's approval.
     if [[ "$target" != "$root_real"/* ]]; then
-      home_real=$(real_path "$HOME")
+      home_real=$(real_path "$HOME") || path_error guard-files "$HOME"
       toolchain=""
       rc=0; hit=$(config_match "$target" "$root" toolchain-paths) || rc=$?
       if (( rc > 1 )); then list_error guard-files toolchain-paths; fi
@@ -72,7 +81,7 @@ if [[ -n "$path" ]]; then
         IFS=: read -ra path_dirs <<<"${PATH:-}"
         for d in "${path_dirs[@]}"; do   # every user-writable PATH directory
           [[ "$d" == /* && -w "$d" ]] || continue
-          d_real=$(real_path "$d")   # resolved before the comparison: a failure inside [[ ]] would read as no match
+          d_real=$(real_path "$d") || path_error guard-files "$d"   # before the comparison: inside [[ ]] a failure reads as no match
           [[ "$target" == "$d_real"/* ]] && { toolchain="PATH: $d"; break; }
         done
       fi
