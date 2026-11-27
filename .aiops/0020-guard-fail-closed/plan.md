@@ -275,7 +275,7 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
   - **Files:** none. Results in the Deviation log; then a third `/zouj-ai-sdlc:review 0020`.
   - **Test first:** none; this step is the verification.
   - Covers: AC-5, AC-6
-- [ ] **S17**: The 1024-byte check covers every component (review round 3, ebf9b23).
+- [x] **S17**: The 1024-byte check covers every component (review round 3, ebf9b23).
   - **Tests (red first):** in `RealPath::test_real_path_failures`, a 1500-byte path of missing components under a
     missing directory → status 1 and "too long to check"; a multi-byte name (`é`/`€`) whose candidate is 1024 bytes or
     more but fewer than 1024 characters → status 1 (the `LC_ALL=C` byte count). In
