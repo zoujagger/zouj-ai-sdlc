@@ -176,7 +176,8 @@ from sdlc_engine.rules import allowed; sys.exit(0 if allowed(sys.argv[2], sys.ar
 # /proc fails (its target depends on the process that reads it: /proc/self, /proc/thread-self, /proc/<n>/..., and
 # /dev/fd, which links there), and so does a candidate of 1024 bytes or more, checked first and inside a missing part
 # too (lstat could fail with ENAMETOOLONG and hide a later link; 1024 is macOS's PATH_MAX, below Linux's) (0020 S13,
-# S17). `real_path <path> pattern` (for a Glob pattern or a Grep glob, whose tail never exists): the limit applies only
+# S17). An input of more than 4096 bytes (Linux's PATH_MAX) fails before the walk, which copies the rest of the string
+# for each component and so takes time quadratic in its length (0020 S24). `real_path <path> pattern` (for a Glob pattern or a Grep glob, whose tail never exists): the limit applies only
 # to candidates looked up on disk, outside a missing part, so every lstat still gets fewer than 1024 bytes (0020 S20).
 # On failure:
 # status 1, nothing on stdout, and "zouj-ai-sdlc: can't resolve '<path>': <reason>" on stderr. Never a truncated or
@@ -185,6 +186,9 @@ real_path() {
   local in=$1 mode=${2:-} rest prefix="" comp q t n=0 missing=0 nl=$'\n' LC_ALL=C   # C: ${#q} counts bytes
   _real_path_fail() { printf "zouj-ai-sdlc: can't resolve '%s': %s\n" "$1" "$2" >&2; }
   case $in in *"$nl"*) _real_path_fail "$1" "the path contains a newline"; return 1 ;; esac
+  if (( ${#in} > 4096 )); then   # before the walk, whose time grows with the square of the length (0020 S24)
+    _real_path_fail "$1" "the path is too long to check (over 4096 bytes)"; return 1
+  fi
   [[ "$in" == /* ]] || in="$PWD/$in"
   rest=$in
   while :; do
@@ -239,10 +243,13 @@ path_error() {
 
 # lexical_path <path>: the path made absolute (a relative one from $PWD) with `//`, `.` and `..` removed as text,
 # touching nothing on disk: the form Claude Code's path normalisation gives before the kernel follows links (0020 S8).
-# Status 1 and a message for a path with a newline in it.
+# Status 1 and a message for a path with a newline in it, or one of more than 4096 bytes (0020 S24).
 lexical_path() {
-  local p=$1 out="" comp nl=$'\n'
+  local p=$1 out="" comp nl=$'\n' LC_ALL=C   # C: ${#p} counts bytes
   case $p in *"$nl"*) printf "zouj-ai-sdlc: can't resolve '%s': the path contains a newline\n" "$1" >&2; return 1 ;; esac
+  if (( ${#p} > 4096 )); then   # before the walk, as in real_path (0020 S24)
+    printf "zouj-ai-sdlc: can't resolve '%s': the path is too long to check (over 4096 bytes)\n" "$1" >&2; return 1
+  fi
   [[ "$p" == /* ]] || p="$PWD/$p"
   while :; do
     while [[ "$p" == /* ]]; do p=${p#/}; done
