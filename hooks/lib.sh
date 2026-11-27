@@ -174,8 +174,9 @@ from sdlc_engine.rules import allowed; sys.exit(0 if allowed(sys.argv[2], sys.ar
 # name extends the prefix; a missing one is kept as text, only below a searchable directory. Every component is
 # checked, also after a `..` leaves a missing part, so `missing/../<link>` resolves through the link. A link under
 # /proc fails (its target depends on the process that reads it: /proc/self, /proc/thread-self, /proc/<n>/..., and
-# /dev/fd, which links there), and so does a candidate of 1024 bytes or more (lstat could fail with ENAMETOOLONG and
-# hide a later link; 1024 is macOS's PATH_MAX, below Linux's) (0020 S13). On failure:
+# /dev/fd, which links there), and so does a candidate of 1024 bytes or more, checked first and inside a missing part
+# too (lstat could fail with ENAMETOOLONG and hide a later link; 1024 is macOS's PATH_MAX, below Linux's) (0020 S13,
+# S17). On failure:
 # status 1, nothing on stdout, and "zouj-ai-sdlc: can't resolve '<path>': <reason>" on stderr. Never a truncated or
 # unresolved path.
 real_path() {
@@ -196,13 +197,13 @@ real_path() {
         if (( missing > 0 )); then missing=$((missing - 1)); fi
         continue ;;
     esac
-    if (( missing > 0 )); then prefix="$prefix/$comp"; missing=$((missing + 1)); continue; fi
+    q="$prefix/$comp"
+    if (( ${#q} >= 1024 )); then   # first, missing parts included (0020 S17)
+      _real_path_fail "$1" "the resolved path is too long to check (1024 bytes or more)"; return 1
+    fi
+    if (( missing > 0 )); then prefix=$q; missing=$((missing + 1)); continue; fi
     if ! [[ -d "${prefix:-/}" && -x "${prefix:-/}" ]]; then
       _real_path_fail "$1" "'${prefix:-/}' is not a searchable directory"; return 1
-    fi
-    q="$prefix/$comp"
-    if (( ${#q} >= 1024 )); then
-      _real_path_fail "$1" "the resolved path is too long to check (1024 bytes or more)"; return 1
     fi
     if [[ -L "$q" ]]; then
       if [[ "$q" == /proc/* ]]; then
