@@ -269,7 +269,8 @@ Why: a bash guard stopped on an unexpected error (a failing or missing command, 
 broken `lib.sh`), exited 0 without explicitly allowing the call (`_guard_allow`; Bash 3.2 reports some fatal shell
 errors as status 0), was stopped by a signal (TERM, INT, HUP), or couldn't resolve the path it checks (a symlink
 loop, a parent that isn't a searchable directory, a newline, a link under `/proc` whose target depends on the process
-that reads it, or a path whose resolved form reaches 1024 bytes). Claude Code would let the call through on any exit
+that reads it, a path whose resolved form reaches 1024 bytes, or an input of more than 4096 bytes). Claude Code would
+let the call through on any exit
 other than 2, so the guard blocks.
 Instead: tell the human; the message shows the original exit status, the signal or the path, and the reason above
 it. For a path, check it; otherwise they repair or reinstall the plugin, or fix the environment (for example a
