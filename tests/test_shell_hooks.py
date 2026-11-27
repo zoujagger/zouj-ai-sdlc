@@ -2297,7 +2297,8 @@ class RealPath(PluginCopyCase):
         cases = [
             ("guard-files, Write", "guard-files.sh", {"tool_name": "Write", "tool_input": {"file_path": big, "content": "x"}}),
             ("guard-tests, Write under the lock", "guard-tests.sh", {"tool_name": "Write", "tool_input": {"file_path": big, "content": "x"}}),
-            ("guard-bash, a 1 MB token under the lock", "guard-bash.sh", {"tool_name": "Bash", "tool_input": {"command": f"echo hi > {big}"}}),
+            # 8 KB, not 1 MB: a much longer command is held first by the secret-read scan's tokenizer, (i) in the spec
+            ("guard-bash, an 8 KB token under the lock", "guard-bash.sh", {"tool_name": "Bash", "tool_input": {"command": "echo hi > " + "a/" * 4096 + "x.py"}}),
         ]  # fmt: skip
         for label, hook, payload in cases:
             with self.subTest(label):
