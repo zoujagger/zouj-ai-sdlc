@@ -2018,6 +2018,25 @@ class RealPath(PluginCopyCase):
             with self.subTest(label):
                 self.assertId(read(p), "guard-read", "G-SEC-06")
 
+    def test_empty_file_path_is_allowed(self):
+        """0020 S10 (review finding 3): NotebookEdit has no `file_path`, so guard-files sees an empty path. Before S6 that
+        path never matched a toolchain check; S6's real_path turned "" into the repo root, which then matched when the
+        repo sits under a writable PATH directory. The path checks now don't run on an empty path."""
+        path_env = {"PATH": f"{self.stubs}:{self.root.parent}:{self.env.get('PATH', '/usr/bin:/bin')}"}
+        for label, payload in [
+            ("NotebookEdit (no file_path)",
+             {"tool_name": "NotebookEdit", "tool_input": {"notebook_path": str(self.root / "nb.ipynb"), "new_source": "x"}}),
+            ("Write with file_path \"\"", {"tool_name": "Write", "tool_input": {"file_path": "", "content": "x"}}),
+        ]:  # fmt: skip
+            with self.subTest(label):
+                r = self.guard("guard-files.sh", payload, extra=path_env)
+                self.assertEqual(r.returncode, 0, r.stderr)
+        with self.subTest("control: a real file in the repo is still allowed, one in the PATH directory still blocked"):
+            ok = self.guard("guard-files.sh", {"tool_name": "Write", "tool_input": {"file_path": "src/app.py", "content": "x"}}, extra=path_env)
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+            blocked = self.write(self.root.parent / "tool", extra=path_env)
+            self.assertId(blocked, "guard-files", "G-TOOL-04")
+
     def test_no_realpath_in_hooks(self):
         import re
 
