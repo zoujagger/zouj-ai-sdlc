@@ -20,7 +20,10 @@ approved-sha256: cc2b12faed7d261fb534826cde05eb72fed7c560c451b55f05bd39a98327312
      portable path resolution (R-11 to R-13, C3-C4), AC-1/AC-4/AC-5 extended, AC-6 added.
      Amended again 2026-11-27 after the review (2d4173a, CHANGES_REQUESTED): component-by-component `real_path` and the
      lexical-then-physical form (R-11, R-12, AC-6); non-regular lists refused (R-3, AC-2); an empty `file_path` skips
-     path resolution (R-12, AC-4); signals exit 2 (R-1, AC-1); `path_error` wording (R-12); `list_absent` (R-2). -->
+     path resolution (R-12, AC-4); signals exit 2 (R-1, AC-1); `path_error` wording (R-12); `list_absent` (R-2).
+     Amended a third time 2026-11-27 after review round 2 (b490b3c, CHANGES_REQUESTED): `/proc` links and resolved
+     paths of 1024 bytes or more refused (R-11, AC-6); pattern lists over 1 MiB refused (R-3, AC-2); `list_error`
+     wording (R-7); E7 flag corrected; pre-existing (c)-(e) recorded for a future intent. -->
 
 ## Summary
 Claude Code blocks a PreToolUse call only on exit 2; any other non-zero exit lets the call through. The five
@@ -65,8 +68,10 @@ EXIT trap as status 0, and `guard-files`/`guard-read` resolve paths with a porta
   (`while read -r glob rest` with the `#`/blank skip and `[[ "$rel" == $glob ]]`), and changes only its input:
   if `! [[ -e "$file" ]]`, return 1 when `list_absent` says absent, else 2; then **`[[ -f "$file" ]] || return 2`**
   before anything reads it (a FIFO, a socket, a device, a directory, or a symlink to one is never opened, so it can't
-  hang the guard until the hook times out); then `content=$(cat < "$file") || return 2`; the loop reads
-  `<<<"$content"`. Status contract: **0** match, **1** no match or absent, **2** read error.
+  hang the guard until the hook times out); then the size, without reading the whole file:
+  `size=$(head -c 1048577 < "$file" | wc -c) || return 2; (( size <= 1048576 )) || return 2` (a list over 1 MiB,
+  such as a sparse file of any apparent size, is refused at once); then `content=$(cat < "$file") || return 2`; the
+  loop reads `<<<"$content"`. Status contract: **0** match, **1** no match or absent, **2** read error.
 - **R-4: `config_match`** returns 0 on a match in `$PLUGIN_ROOT/defaults/<name>`, 2 at once on an error there, and
   only on 1 consults `<root>/.aiops/config/<name>`, returning its status. Written with `|| rc=$?`, safe under `set -e`.
 - **R-5: `is_test_path`** returns `config_match`'s status unchanged.
@@ -75,7 +80,8 @@ EXIT trap as status 0, and `guard-files`/`guard-read` resolve paths with a porta
   status (`rc=0; hit=$(…) || rc=$?`), calls `list_error <hook> <list>` when `rc > 1`, and keeps its existing block
   on `rc == 0`. The `protected-paths` check still runs only when `aiops_enabled`.
 - **R-7: `list_error <hook> <list>`** (new, `hooks/lib.sh`): prints
-  `BLOCKED [G-FAIL-06] by <hook>: the pattern list '<list>' exists but can't be read, so the guard fails closed.` and
+  `BLOCKED [G-FAIL-06] by <hook>: the pattern list '<list>' isn't a readable regular file, so the guard fails closed.`
+  (it names a list that can't be read, isn't a regular file, is over 1 MiB, or whose path can't be resolved) and
   a `Procedure:` line, then exits 2. Called only at a guard's top level (never inside `$(…)`).
 - **R-8: `fail_closed <hook> [status]`**: with a status (the guards pass `$?` from `json_get`), the message says the
   JSON parser failed with that status; 127 (no parser) keeps today's "neither jq nor python3 is installed" wording.
@@ -89,9 +95,14 @@ EXIT trap as status 0, and `guard-files`/`guard-read` resolve paths with a porta
 - **R-11: `real_path <path>`** (new, `hooks/lib.sh`), the canonical absolute path in the sense of GNU
   `realpath -m`, resolved **component by component**:
   - a relative input is resolved from `$PWD`; the walk starts from `/` and keeps a resolved prefix;
-  - each component in turn: `.` and empty components are skipped; `..` takes the prefix's **physical** parent when
-    the prefix exists (`cd -P -- "$prefix/.." && pwd -P`), else its text parent; a name: when `prefix/name` is a
-    symlink it is replaced by its target (read with `readlink`, no options; a relative target counts from the
+  - each component in turn: `.` and empty components are skipped; `..` takes the text parent of the prefix, which is
+    its **physical** parent while the prefix exists (the prefix never contains a link; no `cd` is run) and its text
+    parent inside a missing part; a name: before anything else, a candidate `prefix/name` of **1024 bytes or more**
+    fails (`lstat` could fail with ENAMETOOLONG and hide a later link; 1024 is macOS's PATH_MAX and below Linux's);
+    when `prefix/name` is a
+    symlink **under `/proc/`** it fails (its target depends on the process that reads it: `/proc/self`,
+    `/proc/thread-self`, `/proc/<n>/…`; `/dev/fd` is a link into `/proc/self/fd`, so it is caught on the way); any
+    other symlink is replaced by its target (read with `readlink`, no options; a relative target counts from the
     prefix), the remaining components are appended and the walk restarts (at most 40 links in all); when it exists
     it becomes the prefix (a directory resolved physically); when it doesn't, the prefix keeps it as text, but only
     below a **searchable directory**;
@@ -102,7 +113,8 @@ EXIT trap as status 0, and `guard-files`/`guard-read` resolve paths with a porta
     stderr (**C4**), with `<reason>` one of: `too many levels of symbolic links` (a loop); `'<dir>' is not a
     searchable directory` (a non-directory or unsearchable parent above a missing tail); `the path contains a
     newline`; `a symlink target contains a newline` or `a symlink target is empty` (**C3**: never a truncated or
-    altered path); `readlink failed`; `cd failed`.
+    altered path); `a link under /proc depends on the process that reads it`; `the resolved path is too long to check
+    (1024 bytes or more)`; `readlink failed`.
 - **R-12: the call sites.**
   - **`lexical_path <path>`** (new, `hooks/lib.sh`): makes the path absolute from `$PWD` and removes `//`, `.` and
     `..` as text, with no filesystem access (the form Claude Code's path normalisation gives before the kernel follows
@@ -141,7 +153,8 @@ EXIT trap as status 0, and `guard-files`/`guard-read` resolve paths with a porta
   unchanged (E1, E2, E5, E6, S5 investigation).
 - **AC-2**: Given a pattern list (`defaults/*` or `.aiops/config/*`) that exists but can't be read (can't be opened,
   is a directory, or the read fails after the open), **or isn't a regular file (a FIFO, a socket, a device, a
-  directory, or a symlink to one), which is refused before anything reads it**, or whose path can't be resolved (an unsearchable or
+  directory, or a symlink to one), which is refused before anything reads it**, **or is larger than 1 MiB (checked
+  without reading the whole file), which is refused before `cat` reads it**, or whose path can't be resolved (an unsearchable or
   non-directory ancestor, a dangling symlink, a symlink loop), when any caller consults it, then the guard exits 2
   with `G-FAIL-06`, and no caller reads that error as a normal non-match (`config_match` doesn't fall through; each
   call site of R-6 fails closed; tests drive an error through every one of them). Given a genuinely absent optional
@@ -167,6 +180,10 @@ EXIT trap as status 0, and `guard-files`/`guard-read` resolve paths with a porta
   **block when either form** reaches a plugin, toolchain or secret path. A symlink loop, a non-directory or
   unsearchable parent, or a newline in the path or in a symlink target blocks with `G-FAIL-05` and a message saying the
   path can't be resolved, after the `can't resolve` reason. No resolution failure falls back to the unresolved path.
+  A path through a symlink under `/proc/` (including `/proc/self`, `/proc/thread-self`, `/proc/<n>/…`, and `/dev/fd`,
+  which links there), whose target depends on the process that reads it, and a path whose resolved form reaches 1024
+  bytes, block with `G-FAIL-05` after a `can't resolve` reason. Guard-level tests also cover a newline in `file_path`
+  and a lexical-only route into the plugin.
 
 ## Data model
 None (no changes)
@@ -189,8 +206,9 @@ resolve '<path>': <reason>` to stderr and returns 1 [AC-6].
   every Bash/Edit/Read call instead of silently allowing it. Intended (fail closed); the messages name the cause and
   `sdlc why G-FAIL-05/06` explains the fix. (zoujagger)
 - ⚠️ **Not covered by this change:** a hook script that can't start or times out (E7) still lets the call through;
-  only `onFailure: "block"` can cover it, investigated separately. The agent-triggerable route to a timeout (a FIFO or
-  device as a pattern list) is closed by R-3. (zoujagger)
+  only `onFailure: "block"` can cover it, investigated separately. The agent-triggerable routes to a timeout through a
+  pattern list (a FIFO, a device, or a list over 1 MiB such as a sparse file) are closed by R-3; until round 2 this
+  flag said "closed" while a huge regular list still timed out. (zoujagger)
 - ⚠️ **macOS unverified:** the design relies on POSIX `cat` exit status; Linux GNU and BusyBox `cat` are verified,
   BSD `cat` and macOS `/bin/bash` are not (intent: Read-error detection). (zoujagger)
 - ⚠️ **Residual "absent" misreads:** a `stat` failure under searchable ancestors (`ENAMETOOLONG`, filesystem faults)
@@ -208,12 +226,17 @@ resolve '<path>': <reason>` to stderr and returns 1 [AC-6].
   blocks. Conservative: it can block a call the tool would have sent elsewhere; the review reports any false block.
   (zoujagger)
 - ⚠️ **Not exhaustive:** the path cases are the ones listed in AC-6 and tested on Linux (GNU and BusyBox tools);
-  macOS's `readlink`, `cat` and `/bin/bash` are not run. (zoujagger)
+  macOS's `readlink`, `cat`, `head` and `/bin/bash` are not run. Round 2 found two classes the fuzzing missed and R-11
+  now refuses: links under `/proc/` (resolved in the wrong process) and resolved paths long enough for `lstat` to
+  fail. The 1024-byte limit can block a genuine path that long (fail closed, rare). (zoujagger)
 - **Out of scope, recorded for a future intent (W17):** `guard-files` checks `secret-paths` and `protected-paths`
   against the unresolved relative path, so a Write through a repo symlink to a secret or protected file isn't blocked
   by them. Exists today; unchanged by 0020. Also for that intent, both found in the 0020 review and existing before
   it: `guard-files` doesn't expand `~/` or trim whitespace in `file_path` (Claude Code does), and it ignores
-  `tool_input.notebook_path`. (zoujagger)
+  `tool_input.notebook_path`. Recorded for the same future intent from the round-2 review, all pre-existing: (c) with
+  a project root reached through a symlink, `guard-read` compares physical candidates with the logical root, so a repo
+  link to a project-only secret passes; (d) a pattern list that links to a secret file echoes its lines in block
+  messages; (e) Grep with `path` set to a symlink to `$HOME` isn't caught by the secret scan. (zoujagger)
 - No secret is printed: messages name the hook, the status, the list name or the unresolvable path, never file
   contents.
 
