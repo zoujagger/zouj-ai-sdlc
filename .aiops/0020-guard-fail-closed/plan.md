@@ -330,7 +330,7 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
   - **Files:** none. Results in the Deviation log; then stop for the human (no new review is started by the agent).
   - **Test first:** none; this step is the verification.
   - Covers: AC-5, AC-6
-- [ ] **S24**: Bound the path walk (review round 5, c5056b2).
+- [x] **S24**: Bound the path walk (review round 5, c5056b2).
   - **Tests (red first):** `real_path` (both modes) and `lexical_path` on a 5000-byte input → status 1, "too long to
     check (over 4096 bytes)", and on a 4096-byte pattern with a missing tail (pattern mode) → status 0 (the boundary);
     guard level, each under a 15 s subprocess bound: a 200 KB Read `file_path`, a 200 KB Glob `pattern`, a 200 KB Grep
