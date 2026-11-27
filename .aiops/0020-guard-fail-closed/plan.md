@@ -363,7 +363,7 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
     length when it is spliced in, failing over 8192.
   - **Files:** `tests/test_shell_hooks.py`, `hooks/lib.sh`.
   - Covers: AC-6
-- [ ] **S28**: Bound the raw input before any path work.
+- [x] **S28**: Bound the raw input before any path work.
   - **Tests (red first):** each under a 15 s bound → `G-FAIL-05` and the `over 4096 bytes` reason: a 1 MB Write
     `file_path` (guard-files); a 1 MB `file_path` under the test lock (guard-tests); under the test lock, a write command
     with an 8 KB token (guard-bash: a much longer command is held first by the secret-read scan's tokenizer, out of
