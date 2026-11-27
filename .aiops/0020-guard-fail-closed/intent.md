@@ -7,9 +7,9 @@ initiator: zoujagger
 source: F8 of the 2026-11-26 reliability audit, confirmed by the F8 investigation (experiments E1-E7 on isolated copies of the hooks)
 created: 2026-11-26
 approved-by: zoujagger <ulrichjagger@gmail.com>
-approved-at: 2026-11-26T12:03:45Z
+approved-at: 2026-11-27T09:00:42Z
 approved-via: cli
-approved-sha256: a99938c3eedec401769a915e27b3600581a6729e84362d66a96d3d25086c0539
+approved-sha256: 2385d821201051d3774243f78d966456cfbe857ebc54e5eb7dee134ec7045a1e
 ---
 
 # Intent: Bash guards fail closed on internal errors (F8)
