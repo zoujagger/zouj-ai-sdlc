@@ -366,7 +366,8 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
 - [ ] **S28**: Bound the raw input before any path work.
   - **Tests (red first):** each under a 15 s bound → `G-FAIL-05` and the `over 4096 bytes` reason: a 1 MB Write
     `file_path` (guard-files); a 1 MB `file_path` under the test lock (guard-tests); under the test lock, a write command
-    with a 1 MB token (guard-bash). A 4096-byte `file_path` isn't refused by the bound.
+    with an 8 KB token (guard-bash: a much longer command is held first by the secret-read scan's tokenizer, out of
+    scope as (i)). A 4096-byte `file_path` isn't refused by the bound.
   - **Code:** `path_bound <hook> <path>` in `hooks/lib.sh`; called at the top of `guard-files.sh` and `guard-tests.sh`
     (non-empty `file_path`) and on each token in `guard-bash.sh`'s test-lock loop.
   - **Files:** `tests/test_shell_hooks.py`, `hooks/lib.sh`, `hooks/guard-files.sh`, `hooks/guard-tests.sh`,
@@ -397,7 +398,7 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
   - Covers: AC-6
 - [ ] **S32**: Prove the corrections.
   - **Commands:** as S26, plus timings recorded at HEAD and the base: the 40-link chain (Read, Grep, Write), the test
-    lock at 500 and 4000 tokens, a 1 MB `file_path`. The diff since 40e0ba9 inspected. If Docker can't run, the Bash 3.2
+    lock at 500 and 4000 tokens, a 1 MB `file_path`, and the (i) residual (a 64 KB command) at HEAD and the base. The diff since 40e0ba9 inspected. If Docker can't run, the Bash 3.2
     part is recorded as not verified.
   - **Files:** none. Results in the Deviation log; then stop for the human.
   - **Test first:** none; this step is the verification.
@@ -466,3 +467,4 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
 | 2026-11-27 | S24-S26 | Review round 5 CHANGES_REQUESTED 93 (c5056b2): `real_path` and `lexical_path` are quadratic in the input's length, so a long path made a guard run until the hook timed out (new against the base since S6; reproduced: 2.0/7.1/26.5 s at 10/20/40 KB, base 0.1-0.4 s). S24-S26 added by zoujagger's decision ("fix all"); spec R-11, the `lexical_path` requirement, AC-6 and E7 amended; (h) recorded; the AC-6 test definition now names the S20/S21 tests (round-5 MINOR) | review round 5 | (this commit) |
 | 2026-11-27 | S26 | Results. **Timing** (guard-read, Read of `x/../`…`README.md`): HEAD blocks with `G-FAIL-05` in 0.04 s at 10, 20 and 40 KB and 0.07 s at 200 KB (round 5: 2.0, 7.1, 26.5 s); the base allows them (`README.md` isn't secret) in 0.11, 0.19, 0.43 and 13.65 s; the worst case under the bound (a 4094-byte path) takes 0.29 s. **Bash 3.2** (`bash:3.2`, GNU bash 3.2.57 musl, uid 65534, read-only export of 86d7e02): `bash -n` OK on the five guards and `lib.sh`; the six classes: 85 tests OK, none skipped. **bash 5.3.9**: the same 85 OK; `make check` 630 OK, 3 skipped (the inherited `test_playbook` ones); `make validate` passed (existing root `CLAUDE.md` warning). `grep`: no bare `exit 0`, no `exec`, no `realpath`, four `trap` lines per guard. Diff since c5056b2: `hooks/lib.sh` (the bound in `real_path` and `lexical_path`), the tests, `CHANGELOG.md`, `defaults/rules.md`, the two artifacts. After the verification, 7859417 re-wrapped one comment in `lib.sh` (no code change; `bash -n` and `RealPath` re-run OK). The round-5 review is stale. **Not verified:** native macOS; the recorded residuals | the verification itself | 86d7e02 |
 | 2026-11-27 | S27-S32 | Review round 6 CHANGES_REQUESTED 86 (40e0ba9): a symlink chain re-grew `real_path`'s walk past the 4096-byte input bound (reproduced: 1.6/5.9/16.2 s through 5/10/15 links; 204 s at 40 for the verifier), and guard-bash under the test lock read the test-paths lists once per token (reproduced: 0.9 s base vs 7.3 s at 500 tokens). S27-S32 added by zoujagger's decision ("Total budget + fix all"); spec R-3, R-6, R-11, R-12, AC-2, AC-6 and E7 amended | review round 6 | (this commit) |
+| 2026-11-27 | S28 | S28's guard-bash case (a 1 MB token) still timed out after `path_bound`: the time is in the secret-read scan (`hooks/guard-bash.sh:91` → `lib/sdlc_engine/secret_scan.py`), whose shell tokenizer is quadratic in the command's length (profile at 16 KB: 1.1 of 1.4 s in `str.join`, likely `lib/sdlc_engine/shell.py:188`); 21.8 s at 64 KB at HEAD and at the base. Stopped and reported; zoujagger chose to keep 0020 to the bash guards: the case uses an 8 KB token, and the tokenizer is recorded as (i) for a separate intent; spec and plan amended. The S28 red commit stays as committed; the test change lands with the green commit | a pre-existing cause outside 0020's scope | (this commit) |

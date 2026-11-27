@@ -38,7 +38,11 @@ approved-sha256: 1dfafd4051b488f1c7564c96947447576b8c21dcd0bde154935532c5b834467
      Amended a seventh time 2026-11-27 after review round 6 (40e0ba9, CHANGES_REQUESTED 86): `real_path` caps the input
      plus every symlink target it splices in at 8192 bytes (a link chain re-grew the walk past the input bound); the
      guards bound a raw path before any path work, and guard-bash a token under the test lock; guard-bash reads each
-     test-paths list once per run (R-3, R-6); echoed paths are truncated; E7 corrected. -->
+     test-paths list once per run (R-3, R-6); echoed paths are truncated; E7 corrected.
+     Amended an eighth time 2026-11-27 during S28: the shell tokenizer behind the secret-read scan
+     (`lib/sdlc_engine/shell.py`) is quadratic in a command's length, so guard-bash times out on a command of about
+     100 KB before its token loop runs, the same at the base; recorded as (i) for a separate intent, by zoujagger's
+     decision; S28's guard-bash case uses an 8 KB token. -->
 
 ## Summary
 Claude Code blocks a PreToolUse call only on exit 2; any other non-zero exit lets the call through. The five
@@ -156,7 +160,8 @@ EXIT trap as status 0, and `guard-files`/`guard-read` resolve paths with a porta
   - **The raw input** (0020 S28): `guard-files.sh` and `guard-tests.sh` check a non-empty `file_path` against 4096
     bytes before `rel_path` or any list match (`path_bound <hook> <path>`, new in `hooks/lib.sh`: the `can't resolve`
     reason, then `path_error`); `guard-bash.sh`, under the test lock, refuses a token over 4096 bytes the same way.
-    `rel_path`'s prefix strip is quadratic in its input too.
+    `rel_path`'s prefix strip is quadratic in its input too. The guard-bash case is tested with an 8 KB token: a much
+    longer command is held first by the secret-read scan's tokenizer, which is out of scope ((i)).
   - **Echoed paths** (0020 S30): every `can't resolve` reason and `path_error` print at most the first 200 bytes of a
     path, then `…`.
   - **`guard-files.sh`:** `plugin_real=$(real_path "$PLUGIN_ROOT")`, `root_real=$(real_path "$root")`,
@@ -265,7 +270,11 @@ resolve '<path>': <reason>` to stderr and returns 1 [AC-6].
   0.27 s at the base), and `guard-bash` under the test lock read the test-paths lists once per token (0.9 s at the
   base, 7.3 s at 500 tokens). Round 7's 8192-byte walk budget, the raw-input bound and the single list read close
   those routes as measured; any guard can still time out on a slow enough host or filesystem, which only
-  `onFailure: "block"` covers. (zoujagger)
+  `onFailure: "block"` covers. **Not closed by 0020 ((i), pre-existing):** `guard-bash` runs the secret-read scan on
+  every command, and its shell tokenizer (`lib/sdlc_engine/shell.py`) is quadratic in the command's length, so a
+  command of about 100 KB or more holds `guard-bash` past a 60 s hook timeout in every repo (21.8 s at 64 KB and 86.9 s
+  at 128 KB at the base, the same at HEAD); the engine's `pre-bash` hook likely shares that tokenizer (not measured).
+  (zoujagger)
 - ⚠️ **macOS unverified:** the design relies on POSIX `cat` exit status; Linux GNU and BusyBox `cat` are verified,
   BSD `cat` and macOS `/bin/bash` are not (intent: Read-error detection). (zoujagger)
 - ⚠️ **Residual "absent" misreads:** a `stat` failure under searchable ancestors (`ENAMETOOLONG`, filesystem faults)
@@ -303,7 +312,8 @@ resolve '<path>': <reason>` to stderr and returns 1 [AC-6].
   both pre-existing: (f) a pattern list swapped between the checks and the read (see E7); (g) agent-sent signals that
   end a guard (see Signals). From the round-5 review, pre-existing: (h) `guard-read` resolves a Glob `pattern` from the
   project root, not from the call's `path`, so `{path: "src", pattern: "keys/*"}` with `src/keys` → `~/.ssh` lists the
-  file names there (not their contents). (zoujagger)
+  file names there (not their contents). Found during S28, pre-existing: (i) the secret-read scan's shell tokenizer is
+  quadratic in a command's length (see E7); a separate intent, next. (zoujagger)
 - No secret is printed: messages name the hook, the status, the list name or the unresolvable path, never file
   contents.
 
