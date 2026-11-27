@@ -2191,7 +2191,7 @@ class RealPath(PluginCopyCase):
                 self.assertNotIn("the plugin or its environment is broken", r.stderr)
                 # 0020 S18 (review round 3): the Procedure names every reason real_path can give (R-12).
                 self.assertIn(
-                    "a symlink loop, a parent that isn't a searchable directory, a newline, a link under /proc, or a path of 1024 bytes or more can't be checked",
+                    "a symlink loop, a parent that isn't a searchable directory, a newline, a link under /proc, a path of 1024 bytes or more, or a link chain too long to walk can't be checked",
                     r.stderr,
                 )
 
@@ -2246,6 +2246,26 @@ class RealPath(PluginCopyCase):
         with self.subTest("4097 bytes, pattern mode"):
             rc, out, err = self.real_path(at + "b", mode="pattern")
             self.assertEqual((rc, out), (1, ""), err)
+            self.assertIn(too_long, err)
+        # 0020 S30 (review round 6): lexical_path's own bound, at the boundary and in bytes.
+        lex_at = "/" + "a/" * 2047 + "b"
+        self.assertEqual(len(lex_at), 4096)
+        with self.subTest("lexical_path, exactly 4096 bytes"):
+            rc, out, err = self.call("lexical_path", lex_at)
+            self.assertEqual((rc, out), (0, lex_at), err)
+        with self.subTest("lexical_path, 4097 bytes"):
+            rc, out, err = self.call("lexical_path", lex_at + "b")
+            self.assertEqual((rc, out), (1, ""), err)
+            self.assertIn(too_long, err)
+        loc = self.utf8_locale()
+        with self.subTest("lexical_path, over 4096 bytes in fewer characters"):
+            if loc is None:
+                self.skipTest("no locale in which bash counts '€' as one character")
+            mb = "/" + "/".join(["\u20ac" * 80] * 18)  # 18 x 80 x 3 bytes + separators = 4338 bytes, 1458 characters
+            self.assertLess(len(mb), 4096)
+            self.assertGreater(len(mb.encode()), 4096)
+            rc, out, err = self.call("lexical_path", mb, env={"LC_ALL": loc, "LANG": loc})
+            self.assertEqual((rc, out), (1, ""), f"locale {loc}: {err}")
             self.assertIn(too_long, err)
 
     def link_chain(self, n, size, name="chain"):
@@ -2330,6 +2350,22 @@ class RealPath(PluginCopyCase):
                 self.assertEqual(r.returncode, want, r.stderr[-500:])
                 if want == 2:
                     self.assertId(r, "guard-bash", "G-TEST-02")
+
+    def test_long_inputs_are_echoed_truncated(self):
+        """0020 S30 (review round 6): a refused long input was echoed in full twice (`can't resolve` and path_error),
+        about 400 KB back into the session for 200 KB. Each message now shows at most 200 bytes of it, then `…`."""
+        big = "x/../" * (200 * 1024 // 5)
+        cases = [
+            ("guard-read, Read 200 KB", "guard-read.sh", {"tool_name": "Read", "tool_input": {"file_path": big + "README.md"}}),
+            ("guard-files, Write 200 KB", "guard-files.sh", {"tool_name": "Write", "tool_input": {"file_path": big + "a.py", "content": "x"}}),
+        ]  # fmt: skip
+        for label, hook, payload in cases:
+            with self.subTest(label):
+                r = self.guard(hook, payload, timeout=15)
+                self.assertIsNotNone(r)
+                self.assertId(r, hook.removesuffix(".sh"), "G-FAIL-05")
+                self.assertLess(len(r.stderr.encode()), 4096, f"{len(r.stderr)} characters of stderr")
+                self.assertIn("\u2026", r.stderr)
 
     def test_guard_long_inputs_block_quickly(self):
         """0020 S24 (review round 5): a 200 KB path or pattern (`x/../` repeated, then the target) blocks with G-FAIL-05
