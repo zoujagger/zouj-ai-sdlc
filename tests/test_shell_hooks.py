@@ -2223,6 +2223,48 @@ class RealPath(PluginCopyCase):
                 self.assertId(r, hook.removesuffix(".sh"), "G-FAIL-05")
                 self.assertIn(self.CANT, r.stderr)
 
+    def test_path_walk_is_bounded(self):
+        """0020 S24 (review round 5): the walk copies the rest of the input for each component, so its time grows with the
+        square of the input's length. real_path (both modes) and lexical_path refuse more than 4096 bytes before it."""
+        B = self.fx
+        over = "x/../" * 1000  # 5000 bytes
+        too_long = "the path is too long to check (over 4096 bytes)"
+        for label, fn, mode in (("real_path", "real_path", None), ("real_path pattern", "real_path", "pattern"),
+                                ("lexical_path", "lexical_path", None)):  # fmt: skip
+            with self.subTest(label):
+                rc, out, err = self.call(fn, over, mode=mode)
+                self.assertEqual((rc, out), (1, ""), err)
+                self.assertIn(too_long, err)
+        at = f"{B}/missing/"
+        while len(at) + 201 < 4096:
+            at += "a" * 200 + "/"
+        at += "b" * (4096 - len(at))
+        self.assertEqual(len(at.encode()), 4096)
+        with self.subTest("exactly 4096 bytes, pattern mode"):
+            rc, out, err = self.real_path(at, mode="pattern")
+            self.assertEqual((rc, out), (0, at), err)
+        with self.subTest("4097 bytes, pattern mode"):
+            rc, out, err = self.real_path(at + "b", mode="pattern")
+            self.assertEqual((rc, out), (1, ""), err)
+            self.assertIn(too_long, err)
+
+    def test_guard_long_inputs_block_quickly(self):
+        """0020 S24 (review round 5): a 200 KB path or pattern (`x/../` repeated, then the target) blocks with G-FAIL-05
+        well inside the hook timeout; before S24 the walk ran for minutes and a timed-out hook lets the call through."""
+        big = "x/../" * (200 * 1024 // 5)
+        cases = [
+            ("guard-read, Read file_path", "guard-read.sh", {"tool_name": "Read", "tool_input": {"file_path": big + "README.md"}}),
+            ("guard-read, Glob pattern", "guard-read.sh", {"tool_name": "Glob", "tool_input": {"pattern": big + "*.md"}}),
+            ("guard-read, Grep glob", "guard-read.sh", {"tool_name": "Grep", "tool_input": {"pattern": "TODO", "glob": big + "*.md"}}),
+            ("guard-files, Write file_path", "guard-files.sh", {"tool_name": "Write", "tool_input": {"file_path": big + "src/a.py", "content": "x"}}),
+        ]  # fmt: skip
+        for label, hook, payload in cases:
+            with self.subTest(label):
+                r = self.guard(hook, payload, timeout=15)
+                self.assertIsNotNone(r, "the guard was still running after 15 s")
+                self.assertId(r, hook.removesuffix(".sh"), "G-FAIL-05")
+                self.assertIn("the path is too long to check (over 4096 bytes)", r.stderr)
+
     def test_real_path_pattern_mode(self):
         """0020 S20 (review round 4): in pattern mode the 1024-byte limit applies only to candidates looked up on disk;
         a pattern's missing tail is text, as before S17. The default mode still refuses it, and pattern mode still
