@@ -2248,6 +2248,45 @@ class RealPath(PluginCopyCase):
             self.assertEqual((rc, out), (1, ""), err)
             self.assertIn(too_long, err)
 
+    def link_chain(self, n, size, name="chain"):
+        """A chain of `n` symlinks in a fresh directory: L1 -> "L2/" + about `size` bytes of "x/../", ..., the last one
+        -> the same filler + "."; `x` is a real directory there, so `L1/x` resolves to `<dir>/x` (0020 S27)."""
+        d = pathlib.Path(self._plug.name) / name
+        (d / "x").mkdir(parents=True)
+        fill = "x/../" * (size // 5)
+        for i in range(1, n + 1):
+            os.symlink((f"L{i + 1}/" if i < n else "") + fill + ("." if i == n else ""), d / f"L{i}")
+        return d
+
+    def test_real_path_walk_budget(self):
+        """0020 S27 (review round 6): the input plus every symlink target spliced into the walk may total 8192 bytes;
+        a chain of long targets would otherwise re-grow the quadratic walk past the input bound. A short chain within
+        the budget still resolves."""
+        d = self.link_chain(3, 4000)
+        rc, out, err = self.real_path(f"{d}/L1/x")
+        self.assertEqual((rc, out), (1, ""), err)
+        self.assertIn("the path and its link targets are too long to check (over 8192 bytes)", err)
+        ok = self.link_chain(3, 2000, name="short-chain")
+        rc, out, err = self.real_path(f"{ok}/L1/x")
+        self.assertEqual((rc, out), (0, f"{os.path.realpath(ok)}/x"), err)
+
+    def test_guard_link_chain_blocks_quickly(self):
+        """0020 S27 (review round 6): a short path through 40 links with about 4 KB targets blocks with G-FAIL-05 well
+        inside the hook timeout (before S27: 204 s for guard-read, 167 s for guard-files; the base took 0.3 s)."""
+        d = self.link_chain(40, 4000)
+        target = f"{d}/L1/x"
+        cases = [
+            ("guard-read, Read", "guard-read.sh", {"tool_name": "Read", "tool_input": {"file_path": f"{target}/notes.md"}}),
+            ("guard-read, Grep path and glob", "guard-read.sh", {"tool_name": "Grep", "tool_input": {"pattern": "TODO", "path": target, "glob": f"{target}/*.md"}}),
+            ("guard-files, Write", "guard-files.sh", {"tool_name": "Write", "tool_input": {"file_path": f"{target}/a.py", "content": "x"}}),
+        ]  # fmt: skip
+        for label, hook, payload in cases:
+            with self.subTest(label):
+                r = self.guard(hook, payload, timeout=15)
+                self.assertIsNotNone(r, "the guard was still running after 15 s")
+                self.assertId(r, hook.removesuffix(".sh"), "G-FAIL-05")
+                self.assertIn("too long to check (over 8192 bytes)", r.stderr)
+
     def test_guard_long_inputs_block_quickly(self):
         """0020 S24 (review round 5): a 200 KB path or pattern (`x/../` repeated, then the target) blocks with G-FAIL-05
         well inside the hook timeout; before S24 the walk ran for minutes and a timed-out hook lets the call through."""
