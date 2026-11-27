@@ -1307,7 +1307,8 @@ class GuardFailClosed(PluginCopyCase):
 
     def test_lib_sh_load_failures(self):
         """A missing, unreadable or syntactically broken lib.sh blocks in every guard. Bash 3.2 reports these fatal errors
-        to the EXIT trap as status 0 (checked there in S7); bash 5.3 exits 1, or 2 for a syntax error."""
+        to the EXIT trap as status 0 (checked there in S7); bash 5.3 exits 1, or, for a syntax error, 2 by itself, so
+        that block carries no G-FAIL id and the id is asserted only when the guard printed one."""
         lib = self.plugin / "hooks" / "lib.sh"
         good = lib.read_text()
         cases = [("missing", lambda: lib.unlink()), ("syntax error", lambda: lib.write_text(good + "\nf() {\n  if then fi\n}\n"))]
@@ -1403,6 +1404,14 @@ class GuardFailClosed(PluginCopyCase):
                 self.assertIn("_guard_allowed=0", head)
                 self.assertTrue(any(re.match(r"^_guard_allow\(\) \{ _guard_allowed=1; exit 0; \}$", ln) for ln in head))
                 self.assertTrue(any(re.match(r"^trap _guard_exit EXIT$", ln) for ln in head))
+                for sig in ("TERM", "INT", "HUP"):  # 0020 S11: the three signal traps, also before `source`
+                    self.assertIn(f"trap '_guard_signal {sig}' {sig}", head, f"{name}: no {sig} trap before source")
+                traps = [ln.strip() for ln in lines if re.match(r"^\s*trap\b", ln)]
+                self.assertEqual(
+                    sorted(traps),
+                    sorted(["trap _guard_exit EXIT"] + [f"trap '_guard_signal {s}' {s}" for s in ("TERM", "INT", "HUP")]),
+                    f"{name}: only the EXIT trap and the three signal traps",
+                )
                 for ln in head:
                     if re.search(r"\bprintf\b.*>&2", ln):
                         self.assertRegex(ln, r"\|\| :\s*$", f"a trap write that can fail: {ln}")
@@ -1415,6 +1424,37 @@ class GuardFailClosed(PluginCopyCase):
                 self.assertNotRegex(src, r"source [^\n]*\|\||\bif source\b")
                 self.assertNotRegex(src, r"(?m)^\s*trap\b.*\bERR\b")
                 self.assertGreaterEqual(sum("_guard_allow" in ln for ln in code), 1)
+
+
+    def test_signal_is_reported(self):
+        """0020 S11: a guard stopped by SIGTERM (in all five guards), SIGINT or SIGHUP exits 2 with a G-FAIL-05 message
+        naming the signal; before S11 it ended with 143 (128 + 15), which Claude Code reads as "go ahead". Bash runs the
+        trap once the injected `sleep` it is waiting on ends."""
+        import signal
+        import time
+
+        cases = [(name, "TERM") for name in GUARDS] + [("guard-bash.sh", "INT"), ("guard-bash.sh", "HUP")]
+        for name, sig in cases:
+            with self.subTest(f"{sig}: {name}"):
+                self.plugin.joinpath("hooks", name).write_text((HOOKS / name).read_text())
+                self.inject(name, "sleep 1")
+                env = {**self.env, "HOME": str(self.home), "CLAUDE_PROJECT_DIR": str(self.root), "CLAUDE_PLUGIN_ROOT": str(self.plugin)}
+                proc = subprocess.Popen(
+                    ["bash", str(self.plugin / "hooks" / name)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE, text=True, env=env, cwd=self.root, start_new_session=True,
+                )  # fmt: skip
+                proc.stdin.write(json.dumps(self.ALLOW[name]))
+                proc.stdin.close()
+                time.sleep(0.4)
+                proc.send_signal(getattr(signal, f"SIG{sig}"))
+                try:
+                    out, err = proc.communicate(timeout=15)
+                except subprocess.TimeoutExpired:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                    self.fail(f"{name} still running 15 s after SIG{sig}")
+                self.assertEqual(proc.returncode, 2, err)
+                self.assertIn(f"stopped by a signal ({sig})", err)
+                self.assertIn(f"BLOCKED [G-FAIL-05] by {name.removesuffix('.sh')}", err)
 
 
 class ParserStatus(PluginCopyCase):
@@ -1585,6 +1625,16 @@ class PatternListErrors(PluginCopyCase):
         self.assertEqual(r.returncode, 0, f"harness error: {r.stderr}")
         rc, _, text = r.stdout.partition("\n")
         return int(rc), text
+
+    def test_list_absent_relative_path(self):
+        """0020 S11: list_absent makes a relative path absolute first, so a missing first component reads as absent (its
+        callers pass absolute paths; this keeps a relative one from being taken for an error)."""
+        (self.fx / "sub").mkdir()
+        for label, path, want in (("missing first component", "nope/list", 0), ("missing file", "sub/list", 0), ("existing", "sub", 1)):
+            with self.subTest(label):
+                got = self.bounded_status("list_absent", path)
+                self.assertIsNotNone(got)
+                self.assertEqual(got[0], want)
 
     def test_glob_match_non_regular_list(self):
         """0020 S9 (review finding 2): a list that isn't a regular file (a FIFO, a device, a directory, or a link to one)
@@ -2036,6 +2086,18 @@ class RealPath(PluginCopyCase):
             self.assertEqual(ok.returncode, 0, ok.stderr)
             blocked = self.write(self.root.parent / "tool", extra=path_env)
             self.assertId(blocked, "guard-files", "G-TOOL-04")
+
+    def test_unresolvable_path_message(self):
+        """0020 S11: a path that can't be resolved is reported as such (path_error), not as a broken plugin."""
+        os.symlink("loop", self.root / "loop")
+        read = {"tool_name": "Read", "tool_input": {"file_path": str(self.root / "loop")}}
+        for name, payload in (("guard-files", None), ("guard-read", read)):
+            with self.subTest(name):
+                r = self.write(self.root / "loop") if payload is None else self.guard("guard-read.sh", payload)
+                self.assertId(r, name, "G-FAIL-05")
+                self.assertIn(self.CANT, r.stderr)
+                self.assertIn("can't be resolved (see the reason above)", r.stderr)
+                self.assertNotIn("the plugin or its environment is broken", r.stderr)
 
     def test_no_realpath_in_hooks(self):
         import re
