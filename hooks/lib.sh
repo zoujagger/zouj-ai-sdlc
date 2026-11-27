@@ -200,7 +200,7 @@ from sdlc_engine.rules import allowed; sys.exit(0 if allowed(sys.argv[2], sys.ar
 # unresolved path.
 real_path() {
   local in=$1 mode=${2:-} rest prefix="" comp q t n=0 missing=0 budget nl=$'\n' LC_ALL=C   # C: ${#q} counts bytes
-  _real_path_fail() { printf "zouj-ai-sdlc: can't resolve '%s': %s\n" "$1" "$2" >&2; }
+  _real_path_fail() { printf "zouj-ai-sdlc: can't resolve '%s': %s\n" "$(short_path "$1")" "$2" >&2; }
   case $in in *"$nl"*) _real_path_fail "$1" "the path contains a newline"; return 1 ;; esac
   if (( ${#in} > 4096 )); then   # before the walk, whose time grows with the square of the length (0020 S24)
     _real_path_fail "$1" "the path is too long to check (over 4096 bytes)"; return 1
@@ -257,9 +257,24 @@ real_path() {
 # path_error <hook> <path>: block because a path can't be resolved (real_path or lexical_path printed the reason just
 # before). G-FAIL-05, worded for the path, not as a broken plugin (0020 S11). Only from a guard's top level.
 path_error() {
-  echo "BLOCKED [G-FAIL-05] by $1: the path '$2' can't be resolved (see the reason above), so it fails closed." >&2
-  echo "Procedure: check the path: a symlink loop, a parent that isn't a searchable directory, a newline, a link under /proc, or a path of 1024 bytes or more can't be checked. (details: \`sdlc why G-FAIL-05\`)" >&2
+  echo "BLOCKED [G-FAIL-05] by $1: the path '$(short_path "$2")' can't be resolved (see the reason above), so it fails closed." >&2
+  echo "Procedure: check the path: a symlink loop, a parent that isn't a searchable directory, a newline, a link under /proc, a path of 1024 bytes or more, or a link chain too long to walk can't be checked. (details: \`sdlc why G-FAIL-05\`)" >&2
   exit 2
+}
+
+# short_path <path>: the path for a message, at most its first 200 bytes and then "…" (0020 S30: a refused 200 KB input
+# was echoed in full twice). The cut backs off (at most 3 bytes) to the start of a UTF-8 character, so the message
+# stays valid text.
+short_path() {
+  local LC_ALL=C n=200 b   # bytes
+  if (( ${#1} <= 200 )); then printf '%s' "$1"; return 0; fi
+  while (( n > 197 )); do
+    printf -v b '%d' "'${1:n:1}"
+    (( b < 0 )) && b=$((b + 256))   # a signed char
+    if (( b < 128 || b >= 192 )); then break; fi   # byte n starts a character: cut before it
+    n=$((n - 1))
+  done
+  printf '%s\xe2\x80\xa6' "${1:0:n}"
 }
 
 # path_bound <hook> <path>: block (G-FAIL-05) a raw path of more than 4096 bytes before any path work: rel_path and the
@@ -268,7 +283,7 @@ path_error() {
 path_bound() {
   local LC_ALL=C   # bytes
   (( ${#2} <= 4096 )) && return 0
-  printf "zouj-ai-sdlc: can't resolve '%s': the path is too long to check (over 4096 bytes)\n" "$2" >&2
+  printf "zouj-ai-sdlc: can't resolve '%s': the path is too long to check (over 4096 bytes)\n" "$(short_path "$2")" >&2
   path_error "$1" "$2"
 }
 
@@ -277,9 +292,9 @@ path_bound() {
 # Status 1 and a message for a path with a newline in it, or one of more than 4096 bytes (0020 S24).
 lexical_path() {
   local p=$1 out="" comp nl=$'\n' LC_ALL=C   # C: ${#p} counts bytes
-  case $p in *"$nl"*) printf "zouj-ai-sdlc: can't resolve '%s': the path contains a newline\n" "$1" >&2; return 1 ;; esac
+  case $p in *"$nl"*) printf "zouj-ai-sdlc: can't resolve '%s': the path contains a newline\n" "$(short_path "$1")" >&2; return 1 ;; esac
   if (( ${#p} > 4096 )); then   # before the walk, as in real_path (0020 S24)
-    printf "zouj-ai-sdlc: can't resolve '%s': the path is too long to check (over 4096 bytes)\n" "$1" >&2; return 1
+    printf "zouj-ai-sdlc: can't resolve '%s': the path is too long to check (over 4096 bytes)\n" "$(short_path "$1")" >&2; return 1
   fi
   [[ "$p" == /* ]] || p="$PWD/$p"
   while :; do
