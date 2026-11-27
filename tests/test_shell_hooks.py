@@ -2313,6 +2313,24 @@ class RealPath(PluginCopyCase):
             self.assertIsNotNone(r)
             self.assertNotIn(too_long, r.stderr)
 
+    def test_guard_bash_reads_test_paths_once(self):
+        """0020 S29 (review round 6): under the test lock guard-bash read both test-paths lists for every token (each read
+        a `head | wc` and a `cat` since S9/S14): 0.9 s at the base, 7.3 s at 500 tokens. It now reads each list once per
+        run, so a 4000-token command is decided in seconds; list errors still fail closed (the call-site tests)."""
+        (self.root / ".aiops" / "state" / "test-lock").write_text("x")
+        words = " ".join(f"a{i}" for i in range(4000))
+        cases = [
+            ("ending in a test path", f"echo {words} > tests/test_a.py", 2),
+            ("no test path", f"echo {words} > notes.txt", 0),
+        ]
+        for label, cmd, want in cases:
+            with self.subTest(label):
+                r = self.guard("guard-bash.sh", {"tool_name": "Bash", "tool_input": {"command": cmd}}, timeout=15)
+                self.assertIsNotNone(r, "the guard was still running after 15 s")
+                self.assertEqual(r.returncode, want, r.stderr[-500:])
+                if want == 2:
+                    self.assertId(r, "guard-bash", "G-TEST-02")
+
     def test_guard_long_inputs_block_quickly(self):
         """0020 S24 (review round 5): a 200 KB path or pattern (`x/../` repeated, then the target) blocks with G-FAIL-05
         well inside the hook timeout; before S24 the walk ran for minutes and a timed-out hook lets the call through."""
