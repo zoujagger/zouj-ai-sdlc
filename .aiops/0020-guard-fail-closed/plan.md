@@ -339,7 +339,7 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
   - **Code:** `hooks/lib.sh`: `real_path` and `lexical_path` check the input's byte length (`LC_ALL=C`) before the walk.
   - **Files:** `tests/test_shell_hooks.py`, `hooks/lib.sh`.
   - Covers: AC-6
-- [ ] **S25**: Docs for the bound and the pattern wording.
+- [x] **S25**: Docs for the bound and the pattern wording.
   - **Docs:** `CHANGELOG.md`: the 4096-byte bound and why; the pattern sentence says that a pattern's first component
     that doesn't exist, if 1024 bytes or more, is still refused (review NIT). `defaults/rules.md` `## G-FAIL-05`: a path
     over 4096 bytes among the reasons. `hooks/lib.sh` `path_error`'s Procedure already says "a path of 1024 bytes or more",
