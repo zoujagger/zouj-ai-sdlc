@@ -177,18 +177,20 @@ from sdlc_engine.rules import allowed; sys.exit(0 if allowed(sys.argv[2], sys.ar
 # /dev/fd, which links there), and so does a candidate of 1024 bytes or more, checked first and inside a missing part
 # too (lstat could fail with ENAMETOOLONG and hide a later link; 1024 is macOS's PATH_MAX, below Linux's) (0020 S13,
 # S17). An input of more than 4096 bytes (Linux's PATH_MAX) fails before the walk, which copies the rest of the string
-# for each component and so takes time quadratic in its length (0020 S24). `real_path <path> pattern` (for a Glob
-# pattern or a Grep glob, whose tail never exists): the limit applies only to candidates looked up on disk, outside a
-# missing part, so every lstat still gets fewer than 1024 bytes (0020 S20). On failure:
+# for each component and so takes time quadratic in its length (0020 S24); the input plus every link target spliced
+# into the walk may total 8192 bytes, so a chain of long targets can't re-grow it (0020 S27). `real_path <path>
+# pattern` (for a Glob pattern or a Grep glob, whose tail never exists): the limit applies only to candidates looked up
+# on disk, outside a missing part, so every lstat still gets fewer than 1024 bytes (0020 S20). On failure:
 # status 1, nothing on stdout, and "zouj-ai-sdlc: can't resolve '<path>': <reason>" on stderr. Never a truncated or
 # unresolved path.
 real_path() {
-  local in=$1 mode=${2:-} rest prefix="" comp q t n=0 missing=0 nl=$'\n' LC_ALL=C   # C: ${#q} counts bytes
+  local in=$1 mode=${2:-} rest prefix="" comp q t n=0 missing=0 budget nl=$'\n' LC_ALL=C   # C: ${#q} counts bytes
   _real_path_fail() { printf "zouj-ai-sdlc: can't resolve '%s': %s\n" "$1" "$2" >&2; }
   case $in in *"$nl"*) _real_path_fail "$1" "the path contains a newline"; return 1 ;; esac
   if (( ${#in} > 4096 )); then   # before the walk, whose time grows with the square of the length (0020 S24)
     _real_path_fail "$1" "the path is too long to check (over 4096 bytes)"; return 1
   fi
+  budget=${#in}   # the input plus every link target spliced in below: at most 8192 bytes (0020 S27)
   [[ "$in" == /* ]] || in="$PWD/$in"
   rest=$in
   while :; do
@@ -223,6 +225,10 @@ real_path() {
         '') _real_path_fail "$1" "a symlink target is empty"; return 1 ;;
         *"$nl"*) _real_path_fail "$1" "a symlink target contains a newline"; return 1 ;;
       esac
+      budget=$((budget + ${#t}))   # a chain of long targets would re-grow the walk past the input bound (0020 S27)
+      if (( budget > 8192 )); then
+        _real_path_fail "$1" "the path and its link targets are too long to check (over 8192 bytes)"; return 1
+      fi
       [[ "$t" == /* ]] && prefix=""                         # an absolute target restarts from /
       rest="$t${rest:+/$rest}"
       continue
