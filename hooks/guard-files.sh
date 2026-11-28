@@ -69,6 +69,7 @@ if [[ -n "$path" ]]; then
   path_real=$(cd "$root" && real_path "$path") || path_error guard-files "$path"
   path_lex=$(cd "$root" && lexical_path "$path") || path_error guard-files "$path"
   path_lex=$(real_path "$path_lex") || path_error guard-files "$path"
+  home_ready=0 path_ready=0   # $HOME and the PATH directories are resolved once per call, when first needed (0020 S38)
   for target in "$path_real" "$path_lex"; do
     if [[ "$plugin_real" != "$root_real" && "$target/" == "$plugin_real/"* ]]; then
       block G-TOOL-01 "'$path' is inside the installed plugin, which the human runs to approve." "change it through its own repo."
@@ -76,18 +77,30 @@ if [[ -n "$path" ]]; then
 
     # Outside the repo: shell startup, git's global config, user PATH and installed plugins run inside the human's approval.
     if [[ "$target" != "$root_real"/* ]]; then
-      home_real=$(real_path "$HOME") || path_error guard-files "$HOME"
+      if (( ! home_ready )); then
+        home_real=$(real_path "$HOME") || path_error guard-files "$HOME"
+        home_ready=1
+      fi
       toolchain=""
       rc=0; hit=$(config_match "$target" "$root" toolchain-paths) || rc=$?
       if (( rc > 1 )); then list_error guard-files toolchain-paths; fi
       if (( rc == 0 )); then toolchain=${hit#* }
       elif [[ "$target" == "$home_real/bin/"* ]]; then toolchain="$home_real/bin"
       else
-        IFS=: read -ra path_dirs <<<"${PATH:-}"
-        for d in "${path_dirs[@]}"; do   # every user-writable PATH directory
-          [[ "$d" == /* && -w "$d" ]] || continue
-          d_real=$(real_path "$d") || path_error guard-files "$d"   # before the comparison: inside [[ ]] a failure reads as no match
-          [[ "$target" == "$d_real"/* ]] && { toolchain="PATH: $d"; break; }
+        if (( ! path_ready )); then
+          w_dirs=() w_reals=()
+          IFS=: read -ra path_dirs <<<"${PATH:-}"
+          for d in "${path_dirs[@]}"; do   # every user-writable PATH directory
+            [[ "$d" == /* && -w "$d" ]] || continue
+            d_real=$(real_path "$d") || path_error guard-files "$d"   # before the comparison: inside [[ ]] a failure reads as no match
+            w_dirs+=("$d"); w_reals+=("$d_real")
+          done
+          path_ready=1
+        fi
+        i=0
+        while (( i < ${#w_reals[@]} )); do
+          [[ "$target" == "${w_reals[i]}"/* ]] && { toolchain="PATH: ${w_dirs[i]}"; break; }
+          i=$((i + 1))
         done
       fi
       [[ -n "$toolchain" ]] && block G-TOOL-04 "'$path' is part of what runs when the human approves ($toolchain)." "ask the human to change it."

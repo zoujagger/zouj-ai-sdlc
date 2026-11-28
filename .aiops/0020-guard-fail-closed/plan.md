@@ -454,7 +454,7 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
     `list_error`, `path_error`.
   - **Files:** `tests/test_shell_hooks.py`, the five guards, `hooks/lib.sh`.
   - Covers: AC-1, AC-4
-- [ ] **S38**: guard-files resolves `$HOME` and the PATH directories once.
+- [x] **S38**: guard-files resolves `$HOME` and the PATH directories once.
   - **Test first:** a refactor without a behaviour change, so no red: the existing toolchain tests
     (`test_guard_files_decisions_without_gnu_realpath`, the G-TOOL-04 cases) are the net, run before and after.
   - **Code:** `hooks/guard-files.sh`: `home_real` and the resolved writable PATH directories computed once, lazily,
