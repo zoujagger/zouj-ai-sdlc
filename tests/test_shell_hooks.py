@@ -1668,7 +1668,7 @@ class PatternListErrors(PluginCopyCase):
         self.assertIsNotNone(r, "guard-files still running after 10 s: a FIFO list must not hang it")
         self.assertId(r, "guard-files", "G-FAIL-06")
         self.assertIn("secret-paths", r.stderr)
-        self.assertIn("isn't a readable regular file", r.stderr)  # 0020 S15: a FIFO is not "a list that can't be read"
+        self.assertIn("a readable regular file", r.stderr)  # 0020 S15: a FIFO is not "a list that can't be read" (S33 wording)
 
     def test_glob_match_oversized_list(self):
         """0020 S14 (review round 2, the E7 flag): a list over 1 MiB is refused with status 2 before `cat` reads it, sparse
@@ -1700,6 +1700,63 @@ class PatternListErrors(PluginCopyCase):
         r = self.guard("guard-files.sh", write, timeout=10)
         self.assertIsNotNone(r, "guard-files still running after 10 s: an oversized list must not run it out")
         self.assertId(r, "guard-files", "G-FAIL-06")
+
+    # ---------------------------------------------------------------- extglob operators (0020 S33)
+
+    EXTGLOB_OPS = ("?(", "*(", "+(", "@(", "!(")
+    SLOW = "*(?|??|???)*(?|??|???)! slow\n"  # backtracks exponentially in bash's [[ == ]] (review round 7)
+
+    def test_read_list_refuses_extglob_operators(self):
+        """0020 S33: a list holding an extglob operator, in a glob or a comment, is an error (2), never matched."""
+        ok = self.fx / "ok"
+        ok.write_text("*.pem keys\n[ab]?.key x\n# plain (comment) * ? [x]\n")
+        self.assertEqual(self.status("read_list", str(ok))[0], 0)  # control: plain globs and a bare paren are fine
+        f = self.fx / "eg"
+        for op in self.EXTGLOB_OPS:
+            for where, text in (("glob", f".env secrets\na{op}b) x\n"), ("comment", f".env secrets\n# a{op}b)\n")):
+                with self.subTest(f"{op} in a {where}"):
+                    f.write_text(text)
+                    self.assertEqual(self.status("read_list", str(f))[0], 2)
+                    self.assertEqual(self.status("glob_match", ".env", str(f))[0], 2)
+
+    def test_extglob_list_blocks_every_caller_quickly(self):
+        """0020 S33 (review round 7 HIGH): an agent-written project list with an exponential extglob line held guard-read
+        past the hook timeout, so a Grep over ~ ran. Each caller now blocks with G-FAIL-06 within seconds."""
+        long_name = "a" * 30
+        lock = lambda: (self.root / ".aiops" / "state" / "test-lock").write_text("")  # noqa: E731
+        cases = [
+            ("Grep on ~", "guard-read.sh", "secret-paths",
+             {"tool_name": "Grep", "tool_input": {"pattern": "PRIVATE", "path": "~/./././././.", "output_mode": "content"}}, None),
+            ("Read", "guard-read.sh", "secret-paths", {"tool_name": "Read", "tool_input": {"file_path": long_name}}, None),
+            ("Write", "guard-files.sh", "secret-paths",
+             {"tool_name": "Write", "tool_input": {"file_path": long_name, "content": "x"}}, None),
+            ("guard-tests", "guard-tests.sh", "test-paths",
+             {"tool_name": "Write", "tool_input": {"file_path": long_name, "content": "x"}}, lock),
+            ("guard-bash", "guard-bash.sh", "test-paths",
+             {"tool_name": "Bash", "tool_input": {"command": f"echo x > {long_name}"}}, lock),
+        ]  # fmt: skip
+        for label, hook, name, payload, setup in cases:
+            with self.subTest(label):
+                if setup:
+                    setup()
+                (self.config / name).write_text(self.SLOW)
+                try:
+                    r = self.guard(hook, payload, timeout=15)
+                finally:
+                    (self.config / name).unlink()
+                self.assertIsNotNone(r, f"{hook} still running after 15 s: an extglob list must not hold it")
+                self.assertId(r, hook.removesuffix(".sh"), "G-FAIL-06")
+                self.assertIn(f"the pattern list '{name}' can't be used", r.stderr)
+                self.assertIn("extglob", r.stderr)
+
+    def test_list_error_names_every_cause(self):
+        """0020 S33-S34 (R-7): the Procedure names a readable regular file, the size, the parents, extglob and the
+        plugin's own list."""
+        r = self.lib('(list_error guard-x secret-paths) 2>&1 || :')
+        self.assertIn("BLOCKED [G-FAIL-06] by guard-x: the pattern list 'secret-paths' can't be used, so the guard fails closed.", r)
+        for part in ("a readable regular file", "1 MiB", "a parent that is a file or a broken link", "extglob",
+                     "'?('", "the plugin's own list must exist", "sdlc why G-FAIL-06"):  # fmt: skip
+            self.assertIn(part, r)
 
     def test_last_line_without_newline_matches(self):
         f = self.fx / "nonl"
@@ -1814,7 +1871,7 @@ done
                             f.unlink()
                     self.assertId(r, hook.removesuffix(".sh"), "G-FAIL-06")
                     self.assertIn(name, r.stderr)
-                    self.assertIn(f"the pattern list '{name}' isn't a readable regular file", r.stderr)  # 0020 S15
+                    self.assertIn(f"the pattern list '{name}' can't be used", r.stderr)  # 0020 S15, S33 wording
 
     def test_absent_project_lists_keep_todays_behaviour(self):
         """No .aiops/config/<list> (the default) and no .aiops/config/ at all: the guards decide as today."""
