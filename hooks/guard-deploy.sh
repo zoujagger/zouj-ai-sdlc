@@ -7,9 +7,13 @@ set -euo pipefail
 # error (a missing or broken lib.sh, set -u). Set before `source`, self-contained, and its writes can't fail.
 _guard_allowed=0
 _guard_allow() { _guard_allowed=1; exit 0; }
+# _guard_block: every intentional block ends with it, after its message (0020 S37)
+_guard_blocked=0
+_guard_block() { _guard_blocked=1; exit 2; }
 _guard_exit() {
   local rc=$? hook=${0##*/} why
-  [[ $rc == 2 ]] && return 0
+  # an unflagged 2 is a tool failing under set -e (grep, jq), not a block with a message (0020 S37)
+  [[ $rc == 2 && $_guard_blocked == 1 ]] && return 0
   [[ $rc == 0 && $_guard_allowed == 1 ]] && return 0
   if [[ $rc == 0 ]]; then why="exited 0 without an explicit allow"; else why="failed internally (exit $rc)"; fi
   printf 'BLOCKED [G-FAIL-05] by %s: the guard %s, so it fails closed.\n' "${hook%.sh}" "$why" >&2 || :
@@ -21,7 +25,7 @@ _guard_signal() {   # a stopped guard can't check the call: block, and say so (0
   local hook=${0##*/}
   printf 'BLOCKED [G-FAIL-05] by %s: the guard was stopped by a signal (%s), so it fails closed.\n' "${hook%.sh}" "$1" >&2 || :
   printf 'Procedure: tell the human; a guard that is stopped cannot check the call. (details: `sdlc why G-FAIL-05`)\n' >&2 || :
-  exit 2
+  _guard_blocked=1; exit 2
 }
 trap '_guard_signal TERM' TERM
 trap '_guard_signal INT' INT
@@ -40,7 +44,7 @@ block() {
     echo "Procedure: run /zouj-ai-sdlc:deploy to produce the handoff note; a named approver then approves the 'production'"
     echo "environment in the GitHub 'deploy' workflow, or runs 'make deploy ENV=prod' themselves. (details: \`sdlc why $1\`)"
   } >&2
-  exit 2
+  _guard_block
 }
 
 P='(prod|production|prd|live)([^a-z]|$)'

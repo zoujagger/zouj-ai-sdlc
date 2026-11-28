@@ -7,9 +7,13 @@ set -euo pipefail
 # error (a missing or broken lib.sh, set -u). Set before `source`, self-contained, and its writes can't fail.
 _guard_allowed=0
 _guard_allow() { _guard_allowed=1; exit 0; }
+# _guard_block: every intentional block ends with it, after its message (0020 S37)
+_guard_blocked=0
+_guard_block() { _guard_blocked=1; exit 2; }
 _guard_exit() {
   local rc=$? hook=${0##*/} why
-  [[ $rc == 2 ]] && return 0
+  # an unflagged 2 is a tool failing under set -e (grep, jq), not a block with a message (0020 S37)
+  [[ $rc == 2 && $_guard_blocked == 1 ]] && return 0
   [[ $rc == 0 && $_guard_allowed == 1 ]] && return 0
   if [[ $rc == 0 ]]; then why="exited 0 without an explicit allow"; else why="failed internally (exit $rc)"; fi
   printf 'BLOCKED [G-FAIL-05] by %s: the guard %s, so it fails closed.\n' "${hook%.sh}" "$why" >&2 || :
@@ -21,7 +25,7 @@ _guard_signal() {   # a stopped guard can't check the call: block, and say so (0
   local hook=${0##*/}
   printf 'BLOCKED [G-FAIL-05] by %s: the guard was stopped by a signal (%s), so it fails closed.\n' "${hook%.sh}" "$1" >&2 || :
   printf 'Procedure: tell the human; a guard that is stopped cannot check the call. (details: `sdlc why G-FAIL-05`)\n' >&2 || :
-  exit 2
+  _guard_blocked=1; exit 2
 }
 trap '_guard_signal TERM' TERM
 trap '_guard_signal INT' INT
@@ -38,7 +42,7 @@ enabled=0; aiops_enabled "$root" && enabled=1   # SDLC rules below only apply in
 block() {
   echo "BLOCKED [$1] by guard-bash: $2" >&2
   echo "Procedure: ${3:-explain why this is needed and ask the human to run it themselves.} (details: \`sdlc why $1\`)" >&2
-  exit 2
+  _guard_block
 }
 
 # Normalise whitespace for matching; u is the same with quotes and backslashes removed ('+main', "--force").
@@ -88,7 +92,7 @@ re_write_op="(>|${S}(sed -i|tee|mv|cp|rm|truncate|perl -pi)${E})"
 # Secret reads: every word of every command (substitutions included; heredoc bodies, message values and grep patterns
 # excluded), after ~/$HOME/glob expansion and with `cd` tracked, against defaults/secret-paths + .aiops/config/secret-paths.
 # One python pass (lib/sdlc_engine/secret_scan.py) instead of a subshell per word.
-secret_scan "$input" || exit 2
+secret_scan "$input" || _guard_block
 [[ "$u" =~ $re_cred_print ]] && block G-ENV-01 "printing credentials into the session" "use the tool's own auth (gh, git, aws) without printing the token; never read real secrets."
 # the secret rule first: a command matching both reports the id that can never be allowed
 [[ "$c" =~ $re_echo_secret ]] && block G-ENV-04 "echoing a secret-named variable prints a credential" "check that it's set without printing it ([ -n \"\$VAR\" ])."

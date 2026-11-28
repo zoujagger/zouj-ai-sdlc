@@ -1457,9 +1457,10 @@ class GuardFailClosed(PluginCopyCase):
                 head, body = lines[:at], lines[at:]
                 self.assertIn("_guard_blocked=0", head)
                 self.assertIn("_guard_block() { _guard_blocked=1; exit 2; }", head)
-                sig = "\n".join(head)
-                self.assertRegex(sig, r"_guard_signal\(\) \{[^}]*_guard_blocked=1", "_guard_signal sets the flag")
-                self.assertRegex(sig, r'\[\[ \$rc == 2 && \$_guard_blocked == 1 \]\] && return 0')
+                start = next(i for i, ln in enumerate(head) if ln.startswith("_guard_signal() {"))
+                end = next(i for i in range(start, len(head)) if head[i] == "}")
+                self.assertIn("  _guard_blocked=1; exit 2", head[start:end], "_guard_signal sets the flag")
+                self.assertIn("  [[ $rc == 2 && $_guard_blocked == 1 ]] && return 0", head)
                 code = [ln.split(" #", 1)[0] for ln in body if not ln.lstrip().startswith("#")]
                 for ln in code:
                     self.assertNotRegex(ln, r"\bexit 2\b", f"{name}: an exit 2 outside _guard_block: {ln}")

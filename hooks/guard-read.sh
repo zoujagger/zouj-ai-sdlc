@@ -7,9 +7,13 @@ set -euo pipefail
 # error (a missing or broken lib.sh, set -u). Set before `source`, self-contained, and its writes can't fail.
 _guard_allowed=0
 _guard_allow() { _guard_allowed=1; exit 0; }
+# _guard_block: every intentional block ends with it, after its message (0020 S37)
+_guard_blocked=0
+_guard_block() { _guard_blocked=1; exit 2; }
 _guard_exit() {
   local rc=$? hook=${0##*/} why
-  [[ $rc == 2 ]] && return 0
+  # an unflagged 2 is a tool failing under set -e (grep, jq), not a block with a message (0020 S37)
+  [[ $rc == 2 && $_guard_blocked == 1 ]] && return 0
   [[ $rc == 0 && $_guard_allowed == 1 ]] && return 0
   if [[ $rc == 0 ]]; then why="exited 0 without an explicit allow"; else why="failed internally (exit $rc)"; fi
   printf 'BLOCKED [G-FAIL-05] by %s: the guard %s, so it fails closed.\n' "${hook%.sh}" "$why" >&2 || :
@@ -21,7 +25,7 @@ _guard_signal() {   # a stopped guard can't check the call: block, and say so (0
   local hook=${0##*/}
   printf 'BLOCKED [G-FAIL-05] by %s: the guard was stopped by a signal (%s), so it fails closed.\n' "${hook%.sh}" "$1" >&2 || :
   printf 'Procedure: tell the human; a guard that is stopped cannot check the call. (details: `sdlc why G-FAIL-05`)\n' >&2 || :
-  exit 2
+  _guard_blocked=1; exit 2
 }
 trap '_guard_signal TERM' TERM
 trap '_guard_signal INT' INT
@@ -36,7 +40,7 @@ tool=$(json_get tool_name <<<"$input") || fail_closed guard-read $?
 block() {   # the rule is G-SEC-06 (defaults/rules)
   echo "BLOCKED [G-SEC-06] by guard-read: $1" >&2
   echo "Procedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: \`sdlc why G-SEC-06\`)" >&2
-  exit 2
+  _guard_block
 }
 
 # Path-like inputs: Read/Grep file_path|path, Grep glob, Glob pattern (Grep's pattern is a regex, not a path).
@@ -69,6 +73,6 @@ for field in $fields; do
 done
 # Grep/Glob on a directory that holds a secret directory (`~`, a repo with secrets/), or whose glob reaches one.
 if [[ "$tool" == Grep || "$tool" == Glob ]]; then
-  secret_scan "$input" || exit 2
+  secret_scan "$input" || _guard_block
 fi
 _guard_allow

@@ -39,7 +39,7 @@ fail_closed() {
     echo "BLOCKED [G-FAIL-02] by $1: the JSON parser (jq, else python3) failed (exit $status), so the guardrail cannot inspect this call." >&2
     echo "Procedure: tell the human; check that jq (or python3) works and that the hook input is valid JSON. (details: \`sdlc why G-FAIL-02\`)" >&2
   fi
-  exit 2
+  _guard_blocked=1; exit 2   # an intentional block (0020 S37)
 }
 
 # rel_path <path> <root>: path relative to the project root.
@@ -119,7 +119,7 @@ glob_match() {
 list_error() {
   echo "BLOCKED [G-FAIL-06] by $1: the pattern list '$2' can't be used, so the guard fails closed." >&2
   echo "Procedure: tell the human; they fix defaults/$2 in the plugin or .aiops/config/$2 in the repo: it must be a readable regular file of at most 1 MiB, under directories (a parent that is a file or a broken link counts), and hold no extglob operator ('?(', '*(', '+(', '@(', '!('); the plugin's own list must exist. (details: \`sdlc why G-FAIL-06\`)" >&2
-  exit 2
+  _guard_blocked=1; exit 2   # an intentional block (0020 S37)
 }
 
 # Plugin root (hooks run with CLAUDE_PLUGIN_ROOT set; fall back to this file's location for tests).
@@ -266,7 +266,7 @@ real_path() {
 path_error() {
   echo "BLOCKED [G-FAIL-05] by $1: the path '$(short_path "$2")' can't be resolved (see the reason above), so it fails closed." >&2
   echo "Procedure: check the path: a symlink loop, a parent that isn't a searchable directory, a newline, a link under /proc, a path of 1024 bytes or more, or a link chain too long to walk can't be checked. (details: \`sdlc why G-FAIL-05\`)" >&2
-  exit 2
+  _guard_blocked=1; exit 2   # an intentional block (0020 S37)
 }
 
 # short_path <path>: the path for a message, at most its first 200 bytes and then "…" (0020 S30: a refused 200 KB input
@@ -293,7 +293,7 @@ path_bound() {   # [word]: a word of a shell command, which need not be a path (
   if [[ "${3:-}" == word ]]; then
     echo "BLOCKED [G-FAIL-05] by $1: a word of the command is too long to check (over 4096 bytes): '$(short_path "$2")', so it fails closed." >&2
     echo "Procedure: split the command, or write long content to a file with the Write tool first. (details: \`sdlc why G-FAIL-05\`)" >&2
-    exit 2
+    _guard_blocked=1; exit 2   # an intentional block (0020 S37)
   fi
   printf "zouj-ai-sdlc: can't resolve '%s': the path is too long to check (over 4096 bytes)\n" "$(short_path "$2")" >&2
   path_error "$1" "$2"
