@@ -1388,6 +1388,85 @@ class GuardFailClosed(PluginCopyCase):
         r = self.guard("guard-bash.sh", self.ALLOW["guard-bash.sh"], closed_stderr=True)
         self.assertEqual(r.returncode, 2)
 
+    # ---------------------------------------------------------------- 0020 S37: an unflagged exit 2 is reported
+
+    def test_unflagged_exit_2_is_reported(self):
+        """A command exiting 2 under `set -e` (grep, jq) used to pass as a block with no message: no reason and no
+        procedure (CLAUDE.md rule 2). It now gives G-FAIL-05 "exit 2"; a block flag preset in the environment is ignored."""
+        for name in GUARDS:
+            for extra in (None, {"_guard_blocked": "1"}):
+                with self.subTest(f"{name}, preset flag: {bool(extra)}"):
+                    f = self.plugin / "hooks" / name
+                    original = f.read_text()
+                    self.inject(name, "sh -c 'exit 2'")
+                    try:
+                        r = self.guard(name, self.ALLOW[name], extra=extra)
+                    finally:
+                        f.write_text(original)
+                    self.assertFailClosed(r, name, 2)
+        self.stub("tr", 2)  # E1's tool, exiting 2 inside guard-bash's pipeline
+        self.assertFailClosed(self.guard("guard-bash.sh", self.ALLOW["guard-bash.sh"]), "guard-bash", 2)
+
+    def test_intentional_blocks_print_one_message(self):
+        """Every kind of intentional block prints its own message and no G-FAIL-05 after it."""
+        lock = self.root / ".aiops" / "state" / "test-lock"
+        cases = [
+            ("guard-bash.sh", {"tool_name": "Bash", "tool_input": {"command": "rm -rf /"}}, "G-BASH-02", None),
+            ("guard-bash.sh", {"tool_name": "Bash", "tool_input": {"command": "cat ~/.ssh/id_rsa"}}, "G-SEC-03", None),
+            ("guard-files.sh", {"tool_name": "Write", "tool_input": {"file_path": ".env", "content": "x"}}, "G-SEC-04", None),
+            ("guard-read.sh", {"tool_name": "Read", "tool_input": {"file_path": str(self.root / ".env")}}, "G-SEC-06", None),
+            ("guard-read.sh", {"tool_name": "Grep", "tool_input": {"pattern": "x", "path": str(self.home)}}, None, "home"),
+            ("guard-tests.sh", {"tool_name": "Write", "tool_input": {"file_path": "tests/t.py", "content": "x"}}, "G-TEST-02", "lock"),
+            ("guard-deploy.sh", {"tool_name": "Bash", "tool_input": {"command": "make deploy ENV=prod"}}, "G-DEPLOY-01", None),
+            ("guard-files.sh", {"tool_name": "Write", "tool_input": {"file_path": "a\nb", "content": "x"}}, "G-FAIL-05", None),
+        ]  # fmt: skip
+        for name, payload, rid, setup in cases:
+            with self.subTest(f"{name} {rid}"):
+                if setup == "lock":
+                    lock.write_text("")
+                if setup == "home":
+                    (self.home / ".ssh").mkdir(exist_ok=True)
+                try:
+                    r = self.guard(name, payload)
+                finally:
+                    if setup == "lock":
+                        lock.unlink()
+                self.assertEqual(r.returncode, 2, r.stderr)
+                if rid:
+                    self.assertId(r, name.removesuffix(".sh"), rid)
+                self.assertEqual(r.stderr.count("BLOCKED ["), 1, r.stderr)
+        f = self.plugin / "defaults" / "secret-paths"  # list_error, from lib.sh
+        f.write_text(f.read_text() + "a*(b) x\n")
+        r = self.guard("guard-read.sh", self.ALLOW["guard-read.sh"])
+        self.assertId(r, "guard-read", "G-FAIL-06")
+        self.assertEqual(r.stderr.count("BLOCKED ["), 1, r.stderr)
+        self.stub("jq", 5)  # fail_closed, from lib.sh
+        r = self.guard("guard-read.sh", self.ALLOW["guard-read.sh"])
+        self.assertId(r, "guard-read", "G-FAIL-02")
+        self.assertEqual(r.stderr.count("BLOCKED ["), 1, r.stderr)
+
+    def test_block_flag_structure(self):
+        """In all five guards `_guard_blocked=0` and `_guard_block` come before `source`, and no `exit 2` is left outside
+        `_guard_block`, `_guard_signal` and `_guard_exit`; in lib.sh every `exit 2` follows `_guard_blocked=1`."""
+        import re
+
+        for name in GUARDS:
+            with self.subTest(name):
+                lines = (HOOKS / name).read_text().splitlines()
+                at = next(i for i, ln in enumerate(lines) if re.match(r"^source\b.*lib\.sh", ln))
+                head, body = lines[:at], lines[at:]
+                self.assertIn("_guard_blocked=0", head)
+                self.assertIn("_guard_block() { _guard_blocked=1; exit 2; }", head)
+                sig = "\n".join(head)
+                self.assertRegex(sig, r"_guard_signal\(\) \{[^}]*_guard_blocked=1", "_guard_signal sets the flag")
+                self.assertRegex(sig, r'\[\[ \$rc == 2 && \$_guard_blocked == 1 \]\] && return 0')
+                code = [ln.split(" #", 1)[0] for ln in body if not ln.lstrip().startswith("#")]
+                for ln in code:
+                    self.assertNotRegex(ln, r"\bexit 2\b", f"{name}: an exit 2 outside _guard_block: {ln}")
+        for ln in (HOOKS / "lib.sh").read_text().splitlines():
+            if re.search(r"\bexit 2\b", ln.split(" #", 1)[0]) and not ln.lstrip().startswith("#"):
+                self.assertRegex(ln, r"_guard_blocked=1; exit 2\b", f"lib.sh: {ln}")
+
     def test_explicit_allow_structure(self):
         """C2, in all five guards: `_guard_allowed=0`, `_guard_allow` and the EXIT trap come before `source lib.sh`; the
         trap's writes can't fail (`|| :`); no bare `exit 0` and no `exec`; `_guard_allow` only alone on its line or after
