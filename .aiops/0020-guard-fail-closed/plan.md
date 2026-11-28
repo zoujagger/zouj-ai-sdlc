@@ -414,7 +414,7 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
     wording.
   - **Files:** `tests/test_shell_hooks.py`, `hooks/lib.sh`.
   - Covers: AC-2
-- [ ] **S34**: A missing shipped list fails closed.
+- [x] **S34**: A missing shipped list fails closed.
   - **Tests (red first):** in a plugin copy, with each of `defaults/secret-paths`, `defaults/toolchain-paths`,
     `defaults/protected-paths` (initialized repo) and `defaults/test-paths` (under the lock) removed, every caller of
     that list → `G-FAIL-06`: Read and Write of `.env`; an outside-repo Write; a Write in the repo; guard-tests and

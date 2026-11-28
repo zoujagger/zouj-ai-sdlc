@@ -106,7 +106,7 @@ fi
 if [[ -f "$(test_lock "$root")" ]] && [[ "$c" =~ $re_write_op ]]; then
   # Each test-paths list is read once per run, not once per token (0020 S29); 2: it can't be read (G-FAIL-06).
   rc=0; tp_default=$(read_list "$PLUGIN_ROOT/defaults/test-paths") || rc=$?
-  if (( rc > 1 )); then list_error guard-bash test-paths; fi
+  if (( rc > 0 )); then list_error guard-bash test-paths; fi   # the shipped list is required: absent is an error (0020 S34)
   rc=0; tp_project=$(read_list "$root/.aiops/config/test-paths") || rc=$?
   if (( rc > 1 )); then list_error guard-bash test-paths; fi
   read -ra toks <<<"$c"   # split without glob expansion

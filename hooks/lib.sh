@@ -141,9 +141,12 @@ secret_template() {
 }
 
 # config_match <rel-path> <root> <name>: glob_match against the plugin default list and .aiops/config/<name>, with
-# glob_match's status. Only "no match" (1) moves on to the project list: an error (2) on the first is returned at once.
+# glob_match's status. Only "no match" (1) moves on to the project list: an error (2) on the first, or its absence,
+# is returned at once.
 config_match() {
   local rc=0
+  # the shipped list is required: absent means a partial install or a wrong CLAUDE_PLUGIN_ROOT, never "no rules" (0020 S34)
+  [[ -e "$PLUGIN_ROOT/defaults/$3" || -L "$PLUGIN_ROOT/defaults/$3" ]] || return 2
   glob_match "$1" "$PLUGIN_ROOT/defaults/$3" || rc=$?
   (( rc == 1 )) || return "$rc"
   glob_match "$1" "$2/.aiops/config/$3"
