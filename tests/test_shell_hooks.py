@@ -1940,6 +1940,52 @@ done
         self.assertEqual(r.returncode, 0, r.stderr)
 
 
+class TestLockForms(PluginCopyCase):
+    """0020 S35 (review round 7 MEDIUM): under the /fix test lock, a test file named through `..`, `./`, `//` or a repo
+    symlink is still a test file. guard-tests matches the lexical and physical forms; guard-bash the lexical one."""
+
+    def setUp(self):
+        super().setUp()
+        (self.root / "tests").mkdir(exist_ok=True)
+        (self.root / "tests" / "test_x.py").write_text("assert True\n")
+        (self.root / "src").mkdir(exist_ok=True)
+        (self.root / "src" / "app.py").write_text("x = 1\n")
+        (self.root / "src" / "t").symlink_to("../tests")
+        self.lock = self.root / ".aiops" / "state" / "test-lock"
+        self.lock.parent.mkdir(parents=True, exist_ok=True)
+        self.lock.write_text("")
+
+    def edit(self, path):
+        return {"tool_name": "Edit", "tool_input": {"file_path": path, "old_string": "True", "new_string": "False"}}
+
+    def test_guard_tests_normalised_and_linked_forms(self):
+        for path in ("src/../tests/test_x.py", f"{self.root}/src/../tests/test_x.py", "./src/../tests/test_x.py",
+                     ".//tests/test_x.py", f"{self.root}//tests/test_x.py", "src/t/test_x.py",
+                     f"{self.root}/src/t/test_x.py"):  # fmt: skip
+            with self.subTest(path):
+                self.assertId(self.guard("guard-tests.sh", self.edit(path)), "guard-tests", "G-TEST-02")
+        r = self.guard("guard-tests.sh", self.edit("src/app.py"))
+        self.assertEqual(r.returncode, 0, r.stderr)  # control: production code stays writable
+        self.lock.unlink()
+        r = self.guard("guard-tests.sh", self.edit("src/../tests/test_x.py"))
+        self.assertEqual(r.returncode, 0, r.stderr)  # without the lock, tests are writable
+
+    def test_guard_bash_normalised_forms(self):
+        for cmd in ("sed -i s/True/False/ src/../tests/test_x.py", "echo x > .//tests/test_x.py",
+                    f"echo x > {self.root}/src/../tests/test_x.py", "echo x >src/../tests/test_x.py"):  # fmt: skip
+            with self.subTest(cmd):
+                r = self.guard("guard-bash.sh", {"tool_name": "Bash", "tool_input": {"command": cmd}})
+                self.assertId(r, "guard-bash", "G-TEST-02")
+        r = self.guard("guard-bash.sh", {"tool_name": "Bash", "tool_input": {"command": "echo x > src/../src/app.py"}})
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_guard_bash_many_dotted_tokens_are_quick(self):
+        cmd = "cat " + " ".join(f"a/../b{i}" for i in range(1000)) + " > out.txt"
+        r = self.guard("guard-bash.sh", {"tool_name": "Bash", "tool_input": {"command": cmd}}, timeout=15)
+        self.assertIsNotNone(r, "guard-bash still running after 15 s on 1000 dotted tokens")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+
 class RealPath(PluginCopyCase):
     """0020 S6 (AC-6): `real_path` in lib.sh resolves paths without GNU `realpath -m` (BusyBox and macOS lack it) and
     without Python: symlinks followed, the existing part resolved physically, a missing tail normalised; a loop, a bad
