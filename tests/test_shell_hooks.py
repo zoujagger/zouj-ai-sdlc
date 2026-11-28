@@ -1986,6 +1986,59 @@ class TestLockForms(PluginCopyCase):
         self.assertEqual(r.returncode, 0, r.stderr)
 
 
+class MessagesAndScan(PluginCopyCase):
+    """0020 S36 (review round 7): list-match blocks echo at most 200 bytes of a long path; the credential scan's own
+    failure blocks (G-FAIL-05) instead of reading as "no credential"; guard-bash's bound names a word, not a path."""
+
+    deep = "d/" * 1900  # about 3.8 KB: under the 4096-byte input bound
+
+    def assertShort(self, r):
+        self.assertLess(len(r.stderr.encode()), 1024, f"{len(r.stderr)} characters of stderr")
+        self.assertIn("\u2026", r.stderr)
+
+    def test_list_match_blocks_echo_short_paths(self):
+        lock = self.root / ".aiops" / "state" / "test-lock"
+        (self.root / ".aiops" / "config" / "protected-paths").write_text("locked/* human-owned\n")
+        cases = [
+            ("G-SEC-06", "guard-read.sh", {"tool_name": "Glob", "tool_input": {"pattern": self.deep + "*.pem"}}, False),
+            ("G-SEC-04", "guard-files.sh", {"tool_name": "Write", "tool_input": {"file_path": self.deep + ".env", "content": "x"}}, False),
+            ("G-FILE-04", "guard-files.sh", {"tool_name": "Write", "tool_input": {"file_path": "locked/" + self.deep + "x.yml", "content": "x"}}, False),
+            ("G-TEST-02", "guard-tests.sh", {"tool_name": "Write", "tool_input": {"file_path": "tests/" + self.deep + "x.py", "content": "x"}}, True),
+            ("G-TEST-02", "guard-bash.sh", {"tool_name": "Bash", "tool_input": {"command": "echo x > tests/" + self.deep + "x.py"}}, True),
+        ]  # fmt: skip
+        for rid, hook, payload, locked in cases:
+            with self.subTest(f"{rid} {hook}"):
+                if locked:
+                    lock.write_text("")
+                try:
+                    r = self.guard(hook, payload, timeout=15)
+                finally:
+                    if locked:
+                        lock.unlink()
+                self.assertIsNotNone(r)
+                self.assertId(r, hook.removesuffix(".sh"), rid)
+                self.assertShort(r)
+
+    def test_credential_scan_failure_blocks(self):
+        write = {"tool_name": "Write", "tool_input": {"file_path": "src/app.py", "content": "x = 1"}}
+        self.assertEqual(self.guard("guard-files.sh", write).returncode, 0)  # control
+        self.stub("grep", 3)
+        r = self.guard("guard-files.sh", write)
+        self.assertId(r, "guard-files", "G-FAIL-05")
+        self.assertIn("the credential scan failed (exit 3)", r.stderr)
+        self.stub("grep", 1)  # grep's own "no match"
+        r = self.guard("guard-files.sh", write)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_guard_bash_long_word_wording(self):
+        (self.root / ".aiops" / "state" / "test-lock").write_text("")
+        cmd = "echo " + "y" * 8192 + " > src/app.py"
+        r = self.guard("guard-bash.sh", {"tool_name": "Bash", "tool_input": {"command": cmd}}, timeout=30)
+        self.assertIsNotNone(r)
+        self.assertId(r, "guard-bash", "G-FAIL-05")
+        self.assertIn("a word of the command is too long to check (over 4096 bytes)", r.stderr)
+
+
 class RealPath(PluginCopyCase):
     """0020 S6 (AC-6): `real_path` in lib.sh resolves paths without GNU `realpath -m` (BusyBox and macOS lack it) and
     without Python: symlinks followed, the existing part resolved physically, a missing tail normalised; a loop, a bad
