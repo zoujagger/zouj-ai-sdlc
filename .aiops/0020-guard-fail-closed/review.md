@@ -1,158 +1,179 @@
 ---
 id: 0020
 verdict: CHANGES_REQUESTED   # PASS | CHANGES_REQUESTED (the human still decides the merge)
-commit: 588f7ec8a1ef86bdef540480cf50c45f7238a42b
-score: 86/100
+commit: 245b4f700ba7d0a9ce50dff1624b4b5d22d7b99e
+score: 89/100
 reviewers: verifier, code-reviewer, security-reviewer
-created: 2026-11-27
+created: 2026-11-28
 ---
 
 # Review: Bash guards fail closed on internal errors (F8)
 
-<!-- State 5 PRE-REVIEW, round 6. Written from the reports of three fresh-context reviewers (verifier, code-reviewer,
-     security-reviewer), run in parallel as separate subagents, each given only the intent folder and the base commit
-     f2e909f, read-only. The verifier re-ran the Bash 3.2 verification in Docker. The symlink-chain MEDIUM and the
-     guard-bash LOW were reproduced by the implementing session before this file was written.
-     Rounds 1-5: CHANGES_REQUESTED 71, 80, 90; PASS 96; CHANGES_REQUESTED 93 (c5056b2). -->
+<!-- State 5 PRE-REVIEW, round 7. Written from the reports of three fresh-context reviewers (verifier, code-reviewer,
+     security-reviewer), run in parallel as separate subagents, each given only the intent folder and the base
+     (main, merge-base f2e909f), read-only, and told to ignore the round-6 review. The extglob backtracking behind the
+     HIGH was reproduced by the reviewing session (2.18 s at 22 characters, about ×3 per 2 more) before this file was
+     written. Rounds 1-6: CHANGES_REQUESTED 71, 80, 90; PASS 96; CHANGES_REQUESTED 93, 86. -->
 
 ## Summary
-**CHANGES_REQUESTED, 86/100.** S24's 4096-byte bound closes the route round 5 tested (one long input: a 200 KB Read now
-blocks in 0.07 s, where the base allowed it after 14.8 s), and AC-1 to AC-5 are met on Bash 3.2 and bash 5.3. **But all
-three reviewers found, and the implementing session reproduced, that the round-5 MEDIUM is only partly fixed:**
-- **The gap:** the bound checks the input, not the string the walk builds. A short path through a chain of up to 40
-  symlinks, each target about 4 KB, grows `real_path`'s `rest` back to about 160 KB.
-- **The effect:** the quadratic walk again runs for minutes, the hook times out, and the call goes through. The base
-  stays linear.
-- **The spec:** E7 says the bound "closes that route", which is false.
+**CHANGES_REQUESTED, 89/100.** Round 7 (S27-S32) closes every route that round 6 found:
+- **Link chains:** the 8192-byte walk budget holds a 40-link chain to 0.2-0.74 s.
+- **Long inputs:** the raw-input bound stops them before any path work.
+- **The test lock:** `guard-bash` reads each test-paths list once, so its cost per token is linear (about 0.35 ms).
 
-The security reviewer also found a LOW regression from S9/S14: with the `/fix` test lock set, `guard-bash` spends about
-8× more time per command token, so a long command can time out the `G-TEST-02` check. Neither finding is CRITICAL or
-HIGH, but this intent exists to close agent-triggered fail-open routes, and its own spec flag misstates one.
+AC-1 to AC-6 are met on Bash 3.2 (as uid 65534) and bash 5.3. The code-reviewer's differential fuzz found no
+regression: about 8000 paths against GNU `realpath -m`. The security reviewer's corpus agreed: 43 paths × 3 tool
+shapes, and nothing the base blocked is now allowed. Every path the diff adds blocks.
 
-Commands run by the reviewers: `make check` → `Ran 630 tests … OK (skipped=3)`, exit 0 (verifier, code-reviewer);
-`make validate` → passed (existing root `CLAUDE.md` warning); `bin/sdlc validate 0020` → 0 errors (6 ACs warning);
-**Bash 3.2** (verifier: `bash:3.2`, GNU bash 3.2.57 musl, no `realpath -m`, uid 65534, read-only export of HEAD) →
-`bash -n` OK, the six classes 85 OK, none skipped; bash 5.3 → 85 OK. Red commit 5be4bd6 re-run (code-reviewer) → 8
-failures, as its `Red:` line says.
+**But the security reviewer found a cheap timeout route the agent controls, and the E7 flag says no such route remains:**
+- **The route:** an agent-written extglob line in `.aiops/config/secret-paths`, in a repo that isn't initialized yet,
+  holds `guard-read` until the hook times out. The Grep then runs over `$HOME`.
+- **Its origin:** the route existed before this intent, but no residual records it.
+- **The spec:** E7 now says only "a slow enough host or filesystem" can still time a guard out, which is false.
+
+A HIGH blocks PASS. Two pre-existing MEDIUMs are also unrecorded:
+- a missing shipped `defaults/` list counts as "no rules";
+- the `/fix` test lock can be bypassed through `..`.
+
+Commands run by the reviewers:
+- `make check` → `Ran 635 tests … OK (skipped=3)`, exit 0 (verifier, code-reviewer, reviewing session).
+- `make validate` → passed (the existing root `CLAUDE.md` warning).
+- `bin/sdlc validate 0020` → 0 errors (6 ACs warning).
+- **Bash 3.2** (verifier): Docker `bash:3.2`, GNU bash 3.2.57 (musl), no `realpath -m`, uid 65534, a read-only
+  `git archive` of HEAD. `bash -n` was OK, and the six classes gave 90 OK with none skipped.
 
 ## Spec conformance
 | AC | Verdict | Evidence (tests/test_shell_hooks.py:line) |
 |---|---|---|
 | AC-1 | ✅ met | `GuardFailClosed` :1208, :1213, :1220, :1238, :1308, :1331, :1339, :1345, :1351, :1360, :1369, :1376, signals :1429; Bash 3.2 and bash 5.3 |
-| AC-2 | ✅ met | `PatternListErrors` :1572-:1819 |
+| AC-2 | ✅ met | `PatternListErrors` :1572-:1819 (status contract, mode 000, FIFO, devices, sparse 2 GB, 1 MiB boundary, every call site × plugin and project list with a readable control); test-lock 4000 tokens :2336 |
 | AC-3 | ✅ met | `ParserStatus` :1476, :1486 |
-| AC-4 | ✅ met | :1243, :1256, :1391, :1704, :1709, :2162, :2328 |
-| AC-5 | ✅ met | `make check`, `make validate`, `bash -n`, the classes under Bash 3.2 (verifier) and bash 5.3 |
-| AC-6 | ⚠️ partial | all tests pass, incl. S24's `test_path_walk_is_bounded` :2226 and `test_guard_long_inputs_block_quickly` :2251 (a 200 KB Read, Glob, Grep `glob` and Write → `G-FAIL-05` within 15 s). Its wording on long inputs holds; the purpose its amendment states (no path guard held until the hook times out) does not, through a symlink chain (Security) |
+| AC-4 | ✅ met | :1243, :1256, :1391, :1704, :1709, :2162, :2447 |
+| AC-5 | ✅ met | `make check`, `make validate`, `bash -n`, the six classes under Bash 3.2 (verifier) and bash 5.3 |
+| AC-6 | ✅ met | `RealPath` :1895-:2431: the resolution table vs GNU `realpath -m`, the failure rows, byte counting, the 4096-byte input bound :2226, :2370, the 8192-byte link budget :2281, :2293, the raw-input bound :2310, truncated echoes :2354 |
+
+Verifier's own fault probes, identical on both shells, all blocked as specified:
+- a failing `head`, `wc`, `dirname` (exit 127) or `readlink`;
+- a Write through a repo link to `~/.bashrc`;
+- a project `secret-paths` with mode 000, or linked to `/dev/zero`;
+- a Read of `/dev/fd/0`.
 
 ## Security
-Security reviewer: **FAIL on the same grounds as round 5 (0 CRITICAL/HIGH), 19/25.** Checked and fine:
-- **The bound itself:** counted in bytes in both functions (4205 bytes in 2105 characters refused under C.UTF-8), and
-  applied before the walk in both modes.
-- **The other loops are linear:** `rel_path`, `glob_match`, `list_absent`, `json_get` and `secret_scan` grow linearly
-  at the sizes an agent can send (but see the LOW on `rel_path`).
-- **No new allow:** a preset allow flag, an exported `_guard_allow` or an allow in a subshell authorizes nothing.
-- **No secret contents in messages:** messages echo only the agent's own input, never link targets or file contents.
+Security reviewer: **FAIL, 19/25.** No new finding against the base. One HIGH and one MEDIUM, both pre-existing, are
+unrecorded, and the HIGH contradicts E7.
 
-- **[MEDIUM] NEW against the base (open since S6; S24 closed only the direct route): a symlink chain re-grows the walk.**
-  - **Location:** `hooks/lib.sh:230`. `rest="$t${rest:+/$rest}"` puts each link target in front of what is left, with no
-    length check; the 40-link cap allows about 40 × 4 KB.
-  - **Callers:** `guard-read.sh:52-54` makes two walks per field (four for Grep with `path` and `glob`);
-    `guard-files.sh:64-66` makes two.
-  - **Scenario:** the agent creates `L1..L40` with plain `ln -s` in `/tmp`, where `L_i` points to `L_{i+1}/` followed
-    by about 4 KB of `x/../`. Then it Reads `/tmp/d/L1/.env`. The kernel resolves it in one step.
-  - **Measured:**
-
-    | Who | What | HEAD | Base |
-    |---|---|---|---|
-    | implementing session | `real_path`, 5/10/15 links | 1.6/5.9/16.2 s | — |
-    | verifier | guard-read, 5/10/20/40 links | 2.8/11.7/45.8/204 s | 40 links: 0.27 s |
-    | verifier | guard-files, 40 links | 167 s | 0.34 s |
-    | verifier | Read of a fake `~/.ssh` key through 40 links | `G-SEC-06` only after 143 s | 0.28 s |
-    | security reviewer | Read of a fake `.env` under a 60 s hook timeout | rc 124: killed, the call goes through | rc 2, `G-SEC-06` |
-    | security reviewer | Grep through the chain | 389 s | — |
-
-  - **Fix:** a budget on everything the walk consumes, not only the input. A per-splice limit of 4096 bytes isn't
-    enough on its own: the worst walk under the bound takes about 0.3 s, so 40 splices give about 12 s per call and
-    about 48 s for a Grep. So either cap the input plus all spliced targets together (for example 8192 bytes), or make
-    the walk linear. Test with a chain of 20-40 links of about 4 KB targets, guard-read (Read, and Grep with `path` and
-    `glob`) and guard-files, each under a 15 s bound. Correct E7, the S26 claim and the CHANGELOG.
-- **[LOW] NEW against the base (from S9/S14): `guard-bash` under the test lock calls `is_test_path` once per command
-  token**, and each call now runs `head | wc` and `cat` on each test-paths list (`hooks/guard-bash.sh:107-117`,
-  `hooks/lib.sh:76-81`).
-  - **Reproduced** by the implementing session, 500 tokens: base 0.9 s, HEAD 7.3 s, both `G-TEST-02`. The security
-    reviewer measured 4000 tokens (about 25 KB): base 11 s, HEAD killed at 60 s, so the write into the test file goes
-    through.
-  - **Fix:** read and size-check each test-paths list once per run, or refuse above a token cap with `G-FAIL-05`.
-- **[LOW] PRE-EXISTING, the same at the base: `rel_path` is quadratic** (`lib.sh:48`). guard-files calls it before the
-  bound (`guard-files.sh:35`): 2.1 s at 200 KB, 87 s at 1 MB; guard-tests takes 24 s at 500 KB, then allows. That size
-  is probably beyond one model output, but E7's "closes that route" overstates it. → Bound the raw input in the guards
-  before any path work, or record it.
+- **[HIGH] PRE-EXISTING, unrecorded, contradicts E7: an agent-written extglob line hangs `guard-read` and
+  `guard-files`.**
+  - **Location:** `hooks/lib.sh:90-101`. `match_list` runs `[[ "$rel" == $glob ]]`, reached from `config_match`
+    (`lib.sh:141-146`) at `guard-read.sh:63` and `guard-files.sh:42`.
+  - **Cause:** `[[ == ]]` matches extglob operators even with `shopt extglob` off, and extglob backtracks
+    exponentially:
+    - `*(?|??|???)*(?|??|???)!` took 2.7 s at 22 characters and more than 30 s at 27 (security reviewer);
+    - the reviewing session measured 0.05 s, 0.65 s and 2.18 s at 16, 20 and 22 characters.
+  - **Scenario:** the repo has no `.aiops/` yet, so the gates are dormant while the secret guards are on.
+    1. The agent Writes `.aiops/config/secret-paths` with that line. Nothing blocks it: protected-paths applies
+       only once `.aiops/` exists.
+    2. The agent calls Grep `{pattern: "PRIVATE", path: "~/./././././.", output_mode: "content"}`.
+    3. The raw candidate misses the defaults, so `config_match` reaches the project list and hangs before
+       `secret_scan` can raise `G-SEC-03`.
+    4. The hook times out, and the Grep reads `~/.ssh`.
+  - **Measured:** `timeout 90` gave rc 124 after 90 s on both HEAD and base. With the list removed, the same call
+    gave rc 2 (`G-SEC-03`) in 0.18 s.
+  - **Fix:** in `read_list`, refuse a line holding `?(`, `*(`, `+(`, `@(` or `!(` with status 2 (`G-FAIL-06`).
+    Alternatively, ignore `.aiops/config/*` while the repo isn't initialized. Also run the defaults, for every
+    candidate, and `secret_scan` before any project list. Test it with that line under a 15 s bound. Either way,
+    correct E7.
+- **[MEDIUM] PRE-EXISTING, unrecorded: the `/fix` test lock can be bypassed through `..`.**
+  - **Location:** `guard-tests.sh:38-48` and `guard-bash.sh:117-119` match the unnormalised `rel` against test-paths.
+  - **Repro:** with the lock set, an Edit of `tests/test_x.py` gives rc 2. An Edit of `src/../tests/test_x.py`, its
+    absolute form, or `sed -i … src/../tests/test_x.py` gives rc 0.
+  - **Fix:** match `lexical_path` (and the `real_path` form) relative to the root, as guard-files already does for
+    the plugin and toolchain checks. Or record it as a residual.
+- **[MEDIUM] PRE-EXISTING (code-reviewer): a missing shipped `defaults/<list>` counts as "no rules".**
+  - **Location:** `hooks/lib.sh:77-79`, `:141-145`.
+  - **Effect:** `read_list` returns 1, so every secret, toolchain and test-lock rule turns off. The same happens when
+    `CLAUDE_PLUGIN_ROOT` points elsewhere: lib.sh comes from `dirname $0`, but the lists are read from `PLUGIN_ROOT`.
+  - **Repro:** with `defaults/secret-paths` removed, Read and Write of `.env` both give rc 0.
+  - **Agent reach:** small, since G-TOOL-01 and the plugin-root write guard protect those files. It is mostly a broken
+    install that fails open, which goes against the intent's "unexpected = block". AC-2 exempts only *optional*
+    lists.
+  - **Fix:** in `$PLUGIN_ROOT/defaults/`, treat absence as status 2 (`G-FAIL-06`), with a test.
+- **[LOW] PRE-EXISTING:** the `G-SEC-06` and `G-SEC-04` messages (`guard-read.sh:66`, `guard-files.sh:45`) echo the
+  path uncut: a 3.9 KB Glob gave 4100 bytes on stderr. → Wrap them with `short_path`.
+- **[LOW] PRE-EXISTING (verifier):** the credential scan at `guard-files.sh:95` reads a `grep` failure as "no match".
+  With a `grep` stub that exits 3, the Write is allowed on both shells. → Use `G-FAIL-05` on status ≥ 2, or record it
+  for the future intent.
 
 | Flag | Mitigated? | Evidence |
 |---|---|---|
-| More blocks in a broken environment | Yes | unchanged |
-| E7 (timeouts; list swap; long path) | **No: misstated** | "the 4096-byte bound closes that route" is false through a link chain (MEDIUM) and for MB-scale input to `rel_path` (LOW); the swap race is stated truthfully |
-| macOS unverified | Not verifiable | Bash 3.2 would likely be slower, which worsens the MEDIUM |
-| Residual "absent" misreads | As described | unchanged |
-| Bash 3.2 status-0 fatal exits | Yes | unchanged |
-| Time of check vs time of use | Stated truthfully | unchanged |
-| Signals | Stated truthfully | a single TERM → 2 in every timeout run |
-| Two path forms | Yes | unchanged |
-| Not exhaustive (`/proc`, 1024, pattern mode, 4096) | Partly | the input is bounded in bytes; the link-expanded length is not |
-| W17, `~`, whitespace, `notebook_path`, (c)-(h) | Recorded | (h) added truthfully |
-| No secret printed | Yes | no file contents in any message |
+| More blocks in a broken environment | Yes | broken lib, `set -u`, closed stderr → rc 2, `G-FAIL-05` |
+| E7 (timeouts) | **No: misstated** | the round-6 routes are closed as measured, but the extglob list (HIGH) still holds a guard past the timeout |
+| macOS unverified | n/a (stated) | not tested |
+| Residual "absent" misreads | As stated | the shipped-list case (MEDIUM) isn't covered by the wording |
+| Bash 3.2 status-0 exits | Yes | explicit-allow probe rc 2; Bash 3.2 classes green (verifier) |
+| Time of check vs time of use | Stated truthfully | deferred |
+| Signals | Stated truthfully | TERM → `G-FAIL-05`; a hook timeout still allows (g) |
+| Two path forms | Yes | differential corpus: only extra blocks |
+| Not exhaustive (`/proc`, 1024, 4096, 8192) | Yes | `procself/...` → `G-FAIL-05` |
+| W17, (c)-(i) | Recorded | the test-lock `..` bypass is missing from the list |
+| No secret printed | Yes | no file contents in any new message |
 
 ## Plan conformance
-- S24-S26 match the diff: green commit 7957165 changed only `hooks/lib.sh`; the S25 docs and the S26 results (with the
-  comment-only 7859417) are logged. Since approval (0ae04aa, 6b01f12), plan.md changed only in ticks and the Deviation
-  log, and spec.md not at all. No out-of-scope file, no unlogged deviation.
-- Round-5 findings:
-  - quadratic walk MEDIUM: **partly fixed** (direct input closed; link chain open);
-  - (h): **recorded**;
-  - the AC-6 test-definition MINOR: **fixed**;
-  - the CHANGELOG pattern NIT: **fixed**.
-- [MINOR] `hooks/lib.sh:187`, `:240`: a refused 200 KB input is printed in full twice on stderr (`can't resolve …` and
-  `path_error`), about 400 KB back into the session. → Truncate the echoed path, for example to 200 bytes plus "…".
-- [MINOR] Mutants that survive (verifier, code-reviewer): `LC_ALL=C` removed from `lexical_path`, and `lexical_path`'s
-  limit moved to 4097. Harmless today, since `real_path` runs first on the same input in both guards. → Add a boundary
-  and a multi-byte row for `lexical_path`, or accept.
-- [NIT, fails closed] The lexical form passes `lexical_path`'s absolute output (root plus input) to `real_path`, so a
-  relative input just under 4096 bytes can be refused under a long project root. → State it in R-11, or accept.
-- [NIT] `path_error`'s Procedure (`lib.sh:240`) names "1024 bytes or more" but not the 4096-byte bound; the reason line
-  above it does.
+- **Steps:** S1-S32 are all ticked, and the commits match each Step's Files list (code-reviewer).
+- **Deviation log (30 entries):** it covers every change outside the plan:
+  - the README and docs/sdlc.md rows (S4);
+  - `defaults/rules` (S3, S15);
+  - the S6/S7 test changes and the S8 `..` simplification;
+  - S29's inlined `rel_path` and read-first order;
+  - S30's `short_path` UTF-8 back-off;
+  - S28's tokenizer, descoped as (i).
+- **Scope:** the diff holds only the expected files. No inline `=~` was added in `hooks/`, and no Python was added to
+  path resolution.
+- **Round-6 fixes:**
+  1. Walk budget: **fixed**.
+  2. Test-lock list read: **fixed**.
+  3. Raw-input bound: **fixed**.
+  4. Truncated echoes, `lexical_path` rows and NITs: **fixed**.
+- [MINOR] `_guard_exit` (`[[ $rc == 2 ]] && return 0`): an internal failure that itself exits 2 blocks with nothing on
+  stderr. Repro: a `tr` stub that exits 2. This breaks CLAUDE.md rule 2 in that corner. → Set a `_guard_blocked` flag
+  in `block`/`list_error`/`path_error`/`fail_closed`, and have the trap print `G-FAIL-05` without it. Or record it.
+- [MINOR] `guard-files.sh:68-88` resolves `home_real` and every writable PATH directory again for each target form
+  (0.26 s with 26 entries). → Resolve them once before the loop.
+- [MINOR] `guard-bash.sh:89`: under the test lock, `path_bound` also refuses non-path words over 4096 bytes, and the
+  message calls them paths. R-12 accepts the block. → Fix the wording.
+- [NIT] `lib.sh:57-68`: when `.aiops` is a regular file or a broken link, every call blocks with `G-FAIL-06`, and the
+  Procedure doesn't name that ancestor case.
 
 ## Test-first evidence
-| Step | Red (tests only) | Green | Red re-run (reviewers) |
-|---|---|---|---|
-| S1-S23 | as in rounds 1-5 | | ✅ (rounds 1-5) |
-| S24 | 5be4bd6 (`Red:` line: 8 failures) | 7957165 | ✅ 8 failures (code-reviewer) |
-| S25, S26 | docs, verification | 9354c46, 7859417, 588f7ec | n/a |
-
-The green commit touches no test file. Mutants of the S24 code (verifier):
-
-| Mutant | Failures |
-|---|---|
-| Bound removed from `real_path` | 7 |
-| Bound removed from `lexical_path` | 1 |
-| `real_path` limit moved to 4097 | 1 |
-| `lexical_path` limit moved to 4097 | survives |
-| `LC_ALL=C` removed from `lexical_path` | survives |
+- **Red before green:** every one of the 21 commits that touch `hooks/` (S1-S30) has a `test(hooks): … (0020 Sn, red)`
+  commit before it for the same step (code-reviewer). The one exception is 7859417 (S26), a comment re-wrap.
+- **Mutation as red evidence:** S21 and the test-only `lexical_path` rows in S30, as logged.
+- **Missing trailers:** the S17 and S18 red commits (128c51e, 102962e) have no `Red:` trailer. This is logged and was
+  reproduced independently.
+- **Test gap (verifier):** AC-2's "the read fails after the open" has no direct test. The code handles it
+  (`cat < file || return 2`).
 
 ## Score
 | Dimension | Weight | Score | Notes |
 |---|---|---|---|
-| Spec conformance | 40 | 36 | AC-6 partial: the timeout route is open through links, and E7 says it is closed |
-| Security | 25 | 18 | security reviewer proposed 19; −1 for the reproduced guard-bash LOW regression |
-| Test quality & test-first | 20 | 18 | clean red-then-green; no link-chain test; two `lexical_path` mutants survive |
-| Plan conformance | 10 | 10 | all steps and deviations logged; round-5 items addressed |
-| Maintainability | 5 | 4 | the bound sits on the input, not the walk; refused inputs echoed twice in full |
-| **Total** | 100 | **86** | CHANGES_REQUESTED |
+| Spec conformance | 40 | 37 | every AC met; the E7 flag states a closed route that is open (HIGH); the shipped-list case falls outside AC-2's "optional" wording |
+| Security | 25 | 19 | security reviewer's score: one HIGH and one MEDIUM, both pre-existing and unrecorded; no regression; code-reviewer proposed 22 |
+| Test quality & test-first | 20 | 19 | strong fault injection with controls, Bash 3.2 green; −1 for the S17/S18 trailers and the post-open read gap |
+| Plan conformance | 10 | 10 | all steps and deviations logged; round-6 fixes done |
+| Maintainability | 5 | 4 | the trap block copied into five guards (needed); the duplicated walks in guard-files; dense lib.sh comments |
+| **Total** | 100 | **89** | CHANGES_REQUESTED: a HIGH finding |
 
 ### Fixes required before the next review
-1. Bound the whole walk (the input plus every spliced link target, or a linear walk), tested with a long link chain
-   through guard-read (Read; Grep with `path` and `glob`) and guard-files, each within 15 s; correct E7, the S26 claim
-   and the CHANGELOG.
-2. guard-bash under the test lock: read each test-paths list once per run, or cap the tokens; test a long command.
-3. Bound the raw path input in the guards before `rel_path`, or record the MB-scale `rel_path` case in E7.
-4. MINOR: truncate echoed inputs; `lexical_path` boundary and multi-byte rows; NITs (R-11 wording, `path_error`).
+1. **HIGH:** keep extglob in a pattern list from holding a guard.
+   - **The fix:** refuse lines with `?(`, `*(`, `+(`, `@(` or `!(` (`G-FAIL-06`), or ignore `.aiops/config/*` until
+     `.aiops/` is initialized.
+   - **The test:** that line in a project `secret-paths`, through guard-read (Read, and Grep with `path`) and
+     guard-files, each under 15 s.
+   - **The spec:** correct E7 and the CHANGELOG.
+   - **The alternative:** if you'd rather not fix it in 0020, record it as a residual with a truthful E7 and decide
+     whether it is acceptable. The rule needs no HIGH for PASS.
+2. **MEDIUM (test lock `..`):** match the normalised path in guard-tests and guard-bash, or record it with (c)-(i).
+3. **MEDIUM (missing shipped list):** make an absent `$PLUGIN_ROOT/defaults/*` list fail closed (`G-FAIL-06`), or
+   record it.
+4. **LOW / MINOR:** `short_path` in `G-SEC-06`/`G-SEC-04`; the credential-scan `grep` status; a message for an
+   internal exit 2; one resolve of the PATH directories; the R-12 wording.
