@@ -113,7 +113,7 @@ if [[ -f "$(test_lock "$root")" ]] && [[ "$c" =~ $re_write_op ]]; then
   for tok in "${toks[@]}"; do
     tok=${tok#\'}; tok=${tok%\'}; tok=${tok#\"}; tok=${tok%\"}; tok=${tok#>}
     [[ -n "$tok" ]] || continue
-    path_bound guard-bash "$tok"   # before the prefix strip and the list match (0020 S28)
+    path_bound guard-bash "$tok" word   # before the prefix strip and the list match (0020 S28, S36: a word)
     rel=${tok#"$root"/}; rel=${rel#./}   # rel_path, without a subshell per token
     rc=1
     if match_list "$rel" <<<"$tp_default" >/dev/null || match_list "$rel" <<<"$tp_project" >/dev/null; then rc=0; fi
@@ -126,7 +126,7 @@ if [[ -f "$(test_lock "$root")" ]] && [[ "$c" =~ $re_write_op ]]; then
         fi ;;
     esac
     if (( rc == 0 )); then
-      block G-TEST-02 "test files are locked during /zouj-ai-sdlc:fix ($tok)" "change production code only; the approved failing test defines done."
+      block G-TEST-02 "test files are locked during /zouj-ai-sdlc:fix ($(short_path "$tok"))" "change production code only; the approved failing test defines done."
     fi
   done
 fi

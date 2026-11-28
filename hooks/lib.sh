@@ -287,9 +287,14 @@ short_path() {
 # path_bound <hook> <path>: block (G-FAIL-05) a raw path of more than 4096 bytes before any path work: rel_path and the
 # list matches are quadratic in their input too, and run before real_path's own bound (0020 S28). Only from a guard's
 # top level (path_error exits).
-path_bound() {
+path_bound() {   # [word]: a word of a shell command, which need not be a path (0020 S36)
   local LC_ALL=C   # bytes
   (( ${#2} <= 4096 )) && return 0
+  if [[ "${3:-}" == word ]]; then
+    echo "BLOCKED [G-FAIL-05] by $1: a word of the command is too long to check (over 4096 bytes): '$(short_path "$2")', so it fails closed." >&2
+    echo "Procedure: split the command, or write long content to a file with the Write tool first. (details: \`sdlc why G-FAIL-05\`)" >&2
+    exit 2
+  fi
   printf "zouj-ai-sdlc: can't resolve '%s': the path is too long to check (over 4096 bytes)\n" "$(short_path "$2")" >&2
   path_error "$1" "$2"
 }

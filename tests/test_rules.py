@@ -143,7 +143,7 @@ class Coverage(unittest.TestCase):
             for n, line in enumerate(f.read_text().splitlines(), 1):
                 code = line.split("#", 1)[0]
                 if re.search(r"(^|[;&|]\s*|\s)block\s+\S", code) and "block()" not in code:
-                    self.assertRegex(code, r"block\s+(G-[A-Z]+-\d\d|\"'\$v'|\"\$@\")", f"{f.name}:{n}: {line.strip()}")
+                    self.assertRegex(code, r"block\s+(G-[A-Z]+-\d\d|\"'\$v'|\"'\$\(short_path \"\$v\"\)'|\"\$@\")", f"{f.name}:{n}: {line.strip()}")
         src = (ROOT / "lib" / "sdlc_engine" / "guards.py").read_text()
         for m in re.finditer(r"_block\(\s*(?!rule_id)([^,]+),", src):
             self.assertRegex(m.group(1), r'^"G-[A-Z]+-\d\d"', m.group(0))

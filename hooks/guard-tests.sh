@@ -37,15 +37,6 @@ path=$(json_get tool_input.file_path <<<"$input") || fail_closed guard-tests $?
 [[ -z "$path" ]] || path_bound guard-tests "$path"   # before rel_path and the list match (0020 S28)
 rel=$(rel_path "$path" "$root")
 
-# Three forms, and any one blocks (0020 S35): the path as written, `..`/`.`/`//` removed as text (what Claude Code
-# writes), and the links followed (relative to the resolved root). A path that can't be resolved fails closed.
-lex="" phys="" root_real="$root"
-if [[ -n "$path" ]]; then
-  lex=$(cd "$root" && lexical_path "$path") || path_error guard-tests "$path"
-  root_real=$(real_path "$root") || path_error guard-tests "$root"
-  phys=$(cd "$root" && real_path "$path") || path_error guard-tests "$path"
-fi
-
 # check_form <path> <root>: block if it is the lock itself or a test path (never inside $(…): it exits).
 check_form() {
   local rc=0
@@ -60,7 +51,7 @@ check_form() {
   if (( rc > 1 )); then list_error guard-tests test-paths; fi
   if (( rc == 0 )); then
     {
-      echo "BLOCKED [G-TEST-02] by guard-tests: '$rel' is a test file and tests are locked during this fix."
+      echo "BLOCKED [G-TEST-02] by guard-tests: '$(short_path "$rel")' is a test file and tests are locked during this fix."
       echo "Reason: the approved failing test defines done; changing it would hide the bug."
       echo "Procedure: change production code only. If the test itself is wrong, stop and ask the human to re-approve it. (details: \`sdlc why G-TEST-02\`)"
     } >&2
@@ -68,7 +59,15 @@ check_form() {
   fi
   return 0
 }
+# Three forms, and any one blocks (0020 S35): the path as written (first, so a plain test path never needs resolving:
+# S36), `..`/`.`/`//` removed as text (what Claude Code writes), and the links followed (relative to the resolved
+# root). A path that can't be resolved fails closed.
 check_form "$path" "$root"
-[[ -z "$lex" ]] || check_form "$lex" "$root"
-[[ -z "$phys" ]] || check_form "$phys" "$root_real"
+if [[ -n "$path" ]]; then
+  lex=$(cd "$root" && lexical_path "$path") || path_error guard-tests "$path"
+  check_form "$lex" "$root"
+  root_real=$(real_path "$root") || path_error guard-tests "$root"
+  phys=$(cd "$root" && real_path "$path") || path_error guard-tests "$path"
+  check_form "$phys" "$root_real"
+fi
 _guard_allow

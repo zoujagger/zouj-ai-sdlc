@@ -2516,7 +2516,8 @@ class RealPath(PluginCopyCase):
                 r = self.guard(hook, payload, timeout=15)
                 self.assertIsNotNone(r, "the guard was still running after 15 s")
                 self.assertId(r, hook.removesuffix(".sh"), "G-FAIL-05")
-                self.assertIn(too_long, r.stderr)
+                # guard-bash's token need not be a path: its wording says "a word" (0020 S36)
+                self.assertIn("a word of the command is too long" if hook == "guard-bash.sh" else too_long, r.stderr)
         with self.subTest("a 4096-byte file_path isn't refused by the bound"):
             at = "a/" * 2046 + "x.py"
             self.assertEqual(len(at), 4096)

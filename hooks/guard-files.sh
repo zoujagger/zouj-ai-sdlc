@@ -42,13 +42,13 @@ if ! secret_template "$rel"; then
   rc=0; hit=$(config_match "$rel" "$root" secret-paths) || rc=$?   # 2: the list can't be read (0020)
   if (( rc > 1 )); then list_error guard-files secret-paths; fi
   if (( rc == 0 )); then
-    block G-SEC-04 "'$rel' is secret material (${hit#* })." "use env vars / the secret manager; document names in .env.example."
+    block G-SEC-04 "'$(short_path "$rel")' is secret material (${hit#* })." "use env vars / the secret manager; document names in .env.example."
   fi
   if aiops_enabled "$root"; then
     rc=0; hit=$(config_match "$rel" "$root" protected-paths) || rc=$?
     if (( rc > 1 )); then list_error guard-files protected-paths; fi
     if (( rc == 0 )); then
-      block G-FILE-04 "'$rel' is protected (${hit#* })." "propose the change in chat; a human edits protected files."
+      block G-FILE-04 "'$(short_path "$rel")' is protected (${hit#* })." "propose the change in chat; a human edits protected files."
     fi
   fi
 fi
@@ -92,8 +92,13 @@ if [[ -n "$path" ]]; then
 fi
 
 # Credential patterns: scan the raw payload so content, new_string, and MultiEdit edits are all covered.
-if grep -qE -- '-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16}|sk-ant-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{36}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}' <<<"$input"; then
+re_credential='-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16}|sk-ant-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{36}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}'
+rc=0; grep -qE -- "$re_credential" <<<"$input" || rc=$?   # 1 is grep's "no match"; anything else is its failure (0020 S36)
+if (( rc == 0 )); then
   block G-SEC-05 "content looks like a credential." "use env vars / the secret manager instead."
+fi
+if (( rc > 1 )); then
+  block G-FAIL-05 "the credential scan failed (exit $rc), so it fails closed." "tell the human; check that grep works."
 fi
 
 _guard_allow

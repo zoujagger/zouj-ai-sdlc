@@ -63,7 +63,7 @@ for field in $fields; do
     rc=0; hit=$(config_match "$rel" "$root" secret-paths) || rc=$?   # 2: the list can't be read (0020)
     if (( rc > 1 )); then list_error guard-read secret-paths; fi
     if (( rc == 0 )); then
-      block "'$v' is secret material (${hit#* })"
+      block "'$(short_path "$v")' is secret material (${hit#* })"
     fi
   done
 done
