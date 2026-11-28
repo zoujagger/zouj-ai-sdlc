@@ -1873,6 +1873,41 @@ done
                     self.assertIn(name, r.stderr)
                     self.assertIn(f"the pattern list '{name}' can't be used", r.stderr)  # 0020 S15, S33 wording
 
+    def test_missing_shipped_list_fails_closed(self):
+        """0020 S34 (review round 7): a shipped defaults/<list> that is absent (a partial install, a CLAUDE_PLUGIN_ROOT
+        naming another directory) is an error at every call site, never "no rules"."""
+        self.assertEqual(self.status("config_match", "README.md", str(self.root), "secret-paths")[0], 1)  # control
+        (self.plugin / "defaults" / "secret-paths").unlink()
+        self.assertEqual(self.status("config_match", "README.md", str(self.root), "secret-paths")[0], 2)
+        self.assertEqual(self.status("config_match", ".env", str(self.root), "secret-paths")[0], 2)
+        for payload, hook in (
+            ({"tool_name": "Read", "tool_input": {"file_path": ".env"}}, "guard-read.sh"),
+            ({"tool_name": "Write", "tool_input": {"file_path": ".env", "content": "x"}}, "guard-files.sh"),
+        ):
+            with self.subTest(f"{hook} .env"):
+                r = self.guard(hook, payload)
+                self.assertId(r, hook.removesuffix(".sh"), "G-FAIL-06")
+                self.assertIn("the plugin's own list must exist", r.stderr)
+
+    def test_missing_shipped_list_at_every_call_site(self):
+        import shutil
+
+        for label, hook, name, payload, setup in self.call_sites():
+            with self.subTest(label):
+                if setup:
+                    setup()
+                f = self.plugin / "defaults" / name
+                saved = pathlib.Path(self._plug.name) / f"saved-{name}"
+                control = self.guard(hook, payload)
+                self.assertEqual(control.returncode, 0, f"control (list present) must allow: {control.stderr}")
+                shutil.move(f, saved)
+                try:
+                    r = self.guard(hook, payload)
+                finally:
+                    shutil.move(saved, f)
+                self.assertId(r, hook.removesuffix(".sh"), "G-FAIL-06")
+                self.assertIn(f"the pattern list '{name}' can't be used", r.stderr)
+
     def test_absent_project_lists_keep_todays_behaviour(self):
         """No .aiops/config/<list> (the default) and no .aiops/config/ at all: the guards decide as today."""
         cases = [
