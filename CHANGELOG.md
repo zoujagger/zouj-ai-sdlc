@@ -41,13 +41,26 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
     over 1 MiB block with `G-FAIL-06` before `cat` reads them; a FIFO, or a huge sparse list, used to hang the guard
     until the hook timed out (or read as an empty list).
   - **An empty `file_path`** (NotebookEdit has none) skips the path checks again, as before 0020.
+  - **Pattern lists holding an extglob operator** (`?(`, `*(`, `+(`, `@(`, `!(`, comments included) block with
+    `G-FAIL-06`: bash's `[[ == ]]` matches them even with `shopt extglob` off and backtracks exponentially, so an
+    agent-written `.aiops/config/secret-paths` in a repo not yet initialized held `guard-read` past the hook timeout
+    and a Grep over `~` went through (as before 0020). No shipped or scaffold list uses one.
+  - **A missing shipped list** (`defaults/<list>` in the plugin) blocks with `G-FAIL-06` instead of turning that list's
+    rules off (a partial install, or a `CLAUDE_PLUGIN_ROOT` naming another directory).
+  - **The `/fix` test lock** also matches a test file named through `..`, `./` or `//` (`src/../tests/test_x.py`), in
+    `guard-tests` and `guard-bash`, and `guard-tests` one reached through a repo symlink.
+  - **A guard that ends with exit 2 without printing a block** (a tool such as `grep` exiting 2 under `set -e`)
+    reports `G-FAIL-05` "exit 2", so every block names a reason and a procedure; the credential scan's own `grep`
+    failure blocks (`G-FAIL-05`) instead of reading as "no credential". List-match blocks (`G-SEC-06`, `G-SEC-04`,
+    `G-FILE-04`, `G-TEST-02`) echo at most 200 bytes of the path.
 
   Not covered: SIGKILL, a stream of signals or any signal other than a single TERM, INT or HUP (including one the
   agent sends to the guard processes), a pattern list swapped by another process between the guard's checks and its
   read (which can still hold the guard until the hook times out), a command of about 100 KB or more, which holds
   `guard-bash`'s secret-read scan past a 60 s hook timeout (its shell tokenizer is quadratic in the command's length;
-  as before 0020, to be fixed separately), and a hook that can't start or times out. Tested on Linux; macOS is not
-  verified yet.
+  as before 0020, to be fixed separately), a write through a repo symlink to a test file from `guard-bash` under the
+  test lock (it normalises `..` as text but doesn't follow links), and a hook that can't start or times out. Tested
+  on Linux; macOS is not verified yet.
 
 ## [0.2.1] - 2026-11-25
 

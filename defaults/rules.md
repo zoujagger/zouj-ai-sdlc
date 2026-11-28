@@ -267,7 +267,9 @@ Instead: tell the human; they fix the plugin (python3 >= 3.9) or run `/plugin di
 ## G-FAIL-05
 Why: a bash guard stopped on an unexpected error (a failing or missing command, an unset variable, a missing or
 broken `lib.sh`), exited 0 without explicitly allowing the call (`_guard_allow`; Bash 3.2 reports some fatal shell
-errors as status 0), was stopped by a signal (TERM, INT, HUP), or couldn't resolve the path it checks (a symlink
+errors as status 0), ended with exit 2 without printing a block (a tool such as `grep` or `jq` exiting 2 under
+`set -e`; also the credential scan's own `grep` failing), was stopped by a signal (TERM, INT, HUP), refused a word of
+a command over 4096 bytes under the test lock, or couldn't resolve the path it checks (a symlink
 loop, a parent that isn't a searchable directory, a newline, a link under `/proc` whose target depends on the process
 that reads it, a path whose resolved form reaches 1024 bytes, an input of more than 4096 bytes, or a path whose link
 targets make the walk exceed 8192 bytes). Claude Code would let the call through on any exit
@@ -279,11 +281,14 @@ missing `cat` or `readlink`).
 ## G-FAIL-06
 Why: a pattern list the guard consults (`defaults/<list>` in the plugin or `.aiops/config/<list>` in the repo) isn't a
 readable regular file: it can't be read (permissions), is a FIFO, a device or a directory (or a link to one), is over
-1 MiB, or its path can't be resolved (a dangling link, a loop, a parent that isn't a searchable directory). Reading it
-as "no patterns", or waiting on it until the hook times out, would let calls through that the list was meant to stop,
-so the guard blocks instead. An absent optional list still means no rule.
-Instead: tell the human; they replace the list with a readable regular file under 1 MiB, or fix its permissions or
-path. The message names the list.
+1 MiB, or its path can't be resolved (a dangling link, a loop, a parent that isn't a searchable directory). Also when
+it holds an extglob operator (`?(`, `*(`, `+(`, `@(`, `!(`, comments included), which bash matches even with
+`shopt extglob` off and can backtrack on until the hook times out, and when the plugin's own `defaults/<list>` is
+missing (a partial install or a wrong `CLAUDE_PLUGIN_ROOT`). Reading it as "no patterns", or waiting on it until the
+hook times out, would let calls through that the list was meant to stop, so the guard blocks instead. An absent
+optional (project) list still means no rule.
+Instead: tell the human; they replace the list with a readable regular file under 1 MiB without extglob operators,
+fix its permissions or path, or repair the plugin install. The message names the list.
 
 ## G-BASH-01
 Why: shells nested more than three deep can't be inspected, so the guard can't tell what they write.

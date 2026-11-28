@@ -461,7 +461,7 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
     before the first outside-repo form.
   - **Files:** `hooks/guard-files.sh`.
   - Covers: AC-4
-- [ ] **S39**: Docs.
+- [x] **S39**: Docs.
   - **Docs:** `CHANGELOG.md` (extglob lists refused, shipped lists required, the test lock's forms, the unflagged exit
     2, the credential scan status, short messages); `defaults/rules.md` `G-FAIL-05` and `G-FAIL-06`; `docs/enforcement.md`
     if its fail-closed paragraph needs it; `docs/architecture.md`'s threat-model rows if they describe list matching.
