@@ -117,6 +117,14 @@ if [[ -f "$(test_lock "$root")" ]] && [[ "$c" =~ $re_write_op ]]; then
     rel=${tok#"$root"/}; rel=${rel#./}   # rel_path, without a subshell per token
     rc=1
     if match_list "$rel" <<<"$tp_default" >/dev/null || match_list "$rel" <<<"$tp_project" >/dev/null; then rc=0; fi
+    case $tok in   # `..`, `/./` or `//`: also the form with them removed as text, from the root (0020 S35)
+      *..*|*/./*|*//*)
+        if (( rc != 0 )); then
+          lex=$(cd "$root" && lexical_path "$tok") || path_error guard-bash "$tok"
+          rel=${lex#"$root"/}
+          if match_list "$rel" <<<"$tp_default" >/dev/null || match_list "$rel" <<<"$tp_project" >/dev/null; then rc=0; fi
+        fi ;;
+    esac
     if (( rc == 0 )); then
       block G-TEST-02 "test files are locked during /zouj-ai-sdlc:fix ($tok)" "change production code only; the approved failing test defines done."
     fi

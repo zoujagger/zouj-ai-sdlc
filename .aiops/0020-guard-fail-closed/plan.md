@@ -423,7 +423,7 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
     match; `hooks/guard-bash.sh`: `tp_default`'s status 1 is an error.
   - **Files:** `tests/test_shell_hooks.py`, `hooks/lib.sh`, `hooks/guard-bash.sh`.
   - Covers: AC-2
-- [ ] **S35**: The test lock checks the normalised forms.
+- [x] **S35**: The test lock checks the normalised forms.
   - **Tests (red first):** with the lock set: Edit of `src/../tests/test_x.py`, of its absolute form, of
     `tests/./test_x.py` and of `tests//test_x.py`, and of `src/t/test_x.py` with `src/t` → `../tests` → `G-TEST-02`
     (guard-tests); `sed -i s/x/y/ src/../tests/test_x.py` and `tests//test_x.py` → `G-TEST-02` (guard-bash); 1000
