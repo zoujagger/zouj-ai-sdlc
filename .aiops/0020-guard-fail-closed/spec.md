@@ -42,7 +42,13 @@ approved-sha256: 2d6f046af5d8d8175bc5f70b4633e757d33e8bd7eb835c49b6b94be3b582164
      Amended an eighth time 2026-11-27 during S28: the shell tokenizer behind the secret-read scan
      (`lib/sdlc_engine/shell.py`) is quadratic in a command's length, so guard-bash times out on a command of about
      100 KB before its token loop runs, the same at the base; recorded as (i) for a separate intent, by zoujagger's
-     decision; S28's guard-bash case uses an 8 KB token. -->
+     decision; S28's guard-bash case uses an 8 KB token.
+     Amended a ninth time 2026-11-28 after review round 7 (ddd5d93, CHANGES_REQUESTED 89), by zoujagger's decision
+     ("fix the findings"): a pattern list holding an extglob operator is refused (R-3: `[[ == ]]` backtracks
+     exponentially on one, and an agent-written project list held guard-read past the hook timeout); a missing shipped
+     `defaults/` list fails closed (R-4, R-6); the test lock checks the lexical and physical forms (R-12); an internal
+     exit 2 without a block message becomes `G-FAIL-05` (R-1); the credential scan's `grep` errors fail closed, block
+     messages echo short paths, and `list_error` names every cause (R-7, R-12); E7 corrected. -->
 
 ## Summary
 Claude Code blocks a PreToolUse call only on exit 2; any other non-zero exit lets the call through. The five
@@ -57,12 +63,16 @@ EXIT trap as status 0, and `guard-files`/`guard-read` resolve paths with a porta
 ## Requirements
 - **R-1: explicit authorization at the boundary.** In `guard-bash.sh`, `guard-files.sh`, `guard-read.sh`,
   `guard-tests.sh` and `guard-deploy.sh`, directly after `set -euo pipefail` and **before**
-  `source "$(dirname "$0")/lib.sh"`, in this order: `_guard_allowed=0`;
-  `_guard_allow() { _guard_allowed=1; exit 0; }`; the EXIT trap `_guard_exit`. The trap:
-  - keeps status 2 (an intentional block);
+  `source "$(dirname "$0")/lib.sh"`, in this order: `_guard_allowed=0`; `_guard_blocked=0`;
+  `_guard_allow() { _guard_allowed=1; exit 0; }`; `_guard_block() { _guard_blocked=1; exit 2; }`; the EXIT trap
+  `_guard_exit`. Every intentional block ends with `_guard_block` (in the guards) or `_guard_blocked=1; exit 2` (in
+  `lib.sh`, which other hooks source too), after its message (0020 S37). The trap:
+  - keeps status 2 **only if `_guard_blocked` is 1** (an intentional block, whose message is already out); a status 2
+    without it (a tool such as `grep` or `jq` exiting 2 under `set -e`) is reported as `failed internally (exit 2)`
+    below, so every block names a reason and a procedure (CLAUDE.md rule 2);
   - keeps status 0 **only if `_guard_allowed` is 1**;
   - otherwise prints, to stderr, `BLOCKED [G-FAIL-05] by <hook>: the guard failed internally (exit N), so it fails
-    closed.` for a status `N` other than 0 and 2, or `BLOCKED [G-FAIL-05] by <hook>: the guard exited 0 without an
+    closed.` for a status `N` other than 0 (2 included, when unflagged), or `BLOCKED [G-FAIL-05] by <hook>: the guard exited 0 without an
     explicit allow, so it fails closed.` for an unauthorized 0, then
     `Procedure: tell the human; the plugin or its environment is broken (see the error above). (details: \`sdlc why
     G-FAIL-05\`)`, and exits 2;
@@ -71,7 +81,8 @@ EXIT trap as status 0, and `guard-files`/`guard-read` resolve paths with a porta
 
   Also before `source`: `trap '_guard_signal TERM' TERM`, and the same for `INT` and `HUP`. `_guard_signal <SIG>`
   prints `BLOCKED [G-FAIL-05] by <hook>: the guard was stopped by a signal (<SIG>), so it fails closed.` and the
-  `Procedure:` line (both `|| :`), then exits 2; the EXIT trap then sees 2 and adds nothing. SIGKILL can't be trapped.
+  `Procedure:` line (both `|| :`), sets `_guard_blocked=1`, then exits 2; the EXIT trap then sees a flagged 2 and adds
+  nothing. SIGKILL can't be trapped.
 
   The 8 intentional successes call `_guard_allow`: `guard-bash` ×2, `guard-files` ×1, `guard-read` ×1,
   `guard-tests` ×2, `guard-deploy` ×2. **C2:** no bare `exit 0` and no `exec` in the five guards; `_guard_allow`
@@ -93,20 +104,31 @@ EXIT trap as status 0, and `guard-files`/`guard-read` resolve paths with a porta
   loop reads `<<<"$content"`. Status contract: **0** match, **1** no match or absent, **2** read error. It is built
   from two parts (0020 S29): **`read_list <file>`** prints a list's content with those checks and statuses (1 and no
   output when absent), and **`match_list <rel>`** runs the loop on content given on stdin; `glob_match` is read then
-  match, unchanged for its callers.
+  match, unchanged for its callers. **`read_list`** also returns 2 for a list whose content holds an extglob operator
+  (`?(`, `*(`, `+(`, `@(` or `!(`), comments included (0020 S33): bash's `[[ == ]]` matches extglob operators even
+  with `shopt extglob` off, and backtracks exponentially on some (`*(?|??|???)*(?|??|???)!` takes seconds at 22
+  characters and minutes at 30), so an agent-written project list could hold a guard until the hook times out. No
+  shipped list uses one; plain `*`, `?` and `[…]` stay linear.
 - **R-4: `config_match`** returns 0 on a match in `$PLUGIN_ROOT/defaults/<name>`, 2 at once on an error there, and
   only on 1 consults `<root>/.aiops/config/<name>`, returning its status. Written with `|| rc=$?`, safe under `set -e`.
+  The shipped list is not optional: a `$PLUGIN_ROOT/defaults/<name>` that is absent returns 2 (0020 S34), so a partial
+  install or a `CLAUDE_PLUGIN_ROOT` naming another directory blocks instead of turning every rule of that list off.
 - **R-5: `is_test_path`** returns `config_match`'s status unchanged.
 - **R-6: the call sites.** Each of `guard-read.sh` (secret-paths), `guard-files.sh` (secret-paths, protected-paths,
   toolchain-paths), `guard-tests.sh` (test-paths) and `guard-bash.sh` (test-paths, in the test-lock loop) captures the
   status (`rc=0; hit=$(…) || rc=$?`), calls `list_error <hook> <list>` when `rc > 1`, and keeps its existing block
   on `rc == 0`. The `protected-paths` check still runs only when `aiops_enabled`. **`guard-bash.sh`** reads each
   test-paths list once per run, before its token loop (`read_list`, `list_error` on status 2), and matches every token
-  against that content, so a long command costs one read per list, not one per token (review round 6).
+  against that content, so a long command costs one read per list, not one per token (review round 6); an absent
+  plugin `defaults/test-paths` is an error there too (R-4). A token holding `..`, `/./` or `//` is matched in its
+  `lexical_path` form, from the root, as well as as written (0020 S35), so `src/../tests/test_x.py` is a test path.
 - **R-7: `list_error <hook> <list>`** (new, `hooks/lib.sh`): prints
-  `BLOCKED [G-FAIL-06] by <hook>: the pattern list '<list>' isn't a readable regular file, so the guard fails closed.`
-  (it names a list that can't be read, isn't a regular file, is over 1 MiB, or whose path can't be resolved) and
-  a `Procedure:` line, then exits 2. Called only at a guard's top level (never inside `$(…)`).
+  `BLOCKED [G-FAIL-06] by <hook>: the pattern list '<list>' can't be used, so the guard fails closed.` and
+  `Procedure: tell the human; they fix defaults/<list> in the plugin or .aiops/config/<list> in the repo: it must be
+  a readable regular file of at most 1 MiB, under directories (a parent that is a file or a broken link counts), and
+  hold no extglob operator ('?(', '*(', '+(', '@(', '!('); the plugin's own list must exist. (details: \`sdlc why
+  G-FAIL-06\`)`, then exits 2 (0020 S33-S34: the wording names every cause). Called only at a guard's top level
+  (never inside `$(…)`).
 - **R-8: `fail_closed <hook> [status]`**: with a status (the guards pass `$?` from `json_get`), the message says the
   JSON parser failed with that status; 127 (no parser) keeps today's "neither jq nor python3 is installed" wording.
   Exit stays 2, id stays `G-FAIL-02`.
@@ -163,7 +185,17 @@ EXIT trap as status 0, and `guard-files`/`guard-read` resolve paths with a porta
     `rel_path`'s prefix strip is quadratic in its input too. The guard-bash case is tested with an 8 KB token: a much
     longer command is held first by the secret-read scan's tokenizer, which is out of scope ((i)).
   - **Echoed paths** (0020 S30): every `can't resolve` reason and `path_error` print at most the first 200 bytes of a
-    path, then `…`.
+    path, then `…`; so do the list-match blocks (`G-SEC-06` in guard-read, `G-SEC-04` and `G-FILE-04` in guard-files,
+    `G-TEST-02` in guard-tests and guard-bash: 0020 S36). Under the test lock, guard-bash's bound on a token says
+    "a word of the command is too long to check (over 4096 bytes)", since the token need not be a path.
+  - **`guard-tests.sh`** (0020 S35): with the lock set and a non-empty `file_path`, three forms are matched against
+    test-paths, and either blocks: the path as written (relative to the root), its `lexical_path` form from the root,
+    and its `real_path` form relative to `real_path "$root"`; a resolution failure is `path_error` (G-FAIL-05).
+  - **The credential scan** in `guard-files.sh` (0020 S36): its `grep -qE` status is captured; 0 is `G-SEC-05` as
+    before, 1 passes, and any other status blocks with `G-FAIL-05` ("the credential scan failed (exit N)"). Its
+    regex stays in a variable.
+  - **Once per call** (0020 S38): `guard-files.sh` resolves `$HOME` and every writable PATH directory once, before the
+    loop over the two target forms, not once per form.
   - **`guard-files.sh`:** `plugin_real=$(real_path "$PLUGIN_ROOT")`, `root_real=$(real_path "$root")`,
     `home_real=$(real_path "$HOME")`, each writable PATH directory resolved with `real_path` **before** the comparison
     (never inside `[[ … ]]`), and **two forms of the target**: `path_real=$(cd "$root" && real_path "$path")` and
@@ -195,8 +227,9 @@ EXIT trap as status 0, and `guard-files`/`guard-read` resolve paths with a porta
   the shell provides one), also when stderr is closed. An allow inside a subshell, a command substitution or a
   pipeline doesn't authorize the guard, and an allow flag preset in the environment is ignored. A guard stopped by
   SIGTERM, SIGINT or SIGHUP exits 2 with a `G-FAIL-05` message naming the signal (SIGKILL and Claude Code's own
-  timeout handling remain residuals). An intentional `_guard_allow` exits 0 and an intentional block exits 2,
-  unchanged (E1, E2, E5, E6, S5 investigation).
+  timeout handling remain residuals). A command exiting 2 inside a guard (not an intentional block) also gives
+  `G-FAIL-05` with "exit 2", and a block flag preset in the environment is ignored. An intentional `_guard_allow`
+  exits 0 and an intentional block exits 2 with only its own message, unchanged (E1, E2, E5, E6, S5 investigation).
 - **AC-2**: Given a pattern list (`defaults/*` or `.aiops/config/*`) that exists but can't be read (can't be opened,
   is a directory, or the read fails after the open), **or isn't a regular file (a FIFO, a socket, a device, a
   directory, or a symlink to one), which is refused before anything reads it**, **or is larger than 1 MiB (checked
@@ -205,12 +238,18 @@ EXIT trap as status 0, and `guard-files`/`guard-read` resolve paths with a porta
   with `G-FAIL-06`, and no caller reads that error as a normal non-match (`config_match` doesn't fall through; each
   call site of R-6 fails closed; tests drive an error through every one of them). Given a genuinely absent optional
   list, or a readable empty one, behaviour is unchanged (E3). `guard-bash` under the test lock decides a command of
-  4000 tokens within seconds, and still fails closed on a list error.
+  4000 tokens within seconds, and still fails closed on a list error. A list holding an extglob operator (`?(`, `*(`,
+  `+(`, `@(`, `!(`) gives `G-FAIL-06` within seconds through every caller, also as an agent-written project
+  `secret-paths` in a repo without `.aiops/` reached by a Grep on `~`. A **shipped** `defaults/` list that is absent
+  gives `G-FAIL-06` through every caller. Under the test lock, `guard-tests` and `guard-bash` refuse a test file named
+  through `..`, `.` or `//` (`src/../tests/test_x.py`), and `guard-tests` one reached through a repo symlink, with
+  `G-TEST-02`; 1000 such tokens are decided within seconds.
 - **AC-3**: Given a JSON parser that fails, when `fail_closed` runs, then the message includes the parser's exit
   status (E4) and the exit is still 2.
 - **AC-4**: Given the existing test suite, then every intentional exit 0 and 2 is unchanged; a structure test shows,
   in all five guards, `_guard_allowed=0`, `_guard_allow` and the EXIT trap before `source`, no bare `exit 0`, no
-  `exec`, `_guard_allow` only alone or after a `[[ … ]] ||` / `(( … )) ||` test, no ERR trap, and no `realpath` in
+  `exec`, `_guard_allow` only alone or after a `[[ … ]] ||` / `(( … )) ||` test, no ERR trap, no `exit 2` outside
+  `_guard_block`, `_guard_signal` and `_guard_exit` (and, in `lib.sh`, none without `_guard_blocked=1` before it), and no `realpath` in
   `hooks/`; matching on the shipped `defaults/` lists is identical to today's, except that a last line without a final
   newline is now matched; an `Edit`/`Write`/`NotebookEdit` call with an **empty `file_path`** (NotebookEdit has none)
   is allowed as before: the path-resolution checks don't run on it.
@@ -246,8 +285,8 @@ The hook contract with Claude Code (exit status and stderr), per guard:
 - exit **2** + `BLOCKED [<id>] by <hook>: <reason>` + `Procedure: <steps> (details: \`sdlc why <id>\`)`: block. New ids:
   `G-FAIL-05` (internal failure, the original status in the reason) [AC-1], `G-FAIL-06` (unreadable list, the list
   name in the reason) [AC-2]; `G-FAIL-02`'s reason now carries the parser status [AC-3];
-- any other status, and an exit 0 without `_guard_allow`: no longer reachable from these five guards; they become
-  exit 2 with `G-FAIL-05` [AC-1].
+- any other status, an exit 0 without `_guard_allow`, and an exit 2 without `_guard_block`: no longer reachable from
+  these five guards as such; they become exit 2 with `G-FAIL-05` [AC-1].
 
 Internal `lib.sh` contract: `glob_match`/`config_match`/`is_test_path` return 0 match · 1 none or absent · 2 read
 error [AC-2]. `real_path` prints one canonical path and returns 0, or prints nothing, writes `zouj-ai-sdlc: can't
@@ -269,8 +308,10 @@ resolve '<path>': <reason>` to stderr and returns 1 [AC-6].
   a chain of symlinks with long targets re-grew the walk (204 s through 40 links in the round-6 review, against
   0.27 s at the base), and `guard-bash` under the test lock read the test-paths lists once per token (0.9 s at the
   base, 7.3 s at 500 tokens). Round 7's 8192-byte walk budget, the raw-input bound and the single list read close
-  those routes as measured; any guard can still time out on a slow enough host or filesystem, which only
-  `onFailure: "block"` covers. **Not closed by 0020 ((i), pre-existing):** `guard-bash` runs the secret-read scan on
+  those routes as measured. Through a **pattern**, the round-7 review found that an agent-written project list (in a
+  repo without `.aiops/`, where `.aiops/config/*` isn't protected yet) with an extglob line held `guard-read` past a
+  90 s timeout, the same at the base; R-3 now refuses such a list (0020 S33). Any guard can still time out on a slow
+  enough host or filesystem, and through the tokenizer (i) below, which only `onFailure: "block"` covers. **Not closed by 0020 ((i), pre-existing):** `guard-bash` runs the secret-read scan on
   every command, and its shell tokenizer (`lib/sdlc_engine/shell.py`) is quadratic in the command's length, so a
   command of about 100 KB or more holds `guard-bash` past a 60 s hook timeout in every repo (21.8 s at 64 KB and 86.9 s
   at 128 KB at the base, the same at HEAD); the engine's `pre-bash` hook likely shares that tokenizer (not measured).
@@ -313,7 +354,10 @@ resolve '<path>': <reason>` to stderr and returns 1 [AC-6].
   end a guard (see Signals). From the round-5 review, pre-existing: (h) `guard-read` resolves a Glob `pattern` from the
   project root, not from the call's `path`, so `{path: "src", pattern: "keys/*"}` with `src/keys` → `~/.ssh` lists the
   file names there (not their contents). Found during S28, pre-existing: (i) the secret-read scan's shell tokenizer is
-  quadratic in a command's length (see E7); a separate intent, next. (zoujagger)
+  quadratic in a command's length (see E7); a separate intent, next. From the round-7 review, pre-existing and only
+  partly closed by S35: (j) under the test lock, `guard-bash` normalises a token's `..` as text but doesn't follow
+  links, so a write through a repo symlink to `tests/` (`sed -i … t/test_x.py` with `t` → `tests`) isn't refused by
+  it (`guard-tests` resolves both forms). (zoujagger)
 - No secret is printed: messages name the hook, the status, the list name or the unresolvable path, never file
   contents.
 

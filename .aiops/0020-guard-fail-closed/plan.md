@@ -403,6 +403,78 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
   - **Files:** none. Results in the Deviation log; then stop for the human.
   - **Test first:** none; this step is the verification.
   - Covers: AC-2, AC-4, AC-5, AC-6
+- [ ] **S33**: Refuse an extglob operator in a pattern list (review round 7 HIGH, ddd5d93).
+  - **Tests (red first):** `read_list` on a list holding each of `?(`, `*(`, `+(`, `@(`, `!(` (in a glob, and in a
+    comment) → status 2; a list without them → 0. Guard level, each under a 15 s bound, in a repo **without**
+    `.aiops/` whose `.aiops/config/secret-paths` holds `*(?|??|???)*(?|??|???)! slow`: Grep `{path: "~/./././././."}`
+    and Read of a 30-character path (guard-read), Write of a 30-character path (guard-files) → `G-FAIL-06`. The same
+    line in a project `test-paths` under the lock (guard-tests, guard-bash) → `G-FAIL-06`. `list_error`'s new wording
+    (reason and Procedure, R-7).
+  - **Code:** `hooks/lib.sh`: the check in `read_list` after the read (quoted literals, Bash 3.2 safe); `list_error`'s
+    wording.
+  - **Files:** `tests/test_shell_hooks.py`, `hooks/lib.sh`.
+  - Covers: AC-2
+- [ ] **S34**: A missing shipped list fails closed.
+  - **Tests (red first):** in a plugin copy, with each of `defaults/secret-paths`, `defaults/toolchain-paths`,
+    `defaults/protected-paths` (initialized repo) and `defaults/test-paths` (under the lock) removed, every caller of
+    that list → `G-FAIL-06`: Read and Write of `.env`; an outside-repo Write; a Write in the repo; guard-tests and
+    guard-bash. Absent project lists still behave as before (the existing tests).
+  - **Code:** `hooks/lib.sh` `config_match`: `[[ -e "$PLUGIN_ROOT/defaults/$3" || -L … ]] || return 2` before the
+    match; `hooks/guard-bash.sh`: `tp_default`'s status 1 is an error.
+  - **Files:** `tests/test_shell_hooks.py`, `hooks/lib.sh`, `hooks/guard-bash.sh`.
+  - Covers: AC-2
+- [ ] **S35**: The test lock checks the normalised forms.
+  - **Tests (red first):** with the lock set: Edit of `src/../tests/test_x.py`, of its absolute form, of
+    `tests/./test_x.py` and of `tests//test_x.py`, and of `src/t/test_x.py` with `src/t` → `../tests` → `G-TEST-02`
+    (guard-tests); `sed -i s/x/y/ src/../tests/test_x.py` and `tests//test_x.py` → `G-TEST-02` (guard-bash); 1000
+    tokens `a/../b<i>` with no test path → exit 0 within 15 s. Without the lock, the same Edits are allowed.
+  - **Code:** `hooks/guard-tests.sh`: the lexical and physical forms (R-12), `path_error` on failure;
+    `hooks/guard-bash.sh`: a token holding `..`, `/./` or `//` is also matched as `lexical_path` from the root.
+  - **Files:** `tests/test_shell_hooks.py`, `hooks/guard-tests.sh`, `hooks/guard-bash.sh`.
+  - Covers: AC-2, AC-6
+- [ ] **S36**: Messages and the credential scan's status.
+  - **Tests (red first):** a 3.9 KB Glob `pattern` matching a secret → `G-SEC-06` with under 1 KB of stderr and `…`;
+    likewise `G-SEC-04` (a long `.env` path under a deep directory) and `G-TEST-02`. A `grep` stub exiting 3 first on
+    PATH → a Write with no credential gives `G-FAIL-05` and "credential scan failed (exit 3)"; with a stub exiting 1,
+    the Write is allowed. Under the lock, an 8 KB non-path word → "a word of the command is too long to check".
+  - **Code:** `hooks/guard-read.sh`, `hooks/guard-files.sh`, `hooks/guard-tests.sh`, `hooks/guard-bash.sh`:
+    `short_path` in those messages; `hooks/guard-files.sh`: the credential regex in a variable, its status captured;
+    `hooks/lib.sh` `path_bound`: an optional wording for a word.
+  - **Files:** `tests/test_shell_hooks.py`, `hooks/guard-read.sh`, `hooks/guard-files.sh`, `hooks/guard-tests.sh`,
+    `hooks/guard-bash.sh`, `hooks/lib.sh`.
+  - Covers: AC-1, AC-6
+- [ ] **S37**: An unflagged exit 2 is reported.
+  - **Tests (red first):** in each guard, a stub that exits 2 on an allowed call (`tr` for guard-bash, `jq` for the
+    others) → exit 2, `G-FAIL-05`, "failed internally (exit 2)"; `_guard_blocked=1` preset in the environment changes
+    nothing; a sample intentional block per guard prints no `G-FAIL-05`; a TERM still prints one message. Structure:
+    `_guard_blocked=0` and `_guard_block` before `source`; no `exit 2` in the five guards outside `_guard_block`,
+    `_guard_signal` and `_guard_exit`; in `lib.sh`, each `exit 2` follows `_guard_blocked=1`.
+  - **Code:** the five guards: the flag, `_guard_block`, the trap's check, `_guard_signal` sets the flag, every
+    intentional `exit 2` becomes `_guard_block`; `hooks/lib.sh`: `_guard_blocked=1; exit 2` in `fail_closed`,
+    `list_error`, `path_error`.
+  - **Files:** `tests/test_shell_hooks.py`, the five guards, `hooks/lib.sh`.
+  - Covers: AC-1, AC-4
+- [ ] **S38**: guard-files resolves `$HOME` and the PATH directories once.
+  - **Test first:** a refactor without a behaviour change, so no red: the existing toolchain tests
+    (`test_guard_files_decisions_without_gnu_realpath`, the G-TOOL-04 cases) are the net, run before and after.
+  - **Code:** `hooks/guard-files.sh`: `home_real` and the resolved writable PATH directories computed once, lazily,
+    before the first outside-repo form.
+  - **Files:** `hooks/guard-files.sh`.
+  - Covers: AC-4
+- [ ] **S39**: Docs.
+  - **Docs:** `CHANGELOG.md` (extglob lists refused, shipped lists required, the test lock's forms, the unflagged exit
+    2, the credential scan status, short messages); `defaults/rules.md` `G-FAIL-05` and `G-FAIL-06`; `docs/enforcement.md`
+    if its fail-closed paragraph needs it; `docs/architecture.md`'s threat-model rows if they describe list matching.
+  - **Files:** `CHANGELOG.md`, `defaults/rules.md`, possibly `docs/enforcement.md`, `docs/architecture.md`.
+  - **Test first:** none (docs only).
+  - Covers: AC-2
+- [ ] **S40**: Prove the corrections.
+  - **Commands:** as S32, plus timings at HEAD and the base: the extglob list through Grep on `~` (HEAD blocks within
+    seconds; the base held past the timeout), 1000 `..` tokens under the lock. The diff since ddd5d93 inspected. If
+    Docker can't run, the Bash 3.2 part is recorded as not verified.
+  - **Files:** none. Results in the Deviation log; then stop for the human.
+  - **Test first:** none; this step is the verification.
+  - Covers: AC-1, AC-2, AC-4, AC-5, AC-6
 
 ## Risks
 | Risk | Likelihood | Impact | Mitigation |
@@ -426,17 +498,20 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
 | The 4096-byte bound blocks a genuine input that long | very low | low (a false block, fail closed) | no path the kernel can open is longer (Linux PATH_MAX); a Glob pattern that long is unusual |
 | The 1024-byte limit blocks a genuine long path (since S17 also a new one, missing parts included) | low | low (a false block, fail closed) | accepted (spec flag "Not exhaustive", R-11) |
 | Refusing every link under `/proc/` blocks a harmless one | low | low | Write never needs `/proc`; Read of a `/proc` link fails closed |
+| Refusing extglob operators blocks a human's list | low | low (a G-FAIL-06 block naming the cause) | no shipped or scaffold list uses one; the Procedure names the operators |
+| The flag change makes an intentional block print a second message | medium | low (noise) | S37's per-guard sample and the structure test (no unflagged `exit 2`) |
+| A required shipped list breaks a test fixture that runs a guard without `defaults/` | medium | low | the fixture copies `defaults/`; the suite shows any |
 | The size check slows every list read | low | low | it reads at most 1 MiB + 1 byte of a list; shipped lists are under 2 KB |
 
 ## Test definitions
 | AC | Test (file::name) | Type | Proves |
 |---|---|---|---|
-| AC-1 | `tests/test_shell_hooks.py::GuardFailClosed::test_unexpected_exit_from_a_failing_command`, `test_unexpected_exit_127`, `test_missing_lib_sh_in_every_guard`, `test_unset_home`; S5: `test_lib_sh_load_failures`, `test_lib_sh_exit_0`, `test_unset_variable_after_source`, `test_bare_exit_0_is_not_an_allow`, `test_error_before_allow`, `test_allow_in_a_child_does_not_authorize`, `test_preset_allow_flag_is_ignored`, `test_closed_stderr_still_blocks`; S11: `test_signal_is_reported`; S7 and S12 under Bash 3.2 | integration (hook copies) | every unexpected exit, and every exit 0 without `_guard_allow`, → exit 2, G-FAIL-05 |
-| AC-2 | `tests/test_shell_hooks.py::PatternListErrors` (status contract, no fall-through, `is_test_path`, six call sites × two list locations, absent lists unchanged); S9: `test_glob_match_non_regular_list`, `test_fifo_list_at_a_call_site`; S11: `test_list_absent_relative_path`; S14: `test_glob_match_oversized_list`, `test_oversized_list_at_a_call_site` | unit + integration | read errors, non-regular and oversized lists fail closed through every caller; absent lists unchanged |
+| AC-1 | `tests/test_shell_hooks.py::GuardFailClosed::test_unexpected_exit_from_a_failing_command`, `test_unexpected_exit_127`, `test_missing_lib_sh_in_every_guard`, `test_unset_home`; S5: `test_lib_sh_load_failures`, `test_lib_sh_exit_0`, `test_unset_variable_after_source`, `test_bare_exit_0_is_not_an_allow`, `test_error_before_allow`, `test_allow_in_a_child_does_not_authorize`, `test_preset_allow_flag_is_ignored`, `test_closed_stderr_still_blocks`; S11: `test_signal_is_reported`; S36: the credential-scan status; S37: the unflagged exit 2; S7 and S12 under Bash 3.2 | integration (hook copies) | every unexpected exit, and every exit 0 without `_guard_allow`, → exit 2, G-FAIL-05 |
+| AC-2 | `tests/test_shell_hooks.py::PatternListErrors` (status contract, no fall-through, `is_test_path`, six call sites × two list locations, absent lists unchanged); S9: `test_glob_match_non_regular_list`, `test_fifo_list_at_a_call_site`; S11: `test_list_absent_relative_path`; S14: `test_glob_match_oversized_list`, `test_oversized_list_at_a_call_site`; S33: the extglob rows and guard cases; S34: the missing shipped-list cases; S35: the test-lock forms | unit + integration | read errors, non-regular, oversized and extglob lists, and a missing shipped list, fail closed through every caller; absent project lists unchanged; the test lock sees `..`, `.`, `//` and links |
 | AC-3 | `tests/test_shell_hooks.py::ParserStatus::test_failing_parser_reports_its_status`, `test_missing_parser_keeps_its_message`; `Ids::test_fail_closed_paths_carry_ids` | integration | the parser status in G-FAIL-02 |
 | AC-4 | `GuardFailClosed::test_normaliser_before_source_and_no_err_trap`, `test_intentional_exits_unchanged`, `test_explicit_allow_structure`; `RealPath::test_no_realpath_in_hooks`; `PatternListErrors::test_last_line_without_newline_matches`, `test_matching_equivalent_on_shipped_lists`; S10: `RealPath::test_empty_file_path_is_allowed`; the existing suite; `tests/test_rules.py::Coverage` | unit + structure | exits unchanged (an empty `file_path` too), flag/allow/trap placement, no bare `exit 0`/`exec`/ERR trap/`realpath`, matching identical but for the last line |
-| AC-5 | S7, S12, S16, S19, S23, S26 and S32 commands (`make check`, `make validate`, `bash -n` and the classes under `bash:3.2` as non-root and under bash 5.3) | repo + container | green on Linux bash 5.3 and Bash 3.2 |
-| AC-6 | `tests/test_shell_hooks.py::RealPath::test_real_path_table`, `test_real_path_failures`, `test_guard_files_decisions_without_gnu_realpath`, `test_guard_read_decisions_without_gnu_realpath`; S8: `test_lexical_path_table`, `test_guard_files_reappearing_symlinks`, `test_guard_files_lexical_form`, `test_guard_read_reappearing_and_lexical`; S11: `test_unresolvable_path_message`; S13: `test_guard_proc_and_long_paths`, `test_guard_newline_and_lexical_plugin` (and the new `test_real_path_failures` rows); S17: the missing-tail and multi-byte rows, the missing-tail Write; S18: the Procedure wording; S20: `test_real_path_pattern_mode`, `test_guard_read_long_patterns`; S21: `test_real_path_counts_bytes`; S24: the over-4096-byte rows and guard cases; S27: the link-chain rows and guard cases; S28: the raw-input cases; S30: the truncation, Procedure and `lexical_path` rows; S7, S12, S16, S19, S23, S26 and S32 under Bash 3.2 | unit + integration | the same decisions without GNU `realpath`, reappearing components included; either path form blocks; loops, bad parents, newlines, `/proc` links and over-long paths block with a clear message; no unresolved fallback |
+| AC-5 | S7, S12, S16, S19, S23, S26, S32 and S40 commands (`make check`, `make validate`, `bash -n` and the classes under `bash:3.2` as non-root and under bash 5.3) | repo + container | green on Linux bash 5.3 and Bash 3.2 |
+| AC-6 | `tests/test_shell_hooks.py::RealPath::test_real_path_table`, `test_real_path_failures`, `test_guard_files_decisions_without_gnu_realpath`, `test_guard_read_decisions_without_gnu_realpath`; S8: `test_lexical_path_table`, `test_guard_files_reappearing_symlinks`, `test_guard_files_lexical_form`, `test_guard_read_reappearing_and_lexical`; S11: `test_unresolvable_path_message`; S13: `test_guard_proc_and_long_paths`, `test_guard_newline_and_lexical_plugin` (and the new `test_real_path_failures` rows); S17: the missing-tail and multi-byte rows, the missing-tail Write; S18: the Procedure wording; S20: `test_real_path_pattern_mode`, `test_guard_read_long_patterns`; S21: `test_real_path_counts_bytes`; S24: the over-4096-byte rows and guard cases; S27: the link-chain rows and guard cases; S28: the raw-input cases; S30: the truncation, Procedure and `lexical_path` rows; S36: the short block messages; S7, S12, S16, S19, S23, S26, S32 and S40 under Bash 3.2 | unit + integration | the same decisions without GNU `realpath`, reappearing components included; either path form blocks; loops, bad parents, newlines, `/proc` links and over-long paths block with a clear message; no unresolved fallback |
 
 ## Deviation log
 | Date | Step | Deviation from plan | Reason | Commit |
@@ -471,3 +546,4 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
 | 2026-11-27 | S29 | guard-bash inlines `rel_path`'s prefix strip (`${tok#"$root"/}`, then `./`) instead of calling it per token, and reads both lists before the loop, so an unreadable project test-paths list now fails closed even when a token would have matched the plugin list first | a subshell per token kept most of the cost; reading first is stricter (fails closed earlier), never looser | 4c31c56 |
 | 2026-11-27 | S30 | `short_path` backs off up to 3 bytes to the start of a UTF-8 character (not in the plan): a plain 200-byte cut split a multi-byte character and made stderr invalid UTF-8 (the multi-byte tests failed with a decode error). Red evidence for the test-only `lexical_path` rows, by mutation on scratch copies (bash 5.3): its limit moved to 4097 → the 4097-byte row fails; `LC_ALL=C` removed → the multi-byte row fails | a defect found while implementing; the rows guard existing code | a2073a9 |
 | 2026-11-27 | S32 | Results. **Timings**, HEAD vs base (base `f2e909f`), rc and seconds: 40-link chain with about 4 KB targets, Read 2 `G-FAIL-05` 0.05 s vs 0 0.23 s; Grep with `path` and `glob` 2 0.05 s vs 0 0.47 s; Write 2 0.08 s vs 0 0.29 s; a 1 MB Write `file_path` 2 0.15 s vs 0 67.35 s; under the test lock, 500 tokens `G-TEST-02` 0.29 s vs 0.92 s, 4000 tokens 4.23 s vs 9.64 s; residual (i), a 64 KB command without the lock, 0 21.82 s vs 0 21.74 s (unchanged, out of scope). **Bash 3.2** (`bash:3.2`, GNU bash 3.2.57 musl, uid 65534, read-only export of 55b9569): `bash -n` OK on the five guards and `lib.sh`; `short_path` keeps a 301-byte multi-byte input to 202 bytes (whole characters, `printf -v` works); the six classes: 90 tests OK, none skipped. **bash 5.3.9**: the same 90 OK; `make check` 635 OK, 3 skipped (the inherited `test_playbook` ones); `make validate` passed (existing root `CLAUDE.md` warning). `grep`: no bare `exit 0`, no `exec`, no `realpath`, four `trap` lines per guard. Diff since 40e0ba9 inspected: only the S27-S31 changes. The round-6 review is stale. **Not verified:** native macOS; residual (i) and the other recorded residuals | the verification itself | 55b9569 |
+| 2026-11-28 | S33-S40 | Review round 7 CHANGES_REQUESTED 89 (ddd5d93): an agent-written extglob line in a project pattern list held guard-read past the hook timeout (HIGH, pre-existing; reproduced: 2.18 s at 22 characters, about ×3 per 2 more); a missing shipped list read as no rules and the test lock missed `..` (MEDIUM, pre-existing); short messages, the credential scan's status, an unflagged exit 2, the duplicated resolves (LOW/MINOR). S33-S40 added by zoujagger's decision ("fix the findings"); spec R-1, R-3, R-4, R-6, R-7, R-12, AC-1, AC-2, AC-4, the API contract and E7 amended; (j) recorded | review round 7 | (this commit) |
