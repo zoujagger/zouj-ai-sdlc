@@ -403,7 +403,7 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
   - **Files:** none. Results in the Deviation log; then stop for the human.
   - **Test first:** none; this step is the verification.
   - Covers: AC-2, AC-4, AC-5, AC-6
-- [ ] **S33**: Refuse an extglob operator in a pattern list (review round 7 HIGH, ddd5d93).
+- [x] **S33**: Refuse an extglob operator in a pattern list (review round 7 HIGH, ddd5d93).
   - **Tests (red first):** `read_list` on a list holding each of `?(`, `*(`, `+(`, `@(`, `!(` (in a glob, and in a
     comment) → status 2; a list without them → 0. Guard level, each under a 15 s bound, in a repo **without**
     `.aiops/` whose `.aiops/config/secret-paths` holds `*(?|??|???)*(?|??|???)! slow`: Grep `{path: "~/./././././."}`

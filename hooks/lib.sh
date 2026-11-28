@@ -69,11 +69,11 @@ list_absent() {   # callers pass absolute paths; a relative one is made absolute
 }
 
 # read_list <patterns-file>: print a pattern list's content. Status: 0 read, 1 absent (nothing printed), 2 it can't be
-# read, isn't a regular file, is over 1 MiB, or its path can't be resolved (0020: a read error is never a non-match).
-# Non-regular and oversized lists are refused before `cat` reads them; `cat` reports both a failed open and a read
-# error after the open (0020 S29: split out of glob_match so a caller can read a list once).
+# read, isn't a regular file, is over 1 MiB, holds an extglob operator, or its path can't be resolved (0020: a read
+# error is never a non-match). Non-regular and oversized lists are refused before `cat` reads them; `cat` reports both
+# a failed open and a read error after the open (0020 S29: split out of glob_match so a caller can read a list once).
 read_list() {
-  local file=$1 size
+  local file=$1 size content
   if ! [[ -e "$file" ]]; then
     list_absent "$file" && return 1
     return 2
@@ -82,7 +82,11 @@ read_list() {
   # over 1 MiB is refused, reading at most 1 MiB + 1 byte, so a huge (or sparse) list can't run it out (0020 S14)
   size=$(head -c 1048577 < "$file" | wc -c) || return 2
   (( size <= 1048576 )) || return 2
-  cat < "$file" || return 2
+  content=$(cat < "$file") || return 2
+  # [[ == ]] matches extglob operators even with `shopt extglob` off, and backtracks exponentially on some
+  # (`*(?|??|???)*(?|??|???)!`), so a list holding one is refused, comments included (0020 S33). Quoted: literal.
+  case $content in *'?('*|*'*('*|*'+('*|*'@('*|*'!('*) return 2 ;; esac
+  printf '%s\n' "$content"
 }
 
 # match_list <rel-path>: print the first line of the list on stdin that matches ("<glob> <reason...>"); status 0 match,
@@ -110,11 +114,11 @@ glob_match() {
 }
 
 # list_error <hook> <list>: block because a pattern list can't be used (G-FAIL-06): it can't be read, isn't a regular
-# file, is over 1 MiB, or its path can't be resolved. Only from a guard's top level:
+# file, is over 1 MiB, holds an extglob operator, or its path can't be resolved. Only from a guard's top level:
 # an `exit` inside $(…) would end only the subshell.
 list_error() {
-  echo "BLOCKED [G-FAIL-06] by $1: the pattern list '$2' isn't a readable regular file, so the guard fails closed." >&2
-  echo "Procedure: tell the human; they fix its permissions or path (defaults/$2 in the plugin, .aiops/config/$2 in the repo). (details: \`sdlc why G-FAIL-06\`)" >&2
+  echo "BLOCKED [G-FAIL-06] by $1: the pattern list '$2' can't be used, so the guard fails closed." >&2
+  echo "Procedure: tell the human; they fix defaults/$2 in the plugin or .aiops/config/$2 in the repo: it must be a readable regular file of at most 1 MiB, under directories (a parent that is a file or a broken link counts), and hold no extglob operator ('?(', '*(', '+(', '@(', '!('); the plugin's own list must exist. (details: \`sdlc why G-FAIL-06\`)" >&2
   exit 2
 }
 
