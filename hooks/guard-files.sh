@@ -72,7 +72,7 @@ if [[ -n "$path" ]]; then
   home_ready=0 path_ready=0   # $HOME and the PATH directories are resolved once per call, when first needed (0020 S38)
   for target in "$path_real" "$path_lex"; do
     if [[ "$plugin_real" != "$root_real" && "$target/" == "$plugin_real/"* ]]; then
-      block G-TOOL-01 "'$path' is inside the installed plugin, which the human runs to approve." "change it through its own repo."
+      block G-TOOL-01 "'$(short_path "$path")' is inside the installed plugin, which the human runs to approve." "change it through its own repo."
     fi
 
     # Outside the repo: shell startup, git's global config, user PATH and installed plugins run inside the human's approval.
@@ -103,7 +103,7 @@ if [[ -n "$path" ]]; then
           i=$((i + 1))
         done
       fi
-      [[ -n "$toolchain" ]] && block G-TOOL-04 "'$path' is part of what runs when the human approves ($toolchain)." "ask the human to change it."
+      [[ -n "$toolchain" ]] && block G-TOOL-04 "'$(short_path "$path")' is part of what runs when the human approves ($toolchain)." "ask the human to change it."
     fi
   done
 fi

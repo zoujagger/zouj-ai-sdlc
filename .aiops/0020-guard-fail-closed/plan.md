@@ -507,7 +507,7 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
   - **Code:** `hooks/guard-bash.sh`: the tokens come from `u` with `<>|&;()` replaced by spaces.
   - **Files:** `tests/test_shell_hooks.py`, `hooks/guard-bash.sh`.
   - Covers: AC-2
-- [ ] **S45**: guard-deploy's bound; short echoes.
+- [x] **S45**: guard-deploy's bound; short echoes.
   - **Tests (red first):** a Bash command of 70 KB (padding, then a prod deploy) → `G-FAIL-05` "too long to check
     (over 65536 bytes)" within 15 s, stderr under 1 KB; a 60 KB harmless command → 0; a prod deploy with a 3 KB
     padding → `G-DEPLOY-01` with stderr under 1 KB. guard-files: `G-TOOL-01` and `G-TOOL-04` with a 3.8 KB path →

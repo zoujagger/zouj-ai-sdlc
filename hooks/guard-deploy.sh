@@ -49,15 +49,25 @@ block() {
 
 P='(prod|production|prd|live)([^a-z]|$)'
 
+# bytes <string>: its length in bytes, whatever the locale.
+bytes() { local LC_ALL=C; printf '%s' "${#1}"; }
+
 if [[ "$tool" == "Bash" ]]; then
   c=$(json_get tool_input.command <<<"$input" | tr -s '[:space:]' ' ' | tr -d "\"'\\\\")   # quotes out: ENV="prod"
+  # The regexes below are quadratic in the command's length (63.7 s at 252 KB), so a longer command is refused before
+  # them: a guard that outlives the hook timeout lets the call through (0020 S45).
+  if (( $(bytes "$c") > 65536 )); then
+    echo "BLOCKED [G-FAIL-05] by guard-deploy: the command is too long to check (over 65536 bytes), so it fails closed." >&2
+    echo "Procedure: split the command, or write long content to a file with the Write tool first. (details: \`sdlc why G-FAIL-05\`)" >&2
+    _guard_block
+  fi
   re_make="make [^;&|]*(deploy|rollback|release|promote)[^;&|]*ENV=${P}"
   re_wf="gh workflow run [^;&|]*deploy[^;&|]*(environment|env)=${P}"
   re_tools="(kubectl|helm|terraform|pulumi|serverless|vercel|flyctl|fly|gcloud|aws|az|eb|cdk)[^;&|]*(apply|deploy|up|upgrade|install|--prod)[^;&|]*${P}"
   re_tools2="(kubectl|helm|terraform|pulumi|vercel|flyctl|fly)[^;&|]*${P}[^;&|]*(apply|deploy|up|upgrade|install)"
   re_vercel="vercel[^;&|]*--prod"
   for re in "$re_make" "$re_wf" "$re_tools" "$re_tools2" "$re_vercel"; do
-    [[ "$c" =~ $re ]] && block G-DEPLOY-01 "'$c'"
+    [[ "$c" =~ $re ]] && block G-DEPLOY-01 "'$(short_path "$c")'"
   done
   _guard_allow
 fi
