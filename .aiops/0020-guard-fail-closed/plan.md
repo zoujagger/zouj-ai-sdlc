@@ -484,7 +484,7 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
     through it; `hooks/guard-bash.sh`: a relative token is made absolute from the root and passed to `lexical_to`.
   - **Files:** `tests/test_shell_hooks.py`, `hooks/lib.sh`, `hooks/guard-bash.sh`.
   - Covers: AC-2
-- [ ] **S42**: Refuse a pattern with more than two `*`.
+- [x] **S42**: Refuse a pattern with more than two `*`.
   - **Tests (red first):** `read_list` on a list with `*a*a*b x` → 2; with `*/.aws/* x` (two) and a comment holding
     `***` → 0; every caller with a project list `*a*a*b x` → `G-FAIL-06` (the call sites of S33). The shipped lists
     hold at most two (checked). Bash 3.2: the S48 run.

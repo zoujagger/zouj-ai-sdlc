@@ -86,6 +86,13 @@ read_list() {
   # [[ == ]] matches extglob operators even with `shopt extglob` off, and backtracks exponentially on some
   # (`*(?|??|???)*(?|??|???)!`), so a list holding one is refused, comments included (0020 S33). Quoted: literal.
   case $content in *'?('*|*'*('*|*'+('*|*'@('*|*'!('*) return 2 ;; esac
+  # Bash 3.2's matcher backtracks on plain stars (`*a*a*b`: 62 s against 4096 characters; two stars: 0.05 s), so a
+  # pattern with more than two `*` is refused; comments don't count (0020 S42).
+  local glob rest
+  while read -r glob rest; do
+    [[ -z "$glob" || "$glob" == \#* ]] && continue
+    case $glob in *\**\**\**) return 2 ;; esac
+  done <<<"$content"
   printf '%s\n' "$content"
 }
 
@@ -118,7 +125,7 @@ glob_match() {
 # an `exit` inside $(…) would end only the subshell.
 list_error() {
   echo "BLOCKED [G-FAIL-06] by $1: the pattern list '$2' can't be used, so the guard fails closed." >&2
-  echo "Procedure: tell the human; they fix defaults/$2 in the plugin or .aiops/config/$2 in the repo: it must be a readable regular file of at most 1 MiB, under directories (a parent that is a file or a broken link counts), and hold no extglob operator ('?(', '*(', '+(', '@(', '!('); the plugin's own list must exist. (details: \`sdlc why G-FAIL-06\`)" >&2
+  echo "Procedure: tell the human; they fix defaults/$2 in the plugin or .aiops/config/$2 in the repo: it must be a readable regular file of at most 1 MiB, under directories (a parent that is a file or a broken link counts), hold no extglob operator ('?(', '*(', '+(', '@(', '!(') and at most two '*' per pattern; the plugin's own list must exist. (details: \`sdlc why G-FAIL-06\`)" >&2
   _guard_blocked=1; exit 2   # an intentional block (0020 S37)
 }
 
