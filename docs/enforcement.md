@@ -23,13 +23,16 @@ call through. So a guard that can't do its job blocks instead: the gate guard (`
 status (`G-FAIL-02`), when the secret-read scan can't run (`G-FAIL-03`), on any other unexpected exit, an exit 0 that
 didn't go through `_guard_allow`, a TERM/INT/HUP signal, or a path it can't resolve (`G-FAIL-05`, with the status, the
 signal or the path; also an exit 2 that no block printed), and when a pattern list isn't a readable regular file (it
-can't be read; it's a FIFO, a device or a directory; it's over 1 MiB), holds an extglob operator, is the plugin's own
-list and is missing, or its path can't be resolved (`G-FAIL-06`; an absent optional list still means no rule). Not covered, so these still let the call through: SIGKILL; a stream of signals, or any signal other than a
+can't be read; it's a FIFO, a device or a directory; it's over 1 MiB), holds an extglob operator or a pattern with
+more than two `*`, is the plugin's own list and is missing, or its path can't be resolved (`G-FAIL-06`; an absent
+optional list still means no rule). The secret-read scan blocks (`G-FAIL-03`) on a `secret-paths` list it can't use,
+and `guard-deploy` on a command over 64 KB (`G-FAIL-05`). Not covered, so these still let the call through: SIGKILL; a stream of signals, or any signal other than a
 single TERM, INT or HUP, including one the agent sends to the guard processes; a pattern list swapped by another
 process between the guard's checks and its read, which can hold the guard until the hook times out; a command of
 about 100 KB or more, which holds `guard-bash`'s secret-read scan past a 60 s hook timeout (its shell tokenizer is
-quadratic in the command's length; known before 0020, to be fixed separately); and a hook script that can't start or
-times out.
+quadratic in the command's length; known before 0020, to be fixed separately); under the `/fix` test lock, a write
+through a repo symlink to a test file from a shell command (`guard-bash` normalises `..` as text but doesn't follow
+links); and a hook script that can't start or times out.
 
 ## Components
 | Kind | Location | Contents |

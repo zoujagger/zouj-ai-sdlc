@@ -53,14 +53,26 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
     reports `G-FAIL-05` "exit 2", so every block names a reason and a procedure; the credential scan's own `grep`
     failure blocks (`G-FAIL-05`) instead of reading as "no credential". List-match blocks (`G-SEC-06`, `G-SEC-04`,
     `G-FILE-04`, `G-TEST-02`) echo at most 200 bytes of the path.
+  - **Patterns with more than two `*`** block with `G-FAIL-06`: Bash 3.2 (stock macOS `/bin/bash`) backtracks on plain
+    stars (`*a*a*b` took 62 s against 4096 characters; two stars 0.05 s), so an agent-written project list could hold
+    a guard past the hook timeout there. No shipped list has more than two.
+  - **The secret-read scan** (`guard-bash`, and Grep/Glob in `guard-read`) blocks with `G-FAIL-03` when the plugin's
+    `defaults/secret-paths` is missing or not a regular file, or a project list exists but isn't one; it used to read
+    them as no rules, so `cat .env` went through while Read was refused.
+  - **The test lock** also sees writes after a stuck redirection (`>>tests/x`, `2>tests/x`, `&>`, `>|`, `x>tests/x`)
+    and quotes inside a word (`'tests'/x`), and normalises `..` tokens without a subshell each (the first version of
+    that check made a padded command outlive the hook timeout sooner).
+  - **`guard-deploy`** refuses a command over 64 KB (`G-FAIL-05`): its regexes are quadratic, so a padded production
+    deploy of about 250 KB went through. `G-DEPLOY-01`, `G-TOOL-01` and `G-TOOL-04` echo at most 200 bytes.
 
-  Not covered: SIGKILL, a stream of signals or any signal other than a single TERM, INT or HUP (including one the
-  agent sends to the guard processes), a pattern list swapped by another process between the guard's checks and its
-  read (which can still hold the guard until the hook times out), a command of about 100 KB or more, which holds
-  `guard-bash`'s secret-read scan past a 60 s hook timeout (its shell tokenizer is quadratic in the command's length;
-  as before 0020, to be fixed separately), a write through a repo symlink to a test file from `guard-bash` under the
-  test lock (it normalises `..` as text but doesn't follow links), and a hook that can't start or times out. Tested
-  on Linux; macOS is not verified yet.
+  Not covered: SIGKILL, a stream of signals or any signal other than a single TERM, INT or HUP (including one the agent
+  sends to the guard processes), a pattern list swapped by another process between the guard's checks and its read
+  (which can still hold the guard until the hook times out), a command of about 100 KB or more, which holds
+  `guard-bash`'s secret-read scan past a 60 s hook timeout (its shell tokenizer is quadratic in the command's length; as
+  before 0020, to be fixed separately; `guard-deploy` is bounded at 64 KB, `guard-bash` is not), a write through a repo
+  symlink to a test file from `guard-bash` under the test lock (it normalises `..` as text but doesn't follow links),
+  and a hook that can't start or times out. On a case-insensitive filesystem (macOS APFS) the bash guards' matching is
+  case-sensitive (`~/.SSH/ID_RSA`); not tested. Tested on Linux; macOS is not verified yet.
 
 ## [0.2.1] - 2026-11-25
 

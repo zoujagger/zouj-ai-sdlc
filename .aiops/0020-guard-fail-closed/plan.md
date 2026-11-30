@@ -523,7 +523,7 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
     `/proc/*` case removed). An empty symlink target can't be made on Linux: recorded, not tested.
   - **Files:** `tests/test_shell_hooks.py`.
   - Covers: AC-1, AC-6
-- [ ] **S47**: Docs.
+- [x] **S47**: Docs.
   - **Docs:** `CHANGELOG.md` (S41-S45; the two-star cap; the scan's lists; the redirections; the deploy bound; (i)
     narrowed; the case-insensitive note), `defaults/rules` (`G-FAIL-06` summary, R-9), `defaults/rules.md`
     (`G-FAIL-03`, `G-FAIL-05`, `G-FAIL-06`), `docs/enforcement.md` ((j) and the new causes).
