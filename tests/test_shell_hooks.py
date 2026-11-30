@@ -2059,6 +2059,31 @@ class TestLockForms(PluginCopyCase):
         r = self.guard("guard-bash.sh", {"tool_name": "Bash", "tool_input": {"command": "echo x > src/../src/app.py"}})
         self.assertEqual(r.returncode, 0, r.stderr)
 
+    def test_dotted_tokens_cost_like_plain_ones(self):
+        """0020 S41 (review round 8, NEW in S35): a subshell per `..` token made the lock's loop several times slower, so a
+        padded write passed the hook timeout at a smaller size than at the base. The time the lock adds for 3000
+        `../x<i>` tokens is now at most 1.5 times that for 3000 plain tokens, plus 1 s (at beb6230: 8.6 s vs 1.2 s)."""
+        import time
+
+        def added(tokens):
+            cmd = {"tool_name": "Bash", "tool_input": {"command": "cat " + " ".join(tokens) + " > out.txt"}}
+            times = {}
+            for locked in (False, True):
+                if locked:
+                    self.lock.write_text("")
+                elif self.lock.exists():
+                    self.lock.unlink()
+                t0 = time.monotonic()
+                r = self.guard("guard-bash.sh", cmd, timeout=120)
+                times[locked] = time.monotonic() - t0
+                self.assertIsNotNone(r)
+                self.assertEqual(r.returncode, 0, r.stderr)
+            return times[True] - times[False]
+
+        dotted = added([f"../x{i}" for i in range(3000)])
+        plain = added([f"xx{i}" for i in range(3000)])
+        self.assertLessEqual(dotted, 1.5 * plain + 1.0, f"the lock adds {dotted:.2f} s for .. tokens, {plain:.2f} s for plain ones")
+
     def test_guard_bash_many_dotted_tokens_are_quick(self):
         cmd = "cat " + " ".join(f"a/../b{i}" for i in range(1000)) + " > out.txt"
         r = self.guard("guard-bash.sh", {"tool_name": "Bash", "tool_input": {"command": cmd}}, timeout=15)
@@ -2225,6 +2250,25 @@ class RealPath(PluginCopyCase):
             with self.subTest(label):
                 self.assertEqual(self.call("lexical_path", path, cwd)[:2], (0, want))
                 self.assertEqual(posixpath.normpath(os.path.join(str(cwd), path)), want, "the reference disagrees")
+
+    def test_lexical_to_sets_a_variable(self):
+        """0020 S41: lexical_to <var> <path> sets the variable to lexical_path's output in the caller's own process (no
+        subshell per call) and fails as lexical_path does."""
+        B = self.fx
+        script = 'set -euo pipefail\nsource "$LIB"\nv=unset; rc=0; lexical_to v "$0" || rc=$?\nprintf "%s\\n%s" "$rc" "$v"'
+        for path, want in [("a/./b", f"{B}/a/b"), ("a/x/../b", f"{B}/a/b"), ("/x/./y//z/..", "/x/y"), ("/..", "/")]:
+            with self.subTest(path):
+                r = subprocess.run(["bash", "-c", script, path], capture_output=True, text=True, cwd=B,
+                                   env={**self.env, "LIB": str(self.plugin / "hooks" / "lib.sh"), "CLAUDE_PLUGIN_ROOT": str(self.plugin)})  # fmt: skip
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(r.stdout, f"0\n{want}")
+                self.assertEqual(self.call("lexical_path", path, B)[:2], (0, want))  # lexical_path agrees
+        for label, path, reason in [("a newline", "a\nb", "contains a newline"), ("over 4096 bytes", "a/" * 2049, "over 4096 bytes")]:
+            with self.subTest(label):
+                r = subprocess.run(["bash", "-c", script, path], capture_output=True, text=True, cwd=B,
+                                   env={**self.env, "LIB": str(self.plugin / "hooks" / "lib.sh"), "CLAUDE_PLUGIN_ROOT": str(self.plugin)})  # fmt: skip
+                self.assertEqual(r.stdout.split("\n")[0], "1", r.stderr)
+                self.assertIn(reason, r.stderr)
 
     def test_real_path_failures(self):
         B = self.fx
