@@ -5,6 +5,7 @@ import os
 import pathlib
 import posixpath
 import subprocess
+import sys
 import unittest
 
 from helpers import ROOT, RepoCase
@@ -2180,6 +2181,60 @@ class MessagesAndScan(PluginCopyCase):
         self.assertIsNotNone(r)
         self.assertId(r, "guard-bash", "G-FAIL-05")
         self.assertIn("a word of the command is too long to check (over 4096 bytes)", r.stderr)
+
+
+class SecretScanLists(PluginCopyCase):
+    """0020 S43 (review round 8, R-15): the Python secret-read scan skipped a list that wasn't a regular file, so with
+    the plugin's defaults/secret-paths missing, Bash `cat .env` went through while Read was refused. The plugin's list
+    must be a regular file, and a project list that exists must be one too; otherwise the scan fails (G-FAIL-03)."""
+
+    def patterns(self):
+        """(returncode, stdout, stderr) of secret_scan.patterns(root) run from the plugin copy."""
+        code = ("import sys; sys.path.insert(0, sys.argv[1])\n"
+                "from sdlc_engine import secret_scan as s\n"
+                "try:\n    print(len(s.patterns(sys.argv[2])))\n"
+                "except s.ListError as e:\n    print('ListError', e)")  # fmt: skip
+        r = subprocess.run([sys.executable, "-I", "-c", code, str(self.plugin / "lib"), str(self.root)],
+                           capture_output=True, text=True)  # fmt: skip
+        return r.returncode, r.stdout.strip(), r.stderr
+
+    def bash(self, command):
+        return self.guard("guard-bash.sh", {"tool_name": "Bash", "tool_input": {"command": command}})
+
+    def test_patterns_require_the_plugin_list(self):
+        import shutil
+
+        rc, out, err = self.patterns()
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("ListError", out)  # control
+        shipped = self.plugin / "defaults" / "secret-paths"
+        saved = shipped.read_text()
+        shipped.unlink()
+        self.assertIn("ListError", self.patterns()[1])
+        shipped.mkdir()
+        self.assertIn("ListError", self.patterns()[1])
+        shutil.rmtree(shipped)
+        shipped.write_text(saved)
+        project = self.root / ".aiops" / "config" / "secret-paths"
+        self.assertFalse(project.exists())
+        self.assertNotIn("ListError", self.patterns()[1])  # absent project list: no rule, as before
+        project.mkdir(parents=True)
+        self.assertIn("ListError", self.patterns()[1])
+
+    def test_guard_bash_blocks_without_the_plugin_list(self):
+        (self.root / ".env").write_text("TOKEN=x\n")
+        self.assertId(self.bash("cat .env"), "guard-bash", "G-SEC-03")  # control
+        (self.plugin / "defaults" / "secret-paths").unlink()
+        r = self.bash("cat .env")
+        self.assertId(r, "guard-bash", "G-FAIL-03")
+        self.assertIn("secret-paths", r.stderr)
+        g = self.guard("guard-read.sh", {"tool_name": "Grep", "tool_input": {"pattern": "TOKEN"}})
+        self.assertId(g, "guard-read", "G-FAIL-03")
+
+    def test_guard_bash_blocks_on_a_non_regular_project_list(self):
+        self.assertEqual(self.bash("cat README.md").returncode, 0)  # control
+        (self.root / ".aiops" / "config" / "secret-paths").mkdir(parents=True)
+        self.assertId(self.bash("cat README.md"), "guard-bash", "G-FAIL-03")
 
 
 class RealPath(PluginCopyCase):
