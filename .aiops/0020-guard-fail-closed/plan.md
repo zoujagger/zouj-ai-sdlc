@@ -500,7 +500,7 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
   - **Code:** `lib/sdlc_engine/secret_scan.py` `patterns()`.
   - **Files:** the test file, `lib/sdlc_engine/secret_scan.py`.
   - Covers: AC-2
-- [ ] **S44**: The test lock sees stuck redirections and inner quotes.
+- [x] **S44**: The test lock sees stuck redirections and inner quotes.
   - **Tests (red first):** with the lock set, guard-bash → `G-TEST-02` for `echo x >>tests/test_x.py`,
     `echo x 2>tests/test_x.py`, `echo x &>tests/test_x.py`, `echo x 1>tests/test_x.py`, `echo x >|tests/test_x.py`,
     `echo x>tests/test_x.py`, `cp a 'tests'/test_x.py`, `cp a "tests"/test_x.py`; `echo x > src/app.py 2>&1` → 0.

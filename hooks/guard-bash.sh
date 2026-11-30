@@ -113,9 +113,12 @@ if [[ -f "$(test_lock "$root")" ]] && [[ "$c" =~ $re_write_op ]]; then
   if (( rc > 0 )); then list_error guard-bash test-paths; fi   # the shipped list is required: absent is an error (0020 S34)
   rc=0; tp_project=$(read_list "$root/.aiops/config/test-paths") || rc=$?
   if (( rc > 1 )); then list_error guard-bash test-paths; fi
-  read -ra toks <<<"$c"   # split without glob expansion
+  # Words from the command with quotes and backslashes removed (u) and every redirection or control character made a
+  # space, so `>>tests/x`, `2>tests/x`, `x>tests/x` and `'tests'/x` are seen as `tests/x` (0020 S44).
+  sep='[<>|&;()]'
+  words=${u//$sep/ }
+  read -ra toks <<<"$words"   # split without glob expansion
   for tok in "${toks[@]}"; do
-    tok=${tok#\'}; tok=${tok%\'}; tok=${tok#\"}; tok=${tok%\"}; tok=${tok#>}
     [[ -n "$tok" ]] || continue
     path_bound guard-bash "$tok" word   # before the prefix strip and the list match (0020 S28, S36: a word)
     rel=${tok#"$root"/}; rel=${rel#./}   # rel_path, without a subshell per token
