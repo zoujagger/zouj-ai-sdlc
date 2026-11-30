@@ -2,7 +2,7 @@
 ## Bash guards fail closed on internal errors (F8)
 
 **Intent:** `.aiops/0020-guard-fail-closed/` ([intent](intent.md) · [spec](spec.md) · [plan](plan.md) · [review](review.md))
-**Review:** CHANGES_REQUESTED, 89/100 at `245b4f7` (round 7: an unrecorded HIGH, extglob in a project pattern list holds a guard past the hook timeout; see review.md)
+**Review:** CHANGES_REQUESTED, 89/100 at `beb6230` (round 8: AC-2 partial; a MEDIUM regression from S35 and three unrecorded pre-existing MEDIUMs; see review.md)
 
 ### What and why
 Claude Code blocks a PreToolUse call only on exit 2; any other exit lets the call through. The five bash guards could
