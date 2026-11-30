@@ -1829,6 +1829,44 @@ class PatternListErrors(PluginCopyCase):
                 self.assertIn(f"the pattern list '{name}' can't be used", r.stderr)
                 self.assertIn("extglob", r.stderr)
 
+    def test_read_list_refuses_more_than_two_stars(self):
+        """0020 S42 (review round 8): Bash 3.2's matcher backtracks on plain stars (`*a*a*b`: 62 s at 4096 characters,
+        two stars 0.05 s), so a pattern with more than two `*` is an error (2). Comments don't count."""
+        f = self.fx / "stars"
+        for text, want in [("*/.aws/* x\n*.pem y\n", 0), ("# ***** a comment\n.env x\n", 0), ("*a*a*b x\n", 2),
+                           (".env x\n*/*/*.key y\n", 2), ("  *a*b*c  spaced\n", 2)]:  # fmt: skip
+            with self.subTest(text):
+                f.write_text(text)
+                self.assertEqual(self.status("read_list", str(f))[0], want)
+
+    def test_shipped_lists_have_at_most_two_stars(self):
+        for name in self.LISTS:
+            for ln in (self.plugin / "defaults" / name).read_text().splitlines():
+                if ln.strip() and not ln.lstrip().startswith("#"):
+                    self.assertLessEqual(ln.split()[0].count("*"), 2, f"{name}: {ln}")
+
+    def test_three_star_list_blocks_every_caller(self):
+        lock = lambda: (self.root / ".aiops" / "state" / "test-lock").write_text("")  # noqa: E731
+        long_name = "a" * 30
+        cases = [
+            ("guard-read.sh", "secret-paths", {"tool_name": "Read", "tool_input": {"file_path": long_name}}, None),
+            ("guard-files.sh", "secret-paths", {"tool_name": "Write", "tool_input": {"file_path": long_name, "content": "x"}}, None),
+            ("guard-tests.sh", "test-paths", {"tool_name": "Write", "tool_input": {"file_path": long_name, "content": "x"}}, lock),
+            ("guard-bash.sh", "test-paths", {"tool_name": "Bash", "tool_input": {"command": f"echo x > {long_name}"}}, lock),
+        ]  # fmt: skip
+        for hook, name, payload, setup in cases:
+            with self.subTest(hook):
+                if setup:
+                    setup()
+                (self.config / name).write_text("*a*a*a*b x\n")
+                try:
+                    r = self.guard(hook, payload, timeout=15)
+                finally:
+                    (self.config / name).unlink()
+                self.assertIsNotNone(r)
+                self.assertId(r, hook.removesuffix(".sh"), "G-FAIL-06")
+                self.assertIn("at most two '*' per pattern", r.stderr)
+
     def test_list_error_names_every_cause(self):
         """0020 S33-S34 (R-7): the Procedure names a readable regular file, the size, the parents, extglob and the
         plugin's own list."""
