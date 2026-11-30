@@ -48,7 +48,13 @@ approved-sha256: ac9ce22e37485db8a8aefd30f8483dd44217721be422acaafb1cf1b764f398d
      exponentially on one, and an agent-written project list held guard-read past the hook timeout); a missing shipped
      `defaults/` list fails closed (R-4, R-6); the test lock checks the lexical and physical forms (R-12); an internal
      exit 2 without a block message becomes `G-FAIL-05` (R-1); the credential scan's `grep` errors fail closed, block
-     messages echo short paths, and `list_error` names every cause (R-7, R-12); E7 corrected. -->
+     messages echo short paths, and `list_error` names every cause (R-7, R-12); E7 corrected.
+     Amended a tenth time 2026-11-30 after review round 8 (ef3e56c, CHANGES_REQUESTED 89), by zoujagger's decision
+     ("fix the findings"): guard-bash computes a token's lexical form without a subshell (S35 had lowered the test
+     lock's timeout threshold); `read_list` refuses a pattern with more than two `*` (Bash 3.2 backtracks on them: R-3
+     and E7 were wrong); the secret-read scan fails on a missing or non-regular list (R-15); the test lock splits a
+     command at redirections and removes quotes inside words (R-6); `guard-deploy` refuses a command over 64 KB and
+     echoes it cut (R-14); `G-TOOL-01`/`G-TOOL-04` echo short paths; the `G-FAIL-06` summary and the docs corrected. -->
 
 ## Summary
 Claude Code blocks a PreToolUse call only on exit 2; any other non-zero exit lets the call through. The five
@@ -108,7 +114,10 @@ EXIT trap as status 0, and `guard-files`/`guard-read` resolve paths with a porta
   (`?(`, `*(`, `+(`, `@(` or `!(`), comments included (0020 S33): bash's `[[ == ]]` matches extglob operators even
   with `shopt extglob` off, and backtracks exponentially on some (`*(?|??|???)*(?|??|???)!` takes seconds at 22
   characters and minutes at 30), so an agent-written project list could hold a guard until the hook times out. No
-  shipped list uses one; plain `*`, `?` and `[…]` stay linear.
+  shipped list uses one. It also returns 2 for a list in which a pattern (the first field of a line that isn't a
+  comment) holds **more than two `*`** (0020 S42): Bash 3.2's matcher (stock macOS `/bin/bash`) backtracks on plain
+  stars, `*a*a*b` taking 62 s against 4096 characters there, while two stars take 0.05 s; bash 5 stays linear. No
+  shipped list has more than two. `?` and `[…]` match one character and don't backtrack.
 - **R-4: `config_match`** returns 0 on a match in `$PLUGIN_ROOT/defaults/<name>`, 2 at once on an error there, and
   only on 1 consults `<root>/.aiops/config/<name>`, returning its status. Written with `|| rc=$?`, safe under `set -e`.
   The shipped list is not optional: a `$PLUGIN_ROOT/defaults/<name>` that is absent returns 2 (0020 S34), so a partial
@@ -121,7 +130,13 @@ EXIT trap as status 0, and `guard-files`/`guard-read` resolve paths with a porta
   test-paths list once per run, before its token loop (`read_list`, `list_error` on status 2), and matches every token
   against that content, so a long command costs one read per list, not one per token (review round 6); an absent
   plugin `defaults/test-paths` is an error there too (R-4). A token holding `..`, `/./` or `//` is matched in its
-  `lexical_path` form, from the root, as well as as written (0020 S35), so `src/../tests/test_x.py` is a test path.
+  `lexical_path` form, from the root, as well as as written (0020 S35), so `src/../tests/test_x.py` is a test path;
+  that form is computed in the guard's own process (`lexical_to <var> <path>` in `hooks/lib.sh`, which sets the
+  variable instead of printing; `lexical_path` prints through it), never in a subshell per token (0020 S41: S35's
+  `$(…)` per token made 15000 tokens take 55.6 s against 40.1 s at the base). The tokens are taken from the command
+  with quotes and backslashes removed (as guard-bash's `u`) and every redirection or control character (`<`, `>`,
+  `|`, `&`, `;`, `(`, `)`) replaced by a space (0020 S44), so `>>tests/x`, `2>tests/x`, `&>tests/x`, `>|tests/x`,
+  `echo x>tests/x` and `'tests'/x` are seen as `tests/x`.
 - **R-7: `list_error <hook> <list>`** (new, `hooks/lib.sh`): prints
   `BLOCKED [G-FAIL-06] by <hook>: the pattern list '<list>' can't be used, so the guard fails closed.` and
   `Procedure: tell the human; they fix defaults/<list> in the plugin or .aiops/config/<list> in the repo: it must be
@@ -133,7 +148,8 @@ EXIT trap as status 0, and `guard-files`/`guard-read` resolve paths with a porta
   JSON parser failed with that status; 127 (no parser) keeps today's "neither jq nor python3 is installed" wording.
   Exit stays 2, id stays `G-FAIL-02`.
 - **R-9: the registry.** `defaults/rules`: `G-FAIL-05 safety every-repo a bash guard failed internally, so it fails
-  closed` and `G-FAIL-06 safety every-repo a pattern list can't be read, so the guard fails closed`;
+  closed` and `G-FAIL-06 safety every-repo a pattern list can't be used, so the guard fails closed` (0020 S47: it
+  covers an unreadable, non-regular, oversized, extglob, over-starred or missing shipped list);
   `defaults/rules.md`: `## G-FAIL-05` and `## G-FAIL-06` with `Why:` and `Instead:` lines in the G-FAIL-03 style.
 - **R-10: Bash 3.2.** Every changed line avoids Bash 4+ features (`${var,,}`, associative arrays, `mapfile`,
   `local -n`, `;&`, `${x@Q}`, `{fd}` redirections, negative indices), and never relies on the EXIT trap's `$?` to
@@ -214,6 +230,17 @@ EXIT trap as status 0, and `guard-files`/`guard-read` resolve paths with a porta
     `realpath` call remains in `hooks/`.
 - **R-13: no new dependency.** No Python and no GNU-only tool in the Edit/Write or Read guards for path resolution:
   `real_path` uses bash 3.2 builtins and `readlink` (GNU, BusyBox, macOS).
+- **R-14: `guard-deploy`'s bound** (0020 S45): a Bash command of more than 65536 bytes is refused before the deploy
+  regexes, with `BLOCKED [G-FAIL-05] by guard-deploy: the command is too long to check (over 65536 bytes), so it fails
+  closed.` and a Procedure (split the command, or put long content in a file with the Write tool first): its
+  `[^;&|]*` regexes are quadratic in the command's length (16 s at 126 KB, 63.7 s at 252 KB, the same at the base).
+  `G-DEPLOY-01` echoes the command cut to 200 bytes (`short_path`), and `G-TOOL-01`/`G-TOOL-04` in `guard-files` the
+  path likewise.
+- **R-15: the secret-read scan's lists** (`lib/sdlc_engine/secret_scan.py`, `patterns()`, 0020 S43): the plugin's
+  `defaults/secret-paths` must be a regular file, and a project `.aiops/config/secret-paths` that exists (or is a
+  link) must be one too; otherwise `patterns()` raises, the scan exits with an error, and `secret_scan` in
+  `hooks/lib.sh` blocks with `G-FAIL-03` (guard-bash, and guard-read for Grep/Glob). An absent project list still
+  means no rule.
 
 - **Non-functional:** no new dependency (`cat` and `readlink` are on every supported platform; R-13); one extra
   `cat` per consulted list; `make check`
@@ -243,7 +270,13 @@ EXIT trap as status 0, and `guard-files`/`guard-read` resolve paths with a porta
   `secret-paths` in a repo without `.aiops/` reached by a Grep on `~`. A **shipped** `defaults/` list that is absent
   gives `G-FAIL-06` through every caller. Under the test lock, `guard-tests` and `guard-bash` refuse a test file named
   through `..`, `.` or `//` (`src/../tests/test_x.py`), and `guard-tests` one reached through a repo symlink, with
-  `G-TEST-02`; 1000 such tokens are decided within seconds.
+  `G-TEST-02`; `guard-bash` also refuses one named after a stuck redirection (`>>`, `2>`, `&>`, `>|`, `x>`) or with
+  quotes inside the word (`'tests'/x`). Under the lock, a `..` token costs about as much as a plain one: the time
+  the lock adds to a command of 3000 `../x<i>` tokens is at most 1.5 times what it adds to 3000 `x<i>` tokens, plus
+  1 s (the 4000-token wording above holds for plain tokens; the total time of a very long command is dominated by the
+  tokenizer, (i)). A pattern with more than two `*` gives `G-FAIL-06` through every
+  caller. A missing or non-regular plugin `secret-paths`, or a non-regular project one, makes the secret-read scan
+  block (`G-FAIL-03`) in guard-bash.
 - **AC-3**: Given a JSON parser that fails, when `fail_closed` runs, then the message includes the parser's exit
   status (E4) and the exit is still 2.
 - **AC-4**: Given the existing test suite, then every intentional exit 0 and 2 is unchanged; a structure test shows,
@@ -310,11 +343,17 @@ resolve '<path>': <reason>` to stderr and returns 1 [AC-6].
   base, 7.3 s at 500 tokens). Round 7's 8192-byte walk budget, the raw-input bound and the single list read close
   those routes as measured. Through a **pattern**, the round-7 review found that an agent-written project list (in a
   repo without `.aiops/`, where `.aiops/config/*` isn't protected yet) with an extglob line held `guard-read` past a
-  90 s timeout, the same at the base; R-3 now refuses such a list (0020 S33). Any guard can still time out on a slow
-  enough host or filesystem, and through the tokenizer (i) below, which only `onFailure: "block"` covers. **Not closed by 0020 ((i), pre-existing):** `guard-bash` runs the secret-read scan on
+  90 s timeout, the same at the base; R-3 now refuses such a list (0020 S33). The round-8 review found the same with
+  **plain stars under Bash 3.2** (`*a*a*a*a*a*b*` against a 160-character path held guard-read 161 s, the base was
+  killed at 90 s); R-3 now refuses a pattern with more than two `*` (0020 S42). It also found that S35's subshell per
+  `..` token lowered the size at which a padded write under the test lock passes the hook timeout (about 54 KB
+  against 66 KB at the base); S41 removes it. Any guard can still time out on a slow enough host or filesystem, and
+  through the tokenizer (i) below, which only `onFailure: "block"` covers. **Not closed by 0020 ((i), pre-existing):** `guard-bash` runs the secret-read scan on
   every command, and its shell tokenizer (`lib/sdlc_engine/shell.py`) is quadratic in the command's length, so a
   command of about 100 KB or more holds `guard-bash` past a 60 s hook timeout in every repo (21.8 s at 64 KB and 86.9 s
   at 128 KB at the base, the same at HEAD); the engine's `pre-bash` hook likely shares that tokenizer (not measured).
+  `guard-deploy`'s regexes are quadratic too, so a padded production deploy of about 250 KB went through it as well;
+  R-14's 64 KB bound closes that part (0020 S45). guard-bash itself is not bounded by 0020.
   (zoujagger)
 - ⚠️ **macOS unverified:** the design relies on POSIX `cat` exit status; Linux GNU and BusyBox `cat` are verified,
   BSD `cat` and macOS `/bin/bash` are not (intent: Read-error detection). (zoujagger)
@@ -357,7 +396,8 @@ resolve '<path>': <reason>` to stderr and returns 1 [AC-6].
   quadratic in a command's length (see E7); a separate intent, next. From the round-7 review, pre-existing and only
   partly closed by S35: (j) under the test lock, `guard-bash` normalises a token's `..` as text but doesn't follow
   links, so a write through a repo symlink to `tests/` (`sed -i … t/test_x.py` with `t` → `tests`) isn't refused by
-  it (`guard-tests` resolves both forms). (zoujagger)
+  it (`guard-tests` resolves both forms). Noted from the round-8 review, not testable on ext4: on a case-insensitive
+  filesystem (macOS APFS), `~/.SSH/ID_RSA` misses the case-sensitive match of the bash guards. (zoujagger)
 - No secret is printed: messages name the hook, the status, the list name or the unresolvable path, never file
   contents.
 

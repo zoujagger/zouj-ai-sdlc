@@ -475,6 +475,68 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
   - **Files:** none. Results in the Deviation log; then stop for the human.
   - **Test first:** none; this step is the verification.
   - Covers: AC-1, AC-2, AC-4, AC-5, AC-6
+- [ ] **S41**: The lexical form of a token without a subshell (review round 8 MEDIUM, NEW in S35).
+  - **Tests (red first):** under the lock, the time the lock adds (with the lock minus without it, same command) for
+    3000 `../x<i>` tokens is at most 1.5 times that for 3000 `x<i>` tokens, plus 1 s; `lexical_to v <path>` sets `v`
+    to `lexical_path`'s output for the existing table rows and returns 1 with the same message on a newline or an
+    input over 4096 bytes. `TestLockForms` stays green.
+  - **Code:** `hooks/lib.sh`: `lexical_to <var> <path>` (the walk, assigned with `printf -v`), `lexical_path` prints
+    through it; `hooks/guard-bash.sh`: a relative token is made absolute from the root and passed to `lexical_to`.
+  - **Files:** `tests/test_shell_hooks.py`, `hooks/lib.sh`, `hooks/guard-bash.sh`.
+  - Covers: AC-2
+- [ ] **S42**: Refuse a pattern with more than two `*`.
+  - **Tests (red first):** `read_list` on a list with `*a*a*b x` → 2; with `*/.aws/* x` (two) and a comment holding
+    `***` → 0; every caller with a project list `*a*a*b x` → `G-FAIL-06` (the call sites of S33). The shipped lists
+    hold at most two (checked). Bash 3.2: the S48 run.
+  - **Code:** `hooks/lib.sh` `read_list`: after the extglob check, a loop over the content's non-comment lines,
+    counting `*` in the first field; `list_error`'s Procedure names "at most two '*' per pattern".
+  - **Files:** `tests/test_shell_hooks.py`, `hooks/lib.sh`.
+  - Covers: AC-2
+- [ ] **S43**: The secret-read scan's lists fail closed.
+  - **Tests (red first):** `tests/test_secret_scan.py` (or the existing scan tests): with the plugin's
+    `defaults/secret-paths` removed, or a directory in its place, `patterns()` raises; a project list that is a
+    directory raises; an absent project list doesn't. Guard level (plugin copy): Bash `cat .env` → `G-FAIL-03` with
+    the plugin list removed; Grep through guard-read likewise.
+  - **Code:** `lib/sdlc_engine/secret_scan.py` `patterns()`.
+  - **Files:** the test file, `lib/sdlc_engine/secret_scan.py`.
+  - Covers: AC-2
+- [ ] **S44**: The test lock sees stuck redirections and inner quotes.
+  - **Tests (red first):** with the lock set, guard-bash → `G-TEST-02` for `echo x >>tests/test_x.py`,
+    `echo x 2>tests/test_x.py`, `echo x &>tests/test_x.py`, `echo x 1>tests/test_x.py`, `echo x >|tests/test_x.py`,
+    `echo x>tests/test_x.py`, `cp a 'tests'/test_x.py`, `cp a "tests"/test_x.py`; `echo x > src/app.py 2>&1` → 0.
+  - **Code:** `hooks/guard-bash.sh`: the tokens come from `u` with `<>|&;()` replaced by spaces.
+  - **Files:** `tests/test_shell_hooks.py`, `hooks/guard-bash.sh`.
+  - Covers: AC-2
+- [ ] **S45**: guard-deploy's bound; short echoes.
+  - **Tests (red first):** a Bash command of 70 KB (padding, then a prod deploy) → `G-FAIL-05` "too long to check
+    (over 65536 bytes)" within 15 s, stderr under 1 KB; a 60 KB harmless command → 0; a prod deploy with a 3 KB
+    padding → `G-DEPLOY-01` with stderr under 1 KB. guard-files: `G-TOOL-01` and `G-TOOL-04` with a 3.8 KB path →
+    stderr under 1 KB with `…`.
+  - **Code:** `hooks/guard-deploy.sh` (the bound before the regexes, `short_path` in `G-DEPLOY-01`);
+    `hooks/guard-files.sh` (`short_path` in `G-TOOL-01`, `G-TOOL-04`).
+  - **Files:** `tests/test_shell_hooks.py`, `hooks/guard-deploy.sh`, `hooks/guard-files.sh`.
+  - Covers: AC-1, AC-6
+- [ ] **S46**: Test gaps from the verifier.
+  - **Tests (test-only, red by mutation as in S30):** `test_lib_sh_load_failures` asserts `G-FAIL-05` in every case
+    (no "if BLOCKED" allowance); a `readlink` stub that fails on a link → `G-FAIL-05` with "readlink failed" (red with
+    the `|| _real_path_fail` removed); a link under `/proc/<pid>/` (`/proc/<pid>/cwd/x`) → `G-FAIL-05` (red with the
+    `/proc/*` case removed). An empty symlink target can't be made on Linux: recorded, not tested.
+  - **Files:** `tests/test_shell_hooks.py`.
+  - Covers: AC-1, AC-6
+- [ ] **S47**: Docs.
+  - **Docs:** `CHANGELOG.md` (S41-S45; the two-star cap; the scan's lists; the redirections; the deploy bound; (i)
+    narrowed; the case-insensitive note), `defaults/rules` (`G-FAIL-06` summary, R-9), `defaults/rules.md`
+    (`G-FAIL-03`, `G-FAIL-05`, `G-FAIL-06`), `docs/enforcement.md` ((j) and the new causes).
+  - **Files:** `CHANGELOG.md`, `defaults/rules`, `defaults/rules.md`, `docs/enforcement.md`.
+  - **Test first:** none (docs; `tests/test_rules.py` keeps the registry consistent).
+  - Covers: AC-2
+- [ ] **S48**: Prove the corrections.
+  - **Commands:** as S40, plus timings at HEAD and the base: 15000 `..` tokens under the lock; a 3-star list on
+    Bash 3.2 (guard-read, a 160-character path); a 252 KB padded prod deploy (guard-deploy); the stuck redirections.
+    The Bash 3.2 classes plus the scan tests. The diff since ef3e56c inspected.
+  - **Files:** none. Results in the Deviation log; then stop for the human.
+  - **Test first:** none; this step is the verification.
+  - Covers: AC-1, AC-2, AC-4, AC-5, AC-6
 
 ## Risks
 | Risk | Likelihood | Impact | Mitigation |
@@ -498,6 +560,9 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
 | The 4096-byte bound blocks a genuine input that long | very low | low (a false block, fail closed) | no path the kernel can open is longer (Linux PATH_MAX); a Glob pattern that long is unusual |
 | The 1024-byte limit blocks a genuine long path (since S17 also a new one, missing parts included) | low | low (a false block, fail closed) | accepted (spec flag "Not exhaustive", R-11) |
 | Refusing every link under `/proc/` blocks a harmless one | low | low | Write never needs `/proc`; Read of a `/proc` link fails closed |
+| The two-star cap refuses a human's pattern | low | low (a `G-FAIL-06` block naming the cap) | no shipped or scaffold list has more than two; the Procedure says so |
+| The 64 KB deploy bound blocks a genuine long command | low | low (a false block, fail closed) | a Bash command that long is rare; the Procedure says to split it |
+| The ratio timing test is flaky on a loaded machine | medium | low | it compares two runs of the same machine, with a 1 s allowance |
 | Refusing extglob operators blocks a human's list | low | low (a G-FAIL-06 block naming the cause) | no shipped or scaffold list uses one; the Procedure names the operators |
 | The flag change makes an intentional block print a second message | medium | low (noise) | S37's per-guard sample and the structure test (no unflagged `exit 2`) |
 | A required shipped list breaks a test fixture that runs a guard without `defaults/` | medium | low | the fixture copies `defaults/`; the suite shows any |
@@ -506,12 +571,12 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
 ## Test definitions
 | AC | Test (file::name) | Type | Proves |
 |---|---|---|---|
-| AC-1 | `tests/test_shell_hooks.py::GuardFailClosed::test_unexpected_exit_from_a_failing_command`, `test_unexpected_exit_127`, `test_missing_lib_sh_in_every_guard`, `test_unset_home`; S5: `test_lib_sh_load_failures`, `test_lib_sh_exit_0`, `test_unset_variable_after_source`, `test_bare_exit_0_is_not_an_allow`, `test_error_before_allow`, `test_allow_in_a_child_does_not_authorize`, `test_preset_allow_flag_is_ignored`, `test_closed_stderr_still_blocks`; S11: `test_signal_is_reported`; S36: the credential-scan status; S37: the unflagged exit 2; S7 and S12 under Bash 3.2 | integration (hook copies) | every unexpected exit, and every exit 0 without `_guard_allow`, → exit 2, G-FAIL-05 |
-| AC-2 | `tests/test_shell_hooks.py::PatternListErrors` (status contract, no fall-through, `is_test_path`, six call sites × two list locations, absent lists unchanged); S9: `test_glob_match_non_regular_list`, `test_fifo_list_at_a_call_site`; S11: `test_list_absent_relative_path`; S14: `test_glob_match_oversized_list`, `test_oversized_list_at_a_call_site`; S33: the extglob rows and guard cases; S34: the missing shipped-list cases; S35: the test-lock forms | unit + integration | read errors, non-regular, oversized and extglob lists, and a missing shipped list, fail closed through every caller; absent project lists unchanged; the test lock sees `..`, `.`, `//` and links |
+| AC-1 | `tests/test_shell_hooks.py::GuardFailClosed::test_unexpected_exit_from_a_failing_command`, `test_unexpected_exit_127`, `test_missing_lib_sh_in_every_guard`, `test_unset_home`; S5: `test_lib_sh_load_failures`, `test_lib_sh_exit_0`, `test_unset_variable_after_source`, `test_bare_exit_0_is_not_an_allow`, `test_error_before_allow`, `test_allow_in_a_child_does_not_authorize`, `test_preset_allow_flag_is_ignored`, `test_closed_stderr_still_blocks`; S11: `test_signal_is_reported`; S36: the credential-scan status; S37: the unflagged exit 2; S45: the deploy bound; S46: the unconditional `lib.sh` ids; S7 and S12 under Bash 3.2 | integration (hook copies) | every unexpected exit, and every exit 0 without `_guard_allow`, → exit 2, G-FAIL-05 |
+| AC-2 | `tests/test_shell_hooks.py::PatternListErrors` (status contract, no fall-through, `is_test_path`, six call sites × two list locations, absent lists unchanged); S9: `test_glob_match_non_regular_list`, `test_fifo_list_at_a_call_site`; S11: `test_list_absent_relative_path`; S14: `test_glob_match_oversized_list`, `test_oversized_list_at_a_call_site`; S33: the extglob rows and guard cases; S34: the missing shipped-list cases; S35: the test-lock forms; S41: the `..` token cost; S42: the two-star cap; S43: the scan's lists; S44: the redirections | unit + integration | read errors, non-regular, oversized and extglob lists, and a missing shipped list, fail closed through every caller; absent project lists unchanged; the test lock sees `..`, `.`, `//` and links |
 | AC-3 | `tests/test_shell_hooks.py::ParserStatus::test_failing_parser_reports_its_status`, `test_missing_parser_keeps_its_message`; `Ids::test_fail_closed_paths_carry_ids` | integration | the parser status in G-FAIL-02 |
 | AC-4 | `GuardFailClosed::test_normaliser_before_source_and_no_err_trap`, `test_intentional_exits_unchanged`, `test_explicit_allow_structure`; `RealPath::test_no_realpath_in_hooks`; `PatternListErrors::test_last_line_without_newline_matches`, `test_matching_equivalent_on_shipped_lists`; S10: `RealPath::test_empty_file_path_is_allowed`; the existing suite; `tests/test_rules.py::Coverage` | unit + structure | exits unchanged (an empty `file_path` too), flag/allow/trap placement, no bare `exit 0`/`exec`/ERR trap/`realpath`, matching identical but for the last line |
-| AC-5 | S7, S12, S16, S19, S23, S26, S32 and S40 commands (`make check`, `make validate`, `bash -n` and the classes under `bash:3.2` as non-root and under bash 5.3) | repo + container | green on Linux bash 5.3 and Bash 3.2 |
-| AC-6 | `tests/test_shell_hooks.py::RealPath::test_real_path_table`, `test_real_path_failures`, `test_guard_files_decisions_without_gnu_realpath`, `test_guard_read_decisions_without_gnu_realpath`; S8: `test_lexical_path_table`, `test_guard_files_reappearing_symlinks`, `test_guard_files_lexical_form`, `test_guard_read_reappearing_and_lexical`; S11: `test_unresolvable_path_message`; S13: `test_guard_proc_and_long_paths`, `test_guard_newline_and_lexical_plugin` (and the new `test_real_path_failures` rows); S17: the missing-tail and multi-byte rows, the missing-tail Write; S18: the Procedure wording; S20: `test_real_path_pattern_mode`, `test_guard_read_long_patterns`; S21: `test_real_path_counts_bytes`; S24: the over-4096-byte rows and guard cases; S27: the link-chain rows and guard cases; S28: the raw-input cases; S30: the truncation, Procedure and `lexical_path` rows; S36: the short block messages; S7, S12, S16, S19, S23, S26, S32 and S40 under Bash 3.2 | unit + integration | the same decisions without GNU `realpath`, reappearing components included; either path form blocks; loops, bad parents, newlines, `/proc` links and over-long paths block with a clear message; no unresolved fallback |
+| AC-5 | S7, S12, S16, S19, S23, S26, S32, S40 and S48 commands (`make check`, `make validate`, `bash -n` and the classes under `bash:3.2` as non-root and under bash 5.3) | repo + container | green on Linux bash 5.3 and Bash 3.2 |
+| AC-6 | `tests/test_shell_hooks.py::RealPath::test_real_path_table`, `test_real_path_failures`, `test_guard_files_decisions_without_gnu_realpath`, `test_guard_read_decisions_without_gnu_realpath`; S8: `test_lexical_path_table`, `test_guard_files_reappearing_symlinks`, `test_guard_files_lexical_form`, `test_guard_read_reappearing_and_lexical`; S11: `test_unresolvable_path_message`; S13: `test_guard_proc_and_long_paths`, `test_guard_newline_and_lexical_plugin` (and the new `test_real_path_failures` rows); S17: the missing-tail and multi-byte rows, the missing-tail Write; S18: the Procedure wording; S20: `test_real_path_pattern_mode`, `test_guard_read_long_patterns`; S21: `test_real_path_counts_bytes`; S24: the over-4096-byte rows and guard cases; S27: the link-chain rows and guard cases; S28: the raw-input cases; S30: the truncation, Procedure and `lexical_path` rows; S36: the short block messages; S45: `G-TOOL-01`/`G-TOOL-04`; S46: `readlink` failure and `/proc/<pid>`; S7, S12, S16, S19, S23, S26, S32, S40 and S48 under Bash 3.2 | unit + integration | the same decisions without GNU `realpath`, reappearing components included; either path form blocks; loops, bad parents, newlines, `/proc` links and over-long paths block with a clear message; no unresolved fallback |
 
 ## Deviation log
 | Date | Step | Deviation from plan | Reason | Commit |
@@ -550,3 +615,4 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
 | 2026-11-28 | S36 | Two existing assertions updated in the green commit, not the red one: `tests/test_rules.py::Coverage::test_every_block_call_names_an_id` now also accepts `block "'$(short_path "$v")'…"` (guard-read's G-SEC-06 call), and `RealPath::test_raw_input_bound_before_path_work` expects guard-bash's new "a word of the command is too long" wording (R-12). Also, S36 moved guard-tests' written-form check before the lexical and physical resolution: S35 resolved first, so a long plain test path gave a false `G-FAIL-05` (shown red in d834d7c) | the red commit missed tests that pinned the old call form and wording; a defect S35 introduced | (this commit) |
 | 2026-11-28 | S37 | The red `test_block_flag_structure` read `_guard_signal`'s body with `[^}]*`, which stops at the `}` of `${hook…}`; the green commit reads the lines up to the function's closing `}` instead (a test defect, not a code change) | a bug in the red test | (this commit) |
 | 2026-11-28 | S40 | Results. **Timings**, HEAD vs base (`f2e909f`), rc and seconds: an extglob line (`*(?|??|???)*(?|??|???)!`) in a project `secret-paths`, Grep `{path: "~/./././././."}`: 2 `G-FAIL-06` 0.08 s vs 124 (killed at 30 s); under the test lock, 1000 tokens `a/../b<i>` without a test path: 0 3.49 s vs 0 2.32 s; `sed -i … src/../tests/test_x.py`: 2 `G-TEST-02` 0.09 s vs 0 0.07 s; Edit of `src/../tests/test_x.py`: 2 `G-TEST-02` 0.07 s vs 0 0.03 s. **Bash 3.2** (`bash:3.2`, GNU bash 3.2.57 musl, no `realpath -m`, uid 65534, read-only `git archive` of 6e0126a): `bash -n` OK on the five guards and `lib.sh`; eight classes (the six of S32 plus `TestLockForms` and `MessagesAndScan`): 104 tests OK, none skipped or failed. **bash 5.3.9**: `make check` 649 OK, 3 skipped (the inherited `test_playbook` ones); `make validate` passed (existing root `CLAUDE.md` warning); `sdlc validate 0020` 0 errors. `grep`: four `trap` lines per guard, `exit 0` only in `_guard_allow`, no `exec`, no `exit 2` after `source` in the guards, no `realpath` in `hooks/`. Diff since ddd5d93 inspected: only the S33-S39 changes and the two artifacts. The implementer subagents of the implement skill were not used: the reviewing session implemented S33-S40 itself, with the same red-then-green commits. The round-7 review is stale. **Not verified:** native macOS; residuals (i) and (j) and the other recorded ones | the verification itself | (this commit) |
+| 2026-11-30 | S41-S48 | Review round 8 CHANGES_REQUESTED 89 (ef3e56c): S35's subshell per `..` token lowered the test lock's timeout threshold (MEDIUM, NEW; reproduced: 4000 tokens 21.4 s vs 16.6 s at the base); Bash 3.2 backtracks on plain stars (MEDIUM, pre-existing; reproduced: `*a*a*b` 62 s at 4096 characters on Bash 3.2, two stars 0.05 s); the secret-read scan skips a missing shipped list and the test lock misses stuck redirections (MEDIUM, pre-existing); guard-deploy's quadratic regexes, long echoes, docs (LOW). S41-S48 added by zoujagger's decision ("fix the findings"); spec R-3, R-6, R-9, R-14, R-15, AC-2 and E7 amended; the case-insensitive note recorded | review round 8 | (this commit) |
