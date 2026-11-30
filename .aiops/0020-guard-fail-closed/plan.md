@@ -516,7 +516,7 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
     `hooks/guard-files.sh` (`short_path` in `G-TOOL-01`, `G-TOOL-04`).
   - **Files:** `tests/test_shell_hooks.py`, `hooks/guard-deploy.sh`, `hooks/guard-files.sh`.
   - Covers: AC-1, AC-6
-- [ ] **S46**: Test gaps from the verifier.
+- [x] **S46**: Test gaps from the verifier.
   - **Tests (test-only, red by mutation as in S30):** `test_lib_sh_load_failures` asserts `G-FAIL-05` in every case
     (no "if BLOCKED" allowance); a `readlink` stub that fails on a link → `G-FAIL-05` with "readlink failed" (red with
     the `|| _real_path_fail` removed); a link under `/proc/<pid>/` (`/proc/<pid>/cwd/x`) → `G-FAIL-05` (red with the

@@ -1308,8 +1308,8 @@ class GuardFailClosed(PluginCopyCase):
 
     def test_lib_sh_load_failures(self):
         """A missing, unreadable or syntactically broken lib.sh blocks in every guard. Bash 3.2 reports these fatal errors
-        to the EXIT trap as status 0 (checked there in S7); bash 5.3 exits 1, or, for a syntax error, 2 by itself, so
-        that block carries no G-FAIL id and the id is asserted only when the guard printed one."""
+        to the EXIT trap as status 0 (checked there in S7); bash 5.3 exits 1, or, for a syntax error, 2 by itself,
+        which since S37 is an unflagged 2 and also gives G-FAIL-05, so the id is asserted in every case (0020 S46)."""
         lib = self.plugin / "hooks" / "lib.sh"
         good = lib.read_text()
         cases = [("missing", lambda: lib.unlink()), ("syntax error", lambda: lib.write_text(good + "\nf() {\n  if then fi\n}\n"))]
@@ -1326,8 +1326,7 @@ class GuardFailClosed(PluginCopyCase):
                             lib.chmod(0o644)
                         lib.write_text(good)
                     self.assertEqual(r.returncode, 2, r.stderr)
-                    if "BLOCKED" in r.stderr:  # bash 5.3 ends a syntax error with 2 itself, without a G-FAIL line
-                        self.assertBlocked(r, name)
+                    self.assertBlocked(r, name)
 
     def test_lib_sh_exit_0(self):
         """A lib.sh that runs `exit 0` at top level: the status-0 fatal exit of Bash 3.2, reproducible on any Bash."""
@@ -2393,6 +2392,28 @@ class RealPath(PluginCopyCase):
             with self.subTest(label):
                 self.assertEqual(self.call("lexical_path", path, cwd)[:2], (0, want))
                 self.assertEqual(posixpath.normpath(os.path.join(str(cwd), path)), want, "the reference disagrees")
+
+    def test_readlink_failure_blocks(self):
+        """0020 S46 (verifier, round 8): `readlink` failing on a link is a resolution failure, never a fallback."""
+        B = self.fx
+        (B / "real").mkdir()
+        os.symlink(str(B / "real"), B / "lnk")
+        self.stub("readlink", 1)
+        rc, _, err = self.call("real_path", f"{B}/lnk/x", env={"PATH": f"{self.stubs}:{os.environ.get('PATH', '/usr/bin:/bin')}"})
+        self.assertEqual(rc, 1)
+        self.assertIn("readlink failed", err)
+        r = self.guard("guard-read.sh", {"tool_name": "Read", "tool_input": {"file_path": f"{B}/lnk/x"}})
+        self.assertId(r, "guard-read", "G-FAIL-05")
+        self.assertIn("readlink failed", r.stderr)
+
+    def test_proc_pid_link_blocks(self):
+        """0020 S46 (verifier, round 8): a link under /proc/<pid>/ (not only /proc/self) is refused."""
+        if not os.path.isdir(f"/proc/{os.getpid()}"):
+            self.skipTest("no /proc")
+        path = f"/proc/{os.getpid()}/cwd/x"
+        r = self.guard("guard-read.sh", {"tool_name": "Read", "tool_input": {"file_path": path}})
+        self.assertId(r, "guard-read", "G-FAIL-05")
+        self.assertIn("a link under /proc depends on the process that reads it", r.stderr)
 
     def test_lexical_to_sets_a_variable(self):
         """0020 S41: lexical_to <var> <path> sets the variable to lexical_path's output in the caller's own process (no
