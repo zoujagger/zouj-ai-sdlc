@@ -475,7 +475,7 @@ Code reused: `hook_err`/`assertId` (`tests/test_shell_hooks.py:799-813`), `rules
   - **Files:** none. Results in the Deviation log; then stop for the human.
   - **Test first:** none; this step is the verification.
   - Covers: AC-1, AC-2, AC-4, AC-5, AC-6
-- [ ] **S41**: The lexical form of a token without a subshell (review round 8 MEDIUM, NEW in S35).
+- [x] **S41**: The lexical form of a token without a subshell (review round 8 MEDIUM, NEW in S35).
   - **Tests (red first):** under the lock, the time the lock adds (with the lock minus without it, same command) for
     3000 `../x<i>` tokens is at most 1.5 times that for 3000 `x<i>` tokens, plus 1 s; `lexical_to v <path>` sets `v`
     to `lexical_path`'s output for the existing table rows and returns 1 with the same message on a newline or an

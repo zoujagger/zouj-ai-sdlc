@@ -124,7 +124,8 @@ if [[ -f "$(test_lock "$root")" ]] && [[ "$c" =~ $re_write_op ]]; then
     case $tok in   # `..`, `/./` or `//`: also the form with them removed as text, from the root (0020 S35)
       *..*|*/./*|*//*)
         if (( rc != 0 )); then
-          lex=$(cd "$root" && lexical_path "$tok") || path_error guard-bash "$tok"
+          if [[ "$tok" == /* ]]; then lex=$tok; else lex="$root/$tok"; fi   # from the root, as `cd "$root"` did
+          lexical_to lex "$lex" || path_error guard-bash "$tok"   # in this process: no subshell per token (0020 S41)
           rel=${lex#"$root"/}
           if match_list "$rel" <<<"$tp_default" >/dev/null || match_list "$rel" <<<"$tp_project" >/dev/null; then rc=0; fi
         fi ;;

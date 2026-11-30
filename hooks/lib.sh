@@ -303,10 +303,19 @@ path_bound() {   # [word]: a word of a shell command, which need not be a path (
 # touching nothing on disk: the form Claude Code's path normalisation gives before the kernel follows links (0020 S8).
 # Status 1 and a message for a path with a newline in it, or one of more than 4096 bytes (0020 S24).
 lexical_path() {
-  local p=$1 out="" comp nl=$'\n' LC_ALL=C   # C: ${#p} counts bytes
-  case $p in *"$nl"*) printf "zouj-ai-sdlc: can't resolve '%s': the path contains a newline\n" "$(short_path "$1")" >&2; return 1 ;; esac
+  local _lexical_out
+  lexical_to _lexical_out "$1" || return 1
+  printf '%s\n' "$_lexical_out"
+}
+
+# lexical_to <var> <path>: lexical_path's walk, its result assigned to <var> with `printf -v` in the caller's own
+# process, so a loop can normalise many paths without a subshell each (0020 S41). Same status and messages. <var>
+# must not be one of its locals (_v, p, out, comp, nl).
+lexical_to() {
+  local _v=$1 p=$2 out="" comp nl=$'\n' LC_ALL=C   # C: ${#p} counts bytes
+  case $p in *"$nl"*) printf "zouj-ai-sdlc: can't resolve '%s': the path contains a newline\n" "$(short_path "$2")" >&2; return 1 ;; esac
   if (( ${#p} > 4096 )); then   # before the walk, as in real_path (0020 S24)
-    printf "zouj-ai-sdlc: can't resolve '%s': the path is too long to check (over 4096 bytes)\n" "$(short_path "$1")" >&2; return 1
+    printf "zouj-ai-sdlc: can't resolve '%s': the path is too long to check (over 4096 bytes)\n" "$(short_path "$2")" >&2; return 1
   fi
   [[ "$p" == /* ]] || p="$PWD/$p"
   while :; do
@@ -320,5 +329,5 @@ lexical_path() {
       *) out="$out/$comp" ;;
     esac
   done
-  printf '%s\n' "${out:-/}"
+  printf -v "$_v" '%s' "${out:-/}"
 }
