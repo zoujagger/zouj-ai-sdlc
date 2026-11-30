@@ -113,24 +113,43 @@ if [[ -f "$(test_lock "$root")" ]] && [[ "$c" =~ $re_write_op ]]; then
   if (( rc > 0 )); then list_error guard-bash test-paths; fi   # the shipped list is required: absent is an error (0020 S34)
   rc=0; tp_project=$(read_list "$root/.aiops/config/test-paths") || rc=$?
   if (( rc > 1 )); then list_error guard-bash test-paths; fi
+  # The globs of both lists, split once: a token is matched against them in this process, with no here-string per
+  # token (Bash 3.2 writes a temporary file for each), the same globs and order as match_list (0020 S48).
+  tp_globs=()
+  while read -r g _; do
+    [[ -z "$g" || "$g" == \#* ]] && continue
+    tp_globs+=("$g")
+  done <<<"$tp_default
+$tp_project"
+  # is_tp <rel>: 0 when a test-paths glob matches it.
+  is_tp() {
+    local g
+    for g in ${tp_globs[@]+"${tp_globs[@]}"}; do
+      # shellcheck disable=SC2053  # unquoted RHS = glob match on purpose
+      [[ "$1" == $g ]] && return 0
+    done
+    return 1
+  }
   # Words from the command with quotes and backslashes removed (u) and every redirection or control character made a
   # space, so `>>tests/x`, `2>tests/x`, `x>tests/x` and `'tests'/x` are seen as `tests/x` (0020 S44).
-  sep='[<>|&;()]'
-  words=${u//$sep/ }
+  # One character at a time: on Bash 3.2 a bracket pattern (`${u//[<>|&;()]/ }`) is super-linear, more than 600 s
+  # on a 30 KB command, where each of these takes milliseconds (0020 S48).
+  words=${u//'<'/ }; words=${words//'>'/ }; words=${words//'|'/ }; words=${words//'&'/ }
+  words=${words//';'/ }; words=${words//'('/ }; words=${words//')'/ }
   read -ra toks <<<"$words"   # split without glob expansion
   for tok in "${toks[@]}"; do
     [[ -n "$tok" ]] || continue
     path_bound guard-bash "$tok" word   # before the prefix strip and the list match (0020 S28, S36: a word)
     rel=${tok#"$root"/}; rel=${rel#./}   # rel_path, without a subshell per token
     rc=1
-    if match_list "$rel" <<<"$tp_default" >/dev/null || match_list "$rel" <<<"$tp_project" >/dev/null; then rc=0; fi
+    if is_tp "$rel"; then rc=0; fi
     case $tok in   # `..`, `/./` or `//`: also the form with them removed as text, from the root (0020 S35)
       *..*|*/./*|*//*)
         if (( rc != 0 )); then
           if [[ "$tok" == /* ]]; then lex=$tok; else lex="$root/$tok"; fi   # from the root, as `cd "$root"` did
           lexical_to lex "$lex" || path_error guard-bash "$tok"   # in this process: no subshell per token (0020 S41)
           rel=${lex#"$root"/}
-          if match_list "$rel" <<<"$tp_default" >/dev/null || match_list "$rel" <<<"$tp_project" >/dev/null; then rc=0; fi
+          if is_tp "$rel"; then rc=0; fi
         fi ;;
     esac
     if (( rc == 0 )); then
