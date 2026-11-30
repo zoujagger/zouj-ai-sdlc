@@ -2178,6 +2178,38 @@ class MessagesAndScan(PluginCopyCase):
                 self.assertId(r, hook.removesuffix(".sh"), rid)
                 self.assertShort(r)
 
+    def test_guard_deploy_bounds_long_commands(self):
+        """0020 S45 (review round 8): guard-deploy's `[^;&|]*` regexes are quadratic (63.7 s at 252 KB), so a padded
+        production deploy outlived the hook timeout. A command over 65536 bytes is refused first; G-DEPLOY-01 echoes the
+        command cut to 200 bytes."""
+        prod = "make deploy ENV=prod"
+        bash = lambda c: {"tool_name": "Bash", "tool_input": {"command": c}}  # noqa: E731
+        r = self.guard("guard-deploy.sh", bash("echo " + "x " * 35000 + "; " + prod), timeout=15)
+        self.assertIsNotNone(r, "guard-deploy still running after 15 s on a 70 KB command")
+        self.assertId(r, "guard-deploy", "G-FAIL-05")
+        self.assertIn("the command is too long to check (over 65536 bytes)", r.stderr)
+        self.assertLess(len(r.stderr.encode()), 1024)
+        r = self.guard("guard-deploy.sh", bash("echo " + "x " * 30000), timeout=30)
+        self.assertIsNotNone(r)
+        self.assertEqual(r.returncode, 0, r.stderr[:300])  # 60 KB, harmless: allowed
+        r = self.guard("guard-deploy.sh", bash(prod + " " + "y" * 3000), timeout=15)
+        self.assertId(r, "guard-deploy", "G-DEPLOY-01")
+        self.assertShort(r)
+
+    def test_tool_blocks_echo_short_paths(self):
+        """0020 S45: G-TOOL-01 and G-TOOL-04 echoed the raw path whole (up to 4096 bytes)."""
+        pad = "x/../" * 700  # 3.5 KB of input that resolves away
+        cases = [
+            ("G-TOOL-01", str(self.plugin / "hooks") + "/" + pad + "lib.sh"),
+            ("G-TOOL-04", str(self.home) + "/" + pad + ".bashrc"),
+        ]
+        for rid, path in cases:
+            with self.subTest(rid):
+                r = self.guard("guard-files.sh", {"tool_name": "Write", "tool_input": {"file_path": path, "content": "x"}}, timeout=15)
+                self.assertIsNotNone(r)
+                self.assertId(r, "guard-files", rid)
+                self.assertShort(r)
+
     def test_credential_scan_failure_blocks(self):
         write = {"tool_name": "Write", "tool_input": {"file_path": "src/app.py", "content": "x = 1"}}
         self.assertEqual(self.guard("guard-files.sh", write).returncode, 0)  # control
