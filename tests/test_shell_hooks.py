@@ -2226,15 +2226,18 @@ class SecretScanLists(PluginCopyCase):
         self.assertId(self.bash("cat .env"), "guard-bash", "G-SEC-03")  # control
         (self.plugin / "defaults" / "secret-paths").unlink()
         r = self.bash("cat .env")
-        self.assertId(r, "guard-bash", "G-FAIL-03")
+        self.assertId(r, "zouj-ai-sdlc", "G-FAIL-03")  # G-FAIL-03 has always named the plugin, not the guard
         self.assertIn("secret-paths", r.stderr)
         g = self.guard("guard-read.sh", {"tool_name": "Grep", "tool_input": {"pattern": "TOKEN"}})
-        self.assertId(g, "guard-read", "G-FAIL-03")
+        self.assertId(g, "zouj-ai-sdlc", "G-FAIL-03")
 
     def test_guard_bash_blocks_on_a_non_regular_project_list(self):
         self.assertEqual(self.bash("cat README.md").returncode, 0)  # control
         (self.root / ".aiops" / "config" / "secret-paths").mkdir(parents=True)
-        self.assertId(self.bash("cat README.md"), "guard-bash", "G-FAIL-03")
+        r = self.bash("cat README.md")
+        self.assertId(r, "zouj-ai-sdlc", "G-FAIL-03")
+        self.assertIn("isn't a regular file", r.stderr)
+        self.assertIn("a secret-paths list that can't be used", r.stderr)  # the Procedure names this cause too
 
 
 class RealPath(PluginCopyCase):

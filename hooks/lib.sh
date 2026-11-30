@@ -180,7 +180,7 @@ from sdlc_engine.secret_scan import main; sys.exit(main())' "$PLUGIN_ROOT/lib" |
     0) return 0 ;;
     2) return 1 ;;
     *) echo "BLOCKED [G-FAIL-03] by zouj-ai-sdlc: the secret-read scan failed to run (exit $rc), so it fails closed." >&2
-       echo "Procedure: install python3 >= 3.9, or tell the human. (details: \`sdlc why G-FAIL-03\`)" >&2
+       echo "Procedure: install python3 >= 3.9, or tell the human; the error above names the cause (also a secret-paths list that can't be used: the plugin's missing, or one that isn't a regular file). (details: \`sdlc why G-FAIL-03\`)" >&2
        return 1 ;;
   esac
 }

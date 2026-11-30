@@ -37,11 +37,24 @@ TEMPLATES = (".env.example", ".env.sample", ".env.template")
 FIND_READS = {"-exec", "-execdir", "-ok", "-okdir", "-print0", "-fprint", "-fprint0", "-fprintf", "-fls"}
 
 
+class ListError(Exception):
+    """A secret-paths list that can't be used: the scan fails closed instead of reading it as "no patterns" (0020 S43)."""
+
+
 def patterns(root):
     out = []
-    for f in (PLUGIN_ROOT / "defaults" / "secret-paths", Path(root) / ".aiops" / "config" / "secret-paths"):
-        if f.is_file():
-            out += [ln.split()[0] for ln in f.read_text().splitlines() if ln.strip() and not ln.startswith("#")]
+    shipped = PLUGIN_ROOT / "defaults" / "secret-paths"
+    project = Path(root) / ".aiops" / "config" / "secret-paths"
+    for f, required in ((shipped, True), (project, False)):
+        if not required and not f.exists() and not f.is_symlink():
+            continue  # an absent project list: no rule
+        if not f.is_file():
+            raise ListError(f"'{f}' isn't a regular file" if f.exists() else f"'{f}' is missing or a broken link")
+        try:
+            text = f.read_text()
+        except (OSError, UnicodeDecodeError) as e:
+            raise ListError(f"'{f}' can't be read ({e.__class__.__name__})") from None
+        out += [ln.split()[0] for ln in text.splitlines() if ln.strip() and not ln.startswith("#")]
     return out
 
 
@@ -190,6 +203,14 @@ def check_search(ti, root, pats=None):
 
 
 def main():
+    try:
+        return _main()
+    except ListError as e:  # exit 3: hooks/lib.sh secret_scan turns any status but 0 and 2 into G-FAIL-03
+        print(f"zouj-ai-sdlc: the secret-read scan can't use its pattern list: {e}", file=sys.stderr)
+        return 3
+
+
+def _main():
     data = json.loads(sys.stdin.read() or "{}")
     root = os.environ.get("CLAUDE_PROJECT_DIR") or data.get("cwd") or os.getcwd()
     ti = data.get("tool_input") or {}
