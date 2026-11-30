@@ -2098,6 +2098,21 @@ class TestLockForms(PluginCopyCase):
         r = self.guard("guard-bash.sh", {"tool_name": "Bash", "tool_input": {"command": "echo x > src/../src/app.py"}})
         self.assertEqual(r.returncode, 0, r.stderr)
 
+    def test_guard_bash_stuck_redirections_and_inner_quotes(self):
+        """0020 S44 (review round 8): only one leading `>` was stripped and quotes only at a word's ends, so these
+        writes to a locked test went through (at the base too). Tokens now come from the command with quotes removed and
+        `<>|&;()` replaced by spaces."""
+        for cmd in ("echo x >>tests/test_x.py", "echo x 2>tests/test_x.py", "echo x &>tests/test_x.py",
+                    "echo x 1>tests/test_x.py", "echo x >|tests/test_x.py", "echo x>tests/test_x.py",
+                    "cp a 'tests'/test_x.py", 'cp a "tests"/test_x.py', "echo x>>src/../tests/test_x.py"):  # fmt: skip
+            with self.subTest(cmd):
+                r = self.guard("guard-bash.sh", {"tool_name": "Bash", "tool_input": {"command": cmd}})
+                self.assertId(r, "guard-bash", "G-TEST-02")
+        for cmd in ("echo x > src/app.py 2>&1", "echo x >>src/app.py", "cp a 'src'/app.py"):
+            with self.subTest(f"allowed: {cmd}"):
+                r = self.guard("guard-bash.sh", {"tool_name": "Bash", "tool_input": {"command": cmd}})
+                self.assertEqual(r.returncode, 0, r.stderr)
+
     def test_dotted_tokens_cost_like_plain_ones(self):
         """0020 S41 (review round 8, NEW in S35): a subshell per `..` token made the lock's loop several times slower, so a
         padded write passed the hook timeout at a smaller size than at the base. The time the lock adds for 3000
