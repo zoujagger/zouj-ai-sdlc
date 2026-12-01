@@ -471,6 +471,35 @@ class Rules(unittest.TestCase):
         self.assertRule(self.write(None), None)  # NotebookEdit has no file_path: only the content is scanned
         self.assertRule(self.write(None, content=f"{self.AWS}"), "G-SEC-05")
 
+    def test_tilde_user_roots_reach_the_scan(self):
+        """0022 S12 (review round 1 MAJOR): a `~someone` search root reaches the secret scan as `expanduser` reads it
+        (main passed the raw value), and a `~someone/...` path is also checked in that form (stricter)."""
+        import pwd
+        from unittest import mock
+
+        other = self.home.parent / "someone-home"
+        (other / ".ssh").mkdir(parents=True)
+        (other / ".ssh" / "id_rsa").write_text("k\n")
+        real = pwd.getpwnam
+
+        def getpwnam(name):
+            if name == "someone":
+                return mock.Mock(pw_dir=str(other))
+            return real(name)
+
+        def arg(raw, role):  # the adapter's bash form: a leading ~ becomes $HOME
+            return model.PathArg(str(self.home) + raw[1:], role, raw)
+
+        with mock.patch.object(pwd, "getpwnam", side_effect=getpwnam):
+            for tool_paths in ([arg("~someone", "search-root")], [arg("~someone", "search-root"), arg("*", "glob")]):
+                with self.subTest([a.raw for a in tool_paths]):
+                    d = port.decide(model.ToolCall("search", tool_paths, "", str(self.repo), str(self.repo),
+                                                   str(self.plugin), str(self.home), (), "guard-read"))  # fmt: skip
+                    self.assertRule(d, "G-SEC-03")
+            d = port.decide(model.ToolCall("read", [arg("~someone/.ssh/id_rsa", "target")], "", str(self.repo),
+                                           str(self.repo), str(self.plugin), str(self.home), (), "guard-read"))  # fmt: skip
+            self.assertRule(d, "G-SEC-06")
+
     def test_plugin_as_the_repo_is_not_the_installed_plugin(self):
         import shutil
 
@@ -548,6 +577,8 @@ class Adapter(unittest.TestCase):
         c = claude_code.to_call("read", {"tool_name": "Glob", "tool_input": {"pattern": "~/x*", "path": "~"}}, "", env)
         self.assertEqual(c.action, "search")
         self.assertEqual([(a.value, a.role) for a in c.paths], [("/h", "search-root"), ("/h/x*", "glob")])
+        u = claude_code.to_call("read", {"tool_name": "Grep", "tool_input": {"pattern": "x", "path": "~someone"}}, "", env)
+        self.assertEqual([(a.value, a.raw, a.role) for a in u.paths], [("/hsomeone", "~someone", "search-root")])  # S12
         self.assertEqual((c.project_root, c.plugin_root, c.home, c.path_dirs), ("/r", "/p", "/h", ("/a", "", "/b")))
         g = claude_code.to_call("read", {"tool_name": "Grep", "tool_input": {"pattern": ".env", "glob": "*.py"}}, "", env)
         self.assertEqual([(a.value, a.role) for a in g.paths], [("*.py", "glob")])  # Grep's pattern is a regex
