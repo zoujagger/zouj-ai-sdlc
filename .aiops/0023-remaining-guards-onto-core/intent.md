@@ -1,11 +1,15 @@
 ---
 id: 0023
 title: Remaining guards onto the governance core, lib.sh removed, 0022 security follow-ups
-status: Draft          # Draft → Approved (human types `Intent Approved 0023`) · Closed
+status: Approved
 owner: zoujagger
 initiator: zoujagger
 source: request to move guard-bash, guard-deploy and guard-tests onto the governance core, delete hooks/lib.sh, fix the flaky timing test and close 0022's two MEDIUM security follow-ups, 2026-12-01; .aiops/0022-hook-governance-core/intent.md (Out of scope, "Next intent (0023)"); .aiops/0022-hook-governance-core/review.md (round 3, Recommended follow-ups 1 and 2); .aiops/0022-hook-governance-core/plan.md (risk row on the flaky TestLockForms timing test)
 created: 2026-12-01
+approved-by: zoujagger <ulrichjagger@gmail.com>
+approved-at: 2026-12-01T12:28:34Z
+approved-via: cli
+approved-sha256: 6a63b872dd7a0fb37678cb5f3008f45678fa725afe8ae4ce22c8234720aee685
 ---
 
 # Intent: Remaining guards onto the governance core, lib.sh removed, 0022 security follow-ups
