@@ -1541,6 +1541,116 @@ class GuardFailClosed(PluginCopyCase):
                 self.assertIn(f"BLOCKED [G-FAIL-05] by {name.removesuffix('.sh')}", err)
 
 
+class ShellAdapters(PluginCopyCase):
+    """0022 S8 (AC-3, AC-5): guard-read.sh and guard-files.sh are thin fail-closed adapters over the Python core
+    (lib/sdlc_engine/adapters/claude_code.py): no lib.sh, no jq; no python3 or a failing one blocks (G-FAIL-04); a
+    signal blocks (G-FAIL-05); exit 0 only when the adapter returned 0."""
+
+    ADAPTERS = {
+        "guard-read.sh": {"tool_name": "Read", "tool_input": {"file_path": "README.md"}},
+        "guard-files.sh": {"tool_name": "Write", "tool_input": {"file_path": "src/app.py", "content": "x"}},
+    }
+
+    def no_system_python(self, name):
+        """The copied script's fixed /usr/bin/python3 pointed at a path that doesn't exist, so PATH decides."""
+        script = self.plugin / "hooks" / name
+        text = script.read_text()
+        self.assertIn("/usr/bin/python3", text)
+        script.write_text(text.replace("/usr/bin/python3", str(self.stubs / "no-such-python3")))
+
+    def py_stub(self, body):
+        (self.stubs / "python3").write_text(f"#!/bin/sh\ncat >/dev/null\n{body}\n")
+        (self.stubs / "python3").chmod(0o755)
+
+    def test_adapters_are_thin(self):
+        for name in self.ADAPTERS:
+            with self.subTest(name):
+                text = (HOOKS / name).read_text()
+                self.assertLessEqual(len(text.splitlines()), 25)
+                self.assertNotIn("lib.sh", text)
+                self.assertNotIn("jq", text)
+                self.assertIn("sdlc_engine.adapters.claude_code", text)
+                self.assertIn('"$py" -I', text)  # no cwd, PYTHONPATH or user site
+
+    def test_allow_and_block_pass_through(self):
+        (self.root / ".env").write_text("X=1\n")
+        for name, payload in self.ADAPTERS.items():
+            with self.subTest(name):
+                self.assertEqual(self.guard(name, payload).returncode, 0)
+        self.assertId(self.guard("guard-read.sh", {"tool_name": "Read", "tool_input": {"file_path": ".env"}}), "guard-read", "G-SEC-06")
+        self.assertId(self.guard("guard-files.sh", {"tool_name": "Write", "tool_input": {"file_path": ".env", "content": "x"}}), "guard-files", "G-SEC-04")
+
+    def test_no_python_blocks(self):
+        for name, payload in self.ADAPTERS.items():
+            with self.subTest(name):
+                self.no_system_python(name)
+                bindir = pathlib.Path(self._plug.name) / "nopython"
+                bindir.mkdir(exist_ok=True)
+                for tool in ("bash", "cat", "dirname"):
+                    target = __import__("shutil").which(tool)
+                    if target and not (bindir / tool).exists():
+                        os.symlink(target, bindir / tool)
+                r = self.guard(name, payload, extra={"PATH": str(bindir)})
+                self.assertId(r, name.removesuffix(".sh"), "G-FAIL-04")
+                self.assertIn("python3 >= 3.9", r.stderr)
+
+    def test_failing_python_blocks(self):
+        for status in (1, 3, 127):
+            for name, payload in self.ADAPTERS.items():
+                with self.subTest(name, status=status):
+                    self.no_system_python(name)
+                    self.py_stub(f"exit {status}")
+                    r = self.guard(name, payload)
+                    self.assertId(r, name.removesuffix(".sh"), "G-FAIL-04")
+                    self.assertIn(f"(exit {status})", r.stderr)
+
+    def test_only_the_adapters_zero_allows(self):
+        for status, want in ((0, 0), (2, 2)):
+            for name, payload in self.ADAPTERS.items():
+                with self.subTest(name, status=status):
+                    self.no_system_python(name)
+                    self.py_stub(f"exit {status}")
+                    self.assertEqual(self.guard(name, payload).returncode, want)
+
+    def test_signal_blocks(self):
+        import signal
+        import time
+
+        for name, payload in self.ADAPTERS.items():
+            for sig in ("TERM", "INT", "HUP"):
+                with self.subTest(name, sig=sig):
+                    self.no_system_python(name)
+                    self.py_stub("sleep 1; exit 0")
+                    env = {**self.env, "PATH": f"{self.stubs}:{self.env.get('PATH', '/usr/bin:/bin')}", "HOME": str(self.home),
+                           "CLAUDE_PROJECT_DIR": str(self.root), "CLAUDE_PLUGIN_ROOT": str(self.plugin)}  # fmt: skip
+                    proc = subprocess.Popen(
+                        ["bash", str(self.plugin / "hooks" / name)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE, text=True, env=env, cwd=self.root, start_new_session=True,
+                    )  # fmt: skip
+                    proc.stdin.write(json.dumps(payload))
+                    proc.stdin.close()
+                    time.sleep(0.4)
+                    proc.send_signal(getattr(signal, f"SIG{sig}"))
+                    try:
+                        proc.wait(timeout=15)
+                    except subprocess.TimeoutExpired:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                        proc.wait()
+                        self.fail(f"{name} still running 15 s after SIG{sig}")
+                    err = proc.stderr.read()
+                    proc.stdout.close()
+                    proc.stderr.close()
+                    self.assertEqual(proc.returncode, 2, err)
+                    self.assertIn(f"stopped by a signal ({sig})", err)
+                    self.assertIn(f"BLOCKED [G-FAIL-05] by {name.removesuffix('.sh')}", err)
+
+    def test_missing_adapter_module_blocks(self):
+        for name, payload in self.ADAPTERS.items():
+            with self.subTest(name):
+                (self.plugin / "lib" / "sdlc_engine" / "adapters" / "claude_code.py").write_text("raise SystemExit(7)\n")
+                self.assertId(self.guard(name, payload), name.removesuffix(".sh"), "G-FAIL-04")
+
+
 class ParserStatus(PluginCopyCase):
     """0020 S3 (E4): when the JSON parser runs but fails, G-FAIL-02 reports its exit status instead of claiming that no
     parser is installed; with no parser at all the message is today's. Both still block (exit 2)."""
