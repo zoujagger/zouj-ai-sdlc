@@ -6,6 +6,8 @@ Claude Code reads), and also as a directory (`<path>/x`) unless it's a template 
 secret-read scan: a glob that reaches secret material, or a search root outside the repo that holds a secret directory.
 """
 
+import pwd
+
 from ... import secret_scan
 from .. import errors, paths
 from ..lists import ListSet
@@ -34,31 +36,54 @@ def _resolve(v, root, pattern):
     return real, lex
 
 
+def _user_home_form(raw):
+    """`~name/rest` with name's home from the user database (what `os.path.expanduser` gives), else None."""
+    if not raw.startswith("~") or raw.startswith("~/") or raw == "~":
+        return None
+    name, _, rest = raw[1:].partition("/")
+    try:
+        home = pwd.getpwnam(name).pw_dir
+    except (KeyError, OSError, ValueError):
+        return None
+    return f"{home.rstrip('/') or '/'}/{rest}" if rest else home
+
+
+def _check(call, lists, v, pattern, shown):
+    """G-SEC-06 if v, its resolved forms, or (as a directory) anything inside them is secret material."""
+    root = call.project_root
+    real, lex = _resolve(v, root, pattern)  # a glob's tail never exists: pattern mode (0020 S20)
+    candidates = [v, real, lex]
+    if not secret_template(rel_path(v, root)):  # a directory would read everything inside it
+        candidates += [f"{strip_one_slash(c)}/x" for c in (v, real, lex)]
+    for candidate in candidates:
+        rel = rel_path(candidate, root)
+        if rel.startswith("**/"):
+            rel = rel[3:]  # **/.env → .env
+        if secret_template(rel):
+            continue
+        hit = lists.match("secret-paths", rel)
+        if hit:
+            return Decision.block("G-SEC-06", call.hook, f"'{short(shown)}' is secret material ({hit[1]})", PROCEDURE)
+    return None
+
+
 def decide(call):
     root = call.project_root
     lists = ListSet(call.plugin_root, root)
     search_root = glob = None
     for arg in call.paths:
-        v = arg.value
         if arg.role == "search-root":
-            search_root = v
+            search_root = arg.raw  # the scan expands `~` and `~user` itself, as on main (0022 S12)
         if arg.role == "glob":
-            glob = v
-        if not v:
-            continue
-        real, lex = _resolve(v, root, arg.role == "glob")  # a glob's tail never exists: pattern mode (0020 S20)
-        candidates = [v, real, lex]
-        if not secret_template(rel_path(v, root)):  # a directory would read everything inside it
-            candidates += [f"{strip_one_slash(c)}/x" for c in (v, real, lex)]
-        for candidate in candidates:
-            rel = rel_path(candidate, root)
-            if rel.startswith("**/"):
-                rel = rel[3:]  # **/.env → .env
-            if secret_template(rel):
-                continue
-            hit = lists.match("secret-paths", rel)
-            if hit:
-                return Decision.block("G-SEC-06", call.hook, f"'{short(v)}' is secret material ({hit[1]})", PROCEDURE)
+            glob = arg.raw
+        values = [arg.value] if arg.value else []
+        user_form = _user_home_form(arg.raw)
+        if user_form and user_form != arg.value:
+            values.append(user_form)  # `~someone/...` checked as that user's home too (stricter, 0022 S12)
+        for v in values:
+            d = _check(call, lists, v, arg.role == "glob", shown=arg.value or v)
+            if d is not None:
+                return d
     if call.action == "search":
         return _scan(call, lists, search_root, glob)
     return ALLOW

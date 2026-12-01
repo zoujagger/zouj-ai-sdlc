@@ -27,12 +27,13 @@ class _Frozen:
 
 class PathArg(_Frozen):
     """A path-like argument and its role: `target` (a file read or written), `search-root` (a directory searched) or
-    `glob` (a pattern whose tail need not exist)."""
+    `glob` (a pattern whose tail need not exist). `raw` is the value as the harness sent it (`~someone` before the
+    adapter's `~` → home rewrite; 0022 S12); it defaults to `value`."""
 
-    __slots__ = ("value", "role")
+    __slots__ = ("value", "role", "raw")
 
-    def __init__(self, value, role):
-        self._set(value=value, role=role)
+    def __init__(self, value, role, raw=None):
+        self._set(value=value, role=role, raw=value if raw is None else raw)
 
 
 class ToolCall(_Frozen):
