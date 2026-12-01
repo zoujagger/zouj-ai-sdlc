@@ -58,10 +58,10 @@ class _Class:
         return hit != self.negate
 
     def regex(self, alphabet=None):
-        """The class as a regex. With POSIX classes, `alphabet` (the distinct characters of the probed string) is
-        required: the class becomes the explicit set of those characters it matches, which is exact for that string and
-        runs in `re` (0022 S11: no per-character Python loop)."""
-        if self.classes:
+        """The class as a regex. With POSIX classes or ranges, `alphabet` (the distinct characters of the probed string)
+        is required: the class becomes the explicit set of those characters it matches, which is exact for that string,
+        runs in `re` (0022 S11) and costs the same whatever a range's width (0022 S15)."""
+        if self.classes or self.ranges:  # a range's `re` compile costs one Python step per code point (0022 S15)
             members = sorted(c for c in alphabet if self(c))
             return f"[{''.join(re.escape(c) for c in members)}]" if members else "(?!)"
         body = "".join(re.escape(c) for c in sorted(self.chars))
@@ -149,7 +149,7 @@ class _Segment:
         self.width = len(atoms)
         self.atoms = atoms
         self.literal = "".join(a[1] for a in atoms) if all(a[0] == "lit" for a in atoms) else None
-        self.dynamic = any(a[0] == "class" and a[1].classes for a in atoms)
+        self.dynamic = any(a[0] == "class" and (a[1].classes or a[1].ranges) for a in atoms)
         self.rx = None if self.literal is not None or self.dynamic else re.compile(self._source(None))
         self._for = (None, None)  # (probed string, its compiled regex) for a dynamic segment
 
@@ -270,7 +270,8 @@ def _split(line):
 
 
 def read_list(path, name, required=False):
-    """[(glob, reason, Glob)] from one list file; None for an absent optional list; ListUnusable otherwise."""
+    """[(glob, reason)] from one list file; None for an absent optional list; ListUnusable otherwise. Nothing is
+    compiled here: ListSet compiles each pattern on first use, inside its deadline (0022 S15)."""
     if not os.path.exists(path):
         if not required and _absent(path):
             return None
@@ -307,30 +308,46 @@ def read_list(path, name, required=False):
             raise errors.ListUnusable(name, f"'{path}' has a pattern with more than two '*'")
         if len(os.fsencode(glob)) > MAX_PATTERN:
             raise errors.ListUnusable(name, f"'{path}' has a pattern over {MAX_PATTERN} bytes")
-        out.append((glob, reason, Glob(glob)))
+        out.append((glob, reason))
     return out
 
 
 class ListSet:
-    """The lists of one call: each read at most once, matched against a shared deadline."""
+    """The lists of one call: each read at most once, each pattern compiled at most once and only when reached, all
+    under one deadline that starts before anything is read (0022 S15). The plugin's list is matched before the project
+    list is read, so a shipped hit never waits on, or fails on, a list the agent could have written."""
+
+    SOURCES = ("shipped", "project")
 
     def __init__(self, plugin_root, project_root, deadline=DEADLINE):
         self.plugin_root, self.project_root = plugin_root, project_root
-        self._cache = {}
         self._stop = time.monotonic() + deadline
+        self._lines = {}  # (name, source) -> [(glob, reason)]
+        self._globs = {}  # (name, source, index) -> Glob
+
+    def _source(self, name, source):
+        key = (name, source)
+        if key not in self._lines:
+            if source == "shipped":
+                lines = read_list(os.path.join(self.plugin_root, "defaults", name), name, required=True)
+            else:
+                lines = read_list(os.path.join(self.project_root, ".aiops", "config", name), name)
+            self._lines[key] = lines or []
+        return self._lines[key]
 
     def entries(self, name):
-        if name not in self._cache:
-            shipped = read_list(os.path.join(self.plugin_root, "defaults", name), name, required=True)
-            project = read_list(os.path.join(self.project_root, ".aiops", "config", name), name)
-            self._cache[name] = (shipped or []) + (project or [])
-        return self._cache[name]
+        """[(glob, reason)] of both lists, plugin first; reads them (an unusable one raises) but compiles nothing."""
+        return [entry for source in self.SOURCES for entry in self._source(name, source)]
 
     def match(self, name, rel):
         """(glob, reason) of the first matching line, plugin list first, else None."""
-        for glob, reason, g in self.entries(name):
-            if time.monotonic() > self._stop:  # before every entry (0022 S11: not only every 1024th)
-                raise errors.ListUnusable(name, "matching it took too long to finish before the hook's timeout")
-            if g.match(rel):
-                return glob, reason
+        for source in self.SOURCES:
+            for k, (glob, reason) in enumerate(self._source(name, source)):
+                if time.monotonic() > self._stop:  # before every entry, compiling included (0022 S11, S15)
+                    raise errors.ListUnusable(name, "matching it took too long to finish before the hook's timeout")
+                g = self._globs.get((name, source, k))
+                if g is None:
+                    g = self._globs[(name, source, k)] = Glob(glob)
+                if g.match(rel):
+                    return glob, reason
         return None
