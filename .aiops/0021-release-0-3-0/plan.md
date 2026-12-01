@@ -23,7 +23,7 @@ status line and four pins (`README.md:3`, `:78`, `:86`, `:95`, `:167`) and regen
 proves the whole change. The tag and release (spec R-7) come after the merge, outside the Steps.
 
 ## Steps
-- [ ] **S1**: Bump the release to 0.3.0.
+- [x] **S1**: Bump the release to 0.3.0.
   - **Files:**
     - `tests/test_shell_hooks.py` (modify): `test_version_matches_changelog` expects `0.3.0` (AC-1).
     - `tests/test_cli.py` (modify): `test_changelog_has_the_release` expects `0.3.0` and `0.3.0` a key of
@@ -42,7 +42,7 @@ proves the whole change. The tag and release (spec R-7) come after the merge, ou
   - **Test first:** both version tests fail (`0.2.1` != `0.3.0`), and the section, `[0.2.1]` slice and README
     checks fail.
   - Covers: AC-1, AC-2, AC-3, AC-4
-- [ ] **S2**: Prove the change.
+- [x] **S2**: Prove the change.
   - **Commands:**
     - `make check`;
     - `make validate`;
@@ -72,3 +72,4 @@ proves the whole change. The tag and release (spec R-7) come after the merge, ou
 ## Deviation log
 | Date | Step | Deviation from plan | Reason | Commit |
 |---|---|---|---|---|
+| 2026-12-01 | S2 | Results: `make check` OK (662 tests, 3 skipped) on the S1 tree; `make validate` passed with the one existing warning (root `CLAUDE.md`, also on main); `scaffold-history.py --check` up to date; the `0.3.0` entry equals `0.2.1`'s and every entry on `main` is unchanged, no other new key; `git diff --name-only main...HEAD` lists only S1's files and `.aiops/0021-*`. Red commit: 6bf6b5c (both fail `'0.2.1' != '0.3.0'`) | The verification itself; no deviation from the plan | e6cc3fd |
