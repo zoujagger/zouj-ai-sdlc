@@ -5,9 +5,9 @@ status: Approved
 spec: ./spec.md
 created: 2026-12-01
 approved-by: zoujagger <ulrichjagger@gmail.com>
-approved-at: 2026-12-01T13:01:43Z
+approved-at: 2026-12-01T23:29:43Z
 approved-via: cli
-approved-sha256: a4471bad54832bb8b843adf4cc1db4259343b3fa9922adcba5276ea737eda16e
+approved-sha256: ff44a728813cffe14303d852dcb58c4f5bf58e8c86a6b9e801bb069b22e22170
 ---
 
 # Plan: Remaining guards onto the governance core, lib.sh removed, 0022 security follow-ups
