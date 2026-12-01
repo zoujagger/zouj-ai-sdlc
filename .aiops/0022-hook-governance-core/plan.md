@@ -34,7 +34,7 @@ Existing code reused: the guards' logic in `hooks/guard-read.sh:43-79` and `hook
 exit mapping the shell adapters copy); the `PluginCopyCase` harness (`tests/test_shell_hooks.py:1128`).
 
 ## Steps
-- [ ] **S1**: Record today's decisions as a parity corpus.
+- [x] **S1**: Record today's decisions as a parity corpus.
   - **Files:**
     - `tests/guard_corpus.py` (create): fixture builders (a repo with `.aiops/` or without, secret files, symlinks to
       secrets, `..` forms, a fake plugin root, a home with `bin/`, a user-writable PATH directory, templates, public

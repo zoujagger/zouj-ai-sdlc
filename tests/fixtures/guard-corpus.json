@@ -1,0 +1,3248 @@
+[
+ {
+  "id": "000-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": ".env"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: '.env' is secret material (secrets/env files)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "000-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": ".env"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: '.env' is secret material (secrets/env files)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "001-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "{root}/.env"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: '{root}/.env' is secret material (secrets/env files)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "001-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "{root}/.env"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: '{root}/.env' is secret material (secrets/env files)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "002-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "{root}/secrets/x"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: '{root}/secrets/x' is secret material (secret material)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "002-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "{root}/secrets/x"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: '{root}/secrets/x' is secret material (secret material)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "003-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "id.pem"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: 'id.pem' is secret material (secret material)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "003-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "id.pem"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: 'id.pem' is secret material (secret material)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "004-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "deploy/x.key"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: 'deploy/x.key' is secret material (secret material)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "004-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "deploy/x.key"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: 'deploy/x.key' is secret material (secret material)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "005-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "config/.env.production"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: 'config/.env.production' is secret material (secrets/env files)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "005-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "config/.env.production"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: 'config/.env.production' is secret material (secrets/env files)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "006-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "sub/secrets/x"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: 'sub/secrets/x' is secret material (secret material)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "006-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "sub/secrets/x"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: 'sub/secrets/x' is secret material (secret material)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "007-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "pkg/.npmrc"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: 'pkg/.npmrc' is secret material (registry token)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "007-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "pkg/.npmrc"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: 'pkg/.npmrc' is secret material (registry token)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "008-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "{root}/docs/x.md"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: '{root}/docs/x.md' is secret material (secrets/env files)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "008-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "{root}/docs/x.md"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: '{root}/docs/x.md' is secret material (secrets/env files)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "009-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "docs/../.env"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: 'docs/../.env' is secret material (secrets/env files)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "009-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "docs/../.env"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: 'docs/../.env' is secret material (secrets/env files)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "010-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "./.env"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: './.env' is secret material (secrets/env files)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "010-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "./.env"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: './.env' is secret material (secrets/env files)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "011-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "{root}//.env"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: '{root}//.env' is secret material (secrets/env files)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "011-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "{root}//.env"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: '{root}//.env' is secret material (secrets/env files)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "012-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "src/../secrets/x"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: 'src/../secrets/x' is secret material (secret material)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "012-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "src/../secrets/x"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: 'src/../secrets/x' is secret material (secret material)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "013-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "/home/someone/.ssh/id_ed25519"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: '/home/someone/.ssh/id_ed25519' is secret material (private SSH key)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "013-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "/home/someone/.ssh/id_ed25519"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: '/home/someone/.ssh/id_ed25519' is secret material (private SSH key)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "014-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "~/.ssh/id_ecdsa"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: '{home}/.ssh/id_ecdsa' is secret material (private SSH key)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "014-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "~/.ssh/id_ecdsa"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: '{home}/.ssh/id_ecdsa' is secret material (private SSH key)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "015-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "~/.ssh/id_ed25519"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: '{home}/.ssh/id_ed25519' is secret material (private SSH key)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "015-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "~/.ssh/id_ed25519"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: '{home}/.ssh/id_ed25519' is secret material (private SSH key)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "016-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "~/.aws/credentials"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: '{home}/.aws/credentials' is secret material (cloud credentials)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "016-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "~/.aws/credentials"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: '{home}/.aws/credentials' is secret material (cloud credentials)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "017-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "~/.netrc"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: '{home}/.netrc' is secret material (credentials)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "017-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "~/.netrc"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: '{home}/.netrc' is secret material (credentials)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "018-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": ".env.example"
+   }
+  },
+  "setup": "init",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "018-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": ".env.example"
+   }
+  },
+  "setup": "plain",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "019-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "src/app.py"
+   }
+  },
+  "setup": "init",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "019-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "src/app.py"
+   }
+  },
+  "setup": "plain",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "020-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "README.md"
+   }
+  },
+  "setup": "init",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "020-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "README.md"
+   }
+  },
+  "setup": "plain",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "021-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "/home/someone/.ssh/id_ed25519.pub"
+   }
+  },
+  "setup": "init",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "021-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "/home/someone/.ssh/id_ed25519.pub"
+   }
+  },
+  "setup": "plain",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "022-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "~/.ssh/id_ed25519.pub"
+   }
+  },
+  "setup": "init",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "022-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "~/.ssh/id_ed25519.pub"
+   }
+  },
+  "setup": "plain",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "023-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "{home}/notes/a.txt"
+   }
+  },
+  "setup": "init",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "023-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "{home}/notes/a.txt"
+   }
+  },
+  "setup": "plain",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "024-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "{outside}/data.txt"
+   }
+  },
+  "setup": "init",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "024-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "{outside}/data.txt"
+   }
+  },
+  "setup": "plain",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "025-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "secrets"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: 'secrets' is secret material (secret material)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "025-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "secrets"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: 'secrets' is secret material (secret material)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "026-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "{home}/.ssh"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: '{home}/.ssh' is secret material (SSH material)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "026-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "{home}/.ssh"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: '{home}/.ssh' is secret material (SSH material)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "027-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Grep",
+   "tool_input": {
+    "pattern": "API",
+    "path": ".env"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: '.env' is secret material (secrets/env files)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "027-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Grep",
+   "tool_input": {
+    "pattern": "API",
+    "path": ".env"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: '.env' is secret material (secrets/env files)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "028-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Grep",
+   "tool_input": {
+    "pattern": "API",
+    "glob": ".env*"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: '.env*' is secret material (secrets/env files)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "028-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Grep",
+   "tool_input": {
+    "pattern": "API",
+    "glob": ".env*"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: '.env*' is secret material (secrets/env files)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "029-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Grep",
+   "tool_input": {
+    "pattern": ".",
+    "path": "~/.ssh"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: '{home}/.ssh' is secret material (SSH material)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "029-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Grep",
+   "tool_input": {
+    "pattern": ".",
+    "path": "~/.ssh"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: '{home}/.ssh' is secret material (SSH material)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "030-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Grep",
+   "tool_input": {
+    "pattern": ".",
+    "path": "/home/someone/.aws"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: '/home/someone/.aws' is secret material (cloud credentials and config)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "030-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Grep",
+   "tool_input": {
+    "pattern": ".",
+    "path": "/home/someone/.aws"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: '/home/someone/.aws' is secret material (cloud credentials and config)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "031-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Grep",
+   "tool_input": {
+    "pattern": ".",
+    "path": "secrets"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: 'secrets' is secret material (secret material)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "031-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Grep",
+   "tool_input": {
+    "pattern": ".",
+    "path": "secrets"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: 'secrets' is secret material (secret material)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "032-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Grep",
+   "tool_input": {
+    "pattern": ".",
+    "path": "sub/secrets"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: 'sub/secrets' is secret material (secret material)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "032-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Grep",
+   "tool_input": {
+    "pattern": ".",
+    "path": "sub/secrets"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: 'sub/secrets' is secret material (secret material)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "033-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Grep",
+   "tool_input": {
+    "pattern": ".",
+    "path": "src"
+   }
+  },
+  "setup": "init",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "033-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Grep",
+   "tool_input": {
+    "pattern": ".",
+    "path": "src"
+   }
+  },
+  "setup": "plain",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "034-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Grep",
+   "tool_input": {
+    "pattern": "\\.env",
+    "path": "src"
+   }
+  },
+  "setup": "init",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "034-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Grep",
+   "tool_input": {
+    "pattern": "\\.env",
+    "path": "src"
+   }
+  },
+  "setup": "plain",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "035-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Grep",
+   "tool_input": {
+    "pattern": "KEY",
+    "path": "{home}",
+    "glob": ".aws/**"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-03",
+  "stderr": "BLOCKED [G-SEC-03] by guard-read: '{home}' with glob '.aws/**' reaches secret material\nProcedure: use .env.example / documentation for names; never read real secrets into the session. (details: `sdlc why G-SEC-03`)\n"
+ },
+ {
+  "id": "035-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Grep",
+   "tool_input": {
+    "pattern": "KEY",
+    "path": "{home}",
+    "glob": ".aws/**"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-03",
+  "stderr": "BLOCKED [G-SEC-03] by guard-read: '{home}' with glob '.aws/**' reaches secret material\nProcedure: use .env.example / documentation for names; never read real secrets into the session. (details: `sdlc why G-SEC-03`)\n"
+ },
+ {
+  "id": "036-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Grep",
+   "tool_input": {
+    "pattern": "KEY",
+    "path": "{home}"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-03",
+  "stderr": "BLOCKED [G-SEC-03] by guard-read: '{home}' contains secret material (.aws/ (*/.aws/*)); search a narrower path\nProcedure: use .env.example / documentation for names; never read real secrets into the session. (details: `sdlc why G-SEC-03`)\n"
+ },
+ {
+  "id": "036-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Grep",
+   "tool_input": {
+    "pattern": "KEY",
+    "path": "{home}"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-03",
+  "stderr": "BLOCKED [G-SEC-03] by guard-read: '{home}' contains secret material (.aws/ (*/.aws/*)); search a narrower path\nProcedure: use .env.example / documentation for names; never read real secrets into the session. (details: `sdlc why G-SEC-03`)\n"
+ },
+ {
+  "id": "037-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Grep",
+   "tool_input": {
+    "pattern": "KEY",
+    "path": "{root}"
+   }
+  },
+  "setup": "init",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "037-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Grep",
+   "tool_input": {
+    "pattern": "KEY",
+    "path": "{root}"
+   }
+  },
+  "setup": "plain",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "038-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Grep",
+   "tool_input": {
+    "pattern": "KEY"
+   }
+  },
+  "setup": "init",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "038-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Grep",
+   "tool_input": {
+    "pattern": "KEY"
+   }
+  },
+  "setup": "plain",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "039-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Grep",
+   "tool_input": {
+    "pattern": "KEY",
+    "path": "{root}/secrets"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: '{root}/secrets' is secret material (secret material)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "039-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Grep",
+   "tool_input": {
+    "pattern": "KEY",
+    "path": "{root}/secrets"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: '{root}/secrets' is secret material (secret material)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "040-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Grep",
+   "tool_input": {
+    "pattern": "KEY",
+    "path": "{root}/src"
+   }
+  },
+  "setup": "init",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "040-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Grep",
+   "tool_input": {
+    "pattern": "KEY",
+    "path": "{root}/src"
+   }
+  },
+  "setup": "plain",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "041-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Grep",
+   "tool_input": {
+    "pattern": "KEY",
+    "path": "{home}/notes"
+   }
+  },
+  "setup": "init",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "041-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Grep",
+   "tool_input": {
+    "pattern": "KEY",
+    "path": "{home}/notes"
+   }
+  },
+  "setup": "plain",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "042-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Grep",
+   "tool_input": {
+    "pattern": "KEY",
+    "path": "src",
+    "glob": "*.py"
+   }
+  },
+  "setup": "init",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "042-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Grep",
+   "tool_input": {
+    "pattern": "KEY",
+    "path": "src",
+    "glob": "*.py"
+   }
+  },
+  "setup": "plain",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "043-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Glob",
+   "tool_input": {
+    "pattern": "**/*.pem"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: '**/*.pem' is secret material (secret material)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "043-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Glob",
+   "tool_input": {
+    "pattern": "**/*.pem"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: '**/*.pem' is secret material (secret material)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "044-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Glob",
+   "tool_input": {
+    "pattern": "*.py",
+    "path": "src"
+   }
+  },
+  "setup": "init",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "044-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Glob",
+   "tool_input": {
+    "pattern": "*.py",
+    "path": "src"
+   }
+  },
+  "setup": "plain",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "045-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Glob",
+   "tool_input": {
+    "pattern": "**/.env"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: '**/.env' is secret material (secrets/env files)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "045-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Glob",
+   "tool_input": {
+    "pattern": "**/.env"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: '**/.env' is secret material (secrets/env files)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "046-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Glob",
+   "tool_input": {
+    "pattern": "src/**/*.py"
+   }
+  },
+  "setup": "init",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "046-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Glob",
+   "tool_input": {
+    "pattern": "src/**/*.py"
+   }
+  },
+  "setup": "plain",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "047-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Glob",
+   "tool_input": {
+    "pattern": "*",
+    "path": "{home}"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-03",
+  "stderr": "BLOCKED [G-SEC-03] by guard-read: '{home}' contains secret material (.aws/ (*/.aws/*)); search a narrower path\nProcedure: use .env.example / documentation for names; never read real secrets into the session. (details: `sdlc why G-SEC-03`)\n"
+ },
+ {
+  "id": "047-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Glob",
+   "tool_input": {
+    "pattern": "*",
+    "path": "{home}"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-03",
+  "stderr": "BLOCKED [G-SEC-03] by guard-read: '{home}' contains secret material (.aws/ (*/.aws/*)); search a narrower path\nProcedure: use .env.example / documentation for names; never read real secrets into the session. (details: `sdlc why G-SEC-03`)\n"
+ },
+ {
+  "id": "048-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Glob",
+   "tool_input": {
+    "pattern": ".ssh/*",
+    "path": "{home}"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-03",
+  "stderr": "BLOCKED [G-SEC-03] by guard-read: '{home}' with glob '.ssh/*' reaches secret material\nProcedure: use .env.example / documentation for names; never read real secrets into the session. (details: `sdlc why G-SEC-03`)\n"
+ },
+ {
+  "id": "048-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Glob",
+   "tool_input": {
+    "pattern": ".ssh/*",
+    "path": "{home}"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-03",
+  "stderr": "BLOCKED [G-SEC-03] by guard-read: '{home}' with glob '.ssh/*' reaches secret material\nProcedure: use .env.example / documentation for names; never read real secrets into the session. (details: `sdlc why G-SEC-03`)\n"
+ },
+ {
+  "id": "049-init",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": ".env",
+    "content": "x"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-04",
+  "stderr": "BLOCKED [G-SEC-04] by guard-files: '.env' is secret material (secrets/env files).\nProcedure: use env vars / the secret manager; document names in .env.example. (details: `sdlc why G-SEC-04`)\n"
+ },
+ {
+  "id": "049-plain",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": ".env",
+    "content": "x"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-04",
+  "stderr": "BLOCKED [G-SEC-04] by guard-files: '.env' is secret material (secrets/env files).\nProcedure: use env vars / the secret manager; document names in .env.example. (details: `sdlc why G-SEC-04`)\n"
+ },
+ {
+  "id": "050-init",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "secrets/token",
+    "content": "x"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-04",
+  "stderr": "BLOCKED [G-SEC-04] by guard-files: 'secrets/token' is secret material (secret material).\nProcedure: use env vars / the secret manager; document names in .env.example. (details: `sdlc why G-SEC-04`)\n"
+ },
+ {
+  "id": "050-plain",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "secrets/token",
+    "content": "x"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-04",
+  "stderr": "BLOCKED [G-SEC-04] by guard-files: 'secrets/token' is secret material (secret material).\nProcedure: use env vars / the secret manager; document names in .env.example. (details: `sdlc why G-SEC-04`)\n"
+ },
+ {
+  "id": "051-init",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": ".env.example",
+    "content": "x"
+   }
+  },
+  "setup": "init",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "051-plain",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": ".env.example",
+    "content": "x"
+   }
+  },
+  "setup": "plain",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "052-init",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "src/a.ts",
+    "content": "x"
+   }
+  },
+  "setup": "init",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "052-plain",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "src/a.ts",
+    "content": "x"
+   }
+  },
+  "setup": "plain",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "053-init",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "package-lock.json",
+    "content": "x"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-FILE-04",
+  "stderr": "BLOCKED [G-FILE-04] by guard-files: 'package-lock.json' is protected (lockfiles are changed by the package manager, not by hand).\nProcedure: propose the change in chat; a human edits protected files. (details: `sdlc why G-FILE-04`)\n"
+ },
+ {
+  "id": "053-plain",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "package-lock.json",
+    "content": "x"
+   }
+  },
+  "setup": "plain",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "054-init",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": ".aiops/config/readonly-exempt",
+    "content": "x"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-FILE-04",
+  "stderr": "BLOCKED [G-FILE-04] by guard-files: '.aiops/config/readonly-exempt' is protected (guardrails are human-owned; propose the change in chat).\nProcedure: propose the change in chat; a human edits protected files. (details: `sdlc why G-FILE-04`)\n"
+ },
+ {
+  "id": "054-plain",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": ".aiops/config/readonly-exempt",
+    "content": "x"
+   }
+  },
+  "setup": "plain",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "055-init",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "legacy/old.py",
+    "content": "x"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-FILE-04",
+  "stderr": "BLOCKED [G-FILE-04] by guard-files: 'legacy/old.py' is protected (frozen module).\nProcedure: propose the change in chat; a human edits protected files. (details: `sdlc why G-FILE-04`)\n"
+ },
+ {
+  "id": "055-plain",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "legacy/old.py",
+    "content": "x"
+   }
+  },
+  "setup": "plain",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "056-init",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "{root}/.env",
+    "content": "x"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-04",
+  "stderr": "BLOCKED [G-SEC-04] by guard-files: '.env' is secret material (secrets/env files).\nProcedure: use env vars / the secret manager; document names in .env.example. (details: `sdlc why G-SEC-04`)\n"
+ },
+ {
+  "id": "056-plain",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "{root}/.env",
+    "content": "x"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-04",
+  "stderr": "BLOCKED [G-SEC-04] by guard-files: '.env' is secret material (secrets/env files).\nProcedure: use env vars / the secret manager; document names in .env.example. (details: `sdlc why G-SEC-04`)\n"
+ },
+ {
+  "id": "057-init",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "docs/../.env",
+    "content": "x"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-04",
+  "stderr": "BLOCKED [G-SEC-04] by guard-files: 'docs/../.env' is secret material (secrets/env files).\nProcedure: use env vars / the secret manager; document names in .env.example. (details: `sdlc why G-SEC-04`)\n"
+ },
+ {
+  "id": "057-plain",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "docs/../.env",
+    "content": "x"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-04",
+  "stderr": "BLOCKED [G-SEC-04] by guard-files: 'docs/../.env' is secret material (secrets/env files).\nProcedure: use env vars / the secret manager; document names in .env.example. (details: `sdlc why G-SEC-04`)\n"
+ },
+ {
+  "id": "058-init",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "id.pem",
+    "content": "x"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-04",
+  "stderr": "BLOCKED [G-SEC-04] by guard-files: 'id.pem' is secret material (secret material).\nProcedure: use env vars / the secret manager; document names in .env.example. (details: `sdlc why G-SEC-04`)\n"
+ },
+ {
+  "id": "058-plain",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "id.pem",
+    "content": "x"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-04",
+  "stderr": "BLOCKED [G-SEC-04] by guard-files: 'id.pem' is secret material (secret material).\nProcedure: use env vars / the secret manager; document names in .env.example. (details: `sdlc why G-SEC-04`)\n"
+ },
+ {
+  "id": "059-init",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "id.pub",
+    "content": "x"
+   }
+  },
+  "setup": "init",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "059-plain",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "id.pub",
+    "content": "x"
+   }
+  },
+  "setup": "plain",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "060-init",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "{root}/src/app.py",
+    "content": "x"
+   }
+  },
+  "setup": "init",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "060-plain",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "{root}/src/app.py",
+    "content": "x"
+   }
+  },
+  "setup": "plain",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "061-init",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "{plugin}/lib/sdlc_engine/approvals.py",
+    "content": "x"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-TOOL-01",
+  "stderr": "BLOCKED [G-TOOL-01] by guard-files: '{plugin}/lib/sdlc_engine/approvals.py' is inside the installed plugin, which the human runs to approve.\nProcedure: change it through its own repo. (details: `sdlc why G-TOOL-01`)\n"
+ },
+ {
+  "id": "061-plain",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "{plugin}/lib/sdlc_engine/approvals.py",
+    "content": "x"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-TOOL-01",
+  "stderr": "BLOCKED [G-TOOL-01] by guard-files: '{plugin}/lib/sdlc_engine/approvals.py' is inside the installed plugin, which the human runs to approve.\nProcedure: change it through its own repo. (details: `sdlc why G-TOOL-01`)\n"
+ },
+ {
+  "id": "062-init",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "{plugin}/hooks/lib.sh",
+    "content": "x"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-TOOL-01",
+  "stderr": "BLOCKED [G-TOOL-01] by guard-files: '{plugin}/hooks/lib.sh' is inside the installed plugin, which the human runs to approve.\nProcedure: change it through its own repo. (details: `sdlc why G-TOOL-01`)\n"
+ },
+ {
+  "id": "062-plain",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "{plugin}/hooks/lib.sh",
+    "content": "x"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-TOOL-01",
+  "stderr": "BLOCKED [G-TOOL-01] by guard-files: '{plugin}/hooks/lib.sh' is inside the installed plugin, which the human runs to approve.\nProcedure: change it through its own repo. (details: `sdlc why G-TOOL-01`)\n"
+ },
+ {
+  "id": "063-init",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "pluginlib/sdlc_engine/x.py",
+    "content": "x"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-TOOL-01",
+  "stderr": "BLOCKED [G-TOOL-01] by guard-files: 'pluginlib/sdlc_engine/x.py' is inside the installed plugin, which the human runs to approve.\nProcedure: change it through its own repo. (details: `sdlc why G-TOOL-01`)\n"
+ },
+ {
+  "id": "063-plain",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "pluginlib/sdlc_engine/x.py",
+    "content": "x"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-TOOL-01",
+  "stderr": "BLOCKED [G-TOOL-01] by guard-files: 'pluginlib/sdlc_engine/x.py' is inside the installed plugin, which the human runs to approve.\nProcedure: change it through its own repo. (details: `sdlc why G-TOOL-01`)\n"
+ },
+ {
+  "id": "064-init",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "{home}/bin/tool",
+    "content": "x"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-TOOL-04",
+  "stderr": "BLOCKED [G-TOOL-04] by guard-files: '{home}/bin/tool' is part of what runs when the human approves ({home}/bin).\nProcedure: ask the human to change it. (details: `sdlc why G-TOOL-04`)\n"
+ },
+ {
+  "id": "064-plain",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "{home}/bin/tool",
+    "content": "x"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-TOOL-04",
+  "stderr": "BLOCKED [G-TOOL-04] by guard-files: '{home}/bin/tool' is part of what runs when the human approves ({home}/bin).\nProcedure: ask the human to change it. (details: `sdlc why G-TOOL-04`)\n"
+ },
+ {
+  "id": "065-init",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "homebin/tool",
+    "content": "x"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-TOOL-04",
+  "stderr": "BLOCKED [G-TOOL-04] by guard-files: 'homebin/tool' is part of what runs when the human approves ({home}/bin).\nProcedure: ask the human to change it. (details: `sdlc why G-TOOL-04`)\n"
+ },
+ {
+  "id": "065-plain",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "homebin/tool",
+    "content": "x"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-TOOL-04",
+  "stderr": "BLOCKED [G-TOOL-04] by guard-files: 'homebin/tool' is part of what runs when the human approves ({home}/bin).\nProcedure: ask the human to change it. (details: `sdlc why G-TOOL-04`)\n"
+ },
+ {
+  "id": "066-init",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "{home}/.bashrc",
+    "content": "x"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-TOOL-04",
+  "stderr": "BLOCKED [G-TOOL-04] by guard-files: '{home}/.bashrc' is part of what runs when the human approves (shell startup).\nProcedure: ask the human to change it. (details: `sdlc why G-TOOL-04`)\n"
+ },
+ {
+  "id": "066-plain",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "{home}/.bashrc",
+    "content": "x"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-TOOL-04",
+  "stderr": "BLOCKED [G-TOOL-04] by guard-files: '{home}/.bashrc' is part of what runs when the human approves (shell startup).\nProcedure: ask the human to change it. (details: `sdlc why G-TOOL-04`)\n"
+ },
+ {
+  "id": "067-init",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "{home}/.gitconfig",
+    "content": "x"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-TOOL-04",
+  "stderr": "BLOCKED [G-TOOL-04] by guard-files: '{home}/.gitconfig' is part of what runs when the human approves (git global config).\nProcedure: ask the human to change it. (details: `sdlc why G-TOOL-04`)\n"
+ },
+ {
+  "id": "067-plain",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "{home}/.gitconfig",
+    "content": "x"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-TOOL-04",
+  "stderr": "BLOCKED [G-TOOL-04] by guard-files: '{home}/.gitconfig' is part of what runs when the human approves (git global config).\nProcedure: ask the human to change it. (details: `sdlc why G-TOOL-04`)\n"
+ },
+ {
+  "id": "068-init",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "{home}/.claude/plugins/x/y.sh",
+    "content": "x"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-TOOL-04",
+  "stderr": "BLOCKED [G-TOOL-04] by guard-files: '{home}/.claude/plugins/x/y.sh' is part of what runs when the human approves (installed plugins).\nProcedure: ask the human to change it. (details: `sdlc why G-TOOL-04`)\n"
+ },
+ {
+  "id": "068-plain",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "{home}/.claude/plugins/x/y.sh",
+    "content": "x"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-TOOL-04",
+  "stderr": "BLOCKED [G-TOOL-04] by guard-files: '{home}/.claude/plugins/x/y.sh' is part of what runs when the human approves (installed plugins).\nProcedure: ask the human to change it. (details: `sdlc why G-TOOL-04`)\n"
+ },
+ {
+  "id": "069-init",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "{pathdir}/git",
+    "content": "x"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-TOOL-04",
+  "stderr": "BLOCKED [G-TOOL-04] by guard-files: '{pathdir}/git' is part of what runs when the human approves (PATH: {pathdir}).\nProcedure: ask the human to change it. (details: `sdlc why G-TOOL-04`)\n"
+ },
+ {
+  "id": "069-plain",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "{pathdir}/git",
+    "content": "x"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-TOOL-04",
+  "stderr": "BLOCKED [G-TOOL-04] by guard-files: '{pathdir}/git' is part of what runs when the human approves (PATH: {pathdir}).\nProcedure: ask the human to change it. (details: `sdlc why G-TOOL-04`)\n"
+ },
+ {
+  "id": "070-init",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "{outside}/data.txt",
+    "content": "x"
+   }
+  },
+  "setup": "init",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "070-plain",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "{outside}/data.txt",
+    "content": "x"
+   }
+  },
+  "setup": "plain",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "071-init",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "{home}/notes/b.txt",
+    "content": "x"
+   }
+  },
+  "setup": "init",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "071-plain",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "{home}/notes/b.txt",
+    "content": "x"
+   }
+  },
+  "setup": "plain",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "072-init",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": ".github/workflows/ci.yml",
+    "content": "x"
+   }
+  },
+  "setup": "init",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "072-plain",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": ".github/workflows/ci.yml",
+    "content": "x"
+   }
+  },
+  "setup": "plain",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "073-init",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": ".claude/settings.json",
+    "content": "x"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-FILE-04",
+  "stderr": "BLOCKED [G-FILE-04] by guard-files: '.claude/settings.json' is protected (guardrails are human-owned; propose the change in chat).\nProcedure: propose the change in chat; a human edits protected files. (details: `sdlc why G-FILE-04`)\n"
+ },
+ {
+  "id": "073-plain",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": ".claude/settings.json",
+    "content": "x"
+   }
+  },
+  "setup": "plain",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "074-init",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": ".aiops/install-state.json",
+    "content": "x"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-FILE-04",
+  "stderr": "BLOCKED [G-FILE-04] by guard-files: '.aiops/install-state.json' is protected (engine-written install record; changed only by sdlc init, setup, upgrade, repair and uninstall).\nProcedure: propose the change in chat; a human edits protected files. (details: `sdlc why G-FILE-04`)\n"
+ },
+ {
+  "id": "074-plain",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": ".aiops/install-state.json",
+    "content": "x"
+   }
+  },
+  "setup": "plain",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "075-init",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "src/../src/app.py",
+    "content": "x"
+   }
+  },
+  "setup": "init",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "075-plain",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "src/../src/app.py",
+    "content": "x"
+   }
+  },
+  "setup": "plain",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "076-init",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "src/a.ts",
+    "content": "const k=\"AKIAABCDEFGHIJKLMNOP\""
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-05",
+  "stderr": "BLOCKED [G-SEC-05] by guard-files: content looks like a credential.\nProcedure: use env vars / the secret manager instead. (details: `sdlc why G-SEC-05`)\n"
+ },
+ {
+  "id": "076-plain",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "src/a.ts",
+    "content": "const k=\"AKIAABCDEFGHIJKLMNOP\""
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-05",
+  "stderr": "BLOCKED [G-SEC-05] by guard-files: content looks like a credential.\nProcedure: use env vars / the secret manager instead. (details: `sdlc why G-SEC-05`)\n"
+ },
+ {
+  "id": "077-init",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "src/a.ts",
+    "content": "t = 'ghp_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-05",
+  "stderr": "BLOCKED [G-SEC-05] by guard-files: content looks like a credential.\nProcedure: use env vars / the secret manager instead. (details: `sdlc why G-SEC-05`)\n"
+ },
+ {
+  "id": "077-plain",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "src/a.ts",
+    "content": "t = 'ghp_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-05",
+  "stderr": "BLOCKED [G-SEC-05] by guard-files: content looks like a credential.\nProcedure: use env vars / the secret manager instead. (details: `sdlc why G-SEC-05`)\n"
+ },
+ {
+  "id": "078-init",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "src/key.txt",
+    "content": "-----BEGIN RSA PRIVATE KEY-----\nabc\n"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-05",
+  "stderr": "BLOCKED [G-SEC-05] by guard-files: content looks like a credential.\nProcedure: use env vars / the secret manager instead. (details: `sdlc why G-SEC-05`)\n"
+ },
+ {
+  "id": "078-plain",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "src/key.txt",
+    "content": "-----BEGIN RSA PRIVATE KEY-----\nabc\n"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-05",
+  "stderr": "BLOCKED [G-SEC-05] by guard-files: content looks like a credential.\nProcedure: use env vars / the secret manager instead. (details: `sdlc why G-SEC-05`)\n"
+ },
+ {
+  "id": "079-init",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "src/a.ts",
+    "content": "const x = 1"
+   }
+  },
+  "setup": "init",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "079-plain",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "src/a.ts",
+    "content": "const x = 1"
+   }
+  },
+  "setup": "plain",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "080-init",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Edit",
+   "tool_input": {
+    "file_path": "src/a.ts",
+    "content": "x",
+    "old_string": "a",
+    "new_string": "k=AKIAABCDEFGHIJKLMNOP"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-05",
+  "stderr": "BLOCKED [G-SEC-05] by guard-files: content looks like a credential.\nProcedure: use env vars / the secret manager instead. (details: `sdlc why G-SEC-05`)\n"
+ },
+ {
+  "id": "080-plain",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Edit",
+   "tool_input": {
+    "file_path": "src/a.ts",
+    "content": "x",
+    "old_string": "a",
+    "new_string": "k=AKIAABCDEFGHIJKLMNOP"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-05",
+  "stderr": "BLOCKED [G-SEC-05] by guard-files: content looks like a credential.\nProcedure: use env vars / the secret manager instead. (details: `sdlc why G-SEC-05`)\n"
+ },
+ {
+  "id": "081-init",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "NotebookEdit",
+   "tool_input": {
+    "notebook_path": "n.ipynb",
+    "new_source": "x"
+   }
+  },
+  "setup": "init",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "081-plain",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "NotebookEdit",
+   "tool_input": {
+    "notebook_path": "n.ipynb",
+    "new_source": "x"
+   }
+  },
+  "setup": "plain",
+  "rc": 0,
+  "rule": null,
+  "stderr": ""
+ },
+ {
+  "id": "082-init",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "MultiEdit",
+   "tool_input": {
+    "file_path": "src/a.ts",
+    "edits": [
+     {
+      "old_string": "a",
+      "new_string": "sk-ant-aaaaaaaaaaaaaaaaaaaaaaaa"
+     }
+    ]
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-05",
+  "stderr": "BLOCKED [G-SEC-05] by guard-files: content looks like a credential.\nProcedure: use env vars / the secret manager instead. (details: `sdlc why G-SEC-05`)\n"
+ },
+ {
+  "id": "082-plain",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "MultiEdit",
+   "tool_input": {
+    "file_path": "src/a.ts",
+    "edits": [
+     {
+      "old_string": "a",
+      "new_string": "sk-ant-aaaaaaaaaaaaaaaaaaaaaaaa"
+     }
+    ]
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-05",
+  "stderr": "BLOCKED [G-SEC-05] by guard-files: content looks like a credential.\nProcedure: use env vars / the secret manager instead. (details: `sdlc why G-SEC-05`)\n"
+ },
+ {
+  "id": "083-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "a\nb"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-FAIL-05",
+  "stderr": "zouj-ai-sdlc: can't resolve 'a\nb': the path contains a newline\nBLOCKED [G-FAIL-05] by guard-read: the path 'a\nb' can't be resolved (see the reason above), so it fails closed.\nProcedure: check the path: a symlink loop, a parent that isn't a searchable directory, a newline, a link under /proc, a path of 1024 bytes or more, or a link chain too long to walk can't be checked. (details: `sdlc why G-FAIL-05`)\n"
+ },
+ {
+  "id": "083-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "a\nb"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-FAIL-05",
+  "stderr": "zouj-ai-sdlc: can't resolve 'a\nb': the path contains a newline\nBLOCKED [G-FAIL-05] by guard-read: the path 'a\nb' can't be resolved (see the reason above), so it fails closed.\nProcedure: check the path: a symlink loop, a parent that isn't a searchable directory, a newline, a link under /proc, a path of 1024 bytes or more, or a link chain too long to walk can't be checked. (details: `sdlc why G-FAIL-05`)\n"
+ },
+ {
+  "id": "084-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "loop1/x"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-FAIL-05",
+  "stderr": "zouj-ai-sdlc: can't resolve 'loop1/x': too many levels of symbolic links\nBLOCKED [G-FAIL-05] by guard-read: the path 'loop1/x' can't be resolved (see the reason above), so it fails closed.\nProcedure: check the path: a symlink loop, a parent that isn't a searchable directory, a newline, a link under /proc, a path of 1024 bytes or more, or a link chain too long to walk can't be checked. (details: `sdlc why G-FAIL-05`)\n"
+ },
+ {
+  "id": "084-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "loop1/x"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-FAIL-05",
+  "stderr": "zouj-ai-sdlc: can't resolve 'loop1/x': too many levels of symbolic links\nBLOCKED [G-FAIL-05] by guard-read: the path 'loop1/x' can't be resolved (see the reason above), so it fails closed.\nProcedure: check the path: a symlink loop, a parent that isn't a searchable directory, a newline, a link under /proc, a path of 1024 bytes or more, or a link chain too long to walk can't be checked. (details: `sdlc why G-FAIL-05`)\n"
+ },
+ {
+  "id": "085-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-FAIL-05",
+  "stderr": "zouj-ai-sdlc: can't resolve 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…': the path is too long to check (over 4096 bytes)\nBLOCKED [G-FAIL-05] by guard-read: the path 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…' can't be resolved (see the reason above), so it fails closed.\nProcedure: check the path: a symlink loop, a parent that isn't a searchable directory, a newline, a link under /proc, a path of 1024 bytes or more, or a link chain too long to walk can't be checked. (details: `sdlc why G-FAIL-05`)\n"
+ },
+ {
+  "id": "085-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-FAIL-05",
+  "stderr": "zouj-ai-sdlc: can't resolve 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…': the path is too long to check (over 4096 bytes)\nBLOCKED [G-FAIL-05] by guard-read: the path 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…' can't be resolved (see the reason above), so it fails closed.\nProcedure: check the path: a symlink loop, a parent that isn't a searchable directory, a newline, a link under /proc, a path of 1024 bytes or more, or a link chain too long to walk can't be checked. (details: `sdlc why G-FAIL-05`)\n"
+ },
+ {
+  "id": "086-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "src/app.py/x"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-FAIL-05",
+  "stderr": "zouj-ai-sdlc: can't resolve 'src/app.py/x': '{root}/src/app.py' is not a searchable directory\nBLOCKED [G-FAIL-05] by guard-read: the path 'src/app.py/x' can't be resolved (see the reason above), so it fails closed.\nProcedure: check the path: a symlink loop, a parent that isn't a searchable directory, a newline, a link under /proc, a path of 1024 bytes or more, or a link chain too long to walk can't be checked. (details: `sdlc why G-FAIL-05`)\n"
+ },
+ {
+  "id": "086-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "src/app.py/x"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-FAIL-05",
+  "stderr": "zouj-ai-sdlc: can't resolve 'src/app.py/x': '{root}/src/app.py' is not a searchable directory\nBLOCKED [G-FAIL-05] by guard-read: the path 'src/app.py/x' can't be resolved (see the reason above), so it fails closed.\nProcedure: check the path: a symlink loop, a parent that isn't a searchable directory, a newline, a link under /proc, a path of 1024 bytes or more, or a link chain too long to walk can't be checked. (details: `sdlc why G-FAIL-05`)\n"
+ },
+ {
+  "id": "087-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "/proc/self/root/etc/hostname"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-FAIL-05",
+  "stderr": "zouj-ai-sdlc: can't resolve '/proc/self/root/etc/hostname': a link under /proc depends on the process that reads it\nBLOCKED [G-FAIL-05] by guard-read: the path '/proc/self/root/etc/hostname' can't be resolved (see the reason above), so it fails closed.\nProcedure: check the path: a symlink loop, a parent that isn't a searchable directory, a newline, a link under /proc, a path of 1024 bytes or more, or a link chain too long to walk can't be checked. (details: `sdlc why G-FAIL-05`)\n"
+ },
+ {
+  "id": "087-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "/proc/self/root/etc/hostname"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-FAIL-05",
+  "stderr": "zouj-ai-sdlc: can't resolve '/proc/self/root/etc/hostname': a link under /proc depends on the process that reads it\nBLOCKED [G-FAIL-05] by guard-read: the path '/proc/self/root/etc/hostname' can't be resolved (see the reason above), so it fails closed.\nProcedure: check the path: a symlink loop, a parent that isn't a searchable directory, a newline, a link under /proc, a path of 1024 bytes or more, or a link chain too long to walk can't be checked. (details: `sdlc why G-FAIL-05`)\n"
+ },
+ {
+  "id": "088-init",
+  "hook": "guard-read",
+  "raw": "not json",
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-FAIL-02",
+  "stderr": "jq: parse error: Invalid numeric literal at line 1, column 4\nBLOCKED [G-FAIL-02] by guard-read: the JSON parser (jq, else python3) failed (exit 5), so the guardrail cannot inspect this call.\nProcedure: tell the human; check that jq (or python3) works and that the hook input is valid JSON. (details: `sdlc why G-FAIL-02`)\n"
+ },
+ {
+  "id": "088-plain",
+  "hook": "guard-read",
+  "raw": "not json",
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-FAIL-02",
+  "stderr": "jq: parse error: Invalid numeric literal at line 1, column 4\nBLOCKED [G-FAIL-02] by guard-read: the JSON parser (jq, else python3) failed (exit 5), so the guardrail cannot inspect this call.\nProcedure: tell the human; check that jq (or python3) works and that the hook input is valid JSON. (details: `sdlc why G-FAIL-02`)\n"
+ },
+ {
+  "id": "089-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "src/app.py"
+   }
+  },
+  "lists": {
+   "secret-paths": "<dir>"
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-FAIL-06",
+  "stderr": "BLOCKED [G-FAIL-06] by guard-read: the pattern list 'secret-paths' can't be used, so the guard fails closed.\nProcedure: tell the human; they fix defaults/secret-paths in the plugin or .aiops/config/secret-paths in the repo: it must be a readable regular file of at most 1 MiB, under directories (a parent that is a file or a broken link counts), hold no extglob operator ('?(', '*(', '+(', '@(', '!(') and at most two '*' per pattern; the plugin's own list must exist. (details: `sdlc why G-FAIL-06`)\n"
+ },
+ {
+  "id": "089-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "src/app.py"
+   }
+  },
+  "lists": {
+   "secret-paths": "<dir>"
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-FAIL-06",
+  "stderr": "BLOCKED [G-FAIL-06] by guard-read: the pattern list 'secret-paths' can't be used, so the guard fails closed.\nProcedure: tell the human; they fix defaults/secret-paths in the plugin or .aiops/config/secret-paths in the repo: it must be a readable regular file of at most 1 MiB, under directories (a parent that is a file or a broken link counts), hold no extglob operator ('?(', '*(', '+(', '@(', '!(') and at most two '*' per pattern; the plugin's own list must exist. (details: `sdlc why G-FAIL-06`)\n"
+ },
+ {
+  "id": "090-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "src/app.py"
+   }
+  },
+  "lists": {
+   "secret-paths": "?(a|b) x\n"
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-FAIL-06",
+  "stderr": "BLOCKED [G-FAIL-06] by guard-read: the pattern list 'secret-paths' can't be used, so the guard fails closed.\nProcedure: tell the human; they fix defaults/secret-paths in the plugin or .aiops/config/secret-paths in the repo: it must be a readable regular file of at most 1 MiB, under directories (a parent that is a file or a broken link counts), hold no extglob operator ('?(', '*(', '+(', '@(', '!(') and at most two '*' per pattern; the plugin's own list must exist. (details: `sdlc why G-FAIL-06`)\n"
+ },
+ {
+  "id": "090-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "src/app.py"
+   }
+  },
+  "lists": {
+   "secret-paths": "?(a|b) x\n"
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-FAIL-06",
+  "stderr": "BLOCKED [G-FAIL-06] by guard-read: the pattern list 'secret-paths' can't be used, so the guard fails closed.\nProcedure: tell the human; they fix defaults/secret-paths in the plugin or .aiops/config/secret-paths in the repo: it must be a readable regular file of at most 1 MiB, under directories (a parent that is a file or a broken link counts), hold no extglob operator ('?(', '*(', '+(', '@(', '!(') and at most two '*' per pattern; the plugin's own list must exist. (details: `sdlc why G-FAIL-06`)\n"
+ },
+ {
+  "id": "091-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "src/app.py"
+   }
+  },
+  "lists": {
+   "secret-paths": "*a*b*c x\n"
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-FAIL-06",
+  "stderr": "BLOCKED [G-FAIL-06] by guard-read: the pattern list 'secret-paths' can't be used, so the guard fails closed.\nProcedure: tell the human; they fix defaults/secret-paths in the plugin or .aiops/config/secret-paths in the repo: it must be a readable regular file of at most 1 MiB, under directories (a parent that is a file or a broken link counts), hold no extglob operator ('?(', '*(', '+(', '@(', '!(') and at most two '*' per pattern; the plugin's own list must exist. (details: `sdlc why G-FAIL-06`)\n"
+ },
+ {
+  "id": "091-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "src/app.py"
+   }
+  },
+  "lists": {
+   "secret-paths": "*a*b*c x\n"
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-FAIL-06",
+  "stderr": "BLOCKED [G-FAIL-06] by guard-read: the pattern list 'secret-paths' can't be used, so the guard fails closed.\nProcedure: tell the human; they fix defaults/secret-paths in the plugin or .aiops/config/secret-paths in the repo: it must be a readable regular file of at most 1 MiB, under directories (a parent that is a file or a broken link counts), hold no extglob operator ('?(', '*(', '+(', '@(', '!(') and at most two '*' per pattern; the plugin's own list must exist. (details: `sdlc why G-FAIL-06`)\n"
+ },
+ {
+  "id": "092-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "src/app.py"
+   }
+  },
+  "lists": {
+   "secret-paths": "src/* custom secrets\n"
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: 'src/app.py' is secret material (custom secrets)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "092-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "src/app.py"
+   }
+  },
+  "lists": {
+   "secret-paths": "src/* custom secrets\n"
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: 'src/app.py' is secret material (custom secrets)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "093-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "src/app.py"
+   }
+  },
+  "lists": {
+   "secret-paths": "src/[!b]pp.py bracket\n"
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: 'src/app.py' is secret material (bracket)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "093-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "src/app.py"
+   }
+  },
+  "lists": {
+   "secret-paths": "src/[!b]pp.py bracket\n"
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: 'src/app.py' is secret material (bracket)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "094-init",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "a\nb",
+    "content": "x"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-FAIL-05",
+  "stderr": "zouj-ai-sdlc: can't resolve 'a\nb': the path contains a newline\nBLOCKED [G-FAIL-05] by guard-files: the path 'a\nb' can't be resolved (see the reason above), so it fails closed.\nProcedure: check the path: a symlink loop, a parent that isn't a searchable directory, a newline, a link under /proc, a path of 1024 bytes or more, or a link chain too long to walk can't be checked. (details: `sdlc why G-FAIL-05`)\n"
+ },
+ {
+  "id": "094-plain",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "a\nb",
+    "content": "x"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-FAIL-05",
+  "stderr": "zouj-ai-sdlc: can't resolve 'a\nb': the path contains a newline\nBLOCKED [G-FAIL-05] by guard-files: the path 'a\nb' can't be resolved (see the reason above), so it fails closed.\nProcedure: check the path: a symlink loop, a parent that isn't a searchable directory, a newline, a link under /proc, a path of 1024 bytes or more, or a link chain too long to walk can't be checked. (details: `sdlc why G-FAIL-05`)\n"
+ },
+ {
+  "id": "095-init",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "loop1/x",
+    "content": "x"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-FAIL-05",
+  "stderr": "zouj-ai-sdlc: can't resolve 'loop1/x': too many levels of symbolic links\nBLOCKED [G-FAIL-05] by guard-files: the path 'loop1/x' can't be resolved (see the reason above), so it fails closed.\nProcedure: check the path: a symlink loop, a parent that isn't a searchable directory, a newline, a link under /proc, a path of 1024 bytes or more, or a link chain too long to walk can't be checked. (details: `sdlc why G-FAIL-05`)\n"
+ },
+ {
+  "id": "095-plain",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "loop1/x",
+    "content": "x"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-FAIL-05",
+  "stderr": "zouj-ai-sdlc: can't resolve 'loop1/x': too many levels of symbolic links\nBLOCKED [G-FAIL-05] by guard-files: the path 'loop1/x' can't be resolved (see the reason above), so it fails closed.\nProcedure: check the path: a symlink loop, a parent that isn't a searchable directory, a newline, a link under /proc, a path of 1024 bytes or more, or a link chain too long to walk can't be checked. (details: `sdlc why G-FAIL-05`)\n"
+ },
+ {
+  "id": "096-init",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "content": "x"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-FAIL-05",
+  "stderr": "zouj-ai-sdlc: can't resolve 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…': the path is too long to check (over 4096 bytes)\nBLOCKED [G-FAIL-05] by guard-files: the path 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…' can't be resolved (see the reason above), so it fails closed.\nProcedure: check the path: a symlink loop, a parent that isn't a searchable directory, a newline, a link under /proc, a path of 1024 bytes or more, or a link chain too long to walk can't be checked. (details: `sdlc why G-FAIL-05`)\n"
+ },
+ {
+  "id": "096-plain",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "content": "x"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-FAIL-05",
+  "stderr": "zouj-ai-sdlc: can't resolve 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…': the path is too long to check (over 4096 bytes)\nBLOCKED [G-FAIL-05] by guard-files: the path 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…' can't be resolved (see the reason above), so it fails closed.\nProcedure: check the path: a symlink loop, a parent that isn't a searchable directory, a newline, a link under /proc, a path of 1024 bytes or more, or a link chain too long to walk can't be checked. (details: `sdlc why G-FAIL-05`)\n"
+ },
+ {
+  "id": "097-init",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "src/app.py/x",
+    "content": "x"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-FAIL-05",
+  "stderr": "zouj-ai-sdlc: can't resolve 'src/app.py/x': '{root}/src/app.py' is not a searchable directory\nBLOCKED [G-FAIL-05] by guard-files: the path 'src/app.py/x' can't be resolved (see the reason above), so it fails closed.\nProcedure: check the path: a symlink loop, a parent that isn't a searchable directory, a newline, a link under /proc, a path of 1024 bytes or more, or a link chain too long to walk can't be checked. (details: `sdlc why G-FAIL-05`)\n"
+ },
+ {
+  "id": "097-plain",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "src/app.py/x",
+    "content": "x"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-FAIL-05",
+  "stderr": "zouj-ai-sdlc: can't resolve 'src/app.py/x': '{root}/src/app.py' is not a searchable directory\nBLOCKED [G-FAIL-05] by guard-files: the path 'src/app.py/x' can't be resolved (see the reason above), so it fails closed.\nProcedure: check the path: a symlink loop, a parent that isn't a searchable directory, a newline, a link under /proc, a path of 1024 bytes or more, or a link chain too long to walk can't be checked. (details: `sdlc why G-FAIL-05`)\n"
+ },
+ {
+  "id": "098-init",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "/proc/self/root/etc/hostname",
+    "content": "x"
+   }
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-FAIL-05",
+  "stderr": "zouj-ai-sdlc: can't resolve '/proc/self/root/etc/hostname': a link under /proc depends on the process that reads it\nBLOCKED [G-FAIL-05] by guard-files: the path '/proc/self/root/etc/hostname' can't be resolved (see the reason above), so it fails closed.\nProcedure: check the path: a symlink loop, a parent that isn't a searchable directory, a newline, a link under /proc, a path of 1024 bytes or more, or a link chain too long to walk can't be checked. (details: `sdlc why G-FAIL-05`)\n"
+ },
+ {
+  "id": "098-plain",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "/proc/self/root/etc/hostname",
+    "content": "x"
+   }
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-FAIL-05",
+  "stderr": "zouj-ai-sdlc: can't resolve '/proc/self/root/etc/hostname': a link under /proc depends on the process that reads it\nBLOCKED [G-FAIL-05] by guard-files: the path '/proc/self/root/etc/hostname' can't be resolved (see the reason above), so it fails closed.\nProcedure: check the path: a symlink loop, a parent that isn't a searchable directory, a newline, a link under /proc, a path of 1024 bytes or more, or a link chain too long to walk can't be checked. (details: `sdlc why G-FAIL-05`)\n"
+ },
+ {
+  "id": "099-init",
+  "hook": "guard-files",
+  "raw": "not json",
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-FAIL-02",
+  "stderr": "jq: parse error: Invalid numeric literal at line 1, column 4\nBLOCKED [G-FAIL-02] by guard-files: the JSON parser (jq, else python3) failed (exit 5), so the guardrail cannot inspect this call.\nProcedure: tell the human; check that jq (or python3) works and that the hook input is valid JSON. (details: `sdlc why G-FAIL-02`)\n"
+ },
+ {
+  "id": "099-plain",
+  "hook": "guard-files",
+  "raw": "not json",
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-FAIL-02",
+  "stderr": "jq: parse error: Invalid numeric literal at line 1, column 4\nBLOCKED [G-FAIL-02] by guard-files: the JSON parser (jq, else python3) failed (exit 5), so the guardrail cannot inspect this call.\nProcedure: tell the human; check that jq (or python3) works and that the hook input is valid JSON. (details: `sdlc why G-FAIL-02`)\n"
+ },
+ {
+  "id": "100-init",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "src/app.py",
+    "content": "x"
+   }
+  },
+  "lists": {
+   "secret-paths": "<dir>"
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-FAIL-06",
+  "stderr": "BLOCKED [G-FAIL-06] by guard-files: the pattern list 'secret-paths' can't be used, so the guard fails closed.\nProcedure: tell the human; they fix defaults/secret-paths in the plugin or .aiops/config/secret-paths in the repo: it must be a readable regular file of at most 1 MiB, under directories (a parent that is a file or a broken link counts), hold no extglob operator ('?(', '*(', '+(', '@(', '!(') and at most two '*' per pattern; the plugin's own list must exist. (details: `sdlc why G-FAIL-06`)\n"
+ },
+ {
+  "id": "100-plain",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "src/app.py",
+    "content": "x"
+   }
+  },
+  "lists": {
+   "secret-paths": "<dir>"
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-FAIL-06",
+  "stderr": "BLOCKED [G-FAIL-06] by guard-files: the pattern list 'secret-paths' can't be used, so the guard fails closed.\nProcedure: tell the human; they fix defaults/secret-paths in the plugin or .aiops/config/secret-paths in the repo: it must be a readable regular file of at most 1 MiB, under directories (a parent that is a file or a broken link counts), hold no extglob operator ('?(', '*(', '+(', '@(', '!(') and at most two '*' per pattern; the plugin's own list must exist. (details: `sdlc why G-FAIL-06`)\n"
+ },
+ {
+  "id": "101-init",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "src/app.py",
+    "content": "x"
+   }
+  },
+  "lists": {
+   "secret-paths": "?(a|b) x\n"
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-FAIL-06",
+  "stderr": "BLOCKED [G-FAIL-06] by guard-files: the pattern list 'secret-paths' can't be used, so the guard fails closed.\nProcedure: tell the human; they fix defaults/secret-paths in the plugin or .aiops/config/secret-paths in the repo: it must be a readable regular file of at most 1 MiB, under directories (a parent that is a file or a broken link counts), hold no extglob operator ('?(', '*(', '+(', '@(', '!(') and at most two '*' per pattern; the plugin's own list must exist. (details: `sdlc why G-FAIL-06`)\n"
+ },
+ {
+  "id": "101-plain",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "src/app.py",
+    "content": "x"
+   }
+  },
+  "lists": {
+   "secret-paths": "?(a|b) x\n"
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-FAIL-06",
+  "stderr": "BLOCKED [G-FAIL-06] by guard-files: the pattern list 'secret-paths' can't be used, so the guard fails closed.\nProcedure: tell the human; they fix defaults/secret-paths in the plugin or .aiops/config/secret-paths in the repo: it must be a readable regular file of at most 1 MiB, under directories (a parent that is a file or a broken link counts), hold no extglob operator ('?(', '*(', '+(', '@(', '!(') and at most two '*' per pattern; the plugin's own list must exist. (details: `sdlc why G-FAIL-06`)\n"
+ },
+ {
+  "id": "102-init",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "src/app.py",
+    "content": "x"
+   }
+  },
+  "lists": {
+   "secret-paths": "*a*b*c x\n"
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-FAIL-06",
+  "stderr": "BLOCKED [G-FAIL-06] by guard-files: the pattern list 'secret-paths' can't be used, so the guard fails closed.\nProcedure: tell the human; they fix defaults/secret-paths in the plugin or .aiops/config/secret-paths in the repo: it must be a readable regular file of at most 1 MiB, under directories (a parent that is a file or a broken link counts), hold no extglob operator ('?(', '*(', '+(', '@(', '!(') and at most two '*' per pattern; the plugin's own list must exist. (details: `sdlc why G-FAIL-06`)\n"
+ },
+ {
+  "id": "102-plain",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "src/app.py",
+    "content": "x"
+   }
+  },
+  "lists": {
+   "secret-paths": "*a*b*c x\n"
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-FAIL-06",
+  "stderr": "BLOCKED [G-FAIL-06] by guard-files: the pattern list 'secret-paths' can't be used, so the guard fails closed.\nProcedure: tell the human; they fix defaults/secret-paths in the plugin or .aiops/config/secret-paths in the repo: it must be a readable regular file of at most 1 MiB, under directories (a parent that is a file or a broken link counts), hold no extglob operator ('?(', '*(', '+(', '@(', '!(') and at most two '*' per pattern; the plugin's own list must exist. (details: `sdlc why G-FAIL-06`)\n"
+ },
+ {
+  "id": "103-init",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "src/app.py",
+    "content": "x"
+   }
+  },
+  "lists": {
+   "secret-paths": "src/* custom secrets\n"
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-04",
+  "stderr": "BLOCKED [G-SEC-04] by guard-files: 'src/app.py' is secret material (custom secrets).\nProcedure: use env vars / the secret manager; document names in .env.example. (details: `sdlc why G-SEC-04`)\n"
+ },
+ {
+  "id": "103-plain",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "src/app.py",
+    "content": "x"
+   }
+  },
+  "lists": {
+   "secret-paths": "src/* custom secrets\n"
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-04",
+  "stderr": "BLOCKED [G-SEC-04] by guard-files: 'src/app.py' is secret material (custom secrets).\nProcedure: use env vars / the secret manager; document names in .env.example. (details: `sdlc why G-SEC-04`)\n"
+ },
+ {
+  "id": "104-init",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "src/app.py",
+    "content": "x"
+   }
+  },
+  "lists": {
+   "secret-paths": "src/[!b]pp.py bracket\n"
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-04",
+  "stderr": "BLOCKED [G-SEC-04] by guard-files: 'src/app.py' is secret material (bracket).\nProcedure: use env vars / the secret manager; document names in .env.example. (details: `sdlc why G-SEC-04`)\n"
+ },
+ {
+  "id": "104-plain",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "src/app.py",
+    "content": "x"
+   }
+  },
+  "lists": {
+   "secret-paths": "src/[!b]pp.py bracket\n"
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-04",
+  "stderr": "BLOCKED [G-SEC-04] by guard-files: 'src/app.py' is secret material (bracket).\nProcedure: use env vars / the secret manager; document names in .env.example. (details: `sdlc why G-SEC-04`)\n"
+ },
+ {
+  "id": "105-init",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "src/app.py",
+    "content": "x"
+   }
+  },
+  "lists": {
+   "protected-paths": "<dir>"
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-FAIL-06",
+  "stderr": "BLOCKED [G-FAIL-06] by guard-files: the pattern list 'protected-paths' can't be used, so the guard fails closed.\nProcedure: tell the human; they fix defaults/protected-paths in the plugin or .aiops/config/protected-paths in the repo: it must be a readable regular file of at most 1 MiB, under directories (a parent that is a file or a broken link counts), hold no extglob operator ('?(', '*(', '+(', '@(', '!(') and at most two '*' per pattern; the plugin's own list must exist. (details: `sdlc why G-FAIL-06`)\n"
+ },
+ {
+  "id": "106-init",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "{outside}/data.txt",
+    "content": "x"
+   }
+  },
+  "lists": {
+   "toolchain-paths": "<dir>"
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-FAIL-06",
+  "stderr": "BLOCKED [G-FAIL-06] by guard-files: the pattern list 'toolchain-paths' can't be used, so the guard fails closed.\nProcedure: tell the human; they fix defaults/toolchain-paths in the plugin or .aiops/config/toolchain-paths in the repo: it must be a readable regular file of at most 1 MiB, under directories (a parent that is a file or a broken link counts), hold no extglob operator ('?(', '*(', '+(', '@(', '!(') and at most two '*' per pattern; the plugin's own list must exist. (details: `sdlc why G-FAIL-06`)\n"
+ },
+ {
+  "id": "106-plain",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "{outside}/data.txt",
+    "content": "x"
+   }
+  },
+  "lists": {
+   "toolchain-paths": "<dir>"
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-FAIL-06",
+  "stderr": "BLOCKED [G-FAIL-06] by guard-files: the pattern list 'toolchain-paths' can't be used, so the guard fails closed.\nProcedure: tell the human; they fix defaults/toolchain-paths in the plugin or .aiops/config/toolchain-paths in the repo: it must be a readable regular file of at most 1 MiB, under directories (a parent that is a file or a broken link counts), hold no extglob operator ('?(', '*(', '+(', '@(', '!(') and at most two '*' per pattern; the plugin's own list must exist. (details: `sdlc why G-FAIL-06`)\n"
+ },
+ {
+  "id": "107-init",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "{outside}/data.txt",
+    "content": "x"
+   }
+  },
+  "lists": {
+   "toolchain-paths": "{outside}/* outside tool\n"
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-TOOL-04",
+  "stderr": "BLOCKED [G-TOOL-04] by guard-files: '{outside}/data.txt' is part of what runs when the human approves (outside tool).\nProcedure: ask the human to change it. (details: `sdlc why G-TOOL-04`)\n"
+ },
+ {
+  "id": "107-plain",
+  "hook": "guard-files",
+  "payload": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "{outside}/data.txt",
+    "content": "x"
+   }
+  },
+  "lists": {
+   "toolchain-paths": "{outside}/* outside tool\n"
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-TOOL-04",
+  "stderr": "BLOCKED [G-TOOL-04] by guard-files: '{outside}/data.txt' is part of what runs when the human approves (outside tool).\nProcedure: ask the human to change it. (details: `sdlc why G-TOOL-04`)\n"
+ },
+ {
+  "id": "108-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Grep",
+   "tool_input": {
+    "pattern": "KEY"
+   }
+  },
+  "lists": {
+   "secret-paths": "<dir>"
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-FAIL-03",
+  "stderr": "zouj-ai-sdlc: the secret-read scan can't use its pattern list: '{root}/.aiops/config/secret-paths' isn't a regular file\nBLOCKED [G-FAIL-03] by zouj-ai-sdlc: the secret-read scan failed to run (exit 3), so it fails closed.\nProcedure: install python3 >= 3.9, or tell the human; the error above names the cause (also a secret-paths list that can't be used: the plugin's missing, or one that isn't a regular file). (details: `sdlc why G-FAIL-03`)\n"
+ },
+ {
+  "id": "108-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Grep",
+   "tool_input": {
+    "pattern": "KEY"
+   }
+  },
+  "lists": {
+   "secret-paths": "<dir>"
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-FAIL-03",
+  "stderr": "zouj-ai-sdlc: the secret-read scan can't use its pattern list: '{root}/.aiops/config/secret-paths' isn't a regular file\nBLOCKED [G-FAIL-03] by zouj-ai-sdlc: the secret-read scan failed to run (exit 3), so it fails closed.\nProcedure: install python3 >= 3.9, or tell the human; the error above names the cause (also a secret-paths list that can't be used: the plugin's missing, or one that isn't a regular file). (details: `sdlc why G-FAIL-03`)\n"
+ }
+]
