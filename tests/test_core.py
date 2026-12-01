@@ -510,6 +510,32 @@ class Rules(unittest.TestCase):
             self.assertRule(self.read(allowed), None)
         self.assertRule(self.call("search", [("src", "search-root"), ("*.py", "glob")]), None)
 
+    def test_template_named_link_is_checked_per_form(self):
+        """0023 S2 (R-9, AC-4): a link with a template name (`*.pub`, `.env.example`) to a secret directory is probed
+        as a directory in its resolved forms, as the same link under a plain name is; a real template file isn't."""
+        import os
+
+        (self.repo / "secrets").mkdir()
+        (self.repo / "secrets" / "token").write_text("k\n")
+        for name, target in (("keys.pub", self.home / ".ssh"), ("keys", self.home / ".ssh"),
+                             (".env.example", self.repo / "secrets"), ("envdir", self.repo / "secrets")):  # fmt: skip
+            os.symlink(target, self.repo / name)
+        (self.repo / "id.pub").write_text("ssh-ed25519 AAAA\n")
+        (self.repo / "docs").mkdir()
+        (self.repo / "docs" / ".env.example").write_text("X=\n")
+        for path in ("keys.pub", ".env.example", "keys", "envdir"):
+            for tool_paths in ([(path, "search-root")], [(path, "search-root"), ("*", "glob")]):  # Grep, Glob
+                with self.subTest(path=path, paths=tool_paths):
+                    self.assertRule(self.call("search", tool_paths), "G-SEC-06")
+        # real template files keep their decisions: allowed, but for the scan's name-based G-SEC-03 on a glob
+        # under `.env.example/` (`*/.env*`), as before
+        for path, glob_rule in (("id.pub", None), ("docs/.env.example", "G-SEC-03")):
+            with self.subTest(path=path):
+                self.assertRule(self.read(path), None)
+                self.assertRule(self.call("search", [(path, "search-root")]), None)
+                self.assertRule(self.call("search", [(path, "search-root"), ("*", "glob")]), glob_rule)
+        self.assertRule(self.read("keys.pub/id_ed25519"), "G-SEC-06")
+
     def test_read_list_failures(self):
         cfg = self.repo / ".aiops" / "config"
         cfg.mkdir(parents=True)
