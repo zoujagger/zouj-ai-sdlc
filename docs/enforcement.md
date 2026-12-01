@@ -18,21 +18,26 @@ Local hooks are a strong deterrent, not a sandbox. The CI audit plus CODEOWNERS 
 ([threat model](architecture.md#threat-model)).
 
 **Fail closed.** Claude Code blocks a tool call only when a PreToolUse hook exits 2; any other non-zero exit lets the
-call through. So a guard that can't do its job blocks instead: the gate guard (`G-FAIL-01`) and the state engine
-(`G-FAIL-04`) map a crash to exit 2; the bash guards block without a JSON parser, or when it fails, with its exit
-status (`G-FAIL-02`), when the secret-read scan can't run (`G-FAIL-03`), on any other unexpected exit, an exit 0 that
-didn't go through `_guard_allow`, a TERM/INT/HUP signal, or a path it can't resolve (`G-FAIL-05`, with the status, the
-signal or the path; also an exit 2 that no block printed), and when a pattern list isn't a readable regular file (it
-can't be read; it's a FIFO, a device or a directory; it's over 1 MiB), holds an extglob operator or a pattern with
-more than two `*`, is the plugin's own list and is missing, or its path can't be resolved (`G-FAIL-06`; an absent
-optional list still means no rule). The secret-read scan blocks (`G-FAIL-03`) on a `secret-paths` list it can't use,
-and `guard-deploy` on a command over 64 KB (`G-FAIL-05`). Not covered, so these still let the call through: SIGKILL; a stream of signals, or any signal other than a
-single TERM, INT or HUP, including one the agent sends to the guard processes; a pattern list swapped by another
-process between the guard's checks and its read, which can hold the guard until the hook times out; a command of
-about 100 KB or more, which holds `guard-bash`'s secret-read scan past a 60 s hook timeout (its shell tokenizer is
-quadratic in the command's length; known before 0020, to be fixed separately); under the `/fix` test lock, a write
-through a repo symlink to a test file from a shell command (`guard-bash` normalises `..` as text but doesn't follow
-links); and a hook script that can't start or times out.
+call through. So a hook that can't do its job blocks instead. The gate guard (`G-FAIL-01`) and the state engine
+(`G-FAIL-04`) map a crash to exit 2. Every other hook script is a thin adapter over the Python core (0022, 0023): no
+python3, a python3 that exits with anything but 0 or 2, or a missing adapter module blocks (`G-FAIL-04`), and so does a
+TERM, INT or HUP signal (`G-FAIL-05`); no hook needs jq, and the core blocks input that isn't a JSON object
+(`G-FAIL-02`), an internal failure, an input over its bound or a path it can't resolve (`G-FAIL-05`, with the
+exception, the signal or the path), and a pattern list it can't use (`G-FAIL-06`: it can't be read; it's a FIFO, a
+device or a directory; it's over 1 MiB; it holds an extglob operator, a pattern with more than two `*` or one over 256
+bytes; it is the plugin's own list and is missing; or its path can't be resolved; an absent optional list still means
+no rule). The secret-read scan blocks (`G-FAIL-03`) on a `secret-paths` list it can't use, and on its bound: it walks a
+glob itself, at most 1,024 directory entries per glob and 5 s per call, and the block names the glob. `guard-deploy`
+blocks a command over 64 KB (`G-FAIL-05`) and matches its patterns with a linear scanner. In an initialized repo
+`post-edit-format` and `stop-verify` block too when the engine can't run; `stop-verify` blocks once and lets a second
+consecutive stop through, so it can't loop. Not covered, so these still let the call through: SIGKILL; a stream of
+signals, or any signal other than a single TERM, INT or HUP, including one the agent sends to the hook processes; a
+pattern list swapped by another process between the core's checks and its read; a long command that holds
+`guard-bash`'s regexes or its shell tokenizer (quadratic in the command's length; known before 0020) past a 60 s hook
+timeout, since the scan's bound covers the scan's file-system walk, not the parsing; the engine's own glob expansion in
+`engine.sh pre-bash` (`G-FILE-05`'s delete targets), still unbounded; under the `/fix` test lock, a write through a
+repo symlink to a test file from a shell command (`guard-bash` normalises `..` as text but doesn't follow links), and
+the shell scan's secret check, which follows no symlink either; and a hook script that can't start or times out.
 
 ## Components
 | Kind | Location | Contents |

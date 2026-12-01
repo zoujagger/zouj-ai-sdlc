@@ -6,6 +6,50 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 ## [Unreleased]
 
 ### Changed
+- **Every guard decides in the Python core; `hooks/lib.sh` and jq are gone** (`.aiops/0023-remaining-guards-onto-core/`).
+  The rules of `guard-bash`, `guard-deploy` and `guard-tests` moved from bash into `lib/sdlc_engine/core/rules/`
+  (`bash.py`, `deploy.py`, `tests.py`), behind 0022's port, and `post-edit-format` and `stop-verify` now run in
+  `lib/sdlc_engine/inner_loop.py`. All seven hook scripts are thin fail-closed adapters; `hooks/lib.sh` is deleted, and
+  no hook uses jq any more.
+  - **python3 >= 3.9 is now required for Bash calls, MCP deploy tools and, in initialized repos, the inner-loop hooks**
+    (`post-edit-format`, `stop-verify`). Without it, or with a python3 that fails, they block with `G-FAIL-04`; a repo
+    without `.aiops/` still needs no python3 for the two inner-loop hooks, which stay dormant there.
+  - **Same decisions:** the corpus grew to 911 calls recorded from the bash scripts on `main`, and each replays with the
+    same exit status, rule id and message, apart from the stricter decisions below. `guard-deploy`'s five patterns and
+    its 65,536-byte cap are kept byte for byte, evaluated by a linear scanner proven equal to bash's `[[ =~ ]]`
+    (Python's `re` is cubic on them). Formatting, linting and the definition-of-done check behave as before in every
+    profile.
+  - **Stricter: the secret-read scan is bounded** (`G-FAIL-03`). It walks a glob itself and stops after 1,024
+    directory entries traversed per glob, or after 5 s for the whole call, on the lists' clock: a glob such as
+    `grep -l zz /*/*/*/*/*/*` used to hold `guard-bash` past the 60 s hook timeout, which let the call through. The
+    block names the glob and the limit, and says to narrow the glob. New false positives: a glob over a directory of
+    more than 1,024 entries, even if few match (`cat src/*.py`). Grep and Glob are bounded the same way.
+  - **Stricter: a template-named link to a secret directory is no exemption** (`G-SEC-06`). A Grep or Glob on a link
+    named `keys.pub` (to `~/.ssh`) or `.env.example` (to a secret directory) now blocks, as the same link under a plain
+    name did; a real `*.pub` or `.env.example` file is still allowed.
+  - **Stricter: NotebookEdit under the `/fix` test lock.** `guard-tests` now checks `notebook_path` as it checks
+    `file_path`, so a notebook among the test paths gets `G-TEST-02` (it was never checked).
+  - **Stricter: `guard-tests` parses first.** Hook input that isn't a JSON object is `G-FAIL-02` with the test lock off
+    too (it was allowed unread), and a `tool_input` that isn't an object is `G-FAIL-02` lock or not. `G-FAIL-02`'s
+    message no longer names jq.
+  - **Stricter: `test-paths` follows 0022's list rules** in `guard-bash` and `guard-tests`: a pattern over 256 bytes
+    makes the list unusable, and the 10 s deadline per call applies, with the plugin's list matched before the
+    project's is read (`G-FAIL-06`).
+  - **Stricter: `stop_hook_active` is read from the payload as one JSON object**, so a payload with trailing text
+    after `{"stop_hook_active": true}` runs the check instead of skipping it.
+  - **Stricter: the inner-loop hooks fail closed** in an initialized repo: no python3, a python3 exiting with anything
+    but 0 or 2, or a broken adapter module is `G-FAIL-04` by `post-edit-format` or `stop-verify` (they used to skip
+    silently or run `make` without the engine), and TERM, INT or HUP is `G-FAIL-05`. `stop-verify` blocks once: when
+    the engine can't run, a payload showing `"stop_hook_active": true` lets the second consecutive stop through, so a
+    broken python3 can't loop the stops.
+  - **Also changed:** the scan's own failures are `G-FAIL-03` with the exception named, not python's traceback; the
+    timing tests of the test lock count work instead of comparing wall-clock runs, so they no longer flake on a loaded
+    runner.
+  - **Known gaps, for a later intent** (`docs/architecture.md`): the engine's own glob expansion
+    (`guards._expand`, `_protected_files_under`) in `engine.sh pre-bash` is still unbounded; the shell scan's
+    `secret_hit` still exempts template names and follows no links (`ln -s ~/.ssh k; cat k/config`); the gate path
+    still matches with `machine.globs`/`glob_hit` next to `core/lists.py`; and `guard-bash`'s regexes and tokenizer stay
+    unbounded in a command's length.
 - **The read and file guards decide in a harness-neutral Python core** (`.aiops/0022-hook-governance-core/`). The
   rules of `guard-read` (Read, Grep, Glob) and `guard-files` (Edit, MultiEdit, Write, NotebookEdit), their path
   resolution and their pattern lists moved from bash into `lib/sdlc_engine/core/`, behind one port,

@@ -5,11 +5,12 @@ Claude Code session
  ├─ SessionStart ─────────▶ sdlc hook session-start  → state card + skills/using-zouj-ai-sdlc body
  ├─ UserPromptSubmit ─────▶ sdlc hook prompt         → "Plan Approved NNNN" ⇒ approvals.approve() ⇒ commit
  │                                                     "/zouj-ai-sdlc:setup <p>" ⇒ setup.set_first_profile() ⇒ commit
- ├─ PreToolUse Bash ──────▶ guard-bash.sh · guard-deploy.sh · sdlc hook pre-bash   (exit 2 = block)
- ├─ PreToolUse Edit|Write ▶ guard-files.sh* · guard-tests.sh · sdlc hook pre-edit
+ ├─ PreToolUse Bash ──────▶ guard-bash.sh* · guard-deploy.sh* · sdlc hook pre-bash   (exit 2 = block)
+ ├─ PreToolUse mcp__.*deploy.* ▶ guard-deploy.sh*
+ ├─ PreToolUse Edit|Write ▶ guard-files.sh* · guard-tests.sh* · sdlc hook pre-edit
  ├─ PreToolUse Read|Grep|Glob ▶ guard-read.sh*
- ├─ PostToolUse Edit|Write▶ sdlc hook post-edit (schema) · post-edit-format.sh (make format/lint)
- └─ Stop ─────────────────▶ stop-verify.sh (make check; releases the /fix test lock)
+ ├─ PostToolUse Edit|Write▶ sdlc hook post-edit (schema) · post-edit-format.sh* (make format/lint)
+ └─ Stop ─────────────────▶ stop-verify.sh* (make check; releases the /fix test lock)
 
 lib/sdlc_engine/
   artifacts.py   front matter, sections, checkboxes, approval hash (stdlib only)
@@ -24,23 +25,30 @@ lib/sdlc_engine/
   setup.py       guided setup: preflight, plan, profiles, human steps; set_first_profile() for the typed setup command
   migrations.py  migrations upgrade lists (legacy-approvals: human-only)
   cli.py         `sdlc` commands and the hook dispatcher
-  secret_scan.py the always-on secret-read scan (shell words, Grep/Glob roots and globs)
-  core/          the harness-neutral governance core (0022): port.py core.decide(ToolCall) → Decision, the only entry
-                 point; model.py ToolCall, Decision; lists.py the pattern-list reader and bash-compatible matcher;
-                 paths.py real_path/lexical_path; rules/read.py, rules/files.py
+  secret_scan.py the always-on secret-read scan (shell words, Grep/Glob roots and globs), bounded per glob (0023)
+  inner_loop.py  post-edit-format (make format, make lint) and stop-verify (make check, the /fix lock release): run
+                 by the adapter, outside core/ because they decide no tool call (0023)
+  core/          the harness-neutral governance core (0022, 0023): port.py core.decide(ToolCall) → Decision, the only
+                 entry point, a rule per (hook, action); model.py ToolCall, Decision; lists.py the pattern-list reader
+                 and bash-compatible matcher; paths.py real_path/lexical_path; rules/read.py (guard-read),
+                 rules/files.py (guard-files), rules/bash.py (guard-bash), rules/deploy.py (guard-deploy, a linear
+                 scanner), rules/tests.py (guard-tests), rules/common.py (what they share)
   adapters/      one per coding agent: claude_code.py turns the hook JSON into a ToolCall and a Decision into exit 0/2
 
-* a thin fail-closed shell adapter: it runs adapters/claude_code.py with /usr/bin/python3 -I and passes 0 or 2 through;
-  anything else, no python3 or a signal blocks (G-FAIL-04/05). The other guard-*.sh move onto the core in 0023.
+* a thin fail-closed shell adapter, one of seven (the five guards, post-edit-format, stop-verify; no shared shell
+  file, no jq): it runs adapters/claude_code.py with /usr/bin/python3 -I and passes 0 or 2 through; anything else, no
+  python3 or a signal blocks (G-FAIL-04/05). post-edit-format and stop-verify test .aiops/ in shell first, so they
+  need no python3 in a repo without it.
 ```
 
 ## The governance core (ports and adapters)
 ```mermaid
 flowchart LR
   H[harness payload] --> A[adapter: adapters/claude_code.py] --> T[ToolCall]
-  T --> P[core.decide] --> R[rules/read.py, rules/files.py]
+  T --> P[core.decide] --> R[rules: read, files, bash, deploy, tests]
   R --> L[core/lists.py, core/paths.py, secret_scan.py]
   P --> D[Decision] --> A
+  A --> IL[inner_loop.py: make format, lint, check]
 ```
 - **One source of truth.** A rule decides on a normalized `ToolCall` (an action, its paths with their roles, the
   content, the roots, home and PATH directories), never on a harness payload: no module under `core/` reads
@@ -48,7 +56,10 @@ flowchart LR
   another adapter, not another copy of the rules (intent 0024).
 - **Fail closed at every layer.** A rule's list or path failure is `G-FAIL-06`/`G-FAIL-05`, anything a rule raises is
   `G-FAIL-05`, bad hook JSON is `G-FAIL-02`, and the shell adapter blocks on every status but 0 and 2 (`G-FAIL-04`)
-  and on TERM, INT and HUP (`G-FAIL-05`).
+  and on TERM, INT and HUP (`G-FAIL-05`). An exit 2 from python itself (its own usage error, say) passes through
+  without a `BLOCKED` line: the call is still blocked, only the message is python's (as in 0022's adapters).
+  stop-verify's adapter, when the engine can't run, blocks once and lets a stop through whose raw payload shows
+  `"stop_hook_active": true`, so a broken python3 can't loop the stops.
 - **Bounded.** Paths keep 0020's limits (4096-byte input, 1024-byte candidates, 8192 bytes of link targets, 40 links,
   no `/proc` links). The matcher splits a glob at its stars into fixed-width segments, each matched in C (`str.find`
   or `re`; a POSIX class becomes the explicit characters of the probed string it matches), and never backtracks.
@@ -57,9 +68,16 @@ flowchart LR
   compiles to the probed string's characters (its cost doesn't grow with its width), and the plugin's list is matched
   before the project list is read. Past the deadline the list counts as unusable, so a guard blocks before Claude
   Code's hook timeout would let the call through. One entry's own cost is bounded by the input (paths of at most 4 KB),
-  not by the deadline; guard-bash's shell tokenizer, quadratic in a command's length, is the 0020 residual.
-- **Same decisions.** `tests/fixtures/guard-corpus.json`, recorded from the bash guards before the move, replays through
-  the adapters with the same exit status, rule id and message.
+  not by the deadline. The secret-read scan (guard-bash's shell words, guard-read's Grep and Glob) walks a glob itself
+  and stops after 1,024 directory entries traversed per glob, reading the call's deadline on every entry, at most 5 s
+  on the lists' clock: past either limit it blocks with `G-FAIL-03` naming the glob, so the scan too ends before the
+  hook timeout (0023). guard-tests (`core/rules/tests.py`) refuses a path over 4096 bytes before any other work.
+  guard-deploy keeps its 65,536-byte command cap and its five regex texts byte for byte, but
+  evaluates them with a linear scanner (Python's `re` is cubic on them), proven equal to bash's `[[ =~ ]]`. Still
+  unbounded in a command's length: guard-bash's regexes and its shell tokenizer, quadratic (the 0020 residual).
+- **Same decisions.** `tests/fixtures/guard-corpus.json`, recorded from the bash guards before each move (0022's 217
+  calls, then guard-bash, guard-deploy and guard-tests: 911 in all), replays through the adapters with the same exit
+  status, rule id and message, or a stricter one logged in the intent's plan (`CHANGELOG.md`).
 
 ## Design choices
 - **Derived state, Markdown as the source of truth.** Humans read and edit the artifacts, machines validate them.
@@ -99,9 +117,9 @@ flowchart LR
 | The agent removes or rewrites `.aiops/` | `.aiops`, intent folders and their contents can't be a shell target (`rm`, `mv`, `cp`, git rm/mv/checkout/restore, `tar -x`/`unzip` into them, `find -delete` with `-name`/`-iname`/`-path`/`-ipath`) in any state. Targets are brace-expanded, and `VAR=value` set earlier in the command is substituted. Patches (`git apply`/`am`, `patch`) are read at every `-pN` strip level and under `--directory`/`-d`; piped patches are refused. A git-tracked `.aiops/` counts as initialized even if deleted | none for the parsed forms |
 | The agent deletes a protected tree, or brings protected config in from elsewhere | **G-FILE-05**: a delete or move target (`rm`, `rmdir`, `unlink`, `shred`, `mv` sources, an unfiltered `find -delete`) that is the repo, a directory above it or above home, or a directory holding a protected-paths glob or a git-tracked protected or secret file. **G-FILE-06**: `tar -x`/`unzip` into the repo are judged by their member names (stdlib `tarfile`/`zipfile`); `git stash pop/apply`, `git merge/rebase <ref>` and `git cherry-pick` by the paths they bring in; a change to `.aiops/config*`, install-state, `.claude/settings.json` or a protected path is refused unless it comes from main (`origin/<main>`). `git pull` off main is refused: it can't be inspected before it fetches. Wrappers (`nice`, `timeout 5`, `sudo -u x`, …), nested commands (`sh -c`, `trap`, `coproc`, `watch`, `parallel`, `flock -c`, `find -exec`, rebase `--exec`, git aliases), option values, every merge operand, cherry-pick ranges, `--strip-components`, link members, filtered and negated `find`, `pushd`, symlinks made in the same command, `rsync --delete`/`--remove-source-files`, and archives or refs changed earlier in the same command are seen through or refused | dynamic command words (`x=env; $x`) and interpreter writes aren't parsed; untracked secrets below a deleted directory aren't walked; other archivers (`bsdtar`, `7z`) aren't parsed; "main" is trusted by its local refs (merges from it, and cherry-picks of commits already on it), which the agent could move (CI reads config from the base branch). Still open: see [Known gaps (intent 0006)](#known-gaps-intent-0006) |
 | A copied approved folder opens a gate for another intent | gates require front-matter `id` == folder id, and `id` is immutable | none |
-| The engine can't start (python missing, a broken schema) | `hooks/engine.sh` maps any non-0/2 exit of a `pre-*` guard to a block (fail closed); `guard-read.sh` and `guard-files.sh` do the same for the core's adapter (`G-FAIL-04`), so python3 >= 3.9 is required for Read, Grep, Glob, Edit and Write | none |
-| Secrets read into the session | `guard-read.sh` (Read/Grep/Glob, decided by the core: `core/rules/read.py`, 0022) and `secret_scan.py` (every word of every shell command, `$(…)` included, after `~`/`$HOME`/glob expansion and `cd` tracking) block `defaults/secret-paths` in **every** repo. Recursive readers and Grep/Glob are refused on a directory that directly holds a secret directory. Edit/Write and shell writes outside the repo are checked against `secret-paths` too, in every repo. The scaffold ships `.claude/settings.json` deny rules | interpreter reads aren't parsed; a secret directory two or more levels below a recursive read's root, and secret *files* (a root `.env`) under a recursive `grep -r .`; Grep inside the repo relies on `.gitignore`; variables other than `$HOME` |
-| Safety off in unrelated repos | secret reads, force-push, history rewrite and prod-deploy guards, and Edit/Write of secrets, the toolchain and the installed plugin are always on (the read and write rules in the core, `core/rules/read.py` and `core/rules/files.py`, run without `.aiops/`). Only the SDLC gates wait for `sdlc init` | interpreter writes (`python -c`) and the other forms static parsing misses; signing and the CI audit keep such tampering from opening a gate silently |
+| The engine can't start (python missing, a broken schema) | `hooks/engine.sh` maps any non-0/2 exit of a `pre-*` guard to a block (fail closed); the seven thin adapters (the five `guard-*.sh`, `post-edit-format.sh`, `stop-verify.sh`) do the same for the core's adapter (`G-FAIL-04`), so python3 >= 3.9 is required for Read, Grep, Glob, Edit, Write and Bash calls, MCP deploy tools and, in an initialized repo, the inner-loop hooks. No hook uses jq (0023) | stop-verify lets a second consecutive stop through on its raw payload when the engine can't run (see [Known gaps](#known-gaps-intent-0006)) |
+| Secrets read into the session | `guard-read.sh` (Read/Grep/Glob, decided by the core: `core/rules/read.py`, 0022) and `secret_scan.py` (every word of every shell command, `$(…)` included, after `~`/`$HOME`/glob expansion and `cd` tracking; run in-process by `core/rules/bash.py`, 0023, its glob walk bounded at 1,024 entries and 5 s) block `defaults/secret-paths` in **every** repo. Recursive readers and Grep/Glob are refused on a directory that directly holds a secret directory. Edit/Write and shell writes outside the repo are checked against `secret-paths` too, in every repo. The scaffold ships `.claude/settings.json` deny rules | interpreter reads aren't parsed; a secret directory two or more levels below a recursive read's root, and secret *files* (a root `.env`) under a recursive `grep -r .`; Grep inside the repo relies on `.gitignore`; variables other than `$HOME`; the shell scan keeps the template-name exemption and follows no links ([Known gaps](#known-gaps-intent-0006)) |
+| Safety off in unrelated repos | secret reads, force-push, history rewrite and prod-deploy guards, and Edit/Write of secrets, the toolchain and the installed plugin are always on (every guard's rules are in the core, `core/rules/read.py`, `core/rules/files.py`, `core/rules/bash.py` and `core/rules/deploy.py`, and run without `.aiops/`; 0022, 0023). Only the SDLC gates wait for `sdlc init` | interpreter writes (`python -c`) and the other forms static parsing misses; signing and the CI audit keep such tampering from opening a gate silently |
 | The agent edits its own instructions in states 1-3 | the read-only exemption covers docs, README, CHANGELOG, CONTRIBUTING and SECURITY only. CLAUDE.md, REVIEW.md, `skills/` and `agents/` are locked | per-repo `readonly-exempt` can widen it. It's human-owned |
 | An unpinned plugin in privileged CI jobs | the scaffold fetches the plugin at `ZOUJ_SDLC_REF` (`v<version>` from `sdlc init`) and loads it with `--plugin-dir` | a mutable tag. Pin a full sha |
 | Static shell parsing misses a form | heredoc- (incl. arithmetic and `$'…'`), quote-, glob-, brace-, variable-, `$PWD`- and `find`-aware parsing, recursion into `bash -c`/`eval`, and the known env-marker and wrapper forms | parsing can never be complete: `python -c`, base64-decoded commands, new shells, targets built by `for`, `read`, `printf -v` or `$(echo …)`, variables set outside the command, other archivers (`bsdtar`, `7z`), env markers overridden by `printf -v`/`read`/`+=`, subcommands assembled from pieces (`$'approve'`, `app$(echo r)ove`, `${a}ove`), `base64 -d | bash`, `bash < file`. More in [Known gaps (intent 0006)](#known-gaps-intent-0006). The key policy is what keeps a missed form from opening a gate |
@@ -122,9 +140,10 @@ status check (better: a required workflow), require CODEOWNERS review on `.aiops
 protect your signing key.
 
 ## Known gaps (intent 0006)
-Found in the 0005 reviews and not yet closed, plus one accepted in the 0007 spec (the last entry). The 0005 ones are
-no weaker than 0.2.0-alpha.3; each is a form static parsing doesn't see yet. The 0007 one arrived with the typed
-setup command.
+Found in the 0005 reviews and not yet closed, plus one accepted in the 0007 spec and four found in 0023 (the
+last entries). The 0005 ones are no weaker than 0.2.0-alpha.3; each is a form static parsing doesn't see yet. The 0007
+one arrived with the typed setup command. The 0023 ones were found while moving the guards onto the core, and each is
+for a later intent.
 - **Git config keys and variables** not yet known to the guard: `protocol.ext.allow`, `core.gitProxy`,
   `remote.*.uploadpack`, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT/KEY/VALUE`, and `GIT_SSH` program files.
 - **Git commands:** plumbing (`update-index`, `checkout-index`, `read-tree`), `switch`/`checkout <branch>`, `reset`,
@@ -170,6 +189,20 @@ setup command.
   (`systemMessage`) reach a human only in the human's own session; in a session the agent starts, the human sees
   only the commit. To add: a pre-bash rule against starting a Claude session that carries a gate phrase or the
   setup command (found in the 0007 spec, rated MEDIUM in the PR #18 security review).
+- **The engine's own glob expansion** (0023). `guards._expand` and `_protected_files_under` call `glob.glob`
+  unbounded. They run in `engine.sh pre-bash` (G-FILE-05's delete targets) in every repo, `.aiops/` or not, so a
+  glob over a huge tree can hold that hook past Claude Code's timeout, which lets the call through: the DoS the
+  secret-read scan's bound (1,024 entries, 5 s) closed, outside it.
+- **The shell scan's template and link handling** (0023). guard-read decides template-ness per form, so a link named
+  `keys.pub` or `.env.example` that leads to a secret directory blocks (`G-SEC-06`). The shell scan's `secret_hit`
+  still exempts a template name and follows no links: `ln -s ~/.ssh k; cat k/config` passes it.
+- **Two pattern matchers** (0023). The gate path (`guards.py`, `cli.py`: protected, readonly-exempt and toolchain
+  paths, about 20 callers) still matches through `machine.globs`/`glob_hit`, next to `core/lists.py`, which every
+  guard uses. Switching them changes `check_bash`/`check_edit`'s matching and needs a corpus of its own.
+- **stop-verify's loop guard matches raw text** (0023). When the engine can't run, `stop-verify.sh` lets a stop through
+  if the payload's text matches `"stop_hook_active"[[:space:]]*:[[:space:]]*true`, wherever that text sits; a working
+  engine reads the payload as one JSON object. Claude Code sends the field as a boolean at the top level, so this
+  only lets through what a second consecutive stop already does.
 
 ## Approval isolation
 An approval is only as strong as the human-only step behind its signature. From strongest to weakest:
