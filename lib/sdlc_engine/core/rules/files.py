@@ -11,7 +11,7 @@ import re
 from .. import errors, paths
 from ..lists import ListSet
 from ..model import ALLOW, Decision, short
-from .common import aiops_enabled, rel_path, secret_template
+from .common import environment_problem, aiops_enabled, rel_path, secret_template
 
 CREDENTIAL = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16}|sk-ant-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{36}"
@@ -31,6 +31,9 @@ def _real(p, cwd="/", shown=None):
 
 
 def decide(call):
+    problem = environment_problem(call)
+    if problem is not None:
+        return problem
     hook, root = call.hook, call.project_root
     path = next((a.value for a in call.paths if a.role == "target"), "")
     if path and len(os.fsencode(path)) > 4096:  # before rel_path and the list matches (0020 S28)
@@ -81,9 +84,7 @@ def _paths(call, path, lists):
         if target.startswith(root_real + "/"):
             continue
         if home_real is None:
-            if not call.home:
-                raise RuntimeError("HOME is not set")
-            home_real = _real(call.home)
+            home_real = _real(call.home)  # absolute: environment_problem() checked it
         toolchain = ""
         hit = lists.match("toolchain-paths", target)
         if hit:

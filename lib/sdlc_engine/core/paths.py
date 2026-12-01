@@ -28,6 +28,8 @@ def _fail(path, reason):
 def real_path(path, cwd, pattern=False):
     if NL in path:
         _fail(path, "the path contains a newline")
+    if "\0" in path:  # bash dropped a NUL; a path can't hold one (0022 S13)
+        _fail(path, "the path contains a NUL byte")
     if _blen(path) > 4096:  # before the walk (0020 S24)
         _fail(path, "the path is too long to check (over 4096 bytes)")
     budget = _blen(path)  # the input plus every link target spliced in: at most 8192 bytes (0020 S27)
@@ -85,6 +87,8 @@ def lexical_path(path, cwd):
     path normalisation gives before the kernel follows links (0020 S8)."""
     if NL in path:
         _fail(path, "the path contains a newline")
+    if "\0" in path:
+        _fail(path, "the path contains a NUL byte")
     if _blen(path) > 4096:
         _fail(path, "the path is too long to check (over 4096 bytes)")
     full = path if path.startswith("/") else f"{cwd}/{path}"

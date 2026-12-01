@@ -53,7 +53,15 @@ def to_call(name, data, raw, env):
     root = env.get("CLAUDE_PROJECT_DIR") or _cwd(env)
     home = env.get("HOME", "")
     ti = data.get("tool_input")
-    ti = ti if isinstance(ti, dict) else {}
+    if ti is None:
+        ti = {}
+    if not isinstance(ti, dict):  # main's jq failed on it: G-FAIL-02 (0022 S13)
+        raise PayloadError(f"tool_input is a {type(ti).__name__}, not an object")
+    for key in ("file_path", "notebook_path", "path", "glob", "pattern"):
+        if key == "pattern" and _text(data.get("tool_name")) != "Glob":
+            continue  # Grep's pattern is a regex, not a path
+        if ti.get(key) is not None and not isinstance(ti.get(key), str):
+            raise PayloadError(f"tool_input.{key} is a {type(ti.get(key)).__name__}, not a string")
     tool = _text(data.get("tool_name"))
     if name == "read":
         fields = [("file_path", "target"), ("path", "search-root"), ("glob", "glob")]
@@ -68,7 +76,7 @@ def to_call(name, data, raw, env):
         action = "search" if tool in ("Grep", "Glob") else "read"
         content = ""
     else:
-        path = _text(ti.get("file_path"))
+        path = _text(ti.get("file_path")) or _text(ti.get("notebook_path"))  # NotebookEdit's target (0022 S13)
         args = [PathArg(path, "target")] if path else []
         action = "write"
         content = raw + "\n" + "\n".join(_strings(data))  # the raw payload and every decoded string
@@ -85,12 +93,25 @@ def to_call(name, data, raw, env):
     )
 
 
+class PayloadError(ValueError):
+    """A hook payload whose shape the guard can't read (G-FAIL-02)."""
+
+
 def _emit(text):
     try:
         sys.stderr.write(text)
         sys.stderr.flush()
     except (AttributeError, OSError, ValueError):
         pass  # a closed stderr can't turn a block into an allow: the exit status still says 2
+
+
+def _unreadable(hook, e):
+    return Decision.block(
+        "G-FAIL-02",
+        hook,
+        f"the hook input isn't a valid JSON object ({e}), so the guardrail cannot inspect this call.",
+        "tell the human; check that the hook input is valid JSON.",
+    )
 
 
 def main(argv):
@@ -102,16 +123,16 @@ def main(argv):
             if not isinstance(data, dict):
                 raise ValueError(f"expected a JSON object, got {type(data).__name__}")
         except ValueError as e:
-            d = Decision.block(
-                "G-FAIL-02",
-                hook,
-                f"the hook input isn't a valid JSON object ({e}), so the guardrail cannot inspect this call.",
-                "tell the human; check that the hook input is valid JSON.",
-            )
+            d = _unreadable(hook, e)
         else:
             if argv[0] not in HOOKS:
                 raise ValueError(f"unknown guard {argv[0]!r}")
-            d = port.decide(to_call(argv[0], data, raw, os.environ))
+            try:
+                call = to_call(argv[0], data, raw, os.environ)
+            except PayloadError as e:
+                d = _unreadable(hook, e)
+            else:
+                d = port.decide(call)
     except Exception as e:  # noqa: BLE001 - anything outside decide() fails closed too
         d = port.internal(e, hook)
     if d.allowed:

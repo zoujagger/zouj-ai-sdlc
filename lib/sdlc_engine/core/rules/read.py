@@ -12,7 +12,7 @@ from ... import secret_scan
 from .. import errors, paths
 from ..lists import ListSet
 from ..model import ALLOW, Decision, short
-from .common import rel_path, secret_template, strip_one_slash
+from .common import environment_problem, rel_path, secret_template, strip_one_slash
 
 PROCEDURE = "use .env.example or the docs for variable names; real secrets never enter the session."
 SCAN_PROCEDURE = "use .env.example / documentation for names; never read real secrets into the session."
@@ -68,6 +68,9 @@ def _check(call, lists, v, pattern, shown):
 
 
 def decide(call):
+    problem = environment_problem(call)
+    if problem is not None:
+        return problem
     root = call.project_root
     lists = ListSet(call.plugin_root, root)
     search_root = glob = None
