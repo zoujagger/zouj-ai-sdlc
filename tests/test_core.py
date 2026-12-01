@@ -231,6 +231,49 @@ class Lists(unittest.TestCase):
                     self.assertIsNone(s.match("secret-paths", probe))
                 self.assertLess(time.monotonic() - start, 5)
 
+    POSIX_LONG = "*[[:print:]]" + "?" * 2000 + "\x01* x\n"  # legal under 0020's rules: two stars, no extglob
+    POSIX_SHORT = "*[[:print:]]" + "?" * 230 + "\x01* x\n"  # under S11's 256-byte cap
+
+    def test_long_patterns_are_unusable(self):
+        """0022 S11 (review round 1 HIGH): a pattern over 256 bytes makes the list unusable (G-FAIL-06)."""
+        self.project(self.POSIX_LONG * 300)
+        with self.assertRaises(self.lists.errors.ListUnusable) as cm:
+            self.lset().match("secret-paths", "src/app.py")
+        self.assertIn("256", cm.exception.detail)
+        self.project("a" * 256 + " ok\n")  # 256 bytes is still a pattern
+        self.assertIsNone(self.lset().match("secret-paths", "src/app.py"))
+
+    def test_posix_class_lists_are_fast(self):
+        """0022 S11: 300 POSIX-class patterns just under the cap against a 4000-byte path decide in seconds."""
+        import time
+
+        self.project(self.POSIX_SHORT * 300)
+        start = time.monotonic()
+        s = self.lset()
+        for probe in ("q/" * 2000, "src/app.py"):
+            self.assertIsNone(s.match("secret-paths", probe))
+        self.assertLess(time.monotonic() - start, 3)
+
+    def test_no_segment_uses_a_python_loop(self):
+        """0022 S11: a bracket expression with a POSIX class runs in `re` too (no per-character predicate loop)."""
+        for g in ("*[[:print:]]???x*", "[![:alpha:]]a*", "*[[:upper:][:digit:]_]*", "?[[:space:]]"):
+            with self.subTest(g):
+                glob = self.lists.compile_glob(g)
+                glob.match("ab" * 50)
+                self.assertTrue(all(getattr(seg, "preds", None) is None for seg in glob.segs), g)
+
+    def test_deadline_is_read_before_every_entry(self):
+        """0022 S11: under 1024 entries the deadline was read only at entry 0; a fake clock that advances one second
+        per reading must stop a 10-entry list once it passes the deadline."""
+        from unittest import mock
+
+        self.project("".join(f"nomatch{k} x\n" for k in range(10)))
+        clock = iter(range(0, 1000))
+        with mock.patch.object(self.lists.time, "monotonic", side_effect=lambda: next(clock)):
+            s = self.lists.ListSet(str(self.plugin), str(self.repo), deadline=5)
+            with self.assertRaises(self.lists.errors.ListUnusable):
+                s.match("secret-paths", "src/app.py")
+
     def test_matching_past_the_deadline_fails_closed(self):
         self.project("*a*b x\n" * 1000)
         s = self.lists.ListSet(str(self.plugin), str(self.repo), deadline=0)

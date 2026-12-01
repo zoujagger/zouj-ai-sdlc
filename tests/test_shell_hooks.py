@@ -1657,6 +1657,48 @@ class ShellAdapters(PluginCopyCase):
                 self.assertId(self.guard(name, payload), name.removesuffix(".sh"), "G-FAIL-04")
 
 
+class PathologicalLists(PluginCopyCase):
+    """0022 S11 (review round 1 HIGH): an agent-written project secret-paths list of long POSIX-class patterns made the
+    Python matcher outlive Claude Code's 60 s hook timeout, which lets the call through. With such a list, the security
+    reviewer's three calls must block (exit 2) in under 20 s: a Read through a symlink to a secret, a Write into ~/bin,
+    and a Bash read of a secret after a long word."""
+
+    LONG = "*[[:print:]]" + "?" * 2000 + "\x01* x\n"
+    SHORT = "*[[:print:]]" + "?" * 230 + "\x01* x\n"
+
+    def setUp(self):
+        import shutil
+
+        super().setUp()
+        shutil.rmtree(self.root / ".aiops")  # the reviewer's route: a repo without .aiops/, where the agent may write it
+        (self.home / ".ssh").mkdir()
+        (self.home / ".ssh" / "id_rsa").write_text("fixture key\n")
+        (self.home / "bin").mkdir()
+        (self.root / "docs").mkdir()
+        os.symlink(self.home / ".ssh" / "id_rsa", self.root / "docs" / "notes.md")
+        self.calls = {
+            "guard-read.sh": {"tool_name": "Read", "tool_input": {"file_path": "./" * 1990 + "docs/notes.md"}},
+            "guard-files.sh": {"tool_name": "Write", "tool_input": {"file_path": f"{self.home}/" + "./" * 1950 + "bin/git", "content": "x"}},
+            "guard-bash.sh": {"tool_name": "Bash", "tool_input": {"command": "cat " + "a" * 4000 + " ; cat ~/.ssh/id_rsa"}},
+        }  # fmt: skip
+
+    def test_blocks_before_the_hook_timeout(self):
+        import time
+
+        cfg = self.root / ".aiops" / "config"
+        for shape, line in (("over the cap", self.LONG), ("under the cap", self.SHORT)):
+            cfg.mkdir(parents=True, exist_ok=True)
+            (cfg / "secret-paths").write_text(line * 300)
+            for name, payload in self.calls.items():
+                with self.subTest(name, shape=shape):
+                    start = time.monotonic()
+                    r = self.guard(name, payload, timeout=30)
+                    took = time.monotonic() - start
+                    self.assertIsNotNone(r, f"{name} still running after 30 s")
+                    self.assertEqual(r.returncode, 2, r.stderr[-400:])
+                    self.assertLess(took, 20, f"{name} took {took:.1f} s")
+
+
 class ParserStatus(PluginCopyCase):
     """0020 S3 (E4): when the JSON parser runs but fails, G-FAIL-02 reports its exit status instead of claiming that no
     parser is installed; with no parser at all the message is today's. Both still block (exit 2)."""
