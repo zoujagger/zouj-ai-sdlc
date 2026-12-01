@@ -13,8 +13,11 @@ created: 2026-12-01
      file guards, 0023 bash/deploy/tests guards, 0024 a second agent adapter). The intent's five open questions were
      settled by zoujagger on 2026-12-01 and are written below as decisions: the recorded corpus first (R-1), the two
      non-guard hooks as thin adapters (R-7), the glob bound's shape and limits (R-8), the flaky test's replacement
-     (R-10), guard-deploy's cap and regexes kept (R-4). Risk is high: guard-bash and guard-deploy run on every Bash
-     call in every repo, and a regression fails open on secrets, force-push, history and production deploys. -->
+     (R-10), guard-deploy's cap and regexes kept (R-4). The spec's nine open questions were settled by zoujagger on
+     2026-12-01 (see Open questions): the linear deploy scanner (R-4), the bounded walk of 1,024 entries (R-8), the
+     stop-verify loop guard (R-7), the reviewers, the latency measure, the deferrals and Known gaps, the G-FAIL-02
+     wording. Risk is high: guard-bash and guard-deploy run on every Bash call in every repo, and a regression fails
+     open on secrets, force-push, history and production deploys. -->
 
 ## Summary
 `guard-bash.sh`, `guard-deploy.sh` and `guard-tests.sh` still decide in bash on top of `hooks/lib.sh`, which keeps a
@@ -23,8 +26,8 @@ second copy of path resolution and pattern-list matching next to the core's `pat
 governance core (`decide(ToolCall)`) behind the Claude Code adapter, makes all five scripts thin fail-closed shell
 adapters, and deletes `lib.sh`. Every call gets the same verdict, rule id and message as today, proven against a
 corpus recorded on `main` before anything moves; a decision may only become stricter, and each such change is logged.
-It also closes 0022's two MEDIUM security follow-ups (the bash secret scan's glob expansion now stops at 1,024 paths
-per glob or 5 s and blocks with `G-FAIL-03`, well before the 60 s hook timeout; a template-named link such as
+It also closes 0022's two MEDIUM security follow-ups (the bash secret scan's glob walk now stops after 1,024
+directory entries per glob or 5 s and blocks with `G-FAIL-03`, well before the 60 s hook timeout; a template-named link such as
 `keys.pub` → `~/.ssh` gets `G-SEC-06` on Grep and Glob) and replaces the flaky wall-clock ratio test in
 `TestLockForms` with a deterministic check (intent: Desired outcome).
 
@@ -67,8 +70,10 @@ per glob or 5 s and blocks with `G-FAIL-03`, well before the 60 s hook timeout; 
     deploy … env=prod`, the two tool forms, `vercel … --prod`) **byte for byte**, any match → `G-DEPLOY-01`.
   - MCP tools matching `mcp__.*deploy.*`: the lowercased `tool_input` matching the production pattern →
     `G-DEPLOY-02`.
-  - A pattern whose Python `re` result could differ from bash's `[[ =~ ]]` on some input is a design issue for the
-    architect, not a licence to change the text; the corpus proves equal results on its entries.
+  - **The evaluator (decided, spec OQ 7):** the five regex strings stay byte for byte as reference constants in
+    `rules/deploy.py`; they are evaluated by a linear-time scanner, not by Python `re` (cubic on these patterns). Tests
+    prove exact equivalence against real bash `[[ =~ ]]` (each constant, on the corpus and on generated commands) and
+    bound the scanner's worst case at 65,536 bytes under 1 s.
 - **R-5: the adapter and the port.** The Claude Code adapter (`adapters/claude_code.py`) maps the fields each script
   reads today (Bash `tool_input.command`, an MCP tool's whole `tool_input`, Edit/MultiEdit/Write `file_path`) into a
   `ToolCall`; 0022's R-1 still holds (no module under `core/` reads `tool_name`, `tool_input`, a `CLAUDE_*` variable
@@ -90,17 +95,25 @@ per glob or 5 s and blocks with `G-FAIL-03`, well before the 60 s hook timeout; 
     green one releases the test lock with today's message; format and lint output cut to the last 30 lines.
   - If the engine can't run (no python3, an exit other than 0 or 2, a signal), they exit 2 with `G-FAIL-04` instead
     of silently skipping (stricter, logged under R-11).
+  - **stop-verify's loop guard (decided, spec OQ 2):** without `.aiops/` (tested in shell first) it skips and needs no
+    python3; otherwise, when the engine can't run, it blocks once with `G-FAIL-04` and lets the stop through when the
+    raw payload shows `"stop_hook_active": true`, matched in shell (a regex in a variable), so a broken python3
+    can't loop the stops.
   - Tests that compare the core against `lib.sh` (`tests/test_core.py` `Paths`, the differential against
     `real_path`) keep their cases as recorded expected values, so the coverage stays when `lib.sh` is gone.
 - **R-8: the glob bound in the bash secret scan** (decision 3; 0022 review round 3, follow-up 2).
-  - In `secret_scan.py`, a glob word's expansion (`_expand`, today `glob.glob`) stops at **1,024 paths per glob**;
-    one more path blocks with `G-FAIL-03`.
-  - The expansion and the directory listings of `ancestor_hit` (`os.scandir`) check a deadline **inside their loops**
-    (per path or entry, not after the expansion), at most **5 s** per call; past it → `G-FAIL-03`.
+  - **The walk itself is bounded (decided, spec flag 2):** in `secret_scan.py`, a glob word's expansion (`_expand`,
+    today `glob.glob`) runs on a bounded directory walker that stops after **1,024 directory entries traversed per
+    glob**; one more entry blocks with `G-FAIL-03`. A deep glob that matches nothing (`/*/*/*/*/*/nomatch*`) fails
+    fast the same way.
+  - The walker and the directory listings of `ancestor_hit` (`os.scandir`) read the call's **shared deadline on every
+    entry** (not after the expansion), at most **5 s** per call, on the same clock as the lists' 10 s; past it →
+    `G-FAIL-03`.
   - Both apply wherever the scan expands or lists: guard-bash's shell scan and guard-read's Grep/Glob search scan.
-  - The `G-FAIL-03` block names the cause (the word, shortened to 200 bytes, and which limit) and its procedure says
-    to narrow the glob; `defaults/rules.md` documents both limits.
-  - A command whose globs today expand to more than 1,024 paths and was allowed is now blocked (stricter, logged).
+  - The `G-FAIL-03` block names the offending glob (the word, shortened to 200 bytes) and which limit was hit, and its
+    procedure says to narrow the glob; `defaults/rules.md` documents both limits.
+  - A command whose glob walk today traverses more than 1,024 entries and was allowed is now blocked, including a
+    glob over a directory of more than 1,024 entries where few match (stricter, logged).
 - **R-9: a template-named link is no exemption** (0022 review round 3, follow-up 1). In `core/rules/read.py`
   `_check`, template-ness (`secret_template`: `*.pub`, `.env.example`, `.env.sample`, `.env.template`) is decided
   **per form**: the directory probe `<form>/x` is added for the path as given, its physical form and its
@@ -114,7 +127,9 @@ per glob or 5 s and blocks with `G-FAIL-03`, well before the 60 s hook timeout; 
   or an absolute ceiling over the median of several runs, chosen in the plan, such that it passes on every run of a
   loaded CI runner and still fails on the regression it was written for (0020 S41: per-`..`-token work, a subshell or
   resolution per token, that makes 3000 `../x<i>` tokens cost several times 3000 plain ones under the test lock).
-  The plan shows each fails against a reintroduced per-token cost.
+  The plan shows each fails against a reintroduced per-token cost. Wall-clock tests outside `TestLockForms`
+  (`tests/test_shell_hooks.py:219`, `tests/test_guards.py:1306` and `:1795`) stay as they are (decided, spec OQ 4)
+  unless one flakes during this intent's runs; such a flake is fixed the same way and logged.
 - **R-11: same decisions, same messages.**
   - After the move every corpus entry (old and new) gives the same exit status, rule id and stderr; every existing
     test that asserts a verdict of the five hooks passes unchanged.
@@ -123,10 +138,15 @@ per glob or 5 s and blocks with `G-FAIL-03`, well before the 60 s hook timeout; 
   - **A stricter decision is allowed only where today's scripts fail open or where R-7, R-8 and R-9 say so**, and
     each is logged in the plan's Deviation log; a looser one is a defect.
   - Every block keeps its reason, its procedure and its `sdlc why` entry.
+  - **`G-FAIL-02` (decided, spec OQ 9):** 0022's `WORDING_MAY_CHANGE = {"G-FAIL-02"}` applies to the three guards
+    (main's text names jq); and guard-tests with the lock off now parses first and blocks unparseable input with
+    `G-FAIL-02` where main allowed it unread (stricter, logged).
 - **R-12: performance.**
   - **Latency:** the median wall time of 20 Bash payloads through guard-bash and through guard-deploy, and of 20
     Write payloads through guard-tests (lock off and on), is no higher than through `main`'s scripts on the same
-    machine (measured in the plan's verification, recorded in the log, as 0022 R-9).
+    machine (measured in the plan's verification, recorded in the log, as 0022 R-9). guard-deploy is measured alone
+    first; if Python's start can't match jq's, the measure for it is the slowest of the three parallel Bash hooks
+    (decided, spec OQ 3).
   - **Bounded:** the 4096-byte word and path bounds, the 65,536-byte command bound and R-8's limits hold; the core's
     10 s list deadline (`core/lists.py` `DEADLINE`) is unchanged.
 - **R-13: docs and rules.** `docs/architecture.md` (the hook table, the core diagram and module list, "the other
@@ -134,7 +154,11 @@ per glob or 5 s and blocks with `G-FAIL-03`, well before the 60 s hook timeout; 
   hook-timeout sentence now true for the shell scan); `docs/enforcement.md`; `defaults/rules.md` (`G-FAIL-02`: no
   hook uses jq; `G-FAIL-03`: the glob limits; `G-FAIL-04`: every hook script; `G-FAIL-05`); the CHANGELOG's
   `[Unreleased]` (jq no longer used; python3 ≥ 3.9 required for Bash calls and the inner-loop hooks; the stricter
-  decisions of R-7 to R-9).
+  decisions of R-7 to R-9). `docs/architecture.md`'s Known gaps gain (decided, spec OQ 5, 6, 8): the engine's own
+  unbounded `glob.glob` in `guards._expand` and `_protected_files_under` (through `engine.sh pre-bash`, every repo);
+  the shell scan's `secret_hit` keeping the template-name exemption and following no links (`ln -s ~/.ssh k;
+  cat k/config`); and the remaining `machine.globs`/`glob_hit` matcher next to `core/lists.py`. Each is for a later
+  intent.
 - **Non-functional:** stdlib only, Python ≥ 3.9; test-first (the corpus and each failing case before `lib/` or
   `hooks/` change); `make check` and `make validate` pass; the shell adapters pass `bash -n` and their tests under
   Bash 3.2 (Docker `bash:3.2`) and bash 5; hook regexes stay in variables where shell remains.
@@ -150,8 +174,9 @@ per glob or 5 s and blocks with `G-FAIL-03`, well before the 60 s hook timeout; 
   it, each of the five scripts is a thin adapter that exits 2 with a `G-FAIL` block when the engine can't run, and
   formatting, linting and the definition-of-done check behave as before in every profile.
 - **AC-3**: Given a Bash command whose glob expands to a huge tree (`grep -l zz /*/*/*/*/*/*; cat ~/.ssh/id_ed25519`),
-  when guard-bash checks it, then it blocks with `G-FAIL-03` after at most 1,024 paths per glob or 5 s of expansion,
-  well before Claude Code's 60 s hook timeout, instead of letting the call through.
+  when guard-bash checks it, then it blocks with `G-FAIL-03` naming the glob after at most 1,024 directory entries
+  traversed per glob or 5 s, well before Claude Code's 60 s hook timeout, instead of letting the call through; a deep
+  glob that matches nothing (`/*/*/*/*/*/nomatch*`) fails as fast.
 - **AC-4**: Given a link with a template name to a secret directory (`keys.pub` → `~/.ssh`, `.env.example` → a
   secret directory), when Grep or Glob targets it, then the call is blocked with `G-SEC-06`, as the same link under a
   plain name is, while a real `*.pub` or `.env.example` file is still allowed.
@@ -188,8 +213,8 @@ None (no changes)
   command match main's byte for byte; MCP arguments are lowercased **ASCII only**, as `tr '[:upper:]' '[:lower:]'` does.
   A NUL in the command is dropped, as bash drops it; bash's warning line isn't reproduced (logged).
 - **Secret scan** (`secret_scan.py`) [AC-3]: `check_shell(cmd, cwd, root, pats, home=None, deadline=None)` expands
-  `~` and `$HOME` with `home` (the core's `call.home`, as `check_search` already does) and stops at 1,024 paths per glob
-  or at `deadline` (5 s, on the call's clock); either raises a new `errors.ScanBounded(word, limit)`, which the bash and
+  `~` and `$HOME` with `home` (the core's `call.home`, as `check_search` already does) and stops after 1,024 directory
+  entries traversed per glob or at `deadline` (5 s, on the call's shared clock, read per entry); either raises a new `errors.ScanBounded(word, limit)`, which the bash and
   read rules render as `G-FAIL-03`. `main()` (the stdin entry `lib.sh` used) loses its
   last hook caller; the plan removes it or keeps it only for `tests/test_guards.py:1102`.
 - **Read rule** (`core/rules/read.py:56`) [AC-4]: the `<form>/x` probe is decided per form; no signature changes.
@@ -213,7 +238,7 @@ None (no changes)
   the match; P's trailing `[^a-z]` may be the delimiter, as in `kubectl prod;apply`). A differential test runs each
   constant through bash `[[ =~ ]]` and the scanner on the corpus and on generated commands, and a test bounds the worst
   case at 65,536 bytes under 1 s. guard-bash's patterns keep `re`, with the corpus's longest commands timed against
-  main (R-12). (zoujagger: confirm that the scanner, not the regex text, may be the evaluator; open question 7)
+  main (R-12). (zoujagger, decided 2026-12-01: the scanner is the evaluator, the texts are reference constants; R-4)
 - ⚠️ **python3 becomes a single point of failure for every Bash call, MCP deploy tool and inner-loop hook.** For Bash
   it already is (the secret scan, `G-FAIL-03`; `engine.sh pre-bash`, `G-FAIL-04`); new are MCP deploy tools (jq alone
   sufficed) and `post-edit-format`/`stop-verify` in initialized repos. Mitigation: no python3, an exit other than 0
@@ -221,7 +246,7 @@ None (no changes)
   adapters test `.aiops/` in shell first (`engine.sh`'s two lines: `-d "$root/.aiops"` or `git ls-files -- .aiops`),
   so a repo without `.aiops/` never needs python3 for them and they stay dormant there. (zoujagger)
 - ⚠️ **stop-verify failing closed could loop** (open question 2). A Stop hook's exit 2 makes Claude continue; with a
-  broken python3 the engine can't read `stop_hook_active`, so every stop would block. Mitigation (recommended): the
+  broken python3 the engine can't read `stop_hook_active`, so every stop would block. Mitigation (decided, R-7): the
   shell adapter blocks once with `G-FAIL-04`, and lets a stop through when the raw payload matches
   `"stop_hook_active"[[:space:]]*:[[:space:]]*true` (a regex in a variable, as `engine.sh` matches the setup command).
   That allows only what today allows (a second consecutive stop), so it is never looser. A Stop that times out (600 s)
@@ -234,9 +259,10 @@ None (no changes)
   The walk must be bounded, not only the results: `glob.iglob('/*/*/*/*/*/nomatch*')` yields nothing while it lists
   272k directories, and `glob` reads each directory whole before yielding, so `secret_scan` gets its own walker
   (`os.scandir` per segment, `fnmatch` per name, `glob`'s hidden-file rule) that reads the deadline per entry and
-  counts each path it yields. One clock per call: the scan's 5 s ends no later than the lists' 10 s (`lists.py:23`),
-  so a Bash call ends by about 10 s plus the tokenizer. False positives: a word whose glob matches more than 1,024
-  paths (`cat src/*.py` in a large flat directory, `rm build/*`) now blocks; `ls`, `echo` and the other harmless
+  counts each entry it traverses (decided: 1,024 per glob, R-8). One clock per call: the scan's 5 s ends no later
+  than the lists' 10 s (`lists.py:23`), so a Bash call ends by about 10 s plus the tokenizer. False positives: a word
+  whose glob walk traverses more than 1,024 entries (`cat src/*.py` in a directory of over 1,024 entries, even if few
+  are `.py`; `rm build/*`) now blocks; `ls`, `echo` and the other harmless
   commands are never expanded. The message names the word and says to narrow it. Watch `sdlc feedback`. (zoujagger)
 - ⚠️ **The template-link fix** [AC-4]: only a link changes (a form whose own name is a template keeps its exemption,
   so a real `id.pub` or `.env.example` file is allowed). New blocks: a template-named link or directory whose
@@ -262,7 +288,7 @@ flowchart LR
   CC[Claude Code hook JSON] --> SH[five thin shell adapters, fail closed]
   SH --> AD[adapters/claude_code.py: payload to ToolCall]
   AD --> P[core.decide: rule by hook and action]
-  P --> RB[rules/bash.py] --> SS[secret_scan.py: 1,024 paths, 5 s]
+  P --> RB[rules/bash.py] --> SS[secret_scan.py: 1,024 entries, 5 s]
   P --> RD[rules/deploy.py: linear scanner]
   P --> RT[rules/tests.py] --> PL[paths.py + lists.py]
   AD --> IL[inner_loop.py: make format, lint, check]
@@ -281,13 +307,13 @@ flowchart LR
   `.aiops/` test, the python call and the fail-closed exits, so it stays under 25 lines.
 - **lib.sh** [AC-2]: deleted with its last users; comments in `lib/` that name it are reworded (R-7). The tests that
   compare `core/paths.py` with `lib.sh`'s `real_path` keep their cases as recorded values.
-- **Timing tests** [AC-5]: recommended, a work count: run `rules/bash.decide` in-process on 3000 `../x<i>` tokens
+- **Timing tests** [AC-5]: a work count (decision 4 allows it or an absolute ceiling over a median; the plan picks): run `rules/bash.decide` in-process on 3000 `../x<i>` tokens
   under the lock, with `subprocess` patched to fail and `lists.match` and `paths.lexical_path` counted, and assert at
   most a constant number of each per token. A reintroduced per-token subprocess or resolution fails it, with no clock.
 - **Reuse:** 0022's adapter shape, `core/paths.py`, `core/lists.py` (its deadline and matcher), `secret_scan`,
   `rules.allowed`, and the corpus recorder (`tests/guard_corpus.py`, new setups: lock on, project `test-paths`,
   `allowed-commands`).
-- **Open question 5 (`machine.globs`/`glob_hit`)**, recommended: leave the callers in `guards.py` and `cli.py` (about
+- **Open question 5 (`machine.globs`/`glob_hit`)**, decided: leave the callers in `guards.py` and `cli.py` (about
   20, all on the gate path) for a later intent. None of the three moved guards uses them (they used `lib.sh`'s
   `read_list`/`match_list`, which map onto `core/lists.py`); switching them changes `check_bash`/`check_edit`'s
   matching of protected, readonly-exempt and toolchain paths and would need its own corpus. Log the two matchers in
@@ -312,41 +338,18 @@ flowchart LR
   scripts, a Stop that blocks twice in a row, and Bash hook latency against R-12's recorded medians (`sdlc feedback`).
 
 ## Open questions
-- [ ] **Risk `high` asks for a second reviewer:** this repo has one maintainer; proposed as in 0022: zoujagger
-  approves alone and the review runs the three fresh-context personas. (zoujagger)
-- [ ] **stop-verify failing closed (R-7):** a Stop hook that exits 2 makes Claude keep working; if the engine can't
-  run, it also can't read `stop_hook_active`, so a broken python3 could block every stop in a loop. Is `G-FAIL-04`
-  with exit 2 wanted for `stop-verify.sh` too, or should it report and let the stop through? (zoujagger, with the
-  architect) (Architect: block once with `G-FAIL-04`, and let the stop through when the raw payload shows
-  `"stop_hook_active": true`, matched in shell; the `.aiops/` test runs in shell first, so repos without `.aiops/`
-  never block; see Security.)
-- [ ] **guard-deploy latency (R-12):** today guard-deploy runs bash, jq and `tr` with no Python; a Python adapter adds
-  the interpreter's start (0022 measured about 36 ms for guard-files). If guard-deploy alone can't meet "no higher
-  than `main`", is the Bash call's total over guard-bash and guard-deploy the measure that counts? (zoujagger) (Architect: keep
-  `rules/deploy.py`'s imports to `re` and the model and measure it alone first; Claude Code runs a matcher's hooks
-  in parallel, so if it can't match jq's start, the slowest of the three Bash hooks is the fairer measure.)
-- [ ] **The other wall-clock tests:** decision 4 covers `TestLockForms`. Absolute single-run ceilings elsewhere also
-  run the moved guard (`tests/test_shell_hooks.py:219`, 0.5 s on a heredoc through guard-bash) or the engine
-  (`tests/test_guards.py:1306` and `:1795`, 0.2 s). In scope for "the suite has no timing flake", or left as they
-  are? (zoujagger)
-- [ ] **The engine's remaining `machine.globs`/`glob_hit` callers** (`guards.py`, `cli.py`), which 0022 R-5 deferred
-  to 0023: move them onto `core/lists.py` here, or only where the moved guards need them and leave the rest for a
-  later intent? (zoujagger, with the architect) (Architect: leave them; the moved guards don't use them. See
-  Architecture.)
-- [ ] **The engine's own glob expansion** (`guards._expand`, `guards.py:1071`, and `_protected_files_under`): it
-  calls `glob.glob` unbounded for G-FILE-05 and the write checks, through `engine.sh pre-bash` in every repo, so
-  `rm /*/*/*/*/*/*/x` can outlast the 60 s timeout there too. R-8 covers only `secret_scan.py`. Apply the same
-  bounded walker here (stricter, logged), or record it in `docs/architecture.md`'s Known gaps for a later intent?
-  (zoujagger) (Architect: record it as a Known gap here and fix it in its own intent; it is the gate path, outside
-  the three moved guards.)
-- [ ] **guard-deploy's evaluator (R-4):** the pattern texts stay byte for byte, but Python's `re` on them is cubic
-  (6.6 s at 4 KB on `az up …`), so the rule evaluates them with a linear scanner proven equal to bash by a differential
-  test. Accepted as meeting "byte for byte", or must the regex text itself be what runs? (zoujagger)
-- [ ] **The shell scan's template and link handling:** `secret_scan.secret_hit` also skips a `*.pub` or `.env.example`
-  name and resolves no links, so `ln -s ~/.ssh k; cat k/config` passes guard-bash (the `.ssh` form never appears).
-  R-9 fixes only Grep and Glob. In scope, or a Known gap for a later intent? (zoujagger) (Architect: Known gap; it
-  needs path resolution per shell word, a latency and parity change of its own.)
-- [ ] **`G-FAIL-02`'s wording:** R-11 asks for the same stderr on every corpus entry, but main's `G-FAIL-02` names jq
-  and its exit status. Apply 0022's `WORDING_MAY_CHANGE = {"G-FAIL-02"}` to the three guards too? Also logged as
-  stricter: with the lock off, main's guard-tests allows a payload it can't parse without reading it; the adapter
-  parses first and blocks with `G-FAIL-02`. (zoujagger) (Architect: yes to both, as in 0022.)
+All settled by zoujagger on 2026-12-01; the decisions are in the sections named.
+- [x] **Risk `high`, second reviewer:** zoujagger approves alone; the review runs three fresh-context reviewers
+  (verifier, code-reviewer, security-reviewer), as in 0022.
+- [x] **stop-verify failing closed:** skip without `.aiops/`; otherwise block once with `G-FAIL-04` and let the stop
+  through on `"stop_hook_active": true`, matched in shell (R-7, Security).
+- [x] **guard-deploy latency:** measured alone first; if needed, against the slowest of the parallel Bash hooks (R-12).
+- [x] **The other wall-clock tests:** out of scope unless one flakes during this intent's runs (R-10).
+- [x] **`machine.globs`/`glob_hit` callers:** deferred to a later intent; logged as a Known gap (R-13, Architecture).
+- [x] **The engine's own glob expansion (`guards._expand`):** a Known gap for a later intent (R-13).
+- [x] **guard-deploy's evaluator:** a linear-time scanner, the regex strings kept byte for byte as reference
+  constants, proven equal to bash `[[ =~ ]]`, under 1 s at 64 KB (R-4).
+- [x] **The shell scan's template and link handling:** a Known gap for a later intent (R-13).
+- [x] **`G-FAIL-02`'s wording and guard-tests parsing first:** yes to both, logged (R-11).
+- [x] **The glob bound's shape (flag):** the walk is bounded, 1,024 entries traversed per glob, the shared deadline read
+  on every entry, `G-FAIL-03` naming the glob (R-8).
