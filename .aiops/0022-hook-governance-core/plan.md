@@ -5,9 +5,9 @@ status: Approved
 spec: ./spec.md
 created: 2026-12-01
 approved-by: zoujagger <ulrichjagger@gmail.com>
-approved-at: 2026-12-01T09:35:16Z
+approved-at: 2026-12-01T10:10:02Z
 approved-via: cli
-approved-sha256: eef00d060113323b8a4053e16e1a5661946d3ff2f548c54aaab924c1a24b9c9f
+approved-sha256: e465e0fb463af1b9d9d731c61650639df692654819ade549ad34a7932a94f09b
 ---
 
 # Plan: Hook governance core: ports and adapters, read and file guards
@@ -212,6 +212,53 @@ exit mapping the shell adapters copy); the `PluginCopyCase` harness (`tests/test
   - **Test first:** the `Docs` checks fail before the docs change; the commands are the verification.
   - Covers: AC-4, AC-5
 
+- [ ] **S15**: The deadline covers reading and compiling; ranges match like POSIX classes; the plugin list first
+  (review round 2 HIGH).
+  - **Files:**
+    - `tests/test_core.py` (modify, `Lists`):
+      - a project list of 600 legal wide-range patterns (`[q-\uffff&-\uffff2-\uffff…]Q`, 50 ranges, no star, under 256
+        bytes, the ranges' order varied so `re`'s cache can't help) makes `ListSet.match` decide or raise
+        `ListUnusable` within the deadline;
+      - with a fake clock, the deadline is read while a list is still being compiled (not only once it is built);
+      - reading a list compiles no pattern: `Glob` objects are built on first use inside `match`;
+      - a match in the plugin's list never reads the project list (a project list that is a FIFO or over 1 MiB is
+        not even opened when the shipped list matches);
+      - a bracket range matches through `re` built from the probed string's characters (its compile cost doesn't grow
+        with the range's width), with the S3 differential against bash unchanged.
+    - `tests/test_shell_hooks.py` (modify, `PathologicalLists`): the wide-range list as `.aiops/config/secret-paths`;
+      the three calls (guard-read, guard-files, guard-bash) block (exit 2) in under 20 s, and a Read or Write of `.env`
+      in under 2 s (the plugin list matches first, as on main).
+    - `lib/sdlc_engine/core/lists.py` (modify):
+      - `read_list` keeps the 0020 checks (regular file, 1 MiB, extglob, two stars, 256 bytes) but stores the pattern
+        text; `ListSet` compiles each `Glob` on first use, inside the per-entry deadline loop;
+      - the clock starts when the `ListSet` is made, before any list is read;
+      - `ListSet.match` matches the plugin list's entries before it reads the project list;
+      - a bracket expression with a range compiles, like a POSIX class, to the explicit characters of the probed
+        string it matches (cached per string).
+  - **Test first:** the new `Lists` and `PathologicalLists` cases fail on today's code (the wide-range calls run past
+    the test's 30 s bound; the project list is read before the plugin list matches).
+  - Covers: AC-2, AC-4
+- [ ] **S16**: Review round 2 MINOR items, docs, and the verification.
+  - **Files:**
+    - `tests/test_core.py` (modify): `test_no_segment_uses_a_python_loop` asserts the positive: after a match, every
+      non-literal segment's matcher for that string is an `re.Pattern` (a predicate loop under any name fails it); a
+      `Rules` case shows the scan expands `~` with `call.home`, not the process HOME (HOME in the environment pointed
+      elsewhere).
+    - `lib/sdlc_engine/secret_scan.py` (modify): `check_search` takes the home to expand `~` with; the read rule
+      passes `call.home` (guard-bash keeps the process HOME, as it always had).
+    - `lib/sdlc_engine/adapters/claude_code.py` (modify): the per-field `raw` loop variable is renamed.
+    - `tests/test_cli.py` (modify, `Docs`): the CHANGELOG and the architecture "Bounded" note say the deadline is read
+      before every entry and covers reading and compiling, and name the guard-bash tokenizer residual (0020) instead of
+      "whatever the list's size or pattern shape".
+    - `CHANGELOG.md`, `docs/architecture.md`, `defaults/rules.md` (`G-FAIL-06`) (modify): that wording.
+  - **Commands:** `make check`; `make validate`; the shell-adapter, parity, core and `PathologicalLists` tests under the
+    `FROM bash:3.2` image (uid 65534) and bash 5; latency medians against `main` (no higher); the round 2 security
+    reviewer's wide-range calls and the round 1 POSIX calls timed end to end on the branch and on `main`;
+    `git diff --name-only main...HEAD`. Then review round 3.
+  - **Test first:** the new `Rules` and `Docs` cases and the positive `re` assertion fail before the change; the
+    commands are the verification.
+  - Covers: AC-1, AC-4, AC-5
+
 ## Risks
 | Risk | Likelihood | Impact | Mitigation |
 |---|---|---|---|
@@ -225,6 +272,7 @@ exit mapping the shell adapters copy); the `PluginCopyCase` harness (`tests/test
 | A pathological list still outlives the hook timeout through a path S11 misses | low | high: fail-open | the deadline is checked per entry and inside every scan loop; `PathologicalLists` times all three guards end to end; S14 repeats the security reviewer's calls |
 | Explicit POSIX classes built per probed string change a result | low | medium | the S3 differential against bash runs unchanged (POSIX classes included) |
 | A stricter S13 check blocks a real Claude Code payload | low | medium | Claude Code always sends an object `tool_input`, string paths, an absolute existing `CLAUDE_PROJECT_DIR` and HOME; the parity corpus (real payload shapes) must stay green |
+| Another `re` compile path whose cost grows with the pattern (repetition, case folding) outlives the deadline | low | high: fail-open | every pattern is compiled lazily inside the per-entry deadline loop; ranges and POSIX classes compile to the probed string's characters; S15's wide-range tests and S16's timed runs of both reviewers' lists |
 | The flaky `TestLockForms.test_dotted_tokens_cost_like_plain_ones` (guard-tests, unchanged here) turns `make check` red | medium | low | out of scope by zoujagger's decision (2026-12-01): intent 0023; a red run is rerun and logged |
 
 ## Test definitions
@@ -233,7 +281,7 @@ exit mapping the shell adapters copy); the `PluginCopyCase` harness (`tests/test
 | AC-1 | `tests/test_core.py::Port::test_core_reads_no_harness_shape`; `::Rules::test_read_rules`, `::test_read_list_failures`, `::test_file_rules`, `::test_file_list_failures`, `::test_unset_home_fails_closed` | unit | the core is harness-neutral and reaches every read/file rule id |
 | AC-2 | `tests/test_core_parity.py::Parity::test_corpus_matches`; `::test_corpus_covers_every_rule`; the existing guard-read/guard-files verdict tests; S12's `~user` cases; S13's payload cases | integration, unit | same exit status and rule id as today's scripts, and no looser decision outside the corpus |
 | AC-3 | `tests/test_shell_hooks.py::ShellAdapters` (no python, bad status, signals, exit 0 only on allow); `tests/test_core.py::Adapter::test_bad_json`; `::Lists` errors; `SecretScanLists`; S13's HOME, project-root, NUL and non-object cases | integration, unit | every broken environment blocks with the right `G-FAIL` id |
-| AC-4 | `tests/test_core.py::Paths` (differential against `lib.sh`); `::Lists::test_one_mib_list_is_bounded` and S11's pathological-list cases; `tests/test_shell_hooks.py::PathologicalLists`; S10 and S14 timing | unit, integration, repo | path results equal `real_path`'s; matching is bounded for every list size and pattern shape, in all three guards |
+| AC-4 | `tests/test_core.py::Paths` (differential against `lib.sh`); `::Lists::test_one_mib_list_is_bounded` and S11's pathological-list cases; `tests/test_shell_hooks.py::PathologicalLists` (POSIX-class and wide-range lists); S15's lazy-compile and plugin-first cases; S10, S14 and S16 timing | unit, integration, repo | path results equal `real_path`'s; reading, compiling and matching a list are bounded by the deadline, in all three guards |
 | AC-5 | `ShellAdapters::test_adapters_are_thin`; `tests/test_cli.py::Docs` (S9); S10 `make check`, `make validate`, Bash 3.2, latency | unit, repo | thin adapters, docs, green checks, no added latency |
 
 ## Deviation log
