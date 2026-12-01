@@ -167,3 +167,4 @@ exit mapping the shell adapters copy); the `PluginCopyCase` harness (`tests/test
 | Date | Step | Deviation from plan | Reason | Commit |
 |---|---|---|---|---|
 | 2026-12-01 | S2 | Added `core/errors.py` (`ListUnusable`, `PathUnresolvable`), and `short()` lives in `core/model.py` instead of S4's `core/paths.py` | The port renders list and path failures as today's G-FAIL-06/05 blocks, so it needs the error types and `short()` before S3/S4 exist; S4 imports `short` from `model` | S2 green commit |
+| 2026-12-01 | S3 | `ListSet` has a 20 s matching deadline: past it the list counts as unusable (`G-FAIL-06`); and the matcher reproduces bash's `*\\` quirk (a lone trailing backslash right after a star matches nothing) | A hook that outlives Claude Code's timeout lets the call through, so a bound on time is what keeps an adversarial list fail-closed; the quirk was found by the differential test (stricter or equal, never looser) | 27d7167 |
