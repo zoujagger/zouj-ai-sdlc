@@ -8,7 +8,7 @@ import subprocess
 import sys
 import unittest
 
-from helpers import ROOT, RepoCase
+from helpers import ROOT, RepoCase, git
 
 HOOKS = ROOT / "hooks"
 FAKE_AWS_KEY = "AKIA" + "ABCDEFGHIJKLMNOP"  # assembled at runtime so secret scanners don't flag this file
@@ -1491,6 +1491,303 @@ class ShellAdapters(PluginCopyCase):
             with self.subTest(name):
                 (self.plugin / "lib" / "sdlc_engine" / "adapters" / "claude_code.py").write_text("raise SystemExit(7)\n")
                 self.assertId(self.guard(name, payload), name.removesuffix(".sh"), "G-FAIL-04")
+
+
+# 0023 S10 (R-7, AC-2): the inner-loop hooks' fixture and today's messages, shared with test_core.InnerLoopUnit.
+INNER_LOCK = ".aiops/state/test-lock"
+INNER_LINES = {"format": 40, "lint": 40, "check": 70}
+INNER_MAKE_ENV = ("MAKEFLAGS", "MAKELEVEL", "MFLAGS", "MAKEOVERRIDES", "SKIP_STOP_VERIFY", "SDLC_HOOK_PROFILE")
+NO_MAKE = "stop-verify: make not installed, skipping definition-of-done check\n"
+SPIKE_STOP = (
+    "stop-verify: spike profile, definition of done not enforced. Unset SDLC_HOOK_PROFILE before "
+    "/zouj-ai-sdlc:review or /zouj-ai-sdlc:pr.\n"
+)
+RELEASED = "stop-verify: make check is green, test lock released.\n"
+FORMAT_NONBLOCKING = "post-edit: 'make format' failed (non-blocking)\n"
+FORMAT_STRICT = "post-edit: 'make format' failed (strict profile). Fix before continuing:\n"
+LINT_SPIKE = "post-edit: 'make lint' failed (spike profile: not blocking; fix before leaving spike mode)\n"
+LINT_BLOCK = "post-edit: 'make lint' failed after your edit. Fix these before continuing:\n"
+STOP_HEAD = (
+    "BLOCKED [G-STOP-01] by stop-verify: definition of done not met: 'make check' failed.\n"
+    "Procedure: fix the issues below before finishing. (details: `sdlc why G-STOP-01`)\n"
+)
+STOP_LOCKED = "Tests are locked (/zouj-ai-sdlc:fix): change production code only.\n"
+
+
+def inner_makefile(format="ok", lint="ok", check="ok"):
+    """A Makefile whose targets succeed (`ok`), fail after printing INNER_LINES lines and one stderr line (`fail`),
+    print `not configured` (`unconf`), or are absent (None). A target that runs appends its name to $INNER_LOG."""
+    out = [".PHONY: " + " ".join(t for t, k in (("format", format), ("lint", lint), ("check", check)) if k)]
+    for t, kind in (("format", format), ("lint", lint), ("check", check)):
+        if kind is None:
+            continue
+        out += [f"{t}:", f'\t@echo {t} >> "$${{INNER_LOG:-/dev/null}}"']
+        if kind == "ok":
+            out.append(f"\t@echo '{t} ok'")
+        elif kind == "unconf":
+            out.append(f'\t@echo "[{t}] not configured - edit Makefile"')
+        else:
+            n = INNER_LINES[t]
+            loop = f'i=1; while [ $$i -le {n} ]; do echo "{t} line $$i"; i=$$((i+1)); done'
+            out.append(f'\t@{loop}; echo "{t} err" >&2; exit 1')
+    return "\n".join(out) + "\n"
+
+
+def bash_tail(text, n):
+    """`printf '%s\\n' "$(…)" | tail -n <n>`: what the hooks print of a command's output."""
+    lines = text.replace("\x00", "").rstrip("\n").split("\n")
+    return "\n".join(lines[-n:]) + "\n"
+
+
+def make_output(root, target, env):
+    """`make <target> 2>&1` in `root`, as the hooks capture it."""
+    r = subprocess.run(["make", target], cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    return r.stdout
+
+
+class InnerLoop(PluginCopyCase):
+    """0023 S10 (R-7, AC-2): the characterisation of today's post-edit-format.sh and stop-verify.sh, in every profile.
+    Committed green against the lib.sh scripts before the move; it must stay green, unchanged, through the adapters."""
+
+    def setUp(self):
+        super().setUp()
+        self.log = pathlib.Path(self._plug.name) / "make.log"
+        (self.root / "Makefile").write_text(inner_makefile())
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "fixture")  # a clean tree: only what a test changes counts
+
+    def hook_env(self, extra=None, drop=()):
+        env = {
+            **self.env,
+            "PATH": f"{self.stubs}:{self.env.get('PATH', '/usr/bin:/bin')}",
+            "HOME": str(self.home),
+            "CLAUDE_PROJECT_DIR": str(self.root),
+            "CLAUDE_PLUGIN_ROOT": str(self.plugin),
+            "INNER_LOG": str(self.log),
+        }
+        for k in INNER_MAKE_ENV + tuple(drop):
+            env.pop(k, None)
+        env.update(extra or {})
+        return env
+
+    def hook(self, name, stdin="{}", extra=None, drop=(), cwd=None):
+        self.log.write_text("")
+        return subprocess.run(
+            ["bash", str(self.plugin / "hooks" / name)], input=stdin, capture_output=True, text=True,
+            env=self.hook_env(extra, drop), cwd=cwd or self.root,
+        )  # fmt: skip
+
+    def ran(self):
+        return self.log.read_text().split()
+
+    def expect(self, target):
+        env = {**self.hook_env(), "INNER_LOG": os.devnull}  # not logged: ran() is the hook's runs only
+        return bash_tail(make_output(self.root, target, env), 30 if target != "check" else 60)
+
+    def no_make_path(self):
+        import shutil
+
+        d = pathlib.Path(self._plug.name) / "nomake"
+        d.mkdir(exist_ok=True)
+        for tool in ("bash", "sh", "cat", "dirname", "git", "jq", "python3", "head", "grep", "tail", "rm", "env", "tr"):
+            found = shutil.which(tool, path=self.env.get("PATH"))
+            if found and not (d / tool).exists():
+                os.symlink(found, d / tool)
+        return str(d)
+
+    def mk(self, **kw):
+        (self.root / "Makefile").write_text(inner_makefile(**kw))
+
+    def change(self):
+        (self.root / "src" / "app.py").write_text("x = 2\n")
+
+    # post-edit-format.sh
+
+    def test_post_edit_green_and_unconfigured(self):
+        for kw, ran in (
+            ({}, ["format", "lint"]),
+            ({"format": "unconf"}, ["lint"]),
+            ({"lint": "unconf"}, ["format"]),
+            ({"format": "unconf", "lint": "unconf"}, []),
+        ):
+            for profile in ("strict", "standard", "spike"):
+                with self.subTest(kw=kw, profile=profile):
+                    self.mk(**kw)
+                    r = self.hook("post-edit-format.sh", extra={"SDLC_HOOK_PROFILE": profile})
+                    self.assertEqual((r.returncode, r.stderr), (0, ""))
+                    self.assertEqual(self.ran(), ran)
+
+    def test_post_edit_format_failure(self):
+        self.mk(format="fail")
+        for profile in ("", "standard", "spike", "bogus"):
+            with self.subTest(profile=profile):
+                r = self.hook("post-edit-format.sh", extra={"SDLC_HOOK_PROFILE": profile})
+                self.assertEqual((r.returncode, r.stderr), (0, FORMAT_NONBLOCKING))
+                self.assertEqual(self.ran(), ["format", "lint"])
+        with self.subTest("strict blocks with the last 30 lines, before lint"):
+            r = self.hook("post-edit-format.sh", extra={"SDLC_HOOK_PROFILE": "strict"})
+            self.assertEqual(self.ran(), ["format"])
+            self.assertEqual((r.returncode, r.stderr), (2, FORMAT_STRICT + self.expect("format")))
+            self.assertIn("format line 40\nformat err\n", r.stderr)
+            self.assertIn("format line 13\n", r.stderr)
+            self.assertNotIn("format line 12\n", r.stderr)
+
+    def test_post_edit_lint_failure(self):
+        self.mk(lint="fail")
+        for profile in ("strict", "standard", "bogus", ""):
+            with self.subTest(profile=profile):
+                r = self.hook("post-edit-format.sh", extra={"SDLC_HOOK_PROFILE": profile})
+                self.assertEqual((r.returncode, r.stderr), (2, LINT_BLOCK + self.expect("lint")))
+                self.assertEqual(self.ran(), ["format", "lint"])
+                self.assertNotIn("lint line 12\n", r.stderr)
+        with self.subTest("spike"):
+            r = self.hook("post-edit-format.sh", extra={"SDLC_HOOK_PROFILE": "spike"})
+            self.assertEqual((r.returncode, r.stderr), (0, LINT_SPIKE))
+        with self.subTest("a format failure, then a lint failure"):
+            self.mk(format="fail", lint="fail")
+            r = self.hook("post-edit-format.sh")
+            self.assertEqual((r.returncode, r.stderr), (2, FORMAT_NONBLOCKING + LINT_BLOCK + self.expect("lint")))
+            r = self.hook("post-edit-format.sh", extra={"SDLC_HOOK_PROFILE": "spike"})
+            self.assertEqual((r.returncode, r.stderr), (0, FORMAT_NONBLOCKING + LINT_SPIKE))
+
+    def test_post_edit_missing_targets_count_as_configured(self):
+        """`make -n <target>` failing (no such target, no Makefile) isn't "not configured": the target runs and fails."""
+        self.mk(lint=None)
+        r = self.hook("post-edit-format.sh")
+        self.assertEqual((r.returncode, r.stderr), (2, LINT_BLOCK + self.expect("lint")))
+        self.assertIn("No rule to make target", r.stderr)
+        (self.root / "Makefile").unlink()
+        r = self.hook("post-edit-format.sh")
+        self.assertEqual((r.returncode, r.stderr), (2, FORMAT_NONBLOCKING + LINT_BLOCK + self.expect("lint")))
+
+    def test_post_edit_skips(self):
+        self.mk(format="fail", lint="fail")
+        with self.subTest("no make"):
+            r = self.hook("post-edit-format.sh", extra={"PATH": self.no_make_path()})
+            self.assertEqual((r.returncode, r.stderr), (0, ""))
+        with self.subTest("stdin is drained, whatever it is"):
+            for stdin in ("", "not json", '{"tool_name": "Write"}'):
+                self.assertEqual(self.hook("post-edit-format.sh", stdin=stdin).returncode, 2)
+        with self.subTest("CLAUDE_PROJECT_DIR unset: the cwd"):
+            r = self.hook("post-edit-format.sh", drop=("CLAUDE_PROJECT_DIR",))
+            self.assertEqual((r.returncode, r.stderr), (2, FORMAT_NONBLOCKING + LINT_BLOCK + self.expect("lint")))
+
+    def test_dormant_without_aiops_and_active_when_tracked(self):
+        import shutil
+
+        self.mk(format="fail", lint="fail", check="fail")
+        self.change()
+        git(self.root, "rm", "-rq", "--cached", ".aiops")
+        git(self.root, "commit", "-qm", "untrack .aiops")
+        shutil.rmtree(self.root / ".aiops")
+        for name in ("post-edit-format.sh", "stop-verify.sh"):
+            with self.subTest("dormant", hook=name):
+                r = self.hook(name, extra={"SDLC_HOOK_PROFILE": "strict"})
+                self.assertEqual((r.returncode, r.stderr, self.ran()), (0, "", []))
+        git(self.root, "checkout", "-q", "HEAD~1", "--", ".aiops")  # tracked again
+        git(self.root, "commit", "-qm", "track .aiops")
+        shutil.rmtree(self.root / ".aiops")  # only tracked: still initialized
+        with self.subTest("tracked only", hook="post-edit-format.sh"):
+            self.assertEqual(self.hook("post-edit-format.sh").returncode, 2)
+        with self.subTest("tracked only", hook="stop-verify.sh"):
+            r = self.hook("stop-verify.sh")
+            self.assertEqual((r.returncode, r.stderr), (2, STOP_HEAD + "---\n" + self.expect("check")))
+
+    # stop-verify.sh
+
+    def test_stop_red_and_green(self):
+        self.mk(check="fail")
+        self.change()
+        lock = self.root / INNER_LOCK
+        with self.subTest("red: G-STOP-01 with the last 60 lines"):
+            r = self.hook("stop-verify.sh")
+            self.assertEqual((r.returncode, r.stderr), (2, STOP_HEAD + "---\n" + self.expect("check")))
+            self.assertEqual(self.ran(), ["check"])
+            self.assertIn("check line 13\n", r.stderr)
+            self.assertNotIn("check line 12\n", r.stderr)
+            self.assertIn("check line 70\ncheck err\n", r.stderr)
+        with self.subTest("red under the lock"):
+            lock.write_text("x")
+            r = self.hook("stop-verify.sh")
+            self.assertEqual((r.returncode, r.stderr), (2, STOP_HEAD + STOP_LOCKED + "---\n" + self.expect("check")))
+            self.assertTrue(lock.exists())
+        self.mk(check="ok")
+        with self.subTest("green under the lock: released"):
+            r = self.hook("stop-verify.sh")
+            self.assertEqual((r.returncode, r.stderr), (0, RELEASED))
+            self.assertFalse(lock.exists())
+        with self.subTest("green without the lock"):
+            r = self.hook("stop-verify.sh")
+            self.assertEqual((r.returncode, r.stderr, self.ran()), (0, "", ["check"]))
+
+    def test_stop_nothing_changed(self):
+        self.mk(check="fail")
+        git(self.root, "commit", "-qam", "red check")
+        lock = self.root / INNER_LOCK
+        with self.subTest("clean tree, no lock: make doesn't run"):
+            r = self.hook("stop-verify.sh")
+            self.assertEqual((r.returncode, r.stderr, self.ran()), (0, "", []))
+        with self.subTest("a change under .aiops/state only"):
+            (self.root / ".aiops" / "state" / "scratch").write_text("x")
+            r = self.hook("stop-verify.sh")
+            self.assertEqual((r.returncode, r.stderr, self.ran()), (0, "", []))
+        with self.subTest("a change elsewhere under .aiops counts"):
+            (self.root / ".aiops" / "0001-csv-export" / "notes.md").write_text("x")
+            self.assertEqual(self.hook("stop-verify.sh").returncode, 2)
+            (self.root / ".aiops" / "0001-csv-export" / "notes.md").unlink()
+        with self.subTest("clean tree with the lock: runs"):
+            lock.write_text("x")
+            r = self.hook("stop-verify.sh")
+            self.assertEqual((r.returncode, r.stderr), (2, STOP_HEAD + STOP_LOCKED + "---\n" + self.expect("check")))
+            lock.unlink()
+        with self.subTest("not a git work tree: runs"):
+            import shutil
+
+            other = pathlib.Path(self._plug.name) / "nogit"
+            (other / ".aiops").mkdir(parents=True)
+            shutil.copy(self.root / "Makefile", other / "Makefile")
+            r = self.hook("stop-verify.sh", extra={"CLAUDE_PROJECT_DIR": str(other)}, cwd=other)
+            self.assertEqual((r.returncode, self.ran()), (2, ["check"]))
+            self.assertTrue(r.stderr.startswith(STOP_HEAD + "---\n"), r.stderr)
+
+    def test_stop_skips(self):
+        self.mk(check="fail")
+        self.change()
+        for stdin in ('{"stop_hook_active": true}', '{"stop_hook_active": "true"}', '{"stop_hook_active":true,"x":1}'):
+            with self.subTest("stop_hook_active", stdin=stdin):
+                r = self.hook("stop-verify.sh", stdin=stdin)
+                self.assertEqual((r.returncode, r.stderr, self.ran()), (0, "", []))
+        for stdin in ('{"stop_hook_active": false}', '{"stop_hook_active": "yes"}', '{"stop_hook_active": 1}', "", "x{"):
+            with self.subTest("not a second stop: runs", stdin=stdin):
+                r = self.hook("stop-verify.sh", stdin=stdin)
+                self.assertEqual((r.returncode, r.stderr), (2, STOP_HEAD + "---\n" + self.expect("check")))
+        with self.subTest("SKIP_STOP_VERIFY=1"):
+            r = self.hook("stop-verify.sh", extra={"SKIP_STOP_VERIFY": "1"})
+            self.assertEqual((r.returncode, r.stderr, self.ran()), (0, "", []))
+        with self.subTest("SKIP_STOP_VERIFY other than 1 runs"):
+            self.assertEqual(self.hook("stop-verify.sh", extra={"SKIP_STOP_VERIFY": "true"}).returncode, 2)
+        with self.subTest("no make"):
+            r = self.hook("stop-verify.sh", extra={"PATH": self.no_make_path()})
+            self.assertEqual((r.returncode, r.stderr), (0, NO_MAKE))
+        with self.subTest("CLAUDE_PROJECT_DIR unset: the cwd"):
+            self.assertEqual(self.hook("stop-verify.sh", drop=("CLAUDE_PROJECT_DIR",)).returncode, 2)
+
+    def test_stop_profiles(self):
+        self.mk(check="fail")
+        self.change()
+        lock = self.root / INNER_LOCK
+        with self.subTest("spike without the lock"):
+            r = self.hook("stop-verify.sh", extra={"SDLC_HOOK_PROFILE": "spike"})
+            self.assertEqual((r.returncode, r.stderr, self.ran()), (0, SPIKE_STOP, []))
+        with self.subTest("spike with the lock: runs"):
+            lock.write_text("x")
+            r = self.hook("stop-verify.sh", extra={"SDLC_HOOK_PROFILE": "spike"})
+            self.assertEqual((r.returncode, r.stderr), (2, STOP_HEAD + STOP_LOCKED + "---\n" + self.expect("check")))
+            lock.unlink()
+        for profile in ("strict", "standard", "bogus", ""):
+            with self.subTest(profile=profile):
+                r = self.hook("stop-verify.sh", extra={"SDLC_HOOK_PROFILE": profile})
+                self.assertEqual((r.returncode, r.stderr), (2, STOP_HEAD + "---\n" + self.expect("check")))
 
 
 class PathologicalLists(PluginCopyCase):
