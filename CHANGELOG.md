@@ -5,6 +5,75 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 ## [Unreleased]
 
+### Fixed
+- **The PreToolUse bash guards fail closed on internal errors** (`.aiops/0020-guard-fail-closed/`). Claude Code blocks
+  a call only on exit 2, and the five bash guards (`guard-bash`, `guard-files`, `guard-read`, `guard-tests`,
+  `guard-deploy`) could end with another status and let the call through.
+  - **`G-FAIL-05`:** any unexpected exit (a failing or missing command, an unset variable, a missing `lib.sh`)
+    becomes exit 2, with the original status in the message.
+  - **`G-FAIL-06`:** a pattern list that exists but can't be read, or whose path can't be resolved (an unsearchable
+    or non-directory parent, a dangling link, a loop), blocks instead of reading as "no patterns". An absent optional
+    list still means no rule. A last line without a final newline is now read too (it used to be skipped).
+  - **`G-FAIL-02`:** when jq (or python3) is installed but fails, the message gives its exit status instead of
+    saying that no parser is installed.
+  - **Only an explicit allow succeeds:** a guard exits 0 only through `_guard_allow`. An exit 0 nobody asked for
+    (Bash 3.2 reports a failed `source`, an unset variable or a syntax error to the exit trap as status 0) blocks with
+    `G-FAIL-05`, and so does a guard stopped by SIGTERM, SIGINT or SIGHUP. The trap's own messages can't fail, so a
+    closed stderr no longer turns a block into exit 1.
+  - **Portable path resolution:** `guard-files` and `guard-read` resolve paths with a new `real_path` (bash and
+    `readlink` only) instead of GNU `realpath -m`, which BusyBox and macOS lack (without it, `guard-files`
+    used to fail open on every Edit/Write). It resolves component by component, so a symlink after `missing/..` is
+    followed; the guards also check the lexical-then-physical form Claude Code writes to, and block if either form
+    reaches a plugin, toolchain or secret path. A path that can't be resolved (a loop, a parent that isn't a
+    searchable directory, a newline) blocks with `G-FAIL-05` and says so, and so does a path through a link under
+    `/proc` (`/proc/self`, `/proc/thread-self`, `/dev/fd`: its target depends on the process that reads it) or one
+    whose resolved form reaches 1024 bytes, missing parts included (where a later link could hide). A Glob `pattern`
+    or Grep `glob` is checked against that limit only where it is looked up on disk: its tail never exists, but its
+    first missing component is looked up, so a pattern whose first missing component reaches 1024 bytes is still
+    refused. Any input of more than 4096 bytes is refused before it is walked, and so is a walk whose input plus the
+    symlink targets it follows exceed 8192 bytes: the walk takes time quadratic in its length, so one long path, or a
+    short one through a chain of links with long targets, could hold a guard until the hook timed out, which lets the
+    call through. `guard-files` and `guard-tests` check a raw `file_path` against 4096 bytes before any other path
+    work, and `guard-bash` each token under the test lock; refused paths are echoed cut to 200 bytes.
+  - **`guard-bash` under the `/fix` test lock** reads each test-paths list once per run instead of once per command
+    token (since the list checks above, a 500-token command took 7.3 s, against 0.9 s before 0020).
+  - **Pattern lists that aren't readable regular files** (a FIFO, a device, a directory, or a link to one) or that are
+    over 1 MiB block with `G-FAIL-06` before `cat` reads them; a FIFO, or a huge sparse list, used to hang the guard
+    until the hook timed out (or read as an empty list).
+  - **An empty `file_path`** (NotebookEdit has none) skips the path checks again, as before 0020.
+  - **Pattern lists holding an extglob operator** (`?(`, `*(`, `+(`, `@(`, `!(`, comments included) block with
+    `G-FAIL-06`: bash's `[[ == ]]` matches them even with `shopt extglob` off and backtracks exponentially, so an
+    agent-written `.aiops/config/secret-paths` in a repo not yet initialized held `guard-read` past the hook timeout
+    and a Grep over `~` went through (as before 0020). No shipped or scaffold list uses one.
+  - **A missing shipped list** (`defaults/<list>` in the plugin) blocks with `G-FAIL-06` instead of turning that list's
+    rules off (a partial install, or a `CLAUDE_PLUGIN_ROOT` naming another directory).
+  - **The `/fix` test lock** also matches a test file named through `..`, `./` or `//` (`src/../tests/test_x.py`), in
+    `guard-tests` and `guard-bash`, and `guard-tests` one reached through a repo symlink.
+  - **A guard that ends with exit 2 without printing a block** (a tool such as `grep` exiting 2 under `set -e`)
+    reports `G-FAIL-05` "exit 2", so every block names a reason and a procedure; the credential scan's own `grep`
+    failure blocks (`G-FAIL-05`) instead of reading as "no credential". List-match blocks (`G-SEC-06`, `G-SEC-04`,
+    `G-FILE-04`, `G-TEST-02`) echo at most 200 bytes of the path.
+  - **Patterns with more than two `*`** block with `G-FAIL-06`: Bash 3.2 (stock macOS `/bin/bash`) backtracks on plain
+    stars (`*a*a*b` took 62 s against 4096 characters; two stars 0.05 s), so an agent-written project list could hold
+    a guard past the hook timeout there. No shipped list has more than two.
+  - **The secret-read scan** (`guard-bash`, and Grep/Glob in `guard-read`) blocks with `G-FAIL-03` when the plugin's
+    `defaults/secret-paths` is missing or not a regular file, or a project list exists but isn't one; it used to read
+    them as no rules, so `cat .env` went through while Read was refused.
+  - **The test lock** also sees writes after a stuck redirection (`>>tests/x`, `2>tests/x`, `&>`, `>|`, `x>tests/x`)
+    and quotes inside a word (`'tests'/x`), and normalises `..` tokens without a subshell each (the first version of
+    that check made a padded command outlive the hook timeout sooner).
+  - **`guard-deploy`** refuses a command over 64 KB (`G-FAIL-05`): its regexes are quadratic, so a padded production
+    deploy of about 250 KB went through. `G-DEPLOY-01`, `G-TOOL-01` and `G-TOOL-04` echo at most 200 bytes.
+
+  Not covered: SIGKILL, a stream of signals or any signal other than a single TERM, INT or HUP (including one the agent
+  sends to the guard processes), a pattern list swapped by another process between the guard's checks and its read
+  (which can still hold the guard until the hook times out), a command of about 100 KB or more, which holds
+  `guard-bash`'s secret-read scan past a 60 s hook timeout (its shell tokenizer is quadratic in the command's length; as
+  before 0020, to be fixed separately; `guard-deploy` is bounded at 64 KB, `guard-bash` is not), a write through a repo
+  symlink to a test file from `guard-bash` under the test lock (it normalises `..` as text but doesn't follow links),
+  and a hook that can't start or times out. On a case-insensitive filesystem (macOS APFS) the bash guards' matching is
+  case-sensitive (`~/.SSH/ID_RSA`); not tested. Tested on Linux; macOS is not verified yet.
+
 ## [0.2.1] - 2026-11-25
 
 Positions zouj-ai-sdlc as an AI-native software engineering framework, currently implemented as a Claude Code plugin

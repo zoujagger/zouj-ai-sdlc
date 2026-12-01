@@ -7,7 +7,7 @@
 | Artifacts in order | `spec.md` needs an approved intent, `plan.md` an approved spec, `review.md` an approved plan. New artifacts start as Draft |
 | Approvals can't silently drift | Editing an approved body re-closes its gate. Plans keep their approval when steps are ticked and the Deviation log grows |
 | Schema-valid artifacts | `schemas/*.json` define the required front matter and sections and the AC ids, and require every AC to be covered by the plan and the review. Checked after each edit and before each approval |
-| Definition of done | The Stop hook requires `make check` green. A PASS review goes stale if code changes after it |
+| Definition of done | When Claude stops with uncommitted changes (outside `.aiops/state/`) or a `/fix` test lock active, the Stop hook runs `make check` and sends a failure back to Claude to keep working (`G-STOP-01`). It doesn't run when the working tree is clean (work already committed), on the second consecutive stop, under `SDLC_HOOK_PROFILE=spike` (unless a test lock is active), with `SKIP_STOP_VERIFY=1`, or without `make`. The CI `check` job is the backstop. A PASS review goes stale if code changes after it |
 | Human-only final gate | These are blocked: merging on main, `gh pr merge`/approve, pushing to main, and production deploys |
 | CI audit | `aiops-gates.yml` runs `sdlc validate --all --ci --base <target>`. Every open gate must trace to a single-file approval commit signed by a key in the **target branch's** `allowed-signers`, or be listed in its `legacy-approvals` |
 | `.aiops/` integrity | From the shell, these can't be deleted, moved or overwritten (`G-FILE-05`): `.aiops`, intent folders and their files; the repo; a directory above it; a directory holding a protected path or a tracked secret. Archives, `git stash pop`, and merges or rebases from branches other than main can't bring in `.aiops/config*`, settings or protected paths (`G-FILE-06`). `git pull` off main is refused (fetch, then an inspected merge). A git-tracked `.aiops/` counts as initialized |
@@ -17,12 +17,29 @@
 Local hooks are a strong deterrent, not a sandbox. The CI audit plus CODEOWNERS on `.aiops/` are the backstop
 ([threat model](architecture.md#threat-model)).
 
+**Fail closed.** Claude Code blocks a tool call only when a PreToolUse hook exits 2; any other non-zero exit lets the
+call through. So a guard that can't do its job blocks instead: the gate guard (`G-FAIL-01`) and the state engine
+(`G-FAIL-04`) map a crash to exit 2; the bash guards block without a JSON parser, or when it fails, with its exit
+status (`G-FAIL-02`), when the secret-read scan can't run (`G-FAIL-03`), on any other unexpected exit, an exit 0 that
+didn't go through `_guard_allow`, a TERM/INT/HUP signal, or a path it can't resolve (`G-FAIL-05`, with the status, the
+signal or the path; also an exit 2 that no block printed), and when a pattern list isn't a readable regular file (it
+can't be read; it's a FIFO, a device or a directory; it's over 1 MiB), holds an extglob operator or a pattern with
+more than two `*`, is the plugin's own list and is missing, or its path can't be resolved (`G-FAIL-06`; an absent
+optional list still means no rule). The secret-read scan blocks (`G-FAIL-03`) on a `secret-paths` list it can't use,
+and `guard-deploy` on a command over 64 KB (`G-FAIL-05`). Not covered, so these still let the call through: SIGKILL; a stream of signals, or any signal other than a
+single TERM, INT or HUP, including one the agent sends to the guard processes; a pattern list swapped by another
+process between the guard's checks and its read, which can hold the guard until the hook times out; a command of
+about 100 KB or more, which holds `guard-bash`'s secret-read scan past a 60 s hook timeout (its shell tokenizer is
+quadratic in the command's length; known before 0020, to be fixed separately); under the `/fix` test lock, a write
+through a repo symlink to a test file from a shell command (`guard-bash` normalises `..` as text but doesn't follow
+links); and a hook script that can't start or times out.
+
 ## Components
 | Kind | Location | Contents |
 |---|---|---|
 | Skills | `skills/` | `using-zouj-ai-sdlc` (bootstrap, injected at session start) · core states `intent` `spec` `plan` `implement` `review` `pr` `status` · `init` `fix` `parallel` · Maintain `deploy` `triage` `incident` `postmortem` `retro` `release` `learn` `adr` `security-check` · `help-me` `onboard` · policies (security, compliance, UX, brand) |
 | Agents | `agents/` | 12 role agents, from product-analyst (state 1) to incident-responder (Maintain): [who does what](sdlc.md#who-does-what) |
-| Hooks | `hooks/hooks.json` | SessionStart, UserPromptSubmit (approvals), PreToolUse (gate, lock, bash, files, tests, deploy guards), PostToolUse (validate + format/lint), Stop (`make check`) |
+| Hooks | `hooks/hooks.json` | SessionStart, UserPromptSubmit (approvals), PreToolUse (gate, lock, bash, files, tests, deploy guards), PostToolUse (validate + format/lint), Stop (`make check` on uncommitted changes or a test lock) |
 | Engine | `bin/sdlc`, `lib/sdlc_engine/`, `schemas/` | the `sdlc` CLI and the hook dispatcher (all commands: [COMMANDS-QUICK-REF.md](../COMMANDS-QUICK-REF.md)) |
 | Templates | `templates/artifacts/`, `templates/scaffold/` | artifact templates · what `init` copies into a repo (Makefile contract, CLAUDE.md, REVIEW.md, CI, bands) |
 | Tests / evals | `tests/`, `evals/` | deterministic guard tests (`make test`) · behavioural evals (`make evals`, the `claude plugin eval` format) |

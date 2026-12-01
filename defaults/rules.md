@@ -252,16 +252,47 @@ Why: a guard that crashes must never silently allow.
 Instead: tell the human; they fix the plugin or run `/plugin disable zouj-ai-sdlc`.
 
 ## G-FAIL-02
-Why: without jq or python3 the hook can't read the call, so it blocks rather than allow blindly.
-Instead: install jq (or python3).
+Why: without jq or python3, or when the one it found fails (the message gives its exit status), the hook can't read
+the call, so it blocks rather than allow blindly.
+Instead: install jq (or python3); if one is installed, tell the human so they can check that it works.
 
 ## G-FAIL-03
-Why: the secret-read scan couldn't run, so it blocks rather than allow blindly.
-Instead: install python3 >= 3.9; tell the human if it is installed.
+Why: the secret-read scan couldn't run, so it blocks rather than allow blindly. That includes a `secret-paths` list it
+can't use: the plugin's own `defaults/secret-paths` missing or not a regular file, or a project
+`.aiops/config/secret-paths` that exists but isn't a regular file or can't be read (the error above names it).
+Instead: install python3 >= 3.9; tell the human if it is installed, or so they fix or restore the list.
 
 ## G-FAIL-04
 Why: the state engine couldn't run, so the gate guard blocks rather than allow blindly.
 Instead: tell the human; they fix the plugin (python3 >= 3.9) or run `/plugin disable zouj-ai-sdlc`.
+
+## G-FAIL-05
+Why: a bash guard stopped on an unexpected error (a failing or missing command, an unset variable, a missing or
+broken `lib.sh`), exited 0 without explicitly allowing the call (`_guard_allow`; Bash 3.2 reports some fatal shell
+errors as status 0), ended with exit 2 without printing a block (a tool such as `grep` or `jq` exiting 2 under
+`set -e`; also the credential scan's own `grep` failing), was stopped by a signal (TERM, INT, HUP), refused a word of
+a command over 4096 bytes under the test lock, refused a command over 65536 bytes (`guard-deploy`), or couldn't
+resolve the path it checks (a symlink loop, a parent that isn't a searchable directory, a newline, a link under `/proc` whose target depends on the process
+that reads it, a path whose resolved form reaches 1024 bytes, an input of more than 4096 bytes, or a path whose link
+targets make the walk exceed 8192 bytes). Claude Code would let the call through on any exit
+other than 2, so the guard blocks.
+Instead: tell the human; the message shows the original exit status, the signal or the path, and the reason above
+it. For a path, check it; otherwise they repair or reinstall the plugin, or fix the environment (for example a
+missing `cat` or `readlink`).
+
+## G-FAIL-06
+Why: a pattern list the guard consults (`defaults/<list>` in the plugin or `.aiops/config/<list>` in the repo) isn't a
+readable regular file: it can't be read (permissions), is a FIFO, a device or a directory (or a link to one), is over
+1 MiB, or its path can't be resolved (a dangling link, a loop, a parent that isn't a searchable directory). Also when
+it holds an extglob operator (`?(`, `*(`, `+(`, `@(`, `!(`, comments included), which bash matches even with
+`shopt extglob` off and can backtrack on until the hook times out, or a pattern with more than two `*`, on which Bash
+3.2 (stock macOS) backtracks the same way, and when the plugin's own `defaults/<list>` is
+missing (a partial install or a wrong `CLAUDE_PLUGIN_ROOT`). Reading it as "no patterns", or waiting on it until the
+hook times out, would let calls through that the list was meant to stop, so the guard blocks instead. An absent
+optional (project) list still means no rule.
+Instead: tell the human; they replace the list with a readable regular file under 1 MiB without extglob operators
+and with at most two `*` per pattern,
+fix its permissions or path, or repair the plugin install. The message names the list.
 
 ## G-BASH-01
 Why: shells nested more than three deep can't be inspected, so the guard can't tell what they write.

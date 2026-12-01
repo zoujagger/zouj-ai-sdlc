@@ -30,8 +30,8 @@ auditable.
 - **Core mechanism:** a deterministic state machine whose state is derived on every call from Markdown artifacts and
   Git, never stored.
 - **Engineering practices:** specification-driven development; a test-first step for each planned change (proof
-  test, see it fail, code, green); `sdlc validate` on every artifact edit and `make check` before work counts as
-  done; a review skill that runs fresh-context reviewer agents; and a human in the loop at every gate
+  test, see it fail, code, green); `sdlc validate` on every artifact edit, and `make check` when Claude stops with
+  uncommitted changes; a review skill that runs fresh-context reviewer agents; and a human in the loop at every gate
   ([details](docs/sdlc.md#engineering-practices)).
 - **Workflow model:** Anthropic's *AI-Native SDLC Playbook* ([playbook mapping](docs/sdlc.md)).
 - **Objective:** more predictable, traceable and auditable AI-assisted development; the local hooks are a deterrent,
@@ -42,7 +42,7 @@ flowchart TD
   A["1 BRAINSTORMING<br/>intent.md"] -->|"✋ Intent Approved NNNN"| B["2 SPECIFICATION<br/>spec.md"]
   B -->|"✋ Spec Approved NNNN"| C["3 PLAN · code read-only<br/>plan.md"]
   C -->|"✋ Plan Approved NNNN"| D["4 EXECUTION · autonomous TDD<br/>code + tests"]
-  D -->|"all steps [x] · make check green"| E["5 PRE-REVIEW<br/>review.md + pr.md"]
+  D -->|"all steps [x]"| E["5 PRE-REVIEW<br/>review.md + pr.md"]
   E -->|"CHANGES_REQUESTED"| D
   E -->|"✋ the human merges"| F(["DONE"])
 ```
@@ -182,11 +182,12 @@ Everything else (the terminal-only install, the parts table, configuration): [do
 | 1 BRAINSTORMING | `/zouj-ai-sdlc:intent "<need>"` | a targeted clarification interview → `.aiops/NNNN-slug/intent.md` (3 to 5 outcomes; it asks you to split anything bigger) | you type **`Intent Approved NNNN`** |
 | 2 SPECIFICATION | `/zouj-ai-sdlc:spec` | `spec.md`: requirements, 3 to 5 ACs, **DB schema, API contracts, security and data-leak flags**, each table and endpoint tagged `[AC-N]` | you type **`Spec Approved NNNN`** |
 | 3 PLAN | `/zouj-ai-sdlc:plan` | `plan.md`: chronological file-by-file steps, risks, test definitions. **Code is read-only** | you type **`Plan Approved NNNN`** |
-| 4 EXECUTION | `/zouj-ai-sdlc:implement` | per step: proof test → see it fail → code → green, on `feat/NNNN-slug`, no questions asked | every step ticked, `make check` green |
+| 4 EXECUTION | `/zouj-ai-sdlc:implement` | per step: proof test → see it fail → code → green, on `feat/NNNN-slug`, no questions asked | every step in `plan.md` is ticked |
 | 5 PRE-REVIEW | `/zouj-ai-sdlc:review` | fresh-context verifier, code-reviewer and security-reviewer → `review.md` (score /100) + `pr.md` | **you** merge (the agent can't) |
 
 `sdlc status` (or `/zouj-ai-sdlc:status`) always shows the state, who it's waiting on, and the exact next step.
-The state is **derived** from the artifacts and git, never stored.
+The state is **derived** from the artifacts and git, never stored. The engine doesn't run the tests: `make check` comes
+from the Stop hook (on uncommitted changes) and CI ([what is enforced](docs/enforcement.md)).
 
 **Small, reviewable specs.** `sdlc validate` warns when a spec has more than 5 ACs and refuses a draft with more than
 8, so an epic gets split before it reaches you. Sections with nothing to change read `None (no changes)`, a flow or a
@@ -203,7 +204,7 @@ Skill and prompt workflows describe a good process and hope the model follows it
 | Enforcement | advice in the context window | hooks that block the tool call (`BLOCKED [G-…]`, `sdlc why <id>`) |
 | Planning states | the model may start coding early | code is read-only until the plan is approved |
 | Where state lives | the conversation | derived from Markdown artifacts and git on every call |
-| Definition of done | the model says so | the Stop hook requires `make check` green |
+| Definition of done | the model says so | with uncommitted changes outside `.aiops/state/` (or a `/fix` test lock), the Stop hook runs `make check` and a failure blocks the stop (`G-STOP-01`); it's skipped on a clean tree and in the cases listed in [what is enforced](docs/enforcement.md) |
 | Audit | none | CI traces every open gate to a signed, single-file approval commit |
 | Drift | a changed plan goes unnoticed | editing an approved artifact re-closes its gate |
 
