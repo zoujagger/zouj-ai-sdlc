@@ -1202,6 +1202,41 @@ class PluginCopyCase(RepoCase):
 
 
 
+class GlobBound(PluginCopyCase):
+    """0023 S3 (R-8, AC-3): a glob over a huge tree, or a deep one that matches nothing, no longer outlives Claude
+    Code's 60 s hook timeout (which lets the call through): guard-bash blocks with G-FAIL-03 naming the glob."""
+
+    def bash(self, command):
+        import time
+
+        t0 = time.monotonic()
+        r = self.guard("guard-bash.sh", {"tool_name": "Bash", "tool_input": {"command": command}}, timeout=60)
+        return r, time.monotonic() - t0
+
+    def test_huge_and_deep_globs_block_fast(self):
+        for command, word in (
+            ("grep -l zz /*/*/*/*/*/*; cat ~/.ssh/id_ed25519", "/*/*/*/*/*/*"),
+            ("cat /*/*/*/*/*/nomatch*", "/*/*/*/*/*/nomatch*"),
+        ):
+            with self.subTest(command=command):
+                r, took = self.bash(command)
+                self.assertIsNotNone(r, f"guard-bash still ran after 60 s: {command}")
+                self.assertLess(took, 10, f"{took:.1f} s: {r.stderr}")
+                self.assertId(r, "zouj-ai-sdlc", "G-FAIL-03")
+                self.assertIn(f"'{word}'", r.stderr)
+                self.assertIn("1,024 directory entries", r.stderr)
+                self.assertIn("narrow the glob", r.stderr)
+
+    def test_a_normal_glob_is_allowed(self):
+        src = self.root / "src"
+        src.mkdir(exist_ok=True)
+        for i in range(50):
+            (src / f"m{i}.py").write_text("x = 1\n")
+        r, _ = self.bash("cat src/*.py")
+        self.assertIsNotNone(r)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+
 class GuardFailClosed(PluginCopyCase):
     """0020 S1 (F8): an unexpected exit of a PreToolUse bash guard (anything but 0 or 2, which Claude Code would treat as
     a non-blocking error and let the call through) becomes exit 2 with G-FAIL-05."""

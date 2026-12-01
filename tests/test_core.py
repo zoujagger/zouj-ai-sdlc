@@ -622,6 +622,190 @@ class Rules(unittest.TestCase):
         self.assertRule(self.write("/tmp/outside-the-repo/x", home=""), "G-FAIL-05")
 
 
+class _CountingScandir:
+    """os.scandir that counts every entry it yields (0023 S3: the walk is bounded, not only its results)."""
+
+    def __init__(self):
+        import os
+
+        self.real, self.count = os.scandir, 0
+
+    def __call__(self, path="."):
+        it = self.real(path)
+        outer = self
+
+        class _It:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                it.close()
+
+            def __iter__(self):
+                for entry in it:
+                    outer.count += 1
+                    yield entry
+
+            def close(self):
+                it.close()
+
+        return _It()
+
+
+class ScanBounds(unittest.TestCase):
+    """0023 S3 (R-8, AC-3): the secret scan's glob walk stops after 1,024 directory entries per glob, and the walk and
+    `ancestor_hit`'s listings read the call's shared deadline (5 s on the lists' clock) on every entry."""
+
+    setUp = Rules.setUp
+    call = Rules.call
+    assertRule = Rules.assertRule
+
+    def scan(self):
+        from sdlc_engine import secret_scan
+
+        return secret_scan
+
+    def tree(self, base):
+        """The walker-vs-glob fixture: hidden names, bracket and `?` names, links (dir, file, broken), a file, a nested
+        tree and an unreadable directory."""
+        import os
+
+        for rel in ("a/x.py", "a/.hid.py", "a/y.txt", ".h/y.py", "b/x.py", "b/sub/z.txt", "b/sub/.z", "c[1]/k.py",
+                    "q?/w.py", "deep/d1/d2/d3/f.py", "locked/in.py"):  # fmt: skip
+            (base / rel).parent.mkdir(parents=True, exist_ok=True)
+            (base / rel).write_text("x\n")
+        (base / "file.txt").write_text("x\n")
+        os.symlink(base / "a", base / "link")
+        os.symlink(base / "a" / "x.py", base / "flink.py")
+        os.symlink(base / "missing", base / "broken")
+        os.symlink(base / "missing", base / "a" / "broken.py")
+        (base / "locked").chmod(0)
+        self.addCleanup((base / "locked").chmod, 0o755)
+
+    def test_walker_equals_glob(self):
+        import glob
+
+        ss = self.scan()
+        base = self.home / "tree"
+        self.tree(base)
+        for pat in ("*", "*/*", "*/*.py", ".*", ".*/*", "*/", "*/sub/", "a/*", "[ab]/*.py", "[!a]*", "?/x.py",
+                    "q[?]/*", "c[[]1]/*", "**", "**/*.py", "*/sub/*", "*/sub", "b/*/z.txt", "*/nomatch*", "broken*",
+                    "*/broken*", "locked/*", "*/../*", "link/*", "deep/*/*/*/*.py", "nothing", "a/x.py", "fl*",
+                    "*/*/", ".*/", "a/.*", "*.txt"):  # fmt: skip
+            with self.subTest(pattern=pat):
+                full = f"{base}/{pat}"
+                self.assertEqual(sorted(ss._walk(full, 10**6, None)), sorted(glob.glob(full)))
+
+    def test_entry_cap(self):
+        from unittest import mock
+
+        from sdlc_engine.core import errors as errs
+
+        ss = self.scan()
+        flat = self.home / "flat"
+        flat.mkdir()
+        for i in range(1024):
+            (flat / f"f{i}").write_text("")
+        self.assertEqual(len(ss._walk(f"{flat}/*", 1024, None)), 1024)  # 1,024 entries traversed: allowed
+        (flat / "one-more").write_text("")
+        with self.assertRaises(errs.ScanBounded) as cm:
+            ss._walk(f"{flat}/*", 1024, None)
+        self.assertEqual((cm.exception.word, cm.exception.limit), (f"{flat}/*", "1,024 directory entries"))
+        self.assertIsInstance(cm.exception, errs.GuardError)
+
+        deep = self.home / "deep"  # 11 + 110 + 1,100 directories, none holding `nomatch*`
+        for i in range(11):
+            for j in range(10):
+                for k in range(10):
+                    (deep / f"d{i}" / f"e{j}" / f"g{k}").mkdir(parents=True)
+        counting = _CountingScandir()
+        with mock.patch.object(ss.os, "scandir", counting), self.assertRaises(errs.ScanBounded) as cm:
+            ss._walk(f"{deep}/*/*/*/nomatch*", 1024, None, word="deep-word")
+        self.assertLessEqual(counting.count, 1025)
+        self.assertEqual((cm.exception.word, cm.exception.limit), ("deep-word", "1,024 directory entries"))
+
+    def test_deadline_per_entry(self):
+        import itertools
+        from unittest import mock
+
+        from sdlc_engine.core import errors as errs
+
+        ss = self.scan()
+        many = self.home / "many"
+        many.mkdir()
+        for i in range(50):
+            (many / f"d{i}").mkdir()
+        start = 1000.0
+        pats = ss.patterns(self.repo)
+        for name, run in (
+            ("walk", lambda: ss._walk(f"{many}/*", 1024, start + 5, word="w")),
+            ("ancestor_hit", lambda: ss.ancestor_hit(str(many), str(self.repo), pats, deadline=start + 5, word="w")),
+        ):
+            with self.subTest(name):
+                clock = itertools.chain([start] * 5, itertools.repeat(start + 5.001))  # 5 entries in time, then late
+                counting = _CountingScandir()
+                with mock.patch.object(ss, "_now", side_effect=lambda: next(clock)), mock.patch.object(
+                    ss.os, "scandir", counting
+                ), self.assertRaises(errs.ScanBounded) as cm:
+                    run()
+                self.assertEqual((cm.exception.word, cm.exception.limit), ("w", "5 s"))
+                self.assertLessEqual(counting.count, 6)  # on the next entry, not after the listing
+
+    def test_scan_deadline_shares_the_lists_clock(self):
+        import time
+        from unittest import mock
+
+        from sdlc_engine.core import errors as errs
+        from sdlc_engine.core import lists
+
+        ss = self.scan()
+        self.assertIs(ss._now, time.monotonic)  # the clock ListSet's 10 s deadline reads
+        self.assertEqual(ss.SCAN_SECONDS, 5)
+        before = time.monotonic()
+        ls = lists.ListSet(str(self.plugin), str(self.repo))
+        self.assertTrue(before <= ls.started <= time.monotonic())
+        self.assertEqual(ls._stop, ls.started + lists.DEADLINE)
+        (self.repo / "src" / "b.py").write_text("x\n")
+        pats = ss.patterns(self.repo)
+        for offset, raises in ((4.999, False), (5.001, True)):  # the default deadline is pats.started + 5
+            with self.subTest(offset=offset), mock.patch.object(ss, "_now", return_value=pats.started + offset):
+                if raises:
+                    with self.assertRaises(errs.ScanBounded):
+                        ss.check_shell("cat src/*.py", str(self.repo), str(self.repo), pats)
+                else:
+                    self.assertIsNone(ss.check_shell("cat src/*.py", str(self.repo), str(self.repo), pats))
+
+    def test_grep_and_glob_bounded(self):
+        from unittest import mock
+
+        from sdlc_engine.core import errors as errs
+        from sdlc_engine.core import model as m
+
+        ss = self.scan()
+        far = self.home / ("a" * 150) / ("b" * 150)  # outside the repo: the scan lists it (ancestor_hit)
+        far.mkdir(parents=True)
+        (far / "f.txt").write_text("x\n")
+        for tool_paths in ([(str(far), "search-root")], [(str(far), "search-root"), ("*", "glob")]):  # Grep, Glob
+            with self.subTest(paths=tool_paths), mock.patch.object(ss, "_now", return_value=float("inf")):
+                d = self.call("search", tool_paths)
+                self.assertRule(d, "G-FAIL-03")
+                self.assertEqual(d.hook, "zouj-ai-sdlc")
+                self.assertIn(m.short(str(far)), d.reason)
+                self.assertIn("…", d.reason)  # the word is cut to 200 bytes
+                self.assertIn("5 s", d.reason)
+                self.assertIn("narrow the glob", d.procedure)
+        bounded = errs.ScanBounded("/*/*/*/*/*/*", "1,024 directory entries")
+        with mock.patch.object(ss, "check_search", side_effect=bounded):
+            d = self.call("search", [(str(far), "search-root")])
+        self.assertRule(d, "G-FAIL-03")
+        self.assertIn("'/*/*/*/*/*/*'", d.reason)
+        self.assertIn("1,024 directory entries", d.reason)
+        self.assertIn("BLOCKED [G-FAIL-03] by zouj-ai-sdlc:", d.message())
+        self.assertIn("sdlc why G-FAIL-03", d.message())
+        # a small search outside the repo is still allowed in time
+        self.assertRule(self.call("search", [(str(far), "search-root")]), None)
+
+
 class Adapter(unittest.TestCase):
     """S7 (AC-2, AC-3): the Claude Code adapter: hook JSON → ToolCall → decide() → exit status and stderr."""
 
