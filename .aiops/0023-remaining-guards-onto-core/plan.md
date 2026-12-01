@@ -57,7 +57,21 @@ on 200,000 generated commands (two seeds, five patterns) and took ≤ 0.06 s on 
 > 0.2 s on 64 KB adversarial inputs. Latency medians here (30 runs): guard-bash 53.5 ms, guard-deploy 26.7 ms,
 guard-tests (lock off) 13.5 ms, guard-read (0022 adapter) 38.6 ms, `engine.sh pre-bash` 95.8 ms; a bare
 `python3 -I` that parses the payload and tests the lock file takes 23.4 ms (`-I -S`: 21.1 ms). So guard-tests with the
-lock off can't match `main` alone once python parses first (R-11); see Risks and the first stress-test question.
+lock off can't match `main` alone once python parses first (R-11); see Risks and the stress-test decisions below.
+
+**Stress-test decisions** (zoujagger, 2026-12-01):
+1. **guard-tests latency (R-12):** judged against the slowest parallel Edit/Write hook (`engine.sh pre-edit`, ~96 ms
+   here), as the spec allows for guard-deploy; guard-tests alone is still measured and both figures are logged. No
+   shell lock pre-check: R-11's `G-FAIL-02` tightening stays.
+2. **Rollback of the 1,024-entry glob bound:** ship it. S3 stays its own commit (code and its tests only), so
+   `git revert <S3 sha>` rolls back the bound alone without touching the move; no configurable limit (it would be an
+   agent-reachable way to weaken the bound). Watch `sdlc feedback` for `G-FAIL-03` false positives.
+3. **Differentials under Bash 3.2:** S15 also runs S4's deploy and S6's bash regex differentials inside the
+   `bash:3.2` image; any case where bash matches and Python doesn't is a defect, fixed by widening the Python side to
+   the stricter form and logged. Collation-dependent ranges in other locales are covered by "stricter or equal"
+   reasoning only.
+4. **NotebookEdit under the test lock:** closed here. guard-tests also checks `notebook_path` (fail-open on `main`),
+   as 0022 did for guard-files; stricter, logged under R-11, with a unit and a corpus case (S5, S7).
 
 ## Steps
 - [ ] **S1**: Record guard-bash, guard-deploy and guard-tests on `main` into the parity corpus (R-1).
@@ -180,7 +194,8 @@ lock off can't match `main` alone once python parses first (R-11); see Risks and
       lock file named as written, through `..`, `//` and the `src/t`-style link → `G-TEST-01`; a test path in each
       of the three forms → `G-TEST-02` with today's three-line message; production code → allow; an empty path →
       checked as today (rel `""`); a loop, newline or `/proc` link → `G-FAIL-05` with today's note line; a
-      `test-paths` directory → `G-FAIL-06`; a project `test-paths` entry matches.
+      `test-paths` directory → `G-FAIL-06`; a project `test-paths` entry matches; a NotebookEdit call whose
+      `notebook_path` is a test path → `G-TEST-02` (stress-test decision 4).
     - `lib/sdlc_engine/core/rules/common.py` (modify): `test_lock(root)` and `test_path_hit(lists, rel)` (plugin list
       required, project optional), shared with S6.
     - `lib/sdlc_engine/core/rules/tests.py` (create): `guard-tests.sh:36-77` over `paths.real_path`/`lexical_path`.
@@ -216,14 +231,16 @@ lock off can't match `main` alone once python parses first (R-11); see Risks and
       as `python3 -I`; `test_bad_json` covers `bash`, `deploy`, `tests`; `test_maps_the_payload` checks Bash →
       `shell` (`content` the command as `json_get` printed it, a non-string as JSON; `cwd` the payload's `cwd`, else
       the project root), `mcp__*` → `mcp` (`content` compact JSON, non-ASCII kept, `tool` set), anything else →
-      `other`, guard-tests' `file_path` only (NotebookEdit's `notebook_path` is not read, as on `main`);
+      `other`, guard-tests' `file_path` and NotebookEdit's `notebook_path` (as 0022's guard-files adapter maps it);
       `test_imports_stay_light`: a Bash allow loads neither `sdlc_engine.rules`, `.machine`, `.cli` nor `.guards`; a
       guard-deploy call loads no `secret_scan`, `shell` or `core.lists`; guard-tests with the lock off loads no
       `core.paths` or `core.lists`.
     - `lib/sdlc_engine/adapters/claude_code.py` (modify): `HOOKS` gains `bash`, `deploy`, `tests`; `to_call` per hook.
   - **Test first:** the widened corpus run and the new mapping cases fail (`bash` is an unknown guard today).
   - **Logged as stricter:** guard-tests now parses the payload first, so unparseable input with the lock off is
-    `G-FAIL-02` where `main` allowed it unread (R-11, decided).
+    `G-FAIL-02` where `main` allowed it unread (R-11, decided); and under the lock it reads NotebookEdit's
+    `notebook_path`, which `main` never read (stress-test decision 4), with a corpus entry recorded on `main` as
+    allowed and updated to `G-TEST-02` in this commit.
   - Covers: AC-1
 - [ ] **S8**: Replace `guard-bash.sh`, `guard-deploy.sh` and `guard-tests.sh` with thin adapters (R-6).
   - **Files:**
@@ -242,8 +259,8 @@ lock off can't match `main` alone once python parses first (R-11); see Risks and
     `G-FAIL-04`). The corpus (all entries), `Ids`, `Allowance`, `Env*`, `TestLockForms`' verdict tests,
     `MessagesAndScan`, `SecretScanLists`, `RealPath`'s guard calls and `test_playbook` stay green unchanged.
   - **Commands:** the R-12 latency medians (20 payloads each, branch against a `main` worktree in the scratchpad);
-    a miss stops the step: profile the import path first (0022 S10's fix), then apply the decision recorded for the
-    first stress-test question.
+    a miss stops the step: profile the import path first (0022 S10's fix); guard-deploy and guard-tests are then
+    judged against the slowest parallel hook of their matcher (stress-test decision 1), both figures logged.
   - A corpus entry where `main` allows and the core blocks ships as stricter: its expectation is updated in the same
     commit and logged; a looser one is a defect.
   - Covers: AC-1, AC-2
@@ -360,10 +377,12 @@ lock off can't match `main` alone once python parses first (R-11); see Risks and
   - **Commands:**
     - `make check` three times; `make validate`;
     - the shell-adapter, parity, core, `GlobBound`, `InnerLoop*` and `PathologicalLists` tests under a throwaway image
-      `FROM bash:3.2` with `apk add python3 git make` (uid 65534) and under bash 5;
+      `FROM bash:3.2` with `apk add python3 git make` (uid 65534) and under bash 5, including S4's
+      `Deploy::test_scanner_equals_bash` and S6's `BashRule::test_regexes_equal_bash` against Bash 3.2's `[[ =~ ]]`
+      (stress-test decision 3);
     - latency (R-12): medians of 20 Bash payloads through guard-bash and guard-deploy, and of 20 Write payloads through
-      guard-tests with the lock off and on, branch against a `main` worktree in the scratchpad, same machine; for a
-      hook over `main`, the measure the human chose for the first stress-test question;
+      guard-tests with the lock off and on, branch against a `main` worktree in the scratchpad, same machine; a hook
+      over `main` alone is judged against the slowest parallel hook of its matcher (stress-test decision 1);
     - AC-3's two commands through `guard-bash.sh` and a Grep with `path: /`, `glob: */*/*/*/*/*`, timed on the branch
       and on `main`;
     - the corpus (old and new entries) through the scripts and through the adapter;
@@ -376,10 +395,10 @@ lock off can't match `main` alone once python parses first (R-11); see Risks and
 | Risk | Likelihood | Impact | Mitigation |
 |---|---|---|---|
 | A parity gap lets a secret read, force-push or production deploy through (always-on guards) | medium | high | S1's corpus is recorded on `main` and green before anything moves; it holds every rule id, both setups, the allowance and lock forms; S4/S6 prove every pattern against bash; a looser corpus result is a defect, never a log entry |
-| guard-tests with the lock off can't reach `main`'s 13.5 ms once python parses first (planning probe: 21-23 ms for a bare `python3 -I` that only parses) | high | medium: R-12 fails as written | measured in S8 at once; options for the human (first stress-test question): judge it as the slowest of the parallel Edit/Write hooks (`engine.sh pre-edit` ~96 ms), as the spec already allows for guard-deploy, or a shell lock pre-check that gives up R-11's `G-FAIL-02` for the lock off |
+| guard-tests with the lock off can't reach `main`'s 13.5 ms once python parses first (planning probe: 21-23 ms for a bare `python3 -I` that only parses) | high | medium: R-12 fails as written | measured in S8 at once; decided (stress-test 1): judged against the slowest parallel Edit/Write hook (`engine.sh pre-edit` ~96 ms), as the spec allows for guard-deploy; both figures logged; no shell pre-check |
 | The deploy scanner differs from bash on a form the generator doesn't produce | low | high: fail-open on production | the bridging case is explicit; 20,000 generated commands per pattern under two locales plus the corpus; the reference strings are kept; S15 repeats the differential under Bash 3.2 |
 | Bash's ERE and Python `re` differ on a guard-bash class in some locale (`[a-z]` collation, multi-byte `.`) | low | medium | S6's differential under `C` and `C.UTF-8` and S15 under Bash 3.2 (musl); any case where bash matches and Python doesn't is widened to the stricter form and logged |
-| The 1,024-entry glob bound blocks normal work (`cat src/*.py` in a big directory, `rm build/*`) | medium | medium: friction, `G-FAIL-03` isn't allowable | harmless commands (`ls`, `echo`, …) are never expanded; the message names the glob and says to narrow it; S3 is its own commit, revertable alone; watch `sdlc feedback` |
+| The 1,024-entry glob bound blocks normal work (`cat src/*.py` in a big directory, `rm build/*`) | medium | medium: friction, `G-FAIL-03` isn't allowable | harmless commands (`ls`, `echo`, …) are never expanded; the message names the glob and says to narrow it; decided (stress-test 2): ship, S3 is its own commit so `git revert <S3 sha>` rolls back the bound alone; no configurable limit; watch `sdlc feedback` |
 | The walker differs from `glob.glob` (hidden names, brackets, broken links), changing a secret decision | low | high | `test_walker_equals_glob` on a fixture tree; the corpus and `SecretScanLists` stay green |
 | python3 becomes the single point of failure for Bash calls, MCP deploy tools and the inner loop; a broken python3 loops the Stop hook | medium | high | every adapter blocks with `G-FAIL-04`/`G-FAIL-05`; the inner-loop adapters test `.aiops/` in shell first; stop-verify lets `"stop_hook_active": true` through in shell (S11 tests it with a broken python3) |
 | Deleting `lib.sh` drops the only check that `core/paths.py` still agrees with bash's path rules | medium | low | S12 records `lib.sh`'s results before deletion and the core is held to them; the call-site tests through the hooks stay |
