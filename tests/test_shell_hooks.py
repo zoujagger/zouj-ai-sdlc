@@ -1790,6 +1790,156 @@ class InnerLoop(PluginCopyCase):
                 self.assertEqual((r.returncode, r.stderr), (2, STOP_HEAD + "---\n" + self.expect("check")))
 
 
+class InnerLoopAdapters(PluginCopyCase):
+    """0023 S11 (R-7, AC-2): post-edit-format.sh and stop-verify.sh are thin fail-closed adapters over
+    adapters/claude_code.py: no lib.sh, no jq; dormant without .aiops/ before python3 is needed; in an initialized repo
+    no python3, or one exiting other than 0 or 2, blocks with G-FAIL-04 and a signal with G-FAIL-05. stop-verify's
+    loop guard: when the engine can't run, a payload showing `"stop_hook_active": true` lets the stop through."""
+
+    SCRIPTS = ("post-edit-format.sh", "stop-verify.sh")
+    hook_env = InnerLoop.hook_env
+    hook = InnerLoop.hook
+    no_system_python = ShellAdapters.no_system_python
+    py_stub = ShellAdapters.py_stub
+
+    def setUp(self):
+        super().setUp()
+        self.log = pathlib.Path(self._plug.name) / "make.log"
+        (self.root / "Makefile").write_text(inner_makefile(format="fail", lint="fail", check="fail"))
+        (self.root / "src" / "app.py").write_text("x = 2\n")  # a changed tree: the real engine would block
+
+    def bare_path(self):
+        """A PATH with no python3 (and no make): only what the shell part needs."""
+        import shutil
+
+        d = pathlib.Path(self._plug.name) / "nopython"
+        d.mkdir(exist_ok=True)
+        for tool in ("bash", "cat", "dirname", "git", "head"):
+            found = shutil.which(tool, path=self.env.get("PATH"))
+            if found and not (d / tool).exists():
+                os.symlink(found, d / tool)
+        return str(d)
+
+    def test_scripts_are_thin(self):
+        for name in self.SCRIPTS:
+            with self.subTest(name):
+                text = (HOOKS / name).read_text()
+                self.assertLessEqual(len(text.splitlines()), 25)
+                self.assertNotIn("lib.sh", text)
+                self.assertNotIn("jq", text)
+                self.assertIn("sdlc_engine.adapters.claude_code", text)
+                self.assertIn('"$py" -I', text)  # no cwd, PYTHONPATH or user site
+                self.assertIn(f"g={name.removesuffix('.sh')}\n", text)
+                self.assertRegex(text, r'"\$plugin/lib" ' + name.removesuffix(".sh") + r"\n")
+                self.assertNotRegex(text, r"=~ *[^ $]")  # CLAUDE.md rule 3: regexes in variables, never inline
+        text = (HOOKS / "stop-verify.sh").read_text()
+        self.assertIn("""='"stop_hook_active"[[:space:]]*:[[:space:]]*true'\n""", text)
+        self.assertRegex(text, r"=~ \$\w+")
+
+    def test_dormant_without_aiops_needs_no_python(self):
+        import shutil
+
+        shutil.rmtree(self.root / ".aiops")  # untracked in this fixture: not initialized
+        self.assertEqual(git(self.root, "ls-files", "--", ".aiops"), "")
+        for name in self.SCRIPTS:
+            with self.subTest(name):
+                self.no_system_python(name)
+                r = self.hook(name, extra={"PATH": self.bare_path(), "SDLC_HOOK_PROFILE": "strict"})
+                self.assertEqual((r.returncode, r.stderr), (0, ""))
+
+    def test_no_python_blocks(self):
+        for name in self.SCRIPTS:
+            with self.subTest(name):
+                self.no_system_python(name)
+                r = self.hook(name, extra={"PATH": self.bare_path()})
+                self.assertId(r, name.removesuffix(".sh"), "G-FAIL-04")
+                self.assertIn("python3 >= 3.9", r.stderr)
+
+    def test_failing_python_blocks(self):
+        for status in (1, 3, 127):
+            for name in self.SCRIPTS:
+                with self.subTest(name, status=status):
+                    self.no_system_python(name)
+                    self.py_stub(f"exit {status}")
+                    r = self.hook(name)
+                    self.assertId(r, name.removesuffix(".sh"), "G-FAIL-04")
+                    self.assertIn(f"(exit {status})", r.stderr)
+
+    def test_only_the_engines_status_passes(self):
+        for status in (0, 2):
+            for name in self.SCRIPTS:
+                with self.subTest(name, status=status):
+                    self.no_system_python(name)
+                    self.py_stub(f"echo engine-says >&2; exit {status}")
+                    r = self.hook(name)
+                    self.assertEqual((r.returncode, r.stderr), (status, "engine-says\n"))
+
+    def test_the_payload_reaches_the_engine(self):
+        self.no_system_python("stop-verify.sh")
+        (self.stubs / "python3").write_text('#!/bin/sh\ncat > "$INNER_LOG"\n')
+        (self.stubs / "python3").chmod(0o755)
+        payload = '{"stop_hook_active": true, "session_id": "s"}'
+        self.assertEqual(self.hook("stop-verify.sh", stdin=payload).returncode, 0)
+        self.assertEqual(self.log.read_text(), payload)
+
+    def test_stop_loop_guard_with_a_broken_python(self):
+        """A broken python3 can't read stop_hook_active, so the shell does: the second stop goes through."""
+        for status in (1, 127):
+            self.no_system_python("stop-verify.sh")
+            self.py_stub(f"exit {status}")
+            for stdin in ('{"stop_hook_active": true}', '{"session_id": "s", "stop_hook_active" :\n  true}',
+                          '{"stop_hook_active":true}'):  # fmt: skip
+                with self.subTest("second stop passes", status=status, stdin=stdin):
+                    r = self.hook("stop-verify.sh", stdin=stdin)
+                    self.assertEqual(r.returncode, 0, r.stderr)
+            for stdin in ('{"stop_hook_active": false}', "{}", "", '{"stop_hook_active": "true"}'):
+                with self.subTest("first stop blocks once", status=status, stdin=stdin):
+                    self.assertId(self.hook("stop-verify.sh", stdin=stdin), "stop-verify", "G-FAIL-04")
+        with self.subTest("no python3 at all"):
+            r = self.hook("stop-verify.sh", stdin='{"stop_hook_active": true}', extra={"PATH": self.bare_path()})
+            self.assertEqual(r.returncode, 0, r.stderr)
+        with self.subTest("post-edit-format has no such pass"):
+            self.no_system_python("post-edit-format.sh")
+            r = self.hook("post-edit-format.sh", stdin='{"stop_hook_active": true}')
+            self.assertId(r, "post-edit-format", "G-FAIL-04")
+
+    def test_signal_blocks(self):
+        import signal
+        import time
+
+        for name in self.SCRIPTS:
+            for sig in ("TERM", "INT", "HUP"):
+                with self.subTest(name, sig=sig):
+                    self.no_system_python(name)
+                    self.py_stub("sleep 1; exit 0")
+                    proc = subprocess.Popen(
+                        ["bash", str(self.plugin / "hooks" / name)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE, text=True, env=self.hook_env(), cwd=self.root, start_new_session=True,
+                    )  # fmt: skip
+                    proc.stdin.write("{}")
+                    proc.stdin.close()
+                    time.sleep(0.4)
+                    proc.send_signal(getattr(signal, f"SIG{sig}"))
+                    try:
+                        proc.wait(timeout=15)
+                    except subprocess.TimeoutExpired:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                        proc.wait()
+                        self.fail(f"{name} still running 15 s after SIG{sig}")
+                    err = proc.stderr.read()
+                    proc.stdout.close()
+                    proc.stderr.close()
+                    self.assertEqual(proc.returncode, 2, err)
+                    self.assertIn(f"stopped by a signal ({sig})", err)
+                    self.assertIn(f"BLOCKED [G-FAIL-05] by {name.removesuffix('.sh')}", err)
+
+    def test_missing_adapter_module_blocks(self):
+        (self.plugin / "lib" / "sdlc_engine" / "adapters" / "claude_code.py").write_text("raise SystemExit(7)\n")
+        for name in self.SCRIPTS:
+            with self.subTest(name):
+                self.assertId(self.hook(name), name.removesuffix(".sh"), "G-FAIL-04")
+
+
 class PathologicalLists(PluginCopyCase):
     """0022 S11 (review round 1 HIGH): an agent-written project secret-paths list of long POSIX-class patterns made the
     Python matcher outlive Claude Code's 60 s hook timeout, which lets the call through. With such a list, the security
