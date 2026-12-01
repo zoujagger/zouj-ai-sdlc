@@ -68,20 +68,42 @@ class Port(unittest.TestCase):
         def broken(c):
             raise ZeroDivisionError("boom")
 
-        d = port.decide(call(), rules={"read": broken})
+        d = port.decide(call(), rules={("guard-read", "read"): broken})
         self.assertEqual(d.rule_id, "G-FAIL-05")
         self.assertIn("ZeroDivisionError: boom", d.reason)
         self.assertIn("by guard-read:", d.message())
         self.assertEqual(port.decide(call(action="unknown"), rules={}).rule_id, "G-FAIL-05")
 
     def test_decide_returns_the_rules_decision(self):
-        allow = port.decide(call(), rules={"read": lambda c: model.ALLOW})
+        allow = port.decide(call(), rules={("guard-read", "read"): lambda c: model.ALLOW})
         self.assertTrue(allow.allowed)
 
         def raises_list(c):
             raise errors.ListUnusable("toolchain-paths")
 
-        self.assertEqual(port.decide(call(), rules={"read": raises_list}).rule_id, "G-FAIL-06")
+        self.assertEqual(port.decide(call(), rules={("guard-read", "read"): raises_list}).rule_id, "G-FAIL-06")
+
+    def test_rules_are_keyed_by_hook_and_action(self):
+        """0023 S4 (R-5): two guards decide the same Bash call, so a rule is found by (hook, action)."""
+        seen = []
+        rules = {
+            ("guard-deploy", "shell"): lambda c: seen.append("deploy") or model.ALLOW,
+            ("guard-bash", "shell"): lambda c: seen.append("bash") or model.ALLOW,
+        }
+        self.assertTrue(port.decide(call("shell", hook="guard-deploy"), rules=rules).allowed)
+        self.assertTrue(port.decide(call("shell", hook="guard-bash"), rules=rules).allowed)
+        self.assertEqual(seen, ["deploy", "bash"])
+        unknown = port.decide(call("shell", hook="guard-tests"), rules=rules)
+        self.assertEqual(unknown.rule_id, "G-FAIL-05")
+        self.assertIn("by guard-tests:", unknown.message())
+        # the default table: 0022's entries and guard-deploy's three actions
+        for key in (("guard-read", "read"), ("guard-read", "search"), ("guard-files", "write"),
+                    ("guard-deploy", "shell"), ("guard-deploy", "mcp"), ("guard-deploy", "other")):  # fmt: skip
+            self.assertIn(key, port.RULES)
+        self.assertEqual(port.decide(call("read", hook="guard-files")).rule_id, "G-FAIL-05")
+        self.assertEqual(port.decide(call("write", hook="guard-read")).rule_id, "G-FAIL-05")
+        self.assertTrue(port.decide(call("other", hook="guard-deploy")).allowed)
+        self.assertEqual(call().tool, "")
 
     def test_core_reads_no_harness_shape(self):
         """No module under core/ knows Claude Code's payload or reads the environment (spec R-1)."""
@@ -1009,6 +1031,225 @@ class Payloads(unittest.TestCase):
             rc, _, out = self.run_main("files", {"tool_name": "NotebookEdit", "tool_input": empty})
             self.assertEqual(rc, 0, out)
         self.assertEqual(self.run_main("files", nb("src/n.ipynb"))[0], 0)
+
+
+DEPLOY_SH = ROOT / "hooks" / "guard-deploy.sh"
+EXTRA_TOKENS = ("prod", "production", "prodx", "prd", "live", "PROD", ";", "&", "|", " ", "-", "x", "é")
+DEPLOY_PROCEDURE = (
+    "Reason: production is a human gate. The agent stops at staging.\n"
+    "Procedure: run /zouj-ai-sdlc:deploy to produce the handoff note; a named approver then approves the 'production'\n"
+    "environment in the GitHub 'deploy' workflow, or runs 'make deploy ENV=prod' themselves."
+)
+
+
+def _bash_says(regex, lines, locale):
+    """bash's own `[[ $l =~ $R ]]` status on each line (0 match, 1 no match, 2 a bad regex), one process per call."""
+    import os
+    import subprocess
+
+    script = 'while IFS= read -r l; do [[ $l =~ $R ]]; echo $?; done'
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LC_ALL": locale, "R": regex}
+    data = "".join(line + "\n" for line in lines).encode("utf-8", "surrogateescape")
+    r = subprocess.run(["bash", "-c", script], input=data, capture_output=True, env=env, check=True)
+    return [int(x) for x in r.stdout.split()]
+
+
+def _generated(pieces, rnd, n):
+    """n commands built from a pattern's literals and EXTRA_TOKENS: most follow the pattern's order with noise between
+    its pieces (near misses), the rest are random words."""
+    lits = sorted({w for groups, _ in pieces for g in groups for w in g})
+    pool = lits + list(EXTRA_TOKENS)
+    out = []
+    for _ in range(n):
+        words = []
+        if rnd.random() < 0.3:
+            words = [rnd.choice(pool) for _ in range(rnd.randint(1, 12))]
+        else:
+            for groups, bound in pieces:
+                words += [rnd.choice(pool) for _ in range(rnd.choice((0, 0, 1, 2)))]
+                if rnd.random() < 0.9:
+                    words += [rnd.choice(g) for g in groups]
+                    if bound and rnd.random() < 0.8:
+                        words.append(rnd.choice(EXTRA_TOKENS))
+            words += [rnd.choice(pool) for _ in range(rnd.choice((0, 1, 2)))]
+        out.append("".join(words))
+    return out
+
+
+class Deploy(unittest.TestCase):
+    """0023 S4 (AC-1, R-4): guard-deploy's rule in the core; its five patterns and P are evaluated by a linear
+    scanner proven equal to bash's `[[ =~ ]]`."""
+
+    GENERATED = 20000  # per pattern
+
+    @classmethod
+    def setUpClass(cls):
+        from sdlc_engine.core.rules import deploy
+
+        cls.deploy = deploy
+
+    def decide(self, action, content, tool=""):
+        return port.decide(call(action, content=content, hook="guard-deploy", tool=tool))
+
+    def corpus_commands(self):
+        import json
+
+        sys.path.insert(0, str(ROOT / "tests"))
+        import guard_corpus
+
+        out = set()
+        for e in json.loads(guard_corpus.FIXTURE.read_text()):
+            ti = (e.get("payload") or {}).get("tool_input")
+            if isinstance(ti, dict) and isinstance(ti.get("command"), str):
+                c = self.deploy.normalise(ti["command"])
+                if len(c.encode("utf-8", "surrogateescape")) <= self.deploy.MAX_BYTES:
+                    out.add(c)
+        return sorted(out)
+
+    def test_constants_are_the_scripts_patterns(self):
+        d = self.deploy
+        src = DEPLOY_SH.read_text()
+        self.assertIn(f"\nP='{d.P}'\n", src)
+        for name, text in (("re_make", d.RE_MAKE), ("re_wf", d.RE_WF), ("re_tools", d.RE_TOOLS),
+                           ("re_tools2", d.RE_TOOLS2), ("re_vercel", d.RE_VERCEL)):  # fmt: skip
+            self.assertIn(f'\n  {name}="{text}"\n', src)
+        self.assertIn('for re in "$re_make" "$re_wf" "$re_tools" "$re_tools2" "$re_vercel"; do', src)
+        expanded = tuple(t.replace("${P}", d.P) for t in (d.RE_MAKE, d.RE_WF, d.RE_TOOLS, d.RE_TOOLS2, d.RE_VERCEL))
+        self.assertEqual(tuple(regex for regex, _ in d.PATTERNS), expanded)  # the script's order
+
+    def test_scanner_equals_bash(self):
+        import random
+        from concurrent.futures import ThreadPoolExecutor
+
+        d = self.deploy
+        corpus = self.corpus_commands()
+        self.assertGreater(len(corpus), 300)
+        jobs = []
+        for i, (regex, parts) in enumerate(d.PATTERNS + ((d.P, d.P_PARTS),)):
+            lines = corpus + _generated(d.pieces(regex), random.Random(4023 + i), self.GENERATED)
+            for locale in ("C", "C.UTF-8"):
+                jobs.append((regex, parts, lines, locale))
+        with ThreadPoolExecutor(max_workers=12) as pool:
+            said = list(pool.map(lambda j: _bash_says(j[0], j[2], j[3]), jobs))
+        scanner_only = []
+        for (regex, parts, lines, locale), rcs in zip(jobs, said):
+            with self.subTest(regex=regex, locale=locale):
+                self.assertEqual(len(rcs), len(lines))
+                self.assertNotIn(2, rcs)
+                got = [d.scan(parts, line) for line in lines]
+                missed = [line for line, rc, g in zip(lines, rcs, got) if rc == 0 and not g]
+                self.assertEqual(missed[:5], [], f"bash matches, the scanner doesn't ({len(missed)})")
+                scanner_only += [(regex, locale, line) for line, rc, g in zip(lines, rcs, got) if rc == 1 and g]
+                hits = sum(got[len(corpus):])
+                self.assertGreater(hits, self.GENERATED // 20)  # the generated commands reach both outcomes
+                self.assertLess(hits, self.GENERATED - self.GENERATED // 20)
+        for regex, locale, line in scanner_only[:20]:  # stricter than bash: listed for the Deviation log
+            print(f"scanner-only match ({locale}) {regex!r}: {line!r}", file=sys.stderr)
+        self.assertEqual(scanner_only, [])
+
+    def test_p_bridges_a_delimiter(self):
+        d = self.deploy
+        tools2 = d.PATTERNS[3][1]
+        for text, want in (("kubectl prod;apply", True), ("kubectl prod live;apply", True),
+                           ("kubectl prodx;apply", False), ("kubectl prod;x;apply", False),
+                           ("kubectl prod|helm up", True), ("kubectl live& install", True)):  # fmt: skip
+            with self.subTest(text):
+                self.assertEqual(d.scan(tools2, d.normalise(text)), want)
+                self.assertEqual(_bash_says(d.PATTERNS[3][0], [d.normalise(text)], "C"), [0 if want else 1])
+                self.assertEqual(self.decide("shell", text).rule_id, "G-DEPLOY-01" if want else None)
+
+    def test_worst_case_is_linear(self):
+        import time
+
+        d = self.deploy
+        for unit in ("az up ", "kubectl prod;", "kubectl prodx ", "fly ;up prod", "make "):
+            raw = (unit + ("deploy " * 10000 if unit == "make " else unit * 12000))[:65535]
+            if raw.endswith(" "):
+                raw = raw[:-1] + "x"
+            with self.subTest(unit):
+                self.assertEqual(len(d.normalise(raw).encode()), 65536)
+                t = time.monotonic()
+                dec = self.decide("shell", raw)
+                spent = time.monotonic() - t
+                self.assertIn(dec.rule_id, (None, "G-DEPLOY-01"))
+                self.assertLess(spent, 1.0)
+
+    def test_bound_and_messages(self):
+        d = self.deploy
+        # the normalisation the corpus pins
+        self.assertEqual(d.normalise("make  deploy\tENV=prod\n\n"), "make deploy ENV=prod ")
+        self.assertEqual(d.normalise("make deploy ENV=\"pr\\o'd\""), "make deploy ENV=prod ")
+        self.assertEqual(d.normalise("a \x00 b\x00"), "a  b ")
+        self.assertEqual(d.normalise("a \" b"), "a  b ")
+        self.assertEqual(d.normalise("\v\f\r x"), " x ")
+        self.assertEqual(d.normalise(""), " ")
+        # the bound: 65,536 normalised bytes are checked, 65,537 are refused before any pattern
+        self.assertIsNone(self.decide("shell", "x" * 65535).rule_id)
+        self.assertIsNone(self.decide("shell", "é" * 32767 + "x").rule_id)
+        over = self.decide("shell", "x" * 65536)
+        self.assertEqual(
+            over.message(),
+            "BLOCKED [G-FAIL-05] by guard-deploy: the command is too long to check (over 65536 bytes), so it fails "
+            "closed.\nProcedure: split the command, or write long content to a file with the Write tool first. "
+            "(details: `sdlc why G-FAIL-05`)\n",
+        )
+        self.assertEqual(self.decide("shell", "make deploy ENV=prod " + "é" * 32760).rule_id, "G-FAIL-05")
+        # G-DEPLOY-01 quotes the normalised command, trailing space kept, cut to 200 bytes
+        self.assertEqual(
+            self.decide("shell", "make deploy ENV='prod'").message(),
+            "BLOCKED [G-DEPLOY-01] by guard-deploy: 'make deploy ENV=prod ' targets production.\n"
+            + DEPLOY_PROCEDURE + " (details: `sdlc why G-DEPLOY-01`)\n",
+        )
+        long = "make deploy ENV=prod " + "é" * 300
+        first = self.decide("shell", long).message().splitlines()[0]
+        self.assertEqual(first, f"BLOCKED [G-DEPLOY-01] by guard-deploy: '{model.short(d.normalise(long))}' targets production.")
+        self.assertTrue(first.endswith("é…' targets production."))
+        self.assertIsNone(self.decide("shell", "make deploy ENV=staging").rule_id)
+        self.assertIsNone(self.decide("shell", "").rule_id)
+        # MCP: the arguments lowercased, ASCII only (the Kelvin sign U+212A stays, and isn't a-z)
+        mcp = self.decide("mcp", '{"env":"PROD"}', tool="mcp__x__deploy")
+        self.assertEqual(
+            mcp.message(),
+            "BLOCKED [G-DEPLOY-02] by guard-deploy: MCP tool mcp__x__deploy targets production.\n"
+            + DEPLOY_PROCEDURE + " (details: `sdlc why G-DEPLOY-02`)\n",
+        )
+        self.assertEqual(self.decide("mcp", '{"env":"prodK"}', tool="mcp__a__deploy").rule_id, "G-DEPLOY-02")
+        self.assertEqual(self.decide("mcp", "LIVE\n", tool="mcp__a__deploy").rule_id, "G-DEPLOY-02")
+        for allowed in ('{"env":"reproduce"}', '{"env":"staging"}', "", '{"env":"Prodx"}'):
+            self.assertIsNone(self.decide("mcp", allowed, tool="mcp__a__deploy").rule_id, allowed)
+        # any other tool is allowed as today
+        self.assertTrue(self.decide("other", "make deploy ENV=prod", tool="Write").allowed)
+
+    def test_corpus_through_the_rule(self):
+        """Each recorded guard-deploy payload, mapped as the adapter will (S7), gives the recorded decision."""
+        import json
+
+        sys.path.insert(0, str(ROOT / "tests"))
+        import guard_corpus
+
+        def text(v):
+            if v is None or v is False:
+                return ""
+            return v if isinstance(v, str) else json.dumps(v, separators=(",", ":"), ensure_ascii=False)
+
+        n = 0
+        for e in json.loads(guard_corpus.FIXTURE.read_text()):
+            if e["hook"] != "guard-deploy" or "payload" not in e:
+                continue
+            pl = e["payload"]
+            tool, ti = pl.get("tool_name") or "", pl.get("tool_input")
+            if tool == "Bash":
+                action, content = "shell", text((ti or {}).get("command") if isinstance(ti, dict) else None)
+            elif tool.startswith("mcp__"):
+                action, content = "mcp", text(ti)
+            else:
+                action, content = "other", ""
+            with self.subTest(e["id"]):
+                dec = self.decide(action, content, tool=tool)
+                self.assertEqual((0 if dec.allowed else 2, dec.rule_id), (e["rc"], e["rule"]))
+                self.assertEqual(dec.message(), e["stderr"])
+                n += 1
+        self.assertGreater(n, 80)
 
 
 if __name__ == "__main__":
