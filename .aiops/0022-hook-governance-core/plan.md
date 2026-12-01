@@ -84,7 +84,7 @@ exit mapping the shell adapters copy); the `PluginCopyCase` harness (`tests/test
       `core.lists.match`; `ListError` becomes `core.lists.ListError`.
   - **Test first:** the new `SecretScanLists` cases fail (the scan reads those lists today).
   - Covers: AC-3
-- [ ] **S6**: Add the read and file rules behind the port.
+- [x] **S6**: Add the read and file rules behind the port.
   - **Files:**
     - `tests/test_core.py` (modify): hand-built `ToolCall`s reach every rule id of R-6 and R-7 (`G-SEC-03/04/05/06`,
       `G-FILE-04`, `G-TOOL-01/04`, `G-FAIL-03/05/06`) and the allows (templates, `.pub`, empty path, the plugin being
@@ -169,3 +169,4 @@ exit mapping the shell adapters copy); the `PluginCopyCase` harness (`tests/test
 | 2026-12-01 | S2 | Added `core/errors.py` (`ListUnusable`, `PathUnresolvable`), and `short()` lives in `core/model.py` instead of S4's `core/paths.py` | The port renders list and path failures as today's G-FAIL-06/05 blocks, so it needs the error types and `short()` before S3/S4 exist; S4 imports `short` from `model` | S2 green commit |
 | 2026-12-01 | S3 | `ListSet` has a 20 s matching deadline: past it the list counts as unusable (`G-FAIL-06`); and the matcher reproduces bash's `*\\` quirk (a lone trailing backslash right after a star matches nothing) | A hook that outlives Claude Code's timeout lets the call through, so a bound on time is what keeps an adversarial list fail-closed; the quirk was found by the differential test (stricter or equal, never looser) | 27d7167 |
 | 2026-12-01 | S5 | `secret_scan.patterns()` now returns a `ListSet` subclass (with `__len__`) and `ListError` is an alias of `core.errors.ListUnusable`; a missing or broken-link list's detail now reads "is missing, a broken link, or under a path that isn't a directory" (was "is missing or a broken link") | Keeps the scan's interface for its callers and the existing `SecretScanLists` helper; the reader's wording covers the third cause it detects. Rule ids and exit statuses unchanged (corpus green) | S5 green commit |
+| 2026-12-01 | S6 | Added `core/rules/common.py` (`rel_path`, `secret_template`, `aiops_enabled`), and the read rule calls `secret_scan.check_search` with the call's `ListSet`; the green commit also fixes the red test `test_plugin_as_the_repo_is_not_the_installed_plugin`, whose plugin-as-repo fixture had no `defaults/` (a missing plugin list is `G-FAIL-06`, correctly) | Both rules need the same helpers; one `ListSet` per call keeps "each list read once per call" across the rule and the scan | S6 green commit |

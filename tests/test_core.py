@@ -425,6 +425,9 @@ class Rules(unittest.TestCase):
         self.assertRule(self.write(None, content=f"{self.AWS}"), "G-SEC-05")
 
     def test_plugin_as_the_repo_is_not_the_installed_plugin(self):
+        import shutil
+
+        shutil.copytree(self.plugin / "defaults", self.repo / "defaults")  # this repo is the plugin (dogfooding)
         self.assertRule(self.write("src/app.py", plugin_root=str(self.repo)), None)
 
     def test_file_list_failures(self):

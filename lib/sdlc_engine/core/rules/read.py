@@ -1,0 +1,82 @@
+"""Read, Grep and Glob: secret material is never read into the session (G-SEC-06, G-SEC-03), in every repo
+(0022 R-6; was hooks/guard-read.sh).
+
+Each path-like argument is checked as given, physically resolved, and lexically-then-physically resolved (the form
+Claude Code reads), and also as a directory (`<path>/x`) unless it's a template or public key. A search then runs the
+secret-read scan: a glob that reaches secret material, or a search root outside the repo that holds a secret directory.
+"""
+
+from ... import secret_scan
+from .. import errors, paths
+from ..lists import ListSet
+from ..model import ALLOW, Decision, short
+from .common import rel_path, secret_template, strip_one_slash
+
+PROCEDURE = "use .env.example or the docs for variable names; real secrets never enter the session."
+SCAN_PROCEDURE = "use .env.example / documentation for names; never read real secrets into the session."
+SCAN_FAIL_PROCEDURE = (
+    "install python3 >= 3.9, or tell the human; the error above names the cause (also a secret-paths list that can't "
+    "be used: the plugin's missing, or one that isn't a regular file)."
+)
+
+
+def _resolve(v, root, pattern):
+    """(physical, lexical-then-physical) forms of v; a failure names v in the block."""
+    try:
+        real = paths.real_path(v, root, pattern)
+        lex = paths.lexical_path(v, root)
+    except errors.PathUnresolvable as e:
+        raise errors.PathUnresolvable(e.path, e.reason, shown=v) from None
+    try:
+        lex = paths.real_path(lex, root, pattern)
+    except errors.PathUnresolvable as e:
+        raise errors.PathUnresolvable(e.path, e.reason, shown=v) from None
+    return real, lex
+
+
+def decide(call):
+    root = call.project_root
+    lists = ListSet(call.plugin_root, root)
+    search_root = glob = None
+    for arg in call.paths:
+        v = arg.value
+        if arg.role == "search-root":
+            search_root = v
+        if arg.role == "glob":
+            glob = v
+        if not v:
+            continue
+        real, lex = _resolve(v, root, arg.role == "glob")  # a glob's tail never exists: pattern mode (0020 S20)
+        candidates = [v, real, lex]
+        if not secret_template(rel_path(v, root)):  # a directory would read everything inside it
+            candidates += [f"{strip_one_slash(c)}/x" for c in (v, real, lex)]
+        for candidate in candidates:
+            rel = rel_path(candidate, root)
+            if rel.startswith("**/"):
+                rel = rel[3:]  # **/.env → .env
+            if secret_template(rel):
+                continue
+            hit = lists.match("secret-paths", rel)
+            if hit:
+                return Decision.block("G-SEC-06", call.hook, f"'{short(v)}' is secret material ({hit[1]})", PROCEDURE)
+    if call.action == "search":
+        return _scan(call, lists, search_root, glob)
+    return ALLOW
+
+
+def _scan(call, lists, search_root, glob):
+    """Grep/Glob on a directory that holds a secret directory (`~`), or whose glob reaches one."""
+    try:
+        lists.entries("secret-paths")  # read first, as the scan always did: an unusable list fails it (G-FAIL-03)
+        why = secret_scan.check_search({"path": search_root, "glob": glob}, call.project_root, lists)
+    except errors.ListUnusable as e:  # G-FAIL-03 has always named the plugin, not the guard (0020 S43)
+        return Decision.block(
+            "G-FAIL-03",
+            "zouj-ai-sdlc",
+            "the secret-read scan failed to run (exit 3), so it fails closed.",
+            SCAN_FAIL_PROCEDURE,
+            notes=(f"zouj-ai-sdlc: the secret-read scan can't use its pattern list: {e.detail or e}",),
+        )
+    if why:
+        return Decision.block("G-SEC-03", call.hook, why, SCAN_PROCEDURE)
+    return ALLOW
