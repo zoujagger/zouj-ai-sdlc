@@ -3,8 +3,9 @@
 
 Run by hooks/guard-read.sh (`read`: Read, Grep, Glob) and hooks/guard-files.sh (`files`: Edit, MultiEdit, Write,
 NotebookEdit) as `python3 -I`, with the plugin's lib/ first on sys.path; 0023 R-5 adds `bash` (guard-bash), `deploy`
-(guard-deploy) and `tests` (guard-tests), mapped as their scripts read the payload with jq. It imports only the core
-and the stdlib: no cli, approvals, lifecycle or setup, so a hook starts fast.
+(guard-deploy) and `tests` (guard-tests), mapped as their scripts read the payload with jq, and R-7 the inner-loop hooks
+`post-edit-format` and `stop-verify` (exit 0 or 2, decided by inner_loop.py). It imports only the core, inner_loop and
+the stdlib: no cli, approvals, lifecycle or setup, so a hook starts fast.
 """
 
 import json
@@ -17,6 +18,7 @@ from ..core.model import Decision, PathArg, ToolCall
 HOOKS = {
     "read": "guard-read", "files": "guard-files", "bash": "guard-bash", "deploy": "guard-deploy", "tests": "guard-tests",
 }  # fmt: skip
+INNER = ("post-edit-format", "stop-verify")  # the inner-loop hooks (0023 R-7): lib/sdlc_engine/inner_loop.py
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
 
 
@@ -165,7 +167,58 @@ def _unreadable(hook, e):
     )
 
 
+def _second_stop(raw):
+    """stop-verify's `[[ "$(json_get stop_hook_active)" == "true" ]]`: true or "true" in a JSON object; anything
+    unreadable is no payload (json_get's errors were ignored there)."""
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return False
+    return isinstance(data, dict) and _subst(_jq(data.get("stop_hook_active"))) == "true"
+
+
+def _inner(name, raw, env):
+    """(status, message) of the inner-loop hook `name` (0023 R-7): `cd "${CLAUDE_PROJECT_DIR:-.}" || exit 0`, dormant
+    without `.aiops/`, then stop-verify's Claude Code inputs (`stop_hook_active`, SKIP_STOP_VERIFY) before the engine."""
+    from .. import inner_loop
+
+    root = env.get("CLAUDE_PROJECT_DIR") or "."
+    if not os.path.isdir(root) or not inner_loop.enabled(root):
+        return 0, ""
+    profile = inner_loop.hook_profile(env.get("SDLC_HOOK_PROFILE"))
+    if name == "post-edit-format":
+        return inner_loop.post_edit_format(root, profile)
+    if _second_stop(raw) or env.get("SKIP_STOP_VERIFY", "0") == "1":
+        return 0, ""
+    return inner_loop.stop_verify(root, profile, os.path.join(root, inner_loop.LOCK))
+
+
+def _read_stdin():
+    stream = getattr(sys.stdin, "buffer", None)
+    return stream.read().decode("utf-8", "surrogateescape") if stream is not None else sys.stdin.read()
+
+
+def _emit_bytes(text):
+    """The inner loop's output as make printed it (undecodable bytes kept)."""
+    try:
+        stream = getattr(sys.stderr, "buffer", None)
+        if stream is None:
+            sys.stderr.write(text)
+        else:
+            stream.write(text.encode("utf-8", "surrogateescape"))
+        sys.stderr.flush()
+    except (AttributeError, OSError, ValueError):
+        pass
+
+
 def main(argv):
+    if argv and argv[0] in INNER:  # not guards: no ToolCall, and a payload that isn't JSON is no payload here
+        try:
+            status, message = _inner(argv[0], _read_stdin(), os.environ)
+        except Exception as e:  # noqa: BLE001 - a crash blocks, with the reason, rather than skipping
+            status, message = 2, port.internal(e, argv[0]).message()
+        _emit_bytes(message)
+        return status
     hook = HOOKS.get(argv[0] if argv else "", "zouj-ai-sdlc")
     try:
         raw = sys.stdin.read()

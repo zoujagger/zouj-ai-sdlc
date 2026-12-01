@@ -2295,9 +2295,9 @@ class InnerLoopUnit(helpers.RepoCase):
         os.chdir(cwd or self.root)
         try:
             with mock.patch.object(sys, "stdin", io.StringIO(stdin)), mock.patch.object(sys, "stderr", err):
-                with mock.patch.dict("os.environ", base):
+                with mock.patch.dict("os.environ", {k: v for k, v in base.items() if v is not None}):
                     for k in [k for k, v in base.items() if v is None]:
-                        del os.environ[k]
+                        os.environ.pop(k, None)
                     rc = claude_code.main([name])
         finally:
             os.chdir(old)
@@ -2338,6 +2338,7 @@ class InnerLoopUnit(helpers.RepoCase):
                 self.assertEqual(self.run_main(name, "{}", {"CLAUDE_PROJECT_DIR": str(self.root / "nope")}), (0, ""))
         shutil.rmtree(self.root / ".aiops")
         helpers.git(self.root, "rm", "-rq", "--cached", "--ignore-unmatch", ".aiops")
+        self.ran()
         with self.subTest("dormant without .aiops/"):
             for name in ("post-edit-format", "stop-verify"):
                 self.assertEqual(self.run_main(name, "{}", {"SDLC_HOOK_PROFILE": "strict"}), (0, ""))
