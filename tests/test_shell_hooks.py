@@ -2090,9 +2090,64 @@ class TestLockForms(PluginCopyCase):
                 r = self.guard("guard-bash.sh", {"tool_name": "Bash", "tool_input": {"command": cmd}})
                 self.assertEqual(r.returncode, 0, r.stderr)
 
+    def lock_work(self, tokens, lexical=None):
+        """The work the bash rule does, in-process and under the lock, on `cat <tokens> > out.txt`: its list matches
+        (by list), `paths.lexical_path` and `paths.real_path` calls and subprocesses started (each refused), with no
+        clock. `lexical` replaces `paths.lexical_path` (the mutant check). Returns (counts, decision or exception)."""
+        from unittest import mock
+
+        from sdlc_engine.core import model, paths
+        from sdlc_engine.core.lists import ListSet
+        from sdlc_engine.core.rules import bash
+
+        counts = {"test-paths": 0, "secret-paths": 0, "lexical_path": 0, "real_path": 0, "subprocess": 0}
+        match, lexical_path, real_path = ListSet.match, lexical or paths.lexical_path, paths.real_path
+
+        def counted(key, fn):
+            def wrapper(*a, **kw):
+                counts[key] += 1
+                return fn(*a, **kw)
+
+            return wrapper
+
+        def listed(lists, name, rel):
+            counts[name] = counts.get(name, 0) + 1
+            return match(lists, name, rel)
+
+        def spawn(*a, **kw):
+            counts["subprocess"] += 1
+            raise OSError("the lock's word loop starts no subprocess")
+
+        call = model.ToolCall(
+            action="shell", paths=(), content="cat " + " ".join(tokens) + " > out.txt", cwd=str(self.root),
+            project_root=str(self.root), plugin_root=str(self.plugin), home=str(self.home), path_dirs=(),
+            hook="guard-bash", tool="Bash",
+        )  # fmt: skip
+        self.assertTrue(self.lock.is_file())
+        with mock.patch.object(ListSet, "match", listed), mock.patch.object(subprocess, "Popen", spawn), \
+                mock.patch.object(os, "system", spawn), mock.patch.object(paths, "real_path", counted("real_path", real_path)), \
+                mock.patch.object(paths, "lexical_path", counted("lexical_path", lexical_path)):  # fmt: skip
+            try:
+                result = bash.decide(call)
+            except Exception as e:  # noqa: BLE001 - reported by assertLinearWork after the counts
+                result = e
+        return counts, result
+
     def assertLinearWork(self, tokens, lexical=None):
-        """0023 S9 (R-10): red stub, counts nothing yet."""
-        return {}
+        """0023 S9 (R-10): per word (the tokens, `cat` and `out.txt`) at most 2 test-paths matches (as written, and once
+        more for a `..`/`.`/`//` form from the root; each match covers the plugin's and the project's list) and at
+        most 2 secret-paths matches (the scan's), at most 1 `lexical_path` per token, and for the whole call no
+        `real_path` and no subprocess. The rule must allow the command. Returns the counts."""
+        n, words = len(tokens), len(tokens) + 2
+        counts, result = self.lock_work(tokens, lexical)
+        self.assertEqual(counts["subprocess"], 0, f"subprocesses started: {counts}")
+        self.assertEqual(counts["real_path"], 0, f"paths resolved: {counts}")
+        self.assertLessEqual(counts["lexical_path"], n, f"lexical_path calls: {counts}")
+        self.assertLessEqual(counts["test-paths"], 2 * words, f"test-paths matches: {counts}")
+        self.assertLessEqual(counts["secret-paths"], 2 * words, f"secret-paths matches: {counts}")
+        self.assertNotIsInstance(result, Exception, f"the rule raised: {result!r}")
+        self.assertTrue(result.allowed, result.message() if not result.allowed else "")
+        return counts
 
     def test_work_count_catches_a_per_token_cost(self):
         """0023 S9 (R-10): the committed mutant check. A `paths.lexical_path` that also resolves the path, or starts a
@@ -2120,32 +2175,25 @@ class TestLockForms(PluginCopyCase):
     def test_dotted_tokens_cost_like_plain_ones(self):
         """0020 S41 (review round 8, NEW in S35): a subshell per `..` token made the lock's loop several times slower, so a
         padded write passed the hook timeout at a smaller size than at the base. The time the lock adds for 3000
-        `../x<i>` tokens is now at most 1.5 times that for 3000 plain tokens, plus 1 s (at beb6230: 8.6 s vs 1.2 s)."""
-        import time
-
-        def added(tokens):
-            cmd = {"tool_name": "Bash", "tool_input": {"command": "cat " + " ".join(tokens) + " > out.txt"}}
-            times = {}
-            for locked in (False, True):
-                if locked:
-                    self.lock.write_text("")
-                elif self.lock.exists():
-                    self.lock.unlink()
-                t0 = time.monotonic()
-                r = self.guard("guard-bash.sh", cmd, timeout=120)
-                times[locked] = time.monotonic() - t0
-                self.assertIsNotNone(r)
-                self.assertEqual(r.returncode, 0, r.stderr)
-            return times[True] - times[False]
-
-        dotted = added([f"../x{i}" for i in range(3000)])
-        plain = added([f"xx{i}" for i in range(3000)])
-        self.assertLessEqual(dotted, 1.5 * plain + 1.0, f"the lock adds {dotted:.2f} s for .. tokens, {plain:.2f} s for plain ones")
+        `../x<i>` tokens was a wall-clock ratio until 0023 S9 (R-10), which flaked on a loaded runner; it is now a work
+        count, in-process with no clock: a dotted token costs a plain one plus at most one `lexical_path` and one more
+        test-paths match, and never a resolution or a subprocess."""
+        n = 3000
+        dotted = self.assertLinearWork([f"../x{i}" for i in range(n)])
+        plain = self.assertLinearWork([f"xx{i}" for i in range(n)])
+        self.assertEqual(plain["lexical_path"], 0, plain)  # a plain token is never normalised
+        for key in dotted:
+            with self.subTest(key):
+                self.assertLessEqual(dotted[key], plain[key] + n, f"dotted {dotted}, plain {plain}")
 
     def test_guard_bash_many_dotted_tokens_are_quick(self):
-        cmd = "cat " + " ".join(f"a/../b{i}" for i in range(1000)) + " > out.txt"
-        r = self.guard("guard-bash.sh", {"tool_name": "Bash", "tool_input": {"command": cmd}}, timeout=15)
-        self.assertIsNotNone(r, "guard-bash still running after 15 s on 1000 dotted tokens")
+        """The same work count on 1,000 `a/../b<i>` tokens, and one run through guard-bash.sh that must allow them. Its
+        60 s bound is a hang guard (Claude Code's hook timeout), not a performance claim (0023 S9, R-10)."""
+        tokens = [f"a/../b{i}" for i in range(1000)]
+        self.assertLinearWork(tokens)
+        cmd = "cat " + " ".join(tokens) + " > out.txt"
+        r = self.guard("guard-bash.sh", {"tool_name": "Bash", "tool_input": {"command": cmd}}, timeout=60)
+        self.assertIsNotNone(r, "guard-bash still running after 60 s (the hook timeout) on 1000 dotted tokens")
         self.assertEqual(r.returncode, 0, r.stderr)
 
 
