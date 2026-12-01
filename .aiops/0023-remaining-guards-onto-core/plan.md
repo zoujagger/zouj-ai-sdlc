@@ -1,9 +1,13 @@
 ---
 id: 0023
 title: Remaining guards onto the governance core, lib.sh removed, 0022 security follow-ups
-status: Draft          # Draft → Approved (human types `Plan Approved 0023`: unlocks code)
+status: Approved
 spec: ./spec.md
 created: 2026-12-01
+approved-by: zoujagger <ulrichjagger@gmail.com>
+approved-at: 2026-12-01T13:01:43Z
+approved-via: cli
+approved-sha256: a4471bad54832bb8b843adf4cc1db4259343b3fa9922adcba5276ea737eda16e
 ---
 
 # Plan: Remaining guards onto the governance core, lib.sh removed, 0022 security follow-ups
