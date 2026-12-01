@@ -871,32 +871,16 @@ class Ids(RepoCase):
         self.assertIn("name the paths", bash("rm -rf /").stderr)
         self.assertIn("fix what the hook reports", bash("git commit --no-verify -m x").stderr)
 
-    def test_secret_scan_failure_carries_id(self):
-        import tempfile
-
-        with tempfile.TemporaryDirectory() as tmp:
-            plugin = pathlib.Path(tmp)
-            (plugin / "lib" / "sdlc_engine").mkdir(parents=True)
-            (plugin / "lib" / "sdlc_engine" / "__init__.py").write_text("")
-            (plugin / "lib" / "sdlc_engine" / "secret_scan.py").write_text("def main():\n    return 3\n")
-            (plugin / "defaults").symlink_to(ROOT / "defaults")
-            r = self.hook_err(
-                "guard-bash.sh", {"tool_input": {"command": "ls"}}, env={"CLAUDE_PLUGIN_ROOT": str(plugin)}
-            )
-            self.assertId(r, "zouj-ai-sdlc", "G-FAIL-03")
+    # 0023 S8: test_secret_scan_failure_carries_id (a secret_scan.main() returning 3 → G-FAIL-03 through lib.sh) is
+    # gone with secret_scan's shell entry: the scan runs in the bash rule, and its failure is G-FAIL-03 there
+    # (tests/test_core.py BashRule.test_scan_failure_is_g_fail_03, test_unusable_secret_paths_is_g_fail_03).
 
     def test_fail_closed_paths_carry_ids(self):
-        import shutil
         import tempfile
 
         with tempfile.TemporaryDirectory() as tmp:
-            bindir = pathlib.Path(tmp) / "bin"  # a PATH with neither jq nor python3
-            bindir.mkdir()
-            for tool in ("cat", "dirname", "tr", "bash", "git", "head"):
-                if shutil.which(tool):
-                    (bindir / tool).symlink_to(shutil.which(tool))
-            r = self.hook_err("guard-deploy.sh", {"tool_name": "Bash"}, env={"PATH": str(bindir)})
-            self.assertId(r, "guard-deploy", "G-FAIL-02")
+            # 0023 S8: guard-deploy has no jq to miss (it was G-FAIL-02 here); no python3 is G-FAIL-04
+            # (ShellAdapters.test_no_python_blocks, all five guards)
             plugin = pathlib.Path(tmp) / "plugin"  # an engine that exits 3: engine.sh fails closed
             (plugin / "bin").mkdir(parents=True)
             (plugin / "bin" / "sdlc").write_text("import sys\nsys.exit(3)\n")
@@ -1123,10 +1107,8 @@ class EnvRound4(EnvSpellings):
 
 
 GUARDS = ("guard-bash.sh", "guard-files.sh", "guard-read.sh", "guard-tests.sh", "guard-deploy.sh")
-# 0022 S8: guard-read and guard-files are thin adapters over the Python core; the tests of lib.sh and of the 0020
-# trap structure run on the three guards that still source lib.sh (0023 moves them). Their causes for the two
-# adapters are covered by ShellAdapters (no python, a failing one, signals) and tests/test_core.py.
-BASH_GUARDS = ("guard-bash.sh", "guard-tests.sh", "guard-deploy.sh")
+# 0022 S8 and 0023 S8: all five guards are thin adapters over the Python core; the causes of the 0020 tests of lib.sh
+# and of the trap structure are covered by ShellAdapters (no python, a failing one, signals) and tests/test_core.py.
 
 
 class PluginCopyCase(RepoCase):
@@ -1241,38 +1223,23 @@ class GuardFailClosed(PluginCopyCase):
     """0020 S1 (F8): an unexpected exit of a PreToolUse bash guard (anything but 0 or 2, which Claude Code would treat as
     a non-blocking error and let the call through) becomes exit 2 with G-FAIL-05."""
 
-    def assertFailClosed(self, r, hook, status):
-        self.assertId(r, hook.removesuffix(".sh"), "G-FAIL-05")
-        self.assertIn(f"exit {status}", r.stderr)
-
-    def test_unexpected_exit_from_a_failing_command(self):
-        """E1: `tr` exits 1 inside `c=$(… | tr …)` (pipefail): today guard-bash ends with 1 and the call goes ahead."""
-        self.stub("tr", 1)
-        self.assertFailClosed(self.guard("guard-bash.sh", {"tool_input": {"command": "rm -rf /"}}), "guard-bash", 1)
-
-    def test_unexpected_exit_127(self):
-        """E2: a command that exits 127 (as a missing one does). The original E2 stubbed `realpath`, which the guards no
-        longer use (0020 S6), so this stubs `cat`, which every guard runs to read its input."""
-        self.stub("cat", 127)  # guard-files no longer runs cat (0022 S8: ShellAdapters.test_failing_python_blocks, 127)
-        self.assertFailClosed(self.guard("guard-deploy.sh", {"tool_name": "Bash", "tool_input": {"command": "ls"}}), "guard-deploy", 127)
-
-    def test_missing_lib_sh_in_every_guard(self):
-        """E5: every guard sources lib.sh; without it the normaliser (set before `source`) still blocks."""
-        (self.plugin / "hooks" / "lib.sh").unlink()
-        payloads = {
-            "guard-bash.sh": {"tool_name": "Bash", "tool_input": {"command": "ls"}},
-            "guard-files.sh": {"tool_name": "Write", "tool_input": {"file_path": "README.md", "content": "x"}},
-            "guard-read.sh": {"tool_name": "Read", "tool_input": {"file_path": "README.md"}},
-            "guard-tests.sh": {"tool_name": "Write", "tool_input": {"file_path": "README.md", "content": "x"}},
-            "guard-deploy.sh": {"tool_name": "Bash", "tool_input": {"command": "ls"}},
-        }
-        for name in BASH_GUARDS:
-            with self.subTest(name):
-                r = self.guard(name, payloads[name])
-                self.assertId(r, name.removesuffix(".sh"), "G-FAIL-05")
-                # bash 5.3 reports the failed `source` as exit 1; Bash 3.2 reports it to the EXIT trap as status 0,
-                # which only the explicit allow (0020 S5) turns into a block. Either way the message says which.
-                self.assertRegex(r.stderr, r"exit [1-9]|exited 0 without an explicit allow")
+    # 0023 S8 (R-6, R-11): guard-bash, guard-deploy and guard-tests are thin adapters like guard-read and guard-files,
+    # so the 0020 tests of their bash mechanics (set -e, lib.sh, the EXIT trap, _guard_allow/_guard_block) are gone;
+    # each cause is now covered by:
+    # - test_unexpected_exit_from_a_failing_command (E1, `tr` exits 1), test_unexpected_exit_127 (E2):
+    #   ShellAdapters.test_failing_python_blocks (status 1, 3, 127 → G-FAIL-04);
+    # - test_missing_lib_sh_in_every_guard (E5), test_lib_sh_load_failures, test_lib_sh_exit_0: no guard sources
+    #   lib.sh (ShellAdapters.test_adapters_are_thin); a missing or broken engine is
+    #   ShellAdapters.test_missing_adapter_module_blocks and test_no_python_blocks (G-FAIL-04);
+    # - test_unset_variable_after_source, test_bare_exit_0_is_not_an_allow, test_error_before_allow,
+    #   test_allow_in_a_child_does_not_authorize, test_preset_allow_flag_is_ignored, test_explicit_allow_structure:
+    #   ShellAdapters.test_only_the_adapters_zero_allows (exit 0 only on the adapter's 0) and test_adapters_are_thin;
+    # - test_unflagged_exit_2_is_reported, test_block_flag_structure (the guards' part): every block the adapter
+    #   returns prints its message (tests/test_core.py Adapter.test_corpus_through_the_adapter, test_bad_json,
+    #   test_a_crash_outside_decide_fails_closed); the scripts pass 2 through (test_only_the_adapters_zero_allows);
+    # - test_signal_is_reported: ShellAdapters.test_signal_blocks (TERM, INT, HUP → G-FAIL-05, all five scripts);
+    # - test_normaliser_before_source_and_no_err_trap (the EXIT-trap part): no trap but the signal traps
+    #   (ShellAdapters.test_signal_blocks); the no-ERR-trap part is kept below.
 
     def test_unset_home(self):
         """E6: an unset HOME stops guard-files on its outside-repo branch: a block, never an allow (0022: the core's
@@ -1282,16 +1249,8 @@ class GuardFailClosed(PluginCopyCase):
         self.assertId(r, "guard-files", "G-FAIL-05")
         self.assertIn("HOME is not set", r.stderr)
 
-    def test_normaliser_before_source_and_no_err_trap(self):
-        """The EXIT trap is set before lib.sh is sourced in all five guards, and no hook uses an ERR trap."""
-        import re
-
-        for name in BASH_GUARDS:
-            lines = (HOOKS / name).read_text().splitlines()
-            trap = next((i for i, ln in enumerate(lines) if re.match(r"^trap\b.*\bEXIT\s*$", ln)), None)
-            src = next(i for i, ln in enumerate(lines) if re.match(r"^source\b.*lib\.sh", ln))
-            self.assertIsNotNone(trap, f"{name}: no EXIT trap")
-            self.assertLess(trap, src, f"{name}: the EXIT trap must come before `source lib.sh`")
+    def test_no_err_trap(self):
+        """No hook uses an ERR trap."""
         for f in HOOKS.glob("*.sh"):
             self.assertNotRegex(f.read_text(), r"(?m)^\s*trap\b.*\bERR\b", f.name)
 
@@ -1322,9 +1281,6 @@ class GuardFailClosed(PluginCopyCase):
                 r = self.guard(name, payload)
                 self.assertEqual(r.returncode, 0, r.stderr)
 
-
-    # ---------------------------------------------------------------- 0020 S5: only an explicit allow succeeds
-
     ALLOW = {
         "guard-bash.sh": {"tool_name": "Bash", "tool_input": {"command": "ls"}},
         "guard-files.sh": {"tool_name": "Write", "tool_input": {"file_path": "src/app.py", "content": "x"}},
@@ -1332,91 +1288,11 @@ class GuardFailClosed(PluginCopyCase):
         "guard-tests.sh": {"tool_name": "Write", "tool_input": {"file_path": "src/app.py", "content": "x"}},
         "guard-deploy.sh": {"tool_name": "Bash", "tool_input": {"command": "ls"}},
     }
-    UNAUTHORIZED = "exited 0 without an explicit allow"
-
-    def inject(self, name, line):
-        """Insert `line` right after `source …lib.sh` in the copied guard `name`."""
-        f = self.plugin / "hooks" / name
-        lines = f.read_text().splitlines(keepends=True)
-        at = next(i for i, ln in enumerate(lines) if ln.startswith("source ") and "lib.sh" in ln)
-        lines.insert(at + 1, line + "\n")
-        f.write_text("".join(lines))
-
-    def assertBlocked(self, r, name, unauthorized=False):
-        self.assertId(r, name.removesuffix(".sh"), "G-FAIL-05")
-        if unauthorized:
-            self.assertIn(self.UNAUTHORIZED, r.stderr)
-
-    def test_lib_sh_load_failures(self):
-        """A missing, unreadable or syntactically broken lib.sh blocks in every guard. Bash 3.2 reports these fatal errors
-        to the EXIT trap as status 0 (checked there in S7); bash 5.3 exits 1, or, for a syntax error, 2 by itself,
-        which since S37 is an unflagged 2 and also gives G-FAIL-05, so the id is asserted in every case (0020 S46)."""
-        lib = self.plugin / "hooks" / "lib.sh"
-        good = lib.read_text()
-        cases = [("missing", lambda: lib.unlink()), ("syntax error", lambda: lib.write_text(good + "\nf() {\n  if then fi\n}\n"))]
-        if not AS_ROOT:
-            cases.append(("unreadable", lambda: lib.chmod(0)))
-        for label, breakit in cases:
-            for name in BASH_GUARDS:
-                with self.subTest(f"{label}: {name}"):
-                    breakit()
-                    try:
-                        r = self.guard(name, self.ALLOW[name])
-                    finally:
-                        if lib.exists():
-                            lib.chmod(0o644)
-                        lib.write_text(good)
-                    self.assertEqual(r.returncode, 2, r.stderr)
-                    self.assertBlocked(r, name)
-
-    def test_lib_sh_exit_0(self):
-        """A lib.sh that runs `exit 0` at top level: the status-0 fatal exit of Bash 3.2, reproducible on any Bash."""
-        lib = self.plugin / "hooks" / "lib.sh"
-        lib.write_text(lib.read_text() + "\nexit 0\n")
-        for name in BASH_GUARDS:
-            with self.subTest(name):
-                self.assertBlocked(self.guard(name, self.ALLOW[name]), name, unauthorized=True)
-
-    def test_unset_variable_after_source(self):
-        for name in BASH_GUARDS:
-            with self.subTest(name):
-                self.inject(name, 'echo "$UNSET_0020_VAR" >/dev/null')
-                self.assertBlocked(self.guard(name, self.ALLOW[name]), name)
-
-    def test_bare_exit_0_is_not_an_allow(self):
-        for name in BASH_GUARDS:
-            with self.subTest(name):
-                self.inject(name, "exit 0")
-                self.assertBlocked(self.guard(name, self.ALLOW[name]), name, unauthorized=True)
-
-    def test_error_before_allow(self):
-        """An error stops the guard before a later allow can run."""
-        for name in BASH_GUARDS:
-            with self.subTest(name):
-                self.inject(name, "false; _guard_allow")
-                r = self.guard(name, self.ALLOW[name])
-                self.assertBlocked(r, name)
-                self.assertIn("exit 1", r.stderr)
-
-    def test_allow_in_a_child_does_not_authorize(self):
-        """_guard_allow in a command substitution, a subshell or a pipeline sets the flag only in the child."""
-        for child in ("x=$(_guard_allow)", "( _guard_allow )", "_guard_allow | cat"):
-            for name in BASH_GUARDS:
-                with self.subTest(f"{child}: {name}"):
-                    self.inject(name, f"{child}; exit 0")
-                    self.assertBlocked(self.guard(name, self.ALLOW[name]), name, unauthorized=True)
-                    self.plugin.joinpath("hooks", name).write_text((HOOKS / name).read_text())
-
-    def test_preset_allow_flag_is_ignored(self):
-        for name in BASH_GUARDS:
-            with self.subTest(name):
-                self.inject(name, "exit 0")
-                r = self.guard(name, self.ALLOW[name], extra={"_guard_allowed": "1"})
-                self.assertBlocked(r, name, unauthorized=True)
 
     def test_closed_stderr_still_blocks(self):
         """C1: with stderr closed, a block and an internal failure still end with 2 (under Bash 3.2 the committed S1
-        trap ended with 1: checked there in S7)."""
+        trap ended with 1: checked there in S7). 0023 S8: the internal failure is a broken adapter module (E1's `tr`
+        stub no longer reaches guard-bash)."""
         blocks = {
             "guard-bash.sh": {"tool_name": "Bash", "tool_input": {"command": "rm -rf /"}},
             "guard-files.sh": {"tool_name": "Write", "tool_input": {"file_path": ".env", "content": "x"}},
@@ -1425,28 +1301,11 @@ class GuardFailClosed(PluginCopyCase):
         for name, payload in blocks.items():
             with self.subTest(f"block: {name}"):
                 self.assertEqual(self.guard(name, payload, closed_stderr=True).returncode, 2)
-        self.stub("tr", 1)  # E1: an internal failure in guard-bash
-        r = self.guard("guard-bash.sh", self.ALLOW["guard-bash.sh"], closed_stderr=True)
-        self.assertEqual(r.returncode, 2)
-
-    # ---------------------------------------------------------------- 0020 S37: an unflagged exit 2 is reported
-
-    def test_unflagged_exit_2_is_reported(self):
-        """A command exiting 2 under `set -e` (grep, jq) used to pass as a block with no message: no reason and no
-        procedure (CLAUDE.md rule 2). It now gives G-FAIL-05 "exit 2"; a block flag preset in the environment is ignored."""
-        for name in BASH_GUARDS:
-            for extra in (None, {"_guard_blocked": "1"}):
-                with self.subTest(f"{name}, preset flag: {bool(extra)}"):
-                    f = self.plugin / "hooks" / name
-                    original = f.read_text()
-                    self.inject(name, "sh -c 'exit 2'")
-                    try:
-                        r = self.guard(name, self.ALLOW[name], extra=extra)
-                    finally:
-                        f.write_text(original)
-                    self.assertFailClosed(r, name, 2)
-        self.stub("tr", 2)  # E1's tool, exiting 2 inside guard-bash's pipeline
-        self.assertFailClosed(self.guard("guard-bash.sh", self.ALLOW["guard-bash.sh"]), "guard-bash", 2)
+        (self.plugin / "lib" / "sdlc_engine" / "adapters" / "claude_code.py").write_text("raise SystemExit(7)\n")
+        for name in ("guard-bash.sh", "guard-deploy.sh", "guard-tests.sh"):
+            with self.subTest(f"internal failure: {name}"):
+                r = self.guard(name, self.ALLOW[name], closed_stderr=True)
+                self.assertEqual(r.returncode, 2)
 
     def test_intentional_blocks_print_one_message(self):
         """Every kind of intentional block prints its own message and no G-FAIL-05 after it."""
@@ -1481,105 +1340,27 @@ class GuardFailClosed(PluginCopyCase):
         r = self.guard("guard-read.sh", self.ALLOW["guard-read.sh"])
         self.assertId(r, "guard-read", "G-FAIL-06")
         self.assertEqual(r.stderr.count("BLOCKED ["), 1, r.stderr)
-        self.stub("jq", 5)  # fail_closed, from lib.sh (guard-read has no jq since 0022: Adapter.test_bad_json)
-        r = self.guard("guard-bash.sh", {"tool_name": "Bash", "tool_input": {"command": "ls"}})
+        # 0023 S8: no guard runs jq any more (lib.sh's fail_closed, stubbed `jq` exiting 5, was guard-bash's last use);
+        # bad input is the adapter's one G-FAIL-02: tests/test_core.py Adapter.test_bad_json (all five guards)
+        r = subprocess.run(
+            ["bash", str(self.plugin / "hooks" / "guard-bash.sh")], input="not json", capture_output=True, text=True,
+            env={**self.env, "HOME": str(self.home), "CLAUDE_PROJECT_DIR": str(self.root), "CLAUDE_PLUGIN_ROOT": str(self.plugin)},
+            cwd=self.root,
+        )  # fmt: skip
         self.assertId(r, "guard-bash", "G-FAIL-02")
         self.assertEqual(r.stderr.count("BLOCKED ["), 1, r.stderr)
 
-    def test_block_flag_structure(self):
-        """In all five guards `_guard_blocked=0` and `_guard_block` come before `source`, and no `exit 2` is left outside
-        `_guard_block`, `_guard_signal` and `_guard_exit`; in lib.sh every `exit 2` follows `_guard_blocked=1`."""
+    def test_lib_sh_block_flag(self):
+        """While lib.sh exists (until 0023 S13), every `exit 2` in it follows `_guard_blocked=1` (the guards' part of
+        test_block_flag_structure is gone with their bash mechanics, 0023 S8)."""
         import re
 
-        for name in BASH_GUARDS:
-            with self.subTest(name):
-                lines = (HOOKS / name).read_text().splitlines()
-                at = next(i for i, ln in enumerate(lines) if re.match(r"^source\b.*lib\.sh", ln))
-                head, body = lines[:at], lines[at:]
-                self.assertIn("_guard_blocked=0", head)
-                self.assertIn("_guard_block() { _guard_blocked=1; exit 2; }", head)
-                start = next(i for i, ln in enumerate(head) if ln.startswith("_guard_signal() {"))
-                end = next(i for i in range(start, len(head)) if head[i] == "}")
-                self.assertIn("  _guard_blocked=1; exit 2", head[start:end], "_guard_signal sets the flag")
-                self.assertIn("  [[ $rc == 2 && $_guard_blocked == 1 ]] && return 0", head)
-                code = [ln.split(" #", 1)[0] for ln in body if not ln.lstrip().startswith("#")]
-                for ln in code:
-                    self.assertNotRegex(ln, r"\bexit 2\b", f"{name}: an exit 2 outside _guard_block: {ln}")
-        for ln in (HOOKS / "lib.sh").read_text().splitlines():
+        lib = HOOKS / "lib.sh"
+        if not lib.exists():
+            self.skipTest("lib.sh is gone (0023 S13)")
+        for ln in lib.read_text().splitlines():
             if re.search(r"\bexit 2\b", ln.split(" #", 1)[0]) and not ln.lstrip().startswith("#"):
                 self.assertRegex(ln, r"_guard_blocked=1; exit 2\b", f"lib.sh: {ln}")
-
-    def test_explicit_allow_structure(self):
-        """C2, in all five guards: `_guard_allowed=0`, `_guard_allow` and the EXIT trap come before `source lib.sh`; the
-        trap's writes can't fail (`|| :`); no bare `exit 0` and no `exec`; `_guard_allow` only alone on its line or after
-        a `[[ … ]] ||` / `(( … )) ||` test; no `source … ||` / `if source`; no ERR trap."""
-        import re
-
-        allowed_use = re.compile(r"^\s*(\[\[ .+ \]\]|\(\( .+ \)\)) \|\| _guard_allow\s*(#.*)?$|^\s*_guard_allow\s*(#.*)?$")
-        for name in BASH_GUARDS:
-            with self.subTest(name):
-                src = (HOOKS / name).read_text()
-                lines = src.splitlines()
-                at = next(i for i, ln in enumerate(lines) if re.match(r"^source\b.*lib\.sh", ln))
-                head, body = lines[:at], lines[at:]
-                self.assertIn("_guard_allowed=0", head)
-                self.assertTrue(any(re.match(r"^_guard_allow\(\) \{ _guard_allowed=1; exit 0; \}$", ln) for ln in head))
-                self.assertTrue(any(re.match(r"^trap _guard_exit EXIT$", ln) for ln in head))
-                for sig in ("TERM", "INT", "HUP"):  # 0020 S11: the three signal traps, also before `source`
-                    self.assertIn(f"trap '_guard_signal {sig}' {sig}", head, f"{name}: no {sig} trap before source")
-                traps = [ln.strip() for ln in lines if re.match(r"^\s*trap\b", ln)]
-                self.assertEqual(
-                    sorted(traps),
-                    sorted(["trap _guard_exit EXIT"] + [f"trap '_guard_signal {s}' {s}" for s in ("TERM", "INT", "HUP")]),
-                    f"{name}: only the EXIT trap and the three signal traps",
-                )
-                for ln in head:
-                    if re.search(r"\bprintf\b.*>&2", ln):
-                        self.assertRegex(ln, r"\|\| :\s*$", f"a trap write that can fail: {ln}")
-                code = [ln.split(" #", 1)[0] for ln in body if not ln.lstrip().startswith("#")]
-                for ln in code:
-                    self.assertNotRegex(ln, r"\bexit 0\b", f"bare exit 0: {ln}")
-                    self.assertNotRegex(ln, r"(^|[;&|]\s*)exec\b", f"exec: {ln}")
-                    if "_guard_allow" in ln:
-                        self.assertRegex(ln, allowed_use, f"_guard_allow after a command that can fail: {ln}")
-                self.assertNotRegex(src, r"source [^\n]*\|\||\bif source\b")
-                self.assertNotRegex(src, r"(?m)^\s*trap\b.*\bERR\b")
-                self.assertGreaterEqual(sum("_guard_allow" in ln for ln in code), 1)
-
-
-    def test_signal_is_reported(self):
-        """0020 S11: a guard stopped by SIGTERM (in all five guards), SIGINT or SIGHUP exits 2 with a G-FAIL-05 message
-        naming the signal; before S11 it ended with 143 (128 + 15), which Claude Code reads as "go ahead". Bash runs the
-        trap once the injected `sleep` it is waiting on ends."""
-        import signal
-        import time
-
-        cases = [(name, "TERM") for name in BASH_GUARDS] + [("guard-bash.sh", "INT"), ("guard-bash.sh", "HUP")]
-        for name, sig in cases:
-            with self.subTest(f"{sig}: {name}"):
-                self.plugin.joinpath("hooks", name).write_text((HOOKS / name).read_text())
-                self.inject(name, "sleep 1")
-                env = {**self.env, "HOME": str(self.home), "CLAUDE_PROJECT_DIR": str(self.root), "CLAUDE_PLUGIN_ROOT": str(self.plugin)}
-                proc = subprocess.Popen(
-                    ["bash", str(self.plugin / "hooks" / name)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE, text=True, env=env, cwd=self.root, start_new_session=True,
-                )  # fmt: skip
-                proc.stdin.write(json.dumps(self.ALLOW[name]))
-                proc.stdin.close()
-                time.sleep(0.4)
-                proc.send_signal(getattr(signal, f"SIG{sig}"))
-                try:
-                    proc.wait(timeout=15)  # not communicate(): stdin is already closed, which Python 3.12 rejects there
-                except subprocess.TimeoutExpired:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                    proc.wait()
-                    self.fail(f"{name} still running 15 s after SIG{sig}")
-                err = proc.stderr.read()
-                proc.stdout.close()
-                proc.stderr.close()
-                self.assertEqual(proc.returncode, 2, err)
-                self.assertIn(f"stopped by a signal ({sig})", err)
-                self.assertIn(f"BLOCKED [G-FAIL-05] by {name.removesuffix('.sh')}", err)
 
 
 class ShellAdapters(PluginCopyCase):
@@ -1775,46 +1556,9 @@ class PathologicalLists(PluginCopyCase):
                 self.assertLess(time.monotonic() - start, 2)
 
 
-class ParserStatus(PluginCopyCase):
-    """0020 S3 (E4): when the JSON parser runs but fails, G-FAIL-02 reports its exit status instead of claiming that no
-    parser is installed; with no parser at all the message is today's. Both still block (exit 2)."""
-
-    PAYLOADS = {
-        "guard-bash.sh": {"tool_name": "Bash", "tool_input": {"command": "ls"}},
-        "guard-files.sh": {"tool_name": "Write", "tool_input": {"file_path": "src/app.py", "content": "x"}},
-        "guard-read.sh": {"tool_name": "Read", "tool_input": {"file_path": "README.md"}},
-        "guard-tests.sh": {"tool_name": "Write", "tool_input": {"file_path": "src/app.py", "content": "x"}},
-        "guard-deploy.sh": {"tool_name": "Bash", "tool_input": {"command": "ls"}},
-    }
-
-    def test_failing_parser_reports_its_status(self):
-        (self.root / ".aiops" / "state" / "test-lock").write_text("")  # guard-tests reads its input only under a lock
-        self.stub("jq", 5)
-        for name in BASH_GUARDS:
-            with self.subTest(name):
-                r = self.guard(name, self.PAYLOADS[name])
-                self.assertId(r, name.removesuffix(".sh"), "G-FAIL-02")
-                self.assertIn("exit 5", r.stderr)
-                self.assertNotIn("neither jq nor python3 is installed", r.stderr)
-
-    def test_missing_parser_keeps_its_message(self):
-        import shutil
-
-        bindir = pathlib.Path(self._plug.name) / "noparser"  # a PATH with neither jq nor python3
-        bindir.mkdir()
-        for tool in ("cat", "dirname", "tr", "bash", "git", "head"):
-            if shutil.which(tool):
-                (bindir / tool).symlink_to(shutil.which(tool))
-        r = subprocess.run(
-            [shutil.which("bash"), str(self.plugin / "hooks" / "guard-deploy.sh")],
-            input=json.dumps(self.PAYLOADS["guard-deploy.sh"]),
-            capture_output=True,
-            text=True,
-            env={**self.env, "PATH": str(bindir), "CLAUDE_PROJECT_DIR": str(self.root), "CLAUDE_PLUGIN_ROOT": str(self.plugin)},
-            cwd=self.root,
-        )
-        self.assertId(r, "guard-deploy", "G-FAIL-02")
-        self.assertIn("neither jq nor python3 is installed", r.stderr)
+# 0023 S8: ParserStatus (0020 S3, E4: a failing jq reports its status; with no parser, "neither jq nor python3 is
+# installed") is gone with jq: bad input is the adapter's G-FAIL-02 (tests/test_core.py Adapter.test_bad_json, all five
+# guards) and no python3 is G-FAIL-04 naming python3 >= 3.9 (ShellAdapters.test_no_python_blocks).
 
 
 AS_ROOT = os.geteuid() == 0

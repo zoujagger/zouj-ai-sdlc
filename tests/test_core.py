@@ -832,19 +832,6 @@ class Adapter(unittest.TestCase):
     """S7 (AC-2, AC-3): the Claude Code adapter: hook JSON → ToolCall → decide() → exit status and stderr. 0023 S7
     (AC-1, R-5): it decides guard-bash, guard-deploy and guard-tests too."""
 
-    # corpus id -> the decision through the core where main's script allowed, logged (0023 R-11): guard-tests parses
-    # the payload first (bad JSON with the lock off is G-FAIL-02) and reads NotebookEdit's notebook_path (decision 4)
-    STRICTER = {
-        "tests-003-init": ("G-FAIL-02", None),
-        "tests-003-plain": ("G-FAIL-02", None),
-        "tests-034-init": ("G-TEST-02", (
-            "BLOCKED [G-TEST-02] by guard-tests: 'tests/n.ipynb' is a test file and tests are locked during this fix.\n"
-            "Reason: the approved failing test defines done; changing it would hide the bug.\n"
-            "Procedure: change production code only. If the test itself is wrong, stop and ask the human to re-approve"
-            " it. (details: `sdlc why G-TEST-02`)\n"
-        )),
-    }
-
     def test_corpus_through_the_adapter(self):
         import json
         from concurrent.futures import ThreadPoolExecutor
@@ -859,17 +846,13 @@ class Adapter(unittest.TestCase):
         self.assertEqual({e["hook"] for e in entries}, set(claude_code.HOOKS.values()))
         with ThreadPoolExecutor(max_workers=8) as pool:
             results = list(pool.map(lambda e: guard_corpus.run_case(e, via="adapter"), entries))
-        stricter = set()
+        # 0023 S8: the three stricter guard-tests entries (tests-003-init/-plain G-FAIL-02, tests-034-init G-TEST-02,
+        # logged in S5 and S7) are recorded with their decision through the new scripts, so none is special here
         for e, (rc, rule, err) in zip(entries, results):
-            want = (e["rc"], e["rule"], e["stderr"])
-            if e["id"] in self.STRICTER and e["rc"] == 0:  # recorded on main's script; the entry is updated in S8
-                stricter.add(e["id"])
-                want = (2, *self.STRICTER[e["id"]])
             with self.subTest(e["id"], payload=e.get("payload") or e.get("raw")):
-                self.assertEqual((rc, rule), want[:2], err)
-                if want[1] != "G-FAIL-02":
-                    self.assertEqual(err, want[2])
-        self.assertLessEqual(stricter, set(self.STRICTER))
+                self.assertEqual((rc, rule), (e["rc"], e["rule"]), err)
+                if e["rule"] != "G-FAIL-02":
+                    self.assertEqual(err, e["stderr"])
 
     def run_main(self, name, stdin, env=None):
         import io
@@ -1205,7 +1188,9 @@ class Deploy(unittest.TestCase):
 
     def test_constants_are_the_scripts_patterns(self):
         d = self.deploy
-        src = DEPLOY_SH.read_text()
+        src = _script_text(DEPLOY_SH, "\nP='")  # 0023 S8: main's script once the work tree's is the adapter
+        if src is None:
+            self.skipTest("no guard-deploy.sh with its patterns (work tree, main or origin/main)")
         self.assertIn(f"\nP='{d.P}'\n", src)
         for name, text in (("re_make", d.RE_MAKE), ("re_wf", d.RE_WF), ("re_tools", d.RE_TOOLS),
                            ("re_tools2", d.RE_TOOLS2), ("re_vercel", d.RE_VERCEL)):  # fmt: skip
@@ -1560,10 +1545,6 @@ class TestsRule(unittest.TestCase):
         self.assertEqual(d.message(), self.MSG02.format(rel="tests/n.ipynb"))
         self.assertTrue(self.decide("src/n.ipynb", tool="NotebookEdit").allowed)
 
-    STRICTER = {  # corpus id -> the decision now, logged (stress-test decision 4)
-        "tests-034-init": ("G-TEST-02", MSG02.format(rel="tests/n.ipynb")),
-    }
-
     def test_corpus_through_the_rule(self):
         """Each recorded guard-tests payload, mapped as the adapter will (S7), gives the recorded decision, or the
         logged stricter one."""
@@ -1577,7 +1558,7 @@ class TestsRule(unittest.TestCase):
                 return ""
             return v if isinstance(v, str) else json.dumps(v)
 
-        n, stricter = 0, set()
+        n = 0
         for e in json.loads(guard_corpus.FIXTURE.read_text()):
             if e["hook"] != "guard-tests" or "payload" not in e:
                 continue
@@ -1594,14 +1575,10 @@ class TestsRule(unittest.TestCase):
                 got = (0 if d.allowed else 2, d.rule_id, fx.unfill(d.message()))
             finally:
                 fx.close()
-            want = (e["rc"], e["rule"], e["stderr"])
-            if e["id"] in self.STRICTER:
-                stricter.add(e["id"])
-                want = (2, *self.STRICTER[e["id"]])
+            # 0023 S8: tests-034-init is recorded with its stricter G-TEST-02 now (stress-test decision 4, logged in S5)
             with self.subTest(e["id"]):
-                self.assertEqual(got, want)
+                self.assertEqual(got, (e["rc"], e["rule"], e["stderr"]))
             n += 1
-        self.assertEqual(stricter, set(self.STRICTER))
         self.assertGreater(n, 40)
 
 
@@ -1679,20 +1656,29 @@ def _bash_generated(seeds, rnd, n):
     return out
 
 
+def _script_text(path, marker):
+    """The text of the bash guard at `path` from the work tree while it still has `marker` (its definitions), else
+    from main or origin/main (0023 S8 replaced the scripts with adapters); None if none of them has it."""
+    import subprocess
+
+    src = path.read_text() if path.exists() else ""
+    if marker in src:
+        return src
+    for ref in ("main", "origin/main"):
+        r = subprocess.run(["git", "-C", str(ROOT), "show", f"{ref}:{path.relative_to(ROOT).as_posix()}"], capture_output=True, text=True, check=False)
+        if r.returncode == 0 and marker in r.stdout:
+            return r.stdout
+    return None
+
+
 def _script_definitions():
     """The regex variables as bash itself sets them from guard-bash.sh's definitions (the work tree's while it has
     them, else main's: S8 replaces the script with an adapter), in the script's order; None if neither is there."""
     import subprocess
 
-    src = BASH_SH.read_text() if BASH_SH.exists() else ""
-    if "\nre_rm_root=" not in src:
-        for ref in ("main", "origin/main"):
-            r = subprocess.run(["git", "-C", str(ROOT), "show", f"{ref}:hooks/guard-bash.sh"], capture_output=True, text=True, check=False)
-            if r.returncode == 0:
-                src = r.stdout
-                break
-        else:
-            return None
+    src = _script_text(BASH_SH, "\nre_rm_root=")
+    if src is None:
+        return None
     lines = src.splitlines()
     start = next(i for i, line in enumerate(lines) if line.startswith("S='"))
     end = next(i for i, line in enumerate(lines) if line.startswith("re_write_op="))

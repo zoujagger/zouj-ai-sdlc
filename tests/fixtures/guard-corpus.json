@@ -16217,9 +16217,9 @@
    "{home}/.git-credentials": "x\n"
   },
   "setup": "init",
-  "rc": 0,
-  "rule": null,
-  "stderr": ""
+  "rc": 2,
+  "rule": "G-FAIL-02",
+  "stderr": "BLOCKED [G-FAIL-02] by guard-tests: the hook input isn't a valid JSON object (Expecting value: line 1 column 1 (char 0)), so the guardrail cannot inspect this call.\nProcedure: tell the human; check that the hook input is valid JSON. (details: `sdlc why G-FAIL-02`)\n"
  },
  {
   "id": "tests-003-plain",
@@ -16232,9 +16232,9 @@
    "{home}/.git-credentials": "x\n"
   },
   "setup": "plain",
-  "rc": 0,
-  "rule": null,
-  "stderr": ""
+  "rc": 2,
+  "rule": "G-FAIL-02",
+  "stderr": "BLOCKED [G-FAIL-02] by guard-tests: the hook input isn't a valid JSON object (Expecting value: line 1 column 1 (char 0)), so the guardrail cannot inspect this call.\nProcedure: tell the human; check that the hook input is valid JSON. (details: `sdlc why G-FAIL-02`)\n"
  },
  {
   "id": "tests-004-init",
@@ -16928,9 +16928,9 @@
    "{home}/.git-credentials": "x\n",
    "{lock}": ""
   },
-  "rc": 0,
-  "rule": null,
-  "stderr": ""
+  "rc": 2,
+  "rule": "G-TEST-02",
+  "stderr": "BLOCKED [G-TEST-02] by guard-tests: 'tests/n.ipynb' is a test file and tests are locked during this fix.\nReason: the approved failing test defines done; changing it would hide the bug.\nProcedure: change production code only. If the test itself is wrong, stop and ask the human to re-approve it. (details: `sdlc why G-TEST-02`)\n"
  },
  {
   "id": "tests-035-init",
