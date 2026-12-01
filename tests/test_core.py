@@ -326,3 +326,113 @@ class Paths(unittest.TestCase):
         self.assertEqual(self.paths.short("a" * 200), "a" * 200)
         self.assertEqual(self.paths.short("a" * 199 + "é" + "z"), "a" * 199 + "…")
         self.assertEqual(self.paths.short("a" * 201), "a" * 200 + "…")
+
+
+class Rules(unittest.TestCase):
+    """S6 (AC-1): the read and file rules behind decide(), driven with hand-built ToolCalls (no JSON) to every rule id
+    of spec R-6 and R-7, and to the allows."""
+
+    AWS = "AKIA" + "ABCDEFGHIJKLMNOP"  # assembled at runtime so secret scanners don't flag this file
+
+    def setUp(self):
+        import os
+        import shutil
+        import subprocess
+        import tempfile
+
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        B = Path(os.path.realpath(self._tmp.name))
+        self.repo, self.plugin, self.home, self.pathdir = B / "repo", B / "plugin", B / "home", B / "pathdir"
+        for d in (self.repo, self.home / "bin", self.pathdir, self.home / ".ssh"):
+            d.mkdir(parents=True)
+        shutil.copytree(ROOT / "defaults", self.plugin / "defaults")
+        (self.plugin / "lib").mkdir()
+        (self.plugin / "lib" / "x.py").write_text("x\n")
+        subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
+        for rel in (".env", "src/app.py"):
+            (self.repo / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / rel).write_text("x\n")
+        (self.home / ".ssh" / "id_ed25519").write_text("k\n")
+
+    def init(self, protected="legacy/* frozen module\n"):
+        cfg = self.repo / ".aiops" / "config"
+        cfg.mkdir(parents=True, exist_ok=True)
+        (cfg / "protected-paths").write_text(protected)
+
+    def call(self, action, paths, content="", hook=None, **kw):
+        base = dict(
+            action=action,
+            paths=tuple(model.PathArg(v, r) for v, r in paths),
+            content=content,
+            cwd=str(self.repo),
+            project_root=str(self.repo),
+            plugin_root=str(self.plugin),
+            home=str(self.home),
+            path_dirs=(str(self.pathdir), "/usr/bin"),
+            hook=hook or ("guard-files" if action == "write" else "guard-read"),
+        )
+        base.update(kw)
+        return port.decide(model.ToolCall(**base))
+
+    def read(self, path, role="target", **kw):
+        return self.call("read", [(path, role)], **kw)
+
+    def write(self, path, content="x", **kw):
+        return self.call("write", [(path, "target")] if path is not None else [], content=content, **kw)
+
+    def assertRule(self, d, rule):
+        self.assertEqual(d.rule_id, rule, d.message())
+        self.assertEqual(d.allowed, rule is None, d.message())
+
+    def test_read_rules(self):
+        self.assertRule(self.read(".env"), "G-SEC-06")
+        self.assertIn("BLOCKED [G-SEC-06] by guard-read: '.env' is secret material (secrets/env files)", self.read(".env").message())
+        self.assertRule(self.read(f"{self.home}/.ssh/id_ed25519"), "G-SEC-06")
+        self.assertRule(self.call("search", [("secrets", "search-root")]), "G-SEC-06")  # probed as <dir>/x
+        self.assertRule(self.call("search", [(".env*", "glob")]), "G-SEC-06")
+        self.assertRule(self.call("search", [(str(self.home), "search-root")]), "G-SEC-03")
+        self.assertRule(self.read("a\nb"), "G-FAIL-05")
+        for allowed in (".env.example", "src/app.py", f"{self.home}/.ssh/id_ed25519.pub"):
+            self.assertRule(self.read(allowed), None)
+        self.assertRule(self.call("search", [("src", "search-root"), ("*.py", "glob")]), None)
+
+    def test_read_list_failures(self):
+        cfg = self.repo / ".aiops" / "config"
+        cfg.mkdir(parents=True)
+        (cfg / "secret-paths").mkdir()
+        self.assertRule(self.read("src/app.py"), "G-FAIL-06")
+        d = self.call("search", [])  # no path field: only the scan reads the list
+        self.assertRule(d, "G-FAIL-03")
+        self.assertIn("BLOCKED [G-FAIL-03] by zouj-ai-sdlc:", d.message())
+
+    def test_file_rules(self):
+        self.assertRule(self.write(".env"), "G-SEC-04")
+        self.assertRule(self.write("src/a.ts", f'k="{self.AWS}"'), "G-SEC-05")
+        self.assertRule(self.write("legacy/old.py"), None)  # not initialized: no protected-paths rule
+        self.init()
+        self.assertRule(self.write("legacy/old.py"), "G-FILE-04")
+        self.assertRule(self.write(f"{self.plugin}/lib/x.py"), "G-TOOL-01")
+        self.assertRule(self.write(f"{self.home}/bin/tool"), "G-TOOL-04")
+        self.assertRule(self.write(f"{self.home}/.bashrc"), "G-TOOL-04")
+        d = self.write(f"{self.pathdir}/git")
+        self.assertRule(d, "G-TOOL-04")
+        self.assertIn(f"(PATH: {self.pathdir})", d.message())
+        self.assertRule(self.write("x" * 4097), "G-FAIL-05")
+        for allowed in ("src/app.py", ".env.example", "id.pub", f"{self.home}/notes.txt"):
+            self.assertRule(self.write(allowed), None)
+        self.assertRule(self.write(None), None)  # NotebookEdit has no file_path: only the content is scanned
+        self.assertRule(self.write(None, content=f"{self.AWS}"), "G-SEC-05")
+
+    def test_plugin_as_the_repo_is_not_the_installed_plugin(self):
+        self.assertRule(self.write("src/app.py", plugin_root=str(self.repo)), None)
+
+    def test_file_list_failures(self):
+        self.init()
+        cfg = self.repo / ".aiops" / "config" / "protected-paths"
+        cfg.unlink()
+        cfg.mkdir()
+        self.assertRule(self.write("src/app.py"), "G-FAIL-06")
+
+    def test_unset_home_fails_closed(self):
+        self.assertRule(self.write("/tmp/outside-the-repo/x", home=""), "G-FAIL-05")
