@@ -321,7 +321,8 @@ class ListSet:
 
     def __init__(self, plugin_root, project_root, deadline=DEADLINE):
         self.plugin_root, self.project_root = plugin_root, project_root
-        self._stop = time.monotonic() + deadline
+        self.started = time.monotonic()  # the call's clock: the secret scan's 5 s ends on it too (0023 R-8)
+        self._stop = self.started + deadline
         self._lines = {}  # (name, source) -> [(glob, reason)]
         self._globs = {}  # (name, source, index) -> Glob
 

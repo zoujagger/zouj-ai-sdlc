@@ -98,7 +98,15 @@ def _scan(call, lists, search_root, glob):
     """Grep/Glob on a directory that holds a secret directory (`~`), or whose glob reaches one."""
     try:
         lists.entries("secret-paths")  # read first, as the scan always did: an unusable list fails it (G-FAIL-03)
-        why = secret_scan.check_search({"path": search_root, "glob": glob}, call.project_root, lists, home=call.home)
+        why = secret_scan.check_search(
+            {"path": search_root, "glob": glob},
+            call.project_root,
+            lists,
+            home=call.home,
+            deadline=lists.started + secret_scan.SCAN_SECONDS,  # one clock per call (0023 R-8)
+        )
+    except errors.ScanBounded as e:  # the listing passed its limit: name the word and the limit (0023 R-8)
+        return Decision.block("G-FAIL-03", "zouj-ai-sdlc", secret_scan.bounded_reason(e), secret_scan.BOUNDED_PROCEDURE)
     except errors.ListUnusable as e:  # G-FAIL-03 has always named the plugin, not the guard (0020 S43)
         return Decision.block(
             "G-FAIL-03",

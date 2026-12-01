@@ -4,18 +4,23 @@ Shell: every word of every simple command (substitutions included, heredoc bodie
 excluded) is checked against `secret-paths` after `~`/`$HOME` and glob expansion, with `cd` tracked. Recursive
 readers and Grep/Glob are refused on a directory that directly contains a secret directory (`~` holds `.ssh`).
 Stdlib only, no engine state: one python start per call instead of a subshell per word.
+
+Bounded (0023 R-8): a glob word is expanded by `_walk`, which stops after 1,024 directory entries traversed per glob,
+and the walk and `ancestor_hit`'s listings read the call's deadline (the lists' clock, `ListSet.started` + 5 s) on
+every entry; either limit raises `errors.ScanBounded`, which the rules render as G-FAIL-03.
 """
 
-import glob
 import json
 import os
 import re
 import sys
+import time
 from fnmatch import fnmatchcase
 from pathlib import Path
 
 from .core import errors
 from .core.lists import ListSet
+from .core.model import short
 from .shell import RESET, scoped_segments, tokenize
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[2]
@@ -36,6 +41,11 @@ PATTERN_FIRST = {"grep", "egrep", "fgrep", "rg", "ag", "ack"}  # first operand i
 RECURSIVE = {"rg", "ag", "ack", "tar", "zip", "rsync"}  # always read whole trees
 RECURSIVE_FLAG = {"grep", "egrep", "fgrep", "cp", "scp", "chmod", "du"}  # with -r/-R
 TEMPLATES = (".env.example", ".env.sample", ".env.template")
+SCAN_ENTRIES = 1024  # directory entries traversed per glob word (0023 R-8)
+SCAN_SECONDS = 5  # per call, from ListSet.started: ends before the lists' 10 s deadline
+ENTRY_LIMIT = "1,024 directory entries"
+TIME_LIMIT = "5 s"
+_now = time.monotonic  # the clock ListSet's deadline reads
 FIND_READS = {"-exec", "-execdir", "-ok", "-okdir", "-print0", "-fprint", "-fprint0", "-fprintf", "-fls"}
 
 
@@ -79,34 +89,110 @@ def secret_hit(path, root, pats):
     return None
 
 
-def ancestor_hit(path, root, pats, files=False):
-    """A secret directory (or, with files=True, a secret file) directly inside directory `path`."""
+def _deadline(pats, deadline):
+    return pats.started + SCAN_SECONDS if deadline is None else deadline
+
+
+def _check_time(deadline, word):
+    if deadline is not None and _now() > deadline:
+        raise errors.ScanBounded(word, TIME_LIMIT)
+
+
+def ancestor_hit(path, root, pats, files=False, deadline=None, word=None):
+    """A secret directory (or, with files=True, a secret file) directly inside directory `path`. The deadline is read
+    before every entry (`word` is what a ScanBounded names, default `path`)."""
     try:
-        entries = [e for e in os.scandir(path) if files or e.is_dir(follow_symlinks=False)]
+        with os.scandir(path) as it:
+            for e in it:
+                _check_time(deadline, path if word is None else word)
+                try:
+                    if not (files or e.is_dir(follow_symlinks=False)):
+                        continue
+                except OSError:
+                    continue
+                hit = secret_hit(e.path, root, pats)
+                if hit:
+                    return f"{e.name}/ ({hit})"
     except OSError:
         return None
-    for e in entries:
-        hit = secret_hit(e.path, root, pats)
-        if hit:
-            return f"{e.name}/ ({hit})"
     return None
 
 
-def _expand(word, cwd):
-    """The paths a word names: `~`/`$HOME` expanded, globs matched against the tree. A glob that would match a
-    literal `.env` counts even when no such file exists yet."""
+def _walk(pattern, budget=SCAN_ENTRIES, deadline=None, word=None):
+    """What `glob.glob(pattern)` returns, walked with bounds: `os.scandir` per magic segment, `fnmatchcase` per name,
+    glob's hidden-name rule, a literal segment joined without listing. Every entry traversed counts against `budget`
+    and reads the deadline first; past either, ScanBounded names `word` (default `pattern`)."""
+    word = pattern if word is None else word
+    left = [budget]
+
+    def names(dirname, pat, dironly):
+        out = []
+        try:
+            with os.scandir(dirname or os.curdir) as it:
+                for entry in it:
+                    _check_time(deadline, word)
+                    left[0] -= 1
+                    if left[0] < 0:
+                        raise errors.ScanBounded(word, ENTRY_LIMIT)
+                    try:
+                        if not dironly or entry.is_dir():
+                            out.append(entry.name)
+                    except OSError:
+                        pass
+        except OSError:
+            return []
+        if not pat.startswith("."):
+            out = [n for n in out if not n.startswith(".")]
+        return [n for n in out if fnmatchcase(n, pat)]
+
+    def walk(pathname, dironly):
+        dirname, basename = os.path.split(pathname)
+        if not GLOB_CHARS.search(pathname):
+            if basename:
+                return [pathname] if os.path.lexists(pathname) else []
+            return [pathname] if os.path.isdir(dirname) else []
+        if not dirname:
+            return names(dirname, basename, dironly)
+        dirs = walk(dirname, True) if dirname != pathname and GLOB_CHARS.search(dirname) else [dirname]
+        out = []
+        for d in dirs:
+            if GLOB_CHARS.search(basename):
+                found = names(d, basename, dironly)
+            elif basename:
+                found = [basename] if os.path.lexists(os.path.join(d, basename)) else []
+            else:
+                found = [basename] if os.path.isdir(d) else []
+            out += [os.path.join(d, n) for n in found]
+        return out
+
+    return walk(pattern, False)
+
+
+def _home(text, home):
+    """`$HOME`/`${HOME}` and a leading `~` or `~/` expanded with `home` (the core's `call.home`; None: the process
+    HOME); `~user` from the user database."""
+    h = os.path.expanduser("~") if home is None else home
+    text = HOME_RE.sub(lambda _m: h, text)
+    if home is not None and (text == "~" or text.startswith("~/")):
+        return home + text[1:]
+    return os.path.expanduser(text)
+
+
+def _expand(word, cwd, home=None, deadline=None):
+    """The paths a word names: `~`/`$HOME` expanded, globs matched against the tree (bounded: `_walk`). A glob that
+    would match a literal `.env` counts even when no such file exists yet."""
     w = word[1:] if word[:1] in "<>" else word
     if w.startswith("--") and "=" in w:
         w = w.split("=", 1)[1]
     w = re.sub(r"^[\w.-]+=(?=[@<])", "", w)  # curl -F file=@.env / f=<.env, gh api -F body=@.env
     w = w[1:] if w[:1] in "@<" else w  # curl --data-binary @.env
-    w = os.path.expanduser(HOME_RE.sub(os.path.expanduser("~"), w.rstrip(")")))
+    w = _home(w.rstrip(")"), home)
     if not w or "$" in w:
         return []
     full = w if os.path.isabs(w) else os.path.join(cwd, w)
     if not GLOB_CHARS.search(w):
         return [full]
-    found = glob.glob(full)
+    found = _walk(full, SCAN_ENTRIES, deadline, word=word)
     if fnmatchcase(".env", os.path.basename(w)):
         found.append(os.path.join(os.path.dirname(full), ".env"))
     return found
@@ -128,13 +214,15 @@ def _skip_indexes(name, args):
     return skip
 
 
-def check_shell(cmd, cwd, root, pats=None, depth=0):
+def check_shell(cmd, cwd, root, pats=None, home=None, deadline=None, depth=0):
     """A block reason if the command reads secret material, else None. Inside `$(…)` the output feeds another
-    command, so nothing counts as harmless and `find` is a recursive reader."""
+    command, so nothing counts as harmless and `find` is a recursive reader. `home` expands `~` and `$HOME` (None:
+    the process HOME); `deadline` (default `pats.started + 5`) bounds the call's walks and listings (ScanBounded)."""
     pats = patterns(root) if pats is None else pats
+    deadline = _deadline(pats, deadline)
     for m in SUBST_RE.finditer(cmd):  # $(…) and `…`, also inside quotes: commands of their own
         inner = m.group(1) if m.group(1) is not None else m.group(2)
-        if depth < 3 and (why := check_shell(inner, cwd, root, pats, depth + 1)):
+        if depth < 3 and (why := check_shell(inner, cwd, root, pats, home, deadline, depth + 1)):
             return why
     try:
         segs = scoped_segments(tokenize(cmd))
@@ -152,7 +240,7 @@ def check_shell(cmd, cwd, root, pats=None, depth=0):
         name, args = os.path.basename(words[0]), words[1:]
         if name == "cd":
             dest = next((a for a in args if not a.startswith("-")), "~")
-            dest = os.path.expanduser(HOME_RE.sub(os.path.expanduser("~"), dest))
+            dest = _home(dest, home)
             cwd = dest if os.path.isabs(dest) else os.path.join(cwd, dest)
             continue
         if name in HARMLESS and not depth:
@@ -165,26 +253,31 @@ def check_shell(cmd, cwd, root, pats=None, depth=0):
         )
         hidden = name in ("rg", "ag") and any(re.match(r"^(--hidden|--no-ignore\S*|-u+|-\w*u|-\.)$", a) for a in args)
         if hidden and not [a for j, a in enumerate(args) if not a.startswith("-") and j not in skip]:
-            if hit := ancestor_hit(cwd, root, pats, files=True):  # no path operand: the cwd, hidden files included
+            # no path operand: the cwd, hidden files included
+            if hit := ancestor_hit(cwd, root, pats, files=True, deadline=deadline):
                 return f"`{name}` with hidden files searches '{cwd}', which holds secret material ({hit})"
         for i, word in enumerate(words):
             if i and (i - 1) in skip:
                 continue
-            for path in _expand(word, cwd):
+            for path in _expand(word, cwd, home, deadline):
                 hit = secret_hit(path, root, pats)
                 if hit:
                     return f"reading secret material ('{word}' matches {hit})"
-                if recursive and i and os.path.isdir(path) and (hit := ancestor_hit(path, root, pats)):
+                if not (recursive and i and os.path.isdir(path)):
+                    continue
+                if hit := ancestor_hit(path, root, pats, False, deadline, word):
                     return f"a recursive read of '{word}' reaches secret material ({hit})"
     return None
 
 
-def check_search(ti, root, pats=None, home=None):
+def check_search(ti, root, pats=None, home=None, deadline=None):
     """Grep/Glob: a `glob` that reaches secret material from `path`, or a `path` outside the repo that directly holds a
     secret directory (`~`). Inside the repo, Grep (ripgrep) honours .gitignore, and secret paths themselves are
     refused by guard-read.sh, so `path: "."` and no path behave the same. With `home` (the core's `call.home`), `~` and
-    `~/…` expand to it instead of the process HOME; `~user` still comes from the user database (0022 S16)."""
+    `~/…` expand to it instead of the process HOME; `~user` still comes from the user database (0022 S16). The
+    listing reads `deadline` (default `pats.started + 5`) per entry (0023 R-8)."""
     pats = patterns(root) if pats is None else pats
+    deadline = _deadline(pats, deadline)
     path = ti.get("path")
     if not path:
         return None
@@ -198,7 +291,11 @@ def check_search(ti, root, pats=None, home=None):
         for probe in (os.path.join(base, g), os.path.join(base, g.split("**")[0].rstrip("/*") or ".", "x")):
             if secret_hit(probe, root, pats):
                 return f"'{path}' with glob '{g}' reaches secret material"
-    if os.path.isdir(base) and _rel(base, root).startswith("/") and (hit := ancestor_hit(base, root, pats)):
+    if (
+        os.path.isdir(base)
+        and _rel(base, root).startswith("/")
+        and (hit := ancestor_hit(base, root, pats, deadline=deadline, word=path))
+    ):
         return f"'{path}' contains secret material ({hit}); search a narrower path"
     return None
 
@@ -209,6 +306,20 @@ def main():
     except ListError as e:  # exit 3: hooks/lib.sh secret_scan turns any status but 0 and 2 into G-FAIL-03
         print(f"zouj-ai-sdlc: the secret-read scan can't use its pattern list: {e.detail or e}", file=sys.stderr)
         return 3
+    except errors.ScanBounded as e:  # exit 3 as well: lib.sh prints its G-FAIL-03 under this line (0023 R-8)
+        print(f"zouj-ai-sdlc: {bounded_reason(e)} Instead: {BOUNDED_PROCEDURE}", file=sys.stderr)
+        return 3
+
+
+BOUNDED_PROCEDURE = (
+    "narrow the glob or the search path (the scan walks at most 1,024 directory entries per glob, within 5 s per "
+    "call), or name the files."
+)
+
+
+def bounded_reason(e):
+    """G-FAIL-03's reason for a ScanBounded: the word, cut to 200 bytes, and the limit it reached."""
+    return f"the secret-read scan stopped at '{short(e.word)}' after {e.limit}, so it fails closed."
 
 
 def _main():

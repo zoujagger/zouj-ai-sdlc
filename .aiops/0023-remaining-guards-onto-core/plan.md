@@ -132,7 +132,7 @@ lock off can't match `main` alone once python parses first (R-11); see Risks and
       form's own `rel_path` is a template.
   - **Test first:** the new `Rules` case fails (both links allowed today, as the 0022 review reproduced).
   - Covers: AC-4
-- [ ] **S3**: Bound the secret scan's glob walk and listings (R-8).
+- [x] **S3**: Bound the secret scan's glob walk and listings (R-8).
   - **Files:**
     - `tests/test_core.py` (modify, new `ScanBounds`):
       - `test_walker_equals_glob`: on a fixture tree (hidden names, `[...]`, `?`, `**`, literal and magic segments,
@@ -431,3 +431,6 @@ lock off can't match `main` alone once python parses first (R-11); see Risks and
 | 2026-12-01 | S1 | `test_0022_entries_unchanged` reads `main`, else `origin/main`, before it skips | a CI checkout often has only the remote ref; skipping there would hide a changed 0022 entry | S1 green commit |
 | 2026-12-01 | S2 | Stricter (R-9, R-11): four new guard-read cases (Grep and Glob on a link `keys.pub` → `~/.ssh` and on a link `cfg/.env.example` → `secrets/`, both setups: entries `read-000…003`) were recorded on `main`'s code as allowed (rc 0; Glob on `cfg/.env.example` gave G-SEC-03 from the name-based scan) and are updated in the same commit to `G-SEC-06` | a template-named link to a secret directory is no exemption: the `<form>/x` probe is decided per form | S2 green commit |
 | 2026-12-01 | S2 | The two links are a per-case `files` entry of the new `read` group in `cases_0023()` (`.env.example` link in `cfg/`), not the base `Fixture` world; the unit test's real `.env.example` Glob keeps its G-SEC-03 | the base world would change other recorded entries, and `.env.example` is already a real file at the fixture root; the scan's name-based `*/.env*` match is unchanged by R-9 | S2 green commit |
+| 2026-12-01 | S3 | Stricter (R-8, R-11): a glob word whose walk traverses more than 1,024 directory entries, or a scan past 5 s, now blocks with `G-FAIL-03` (even if few entries match); no corpus entry changed (parity green, the 217 + S1/S2 entries untouched) | the DoS fix decided in R-8; the corpus has no glob over 1,024 entries | S3 green commit |
+| 2026-12-01 | S3 | Signatures: `check_shell(cmd, cwd, root, pats=None, home=None, deadline=None, depth=0)` keeps `depth` last; `_walk(pattern, budget, deadline, word=None)` and `ancestor_hit(…, deadline=None, word=None)` take the word the block names; the clock is `secret_scan._now` (`time.monotonic`, the one `ListSet` reads) | the recursion into `$(…)` passes the same home and deadline; tests swap the clock without touching the lists' deadline | S3 green commit |
+| 2026-12-01 | S3 | Through guard-bash, `main()` prints `zouj-ai-sdlc: the secret-read scan stopped at '<word>' after <limit>, so it fails closed. Instead: narrow the glob …` above `lib.sh`'s unchanged `G-FAIL-03` block; Grep/Glob (read rule) put the word and limit in the `G-FAIL-03` reason and "narrow the glob" in its procedure. `defaults/rules.md` is left to S14 (R-13) | `lib.sh` is not in S3's files and is deleted in S13; S3 stays code and its tests only (stress-test decision 2) | S3 green commit |
