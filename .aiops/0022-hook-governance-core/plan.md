@@ -67,7 +67,7 @@ exit mapping the shell adapters copy); the `PluginCopyCase` harness (`tests/test
       the matcher compiles each glob into segments and matches without backtracking.
   - **Test first:** the new tests fail on the missing module.
   - Covers: AC-3, AC-4
-- [ ] **S4**: Add the path resolver.
+- [x] **S4**: Add the path resolver.
   - **Files:**
     - `tests/test_core.py` (modify): every `RealPath` case (`tests/test_shell_hooks.py:2289` onward) run against both
       `lib.sh`'s `real_path`/`lexical_path` and `core.paths`, same result or both refused; plus the cases bash can't
