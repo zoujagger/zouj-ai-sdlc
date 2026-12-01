@@ -1252,6 +1252,262 @@ class Deploy(unittest.TestCase):
         self.assertGreater(n, 80)
 
 
+class TestsRule(unittest.TestCase):
+    """0023 S5 (AC-1, R-3): guard-tests' rule in the core. While the /fix test lock exists, the lock file (G-TEST-01)
+    and test-paths matches (G-TEST-02) are read-only in each of three forms of the path: as written, lexical and
+    physical. NotebookEdit's notebook_path is checked too (stress-test decision 4, stricter than main)."""
+
+    LOCK = ".aiops/state/test-lock"
+    MSG02 = (
+        "BLOCKED [G-TEST-02] by guard-tests: '{rel}' is a test file and tests are locked during this fix.\n"
+        "Reason: the approved failing test defines done; changing it would hide the bug.\n"
+        "Procedure: change production code only. If the test itself is wrong, stop and ask the human to re-approve it."
+        " (details: `sdlc why G-TEST-02`)\n"
+    )
+    MSG01 = (
+        "BLOCKED [G-TEST-01] by guard-tests: the test lock can only be released by the Stop hook (make check green) or"
+        " a human.\nProcedure: fix the code until make check passes. (details: `sdlc why G-TEST-01`)\n"
+    )
+
+    def setUp(self):
+        import os
+        import shutil
+        import tempfile
+
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        B = Path(os.path.realpath(self._tmp.name))
+        self.repo, self.plugin, self.home = B / "repo", B / "plugin", B / "home"
+        for d in (self.repo / ".aiops" / "state", self.repo / "tests", self.repo / "src", self.home):
+            d.mkdir(parents=True)
+        shutil.copytree(ROOT / "defaults", self.plugin / "defaults")
+        (self.repo / "tests" / "test_x.py").write_text("assert True\n")
+        (self.repo / "src" / "app.py").write_text("x\n")
+        os.symlink("../tests", self.repo / "src" / "t")  # the corpus's `src/t` link
+        os.symlink("../.aiops/state", self.repo / "src" / "s")  # a link to the lock's directory
+        os.symlink("loop2", self.repo / "loop1")
+        os.symlink("loop1", self.repo / "loop2")
+
+    def lock(self):
+        (self.repo / self.LOCK).write_text("")
+
+    def project_list(self, content):
+        cfg = self.repo / ".aiops" / "config"
+        cfg.mkdir(parents=True, exist_ok=True)
+        if content == "<dir>":
+            (cfg / "test-paths").mkdir()
+        else:
+            (cfg / "test-paths").write_text(content)
+
+    def decide(self, path, tool="Write", root=None):
+        root = str(self.repo) if root is None else root
+        c = model.ToolCall(
+            action="write",
+            paths=(model.PathArg(path, "target"),) if path else (),
+            content="",
+            cwd=root,
+            project_root=root,
+            plugin_root=str(self.plugin),
+            home=str(self.home),
+            path_dirs=(),
+            hook="guard-tests",
+            tool=tool,
+        )
+        return port.decide(c)
+
+    def assertRule(self, d, rule):
+        self.assertEqual(d.rule_id, rule, d.message())
+
+    def spies(self):
+        """Patch path resolution and the lists to record any use; the list of calls is returned."""
+        from unittest import mock
+
+        from sdlc_engine.core import paths
+        from sdlc_engine.core.rules import tests as rule
+
+        used = []
+
+        def spy(name):
+            def f(*a, **k):
+                used.append(name)
+                raise AssertionError(f"{name} was used")
+
+            return f
+
+        for target, name in ((paths, "real_path"), (paths, "lexical_path"), (rule, "ListSet")):
+            p = mock.patch.object(target, name, side_effect=spy(name))
+            p.start()
+            self.addCleanup(p.stop)
+        return used
+
+    def test_port_has_the_key(self):
+        self.assertIn(("guard-tests", "write"), port.RULES)
+
+    def test_common_helpers(self):
+        from sdlc_engine.core.lists import ListSet
+        from sdlc_engine.core.rules import common
+
+        self.assertEqual(common.test_lock("/r"), "/r/" + self.LOCK)
+        lists = ListSet(str(self.plugin), str(self.repo))
+        self.assertEqual(common.test_path_hit(lists, "tests/a.py")[0], "tests/*")
+        self.assertIsNone(common.test_path_hit(lists, "src/app.py"))
+        self.project_list("e2e/* end-to-end tests\n")  # optional project list, after the plugin's
+        self.assertEqual(common.test_path_hit(ListSet(str(self.plugin), str(self.repo)), "e2e/a.js")[0], "e2e/*")
+        (self.plugin / "defaults" / "test-paths").unlink()  # the plugin's list is required
+        with self.assertRaises(errors.ListUnusable):
+            common.test_path_hit(ListSet(str(self.plugin), str(self.repo)), "src/app.py")
+
+    def test_lock_off_allows_before_any_path_work(self):
+        used = self.spies()
+        for path in ("tests/test_x.py", self.LOCK, "x" * 5000, "src/a\nb.py", "loop1/x", ""):
+            with self.subTest(path=path[:40]):
+                self.assertTrue(self.decide(path).allowed)
+        self.assertEqual(used, [])
+        self.assertTrue(self.decide("tests/test_x.py", root=str(self.repo / "missing")).allowed)
+
+    def test_raw_bound_before_any_other_work(self):
+        self.lock()
+        used = self.spies()
+        for path in ("x" * 4097, "tests/" + "x" * 4091, "é" * 2049):  # bytes, not characters
+            with self.subTest(n=len(path)):
+                d = self.decide(path)
+                self.assertRule(d, "G-FAIL-05")
+                self.assertIn("the path is too long to check (over 4096 bytes)", d.message())
+        self.assertEqual(used, [])
+
+    def test_raw_bound_boundary(self):
+        self.lock()
+        d = self.decide("tests/" + "x" * 4090)  # 4096 bytes: checked, a test path as written
+        self.assertRule(d, "G-TEST-02")
+
+    def test_lock_file_in_each_form(self):
+        self.lock()
+        r = str(self.repo)
+        for path in (self.LOCK, "./" + self.LOCK, "src/../" + self.LOCK, f"{r}/{self.LOCK}", f"{r}//{self.LOCK}",
+                     ".//" + self.LOCK, "src/s/test-lock", f"{r}/src/s/test-lock"):  # fmt: skip
+            for tool in ("Write", "Edit"):
+                with self.subTest(path=path, tool=tool):
+                    d = self.decide(path, tool)
+                    self.assertRule(d, "G-TEST-01")
+                    self.assertEqual(d.message(), self.MSG01)
+
+    def test_test_path_in_each_form(self):
+        self.lock()
+        r = str(self.repo)
+        for path, shown in (
+            ("tests/test_x.py", "tests/test_x.py"),  # as written
+            ("src/../tests/test_x.py", "src/../tests/test_x.py"),  # lexical
+            (f"{r}//tests/test_x.py", "/tests/test_x.py"),  # lexical (`//`): the block names the raw rel
+            ("src/t/test_x.py", "src/t/test_x.py"),  # physical, through the link
+            (f"{r}/src/t/test_x.py", "src/t/test_x.py"),
+            ("src/test/java/AppTest.java", "src/test/java/AppTest.java"),
+            ("a_test.go", "a_test.go"),
+        ):
+            with self.subTest(path=path):
+                d = self.decide(path)
+                self.assertRule(d, "G-TEST-02")
+                self.assertEqual(d.message(), self.MSG02.format(rel=shown))
+
+    def test_production_code_is_allowed(self):
+        self.lock()
+        for path in ("src/app.py", "src/main/java/App.java", f"{self.repo}/src/new.py", "e2e/a.js", "src/./app.py"):
+            with self.subTest(path=path):
+                self.assertTrue(self.decide(path).allowed, self.decide(path).message())
+
+    def test_empty_path_is_checked_as_today(self):
+        self.lock()
+        self.assertTrue(self.decide("").allowed)
+        self.project_list("* everything\n")  # rel "" is matched against the lists, as main's is_test_path did
+        self.assertEqual(self.decide("").message(), self.MSG02.format(rel=""))
+
+    def test_unresolvable_paths_fail_closed(self):
+        self.lock()
+        r = str(self.repo)
+        for path, note in (
+            ("src/a\nb.py", "the path contains a newline"),
+            ("loop1/x", "too many levels of symbolic links"),
+            ("src/app.py/x", f"'{r}/src/app.py' is not a searchable directory"),
+            ("/proc/self/cwd/x", "a link under /proc depends on the process that reads it"),
+        ):
+            with self.subTest(path=path):
+                d = self.decide(path)
+                self.assertRule(d, "G-FAIL-05")
+                self.assertEqual(
+                    d.message(),
+                    f"zouj-ai-sdlc: can't resolve '{path}': {note}\n"
+                    f"BLOCKED [G-FAIL-05] by guard-tests: the path '{path}' can't be resolved (see the reason above),"
+                    " so it fails closed.\n"
+                    f"Procedure: {port.PATH_PROCEDURE} (details: `sdlc why G-FAIL-05`)\n",
+                )
+        # a test path as written blocks before its form is resolved (main's order)
+        self.assertRule(self.decide("tests/a\nb.py"), "G-TEST-02")
+
+    def test_unusable_list_fails_closed(self):
+        self.lock()
+        self.project_list("<dir>")
+        d = self.decide("src/app.py")
+        self.assertRule(d, "G-FAIL-06")
+        self.assertIn("the pattern list 'test-paths' can't be used", d.message())
+        self.assertRule(self.decide("tests/test_x.py"), "G-TEST-02")  # the plugin's hit comes first
+
+    def test_project_list_entry_matches(self):
+        self.lock()
+        self.assertTrue(self.decide("e2e/a.js").allowed)
+        self.project_list("e2e/* end-to-end tests\n")
+        self.assertEqual(self.decide("e2e/a.js").message(), self.MSG02.format(rel="e2e/a.js"))
+
+    def test_notebook_path_is_checked(self):
+        """Stress-test decision 4: NotebookEdit's target (the adapter maps notebook_path) is checked; main allowed it."""
+        self.lock()
+        d = self.decide("tests/n.ipynb", tool="NotebookEdit")
+        self.assertEqual(d.message(), self.MSG02.format(rel="tests/n.ipynb"))
+        self.assertTrue(self.decide("src/n.ipynb", tool="NotebookEdit").allowed)
+
+    STRICTER = {  # corpus id -> the decision now, logged (stress-test decision 4)
+        "tests-034-init": ("G-TEST-02", MSG02.format(rel="tests/n.ipynb")),
+    }
+
+    def test_corpus_through_the_rule(self):
+        """Each recorded guard-tests payload, mapped as the adapter will (S7), gives the recorded decision, or the
+        logged stricter one."""
+        import json
+
+        sys.path.insert(0, str(ROOT / "tests"))
+        import guard_corpus
+
+        def text(v):
+            if v is None:
+                return ""
+            return v if isinstance(v, str) else json.dumps(v)
+
+        n, stricter = 0, set()
+        for e in json.loads(guard_corpus.FIXTURE.read_text()):
+            if e["hook"] != "guard-tests" or "payload" not in e:
+                continue
+            fx = guard_corpus.Fixture(e["setup"], e.get("lists"), e.get("files"))
+            try:
+                ti = fx.fill(e["payload"]).get("tool_input") or {}
+                path = text(ti.get("file_path")) or text(ti.get("notebook_path"))
+                c = model.ToolCall(
+                    action="write", paths=(model.PathArg(path, "target"),) if path else (), content="",
+                    cwd=str(fx.root), project_root=str(fx.root), plugin_root=str(ROOT), home=str(fx.home),
+                    path_dirs=(), hook="guard-tests", tool=text(e["payload"].get("tool_name")),
+                )  # fmt: skip
+                d = port.decide(c)
+                got = (0 if d.allowed else 2, d.rule_id, fx.unfill(d.message()))
+            finally:
+                fx.close()
+            want = (e["rc"], e["rule"], e["stderr"])
+            if e["id"] in self.STRICTER:
+                stricter.add(e["id"])
+                want = (2, *self.STRICTER[e["id"]])
+            with self.subTest(e["id"]):
+                self.assertEqual(got, want)
+            n += 1
+        self.assertEqual(stricter, set(self.STRICTER))
+        self.assertGreater(n, 40)
+
+
 if __name__ == "__main__":
     unittest.main()
 
