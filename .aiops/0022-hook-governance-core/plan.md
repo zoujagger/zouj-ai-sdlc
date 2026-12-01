@@ -93,7 +93,7 @@ exit mapping the shell adapters copy); the `PluginCopyCase` harness (`tests/test
       (modify): route `read`/`search` and `write` actions.
   - **Test first:** the rule tests fail (`decide` has no rules yet).
   - Covers: AC-1
-- [ ] **S7**: Add the Claude Code adapter.
+- [x] **S7**: Add the Claude Code adapter.
   - **Files:**
     - `tests/test_core.py` (modify): the adapter run as `python3 -I` with each corpus payload gives the recorded status
       and rule; non-JSON and non-object input → `G-FAIL-02`; a crash outside `decide` → `G-FAIL-05`; after import,
@@ -170,3 +170,4 @@ exit mapping the shell adapters copy); the `PluginCopyCase` harness (`tests/test
 | 2026-12-01 | S3 | `ListSet` has a 20 s matching deadline: past it the list counts as unusable (`G-FAIL-06`); and the matcher reproduces bash's `*\\` quirk (a lone trailing backslash right after a star matches nothing) | A hook that outlives Claude Code's timeout lets the call through, so a bound on time is what keeps an adversarial list fail-closed; the quirk was found by the differential test (stricter or equal, never looser) | 27d7167 |
 | 2026-12-01 | S5 | `secret_scan.patterns()` now returns a `ListSet` subclass (with `__len__`) and `ListError` is an alias of `core.errors.ListUnusable`; a missing or broken-link list's detail now reads "is missing, a broken link, or under a path that isn't a directory" (was "is missing or a broken link") | Keeps the scan's interface for its callers and the existing `SecretScanLists` helper; the reader's wording covers the third cause it detects. Rule ids and exit statuses unchanged (corpus green) | S5 green commit |
 | 2026-12-01 | S6 | Added `core/rules/common.py` (`rel_path`, `secret_template`, `aiops_enabled`), and the read rule calls `secret_scan.check_search` with the call's `ListSet`; the green commit also fixes the red test `test_plugin_as_the_repo_is_not_the_installed_plugin`, whose plugin-as-repo fixture had no `defaults/` (a missing plugin list is `G-FAIL-06`, correctly) | Both rules need the same helpers; one `ListSet` per call keeps "each list read once per call" across the rule and the scan | S6 green commit |
+| 2026-12-01 | S7 | The credential scan's `content` is the raw payload plus every decoded string of it (keys included), not only the written text; G-FAIL-02 now reads "the hook input isn't a valid JSON object (<error>)" | The raw payload is what guard-files scanned (parity); the decoded strings add a key hidden behind a JSON escape (`\\u0041KIA…`), which the raw scan missed: stricter, never looser (R-8). G-FAIL-02's wording may change (spec R-2) | S7 green commit |
