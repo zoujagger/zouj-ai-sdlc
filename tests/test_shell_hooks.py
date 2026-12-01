@@ -305,7 +305,8 @@ class ShellHooks(RepoCase):
         for cmd in ("kubectl config view", "git -C src status", "op --version"):
             self.assertEqual(self.bash(cmd), 0, cmd)
         self.assertTrue((ROOT / "bin" / "sdlc").read_text().startswith("#!/bin/sh\n"))
-        for f in ("hooks/engine.sh", "hooks/lib.sh"):
+        adapters = (*ShellAdapters.ADAPTERS, *InnerLoopAdapters.SCRIPTS)  # 0023 S13: the adapters, lib.sh being gone
+        for f in ("hooks/engine.sh", *(f"hooks/{a}" for a in adapters)):
             self.assertIn("/usr/bin/python3", (ROOT / f).read_text(), f)  # not the first python3 on PATH
         r = subprocess.run([str(ROOT / "bin" / "sdlc"), "--help"], capture_output=True, text=True, env=self.env)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -781,9 +782,8 @@ class ShellHooks(RepoCase):
         self.assertEqual(r.returncode, 2, r.stderr)
 
     def test_hook_scripts_are_executable_and_parse(self):
-        for f in HOOKS.glob("*.sh"):
-            if f.name != "lib.sh":
-                self.assertTrue(os.access(f, os.X_OK), f)
+        for f in HOOKS.glob("*.sh"):  # 0023 S13: every script is executable, none is sourced (lib.sh is gone)
+            self.assertTrue(os.access(f, os.X_OK), f)
             self.assertEqual(subprocess.run(["bash", "-n", str(f)]).returncode, 0, f)
 
     def test_hooks_json_references_existing_executables(self):
@@ -1107,9 +1107,9 @@ class EnvRound4(EnvSpellings):
             self.assertEqual(self.bash(cmd).returncode, 2, cmd)
 
 
-GUARDS = ("guard-bash.sh", "guard-files.sh", "guard-read.sh", "guard-tests.sh", "guard-deploy.sh")
-# 0022 S8 and 0023 S8: all five guards are thin adapters over the Python core; the causes of the 0020 tests of lib.sh
-# and of the trap structure are covered by ShellAdapters (no python, a failing one, signals) and tests/test_core.py.
+# 0022 S8 and 0023 S8: all five guards are thin adapters over the Python core; the causes of the 0020 tests of the
+# shared shell library (deleted in 0023 S13) and of the trap structure are covered by ShellAdapters (no python, a
+# failing one, signals), NoLibSh and tests/test_core.py.
 
 
 class PluginCopyCase(RepoCase):
@@ -1336,7 +1336,7 @@ class GuardFailClosed(PluginCopyCase):
                 if rid:
                     self.assertId(r, name.removesuffix(".sh"), rid)
                 self.assertEqual(r.stderr.count("BLOCKED ["), 1, r.stderr)
-        f = self.plugin / "defaults" / "secret-paths"  # list_error, from lib.sh
+        f = self.plugin / "defaults" / "secret-paths"  # list_error's case (lib.sh's until 0023 S13, now the core's)
         f.write_text(f.read_text() + "a*(b) x\n")
         r = self.guard("guard-read.sh", self.ALLOW["guard-read.sh"])
         self.assertId(r, "guard-read", "G-FAIL-06")
@@ -1351,17 +1351,28 @@ class GuardFailClosed(PluginCopyCase):
         self.assertId(r, "guard-bash", "G-FAIL-02")
         self.assertEqual(r.stderr.count("BLOCKED ["), 1, r.stderr)
 
-    def test_lib_sh_block_flag(self):
-        """While lib.sh exists (until 0023 S13), every `exit 2` in it follows `_guard_blocked=1` (the guards' part of
-        test_block_flag_structure is gone with their bash mechanics, 0023 S8)."""
+    # 0023 S13: test_lib_sh_block_flag (every `exit 2` in lib.sh followed `_guard_blocked=1`) went with lib.sh;
+    # NoLibSh.test_lib_sh_is_gone checks nothing sources it, and ShellAdapters.test_only_the_adapters_zero_allows the
+    # adapters' exits.
+
+
+class NoLibSh(unittest.TestCase):
+    """0023 S13 (R-7, AC-2): hooks/lib.sh is gone, and no file the plugin ships in hooks/, bin/, lib/ or templates/
+    sources or names it."""
+
+    def test_lib_sh_is_gone(self):
         import re
 
-        lib = HOOKS / "lib.sh"
-        if not lib.exists():
-            self.skipTest("lib.sh is gone (0023 S13)")
-        for ln in lib.read_text().splitlines():
-            if re.search(r"\bexit 2\b", ln.split(" #", 1)[0]) and not ln.lstrip().startswith("#"):
-                self.assertRegex(ln, r"_guard_blocked=1; exit 2\b", f"lib.sh: {ln}")
+        with self.subTest("the file"):
+            self.assertFalse((HOOKS / "lib.sh").exists(), "hooks/lib.sh")
+        named = re.compile(rb"(?<![\w-])lib\.sh(?!\w)")  # not hashlib.sha256
+        found = []
+        for top in ("hooks", "bin", "lib", "templates"):
+            for f in sorted((ROOT / top).rglob("*")):
+                if f.is_file() and "__pycache__" not in f.parts and named.search(f.read_bytes()):
+                    found.append(str(f.relative_to(ROOT)))
+        with self.subTest("named"):
+            self.assertEqual(found, [])
 
 
 class ShellAdapters(PluginCopyCase):
@@ -2186,7 +2197,7 @@ class PatternListErrors(PluginCopyCase):
         record_lib_sh.assert_core_matches(self, "last_line_without_newline_matches")
 
     def test_matching_equivalent_on_shipped_lists(self):
-        """Today's glob_match (the reference) and lib.sh's agree on every shipped list for a spread of paths. The
+        """Today's glob_match (the reference) and lib.sh's agreed (when recorded) on every shipped list for a spread of paths. The
         shipped lists end with a newline (checked), so the last-line change can't show here."""
         # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
         record_lib_sh.assert_core_matches(self, "matching_equivalent_on_shipped_lists")
@@ -2653,8 +2664,8 @@ class SecretScanLists(PluginCopyCase):
 
 
 class RealPath(PluginCopyCase):
-    """0020 S6 (AC-6): `real_path` in lib.sh resolves paths without GNU `realpath -m` (BusyBox and macOS lack it) and
-    without Python: symlinks followed, the existing part resolved physically, a missing tail normalised; a loop, a bad
+    """0020 S6 (AC-6): `real_path` (lib.sh's until 0023 S13, core.paths since 0022) resolves paths without GNU
+    `realpath -m` (BusyBox and macOS lack it): symlinks followed, the existing part resolved physically, a missing tail normalised; a loop, a bad
     parent or a newline fails with a `can't resolve` message and no fallback. The guards' decisions are tested with a
     `realpath` stub that always fails, first on PATH. GNU `realpath -m` is a reference for the normal cases only."""
 
@@ -2667,24 +2678,8 @@ class RealPath(PluginCopyCase):
         self.fx = pathlib.Path(os.path.realpath(tempfile.mkdtemp(dir=self._plug.name)))  # physical, for comparisons
         self.stub("realpath", 1)
 
-    def real_path(self, path, cwd=None, env=None, mode=None):
-        """(status, stdout, stderr) of real_path from the copied lib.sh; the harness itself must not fail. `mode`
-        is real_path's optional second argument (`pattern`, 0020 S20)."""
-        return self.call("real_path", path, cwd, env, mode)
-
-    def call(self, fn, path, cwd=None, env=None, mode=None):
-        """(status, stdout, stderr) of the lib.sh function `fn` on `path`, captured as the guards do."""
-        args = [fn, path] + ([mode] if mode else [])
-        r = subprocess.run(
-            ["bash", "-c", 'set -euo pipefail\nsource "$LIB"\nrc=0; out=$("$0" "$@") || rc=$?\nprintf "%s\\n%s" "$rc" "$out"', *args],
-            capture_output=True,
-            text=True,
-            cwd=cwd or self.fx,
-            env={**self.env, "LIB": str(self.plugin / "hooks" / "lib.sh"), "CLAUDE_PLUGIN_ROOT": str(self.plugin), **(env or {})},
-        )
-        self.assertEqual(r.returncode, 0, f"harness error: {r.stderr}")
-        rc, _, out = r.stdout.partition("\n")
-        return int(rc), out, r.stderr
+    # 0023 S13: real_path() and call(), which ran the copied lib.sh's functions, went with lib.sh; the core is held to
+    # lib.sh's recorded results (record_lib_sh.assert_core_matches).
 
     def gnu(self, path, cwd=None):
         """GNU `realpath -m`'s answer, or None where it isn't available."""
@@ -2719,16 +2714,9 @@ class RealPath(PluginCopyCase):
         # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
         record_lib_sh.assert_core_matches(self, "lexical_path_table", extra=self.normpath_agrees)
 
-    def test_readlink_failure_blocks(self):
-        """0020 S46 (verifier, round 8): `readlink` failing on a link is a resolution failure, never a fallback."""
-        B = self.fx
-        (B / "real").mkdir()
-        os.symlink(str(B / "real"), B / "lnk")
-        self.stub("readlink", 1)
-        rc, _, err = self.call("real_path", f"{B}/lnk/x", env={"PATH": f"{self.stubs}:{os.environ.get('PATH', '/usr/bin:/bin')}"})
-        self.assertEqual(rc, 1)
-        self.assertIn("readlink failed", err)
-        # guard-read resolves in Python since 0022 (no `readlink` command): test_core.Paths.test_readlink_failure_is_a_refusal
+    # 0023 S13: test_readlink_failure_blocks (0020 S46: lib.sh's real_path with a failing `readlink` command) went with
+    # lib.sh; the core resolves with os.readlink, and test_core.Paths.test_readlink_failure_is_a_refusal holds its
+    # failure to the same refusal ("readlink failed", never a fallback).
 
     def test_proc_pid_link_blocks(self):
         """0020 S46 (verifier, round 8): a link under /proc/<pid>/ (not only /proc/self) is refused."""
@@ -2739,24 +2727,23 @@ class RealPath(PluginCopyCase):
         self.assertId(r, "guard-read", "G-FAIL-05")
         self.assertIn("a link under /proc depends on the process that reads it", r.stderr)
 
-    def test_lexical_to_sets_a_variable(self):
-        """0020 S41: lexical_to <var> <path> sets the variable to lexical_path's output in the caller's own process (no
-        subshell per call) and fails as lexical_path does."""
-        B = self.fx
-        script = 'set -euo pipefail\nsource "$LIB"\nv=unset; rc=0; lexical_to v "$0" || rc=$?\nprintf "%s\\n%s" "$rc" "$v"'
+    def test_lexical_path_values(self):
+        """0020 S41: lexical_path's results and refusals. 0023 S13: was test_lexical_to_sets_a_variable, which also
+        checked that lib.sh's lexical_to set a shell variable in the caller's process (bash mechanics, gone with
+        lib.sh); the same paths now go through core.paths.lexical_path."""
+        if str(ROOT / "lib") not in sys.path:
+            sys.path.insert(0, str(ROOT / "lib"))
+        from sdlc_engine.core import errors, paths
+
+        B = str(self.fx)
         for path, want in [("a/./b", f"{B}/a/b"), ("a/x/../b", f"{B}/a/b"), ("/x/./y//z/..", "/x/y"), ("/..", "/")]:
             with self.subTest(path):
-                r = subprocess.run(["bash", "-c", script, path], capture_output=True, text=True, cwd=B,
-                                   env={**self.env, "LIB": str(self.plugin / "hooks" / "lib.sh"), "CLAUDE_PLUGIN_ROOT": str(self.plugin)})  # fmt: skip
-                self.assertEqual(r.returncode, 0, r.stderr)
-                self.assertEqual(r.stdout, f"0\n{want}")
-                self.assertEqual(self.call("lexical_path", path, B)[:2], (0, want))  # lexical_path agrees
+                self.assertEqual(paths.lexical_path(path, B), want)
         for label, path, reason in [("a newline", "a\nb", "contains a newline"), ("over 4096 bytes", "a/" * 2049, "over 4096 bytes")]:
             with self.subTest(label):
-                r = subprocess.run(["bash", "-c", script, path], capture_output=True, text=True, cwd=B,
-                                   env={**self.env, "LIB": str(self.plugin / "hooks" / "lib.sh"), "CLAUDE_PLUGIN_ROOT": str(self.plugin)})  # fmt: skip
-                self.assertEqual(r.stdout.split("\n")[0], "1", r.stderr)
-                self.assertIn(reason, r.stderr)
+                with self.assertRaises(errors.PathUnresolvable) as cm:
+                    paths.lexical_path(path, B)
+                self.assertIn(reason, cm.exception.reason)
 
     def test_real_path_failures(self):
         # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them

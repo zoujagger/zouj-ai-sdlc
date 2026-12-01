@@ -124,7 +124,7 @@ class Port(unittest.TestCase):
 
 class Lists(unittest.TestCase):
     """S3 (AC-3, AC-4): one pattern-list reader with 0020's rules, and a matcher with bash `[[ x == $glob ]]`
-    semantics (hooks/lib.sh read_list, match_list, config_match)."""
+    semantics (the deleted hooks/lib.sh's read_list, match_list, config_match)."""
 
     def setUp(self):
         import os
@@ -1065,7 +1065,16 @@ class Payloads(unittest.TestCase):
         self.assertEqual(self.run_main("files", nb("src/n.ipynb"))[0], 0)
 
 
-DEPLOY_SH = ROOT / "hooks" / "guard-deploy.sh"
+# 0023 S13: guard-deploy.sh's P and five regexes (hooks/guard-deploy.sh:50,64-68 on main before 0023 S8), frozen
+# byte for byte when the bash script went; the script tested them in this order.
+DEPLOY_P = '(prod|production|prd|live)([^a-z]|$)'
+DEPLOY_REGEXES = (
+    ('re_make', 'make [^;&|]*(deploy|rollback|release|promote)[^;&|]*ENV=${P}'),
+    ('re_wf', 'gh workflow run [^;&|]*deploy[^;&|]*(environment|env)=${P}'),
+    ('re_tools', '(kubectl|helm|terraform|pulumi|serverless|vercel|flyctl|fly|gcloud|aws|az|eb|cdk)[^;&|]*(apply|deploy|up|upgrade|install|--prod)[^;&|]*${P}'),
+    ('re_tools2', '(kubectl|helm|terraform|pulumi|vercel|flyctl|fly)[^;&|]*${P}[^;&|]*(apply|deploy|up|upgrade|install)'),
+    ('re_vercel', 'vercel[^;&|]*--prod'),
+)
 EXTRA_TOKENS = ("prod", "production", "prodx", "prd", "live", "PROD", ";", "&", "|", " ", "-", "x", "é")
 DEPLOY_PROCEDURE = (
     "Reason: production is a human gate. The agent stops at staging.\n"
@@ -1139,15 +1148,10 @@ class Deploy(unittest.TestCase):
         return sorted(out)
 
     def test_constants_are_the_scripts_patterns(self):
+        """The core's constants are the script's strings, frozen in DEPLOY_P and DEPLOY_REGEXES (0023 S13)."""
         d = self.deploy
-        src = _script_text(DEPLOY_SH, "\nP='")  # 0023 S8: main's script once the work tree's is the adapter
-        if src is None:
-            self.skipTest("no guard-deploy.sh with its patterns (work tree, main or origin/main)")
-        self.assertIn(f"\nP='{d.P}'\n", src)
-        for name, text in (("re_make", d.RE_MAKE), ("re_wf", d.RE_WF), ("re_tools", d.RE_TOOLS),
-                           ("re_tools2", d.RE_TOOLS2), ("re_vercel", d.RE_VERCEL)):  # fmt: skip
-            self.assertIn(f'\n  {name}="{text}"\n', src)
-        self.assertIn('for re in "$re_make" "$re_wf" "$re_tools" "$re_tools2" "$re_vercel"; do', src)
+        self.assertEqual(d.P, DEPLOY_P)
+        self.assertEqual((d.RE_MAKE, d.RE_WF, d.RE_TOOLS, d.RE_TOOLS2, d.RE_VERCEL), tuple(t for _, t in DEPLOY_REGEXES))
         expanded = tuple(t.replace("${P}", d.P) for t in (d.RE_MAKE, d.RE_WF, d.RE_TOOLS, d.RE_TOOLS2, d.RE_VERCEL))
         self.assertEqual(tuple(regex for regex, _ in d.PATTERNS), expanded)  # the script's order
 
