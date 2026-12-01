@@ -1,6 +1,6 @@
 """Pattern lists (defaults/<name> + .aiops/config/<name>): one reader and one matcher (0022 R-5).
 
-The reader keeps hooks/lib.sh's rules (0020): the plugin's list is required; an absent project list is no rule; a list
+The reader keeps the shell guards' rules (0020): the shipped list is required; an absent project list is no rule; a list
 that isn't a regular file, is over 1 MiB, can't be read, holds an extglob operator or a pattern with more than two `*`,
 or whose path can't be resolved is unusable (G-FAIL-06), never "no patterns".
 
@@ -248,7 +248,7 @@ def compile_glob(g):
 
 
 def _absent(path):
-    """True only for a genuinely absent optional list (hooks/lib.sh list_absent): not a link (a dangling one
+    """True only for a genuinely absent optional list (the shell guards' list_absent, 0020): not a link (a dangling one
     included), and its nearest existing ancestor is a searchable directory."""
     if os.path.lexists(path):
         return False

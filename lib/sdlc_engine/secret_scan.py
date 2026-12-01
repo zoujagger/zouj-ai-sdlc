@@ -1,19 +1,17 @@
-"""Secret reads, in every repo where the plugin is installed (hooks/guard-bash.sh and hooks/guard-read.sh call it).
+"""Secret reads, in every repo where the plugin is installed (the core's bash and read rules call it).
 
 Shell: every word of every simple command (substitutions included, heredoc bodies and commit/PR message values
 excluded) is checked against `secret-paths` after `~`/`$HOME` and glob expansion, with `cd` tracked. Recursive
 readers and Grep/Glob are refused on a directory that directly contains a secret directory (`~` holds `.ssh`).
-Stdlib only, no engine state: one python start per call instead of a subshell per word.
+Stdlib only, no engine state: in-process, called by the rules (0023 S13: the stdin entry `main()` is gone).
 
 Bounded (0023 R-8): a glob word is expanded by `_walk`, which stops after 1,024 directory entries traversed per glob,
 and the walk and `ancestor_hit`'s listings read the call's deadline (the lists' clock, `ListSet.started` + 5 s) on
 every entry; either limit raises `errors.ScanBounded`, which the rules render as G-FAIL-03.
 """
 
-import json
 import os
 import re
-import sys
 import time
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -300,17 +298,6 @@ def check_search(ti, root, pats=None, home=None, deadline=None):
     return None
 
 
-def main():
-    try:
-        return _main()
-    except ListError as e:  # exit 3: hooks/lib.sh secret_scan turns any status but 0 and 2 into G-FAIL-03
-        print(f"zouj-ai-sdlc: the secret-read scan can't use its pattern list: {e.detail or e}", file=sys.stderr)
-        return 3
-    except errors.ScanBounded as e:  # exit 3 as well: lib.sh prints its G-FAIL-03 under this line (0023 R-8)
-        print(f"zouj-ai-sdlc: {bounded_reason(e)} Instead: {BOUNDED_PROCEDURE}", file=sys.stderr)
-        return 3
-
-
 BOUNDED_PROCEDURE = (
     "narrow the glob or the search path (the scan walks at most 1,024 directory entries per glob, within 5 s per "
     "call), or name the files."
@@ -321,22 +308,3 @@ def bounded_reason(e):
     """G-FAIL-03's reason for a ScanBounded: the word, cut to 200 bytes, and the limit it reached."""
     return f"the secret-read scan stopped at '{short(e.word)}' after {e.limit}, so it fails closed."
 
-
-def _main():
-    data = json.loads(sys.stdin.read() or "{}")
-    root = os.environ.get("CLAUDE_PROJECT_DIR") or data.get("cwd") or os.getcwd()
-    ti = data.get("tool_input") or {}
-    tool = data.get("tool_name") or "Bash"
-    if tool == "Bash":
-        why = check_shell(ti.get("command", ""), data.get("cwd") or root, root)
-    else:
-        why = check_search({**ti, "_tool": tool}, root)
-    if why:
-        print(
-            f"BLOCKED [G-SEC-03] by guard-{'bash' if tool == 'Bash' else 'read'}: {why}\n"
-            "Procedure: use .env.example / documentation for names; never read real secrets into the session. "
-            "(details: `sdlc why G-SEC-03`)",
-            file=sys.stderr,
-        )
-        return 2
-    return 0

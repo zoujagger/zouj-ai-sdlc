@@ -2197,8 +2197,8 @@ class PatternListErrors(PluginCopyCase):
         record_lib_sh.assert_core_matches(self, "last_line_without_newline_matches")
 
     def test_matching_equivalent_on_shipped_lists(self):
-        """Today's glob_match (the reference) and lib.sh's agreed (when recorded) on every shipped list for a spread of paths. The
-        shipped lists end with a newline (checked), so the last-line change can't show here."""
+        """Today's glob_match (the reference) and lib.sh's agreed (when recorded) on every shipped list for a spread
+        of paths. The shipped lists end with a newline (checked), so the last-line change can't show here."""
         # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
         record_lib_sh.assert_core_matches(self, "matching_equivalent_on_shipped_lists")
 
@@ -2665,8 +2665,8 @@ class SecretScanLists(PluginCopyCase):
 
 class RealPath(PluginCopyCase):
     """0020 S6 (AC-6): `real_path` (lib.sh's until 0023 S13, core.paths since 0022) resolves paths without GNU
-    `realpath -m` (BusyBox and macOS lack it): symlinks followed, the existing part resolved physically, a missing tail normalised; a loop, a bad
-    parent or a newline fails with a `can't resolve` message and no fallback. The guards' decisions are tested with a
+    `realpath -m` (BusyBox and macOS lack it): symlinks followed, the existing part resolved physically, a missing
+    tail normalised; a loop, a bad parent or a newline fails with a `can't resolve` message and no fallback. The guards' decisions are tested with a
     `realpath` stub that always fails, first on PATH. GNU `realpath -m` is a reference for the normal cases only."""
 
     CANT = "zouj-ai-sdlc: can't resolve '"

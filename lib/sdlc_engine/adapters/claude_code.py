@@ -23,15 +23,15 @@ PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os
 
 
 def _text(v):
-    """A field as hooks/lib.sh json_get printed it: a string as is, anything else as JSON, missing as ""."""
+    """A field as the shell guards' json_get printed it: a string as is, anything else as JSON, missing as ""."""
     if v is None:
         return ""
     return v if isinstance(v, str) else json.dumps(v)
 
 
 def _jq(v):
-    """A field as hooks/lib.sh json_get printed it with jq: a string as is, null and false as "" (jq's `//`), anything
-    else as jq's `tojson` (compact, non-ASCII kept)."""
+    """A field as the shell guards' json_get printed it with jq: a string as is, null and false as "" (jq's `//`),
+    anything else as jq's `tojson` (compact, non-ASCII kept)."""
     if v is None or v is False:
         return ""
     return v if isinstance(v, str) else json.dumps(v, separators=(",", ":"), ensure_ascii=False)

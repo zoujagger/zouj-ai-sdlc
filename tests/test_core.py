@@ -1151,7 +1151,8 @@ class Deploy(unittest.TestCase):
         """The core's constants are the script's strings, frozen in DEPLOY_P and DEPLOY_REGEXES (0023 S13)."""
         d = self.deploy
         self.assertEqual(d.P, DEPLOY_P)
-        self.assertEqual((d.RE_MAKE, d.RE_WF, d.RE_TOOLS, d.RE_TOOLS2, d.RE_VERCEL), tuple(t for _, t in DEPLOY_REGEXES))
+        core = (d.RE_MAKE, d.RE_WF, d.RE_TOOLS, d.RE_TOOLS2, d.RE_VERCEL)
+        self.assertEqual(core, tuple(t for _, t in DEPLOY_REGEXES))
         expanded = tuple(t.replace("${P}", d.P) for t in (d.RE_MAKE, d.RE_WF, d.RE_TOOLS, d.RE_TOOLS2, d.RE_VERCEL))
         self.assertEqual(tuple(regex for regex, _ in d.PATTERNS), expanded)  # the script's order
 

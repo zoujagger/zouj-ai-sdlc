@@ -19,7 +19,7 @@ PATH_PROCEDURE = (
 
 
 def from_error(err, hook):
-    """The block for a GuardError, worded as hooks/lib.sh list_error and path_error were."""
+    """The block for a GuardError, worded as the shell guards' list_error and path_error were (0020)."""
     if isinstance(err, errors.ListUnusable):
         return Decision.block(
             "G-FAIL-06",

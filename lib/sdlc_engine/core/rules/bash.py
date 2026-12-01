@@ -84,7 +84,7 @@ def _block(rule, reason, procedure=DEFAULT_PROCEDURE):
 
 def _allowed(root, rule, cmd):
     """The human listed this exact command for this heuristic rule (imported here: only a block path pays for it).
-    Any failure means no allowance (hooks/lib.sh allowance)."""
+    Any failure means no allowance (as the shell guard's allowance did)."""
     try:
         from ... import rules
 
@@ -108,7 +108,7 @@ def _scan(call, lists):
     except errors.ListUnusable as e:  # G-FAIL-03 has always named the plugin, not the guard (0020 S43)
         note = f"zouj-ai-sdlc: the secret-read scan can't use its pattern list: {e.detail or e}"
         return _scan_failed(3, note)
-    except Exception as e:  # noqa: BLE001 - the scan's own failure: lib.sh saw python exit 1
+    except Exception as e:  # noqa: BLE001 - the scan's own failure: the shell guard saw python exit 1
         return _scan_failed(1, f"zouj-ai-sdlc: the secret-read scan failed: {type(e).__name__}: {e}")
     if why:
         return _block("G-SEC-03", why, SCAN_PROCEDURE)

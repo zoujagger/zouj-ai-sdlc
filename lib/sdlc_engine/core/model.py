@@ -75,8 +75,8 @@ ALLOW = Decision(True)
 
 
 def short(text):
-    """At most the first 200 bytes of `text` and then "…", cut at the start of a UTF-8 character (hooks/lib.sh
-    short_path, 0020 S30)."""
+    """At most the first 200 bytes of `text` and then "…", cut at the start of a UTF-8 character (the shell
+    guards' short_path, 0020 S30)."""
     raw = text.encode("utf-8", "surrogateescape")
     if len(raw) <= 200:
         return text

@@ -8,6 +8,9 @@ build the same fixtures (build()) and hold core.paths and core.lists to the reco
 so the coverage outlives lib.sh (deleted in S13). A disagreement is a defect or a logged stricter case, never a reason
 to re-record from the core.
 
+Since S13 the work tree has no lib.sh: the recorded values are final, so recording refuses, and `--check` runs the
+copy that `main` (else `origin/main`) still holds, only if its sha256 is the one the fixture was recorded from.
+
 Placeholders: `{B}` is the group's directory, under a base of a fixed length (BASE_LEN), so a message cut at 200 bytes
 cuts at the same place on every host; `{TOP}` the fresh directory that holds the base two levels up (where `../../..`
 leads); `{PID}` the running process's id. A case's `ops` change the fixture just for
@@ -724,7 +727,24 @@ def assert_core_matches(tc, group, extra=None):
     return _each(group, data["lists"], body)
 
 
-def record(lists):
+def lib_copy(want_sha, tmp):
+    """The lib.sh to run: the work tree's while it exists, else main's (or origin/main's) written to `tmp`, provided
+    its sha256 is `want_sha` (any, if None); SystemExit with the reason when there is none."""
+    if LIB.exists():
+        return LIB
+    for ref in ("main", "origin/main"):
+        r = subprocess.run(["git", "-C", str(ROOT), "show", f"{ref}:hooks/lib.sh"], capture_output=True, check=False)
+        if r.returncode == 0 and (want_sha is None or hashlib.sha256(r.stdout).hexdigest() == want_sha):
+            copy = Path(tmp) / "lib.sh"
+            copy.write_bytes(r.stdout)
+            return copy
+    raise SystemExit(
+        "hooks/lib.sh was deleted in 0023 S13 and neither main nor origin/main holds the copy the fixture was recorded "
+        "from: the recorded values are final and can no longer be checked; the tests replay them against the core"
+    )
+
+
+def record(lists, lib=LIB):
     loc = utf8_locale()
     if loc is None:
         raise SystemExit("no locale in which bash counts '€' as one character: lib.sh's byte counts can't be recorded")
@@ -739,7 +759,7 @@ def record(lists):
             results = []
 
             def body(case, B, results=results, group=group):
-                env = {**os.environ, "LIB": str(LIB), "CLAUDE_PLUGIN_ROOT": str(B / "plugin"), "LC_ALL": loc,
+                env = {**os.environ, "LIB": str(lib), "CLAUDE_PLUGIN_ROOT": str(B / "plugin"), "LC_ALL": loc,
                        "LANG": loc, "PATH": f"{stubs}:{os.environ.get('PATH', '/usr/bin:/bin')}"}  # fmt: skip
                 rc, text, err = run_lib(case, B, env)
                 if group == "matching_equivalent_on_shipped_lists":
@@ -772,7 +792,13 @@ def main(argv):
         return 2
     if check:
         data = load()
-        groups = record(data["lists"])
+        with tempfile.TemporaryDirectory() as tmp:
+            lib = lib_copy(data.get("recorded_from", {}).get("hooks/lib.sh sha256"), tmp)
+            groups = record(data["lists"], lib)
+        if lib != LIB:  # bash names the sourced file in its errors: the copy's path reads as the recorded one
+            for cases in groups.values():
+                for c in cases:
+                    c["err"] = c["err"].replace(str(lib), str(LIB))
         diffs = [
             (g, old["label"], k, old[k], new[k])
             for g in data["groups"]
@@ -785,11 +811,20 @@ def main(argv):
         for d in diffs:
             print("DIFF", *d)
         n = sum(len(v) for v in data["groups"].values())
-        print(f"{n} recorded cases in {len(data['groups'])} groups; {len(diffs)} differ from today's hooks/lib.sh")
+        where = "today's hooks/lib.sh" if lib == LIB else "hooks/lib.sh as main holds it"
+        print(f"{n} recorded cases in {len(data['groups'])} groups; {len(diffs)} differ from {where}")
         return 1 if diffs else 0
+    if not LIB.exists():
+        print(
+            "hooks/lib.sh was deleted in 0023 S13: the recorded values are final and are never re-recorded (from the "
+            "core or a copy); `--check` compares them with main's copy while main holds it",
+            file=sys.stderr,
+        )
+        return 2
+    lib = LIB
     lists = {name: (ROOT / "defaults" / name).read_text() for name in LISTS}
     data = {
-        "recorded_from": {"hooks/lib.sh sha256": hashlib.sha256(LIB.read_bytes()).hexdigest()},
+        "recorded_from": {"hooks/lib.sh sha256": hashlib.sha256(lib.read_bytes()).hexdigest()},
         "lists": lists,
         "groups": record(lists),
     }

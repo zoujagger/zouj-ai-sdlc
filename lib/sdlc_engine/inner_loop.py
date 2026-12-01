@@ -1,6 +1,6 @@
 """The inner-loop hooks (0023 R-7): post-edit-format (PostToolUse Edit|MultiEdit|Write: `make format`, then
 `make lint`) and stop-verify (Stop: the definition of done, `make check`). Each returns (status, message) as the
-lib.sh scripts exited and printed: 0 lets the call or the stop through, 2 feeds the message back to Claude.
+bash scripts before 0023 exited and printed: 0 lets the call or the stop through, 2 feeds the message back to Claude.
 
 Outside core/: they decide no tool call. The adapter (adapters/claude_code.py) reads what is Claude Code's
 (`stop_hook_active`, SDLC_HOOK_PROFILE, SKIP_STOP_VERIFY, CLAUDE_PROJECT_DIR) and tests `.aiops/`. make and git run from
@@ -31,8 +31,9 @@ STOP_LOCKED = "Tests are locked (/zouj-ai-sdlc:fix): change production code only
 
 
 def enabled(root):
-    """lib.sh `aiops_enabled`: .aiops/ on disk, or tracked in git. Unlike the guards' (core/rules/common.py), a git
-    that can't answer reads as not initialized, as `git ls-files … | head -n1` printing nothing did here."""
+    """The shell hooks' `aiops_enabled` (before 0023): .aiops/ on disk, or tracked in git. Unlike the guards'
+    (core/rules/common.py), a git that can't answer reads as not initialized, as `git ls-files … | head -n1` printing
+    nothing did here."""
     if os.path.isdir(os.path.join(root, ".aiops")):
         return True
     _, out = _run(["git", "-C", root, "ls-files", "--", ".aiops"], ".", merged=False)
