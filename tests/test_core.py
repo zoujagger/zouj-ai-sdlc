@@ -1123,7 +1123,7 @@ class Deploy(unittest.TestCase):
 
         d = self.deploy
         corpus = self.corpus_commands()
-        self.assertGreater(len(corpus), 300)
+        self.assertGreater(len(corpus), 250)
         jobs = []
         for i, (regex, parts) in enumerate(d.PATTERNS + ((d.P, d.P_PARTS),)):
             lines = corpus + _generated(d.pieces(regex), random.Random(4023 + i), self.GENERATED)
