@@ -1,0 +1,406 @@
+---
+id: 0023
+title: Remaining guards onto the governance core, lib.sh removed, 0022 security follow-ups
+status: Draft          # Draft → Approved (human types `Plan Approved 0023`: unlocks code)
+spec: ./spec.md
+created: 2026-12-01
+---
+
+# Plan: Remaining guards onto the governance core, lib.sh removed, 0022 security follow-ups
+
+<!-- State 3 PLAN, produced read-only: no source or test file was edited to write it.
+     Steps are chronological and file-by-file. Each step is one TDD cycle: proof test first (red), then code (green).
+     Ticking boxes and appending to the Deviation log keep the approval valid; any other change needs re-approval. -->
+
+## Approach
+Baseline first, the two security fixes next (small, independent, highest value), then the core bottom-up, then the
+switch, then the inner loop and the deletion of `lib.sh`:
+1. **S1 records the baseline** for guard-bash, guard-deploy and guard-tests while `hooks/` and `lib/` still equal
+   `main` (`git diff main -- hooks lib` empty), appended to 0022's 217 entries without touching them (R-1).
+2. **S2 (R-9) and S3 (R-8)** fix 0022's two MEDIUM follow-ups in code that already exists (`core/rules/read.py`,
+   `secret_scan.py`). S3 reaches guard-bash through today's `lib.sh` `secret_scan` → `secret_scan.main()`, so the
+   DoS fix is in place before anything moves and can be reverted alone.
+3. **S4-S7 build the core** without touching a guard script: the deploy rule and its linear scanner (riskiest new
+   code, so first), the tests rule, the bash rule, then the adapter and the `(hook, action)` port. Each rule is driven
+   in-process with hand-built `ToolCall`s; the deploy and bash patterns are proven against real bash `[[ =~ ]]`.
+4. **S8 switches the three guard scripts** to thin adapters; the corpus and every existing verdict test must stay
+   green, and latency is measured at once (R-12) so a miss is found before more work builds on it.
+5. **S9 replaces the flaky timing tests** with a work count on the new in-process rule (R-10).
+6. **S10-S11 move the inner loop**: characterisation tests of today's `post-edit-format.sh`/`stop-verify.sh` are
+   committed green first (they have almost no tests today), then `inner_loop.py` and the two thin adapters.
+7. **S12-S13 retire `lib.sh`**: its differential tests become recorded values while it still exists, then it is
+   deleted with `secret_scan.main()` and every comment in `lib/` that names it.
+8. **S14 documents; S15 verifies** (make check repeatedly, make validate, Bash 3.2, latency against `main`, corpus).
+
+Existing code reused:
+- the rules: `hooks/guard-bash.sh:36-161`, `hooks/guard-deploy.sh:36-80`, `hooks/guard-tests.sh:36-77`;
+- `hooks/lib.sh:6-19` (`json_get`: string as is, else JSON, missing ""), `:24-29` (`hook_profile`), `:137-139`
+  (`aiops_enabled`), `:163-170` (`test_lock`, `is_test_path`), `:188-196` (`allowance`), `:297-307` (`path_bound`);
+- `core/rules/common.py:9-35` (`rel_path`, `aiops_enabled`), `core/paths.py:28-104`, `core/lists.py:315-353`
+  (`ListSet`), `core/model.py:39-85`, `core/port.py:21-71`;
+- `secret_scan.py:82-112` (`ancestor_hit`, `_expand`), `:131-203` (`check_shell`, `check_search`), `:206-230` (`main`,
+  removed in S13); `rules.py:190` (`allowed`);
+- `adapters/claude_code.py:16-141` and `hooks/guard-read.sh:1-17` (the shape every new adapter copies);
+  `hooks/engine.sh:13,16` (a regex in a variable; the shell `.aiops/` test);
+- `tests/guard_corpus.py:36-233`, `tests/test_core_parity.py`, `tests/test_shell_hooks.py:1132-1203`
+  (`PluginCopyCase`), `:1550-1657` (`ShellAdapters`), `:2240-2323` (`TestLockForms`).
+
+**Fixture lesson (CLAUDE.md Lessons):** the repo's own guards match command *text*. Every payload that mentions a
+production deploy, a merge or the lock path (`make deploy ENV=prod`, `gh pr merge`, `.aiops/state/test-lock`) lives in
+`tests/guard_corpus.py` or a test file written with the Write/Edit tool, never in a heredoc or `echo … | hooks/…` on
+the command line; recording and replay run as `python3 tests/guard_corpus.py --record guard-deploy` and
+`python3 -m unittest …`, whose command text names no such string.
+
+**Planning probes** (scratchpad, not committed): a prototype of the S4 scanner agreed with bash `[[ =~ ]]` (`LC_ALL=C`)
+on 200,000 generated commands (two seeds, five patterns) and took ≤ 0.06 s on each 64 KB worst case (`az up ` and
+`kubectl prod;` repeated, …). The guard-bash regexes compile in Python `re` with warnings as errors and none took
+> 0.2 s on 64 KB adversarial inputs. Latency medians here (30 runs): guard-bash 53.5 ms, guard-deploy 26.7 ms,
+guard-tests (lock off) 13.5 ms, guard-read (0022 adapter) 38.6 ms, `engine.sh pre-bash` 95.8 ms; a bare
+`python3 -I` that parses the payload and tests the lock file takes 23.4 ms (`-I -S`: 21.1 ms). So guard-tests with the
+lock off can't match `main` alone once python parses first (R-11); see Risks and the first stress-test question.
+
+## Steps
+- [ ] **S1**: Record guard-bash, guard-deploy and guard-tests on `main` into the parity corpus (R-1).
+  - **Files:**
+    - `tests/guard_corpus.py` (modify):
+      - `Fixture` gains a `files` map (`.aiops/state/test-lock`, `.aiops/config/test-paths`,
+        `.aiops/config/allowed-commands`, `tests/test_x.py`, a `src/t` → `../tests` link) and `{lock}` for the lock
+        path in payloads;
+      - `cases()` keeps its 0022 list unchanged; a new `cases_0023()` adds, with ids `bash-NNN-<setup>`,
+        `deploy-NNN-<setup>`, `tests-NNN-<setup>` (so 0022's `NNN-<setup>` ids never shift):
+        - every payload of the existing guard-bash, guard-deploy and guard-tests tests in
+          `tests/test_shell_hooks.py` (`ShellHooks`, `Ids`, `Allowance`, `EnvSpellings`/`EnvRound1-4`,
+          `TestLockForms`, `MessagesAndScan`, `SecretScanLists`, `RealPath`'s guard-bash/guard-tests calls) and
+          `tests/test_playbook.py`'s guard calls;
+        - every rule id of R-1: guard-bash `G-BASH-02..07`, `G-MERGE-03/04`, `G-SEC-03`, `G-ENV-01/03/04/05`,
+          `G-TEST-01/02`; guard-deploy `G-DEPLOY-01` once per pattern (make, workflow, tools, tools2, vercel) and
+          `G-DEPLOY-02`; guard-tests `G-TEST-01/02`;
+        - each reachable `G-FAIL`: `G-FAIL-02` (raw "not json"), `G-FAIL-03` (`secret-paths` a directory),
+          `G-FAIL-05` (a word over 4096 bytes under the lock; a 4090-byte `..` word whose root-joined form passes
+          4096 bytes; a command over 65,536 bytes; an unresolvable guard-tests path: newline, loop, 5000 bytes),
+          `G-FAIL-06` (`test-paths` a directory, under the lock);
+        - the init and plain setups; an `allowed-commands` entry for `G-ENV-03` and one for `G-BASH-07` (each lifts
+          only that rule; a second rule in the same command still blocks), and one for `G-BASH-02` (never lifted);
+        - the lock on and off, with `..`, `//`, `.`, the `src/t` link, the lock file itself (Edit and `echo x >`),
+          and a project `test-paths` entry;
+        - quoted (`'tests'/x`, `ENV="prod"`), backslashed and whitespace-folded (tabs, newlines, trailing newlines)
+          commands; a NUL-free non-ASCII command; MCP payloads (`mcp__x__deploy` with `PROD` upper case, with
+          `production`, with neither, a non-object `tool_input`); a tool that is neither Bash nor MCP;
+        - the order of two matching rules (`git push --force origin main` → `G-BASH-03` before `G-MERGE-03`;
+          `echo $AWS_SECRET_KEY; env` → `G-ENV-04` before `G-ENV-03`; a secret read plus a credential printer →
+          `G-SEC-03` first);
+      - `--record [HOOK…]` re-records only the named hooks' entries and keeps every other entry byte for byte.
+    - `tests/fixtures/guard-corpus.json` (modify): the 217 entries unchanged, the new ones appended, recorded with
+      `python3 tests/guard_corpus.py --record guard-bash guard-deploy guard-tests` while
+      `git diff main -- hooks lib` is empty.
+    - `tests/test_core_parity.py` (modify): `RULES` gains the three hooks' ids; `WORDING_MAY_CHANGE` stays
+      `{"G-FAIL-02"}` for all five (R-11); a new `test_0022_entries_unchanged` compares the first 217 entries with
+      `git show main:tests/fixtures/guard-corpus.json` (skipped outside a git checkout).
+    - `tests/test_core.py` (modify): `Adapter.test_corpus_through_the_adapter` runs only the hooks the adapter knows
+      (`claude_code.HOOKS`), so it stays green until S7 adds the three.
+  - **Test first:** `test_corpus_matches` and `test_corpus_covers_every_rule` are green against today's scripts (the
+    baseline), and red when one new entry's expected rule is altered by hand (shown once, not committed).
+  - Covers: AC-1
+- [ ] **S2**: A template-named link to a secret directory is no exemption (R-9).
+  - **Files:**
+    - `tests/test_core.py` (modify, `Rules`): `test_template_named_link_is_checked_per_form`: in a fixture home with
+      `.ssh/id_ed25519`, a link `keys.pub` → `~/.ssh` and a link `.env.example` → a directory matched by
+      `secret-paths` give `G-SEC-06` for Grep (`path`) and Glob (`path`), as the links `keys` and `envdir` do; a real
+      `id.pub` file, a real `.env.example` file and `Read` of `keys.pub/id_ed25519` keep their decisions.
+    - `tests/guard_corpus.py`, `tests/fixtures/guard-corpus.json` (modify): the two links in `Fixture` and four
+      guard-read entries (Grep and Glob on each), recorded on `main` as allowed and updated in the same commit to
+      `G-SEC-06` (stricter, logged in the Deviation log and the CHANGELOG).
+    - `lib/sdlc_engine/core/rules/read.py` (modify, `_check`): the `<form>/x` probe is added per form, unless that
+      form's own `rel_path` is a template.
+  - **Test first:** the new `Rules` case fails (both links allowed today, as the 0022 review reproduced).
+  - Covers: AC-4
+- [ ] **S3**: Bound the secret scan's glob walk and listings (R-8).
+  - **Files:**
+    - `tests/test_core.py` (modify, new `ScanBounds`):
+      - `test_walker_equals_glob`: on a fixture tree (hidden names, `[...]`, `?`, `**`, literal and magic segments,
+        broken links, a trailing `/`, an unreadable directory) the new walker returns what `glob.glob` returns;
+      - `test_entry_cap`: a glob that traverses 1,025 entries raises `ScanBounded(word, "1,024 directory entries")`,
+        1,024 doesn't; a deep glob that matches nothing (`<tmp>/*/*/*/nomatch*` over 1,100 directories) raises after
+        at most 1,025 entries (a counting `os.scandir` proves it);
+      - `test_deadline_per_entry`: with a fake clock past the shared start + 5 s, the walker and `ancestor_hit` raise
+        `ScanBounded(word, "5 s")` on the next entry, not after the listing;
+      - `test_scan_deadline_shares_the_lists_clock`: the scan's deadline is `ListSet.started + 5`;
+      - `test_grep_and_glob_bounded`: the read rule renders `ScanBounded` as `G-FAIL-03` by `zouj-ai-sdlc` naming the
+        word (cut to 200 bytes) and the limit, with a procedure that says to narrow the glob.
+    - `tests/test_shell_hooks.py` (modify, new `GlobBound(PluginCopyCase)`): `grep -l zz /*/*/*/*/*/*; cat
+      ~/.ssh/id_ed25519` and `cat /*/*/*/*/*/nomatch*` through `guard-bash.sh` block with `G-FAIL-03`, name the
+      glob, and return in under 10 s (bounded run, 60 s hang guard); `cat src/*.py` in a 50-file `src` is allowed.
+    - `lib/sdlc_engine/core/errors.py` (modify): `ScanBounded(GuardError)` with `word` and `limit`.
+    - `lib/sdlc_engine/core/lists.py` (modify): `ListSet.started` (the clock the 10 s deadline already uses).
+    - `lib/sdlc_engine/secret_scan.py` (modify): `_walk(pattern, budget, deadline)` replaces `glob.glob` in `_expand`
+      (`os.scandir` per magic segment, `fnmatchcase` per name, `glob`'s hidden-name rule, a literal segment joined
+      without listing, each traversed entry counted, the deadline read per entry); `ancestor_hit` reads the deadline
+      per entry; `check_shell(cmd, cwd, root, pats=None, home=None, deadline=None)` and `check_search(…, deadline=None)`
+      (default: `pats.started + 5`); `main()` (still lib.sh's entry) maps `ScanBounded` to exit 3 with a stderr line
+      naming the word and the limit, which `lib.sh` prints above its `G-FAIL-03`.
+    - `lib/sdlc_engine/core/rules/read.py` (modify, `_scan`): passes the deadline; `ScanBounded` → `G-FAIL-03`.
+  - **Test first:** `ScanBounds` fails on the missing walker and error; `GlobBound`'s first call outlives 10 s today
+    (the review measured 4.4 s at depth 5 and > 115 s at depth 6).
+  - **Logged as stricter:** a glob word whose walk passes 1,024 entries now blocks even if few match.
+  - Covers: AC-3
+- [ ] **S4**: The deploy rule with a linear scanner, behind a `(hook, action)` port (R-4, R-5).
+  - **Files:**
+    - `tests/test_core.py` (modify, new `Deploy`):
+      - `test_constants_are_the_scripts_patterns`: the five regex strings and `P` in `core/rules/deploy.py` equal
+        `guard-deploy.sh:50,64-68` byte for byte (S13 freezes the strings into the test when the script goes);
+      - `test_scanner_equals_bash`: for each constant, the scanner and `bash -c '[[ $l =~ $R ]]'` agree on every
+        corpus command and on 20,000 seeded generated commands per pattern (tokens: each pattern's literals, `prod`,
+        `production`, `prodx`, `prd`, `live`, `PROD`, `;`, `&`, `|`, space, `-`, `x`, `é`), under `LC_ALL=C` and
+        `C.UTF-8`; a disagreement where bash matches and the scanner doesn't fails, the reverse is listed for the log;
+      - `test_p_bridges_a_delimiter`: `kubectl prod;apply` and `kubectl prod live;apply` match (P's `[^a-z]` may be the
+        delimiter, and the later P occurrence is the one that bridges);
+      - `test_worst_case_is_linear`: five 65,536-byte adversarial commands (`az up ` repeated, `kubectl prod;`
+        repeated, `kubectl prodx …`, `fly ;up prod` repeated, `make ` + `deploy ` repeated) each decide in < 1 s;
+      - `test_bound_and_messages`: 65,537 normalised bytes → `G-FAIL-05` with today's text; `G-DEPLOY-01` quotes the
+        normalised command (trailing space kept) cut to 200 bytes; MCP `G-DEPLOY-02` names the tool; ASCII-only
+        lowercasing (`K` U+212A stays); `other` → allow;
+      - `Port.test_rules_are_keyed_by_hook_and_action`: `(guard-deploy, shell)` and `(guard-bash, shell)` reach
+        different rules; an unknown pair → `G-FAIL-05`.
+    - `lib/sdlc_engine/core/rules/deploy.py` (create): the constants; `normalise(cmd)` (trailing newlines removed, ASCII
+      whitespace runs to one space, `"`, `'`, `\` and NUL removed, the pipeline's trailing space added); the scanner:
+      each pattern is a sequence of literal alternations joined by `[^;&|]*` gaps; within one `;&|`-free run the
+      earliest end of each part (`str.find`) decides, and a part ending in `P` also keeps the occurrence that ends
+      exactly at the run's delimiter (its `[^a-z]` consumes it and the next part continues in the next run); imports
+      only the model.
+    - `lib/sdlc_engine/core/model.py` (modify): `ToolCall.tool` (default `""`); actions `shell`, `mcp`, `other`.
+    - `lib/sdlc_engine/core/port.py` (modify): `RULES` keyed by `(hook, action)` with 0022's entries
+      (`(guard-read, read|search)`, `(guard-files, write)`) and `(guard-deploy, shell|mcp|other)`; `decide(call,
+      rules=None)` keeps its test injection (keyed the same way).
+  - **Test first:** `Deploy` and the port test fail on the missing module and the action-keyed table.
+  - Covers: AC-1
+- [ ] **S5**: The test-lock rule (R-3).
+  - **Files:**
+    - `tests/test_core.py` (modify, new `TestsRule`): with the lock off, `decide` allows before any path work
+      (`paths` and `ListSet` patched to raise); with it on: a 4097-byte path → `G-FAIL-05` before any other work; the
+      lock file named as written, through `..`, `//` and the `src/t`-style link → `G-TEST-01`; a test path in each
+      of the three forms → `G-TEST-02` with today's three-line message; production code → allow; an empty path →
+      checked as today (rel `""`); a loop, newline or `/proc` link → `G-FAIL-05` with today's note line; a
+      `test-paths` directory → `G-FAIL-06`; a project `test-paths` entry matches.
+    - `lib/sdlc_engine/core/rules/common.py` (modify): `test_lock(root)` and `test_path_hit(lists, rel)` (plugin list
+      required, project optional), shared with S6.
+    - `lib/sdlc_engine/core/rules/tests.py` (create): `guard-tests.sh:36-77` over `paths.real_path`/`lexical_path`.
+    - `lib/sdlc_engine/core/port.py` (modify): `(guard-tests, write)`.
+  - **Test first:** `TestsRule` fails on the missing module.
+  - **Logged as stricter:** `test-paths` now follows 0022's list rules (256-byte pattern cap, 10 s deadline).
+  - Covers: AC-1
+- [ ] **S6**: The bash rule (R-2).
+  - **Files:**
+    - `tests/test_core.py` (modify, new `BashRule`):
+      - each rule id of R-1 reached with a hand-built `ToolCall`, in an initialized and a plain root; the
+        first-match order of `guard-bash.sh:86-102`; the SDLC rules (`G-MERGE-03/04`, allowance, lock) only when
+        initialized;
+      - `test_regexes_equal_bash`: each of the 21 pattern constants against bash `[[ =~ ]]` on the corpus commands and
+        5,000 generated strings each (`LC_ALL=C`, `C.UTF-8`), same rule as S4 for disagreements;
+      - the allowance: imported only on a heuristic block path (an allowed command loads neither `sdlc_engine.rules`
+        nor `.machine`); an exception inside it means no allowance (blocked, as `lib.sh` did);
+      - the scan in-process with the call's `ListSet`, `home` and deadline: an unusable `secret-paths` → `G-FAIL-03`
+        with today's text ("failed to run (exit 3)" and the note line); `ScanBounded` → S3's `G-FAIL-03`;
+      - under the lock: the 4096-byte word bound (`G-FAIL-05`, naming the word), a 4090-byte `..` word whose
+        root-joined form passes 4096 bytes (`G-FAIL-05`, path error), `test-paths` read once per call.
+    - `lib/sdlc_engine/core/rules/bash.py` (create): `guard-bash.sh:57-158` in order; `c` and `u` built as R-5's
+      normalisation contract; the lock words split on whitespace after `<>|&;()` become spaces; `..`/`/./`/`//`
+      words re-checked through `paths.lexical_path` from the root; messages and procedures copied verbatim.
+    - `lib/sdlc_engine/core/port.py` (modify): `(guard-bash, shell)`.
+  - **Test first:** `BashRule` fails on the missing module.
+  - **Logged as stricter:** a `git` failure while checking for `.aiops/` counts as initialized (0022 S13's
+    `aiops_enabled`), so `G-MERGE-03/04` and the lock rules apply.
+  - Covers: AC-1, AC-3
+- [ ] **S7**: The Claude Code adapter for the three guards (R-5).
+  - **Files:**
+    - `tests/test_core.py` (modify, `Adapter`): `test_corpus_through_the_adapter` runs every entry (all five hooks)
+      as `python3 -I`; `test_bad_json` covers `bash`, `deploy`, `tests`; `test_maps_the_payload` checks Bash →
+      `shell` (`content` the command as `json_get` printed it, a non-string as JSON; `cwd` the payload's `cwd`, else
+      the project root), `mcp__*` → `mcp` (`content` compact JSON, non-ASCII kept, `tool` set), anything else →
+      `other`, guard-tests' `file_path` only (NotebookEdit's `notebook_path` is not read, as on `main`);
+      `test_imports_stay_light`: a Bash allow loads neither `sdlc_engine.rules`, `.machine`, `.cli` nor `.guards`; a
+      guard-deploy call loads no `secret_scan`, `shell` or `core.lists`; guard-tests with the lock off loads no
+      `core.paths` or `core.lists`.
+    - `lib/sdlc_engine/adapters/claude_code.py` (modify): `HOOKS` gains `bash`, `deploy`, `tests`; `to_call` per hook.
+  - **Test first:** the widened corpus run and the new mapping cases fail (`bash` is an unknown guard today).
+  - **Logged as stricter:** guard-tests now parses the payload first, so unparseable input with the lock off is
+    `G-FAIL-02` where `main` allowed it unread (R-11, decided).
+  - Covers: AC-1
+- [ ] **S8**: Replace `guard-bash.sh`, `guard-deploy.sh` and `guard-tests.sh` with thin adapters (R-6).
+  - **Files:**
+    - `tests/test_shell_hooks.py` (modify):
+      - `ShellAdapters.ADAPTERS` gains the three scripts (thin: ≤ 25 lines, no `lib.sh`, no jq; no python3 →
+        `G-FAIL-04`; status 1, 3, 127 → `G-FAIL-04`; TERM, INT, HUP → `G-FAIL-05`; exit 0 only on the adapter's 0;
+        a broken adapter module → `G-FAIL-04`);
+      - the bash-mechanics tests that loop `BASH_GUARDS` (`GuardFailClosed`'s 0020 trap-structure cases,
+        `ParserStatus`, the jq part of `test_intentional_blocks_print_one_message`, `test_unexpected_exit_*`) are
+        removed or narrowed, each with a comment naming the `ShellAdapters`/`tests/test_core.py` case that now covers
+        its cause (as 0022 S8 did); `BASH_GUARDS` is removed.
+    - `tests/test_core_parity.py` (modify): nothing beyond S1 (the corpus replays through the new scripts).
+    - `hooks/guard-bash.sh`, `hooks/guard-deploy.sh`, `hooks/guard-tests.sh` (rewrite): `guard-read.sh`'s 17 lines
+      with `g=` and the adapter argument changed.
+  - **Test first:** the widened `ShellAdapters` cases fail against today's scripts (too long, source `lib.sh`, no
+    `G-FAIL-04`). The corpus (all entries), `Ids`, `Allowance`, `Env*`, `TestLockForms`' verdict tests,
+    `MessagesAndScan`, `SecretScanLists`, `RealPath`'s guard calls and `test_playbook` stay green unchanged.
+  - **Commands:** the R-12 latency medians (20 payloads each, branch against a `main` worktree in the scratchpad);
+    a miss stops the step: profile the import path first (0022 S10's fix), then apply the decision recorded for the
+    first stress-test question.
+  - A corpus entry where `main` allows and the core blocks ships as stricter: its expectation is updated in the same
+    commit and logged; a looser one is a defect.
+  - Covers: AC-1, AC-2
+- [ ] **S9**: Replace the `TestLockForms` wall-clock tests with a work count (R-10).
+  - **Files:**
+    - `tests/test_shell_hooks.py` (modify, `TestLockForms`):
+      - `test_dotted_tokens_cost_like_plain_ones`: runs `core.rules.bash.decide` in-process on `cat <3000 tokens> >
+        out.txt` under the lock, for `../x<i>` and for `xx<i>`, with `subprocess.run`/`Popen` patched to fail and
+        `ListSet.match`, `paths.lexical_path` and `paths.real_path` counted; asserts per token at most 2 list matches
+        (plugin and project list), at most 1 `lexical_path`, 0 `real_path`, 0 subprocesses, and dotted ≤ plain + 1
+        `lexical_path` per token; no clock;
+      - `test_work_count_catches_a_per_token_cost`: the same helper on the rule with `paths.lexical_path` wrapped to
+        also call `paths.real_path`, and once to start a subprocess, per token: the helper's assertion fails both
+        times (a committed mutant check, so the test can't go vacuous);
+      - `test_guard_bash_many_dotted_tokens_are_quick` becomes the same work count on 1,000 `a/../b<i>` tokens, plus
+        one end-to-end run through `guard-bash.sh` that asserts exit 0 (its 60 s bound is a hang guard, the hook
+        timeout, not a performance claim).
+  - **Test first:** `test_work_count_catches_a_per_token_cost` is written first and shown red against a helper stub
+    that counts nothing; reintroducing a `subprocess.run(["true"])` per `..` token in `bash.py` turns
+    `test_dotted_tokens_cost_like_plain_ones` red (shown once, not committed; logged).
+  - **Commands:** `make check` five times in a row, two of them under `stress-ng --cpu $(nproc)` or a parallel
+    `make check`; results logged.
+  - Covers: AC-5
+- [ ] **S10**: Characterise the inner-loop hooks, then move their logic to `inner_loop.py` (R-7).
+  - **Files:**
+    - `tests/test_shell_hooks.py` (modify, new `InnerLoop(PluginCopyCase)`), committed green against today's scripts
+      before any code: a fixture Makefile whose `format`, `lint`, `check` targets succeed, fail with 40 lines, or
+      print `not configured`:
+      - dormant without `.aiops/` (and with `.aiops/` only tracked, active);
+      - post-edit-format: unconfigured targets skipped; format failure → non-blocking line (standard, spike), exit 2
+        with the last 30 lines (strict); lint failure → exit 2 with the last 30 lines (standard, strict), exit 0 with
+        the spike line; an unknown `SDLC_HOOK_PROFILE` counts as standard; no `make` → exit 0;
+      - stop-verify: `stop_hook_active` true (boolean and the string `"true"`) → exit 0; `SKIP_STOP_VERIFY=1` → 0; no
+        `make` → today's message, 0; spike without the lock → today's message, 0; spike with the lock → runs; nothing
+        changed outside `.aiops/state` and no lock → 0 without running `make`; red `make check` → `G-STOP-01` with the
+        lock line when locked, `---` and the last 60 lines; green → the lock released with today's message; empty and
+        non-JSON stdin are read as no payload (today `json_get` errors are ignored).
+    - `tests/test_core.py` (modify, new `InnerLoopUnit`): `inner_loop.post_edit_format(root, profile)` and
+      `stop_verify(root, profile, lock)` return `(status, message)` for the same cases, `make` and `git` started with
+      an argument list (a patched `subprocess.run` sees no `shell=True`).
+    - `lib/sdlc_engine/inner_loop.py` (create).
+    - `lib/sdlc_engine/adapters/claude_code.py` (modify): `main` gains `post-edit-format` and `stop-verify`: reads
+      `CLAUDE_PROJECT_DIR` (else the cwd), `SDLC_HOOK_PROFILE`, `SKIP_STOP_VERIFY` and `stop_hook_active`; a payload
+      that isn't JSON is no payload here (never `G-FAIL-02`, as today).
+  - **Test first:** `InnerLoopUnit` fails on the missing module (the `InnerLoop` characterisation is the baseline).
+  - Covers: AC-2
+- [ ] **S11**: Make `post-edit-format.sh` and `stop-verify.sh` thin fail-closed adapters with the loop guard (R-7).
+  - **Files:**
+    - `tests/test_shell_hooks.py` (modify): `InnerLoop` unchanged (green through the new scripts); new
+      `InnerLoopAdapters`: each script ≤ 25 lines, no `lib.sh`, `"$py" -I`, the `stop_hook_active` regex in a
+      variable; without `.aiops/` and with a PATH that has no python3 → exit 0 (dormant, no python needed); in an
+      initialized repo with no python3, or python exiting 1/3/127 → exit 2 `G-FAIL-04` by `post-edit-format` /
+      `stop-verify`; stop-verify with a broken python3 and `"stop_hook_active": true` → exit 0, without it → exit 2
+      once; TERM → `G-FAIL-05`.
+    - `hooks/post-edit-format.sh`, `hooks/stop-verify.sh` (rewrite): `cd` to the project (failure → exit 0 as today),
+      the `engine.sh:16` `.aiops/` test (stdin drained, exit 0), the python call, `0|2` passed through, the
+      `stop_hook_active` fallback (stop-verify), else `G-FAIL-04`.
+  - **Test first:** `InnerLoopAdapters` fails against today's scripts (they source `lib.sh`; a missing python3 is a
+    silent skip).
+  - **Logged as stricter:** the engine failing in an initialized repo blocks with `G-FAIL-04` instead of skipping.
+  - Covers: AC-2
+- [ ] **S12**: Turn the `lib.sh` differential tests into recorded values (R-7, R-11).
+  - **Files:**
+    - `tests/fixtures/lib-sh-results.json` (create): recorded from today's `lib.sh` by
+      `python3 tests/record_lib_sh.py` (create): every `Paths.test_agrees_with_lib_sh` case (`real_path` in both
+      modes, `lexical_path`), the `RealPath` tables (`test_real_path_table`, `test_lexical_path_table`,
+      `test_real_path_failures`, `test_real_path_counts_bytes`, `test_real_path_walk_budget`,
+      `test_real_path_pattern_mode`) and the `PatternListErrors` lib-level cases (`glob_match`, `read_list`,
+      `list_absent`, `config_match`, `is_test_path`, `REFERENCE_GLOB_MATCH` on the shipped lists), with the fixture
+      base as `{B}`.
+    - `tests/test_core.py` (modify, `Paths`): `test_agrees_with_lib_sh` → `test_matches_recorded_lib_sh_results`
+      (`core.paths` against the recorded status, output and reason).
+    - `tests/test_shell_hooks.py` (modify): the `RealPath` and `PatternListErrors` cases that call `lib.sh` functions
+      move to `core.paths`/`core.lists` against the recorded values (cases where `core.lists` is deliberately
+      stricter, the 256-byte cap and the deadline, keep 0022's expectation, cited); the call-site cases through the
+      hooks stay as they are.
+  - **Test first:** the converted tests are green against the recorded values while `lib.sh` still exists, and a
+    `--check` mode of the recorder shows the recorded values still equal `lib.sh` (run once, logged); one recorded
+    value altered by hand turns them red (shown once).
+  - Covers: AC-2
+- [ ] **S13**: Delete `hooks/lib.sh` and `secret_scan.main()` (R-7).
+  - **Files:**
+    - `tests/test_shell_hooks.py` (modify): new `NoLibSh.test_lib_sh_is_gone`: `hooks/lib.sh` doesn't exist and no
+      file under `hooks/`, `bin/`, `lib/`, `templates/` contains `lib.sh`; `test_hook_scripts_are_executable_and_parse`
+      loses its `lib.sh` exception; `ShellHooks`' `/usr/bin/python3` check (line 307) covers the five adapters
+      instead of `lib.sh`; the remaining `lib.sh` helpers in tests (`PatternListErrors.lib`, `RealPath`'s runner) go.
+    - `tests/test_core.py` (modify, `Deploy`): the S4 constants test compares with the strings frozen in the test.
+    - `tests/test_guards.py` (modify, `:1095-1110`): the standalone-scan case runs the adapter (`bash`) as
+      `python3 -I` instead of `secret_scan.main()`.
+    - `hooks/lib.sh` (delete); `lib/sdlc_engine/secret_scan.py` (modify): `main`, `_main`, `json`/`sys` imports
+      removed, docstring reworded; comments naming `lib.sh` reworded in `machine.py:99`, `guards.py:1677`,
+      `core/lists.py:3,251`, `core/paths.py:1`, `core/port.py:22`, `core/model.py:76`, `core/rules/common.py:1`,
+      `adapters/claude_code.py:4`.
+  - **Test first:** `NoLibSh` fails (the file exists and is named in `lib/`).
+  - Covers: AC-2
+- [ ] **S14**: Document the move and the fixes (R-13).
+  - **Files:**
+    - `tests/test_cli.py` (modify, `Docs`, new `test_docs_describe_0023`): `docs/architecture.md` no longer says "move
+      onto the core in 0023", names `core/rules/bash.py`, `deploy.py`, `tests.py` and `inner_loop.py`, and its Known
+      gaps name `guards._expand`, the shell scan's `secret_hit` template/link handling and `machine.globs`;
+      `defaults/rules.md` `G-FAIL-02` no longer names jq, `G-FAIL-03` names 1,024 entries and 5 s, `G-FAIL-04` names
+      all five scripts; the CHANGELOG's `[Unreleased]` names `.aiops/0023-remaining-guards-onto-core/`, jq, python3
+      ≥ 3.9 for Bash calls, MCP deploy tools and the inner-loop hooks, and each stricter decision of the Deviation log.
+    - `docs/architecture.md` (modify): the hook diagram, the module list, the core diagram, the "Bounded" note (the
+      shell scan's hook-timeout sentence now true), the threat-model rows naming `lib.sh` or the bash guards, Known
+      gaps.
+    - `docs/enforcement.md` (modify): the fail-closed paragraph (`:20-35`): no JSON parser, the scan bound, the shell
+      symlink residual kept.
+    - `defaults/rules.md` (modify): `G-FAIL-02`, `G-FAIL-03`, `G-FAIL-04`, `G-FAIL-05`.
+    - `CHANGELOG.md` (modify): `[Unreleased]` `### Changed` entry.
+  - **Test first:** `test_docs_describe_0023` fails.
+  - Covers: AC-1, AC-2, AC-3, AC-4, AC-5
+- [ ] **S15**: Prove the change.
+  - **Commands:**
+    - `make check` three times; `make validate`;
+    - the shell-adapter, parity, core, `GlobBound`, `InnerLoop*` and `PathologicalLists` tests under a throwaway image
+      `FROM bash:3.2` with `apk add python3 git make` (uid 65534) and under bash 5;
+    - latency (R-12): medians of 20 Bash payloads through guard-bash and guard-deploy, and of 20 Write payloads through
+      guard-tests with the lock off and on, branch against a `main` worktree in the scratchpad, same machine; for a
+      hook over `main`, the measure the human chose for the first stress-test question;
+    - AC-3's two commands through `guard-bash.sh` and a Grep with `path: /`, `glob: */*/*/*/*/*`, timed on the branch
+      and on `main`;
+    - the corpus (old and new entries) through the scripts and through the adapter;
+    - `git diff --name-only main...HEAD`: only the files above and `.aiops/0023-*`.
+  - **Files:** none. The results go in the Deviation log and in review.md.
+  - **Test first:** none; this step is the verification.
+  - Covers: AC-1, AC-3, AC-5
+
+## Risks
+| Risk | Likelihood | Impact | Mitigation |
+|---|---|---|---|
+| A parity gap lets a secret read, force-push or production deploy through (always-on guards) | medium | high | S1's corpus is recorded on `main` and green before anything moves; it holds every rule id, both setups, the allowance and lock forms; S4/S6 prove every pattern against bash; a looser corpus result is a defect, never a log entry |
+| guard-tests with the lock off can't reach `main`'s 13.5 ms once python parses first (planning probe: 21-23 ms for a bare `python3 -I` that only parses) | high | medium: R-12 fails as written | measured in S8 at once; options for the human (first stress-test question): judge it as the slowest of the parallel Edit/Write hooks (`engine.sh pre-edit` ~96 ms), as the spec already allows for guard-deploy, or a shell lock pre-check that gives up R-11's `G-FAIL-02` for the lock off |
+| The deploy scanner differs from bash on a form the generator doesn't produce | low | high: fail-open on production | the bridging case is explicit; 20,000 generated commands per pattern under two locales plus the corpus; the reference strings are kept; S15 repeats the differential under Bash 3.2 |
+| Bash's ERE and Python `re` differ on a guard-bash class in some locale (`[a-z]` collation, multi-byte `.`) | low | medium | S6's differential under `C` and `C.UTF-8` and S15 under Bash 3.2 (musl); any case where bash matches and Python doesn't is widened to the stricter form and logged |
+| The 1,024-entry glob bound blocks normal work (`cat src/*.py` in a big directory, `rm build/*`) | medium | medium: friction, `G-FAIL-03` isn't allowable | harmless commands (`ls`, `echo`, …) are never expanded; the message names the glob and says to narrow it; S3 is its own commit, revertable alone; watch `sdlc feedback` |
+| The walker differs from `glob.glob` (hidden names, brackets, broken links), changing a secret decision | low | high | `test_walker_equals_glob` on a fixture tree; the corpus and `SecretScanLists` stay green |
+| python3 becomes the single point of failure for Bash calls, MCP deploy tools and the inner loop; a broken python3 loops the Stop hook | medium | high | every adapter blocks with `G-FAIL-04`/`G-FAIL-05`; the inner-loop adapters test `.aiops/` in shell first; stop-verify lets `"stop_hook_active": true` through in shell (S11 tests it with a broken python3) |
+| Deleting `lib.sh` drops the only check that `core/paths.py` still agrees with bash's path rules | medium | low | S12 records `lib.sh`'s results before deletion and the core is held to them; the call-site tests through the hooks stay |
+| Removing the 0020 bash-mechanics tests leaves a fail-open cause untested | low | high | S8 removes each one with a comment naming the `ShellAdapters` or core test that covers its cause, as 0022 S8 did; the reviewer checks the list |
+| The corpus differs between hosts (jq present in CI, the python3 fallback here; `G-FAIL-02` wording) | medium | low | recorded with the fixture's fixed PATH; `G-FAIL-02`'s wording is exempt (R-11); the decision, not the text, is compared for MCP payloads |
+| guard-bash's Python regexes or the tokenizer outlive the hook timeout on a long command | low | high | S15 times the corpus's longest commands and 64 KB adversarial ones against `main`; unbounded length stays the documented 0020 residual |
+| `make check` itself flakes on another wall-clock test (`test_shell_hooks.py:219`, `test_guards.py:1306`, `:1795`) during the repeated runs | low | low | out of scope unless it flakes (spec R-10); then fixed the same way and logged |
+| Anaconda `ruff` and `jq` on PATH change behaviour or reformat files when the hooks load | high if the hooks load | medium | `git status` after each edit; the corpus runs with a fixed PATH without anaconda |
+
+## Test definitions
+| AC | Test (file::name) | Type | Proves |
+|---|---|---|---|
+| AC-1 | `tests/test_core_parity.py::Parity::test_corpus_matches`, `::test_corpus_covers_every_rule`, `::test_0022_entries_unchanged`; `tests/test_core.py::Adapter::test_corpus_through_the_adapter` | integration | every recorded payload of the three guards gives `main`'s exit status, rule id and message through the new scripts and the adapter, or a logged stricter one |
+| AC-1 | `tests/test_core.py::Deploy` (`test_scanner_equals_bash`, `test_p_bridges_a_delimiter`, `test_worst_case_is_linear`, `test_bound_and_messages`), `::BashRule` (`test_regexes_equal_bash`, order, allowance), `::TestsRule`, `::Port::test_rules_are_keyed_by_hook_and_action`, `::Port::test_core_reads_no_harness_shape` | unit | the rules are harness-neutral, reach every rule id, keep the order, and equal bash's matching; the deploy scanner is linear (64 KB < 1 s) |
+| AC-1 | the existing verdict tests: `tests/test_shell_hooks.py` `ShellHooks`, `Ids`, `Allowance`, `EnvSpellings`/`EnvRound1-4`, `TestLockForms` (verdicts), `MessagesAndScan`, `SecretScanLists`; `tests/test_playbook.py` | integration | the five hooks' behaviour seen by the user is unchanged |
+| AC-2 | `tests/test_shell_hooks.py::ShellAdapters` (five scripts), `::InnerLoopAdapters`, `::NoLibSh::test_lib_sh_is_gone` | integration | `lib.sh` is gone; each script is a thin adapter that blocks with `G-FAIL-04`/`G-FAIL-05` when the engine can't run; stop-verify can't loop |
+| AC-2 | `tests/test_shell_hooks.py::InnerLoop`; `tests/test_core.py::InnerLoopUnit`; `::Paths::test_matches_recorded_lib_sh_results` and S12's converted `RealPath`/`PatternListErrors` cases | integration, unit | formatting, linting and the definition-of-done check behave as before in every profile; path and list behaviour keep `lib.sh`'s recorded results |
+| AC-3 | `tests/test_core.py::ScanBounds` (`test_entry_cap`, `test_deadline_per_entry`, `test_walker_equals_glob`, `test_grep_and_glob_bounded`); `tests/test_shell_hooks.py::GlobBound` | unit, integration | a huge glob blocks with `G-FAIL-03` naming the glob after 1,024 entries or 5 s, under 10 s end to end; a deep no-match glob fails as fast; Grep and Glob are bounded too |
+| AC-4 | `tests/test_core.py::Rules::test_template_named_link_is_checked_per_form`; the S2 corpus entries | unit, integration | `keys.pub` → `~/.ssh` and a `.env.example` link to a secret directory get `G-SEC-06` on Grep and Glob; real `*.pub` and `.env.example` files stay allowed |
+| AC-5 | `tests/test_shell_hooks.py::TestLockForms::test_dotted_tokens_cost_like_plain_ones`, `::test_work_count_catches_a_per_token_cost`, `::test_guard_bash_many_dotted_tokens_are_quick`; S9's five `make check` runs; S15's latency medians; `tests/test_cli.py::Docs::test_docs_describe_0023` | unit, repo | the timing tests are deterministic and still catch a per-token cost; latency recorded against `main`; docs say what shipped |
+
+## Deviation log
+| Date | Step | Deviation from plan | Reason | Commit |
+|---|---|---|---|---|
