@@ -1,10 +1,14 @@
 ---
 id: 0023
 title: Remaining guards onto the governance core, lib.sh removed, 0022 security follow-ups
-status: Draft          # Draft → Approved (human types `Spec Approved 0023`)
+status: Approved
 risk: high             # low | medium | high (high: involve the tech lead before approving)
 intent: ./intent.md
 created: 2026-12-01
+approved-by: zoujagger <ulrichjagger@gmail.com>
+approved-at: 2026-12-01T12:46:36Z
+approved-via: cli
+approved-sha256: 4e1e6f8f9a620d4c42b22263996688f537451a66b91ba053e5180772c74ed1f4
 ---
 
 # Spec: Remaining guards onto the governance core, lib.sh removed, 0022 security follow-ups
