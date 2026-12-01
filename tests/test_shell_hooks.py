@@ -2090,6 +2090,33 @@ class TestLockForms(PluginCopyCase):
                 r = self.guard("guard-bash.sh", {"tool_name": "Bash", "tool_input": {"command": cmd}})
                 self.assertEqual(r.returncode, 0, r.stderr)
 
+    def assertLinearWork(self, tokens, lexical=None):
+        """0023 S9 (R-10): red stub, counts nothing yet."""
+        return {}
+
+    def test_work_count_catches_a_per_token_cost(self):
+        """0023 S9 (R-10): the committed mutant check. A `paths.lexical_path` that also resolves the path, or starts a
+        subprocess, per `..` token is the 0020 S41 regression; the work count must fail on both, so it can't go vacuous."""
+        from sdlc_engine.core import paths
+
+        orig = paths.lexical_path
+
+        def resolves(path, cwd):
+            try:
+                paths.real_path(path, cwd)
+            except Exception:  # noqa: BLE001 - only the call is counted
+                pass
+            return orig(path, cwd)
+
+        def spawns(path, cwd):
+            subprocess.run(["true"], check=False)
+            return orig(path, cwd)
+
+        dotted = [f"../x{i}" for i in range(3000)]
+        for name, mutant in (("real_path per token", resolves), ("a subprocess per token", spawns)):
+            with self.subTest(name), self.assertRaises(AssertionError):
+                self.assertLinearWork(dotted, lexical=mutant)
+
     def test_dotted_tokens_cost_like_plain_ones(self):
         """0020 S41 (review round 8, NEW in S35): a subshell per `..` token made the lock's loop several times slower, so a
         padded write passed the hook timeout at a smaller size than at the base. The time the lock adds for 3000
