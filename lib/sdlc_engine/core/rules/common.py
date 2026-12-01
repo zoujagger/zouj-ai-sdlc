@@ -1,4 +1,4 @@
-"""Helpers the read and file rules share (hooks/lib.sh rel_path, secret_template, aiops_enabled)."""
+"""Helpers the rules share (hooks/lib.sh rel_path, secret_template, aiops_enabled, test_lock, is_test_path)."""
 
 import os
 import subprocess
@@ -55,3 +55,14 @@ def environment_problem(call):
 def strip_one_slash(p):
     """bash `${p%/}`: one trailing slash removed."""
     return p[:-1] if p.endswith("/") else p
+
+
+def test_lock(root):
+    """The /fix test lock's path (hooks/lib.sh test_lock): while it exists, test files are read-only."""
+    return f"{root}/.aiops/state/test-lock"
+
+
+def test_path_hit(lists, rel):
+    """(glob, reason) of the first test-paths line matching `rel` (the plugin's list required, the project's
+    optional), else None; an unusable list raises ListUnusable (hooks/lib.sh is_test_path)."""
+    return lists.match("test-paths", rel)

@@ -55,6 +55,7 @@ RULES = {
     ("guard-deploy", "shell"): "deploy",
     ("guard-deploy", "mcp"): "deploy",
     ("guard-deploy", "other"): "deploy",
+    ("guard-tests", "write"): "tests",
 }
 
 
