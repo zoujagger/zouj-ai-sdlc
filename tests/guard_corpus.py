@@ -621,8 +621,13 @@ def cases_0023():
     tests.append(_locked(_tests("e2e/a.js"), **{".aiops/config/test-paths": "e2e/* end-to-end tests\n"}))
     tests.append(_locked(_tests("src/app.py"), **{".aiops/config/test-paths": "<dir>"}))  # G-FAIL-06
     tests.append(_locked(_tests("tests/test_x.py"), **{".aiops/config/test-paths": "<dir>"}))
+    # 0023 S2 (R-9): links with a template name to a secret directory, on Grep and Glob (a real .env.example is at
+    # the root already, so this link sits in cfg/)
+    links = {"keys.pub": "<link:../home/.ssh>", "cfg/.env.example": "<link:../secrets>"}
+    read = [{**_read(tool, path=p, pattern=pat), "files": links}
+            for p in ("keys.pub", "cfg/.env.example") for tool, pat in (("Grep", "KEY"), ("Glob", "*"))]  # fmt: skip
     out = []
-    for prefix, group in (("bash", bash), ("deploy", deploy), ("tests", tests)):
+    for prefix, group in (("bash", bash), ("deploy", deploy), ("tests", tests), ("read", read)):
         for i, c in enumerate(group):
             out.append((prefix, i, {**c, "files": {**BASE_0023, **c.get("files", {})}}))
     return out

@@ -2,8 +2,9 @@
 (0022 R-6; was hooks/guard-read.sh).
 
 Each path-like argument is checked as given, physically resolved, and lexically-then-physically resolved (the form
-Claude Code reads), and also as a directory (`<path>/x`) unless it's a template or public key. A search then runs the
-secret-read scan: a glob that reaches secret material, or a search root outside the repo that holds a secret directory.
+Claude Code reads), and each form also as a directory (`<form>/x`) unless that form is a template or public key. A
+search then runs the secret-read scan: a glob that reaches secret material, or a search root outside the repo that
+holds a secret directory.
 """
 
 import pwd
@@ -53,8 +54,9 @@ def _check(call, lists, v, pattern, shown):
     root = call.project_root
     real, lex = _resolve(v, root, pattern)  # a glob's tail never exists: pattern mode (0020 S20)
     candidates = [v, real, lex]
-    if not secret_template(rel_path(v, root)):  # a directory would read everything inside it
-        candidates += [f"{strip_one_slash(c)}/x" for c in (v, real, lex)]
+    # a directory would read everything inside it; template-ness is per form, so a template-named link to a secret
+    # directory (keys.pub -> ~/.ssh) is probed in its resolved forms (0023 R-9)
+    candidates += [f"{strip_one_slash(c)}/x" for c in (v, real, lex) if not secret_template(rel_path(c, root))]
     for candidate in candidates:
         rel = rel_path(candidate, root)
         if rel.startswith("**/"):

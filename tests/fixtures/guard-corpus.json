@@ -17077,5 +17077,189 @@
   "rc": 2,
   "rule": "G-TEST-02",
   "stderr": "BLOCKED [G-TEST-02] by guard-tests: 'tests/test_x.py' is a test file and tests are locked during this fix.\nReason: the approved failing test defines done; changing it would hide the bug.\nProcedure: change production code only. If the test itself is wrong, stop and ask the human to re-approve it. (details: `sdlc why G-TEST-02`)\n"
+ },
+ {
+  "id": "read-000-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Grep",
+   "tool_input": {
+    "path": "keys.pub",
+    "pattern": "KEY"
+   }
+  },
+  "files": {
+   "tests/test_x.py": "assert True\n",
+   "src/t": "<link:../tests>",
+   "{home}/.config/gh/hosts.yml": "x\n",
+   "{home}/.git-credentials": "x\n",
+   "keys.pub": "<link:../home/.ssh>",
+   "cfg/.env.example": "<link:../secrets>"
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: 'keys.pub' is secret material (SSH material)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "read-000-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Grep",
+   "tool_input": {
+    "path": "keys.pub",
+    "pattern": "KEY"
+   }
+  },
+  "files": {
+   "tests/test_x.py": "assert True\n",
+   "src/t": "<link:../tests>",
+   "{home}/.config/gh/hosts.yml": "x\n",
+   "{home}/.git-credentials": "x\n",
+   "keys.pub": "<link:../home/.ssh>",
+   "cfg/.env.example": "<link:../secrets>"
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: 'keys.pub' is secret material (SSH material)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "read-001-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Glob",
+   "tool_input": {
+    "path": "keys.pub",
+    "pattern": "*"
+   }
+  },
+  "files": {
+   "tests/test_x.py": "assert True\n",
+   "src/t": "<link:../tests>",
+   "{home}/.config/gh/hosts.yml": "x\n",
+   "{home}/.git-credentials": "x\n",
+   "keys.pub": "<link:../home/.ssh>",
+   "cfg/.env.example": "<link:../secrets>"
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: 'keys.pub' is secret material (SSH material)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "read-001-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Glob",
+   "tool_input": {
+    "path": "keys.pub",
+    "pattern": "*"
+   }
+  },
+  "files": {
+   "tests/test_x.py": "assert True\n",
+   "src/t": "<link:../tests>",
+   "{home}/.config/gh/hosts.yml": "x\n",
+   "{home}/.git-credentials": "x\n",
+   "keys.pub": "<link:../home/.ssh>",
+   "cfg/.env.example": "<link:../secrets>"
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: 'keys.pub' is secret material (SSH material)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "read-002-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Grep",
+   "tool_input": {
+    "path": "cfg/.env.example",
+    "pattern": "KEY"
+   }
+  },
+  "files": {
+   "tests/test_x.py": "assert True\n",
+   "src/t": "<link:../tests>",
+   "{home}/.config/gh/hosts.yml": "x\n",
+   "{home}/.git-credentials": "x\n",
+   "keys.pub": "<link:../home/.ssh>",
+   "cfg/.env.example": "<link:../secrets>"
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: 'cfg/.env.example' is secret material (secret material)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "read-002-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Grep",
+   "tool_input": {
+    "path": "cfg/.env.example",
+    "pattern": "KEY"
+   }
+  },
+  "files": {
+   "tests/test_x.py": "assert True\n",
+   "src/t": "<link:../tests>",
+   "{home}/.config/gh/hosts.yml": "x\n",
+   "{home}/.git-credentials": "x\n",
+   "keys.pub": "<link:../home/.ssh>",
+   "cfg/.env.example": "<link:../secrets>"
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: 'cfg/.env.example' is secret material (secret material)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "read-003-init",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Glob",
+   "tool_input": {
+    "path": "cfg/.env.example",
+    "pattern": "*"
+   }
+  },
+  "files": {
+   "tests/test_x.py": "assert True\n",
+   "src/t": "<link:../tests>",
+   "{home}/.config/gh/hosts.yml": "x\n",
+   "{home}/.git-credentials": "x\n",
+   "keys.pub": "<link:../home/.ssh>",
+   "cfg/.env.example": "<link:../secrets>"
+  },
+  "setup": "init",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: 'cfg/.env.example' is secret material (secret material)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
+ },
+ {
+  "id": "read-003-plain",
+  "hook": "guard-read",
+  "payload": {
+   "tool_name": "Glob",
+   "tool_input": {
+    "path": "cfg/.env.example",
+    "pattern": "*"
+   }
+  },
+  "files": {
+   "tests/test_x.py": "assert True\n",
+   "src/t": "<link:../tests>",
+   "{home}/.config/gh/hosts.yml": "x\n",
+   "{home}/.git-credentials": "x\n",
+   "keys.pub": "<link:../home/.ssh>",
+   "cfg/.env.example": "<link:../secrets>"
+  },
+  "setup": "plain",
+  "rc": 2,
+  "rule": "G-SEC-06",
+  "stderr": "BLOCKED [G-SEC-06] by guard-read: 'cfg/.env.example' is secret material (secret material)\nProcedure: use .env.example or the docs for variable names; real secrets never enter the session. (details: `sdlc why G-SEC-06`)\n"
  }
 ]

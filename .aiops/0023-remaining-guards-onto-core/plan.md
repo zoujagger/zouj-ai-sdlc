@@ -119,7 +119,7 @@ lock off can't match `main` alone once python parses first (R-11); see Risks and
   - **Test first:** `test_corpus_matches` and `test_corpus_covers_every_rule` are green against today's scripts (the
     baseline), and red when one new entry's expected rule is altered by hand (shown once, not committed).
   - Covers: AC-1
-- [ ] **S2**: A template-named link to a secret directory is no exemption (R-9).
+- [x] **S2**: A template-named link to a secret directory is no exemption (R-9).
   - **Files:**
     - `tests/test_core.py` (modify, `Rules`): `test_template_named_link_is_checked_per_form`: in a fixture home with
       `.ssh/id_ed25519`, a link `keys.pub` → `~/.ssh` and a link `.env.example` → a directory matched by
@@ -429,3 +429,5 @@ lock off can't match `main` alone once python parses first (R-11); see Risks and
 |---|---|---|---|---|
 | 2026-12-01 | S1 | Three payloads are recorded smaller or in one setup: `RealPath.test_raw_input_bound_before_path_work`'s 1 MB guard-tests path is recorded as a 4,100-byte one (plus a 5,000-byte one), and the 60/70 KB guard-deploy commands and the unlocked 3,000-token guard-bash commands run in the `plain` setup only | the same cause (the 4096-byte path bound, the 65,536-byte command bound) at a fraction of the fixture size; their decisions don't depend on `.aiops/` (the fixture is 0.84 MB as it is) | S1 green commit |
 | 2026-12-01 | S1 | `test_0022_entries_unchanged` reads `main`, else `origin/main`, before it skips | a CI checkout often has only the remote ref; skipping there would hide a changed 0022 entry | S1 green commit |
+| 2026-12-01 | S2 | Stricter (R-9, R-11): four new guard-read cases (Grep and Glob on a link `keys.pub` → `~/.ssh` and on a link `cfg/.env.example` → `secrets/`, both setups: entries `read-000…003`) were recorded on `main`'s code as allowed (rc 0; Glob on `cfg/.env.example` gave G-SEC-03 from the name-based scan) and are updated in the same commit to `G-SEC-06` | a template-named link to a secret directory is no exemption: the `<form>/x` probe is decided per form | S2 green commit |
+| 2026-12-01 | S2 | The two links are a per-case `files` entry of the new `read` group in `cases_0023()` (`.env.example` link in `cfg/`), not the base `Fixture` world; the unit test's real `.env.example` Glob keeps its G-SEC-03 | the base world would change other recorded entries, and `.env.example` is already a real file at the fixture root; the scan's name-based `*/.env*` match is unchanged by R-9 | S2 green commit |
