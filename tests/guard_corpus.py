@@ -91,13 +91,16 @@ class Fixture:
         return obj
 
     def unfill(self, text):
-        for k, v in sorted(self.subs.items(), key=lambda kv: -len(kv[1])):
-            text = text.replace(v, k)
-        return text
+        """Paths back to placeholders in one pass, longest first, so a replaced path is never matched again (the plugin
+        root can be a substring of another path: /src inside {root}/src/app.py)."""
+        values = sorted(self.subs.items(), key=lambda kv: -len(kv[1]))
+        back = {v: k for k, v in values}
+        alt = "|".join(re.escape(v) for _, v in values)
+        return re.sub(rf"(?<![\w.~-])(?:{alt})", lambda m: back[m.group(0)], text)  # only where a path starts
 
     def run(self, hook, payload, raw=None, via="script"):
         env = {
-            "PATH": f"{self.pathdir}:/usr/bin:/bin",
+            "PATH": f"{self.pathdir}:/usr/local/bin:/usr/bin:/bin",
             "HOME": str(self.home),
             "CLAUDE_PROJECT_DIR": str(self.root),
             "CLAUDE_PLUGIN_ROOT": str(ROOT),
