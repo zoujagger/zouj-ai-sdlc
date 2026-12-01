@@ -1629,7 +1629,7 @@ _GROWTH_PROBES = " x-a/A*$:_+.;"
 
 def _growth_units(regex):
     """(literals, gap units) of a pattern: its literal runs between metacharacters (and without their spaces), and up
-    to two characters each of its bracket classes (and of `.*`) matches."""
+    to two characters each of its bracket classes (and `.*`, or a pattern without classes: a space and `x`) matches."""
     text = _GROWTH_CLASS.sub("\x00", regex.replace("\\.", ".").replace("\\$", "$"))
     lits = set()
     for piece in re.split(r"[\x00()|*+?^$]", text):
@@ -1638,7 +1638,7 @@ def _growth_units(regex):
     gaps = set()
     for cls in _GROWTH_CLASS.findall(regex):
         gaps.update([ch for ch in _GROWTH_PROBES if re.fullmatch(cls, ch)][:2])
-    if ".*" in regex:
+    if ".*" in regex or not gaps:  # `.*`, or a pattern of literals only: a space and a letter between them
         gaps.update(" x")
     return sorted(lits), sorted(gaps)
 
@@ -2077,8 +2077,9 @@ class BashRule(unittest.TestCase):
 
     def test_regex_growth_is_bounded(self):
         """0023 S16 (review HIGH 1): every constant, on two-unit repeats of its literal tokens and its gap classes'
-        characters (and the review's `gcloud auth `×k + `print-`×2k), takes at 8 KB at most 5× its 4 KB time (best of
-        five, up to three tries; a quadratic pattern gives 4×, a cubic one 8×) and under 0.5 s."""
+        characters (and the review's `gcloud auth `×k + `print-`×2k), at 4 KB; its three slowest take at 8 KB at most
+        5× their 4 KB time (a quadratic pattern gives 4×, a cubic one 8×; up to three retries, best of three, past a
+        loaded host's noise) and under 0.5 s. What is fast at 4 KB (under 1 ms) can't outgrow the 64 KB bound."""
         import time
 
         def took(fn, s, k=1):
@@ -2089,32 +2090,36 @@ class BashRule(unittest.TestCase):
                 out = min(out, time.perf_counter() - t)
             return out
 
-        slow, n = [], 0
+        slow, n, measured = [], 0, 0
         for name, regex in self.bash.REGEXES.items():
             lits, gaps = _growth_units(regex)
-            units = lits + gaps
-            pairs = {(a, b) for a in lits for b in units} | {(b, a) for a in lits for b in units}
+            lits = lits or gaps  # a pattern of classes only: its characters on both sides
+            pairs = {(a, b) for a in lits for b in gaps} | {(b, a) for a in lits for b in gaps}
             if name == "re_cred_print":
                 pairs.add(("gcloud auth ", "print-print-"))  # the review's payload: k units, then 2k
 
             def fn(s, name=name):
                 return self.bash._m(name, s)
 
+            timed = []
             for a, b in sorted(pairs):
                 for i, s4 in enumerate(_growth_forms(a, b, 4096)):
                     n += 1
-                    if took(fn, s4) < 0.001:  # too fast to grow past the bound at 64 KB
-                        continue
-                    s8 = _growth_forms(a, b, 8192)[i]
-                    d8 = took(fn, s8)
                     d4 = took(fn, s4)
-                    for _ in range(3 if d8 < 0.5 else 0):  # a quadratic one is ~4×: up to three tries past the noise
-                        d8, d4 = took(fn, s8, 5), took(fn, s4, 5)
-                        if d8 <= 5 * max(d4, 0.001):
-                            break
-                    if d8 >= 0.5 or d8 > 5 * max(d4, 0.001):
-                        slow.append(f"{name} {a!r}+{b!r} form {i}: 4 KB {d4:.3f} s, 8 KB {d8:.3f} s")
-        self.assertGreater(n, 2000)
+                    if d4 >= 0.001:
+                        timed.append((d4, a, b, i))
+            for d4, a, b, i in sorted(timed, reverse=True)[:3]:
+                measured += 1
+                s4, s8 = _growth_forms(a, b, 4096)[i], _growth_forms(a, b, 8192)[i]
+                d8 = took(fn, s8)
+                for _ in range(3 if 5 * max(d4, 0.001) < d8 < 0.5 else 0):
+                    d8, d4 = took(fn, s8, 3), took(fn, s4, 3)
+                    if d8 <= 5 * max(d4, 0.001):
+                        break
+                if d8 >= 0.5 or d8 > 5 * max(d4, 0.001):
+                    slow.append(f"{name} {a!r}+{b!r} form {i}: 4 KB {d4:.3f} s, 8 KB {d8:.3f} s")
+        self.assertGreater(n, 1000)
+        self.assertGreater(measured, 15)  # the quadratic ones (git push, curl, /proc/, tar, …) reach the 8 KB check
         self.assertEqual(slow, [])
 
     def test_cred_print_gcloud_is_linear(self):

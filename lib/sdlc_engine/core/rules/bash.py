@@ -6,7 +6,8 @@ patterns are the values bash set from the script's definitions (tests/test_core.
 and their matching equal to bash's `[[ =~ ]]`), tried in the script's order so the first match reports. The safety and
 secret rules run in every repo; G-MERGE-03, G-MERGE-04, the allowance and the test-lock words only in an initialized
 one. Like bash's regexec, a few patterns are quadratic in the length of one `;&|`-free run (`git push` repeated); the
-script had no command bound either.
+one cubic in `re` (re_cred_print's gcloud alternative) is scanned in linear time, and a folded command over 65,536
+bytes is G-FAIL-05 before any pattern (0023 S16; the script had no bound).
 """
 
 import os
@@ -51,6 +52,63 @@ REGEXES = {  # name -> the value bash set (guard-bash.sh:61-84), in the script's
 # `c` and `u` hold no newline (tr folded it), so Python's `$` and `.` act as POSIX's here
 COMPILED = {name: re.compile(regex) for name, regex in REGEXES.items()}
 
+# re_cred_print's gcloud alternative (`lead[^;&|]*mid[a-z-]*tail`) is cubic in `re` (`[^;&|]*` and `[a-z-]*` overlap
+# on a run of `print-`; 0023 S16, review HIGH 1), so decide scans it in one pass and the rest of the constant stays in
+# `re`. tests/test_core.py::BashRule proves the scanner equal to bash's `[[ =~ ]]`.
+_GCLOUD_ALT = re.compile(r"\|(([A-Za-z0-9 -]+)\[\^;&\|\]\*([a-z-]+)\[a-z-\]\*([a-z-]+))(?=[|)])")
+_RUN = re.compile("[^;&|]+")
+_STRETCH = re.compile("[a-z-]+")
+
+
+def _depths(regex):
+    """{position: group depth before it} for each position outside escapes and bracket classes, and the end."""
+    out, depth, i = {}, 0, 0
+    while i < len(regex):
+        out[i] = depth
+        ch = regex[i]
+        if ch == "\\":
+            i += 2
+            continue
+        if ch == "[":
+            i = regex.index("]", i + 2 if regex.startswith("[^", i) else i + 1) + 1
+            continue
+        depth += {"(": 1, ")": -1}.get(ch, 0)
+        i += 1
+    out[len(regex)] = depth
+    return out
+
+
+def gcloud_parts(regex):
+    """(the alternative's text, `regex` without it, (lead, mid, tail)) for the one alternative of the shape
+    `lead[^;&|]*mid[a-z-]*tail` in `regex`'s one outer group. Any other shape raises: the scanner only knows this."""
+    depth = _depths(regex)
+    outer = regex.startswith("(") and depth[len(regex)] == 0 and min(v for k, v in depth.items() if 0 < k < len(regex)) == 1
+    found = [m for m in _GCLOUD_ALT.finditer(regex) if depth.get(m.start()) == 1]
+    if not outer or len(found) != 1:
+        raise ValueError(f"the scanner can't read {regex!r}")
+    m = found[0]
+    return m.group(1), regex[: m.start()] + regex[m.end() :], (m.group(2), m.group(3), m.group(4))
+
+
+GCLOUD_REGEX, _CRED_REST, GCLOUD_LITERALS = gcloud_parts(REGEXES["re_cred_print"])
+_CRED_REST_RE = re.compile(_CRED_REST)
+
+
+def gcloud_scan(s):
+    """Whether bash's `[[ s =~ GCLOUD_REGEX ]]` matches, in O(len(s)). In each `;&|`-free run only its first `lead`
+    counts (any later one allows less); after it, `mid[a-z-]*tail` lies inside one `[a-z-]` stretch (mid and tail are
+    `[a-z-]` text), so it matches iff the stretch's first `mid` is followed by a `tail` in that stretch."""
+    lead, mid, tail = GCLOUD_LITERALS
+    for run in _RUN.finditer(s):
+        i = s.find(lead, run.start(), run.end())
+        if i < 0:
+            continue
+        for st in _STRETCH.finditer(s, i + len(lead), run.end()):
+            p = s.find(mid, st.start(), st.end())
+            if p >= 0 and s.find(tail, p + len(mid), st.end()) >= 0:
+                return True
+    return False
+
 DEFAULT_PROCEDURE = "explain why this is needed and ask the human to run it themselves."
 ENV_PROCEDURE = (
     "read the one variable you need by a name that isn't secret, or check that it's set ([ -n \"$VAR\" ])."
@@ -61,6 +119,7 @@ SCAN_FAIL_PROCEDURE = (
     "be used: the plugin's missing, or one that isn't a regular file)."
 )
 MAX_WORD = 4096
+MAX_BYTES = 65536  # the folded command, as guard-deploy's bound (0023 S16)
 _SPACE = re.compile("[ \t\n\v\f\r]+")  # tr's [:space:], byte-based: ASCII only
 _UNQUOTE = str.maketrans("", "", "\"'\\")
 _WORD_BREAKS = str.maketrans("<>|&;()", "       ")
@@ -75,6 +134,8 @@ def forms(content):
 
 
 def _m(name, text):
+    if name == "re_cred_print":  # its gcloud alternative by the scanner, the rest in `re` (0023 S16)
+        return _CRED_REST_RE.search(text) is not None or gcloud_scan(text)
     return COMPILED[name].search(text) is not None
 
 
@@ -160,6 +221,11 @@ def decide(call):
         raise ValueError(f"guard-bash has no rule for the action '{call.action}'")
     root = call.project_root
     cmd, c, u = forms(call.content)
+    if _blen(c) > MAX_BYTES:  # before any pattern or the scan (0023 S16): past it no decision is bounded in time
+        return _block(
+            "G-FAIL-05", f"the command is too long to check (over {MAX_BYTES} bytes), so it fails closed.",
+            "split the command, or write long content to a file with the Write tool first.",
+        )  # fmt: skip
     enabled = aiops_enabled(root)
 
     def heuristic(rule, reason, procedure=DEFAULT_PROCEDURE):
