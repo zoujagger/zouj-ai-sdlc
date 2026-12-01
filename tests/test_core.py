@@ -829,7 +829,21 @@ class ScanBounds(unittest.TestCase):
 
 
 class Adapter(unittest.TestCase):
-    """S7 (AC-2, AC-3): the Claude Code adapter: hook JSON → ToolCall → decide() → exit status and stderr."""
+    """S7 (AC-2, AC-3): the Claude Code adapter: hook JSON → ToolCall → decide() → exit status and stderr. 0023 S7
+    (AC-1, R-5): it decides guard-bash, guard-deploy and guard-tests too."""
+
+    # corpus id -> the decision through the core where main's script allowed, logged (0023 R-11): guard-tests parses
+    # the payload first (bad JSON with the lock off is G-FAIL-02) and reads NotebookEdit's notebook_path (decision 4)
+    STRICTER = {
+        "tests-003-init": ("G-FAIL-02", None),
+        "tests-003-plain": ("G-FAIL-02", None),
+        "tests-034-init": ("G-TEST-02", (
+            "BLOCKED [G-TEST-02] by guard-tests: 'tests/n.ipynb' is a test file and tests are locked during this fix.\n"
+            "Reason: the approved failing test defines done; changing it would hide the bug.\n"
+            "Procedure: change production code only. If the test itself is wrong, stop and ask the human to re-approve"
+            " it. (details: `sdlc why G-TEST-02`)\n"
+        )),
+    }
 
     def test_corpus_through_the_adapter(self):
         import json
@@ -840,15 +854,22 @@ class Adapter(unittest.TestCase):
 
         from sdlc_engine.adapters import claude_code
 
-        known = set(claude_code.HOOKS.values())  # 0023 S1: the hooks the adapter decides; S7 adds the other three
-        entries = [e for e in json.loads(guard_corpus.FIXTURE.read_text()) if e["hook"] in known]
+        entries = json.loads(guard_corpus.FIXTURE.read_text())
+        # 0023 S7: every hook of the corpus (all five) is decided by the adapter
+        self.assertEqual({e["hook"] for e in entries}, set(claude_code.HOOKS.values()))
         with ThreadPoolExecutor(max_workers=8) as pool:
             results = list(pool.map(lambda e: guard_corpus.run_case(e, via="adapter"), entries))
+        stricter = set()
         for e, (rc, rule, err) in zip(entries, results):
+            want = (e["rc"], e["rule"], e["stderr"])
+            if e["id"] in self.STRICTER and e["rc"] == 0:  # recorded on main's script; the entry is updated in S8
+                stricter.add(e["id"])
+                want = (2, *self.STRICTER[e["id"]])
             with self.subTest(e["id"], payload=e.get("payload") or e.get("raw")):
-                self.assertEqual((rc, rule), (e["rc"], e["rule"]), err)
-                if e["rule"] != "G-FAIL-02":
-                    self.assertEqual(err, e["stderr"])
+                self.assertEqual((rc, rule), want[:2], err)
+                if want[1] != "G-FAIL-02":
+                    self.assertEqual(err, want[2])
+        self.assertLessEqual(stricter, set(self.STRICTER))
 
     def run_main(self, name, stdin, env=None):
         import io
@@ -863,7 +884,7 @@ class Adapter(unittest.TestCase):
         return rc, err.getvalue()
 
     def test_bad_json(self):
-        for name in ("read", "files"):
+        for name in ("read", "files", "bash", "deploy", "tests"):
             for stdin in ("not json", "[1, 2]", ""):
                 with self.subTest(name=name, stdin=stdin):
                     rc, err = self.run_main(name, stdin)
@@ -904,6 +925,59 @@ class Adapter(unittest.TestCase):
         self.assertIn(raw, w.content)
         self.assertIn("AKIA", w.content)  # the decoded strings too: an escaped key is still seen
 
+        # 0023 S7: guard-bash: the command as json_get printed it (jq: a string as is, else compact JSON, null and
+        # false as ""), unnormalised (the rule normalises); cwd the payload's, else the project root
+        b = claude_code.to_call("bash", {"tool_name": "Bash", "tool_input": {"command": "ls  x\n\n"}, "cwd": "/c"}, "", env)
+        self.assertEqual((b.action, b.content, b.cwd, b.hook, b.tool, b.paths), ("shell", "ls  x\n\n", "/c", "guard-bash", "Bash", ()))
+        self.assertEqual((b.project_root, b.plugin_root, b.home, b.path_dirs), ("/r", "/p", "/h", ("/a", "", "/b")))
+        self.assertEqual(claude_code.to_call("bash", {"tool_name": "Bash", "tool_input": {"command": "x"}}, "", env).cwd, "/r")
+        for cmd, want in ((None, ""), (False, ""), (["é", 1], '["é",1]'), ({"a": True}, '{"a":true}'), (5, "5")):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(claude_code.to_call("bash", {"tool_name": "Bash", "tool_input": {"command": cmd}}, "", env).content, want)
+        self.assertEqual(claude_code.to_call("bash", {"tool_name": "Bash"}, "", env).content, "")
+        # guard-deploy: Bash -> shell, mcp__* -> mcp (the whole tool_input, compact, non-ASCII kept), else other
+        d = claude_code.to_call("deploy", {"tool_name": "Bash", "tool_input": {"command": "make  deploy\n"}}, "", env)
+        self.assertEqual((d.action, d.content, d.hook, d.tool), ("shell", "make  deploy\n", "guard-deploy", "Bash"))
+        m = claude_code.to_call("deploy", {"tool_name": "mcp__x__up", "tool_input": {"env": "Prød", "n": [1, None]}}, "", env)
+        self.assertEqual((m.action, m.content, m.tool), ("mcp", '{"env":"Prød","n":[1,null]}', "mcp__x__up"))
+        s = claude_code.to_call("deploy", {"tool_name": "mcp__x__up", "tool_input": "prod"}, "", env)
+        self.assertEqual((s.action, s.content), ("mcp", "prod"))  # a string tool_input as is (deploy-037)
+        self.assertEqual(claude_code.to_call("deploy", {"tool_name": "mcp__x__up"}, "", env).content, "")
+        o = claude_code.to_call("deploy", {"tool_name": "Write", "tool_input": "x"}, "", env)
+        self.assertEqual((o.action, o.content, o.tool), ("other", "", "Write"))  # main read only tool_name
+        self.assertEqual(claude_code.to_call("deploy", {"tool_input": {}}, "", env).action, "other")
+        n = claude_code.to_call("deploy", {"tool_name": "Bash\n", "tool_input": {"command": "x"}}, "", env)
+        self.assertEqual((n.action, n.tool), ("shell", "Bash"))  # tool=$(json_get tool_name) lost the newline
+        # guard-tests: file_path, else NotebookEdit's notebook_path, as $(json_get) printed it (trailing newlines and
+        # NULs gone, S5's note)
+        t = claude_code.to_call("tests", {"tool_name": "Write", "tool_input": {"file_path": "tests/x\n\n"}}, "", env)
+        self.assertEqual((t.action, t.hook, t.tool, [(a.value, a.role) for a in t.paths]),
+                         ("write", "guard-tests", "Write", [("tests/x", "target")]))  # fmt: skip
+        nb = claude_code.to_call("tests", {"tool_name": "NotebookEdit", "tool_input": {"notebook_path": "tests/n.ipynb"}}, "", env)
+        self.assertEqual([a.value for a in nb.paths], ["tests/n.ipynb"])
+        self.assertEqual([a.value for a in claude_code.to_call("tests", {"tool_input": {"file_path": "t/\u0000a"}}, "", env).paths], ["t/a"])
+        self.assertEqual(claude_code.to_call("tests", {"tool_name": "Write"}, "", env).paths, ())
+
+    def test_tool_input_shapes(self):
+        """0023 S7: a tool_input main's jq couldn't index is G-FAIL-02 where the guard read it; guard-deploy read
+        only tool_name for a tool that is neither Bash nor MCP, so that stays allowed."""
+        cases = [
+            ("bash", {"tool_name": "Bash", "tool_input": "rm -rf /"}, 2),
+            ("bash", {"tool_name": "Bash", "tool_input": [1]}, 2),
+            ("bash", {"tool_name": "Bash", "tool_input": False}, 2),
+            ("deploy", {"tool_name": "Bash", "tool_input": "x"}, 2),
+            ("deploy", {"tool_name": "Read", "tool_input": "x"}, 0),
+            ("tests", {"tool_name": "Write", "tool_input": "x"}, 2),  # lock off: parsed first (R-11, stricter)
+        ]
+        import json
+
+        for name, payload, rc in cases:
+            with self.subTest(name, payload=payload):
+                got, err = self.run_main(name, json.dumps(payload), {"CLAUDE_PROJECT_DIR": "/nonexistent-repo"})
+                self.assertEqual(got, rc, err)
+                if rc:
+                    self.assertIn(f"BLOCKED [G-FAIL-02] by guard-{name}:", err)
+
     def test_imports_stay_light(self):
         import subprocess
 
@@ -929,6 +1003,29 @@ class Adapter(unittest.TestCase):
         self.assertIn("sdlc_engine.core.rules.files", loaded, r.stderr)
         for heavy in ("sdlc_engine.core.rules.read", "sdlc_engine.secret_scan", "sdlc_engine.shell", "dataclasses", "inspect", "typing"):
             self.assertNotIn(heavy, loaded)
+
+        # 0023 S7 (R-12): each new guard loads only what its decision needs
+        import os
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": tmp, "CLAUDE_PROJECT_DIR": tmp}
+            light = {
+                ("bash", '{"tool_name": "Bash", "tool_input": {"command": "ls src"}}', "sdlc_engine.core.rules.bash"):
+                    ("sdlc_engine.rules", "sdlc_engine.machine", "sdlc_engine.cli", "sdlc_engine.guards"),
+                ("deploy", '{"tool_name": "Bash", "tool_input": {"command": "make test"}}', "sdlc_engine.core.rules.deploy"):
+                    ("sdlc_engine.secret_scan", "sdlc_engine.shell", "sdlc_engine.core.lists", "sdlc_engine.rules"),
+                ("tests", '{"tool_name": "Write", "tool_input": {"file_path": "tests/x.py"}}', "sdlc_engine.core.rules.tests"):
+                    ("sdlc_engine.core.paths", "sdlc_engine.core.lists", "sdlc_engine.secret_scan"),
+            }  # fmt: skip
+            for (name, payload, rule), heavies in light.items():
+                with self.subTest(name):
+                    r = subprocess.run([sys.executable, "-I", "-c", code.replace("['read']", f"[{name!r}]"), str(ROOT / "lib"), payload],
+                                       capture_output=True, text=True, env=env, cwd=tmp)  # fmt: skip
+                    loaded = r.stdout.split()
+                    self.assertIn(rule, loaded, r.stderr)
+                    for heavy in heavies:
+                        self.assertNotIn(heavy, loaded)
 
 
 class Payloads(unittest.TestCase):
