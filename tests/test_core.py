@@ -282,10 +282,6 @@ class Lists(unittest.TestCase):
         self.assertIn("too long", cm.exception.detail)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class Paths(unittest.TestCase):
     """S4 (AC-4): core.paths gives hooks/lib.sh real_path's and lexical_path's result or refusal, case by case."""
 

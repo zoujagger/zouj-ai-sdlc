@@ -254,7 +254,9 @@ Instead: tell the human; they fix the plugin or run `/plugin disable zouj-ai-sdl
 ## G-FAIL-02
 Why: the hook can't read the call, so it blocks rather than allow blindly. In `guard-bash`, `guard-tests` and
 `guard-deploy`: no jq or python3, or the one it found fails (the message gives its exit status). In `guard-read` and
-`guard-files` (the Python core's adapter, 0022): the hook input isn't a valid JSON object (the message names the error).
+`guard-files` (the Python core's adapter, 0022): the hook input isn't a valid JSON object, its `tool_input` isn't an
+object, or a path field (`file_path`, `notebook_path`, `path`, `glob`, Glob's `pattern`) is not a string (the message
+names the error).
 Instead: install jq (or python3); if one is installed, tell the human so they can check that it works and that the hook
 input is valid JSON.
 
@@ -271,8 +273,9 @@ anything but 0 or 2 (a crash, a syntax error on a version below 3.9, a broken pl
 Instead: tell the human; they fix the plugin (python3 >= 3.9) or run `/plugin disable zouj-ai-sdlc`.
 
 ## G-FAIL-05
-Why: in `guard-read` and `guard-files` (0022): the core failed internally (the message names the exception, for example
-an unset HOME), a path can't be resolved (the causes below), or the guard was stopped by a signal. In the bash guards:
+Why: in `guard-read` and `guard-files` (0022): the core failed internally (the message names the exception), HOME is
+not an absolute path, the project directory (`CLAUDE_PROJECT_DIR`) isn't an existing absolute directory, a path holds a
+NUL byte or can't be resolved (the causes below), or the guard was stopped by a signal. In the bash guards:
 a bash guard stopped on an unexpected error (a failing or missing command, an unset variable, a missing or
 broken `lib.sh`), exited 0 without explicitly allowing the call (`_guard_allow`; Bash 3.2 reports some fatal shell
 errors as status 0), ended with exit 2 without printing a block (a tool such as `grep` or `jq` exiting 2 under
@@ -294,7 +297,8 @@ it holds an extglob operator (`?(`, `*(`, `+(`, `@(`, `!(`, comments included), 
 `shopt extglob` off and can backtrack on until the hook times out, or a pattern with more than two `*`, on which Bash
 3.2 (stock macOS) backtracks the same way, and when the plugin's own `defaults/<list>` is
 missing (a partial install or a wrong `CLAUDE_PLUGIN_ROOT`). In `guard-read`, `guard-files` and the secret-read scan (the Python core, 0022) also when
-matching a list takes longer than 20 s, so the guard blocks before its hook could time out. Reading it as "no patterns", or waiting on it until the
+a pattern is over 256 bytes, or when matching takes longer than 10 s in one call, so the guard blocks before its hook
+could time out. Reading it as "no patterns", or waiting on it until the
 hook times out, would let calls through that the list was meant to stop, so the guard blocks instead. An absent
 optional (project) list still means no rule.
 Instead: tell the human; they replace the list with a readable regular file under 1 MiB without extglob operators

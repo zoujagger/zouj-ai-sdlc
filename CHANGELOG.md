@@ -18,9 +18,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
   - **Stricter:** the credential scan also reads the payload's decoded strings, so a key behind a JSON escape
     (`AKIA…`) is caught; the secret-read scan now applies 0020's list rules (regular file, 1 MiB, no extglob, at
     most two `*`) and bash glob semantics (`[^…]`, `\` escapes), as `guard-read` does.
+  - **Stricter after review round 1:** NotebookEdit's `notebook_path` now goes through the file rules (it was never
+    checked); a `tool_input` that isn't an object or a path field that isn't a string is `G-FAIL-02`; a NUL in a path,
+    a HOME that isn't absolute or a project directory that isn't an existing absolute directory is `G-FAIL-05`; a `git`
+    failure while checking for `.aiops/` counts as initialized; a `~user/...` path is also checked in that user's home.
+    A Grep or Glob on `~user` reaches the secret-read scan as on 0.3.0 (`G-SEC-03`).
   - **Faster and bounded:** a Read or Write hook takes about 40 ms (bash here: 146 ms and 51 ms); a 1 MiB list of
     two-star patterns against a 4 KB path decides in about a second (bash: 37 s here, 43-52 s in 0020's review),
-    and matching that runs past 20 s blocks with `G-FAIL-06` before the hook could time out.
+    a pattern over 256 bytes makes its list unusable, and matching that runs past 10 s in one call blocks with
+    `G-FAIL-06` before the hook could time out, whatever the list's size or pattern shape.
 
 ## [0.3.0] - 2026-12-01
 
