@@ -78,7 +78,7 @@ lock off can't match `main` alone once python parses first (R-11); see Risks and
    as 0022 did for guard-files; stricter, logged under R-11, with a unit and a corpus case (S5, S7).
 
 ## Steps
-- [ ] **S1**: Record guard-bash, guard-deploy and guard-tests on `main` into the parity corpus (R-1).
+- [x] **S1**: Record guard-bash, guard-deploy and guard-tests on `main` into the parity corpus (R-1).
   - **Files:**
     - `tests/guard_corpus.py` (modify):
       - `Fixture` gains a `files` map (`.aiops/state/test-lock`, `.aiops/config/test-paths`,
@@ -427,3 +427,5 @@ lock off can't match `main` alone once python parses first (R-11); see Risks and
 ## Deviation log
 | Date | Step | Deviation from plan | Reason | Commit |
 |---|---|---|---|---|
+| 2026-12-01 | S1 | Three payloads are recorded smaller or in one setup: `RealPath.test_raw_input_bound_before_path_work`'s 1 MB guard-tests path is recorded as a 4,100-byte one (plus a 5,000-byte one), and the 60/70 KB guard-deploy commands and the unlocked 3,000-token guard-bash commands run in the `plain` setup only | the same cause (the 4096-byte path bound, the 65,536-byte command bound) at a fraction of the fixture size; their decisions don't depend on `.aiops/` (the fixture is 0.84 MB as it is) | S1 green commit |
+| 2026-12-01 | S1 | `test_0022_entries_unchanged` reads `main`, else `origin/main`, before it skips | a CI checkout often has only the remote ref; skipping there would hide a changed 0022 entry | S1 green commit |

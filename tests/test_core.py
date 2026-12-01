@@ -606,7 +606,10 @@ class Adapter(unittest.TestCase):
         sys.path.insert(0, str(ROOT / "tests"))
         import guard_corpus
 
-        entries = json.loads(guard_corpus.FIXTURE.read_text())
+        from sdlc_engine.adapters import claude_code
+
+        known = set(claude_code.HOOKS.values())  # 0023 S1: the hooks the adapter decides; S7 adds the other three
+        entries = [e for e in json.loads(guard_corpus.FIXTURE.read_text()) if e["hook"] in known]
         with ThreadPoolExecutor(max_workers=8) as pool:
             results = list(pool.map(lambda e: guard_corpus.run_case(e, via="adapter"), entries))
         for e, (rc, rule, err) in zip(entries, results):
