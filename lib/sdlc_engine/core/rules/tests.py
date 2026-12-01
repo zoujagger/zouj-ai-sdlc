@@ -10,13 +10,19 @@ NotebookEdit's notebook_path arrives as the target like any other (stress-test d
 
 import os
 
-from .. import errors, paths
-from ..lists import ListSet
+from .. import errors
 from ..model import ALLOW, Decision, short
 from .common import rel_path, test_lock, test_path_hit
 
 LOCK_REL = ".aiops/state/test-lock"
 MAX_PATH = 4096
+
+
+def ListSet(plugin_root, root):
+    """core.lists.ListSet, imported on use: with the lock off the rule loads no list or path code (0023 S7, R-12)."""
+    from ..lists import ListSet as lists
+
+    return lists(plugin_root, root)
 
 
 def _resolved(fn, p, cwd, shown):
@@ -36,6 +42,8 @@ def decide(call):
     path = next((a.value for a in call.paths if a.role == "target"), "")
     if path and len(os.fsencode(path)) > MAX_PATH:  # before rel_path and the list match (0020 S28)
         raise errors.PathUnresolvable(path, "the path is too long to check (over 4096 bytes)")
+    from .. import paths  # the lock is on: only now is path code loaded (0023 S7)
+
     lists = ListSet(call.plugin_root, root)
     rel = rel_path(path, root)
 

@@ -2,8 +2,9 @@
 2 (block, the message on stderr).
 
 Run by hooks/guard-read.sh (`read`: Read, Grep, Glob) and hooks/guard-files.sh (`files`: Edit, MultiEdit, Write,
-NotebookEdit) as `python3 -I`, with the plugin's lib/ first on sys.path. It imports only the core and the stdlib: no
-cli, approvals, lifecycle or setup, so a hook starts fast.
+NotebookEdit) as `python3 -I`, with the plugin's lib/ first on sys.path; 0023 R-5 adds `bash` (guard-bash), `deploy`
+(guard-deploy) and `tests` (guard-tests), mapped as their scripts read the payload with jq. It imports only the core
+and the stdlib: no cli, approvals, lifecycle or setup, so a hook starts fast.
 """
 
 import json
@@ -13,7 +14,9 @@ import sys
 from ..core import port
 from ..core.model import Decision, PathArg, ToolCall
 
-HOOKS = {"read": "guard-read", "files": "guard-files"}
+HOOKS = {
+    "read": "guard-read", "files": "guard-files", "bash": "guard-bash", "deploy": "guard-deploy", "tests": "guard-tests",
+}  # fmt: skip
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
 
 
@@ -22,6 +25,19 @@ def _text(v):
     if v is None:
         return ""
     return v if isinstance(v, str) else json.dumps(v)
+
+
+def _jq(v):
+    """A field as hooks/lib.sh json_get printed it with jq: a string as is, null and false as "" (jq's `//`), anything
+    else as jq's `tojson` (compact, non-ASCII kept)."""
+    if v is None or v is False:
+        return ""
+    return v if isinstance(v, str) else json.dumps(v, separators=(",", ":"), ensure_ascii=False)
+
+
+def _subst(text):
+    """What bash's `$(…)` kept of a printed value: NULs dropped, trailing newlines removed."""
+    return text.replace("\x00", "").rstrip("\n")
 
 
 def _strings(obj):
@@ -47,11 +63,46 @@ def _cwd(env):
     return os.getcwd()
 
 
+def _guard_call(name, data, env):
+    """(action, paths, content, cwd, tool) for guard-bash, guard-deploy or guard-tests (0023 R-5), each field as the
+    script's `json_get` read it. A tool_input jq couldn't index (not an object or null) is G-FAIL-02 wherever the
+    script read a field of it; guard-tests reads it first, lock or not (R-11)."""
+    tool = _subst(_jq(data.get("tool_name")))  # tool=$(json_get tool_name)
+    ti = data.get("tool_input")
+
+    def fields():
+        if ti is not None and not isinstance(ti, dict):  # main's jq failed on it: G-FAIL-02
+            raise PayloadError(f"tool_input is a {type(ti).__name__}, not an object")
+        return ti or {}
+
+    cwd = _cwd(env)
+    if name == "bash":  # the command as printed; the rule drops NULs and trailing newlines itself
+        root = env.get("CLAUDE_PROJECT_DIR") or cwd
+        return "shell", (), _jq(fields().get("command")), _jq(data.get("cwd")) or root, tool
+    if name == "deploy":
+        if tool == "Bash":
+            return "shell", (), _jq(fields().get("command")), cwd, tool
+        if tool.startswith("mcp__"):
+            return "mcp", (), _jq(ti), cwd, tool  # the whole tool_input; the rule takes `$(…)` and `tr` itself
+        return "other", (), "", cwd, tool  # main read only tool_name
+    ti = fields()
+    path = _subst(_jq(ti.get("file_path"))) or _subst(_jq(ti.get("notebook_path")))  # notebook_path: decision 4
+    return "write", (PathArg(path, "target"),) if path else (), "", cwd, tool
+
+
 def to_call(name, data, raw, env):
-    """The ToolCall for guard `name` (read | files) from the decoded payload `data`, its raw text and the environment."""
+    """The ToolCall for guard `name` (a key of HOOKS) from the decoded payload `data`, its raw text and the
+    environment."""
     hook = HOOKS[name]
     root = env.get("CLAUDE_PROJECT_DIR") or _cwd(env)
     home = env.get("HOME", "")
+    if name in ("bash", "deploy", "tests"):
+        action, args, content, cwd, tool = _guard_call(name, data, env)
+        return ToolCall(
+            action=action, paths=args, content=content, cwd=cwd, project_root=root,
+            plugin_root=env.get("CLAUDE_PLUGIN_ROOT") or PLUGIN_ROOT, home=home,
+            path_dirs=tuple(env.get("PATH", "").split(":")) if env.get("PATH") else (), hook=hook, tool=tool,
+        )  # fmt: skip
     ti = data.get("tool_input")
     if ti is None:
         ti = {}
