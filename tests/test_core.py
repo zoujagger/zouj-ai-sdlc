@@ -2127,6 +2127,223 @@ class BashRule(unittest.TestCase):
         self.assertGreater(n, 540)
 
 
+sys.path.insert(0, str(ROOT / "tests"))
+import helpers  # noqa: E402
+import test_shell_hooks as tsh  # noqa: E402 - the InnerLoop fixture and today's messages, not its tests
+
+
+class InnerLoopUnit(helpers.RepoCase):
+    """0023 S10 (R-7, AC-2): inner_loop.post_edit_format() and stop_verify() return (status, message) as
+    post-edit-format.sh and stop-verify.sh exit and print (tests/test_shell_hooks.py InnerLoop), and the adapter's
+    `post-edit-format` and `stop-verify` entries read what is Claude Code's. make and git start with an argument list."""
+
+    def setUp(self):
+        import os
+        import tempfile
+        from unittest import mock
+
+        super().setUp()
+        self._logdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._logdir.cleanup)
+        self.log = Path(self._logdir.name) / "make.log"
+        self.mk()
+        helpers.git(self.root, "add", "-A")
+        helpers.git(self.root, "commit", "-qm", "fixture")
+        env = {k: v for k, v in os.environ.items() if k not in tsh.INNER_MAKE_ENV}
+        env["INNER_LOG"] = str(self.log)
+        patcher = mock.patch.dict("os.environ", env, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.lock = str(self.root / tsh.INNER_LOCK)
+
+    def mk(self, **kw):
+        (self.root / "Makefile").write_text(tsh.inner_makefile(**kw))
+
+    def ran(self):
+        runs = self.log.read_text().split() if self.log.exists() else []
+        self.log.write_text("")
+        return runs
+
+    def expect(self, target):
+        import os
+
+        env = {**os.environ, "INNER_LOG": os.devnull}
+        return tsh.bash_tail(tsh.make_output(self.root, target, env), 30 if target != "check" else 60)
+
+    def change(self):
+        (self.root / "src" / "app.py").write_text("x = 2\n")
+
+    def test_hook_profile(self):
+        from sdlc_engine import inner_loop
+
+        for value, profile in (("strict", "strict"), ("spike", "spike"), ("standard", "standard"), ("", "standard"),
+                               (None, "standard"), ("Strict", "standard"), ("bogus", "standard")):  # fmt: skip
+            self.assertEqual(inner_loop.hook_profile(value), profile, value)
+
+    def test_post_edit_format(self):
+        from sdlc_engine import inner_loop
+
+        root = str(self.root)
+        for kw, ran in (({}, ["format", "lint"]), ({"format": "unconf", "lint": "unconf"}, [])):
+            for profile in ("strict", "standard", "spike"):
+                with self.subTest(kw=kw, profile=profile):
+                    self.mk(**kw)
+                    self.assertEqual(inner_loop.post_edit_format(root, profile), (0, ""))
+                    self.assertEqual(self.ran(), ran)
+        self.mk(format="fail")
+        self.assertEqual(inner_loop.post_edit_format(root, "standard"), (0, tsh.FORMAT_NONBLOCKING))
+        self.assertEqual(inner_loop.post_edit_format(root, "spike"), (0, tsh.FORMAT_NONBLOCKING))
+        self.ran()
+        self.assertEqual(inner_loop.post_edit_format(root, "strict"), (2, tsh.FORMAT_STRICT + self.expect("format")))
+        self.assertEqual(self.ran(), ["format"])
+        self.mk(lint="fail")
+        for profile in ("strict", "standard"):
+            self.assertEqual(inner_loop.post_edit_format(root, profile), (2, tsh.LINT_BLOCK + self.expect("lint")))
+        self.assertEqual(inner_loop.post_edit_format(root, "spike"), (0, tsh.LINT_SPIKE))
+        self.mk(format="fail", lint="fail")
+        self.assertEqual(
+            inner_loop.post_edit_format(root, "standard"),
+            (2, tsh.FORMAT_NONBLOCKING + tsh.LINT_BLOCK + self.expect("lint")),
+        )
+        self.mk(lint=None)  # a missing target isn't "not configured"
+        self.assertEqual(inner_loop.post_edit_format(root, "standard"), (2, tsh.LINT_BLOCK + self.expect("lint")))
+        with self.subTest("no make"):
+            from unittest import mock
+
+            with mock.patch.dict("os.environ", {"PATH": self._logdir.name}):
+                self.assertEqual(inner_loop.post_edit_format(root, "strict"), (0, ""))
+
+    def test_stop_verify(self):
+        from unittest import mock
+
+        from sdlc_engine import inner_loop
+
+        root, lock = str(self.root), Path(self.lock)
+        self.mk(check="fail")
+        helpers.git(self.root, "commit", "-qam", "red check")
+        with self.subTest("nothing changed, no lock: make doesn't run"):
+            (self.root / ".aiops" / "state" / "scratch").write_text("x")
+            self.assertEqual(inner_loop.stop_verify(root, "standard", self.lock), (0, ""))
+            self.assertEqual(self.ran(), [])
+        with self.subTest("nothing changed, the lock: runs"):
+            lock.write_text("x")
+            self.assertEqual(
+                inner_loop.stop_verify(root, "standard", self.lock),
+                (2, tsh.STOP_HEAD + tsh.STOP_LOCKED + "---\n" + self.expect("check")),
+            )
+            self.assertEqual(self.ran(), ["check"])
+            self.assertTrue(lock.exists())
+        with self.subTest("spike with the lock: runs"):
+            self.assertEqual(inner_loop.stop_verify(root, "spike", self.lock)[0], 2)
+        lock.unlink()
+        with self.subTest("spike without the lock"):
+            self.assertEqual(inner_loop.stop_verify(root, "spike", self.lock), (0, tsh.SPIKE_STOP))
+        self.change()
+        for profile in ("strict", "standard"):
+            with self.subTest("red", profile=profile):
+                self.ran()
+                self.assertEqual(
+                    inner_loop.stop_verify(root, profile, self.lock),
+                    (2, tsh.STOP_HEAD + "---\n" + self.expect("check")),
+                )
+                self.assertEqual(self.ran(), ["check"])
+        self.mk(check="ok")
+        with self.subTest("green, the lock released"):
+            lock.write_text("x")
+            self.assertEqual(inner_loop.stop_verify(root, "standard", self.lock), (0, tsh.RELEASED))
+            self.assertFalse(lock.exists())
+            self.assertEqual(inner_loop.stop_verify(root, "standard", self.lock), (0, ""))
+        with self.subTest("no make"):
+            with mock.patch.dict("os.environ", {"PATH": self._logdir.name}):
+                self.assertEqual(inner_loop.stop_verify(root, "standard", self.lock), (0, tsh.NO_MAKE))
+
+    def test_argument_lists_no_shell(self):
+        import subprocess
+        from unittest import mock
+
+        from sdlc_engine import inner_loop
+
+        seen = []
+        real = subprocess.Popen
+
+        class Recording(real):
+            def __init__(self, args, *a, **kw):
+                seen.append((args, kw.get("shell", False)))
+                super().__init__(args, *a, **kw)
+
+        self.mk(format="fail", lint="fail", check="fail")
+        self.change()
+        Path(self.lock).write_text("x")
+        with mock.patch.object(subprocess, "Popen", Recording):
+            inner_loop.post_edit_format(str(self.root), "standard")
+            inner_loop.stop_verify(str(self.root), "standard", self.lock)
+        self.assertEqual({a[0] for a, _ in seen}, {"make", "git"}, seen)
+        for args, shell in seen:
+            self.assertIsInstance(args, (list, tuple))
+            self.assertFalse(shell, args)
+
+    def run_main(self, name, stdin, env=None, cwd=None):
+        import io
+        import os
+        from unittest import mock
+
+        from sdlc_engine.adapters import claude_code
+
+        err = io.StringIO()
+        base = {"CLAUDE_PROJECT_DIR": str(self.root), **(env or {})}
+        old = os.getcwd()
+        os.chdir(cwd or self.root)
+        try:
+            with mock.patch.object(sys, "stdin", io.StringIO(stdin)), mock.patch.object(sys, "stderr", err):
+                with mock.patch.dict("os.environ", base):
+                    for k in [k for k, v in base.items() if v is None]:
+                        del os.environ[k]
+                    rc = claude_code.main([name])
+        finally:
+            os.chdir(old)
+        return rc, err.getvalue()
+
+    def test_adapter_entries(self):
+        import shutil
+
+        from sdlc_engine.adapters import claude_code
+
+        self.assertNotIn("post-edit-format", claude_code.HOOKS)  # not guards: the corpus covers HOOKS only
+        self.mk(format="fail", lint="fail", check="fail")
+        self.change()
+        red = tsh.STOP_HEAD + "---\n" + self.expect("check")
+        lint = tsh.FORMAT_NONBLOCKING + tsh.LINT_BLOCK + self.expect("lint")
+        self.assertEqual(self.run_main("post-edit-format", "{}"), (2, lint))
+        self.assertEqual(self.run_main("post-edit-format", "not json"), (2, lint))
+        self.assertEqual(self.run_main("post-edit-format", "{}", {"SDLC_HOOK_PROFILE": "strict"})[0], 2)
+        self.assertEqual(
+            self.run_main("post-edit-format", "", {"SDLC_HOOK_PROFILE": "spike"}),
+            (0, tsh.FORMAT_NONBLOCKING + tsh.LINT_SPIKE),
+        )
+        self.assertEqual(self.run_main("stop-verify", "{}"), (2, red))
+        for stdin in ("", "x{", '{"stop_hook_active": false}', '{"stop_hook_active": "yes"}', "[true]", "null"):
+            with self.subTest("runs", stdin=stdin):
+                self.assertEqual(self.run_main("stop-verify", stdin), (2, red))
+        for stdin in ('{"stop_hook_active": true}', '{"stop_hook_active": "true"}', '{"stop_hook_active": "true\\n"}'):
+            with self.subTest("a second stop", stdin=stdin):
+                self.assertEqual(self.run_main("stop-verify", stdin), (0, ""))
+        self.assertEqual(self.run_main("stop-verify", "{}", {"SKIP_STOP_VERIFY": "1"}), (0, ""))
+        self.assertEqual(self.run_main("stop-verify", "{}", {"SKIP_STOP_VERIFY": "true"}), (2, red))
+        self.assertEqual(self.run_main("stop-verify", "{}", {"SDLC_HOOK_PROFILE": "spike"}), (0, tsh.SPIKE_STOP))
+        with self.subTest("CLAUDE_PROJECT_DIR unset or empty: the cwd"):
+            self.assertEqual(self.run_main("stop-verify", "{}", {"CLAUDE_PROJECT_DIR": None}), (2, red))
+            self.assertEqual(self.run_main("stop-verify", "{}", {"CLAUDE_PROJECT_DIR": ""}), (2, red))
+        with self.subTest("a project dir that doesn't exist"):
+            for name in ("post-edit-format", "stop-verify"):
+                self.assertEqual(self.run_main(name, "{}", {"CLAUDE_PROJECT_DIR": str(self.root / "nope")}), (0, ""))
+        shutil.rmtree(self.root / ".aiops")
+        helpers.git(self.root, "rm", "-rq", "--cached", "--ignore-unmatch", ".aiops")
+        with self.subTest("dormant without .aiops/"):
+            for name in ("post-edit-format", "stop-verify"):
+                self.assertEqual(self.run_main(name, "{}", {"SDLC_HOOK_PROFILE": "strict"}), (0, ""))
+            self.assertEqual(self.ran(), [])
+
+
 if __name__ == "__main__":
     unittest.main()
 
