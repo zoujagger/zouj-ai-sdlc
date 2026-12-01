@@ -52,6 +52,7 @@ RULES = {
     ("guard-read", "read"): "read",
     ("guard-read", "search"): "read",
     ("guard-files", "write"): "files",
+    ("guard-bash", "shell"): "bash",
     ("guard-deploy", "shell"): "deploy",
     ("guard-deploy", "mcp"): "deploy",
     ("guard-deploy", "other"): "deploy",
