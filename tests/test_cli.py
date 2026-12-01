@@ -1284,6 +1284,19 @@ class Docs(unittest.TestCase):
             self.assertIn(piece, practices, piece)
         self.assertIn("docs/sdlc.md#engineering-practices", self.text("README.md"))
 
+    def test_docs_describe_the_governance_core(self):
+        """0022 S9 (AC-5): the architecture names the core's port and the Claude Code adapter; G-FAIL-04 covers the two
+        adapters; the CHANGELOG says python3 >= 3.9 is now needed for Read, Grep, Glob, Edit and Write."""
+        arch = self.text("docs/architecture.md")
+        for piece in ("core.decide", "adapters/claude_code.py", "core/lists.py", "core/paths.py"):
+            self.assertIn(piece, arch, piece)
+        fail04 = self.text("defaults/rules.md").split("## G-FAIL-04", 1)[1].split("\n## ", 1)[0]
+        for piece in ("guard-read", "guard-files", "python3 >= 3.9"):
+            self.assertIn(piece, fail04, piece)
+        unreleased = self.text("CHANGELOG.md").split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
+        for piece in (".aiops/0022-hook-governance-core/", "python3", "3.9", "Read", "Grep", "Glob", "Edit", "Write"):
+            self.assertIn(piece, unreleased, piece)
+
     def test_changelog_has_the_release(self):
         """0007 AC-19: the release section names both intents, and every pin in the shipped docs matches plugin.json."""
         import re
