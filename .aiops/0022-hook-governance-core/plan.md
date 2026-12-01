@@ -56,7 +56,7 @@ exit mapping the shell adapters copy); the `PluginCopyCase` harness (`tests/test
     - `lib/sdlc_engine/core/__init__.py`, `core/model.py`, `core/port.py` (create).
   - **Test first:** `tests/test_core.py` fails on the missing package.
   - Covers: AC-1
-- [ ] **S3**: Add the pattern-list reader and the bash-compatible matcher.
+- [x] **S3**: Add the pattern-list reader and the bash-compatible matcher.
   - **Files:**
     - `tests/test_core.py` (modify): reader cases from `PatternListErrors` (absent project list, missing plugin list,
       not a regular file, a FIFO never opened, over 1 MiB, an extglob operator, more than two `*`, unresolvable path,
