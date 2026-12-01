@@ -615,3 +615,110 @@ class Adapter(unittest.TestCase):
         self.assertIn("sdlc_engine.core.rules.files", loaded, r.stderr)
         for heavy in ("sdlc_engine.core.rules.read", "sdlc_engine.secret_scan", "sdlc_engine.shell", "dataclasses", "inspect", "typing"):
             self.assertNotIn(heavy, loaded)
+
+
+class Payloads(unittest.TestCase):
+    """S13 (review round 1 MINOR, LOW): malformed payloads and a broken environment fail closed as on main, or stricter;
+    NotebookEdit's notebook_path goes through the file rules."""
+
+    setUp = Rules.setUp
+    init = Rules.init
+
+    def run_main(self, name, payload, **env):
+        import io
+        import json
+        import os
+        from unittest import mock
+
+        from sdlc_engine.adapters import claude_code
+
+        base = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(self.home),
+                "CLAUDE_PROJECT_DIR": str(self.repo), "CLAUDE_PLUGIN_ROOT": str(self.plugin)}  # fmt: skip
+        base.update({k: v for k, v in env.items() if v is not None})
+        for k, v in env.items():
+            if v is None:
+                base.pop(k, None)
+        raw = payload if isinstance(payload, str) else json.dumps(payload)
+        err = io.StringIO()
+        with mock.patch.object(sys, "stdin", io.StringIO(raw)), mock.patch.object(sys, "stderr", err), \
+                mock.patch.dict(os.environ, base, clear=True):  # fmt: skip
+            rc = claude_code.main([name])
+        out = err.getvalue()
+        rule = out.split("BLOCKED [", 1)[1].split("]", 1)[0] if "BLOCKED [" in out else None
+        return rc, rule, out
+
+    def assertBlocks(self, result, rule):
+        rc, got, out = result
+        self.assertEqual((rc, got), (2, rule), out)
+
+    def test_tool_input_must_be_an_object(self):
+        for name in ("read", "files"):
+            for ti in ("x", [".env"], 5):
+                with self.subTest(name, ti=ti):
+                    self.assertBlocks(self.run_main(name, {"tool_name": "Read", "tool_input": ti}), "G-FAIL-02")
+
+    def test_path_fields_must_be_strings(self):
+        cases = [
+            ("read", {"tool_name": "Read", "tool_input": {"file_path": 5}}),
+            ("read", {"tool_name": "Grep", "tool_input": {"pattern": "x", "path": [".env"]}}),
+            ("read", {"tool_name": "Grep", "tool_input": {"pattern": "x", "glob": {"a": 1}}}),
+            ("read", {"tool_name": "Glob", "tool_input": {"pattern": 3}}),
+            ("files", {"tool_name": "Write", "tool_input": {"file_path": 5, "content": "x"}}),
+            ("files", {"tool_name": "NotebookEdit", "tool_input": {"notebook_path": [1], "new_source": "x"}}),
+        ]
+        for name, payload in cases:
+            with self.subTest(name, payload=payload):
+                self.assertBlocks(self.run_main(name, payload), "G-FAIL-02")
+        ok = self.run_main("read", {"tool_name": "Grep", "tool_input": {"pattern": "x", "path": None}})
+        self.assertEqual(ok[0], 0, ok[2])  # null is a missing field, as before
+
+    def test_nul_in_a_path(self):
+        self.assertBlocks(self.run_main("read", {"tool_name": "Read", "tool_input": {"file_path": ".e\u0000nv"}}), "G-FAIL-05")
+        self.assertBlocks(self.run_main("files", {"tool_name": "Write", "tool_input": {"file_path": ".e\u0000nv", "content": "x"}}), "G-FAIL-05")
+
+    def test_home_is_required(self):
+        payloads = {"read": {"tool_name": "Read", "tool_input": {"file_path": "src/app.py"}},
+                    "files": {"tool_name": "Write", "tool_input": {"file_path": "src/app.py", "content": "x"}}}  # fmt: skip
+        for name, payload in payloads.items():
+            self.assertEqual(self.run_main(name, payload)[0], 0)  # control
+            for home in (None, "", "relative/home"):
+                with self.subTest(name, home=home):
+                    self.assertBlocks(self.run_main(name, payload, HOME=home), "G-FAIL-05")
+
+    def test_project_root_must_be_an_existing_absolute_directory(self):
+        payloads = {"read": {"tool_name": "Read", "tool_input": {"file_path": "src/app.py"}},
+                    "files": {"tool_name": "Write", "tool_input": {"file_path": "src/app.py", "content": "x"}}}  # fmt: skip
+        for name, payload in payloads.items():
+            for root in ("repo", str(self.repo / "nowhere"), str(self.repo / "src" / "app.py")):
+                with self.subTest(name, root=root):
+                    self.assertBlocks(self.run_main(name, payload, CLAUDE_PROJECT_DIR=root), "G-FAIL-05")
+
+    def test_a_git_failure_counts_as_initialized(self):
+        import subprocess
+        from unittest import mock
+
+        from sdlc_engine.core.rules import common
+
+        write = {"tool_name": "Write", "tool_input": {"file_path": "package-lock.json", "content": "{}"}}
+        self.assertEqual(self.run_main("files", write)[0], 0)  # control: not initialized, no protected-paths rule
+        for failure in (subprocess.TimeoutExpired("git", 10), OSError("no git")):
+            with self.subTest(type(failure).__name__):
+                with mock.patch.object(common.subprocess, "run", side_effect=failure):
+                    self.assertBlocks(self.run_main("files", write), "G-FILE-04")
+
+    def test_notebook_path_is_checked(self):
+        nb = lambda p: {"tool_name": "NotebookEdit", "tool_input": {"notebook_path": p, "new_source": "x"}}  # noqa: E731
+        self.assertBlocks(self.run_main("files", nb(".env")), "G-SEC-04")
+        self.assertBlocks(self.run_main("files", nb(f"{self.plugin}/lib/x.ipynb")), "G-TOOL-01")
+        self.assertBlocks(self.run_main("files", nb(f"{self.home}/bin/x.ipynb")), "G-TOOL-04")
+        self.init()
+        self.assertBlocks(self.run_main("files", nb("legacy/a.ipynb")), "G-FILE-04")
+        for empty in ({"new_source": "x"}, {"notebook_path": "", "new_source": "x"}):
+            rc, _, out = self.run_main("files", {"tool_name": "NotebookEdit", "tool_input": empty})
+            self.assertEqual(rc, 0, out)
+        self.assertEqual(self.run_main("files", nb("src/n.ipynb"))[0], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
