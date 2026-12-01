@@ -5,6 +5,33 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 ## [Unreleased]
 
+### Changed
+- **The read and file guards decide in a harness-neutral Python core** (`.aiops/0022-hook-governance-core/`). The
+  rules of `guard-read` (Read, Grep, Glob) and `guard-files` (Edit, MultiEdit, Write, NotebookEdit), their path
+  resolution and their pattern lists moved from bash into `lib/sdlc_engine/core/`, behind one port,
+  `core.decide(ToolCall) -> Decision`. A Claude Code adapter (`lib/sdlc_engine/adapters/claude_code.py`) turns the hook
+  JSON into a `ToolCall`, so another coding agent will need an adapter, not another copy of the rules.
+  - **python3 >= 3.9 is now required for Read, Grep, Glob, Edit and Write calls**, in every repo with the plugin
+    enabled (it already was for Bash). Without it, or with a python3 that fails, both guards block with `G-FAIL-04`.
+  - **Same decisions:** a corpus of 217 calls recorded from the bash guards replays with the same exit status, rule id
+    and message. `guard-read.sh` and `guard-files.sh` are now 17-line fail-closed adapters (no `lib.sh`, no jq).
+  - **Stricter:** the credential scan also reads the payload's decoded strings, so a key behind a JSON escape
+    (`AKIA…`) is caught; the secret-read scan now applies 0020's list rules (regular file, 1 MiB, no extglob, at
+    most two `*`) and bash glob semantics (`[^…]`, `\` escapes), as `guard-read` does.
+  - **Stricter after review round 1:** NotebookEdit's `notebook_path` now goes through the file rules (it was never
+    checked); a `tool_input` that isn't an object or a path field that isn't a string is `G-FAIL-02`; a NUL in a path,
+    a HOME that isn't absolute or a project directory that isn't an existing absolute directory is `G-FAIL-05`; a `git`
+    failure while checking for `.aiops/` counts as initialized; a `~user/...` path is also checked in that user's home.
+    A Grep or Glob on `~user` reaches the secret-read scan as on 0.3.0 (`G-SEC-03`).
+  - **Faster and bounded:** a Read or Write hook takes about 40 ms (bash here: 146 ms and 51 ms); a 1 MiB list of
+    two-star patterns against a 4 KB path decides in about a second (bash: 37 s here, 43-52 s in 0020's review),
+    and a pattern over 256 bytes makes its list unusable. The 10 s deadline per call starts before the lists are read
+    and is read before every entry, compiling included (each pattern compiles on first use; a bracket range or POSIX
+    class compiles to the probed string's characters, so its cost doesn't grow with its width), and the plugin's list
+    is matched before the project list is read: past the deadline the guard blocks with `G-FAIL-06` before the hook
+    could time out. Not covered: one entry's own cost is bounded by the input's size, not by the deadline, and
+    guard-bash's shell tokenizer is still quadratic in a command's length (the 0020 residual).
+
 ## [0.3.0] - 2026-12-01
 
 The PreToolUse bash guards fail closed on internal errors (`.aiops/0020-guard-fail-closed/`). A minor release because

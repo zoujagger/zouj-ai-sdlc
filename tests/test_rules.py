@@ -112,7 +112,7 @@ class Why(unittest.TestCase):
 class Coverage(unittest.TestCase):
     """defaults/rules and the guard sources agree: every id a hook emits is registered, and every live id is emitted."""
 
-    SOURCES = sorted((ROOT / "hooks").glob("*.sh")) + sorted((ROOT / "lib" / "sdlc_engine").glob("*.py"))
+    SOURCES = sorted((ROOT / "hooks").glob("*.sh")) + sorted((ROOT / "lib" / "sdlc_engine").rglob("*.py"))  # core/ (0022)
 
     def emitted(self):
         found = {}

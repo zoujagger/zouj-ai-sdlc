@@ -1123,6 +1123,10 @@ class EnvRound4(EnvSpellings):
 
 
 GUARDS = ("guard-bash.sh", "guard-files.sh", "guard-read.sh", "guard-tests.sh", "guard-deploy.sh")
+# 0022 S8: guard-read and guard-files are thin adapters over the Python core; the tests of lib.sh and of the 0020
+# trap structure run on the three guards that still source lib.sh (0023 moves them). Their causes for the two
+# adapters are covered by ShellAdapters (no python, a failing one, signals) and tests/test_core.py.
+BASH_GUARDS = ("guard-bash.sh", "guard-tests.sh", "guard-deploy.sh")
 
 
 class PluginCopyCase(RepoCase):
@@ -1214,9 +1218,8 @@ class GuardFailClosed(PluginCopyCase):
     def test_unexpected_exit_127(self):
         """E2: a command that exits 127 (as a missing one does). The original E2 stubbed `realpath`, which the guards no
         longer use (0020 S6), so this stubs `cat`, which every guard runs to read its input."""
-        self.stub("cat", 127)
-        write = {"tool_name": "Write", "tool_input": {"file_path": str(self.home / ".bashrc"), "content": "x"}}
-        self.assertFailClosed(self.guard("guard-files.sh", write), "guard-files", 127)
+        self.stub("cat", 127)  # guard-files no longer runs cat (0022 S8: ShellAdapters.test_failing_python_blocks, 127)
+        self.assertFailClosed(self.guard("guard-deploy.sh", {"tool_name": "Bash", "tool_input": {"command": "ls"}}), "guard-deploy", 127)
 
     def test_missing_lib_sh_in_every_guard(self):
         """E5: every guard sources lib.sh; without it the normaliser (set before `source`) still blocks."""
@@ -1228,7 +1231,7 @@ class GuardFailClosed(PluginCopyCase):
             "guard-tests.sh": {"tool_name": "Write", "tool_input": {"file_path": "README.md", "content": "x"}},
             "guard-deploy.sh": {"tool_name": "Bash", "tool_input": {"command": "ls"}},
         }
-        for name in GUARDS:
+        for name in BASH_GUARDS:
             with self.subTest(name):
                 r = self.guard(name, payloads[name])
                 self.assertId(r, name.removesuffix(".sh"), "G-FAIL-05")
@@ -1237,15 +1240,18 @@ class GuardFailClosed(PluginCopyCase):
                 self.assertRegex(r.stderr, r"exit [1-9]|exited 0 without an explicit allow")
 
     def test_unset_home(self):
-        """E6: `set -u` stops guard-files on an unset HOME (outside-repo branch)."""
+        """E6: an unset HOME stops guard-files on its outside-repo branch: a block, never an allow (0022: the core's
+        internal failure, G-FAIL-05, where `set -u` used to end it with exit 1)."""
         write = {"tool_name": "Write", "tool_input": {"file_path": str(self.home / ".bashrc"), "content": "x"}}
-        self.assertFailClosed(self.guard("guard-files.sh", write, drop=("HOME",)), "guard-files", 1)
+        r = self.guard("guard-files.sh", write, drop=("HOME",))
+        self.assertId(r, "guard-files", "G-FAIL-05")
+        self.assertIn("HOME is not set", r.stderr)
 
     def test_normaliser_before_source_and_no_err_trap(self):
         """The EXIT trap is set before lib.sh is sourced in all five guards, and no hook uses an ERR trap."""
         import re
 
-        for name in GUARDS:
+        for name in BASH_GUARDS:
             lines = (HOOKS / name).read_text().splitlines()
             trap = next((i for i, ln in enumerate(lines) if re.match(r"^trap\b.*\bEXIT\s*$", ln)), None)
             src = next(i for i, ln in enumerate(lines) if re.match(r"^source\b.*lib\.sh", ln))
@@ -1316,7 +1322,7 @@ class GuardFailClosed(PluginCopyCase):
         if not AS_ROOT:
             cases.append(("unreadable", lambda: lib.chmod(0)))
         for label, breakit in cases:
-            for name in GUARDS:
+            for name in BASH_GUARDS:
                 with self.subTest(f"{label}: {name}"):
                     breakit()
                     try:
@@ -1332,25 +1338,25 @@ class GuardFailClosed(PluginCopyCase):
         """A lib.sh that runs `exit 0` at top level: the status-0 fatal exit of Bash 3.2, reproducible on any Bash."""
         lib = self.plugin / "hooks" / "lib.sh"
         lib.write_text(lib.read_text() + "\nexit 0\n")
-        for name in GUARDS:
+        for name in BASH_GUARDS:
             with self.subTest(name):
                 self.assertBlocked(self.guard(name, self.ALLOW[name]), name, unauthorized=True)
 
     def test_unset_variable_after_source(self):
-        for name in GUARDS:
+        for name in BASH_GUARDS:
             with self.subTest(name):
                 self.inject(name, 'echo "$UNSET_0020_VAR" >/dev/null')
                 self.assertBlocked(self.guard(name, self.ALLOW[name]), name)
 
     def test_bare_exit_0_is_not_an_allow(self):
-        for name in GUARDS:
+        for name in BASH_GUARDS:
             with self.subTest(name):
                 self.inject(name, "exit 0")
                 self.assertBlocked(self.guard(name, self.ALLOW[name]), name, unauthorized=True)
 
     def test_error_before_allow(self):
         """An error stops the guard before a later allow can run."""
-        for name in GUARDS:
+        for name in BASH_GUARDS:
             with self.subTest(name):
                 self.inject(name, "false; _guard_allow")
                 r = self.guard(name, self.ALLOW[name])
@@ -1360,14 +1366,14 @@ class GuardFailClosed(PluginCopyCase):
     def test_allow_in_a_child_does_not_authorize(self):
         """_guard_allow in a command substitution, a subshell or a pipeline sets the flag only in the child."""
         for child in ("x=$(_guard_allow)", "( _guard_allow )", "_guard_allow | cat"):
-            for name in GUARDS:
+            for name in BASH_GUARDS:
                 with self.subTest(f"{child}: {name}"):
                     self.inject(name, f"{child}; exit 0")
                     self.assertBlocked(self.guard(name, self.ALLOW[name]), name, unauthorized=True)
                     self.plugin.joinpath("hooks", name).write_text((HOOKS / name).read_text())
 
     def test_preset_allow_flag_is_ignored(self):
-        for name in GUARDS:
+        for name in BASH_GUARDS:
             with self.subTest(name):
                 self.inject(name, "exit 0")
                 r = self.guard(name, self.ALLOW[name], extra={"_guard_allowed": "1"})
@@ -1393,7 +1399,7 @@ class GuardFailClosed(PluginCopyCase):
     def test_unflagged_exit_2_is_reported(self):
         """A command exiting 2 under `set -e` (grep, jq) used to pass as a block with no message: no reason and no
         procedure (CLAUDE.md rule 2). It now gives G-FAIL-05 "exit 2"; a block flag preset in the environment is ignored."""
-        for name in GUARDS:
+        for name in BASH_GUARDS:
             for extra in (None, {"_guard_blocked": "1"}):
                 with self.subTest(f"{name}, preset flag: {bool(extra)}"):
                     f = self.plugin / "hooks" / name
@@ -1440,9 +1446,9 @@ class GuardFailClosed(PluginCopyCase):
         r = self.guard("guard-read.sh", self.ALLOW["guard-read.sh"])
         self.assertId(r, "guard-read", "G-FAIL-06")
         self.assertEqual(r.stderr.count("BLOCKED ["), 1, r.stderr)
-        self.stub("jq", 5)  # fail_closed, from lib.sh
-        r = self.guard("guard-read.sh", self.ALLOW["guard-read.sh"])
-        self.assertId(r, "guard-read", "G-FAIL-02")
+        self.stub("jq", 5)  # fail_closed, from lib.sh (guard-read has no jq since 0022: Adapter.test_bad_json)
+        r = self.guard("guard-bash.sh", {"tool_name": "Bash", "tool_input": {"command": "ls"}})
+        self.assertId(r, "guard-bash", "G-FAIL-02")
         self.assertEqual(r.stderr.count("BLOCKED ["), 1, r.stderr)
 
     def test_block_flag_structure(self):
@@ -1450,7 +1456,7 @@ class GuardFailClosed(PluginCopyCase):
         `_guard_block`, `_guard_signal` and `_guard_exit`; in lib.sh every `exit 2` follows `_guard_blocked=1`."""
         import re
 
-        for name in GUARDS:
+        for name in BASH_GUARDS:
             with self.subTest(name):
                 lines = (HOOKS / name).read_text().splitlines()
                 at = next(i for i, ln in enumerate(lines) if re.match(r"^source\b.*lib\.sh", ln))
@@ -1475,7 +1481,7 @@ class GuardFailClosed(PluginCopyCase):
         import re
 
         allowed_use = re.compile(r"^\s*(\[\[ .+ \]\]|\(\( .+ \)\)) \|\| _guard_allow\s*(#.*)?$|^\s*_guard_allow\s*(#.*)?$")
-        for name in GUARDS:
+        for name in BASH_GUARDS:
             with self.subTest(name):
                 src = (HOOKS / name).read_text()
                 lines = src.splitlines()
@@ -1513,7 +1519,7 @@ class GuardFailClosed(PluginCopyCase):
         import signal
         import time
 
-        cases = [(name, "TERM") for name in GUARDS] + [("guard-bash.sh", "INT"), ("guard-bash.sh", "HUP")]
+        cases = [(name, "TERM") for name in BASH_GUARDS] + [("guard-bash.sh", "INT"), ("guard-bash.sh", "HUP")]
         for name, sig in cases:
             with self.subTest(f"{sig}: {name}"):
                 self.plugin.joinpath("hooks", name).write_text((HOOKS / name).read_text())
@@ -1541,6 +1547,179 @@ class GuardFailClosed(PluginCopyCase):
                 self.assertIn(f"BLOCKED [G-FAIL-05] by {name.removesuffix('.sh')}", err)
 
 
+class ShellAdapters(PluginCopyCase):
+    """0022 S8 (AC-3, AC-5): guard-read.sh and guard-files.sh are thin fail-closed adapters over the Python core
+    (lib/sdlc_engine/adapters/claude_code.py): no lib.sh, no jq; no python3 or a failing one blocks (G-FAIL-04); a
+    signal blocks (G-FAIL-05); exit 0 only when the adapter returned 0."""
+
+    ADAPTERS = {
+        "guard-read.sh": {"tool_name": "Read", "tool_input": {"file_path": "README.md"}},
+        "guard-files.sh": {"tool_name": "Write", "tool_input": {"file_path": "src/app.py", "content": "x"}},
+    }
+
+    def no_system_python(self, name):
+        """The copied script's fixed /usr/bin/python3 pointed at a path that doesn't exist, so PATH decides."""
+        script = self.plugin / "hooks" / name
+        text = script.read_text().replace("/usr/bin/python3", str(self.stubs / "no-such-python3"))  # once per copy
+        self.assertIn(str(self.stubs / "no-such-python3"), text)
+        script.write_text(text)
+
+    def py_stub(self, body):
+        (self.stubs / "python3").write_text(f"#!/bin/sh\ncat >/dev/null\n{body}\n")
+        (self.stubs / "python3").chmod(0o755)
+
+    def test_adapters_are_thin(self):
+        for name in self.ADAPTERS:
+            with self.subTest(name):
+                text = (HOOKS / name).read_text()
+                self.assertLessEqual(len(text.splitlines()), 25)
+                self.assertNotIn("lib.sh", text)
+                self.assertNotIn("jq", text)
+                self.assertIn("sdlc_engine.adapters.claude_code", text)
+                self.assertIn('"$py" -I', text)  # no cwd, PYTHONPATH or user site
+
+    def test_allow_and_block_pass_through(self):
+        (self.root / ".env").write_text("X=1\n")
+        for name, payload in self.ADAPTERS.items():
+            with self.subTest(name):
+                self.assertEqual(self.guard(name, payload).returncode, 0)
+        self.assertId(self.guard("guard-read.sh", {"tool_name": "Read", "tool_input": {"file_path": ".env"}}), "guard-read", "G-SEC-06")
+        self.assertId(self.guard("guard-files.sh", {"tool_name": "Write", "tool_input": {"file_path": ".env", "content": "x"}}), "guard-files", "G-SEC-04")
+
+    def test_no_python_blocks(self):
+        for name, payload in self.ADAPTERS.items():
+            with self.subTest(name):
+                self.no_system_python(name)
+                bindir = pathlib.Path(self._plug.name) / "nopython"
+                bindir.mkdir(exist_ok=True)
+                for tool in ("bash", "cat", "dirname"):
+                    target = __import__("shutil").which(tool)
+                    if target and not (bindir / tool).exists():
+                        os.symlink(target, bindir / tool)
+                r = self.guard(name, payload, extra={"PATH": str(bindir)})
+                self.assertId(r, name.removesuffix(".sh"), "G-FAIL-04")
+                self.assertIn("python3 >= 3.9", r.stderr)
+
+    def test_failing_python_blocks(self):
+        for status in (1, 3, 127):
+            for name, payload in self.ADAPTERS.items():
+                with self.subTest(name, status=status):
+                    self.no_system_python(name)
+                    self.py_stub(f"exit {status}")
+                    r = self.guard(name, payload)
+                    self.assertId(r, name.removesuffix(".sh"), "G-FAIL-04")
+                    self.assertIn(f"(exit {status})", r.stderr)
+
+    def test_only_the_adapters_zero_allows(self):
+        for status, want in ((0, 0), (2, 2)):
+            for name, payload in self.ADAPTERS.items():
+                with self.subTest(name, status=status):
+                    self.no_system_python(name)
+                    self.py_stub(f"exit {status}")
+                    self.assertEqual(self.guard(name, payload).returncode, want)
+
+    def test_signal_blocks(self):
+        import signal
+        import time
+
+        for name, payload in self.ADAPTERS.items():
+            for sig in ("TERM", "INT", "HUP"):
+                with self.subTest(name, sig=sig):
+                    self.no_system_python(name)
+                    self.py_stub("sleep 1; exit 0")
+                    env = {**self.env, "PATH": f"{self.stubs}:{self.env.get('PATH', '/usr/bin:/bin')}", "HOME": str(self.home),
+                           "CLAUDE_PROJECT_DIR": str(self.root), "CLAUDE_PLUGIN_ROOT": str(self.plugin)}  # fmt: skip
+                    proc = subprocess.Popen(
+                        ["bash", str(self.plugin / "hooks" / name)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE, text=True, env=env, cwd=self.root, start_new_session=True,
+                    )  # fmt: skip
+                    proc.stdin.write(json.dumps(payload))
+                    proc.stdin.close()
+                    time.sleep(0.4)
+                    proc.send_signal(getattr(signal, f"SIG{sig}"))
+                    try:
+                        proc.wait(timeout=15)
+                    except subprocess.TimeoutExpired:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                        proc.wait()
+                        self.fail(f"{name} still running 15 s after SIG{sig}")
+                    err = proc.stderr.read()
+                    proc.stdout.close()
+                    proc.stderr.close()
+                    self.assertEqual(proc.returncode, 2, err)
+                    self.assertIn(f"stopped by a signal ({sig})", err)
+                    self.assertIn(f"BLOCKED [G-FAIL-05] by {name.removesuffix('.sh')}", err)
+
+    def test_missing_adapter_module_blocks(self):
+        for name, payload in self.ADAPTERS.items():
+            with self.subTest(name):
+                (self.plugin / "lib" / "sdlc_engine" / "adapters" / "claude_code.py").write_text("raise SystemExit(7)\n")
+                self.assertId(self.guard(name, payload), name.removesuffix(".sh"), "G-FAIL-04")
+
+
+class PathologicalLists(PluginCopyCase):
+    """0022 S11 (review round 1 HIGH): an agent-written project secret-paths list of long POSIX-class patterns made the
+    Python matcher outlive Claude Code's 60 s hook timeout, which lets the call through. With such a list, the security
+    reviewer's three calls must block (exit 2) in under 20 s: a Read through a symlink to a secret, a Write into ~/bin,
+    and a Bash read of a secret after a long word."""
+
+    LONG = "*[[:print:]]" + "?" * 2000 + "\x01* x\n"
+    SHORT = "*[[:print:]]" + "?" * 230 + "\x01* x\n"
+
+    def setUp(self):
+        import shutil
+
+        super().setUp()
+        shutil.rmtree(self.root / ".aiops")  # the reviewer's route: a repo without .aiops/, where the agent may write it
+        (self.home / ".ssh").mkdir()
+        (self.home / ".ssh" / "id_rsa").write_text("fixture key\n")
+        (self.home / "bin").mkdir()
+        (self.root / "docs").mkdir()
+        os.symlink(self.home / ".ssh" / "id_rsa", self.root / "docs" / "notes.md")
+        self.calls = {
+            "guard-read.sh": {"tool_name": "Read", "tool_input": {"file_path": "./" * 1990 + "docs/notes.md"}},
+            "guard-files.sh": {"tool_name": "Write", "tool_input": {"file_path": f"{self.home}/" + "./" * 1950 + "bin/git", "content": "x"}},
+            "guard-bash.sh": {"tool_name": "Bash", "tool_input": {"command": "cat " + "a" * 4000 + " ; cat ~/.ssh/id_rsa"}},
+        }  # fmt: skip
+
+    def test_blocks_before_the_hook_timeout(self):
+        import time
+
+        cfg = self.root / ".aiops" / "config"
+        wide = __import__("test_core").Lists.wide_lines(600)  # 0022 S15: review round 2's wide-range list
+        for shape, text in (("over the cap", self.LONG * 300), ("under the cap", self.SHORT * 300), ("wide ranges", wide)):
+            cfg.mkdir(parents=True, exist_ok=True)
+            (cfg / "secret-paths").write_text(text)
+            for name, payload in self.calls.items():
+                with self.subTest(name, shape=shape):
+                    start = time.monotonic()
+                    r = self.guard(name, payload, timeout=30)
+                    took = time.monotonic() - start
+                    self.assertIsNotNone(r, f"{name} still running after 30 s")
+                    self.assertEqual(r.returncode, 2, r.stderr[-400:])
+                    self.assertLess(took, 20, f"{name} took {took:.1f} s")
+
+
+    def test_shipped_hit_is_fast_with_a_wide_range_list(self):
+        """0022 S15: as on main, a Read or Write of .env matches the shipped list first: under 2 s."""
+        import time
+
+        cfg = self.root / ".aiops" / "config"
+        cfg.mkdir(parents=True)
+        (cfg / "secret-paths").write_text(__import__("test_core").Lists.wide_lines(600))
+        (self.root / ".env").write_text("X=1\n")
+        for name, payload, rid in (
+            ("guard-read.sh", {"tool_name": "Read", "tool_input": {"file_path": ".env"}}, "G-SEC-06"),
+            ("guard-files.sh", {"tool_name": "Write", "tool_input": {"file_path": ".env", "content": "x"}}, "G-SEC-04"),
+        ):
+            with self.subTest(name):
+                start = time.monotonic()
+                r = self.guard(name, payload, timeout=30)
+                self.assertIsNotNone(r, f"{name} still running after 30 s")
+                self.assertId(r, name.removesuffix(".sh"), rid)
+                self.assertLess(time.monotonic() - start, 2)
+
+
 class ParserStatus(PluginCopyCase):
     """0020 S3 (E4): when the JSON parser runs but fails, G-FAIL-02 reports its exit status instead of claiming that no
     parser is installed; with no parser at all the message is today's. Both still block (exit 2)."""
@@ -1556,7 +1735,7 @@ class ParserStatus(PluginCopyCase):
     def test_failing_parser_reports_its_status(self):
         (self.root / ".aiops" / "state" / "test-lock").write_text("")  # guard-tests reads its input only under a lock
         self.stub("jq", 5)
-        for name in GUARDS:
+        for name in BASH_GUARDS:
             with self.subTest(name):
                 r = self.guard(name, self.PAYLOADS[name])
                 self.assertId(r, name.removesuffix(".sh"), "G-FAIL-02")
@@ -2210,15 +2389,13 @@ class MessagesAndScan(PluginCopyCase):
                 self.assertShort(r)
 
     def test_credential_scan_failure_blocks(self):
+        """0020 S36: a failing `grep` blocked the credential scan. Since 0022 the scan is a Python regex in the core,
+        so no PATH command takes part in it (a failure inside the core is G-FAIL-05: Port.test_decide_fails_closed_on_a_crash)."""
         write = {"tool_name": "Write", "tool_input": {"file_path": "src/app.py", "content": "x = 1"}}
-        self.assertEqual(self.guard("guard-files.sh", write).returncode, 0)  # control
         self.stub("grep", 3)
-        r = self.guard("guard-files.sh", write)
-        self.assertId(r, "guard-files", "G-FAIL-05")
-        self.assertIn("the credential scan failed (exit 3)", r.stderr)
-        self.stub("grep", 1)  # grep's own "no match"
-        r = self.guard("guard-files.sh", write)
-        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.guard("guard-files.sh", write).returncode, 0)
+        key = {"tool_name": "Write", "tool_input": {"file_path": "src/app.py", "content": "AKIA" + "ABCDEFGHIJKLMNOP"}}
+        self.assertId(self.guard("guard-files.sh", key), "guard-files", "G-SEC-05")
 
     def test_guard_bash_long_word_wording(self):
         (self.root / ".aiops" / "state" / "test-lock").write_text("")
@@ -2284,6 +2461,33 @@ class SecretScanLists(PluginCopyCase):
         self.assertId(r, "zouj-ai-sdlc", "G-FAIL-03")
         self.assertIn("isn't a regular file", r.stderr)
         self.assertIn("a secret-paths list that can't be used", r.stderr)  # the Procedure names this cause too
+
+    def test_scan_applies_the_list_rules(self):
+        """0022 S5 (R-5): the scan reads secret-paths with the core's reader, so 0020's list rules hold for it too."""
+        project = self.root / ".aiops" / "config" / "secret-paths"
+        project.parent.mkdir(parents=True, exist_ok=True)
+        for why, text in (
+            ("over 1 MiB", "x y\n" * 300000),
+            ("an extglob operator", "?(a|b) x\n"),
+            ("three stars", "*a*b*c x\n"),
+        ):
+            with self.subTest(why):
+                project.write_text(text)
+                self.assertId(self.bash("cat README.md"), "zouj-ai-sdlc", "G-FAIL-03")
+
+    def test_scan_matches_as_bash_does(self):
+        """0022 S5 (R-5): a project glob with `[^…]` or `\\` matches in the scan as it does in guard-read (bash)."""
+        project = self.root / ".aiops" / "config" / "secret-paths"
+        project.parent.mkdir(parents=True, exist_ok=True)
+        (self.root / "src").mkdir(exist_ok=True)
+        (self.root / "src" / "app.py").write_text("x\n")
+        self.assertEqual(self.bash("cat src/app.py").returncode, 0)  # control
+        for glob in ("src/[^b]pp.py", "src/a\\pp.py"):
+            with self.subTest(glob):
+                project.write_text(f"{glob} custom\n")
+                self.assertId(self.bash("cat src/app.py"), "guard-bash", "G-SEC-03")
+                g = self.guard("guard-read.sh", {"tool_name": "Read", "tool_input": {"file_path": "src/app.py"}})
+                self.assertId(g, "guard-read", "G-SEC-06")
 
 
 class RealPath(PluginCopyCase):
@@ -2402,9 +2606,7 @@ class RealPath(PluginCopyCase):
         rc, _, err = self.call("real_path", f"{B}/lnk/x", env={"PATH": f"{self.stubs}:{os.environ.get('PATH', '/usr/bin:/bin')}"})
         self.assertEqual(rc, 1)
         self.assertIn("readlink failed", err)
-        r = self.guard("guard-read.sh", {"tool_name": "Read", "tool_input": {"file_path": f"{B}/lnk/x"}})
-        self.assertId(r, "guard-read", "G-FAIL-05")
-        self.assertIn("readlink failed", r.stderr)
+        # guard-read resolves in Python since 0022 (no `readlink` command): test_core.Paths.test_readlink_failure_is_a_refusal
 
     def test_proc_pid_link_blocks(self):
         """0020 S46 (verifier, round 8): a link under /proc/<pid>/ (not only /proc/self) is refused."""

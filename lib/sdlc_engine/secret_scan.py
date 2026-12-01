@@ -14,6 +14,8 @@ import sys
 from fnmatch import fnmatchcase
 from pathlib import Path
 
+from .core import errors
+from .core.lists import ListSet
 from .shell import RESET, scoped_segments, tokenize
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[2]
@@ -37,25 +39,20 @@ TEMPLATES = (".env.example", ".env.sample", ".env.template")
 FIND_READS = {"-exec", "-execdir", "-ok", "-okdir", "-print0", "-fprint", "-fprint0", "-fprintf", "-fls"}
 
 
-class ListError(Exception):
-    """A secret-paths list that can't be used: the scan fails closed instead of reading it as "no patterns" (0020 S43)."""
+ListError = errors.ListUnusable  # a secret-paths list that can't be used: the scan fails closed (0020 S43)
+
+
+class _Patterns(ListSet):
+    """secret-paths for one scan, read and matched by the core (0022 S5): 0020's list rules and bash glob semantics."""
+
+    def __len__(self):
+        return len(self.entries("secret-paths"))
 
 
 def patterns(root):
-    out = []
-    shipped = PLUGIN_ROOT / "defaults" / "secret-paths"
-    project = Path(root) / ".aiops" / "config" / "secret-paths"
-    for f, required in ((shipped, True), (project, False)):
-        if not required and not f.exists() and not f.is_symlink():
-            continue  # an absent project list: no rule
-        if not f.is_file():
-            raise ListError(f"'{f}' isn't a regular file" if f.exists() else f"'{f}' is missing or a broken link")
-        try:
-            text = f.read_text()
-        except (OSError, UnicodeDecodeError) as e:
-            raise ListError(f"'{f}' can't be read ({e.__class__.__name__})") from None
-        out += [ln.split()[0] for ln in text.splitlines() if ln.strip() and not ln.startswith("#")]
-    return out
+    pats = _Patterns(str(PLUGIN_ROOT), str(root))
+    pats.entries("secret-paths")  # read now: an unusable list fails the scan before any word is judged
+    return pats
 
 
 def _template(rel):
@@ -76,9 +73,9 @@ def secret_hit(path, root, pats):
     if _template(rel):
         return None
     for probe in (rel, rel.rstrip("/") + "/x"):
-        for g in pats:
-            if fnmatchcase(probe, g):
-                return g
+        hit = pats.match("secret-paths", probe)
+        if hit:
+            return hit[0]
     return None
 
 
@@ -182,15 +179,19 @@ def check_shell(cmd, cwd, root, pats=None, depth=0):
     return None
 
 
-def check_search(ti, root, pats=None):
+def check_search(ti, root, pats=None, home=None):
     """Grep/Glob: a `glob` that reaches secret material from `path`, or a `path` outside the repo that directly holds a
     secret directory (`~`). Inside the repo, Grep (ripgrep) honours .gitignore, and secret paths themselves are
-    refused by guard-read.sh, so `path: "."` and no path behave the same."""
+    refused by guard-read.sh, so `path: "."` and no path behave the same. With `home` (the core's `call.home`), `~` and
+    `~/…` expand to it instead of the process HOME; `~user` still comes from the user database (0022 S16)."""
     pats = patterns(root) if pats is None else pats
     path = ti.get("path")
     if not path:
         return None
-    base = os.path.expanduser(path)
+    if home is not None and (path == "~" or path.startswith("~/")):
+        base = home + path[1:]
+    else:
+        base = os.path.expanduser(path)
     base = base if os.path.isabs(base) else os.path.join(root, base)
     g = ti.get("glob") or (ti.get("pattern") if ti.get("_tool") == "Glob" else None)
     if g:
@@ -206,7 +207,7 @@ def main():
     try:
         return _main()
     except ListError as e:  # exit 3: hooks/lib.sh secret_scan turns any status but 0 and 2 into G-FAIL-03
-        print(f"zouj-ai-sdlc: the secret-read scan can't use its pattern list: {e}", file=sys.stderr)
+        print(f"zouj-ai-sdlc: the secret-read scan can't use its pattern list: {e.detail or e}", file=sys.stderr)
         return 3
 
 

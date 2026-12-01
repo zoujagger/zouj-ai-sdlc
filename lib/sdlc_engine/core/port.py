@@ -1,0 +1,71 @@
+"""The port: decide(ToolCall) -> Decision, the single entry point of the governance core (0022 R-1).
+
+A rule returns a Decision or raises a core.errors.GuardError; anything else it raises becomes a G-FAIL-05 block, so the
+port never lets an internal failure through.
+"""
+
+from . import errors
+from .model import Decision, short
+
+LIST_PROCEDURE = (
+    "tell the human; they fix defaults/{name} in the plugin or .aiops/config/{name} in the repo: it must be a readable "
+    "regular file of at most 1 MiB, under directories (a parent that is a file or a broken link counts), hold no "
+    "extglob operator ('?(', '*(', '+(', '@(', '!(') and at most two '*' per pattern; the plugin's own list must exist."
+)
+PATH_PROCEDURE = (
+    "check the path: a symlink loop, a parent that isn't a searchable directory, a newline, a link under /proc, a path "
+    "of 1024 bytes or more, or a link chain too long to walk can't be checked."
+)
+
+
+def from_error(err, hook):
+    """The block for a GuardError, worded as hooks/lib.sh list_error and path_error were."""
+    if isinstance(err, errors.ListUnusable):
+        return Decision.block(
+            "G-FAIL-06",
+            hook,
+            f"the pattern list '{err.name}' can't be used, so the guard fails closed.",
+            LIST_PROCEDURE.format(name=err.name),
+        )
+    if isinstance(err, errors.PathUnresolvable):
+        return Decision.block(
+            "G-FAIL-05",
+            hook,
+            f"the path '{short(err.shown)}' can't be resolved (see the reason above), so it fails closed.",
+            PATH_PROCEDURE,
+            notes=(f"zouj-ai-sdlc: can't resolve '{short(err.path)}': {err.reason}",),
+        )
+    return internal(err, hook)
+
+
+def internal(err, hook):
+    return Decision.block(
+        "G-FAIL-05",
+        hook,
+        f"the guard failed internally ({type(err).__name__}: {err}), so it fails closed.",
+        "tell the human; the plugin or its environment is broken (see the error above).",
+    )
+
+
+RULES = {"read": "read", "search": "read", "write": "files"}  # action -> module under core.rules
+
+
+def _default_rule(action):
+    """The rule for `action`, imported on use: a write never loads the read rule and its secret scan (0022 S10)."""
+    import importlib
+
+    name = RULES.get(action)
+    return importlib.import_module(f"{__package__}.rules.{name}").decide if name else None
+
+
+def decide(call, rules=None):
+    """The decision on `call`. `rules` maps an action to its rule function (tests inject their own)."""
+    try:
+        rule = _default_rule(call.action) if rules is None else rules.get(call.action)
+        if rule is None:
+            raise ValueError(f"no rule for the action '{call.action}'")
+        return rule(call)
+    except errors.GuardError as e:
+        return from_error(e, call.hook)
+    except Exception as e:  # noqa: BLE001 - fail closed on anything a rule raises
+        return internal(e, call.hook)

@@ -1284,6 +1284,42 @@ class Docs(unittest.TestCase):
             self.assertIn(piece, practices, piece)
         self.assertIn("docs/sdlc.md#engineering-practices", self.text("README.md"))
 
+    def test_docs_describe_the_governance_core(self):
+        """0022 S9 (AC-5): the architecture names the core's port and the Claude Code adapter; G-FAIL-04 covers the two
+        adapters; the CHANGELOG says python3 >= 3.9 is now needed for Read, Grep, Glob, Edit and Write."""
+        arch = self.text("docs/architecture.md")
+        for piece in ("core.decide", "adapters/claude_code.py", "core/lists.py", "core/paths.py"):
+            self.assertIn(piece, arch, piece)
+        fail04 = self.text("defaults/rules.md").split("## G-FAIL-04", 1)[1].split("\n## ", 1)[0]
+        for piece in ("guard-read", "guard-files", "python3 >= 3.9"):
+            self.assertIn(piece, fail04, piece)
+        unreleased = self.text("CHANGELOG.md").split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
+        for piece in (".aiops/0022-hook-governance-core/", "python3", "3.9", "Read", "Grep", "Glob", "Edit", "Write"):
+            self.assertIn(piece, unreleased, piece)
+        # 0022 S14 (review round 1): the toolchain and "Safety off" rows name the core; the new limits and causes
+        rows = [ln for ln in arch.splitlines() if ln.startswith("| The agent tampers with the signing toolchain") or ln.startswith("| Safety off")]
+        self.assertEqual(len(rows), 2)
+        for row in rows:
+            self.assertIn("core/rules/files.py", row, row[:60])
+        rules_md = self.text("defaults/rules.md")
+        fail06 = rules_md.split("## G-FAIL-06", 1)[1].split("\n## ", 1)[0]
+        for piece in ("256 bytes", "10 s"):
+            self.assertIn(piece, fail06, piece)
+        fail05 = rules_md.split("## G-FAIL-05", 1)[1].split("\n## ", 1)[0]
+        for piece in ("NUL", "HOME", "project directory"):
+            self.assertIn(piece, fail05, piece)
+        fail02 = rules_md.split("## G-FAIL-02", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("not a string", fail02)
+        for piece in ("notebook_path", "~user"):
+            self.assertIn(piece, unreleased, piece)
+        # 0022 S16 (review round 2): the bound is stated as the code gives it
+        bounded = arch.split("- **Bounded.**", 1)[1].split("\n- **", 1)[0]
+        for text, where in ((unreleased, "CHANGELOG"), (bounded, "architecture")):
+            self.assertNotIn("whatever the list's size or pattern shape", text, where)
+            for piece in ("before every entry", "compil", "tokenizer"):
+                self.assertIn(piece, text, f"{where}: {piece}")
+        self.assertIn("compil", fail06)
+
     def test_changelog_has_the_release(self):
         """0007 AC-19: the release section names both intents, and every pin in the shipped docs matches plugin.json."""
         import re

@@ -1,0 +1,803 @@
+"""0022: the harness-neutral core (lib/sdlc_engine/core/): the port, pattern lists, path resolution, the read and
+file rules, and the Claude Code adapter."""
+
+import ast
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "lib"))
+
+from sdlc_engine.core import errors, model, port  # noqa: E402
+
+CORE = ROOT / "lib" / "sdlc_engine" / "core"
+
+
+def call(action="read", paths=(), **kw):
+    base = dict(
+        action=action,
+        paths=tuple(model.PathArg(v, r) for v, r in paths),
+        content="",
+        cwd="/nonexistent-repo",
+        project_root="/nonexistent-repo",
+        plugin_root="/nonexistent-plugin",
+        home="/nonexistent-home",
+        path_dirs=(),
+        hook="guard-read",
+    )
+    base.update(kw)
+    return model.ToolCall(**base)
+
+
+class Port(unittest.TestCase):
+    """S2 (AC-1): ToolCall, Decision, decide(), the block message."""
+
+    def test_block_message_format(self):
+        d = model.Decision.block("G-SEC-04", "guard-files", "'.env' is secret material (.env dotenv).", "use env vars.")
+        self.assertFalse(d.allowed)
+        self.assertEqual(
+            d.message(),
+            "BLOCKED [G-SEC-04] by guard-files: '.env' is secret material (.env dotenv).\n"
+            "Procedure: use env vars. (details: `sdlc why G-SEC-04`)\n",
+        )
+        noted = model.Decision.block("G-FAIL-05", "guard-read", "r.", "p.", notes=("zouj-ai-sdlc: can't resolve 'x': y",))
+        self.assertTrue(noted.message().startswith("zouj-ai-sdlc: can't resolve 'x': y\nBLOCKED [G-FAIL-05] by guard-read: r.\n"))
+        self.assertTrue(model.ALLOW.allowed)
+        self.assertEqual(model.ALLOW.message(), "")
+
+    def test_errors_render_as_todays_blocks(self):
+        d = port.from_error(errors.ListUnusable("secret-paths"), "guard-files")
+        self.assertEqual(d.rule_id, "G-FAIL-06")
+        self.assertEqual(
+            d.message().splitlines()[0],
+            "BLOCKED [G-FAIL-06] by guard-files: the pattern list 'secret-paths' can't be used, so the guard fails closed.",
+        )
+        self.assertIn("the plugin's own list must exist. (details: `sdlc why G-FAIL-06`)", d.message())
+        d = port.from_error(errors.PathUnresolvable("a\nb", "the path contains a newline"), "guard-read")
+        self.assertEqual(
+            d.message().splitlines()[:3],
+            [
+                "zouj-ai-sdlc: can't resolve 'a",
+                "b': the path contains a newline",
+                "BLOCKED [G-FAIL-05] by guard-read: the path 'a",
+            ],
+        )
+
+    def test_decide_fails_closed_on_a_crash(self):
+        def broken(c):
+            raise ZeroDivisionError("boom")
+
+        d = port.decide(call(), rules={"read": broken})
+        self.assertEqual(d.rule_id, "G-FAIL-05")
+        self.assertIn("ZeroDivisionError: boom", d.reason)
+        self.assertIn("by guard-read:", d.message())
+        self.assertEqual(port.decide(call(action="unknown"), rules={}).rule_id, "G-FAIL-05")
+
+    def test_decide_returns_the_rules_decision(self):
+        allow = port.decide(call(), rules={"read": lambda c: model.ALLOW})
+        self.assertTrue(allow.allowed)
+
+        def raises_list(c):
+            raise errors.ListUnusable("toolchain-paths")
+
+        self.assertEqual(port.decide(call(), rules={"read": raises_list}).rule_id, "G-FAIL-06")
+
+    def test_core_reads_no_harness_shape(self):
+        """No module under core/ knows Claude Code's payload or reads the environment (spec R-1)."""
+        banned = ("tool_name", "tool_input", "CLAUDE_")
+        files = sorted(CORE.rglob("*.py"))
+        self.assertTrue(files)
+        for f in files:
+            tree = ast.parse(f.read_text())
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                    for word in banned:
+                        self.assertNotIn(word, node.value, f"{f.name}:{node.lineno}")
+                if isinstance(node, ast.Attribute):
+                    self.assertNotIn(node.attr, ("environ", "getenv", "environb"), f"{f.name}:{node.lineno}")
+                if isinstance(node, ast.Name):
+                    self.assertNotIn(node.id, ("environ", "getenv"), f"{f.name}:{node.lineno}")
+
+
+class Lists(unittest.TestCase):
+    """S3 (AC-3, AC-4): one pattern-list reader with 0020's rules, and a matcher with bash `[[ x == $glob ]]`
+    semantics (hooks/lib.sh read_list, match_list, config_match)."""
+
+    def setUp(self):
+        import os
+        import tempfile
+
+        from sdlc_engine.core import lists
+
+        self.lists = lists
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.d = Path(os.path.realpath(self._tmp.name))
+        self.plugin = self.d / "plugin"
+        self.repo = self.d / "repo"
+        (self.plugin / "defaults").mkdir(parents=True)
+        (self.repo / ".aiops" / "config").mkdir(parents=True)
+        (self.plugin / "defaults" / "secret-paths").write_text("# comment *a*b*c\n.env dotenv file\n\n  *.pem\tkey file  \n")
+
+    def lset(self):
+        return self.lists.ListSet(str(self.plugin), str(self.repo))
+
+    def project(self, text):
+        (self.repo / ".aiops" / "config" / "secret-paths").write_text(text)
+
+    def test_reader_and_match(self):
+        s = self.lset()
+        self.assertEqual(s.match("secret-paths", ".env"), (".env", "dotenv file"))
+        self.assertEqual(s.match("secret-paths", "a/b.pem"), ("*.pem", "key file"))
+        self.assertIsNone(s.match("secret-paths", "src/app.py"))
+        self.project("src/* custom\nlast-line-without-newline")
+        s = self.lset()
+        self.assertEqual(s.match("secret-paths", "src/app.py"), ("src/*", "custom"))
+        self.assertEqual(s.match("secret-paths", "last-line-without-newline"), ("last-line-without-newline", ""))
+
+    def test_absent_project_list_is_no_rule(self):
+        (self.plugin / "defaults" / "protected-paths").write_text("a x\n")
+        self.assertIsNone(self.lset().match("protected-paths", "b"))
+
+    def test_unusable_lists(self):
+        import os
+
+        cfg = self.repo / ".aiops" / "config" / "secret-paths"
+        bad = {
+            "a directory": lambda: cfg.mkdir(),
+            "a FIFO (never opened)": lambda: os.mkfifo(cfg),
+            "over 1 MiB": lambda: cfg.write_text("x y\n" * 300000),
+            "an extglob operator": lambda: cfg.write_text("# ?(a) in a comment counts\n"),
+            "three stars": lambda: cfg.write_text("*a*b*c x\n"),
+            "a dangling link": lambda: os.symlink(self.d / "nowhere", cfg),
+            "a parent that is a file": lambda: None,
+        }
+        for why, make in bad.items():
+            with self.subTest(why):
+                if cfg.is_dir() and not cfg.is_symlink():
+                    cfg.rmdir()
+                elif cfg.exists() or cfg.is_symlink():
+                    cfg.unlink()
+                if why == "a parent that is a file":
+                    import shutil
+
+                    shutil.rmtree(self.repo / ".aiops" / "config")
+                    (self.repo / ".aiops" / "config").write_text("not a dir")
+                make()
+                with self.assertRaises(self.lists.errors.ListUnusable) as cm:
+                    self.lset().match("secret-paths", "src/app.py")
+                self.assertEqual(cm.exception.name, "secret-paths")
+                if why == "a parent that is a file":
+                    (self.repo / ".aiops" / "config").unlink()
+                    (self.repo / ".aiops" / "config").mkdir()
+
+    def test_missing_plugin_list_is_unusable(self):
+        (self.plugin / "defaults" / "secret-paths").unlink()
+        with self.assertRaises(self.lists.errors.ListUnusable):
+            self.lset().match("secret-paths", "x")
+
+    def test_each_list_is_read_once(self):
+        s = self.lset()
+        s.match("secret-paths", "a")
+        (self.plugin / "defaults" / "secret-paths").write_text("a now-a-secret\n")
+        self.assertIsNone(s.match("secret-paths", "a"))  # the first read is kept for the whole call
+
+    def test_matcher_agrees_with_bash(self):
+        """Differential: generated patterns and strings, judged by bash `[[ $s == $g ]]` (C.UTF-8) and the matcher."""
+        import os
+        import random
+        import subprocess
+
+        rnd = random.Random(22)
+        atoms = ["a", "b", "/", ".", "-", "*", "?", "[ab]", "[!a]", "[^b]", "[a-c]", "[]a]", "[a-]", "[!]]", "\\*",
+                 "\\?", "\\[", "[", "\\", "[[:alpha:]]", "[[:digit:]]", "[![:alpha:]]", "[.]", "x", "é", "[\\]]",
+                 "[a\\-z]", "[[:upper:]]", "[[:punct:]]", "[[=a=]]", "[[.-.]]", "]", "[*]", "[?]"]  # fmt: skip
+        chars = ["a", "b", "c", "/", ".", "-", "*", "?", "[", "]", "\\", "x", "1", "é", "^", "!", "A", "z", "="]
+        pairs = [
+            ("*", ""), ("*", "a/b"), ("?", "é"), ("[!a]", "/"), ("a\\", "a\\"), ("[a", "[a"), ("[z-a]", "b"),
+            ("**", "x"), ("*.pem", "a/b.pem"), (".env*", ".env.local"), ("**/.env", ".env"), ("[[:alpha:]]", "1"),
+        ]  # fmt: skip
+        major = int(subprocess.run(["bash", "-c", "echo ${BASH_VERSINFO[0]}"], capture_output=True, text=True).stdout)
+        if major < 4:  # bash 3.2 differs from bash >= 4 on these forms; the core follows bash >= 4 everywhere (0022 S10)
+            atoms = [a for a in atoms if a not in ("\\", "[[=a=]]", "[[.-.]]")]
+            pairs = [(g, s) for g, s in pairs if g != "a\\"]
+        for _ in range(4000):
+            g = "".join(rnd.choice(atoms) for _ in range(rnd.randint(1, 5)))
+            if g.count("*") > 2:
+                continue
+            s = "".join(rnd.choice(chars) for _ in range(rnd.randint(0, 6)))
+            pairs.append((g, s))
+        script = 'while IFS= read -r g && IFS= read -r s; do if [[ $s == $g ]]; then echo 1; else echo 0; fi; done'
+        stdin = "".join(f"{g}\n{s}\n" for g, s in pairs)
+        r = subprocess.run(["bash", "-c", script], input=stdin, capture_output=True, text=True,
+                           env={**os.environ, "LC_ALL": "C.UTF-8"})  # fmt: skip
+        want = r.stdout.split()
+        self.assertEqual(len(want), len(pairs), r.stderr)
+        bad = [(g, s, w) for (g, s), w in zip(pairs, want) if self.lists.compile_glob(g).match(s) != (w == "1")]
+        self.assertEqual(bad, [], f"{len(bad)} disagreements with bash")
+
+    def test_one_mib_list_is_bounded(self):
+        """0020 review round 9 MEDIUM: a 1 MiB list of legal two-star patterns against a ~4 KB path took 43-52 s."""
+        import time
+
+        for line in ("*a*b x\n", "*" + "." * 40 + "*z x\n"):
+            with self.subTest(line[:8]):
+                self.project(line * (1048576 // len(line)))
+                path = "q/" * 2047 + "y"
+                start = time.monotonic()
+                s = self.lset()
+                for probe in (path, path + "/x", "src/" + path, path[:-1] + "w"):
+                    self.assertIsNone(s.match("secret-paths", probe))
+                self.assertLess(time.monotonic() - start, 5)
+
+    POSIX_LONG = "*[[:print:]]" + "?" * 2000 + "\x01* x\n"  # legal under 0020's rules: two stars, no extglob
+    POSIX_SHORT = "*[[:print:]]" + "?" * 230 + "\x01* x\n"  # under S11's 256-byte cap
+
+    def test_long_patterns_are_unusable(self):
+        """0022 S11 (review round 1 HIGH): a pattern over 256 bytes makes the list unusable (G-FAIL-06)."""
+        self.project(self.POSIX_LONG * 300)
+        with self.assertRaises(self.lists.errors.ListUnusable) as cm:
+            self.lset().match("secret-paths", "src/app.py")
+        self.assertIn("256", cm.exception.detail)
+        self.project("a" * 256 + " ok\n")  # 256 bytes is still a pattern
+        self.assertIsNone(self.lset().match("secret-paths", "src/app.py"))
+
+    def test_posix_class_lists_are_fast(self):
+        """0022 S11: 300 POSIX-class patterns just under the cap against a 4000-byte path decide in seconds."""
+        import time
+
+        self.project(self.POSIX_SHORT * 300)
+        start = time.monotonic()
+        s = self.lset()
+        for probe in ("q/" * 2000, "src/app.py"):
+            self.assertIsNone(s.match("secret-paths", probe))
+        self.assertLess(time.monotonic() - start, 3)
+
+    def test_no_segment_uses_a_python_loop(self):
+        """0022 S11: a bracket expression with a POSIX class runs in `re` too (no per-character predicate loop)."""
+        import re
+
+        probe = "ab/É" * 50
+        for g in ("*[[:print:]]???x*", "[![:alpha:]]a*", "*[[:upper:][:digit:]_]*", "?[[:space:]]", "*[a-\uffff]?b*", "[!x-z]*"):
+            with self.subTest(g):
+                glob = self.lists.compile_glob(g)
+                glob.match(probe)
+                for seg in glob.segs:  # 0022 S16: positive, so a Python loop under any name fails it
+                    if seg.literal is None:
+                        self.assertIsInstance(seg._rx(probe), re.Pattern, g)
+
+    def test_deadline_is_read_before_every_entry(self):
+        """0022 S11: under 1024 entries the deadline was read only at entry 0; a fake clock that advances one second
+        per reading must stop a 10-entry list once it passes the deadline."""
+        from unittest import mock
+
+        self.project("".join(f"nomatch{k} x\n" for k in range(10)))
+        clock = iter(range(0, 1000))
+        with mock.patch.object(self.lists.time, "monotonic", side_effect=lambda: next(clock)):
+            s = self.lists.ListSet(str(self.plugin), str(self.repo), deadline=5)
+            with self.assertRaises(self.lists.errors.ListUnusable):
+                s.match("secret-paths", "src/app.py")
+
+    @staticmethod
+    def wide_lines(n, seed=22):
+        """n legal patterns of 50 bracket ranges ending at U+FFFF (no star, under 256 bytes), each in its own order so
+        `re`'s cache can't help (review round 2 HIGH)."""
+        import random
+
+        rnd = random.Random(seed)
+        pool = [chr(c) for c in range(33, 127) if chr(c) not in "]\\-^![*?"]
+        out = []
+        for _ in range(n):
+            starts = rnd.sample(pool, 50)
+            out.append("[" + "".join(f"{c}-\uffff" for c in starts) + "]Q x\n")
+        return "".join(out)
+
+    def test_wide_range_lists_are_bounded(self):
+        """0022 S15: 600 wide-range patterns decide or block within the deadline (compiling them took ~90 s)."""
+        import time
+
+        self.project(self.wide_lines(600))
+        start = time.monotonic()
+        s = self.lists.ListSet(str(self.plugin), str(self.repo), deadline=2)
+        try:
+            s.match("secret-paths", "src/app.py")
+        except self.lists.errors.ListUnusable:
+            pass
+        self.assertLess(time.monotonic() - start, 4)
+
+    def test_reading_a_list_compiles_nothing(self):
+        """0022 S15: patterns compile on first use, inside the deadline loop; a match at entry k compiles k + 1."""
+        from unittest import mock
+
+        self.project("".join(f"p{k} x\n" for k in range(50)))
+        built = []
+        real = self.lists.Glob
+        with mock.patch.object(self.lists, "Glob", side_effect=lambda g: built.append(g) or real(g)):
+            s = self.lset()
+            s.entries("secret-paths")
+            self.assertEqual(built, [])
+            self.assertEqual(s.match("secret-paths", ".env"), (".env", "dotenv file"))  # the plugin's first line
+            self.assertEqual(built, [".env"])  # entry 0 of the plugin list; nothing else, the project list unread
+
+    def test_plugin_list_matches_before_the_project_list_is_read(self):
+        """0022 S15: as on main, a hit in the shipped list never waits on (or fails on) the project list."""
+        import os
+
+        cfg = self.repo / ".aiops" / "config" / "secret-paths"
+        for make in (lambda: os.mkfifo(cfg), lambda: cfg.write_text("x y\n" * 300000)):
+            with self.subTest():
+                if cfg.exists() or cfg.is_symlink():
+                    cfg.unlink()
+                make()
+                self.assertEqual(self.lset().match("secret-paths", ".env"), (".env", "dotenv file"))
+                with self.assertRaises(self.lists.errors.ListUnusable):
+                    self.lset().match("secret-paths", "src/app.py")  # no shipped hit: the project list is read
+
+    def test_range_cost_does_not_grow_with_width(self):
+        """0022 S15: a bracket range compiles to the probed string's characters, like a POSIX class."""
+        import time
+
+        texts = [line.split()[0] for line in self.wide_lines(100, seed=7).splitlines()]
+        start = time.monotonic()  # compiling is timed too: that is where the per-code-point cost was
+        for g in texts:
+            self.lists.compile_glob(g).match("src/app.py")
+        self.assertLess(time.monotonic() - start, 1)
+
+    def test_matching_past_the_deadline_fails_closed(self):
+        self.project("*a*b x\n" * 1000)
+        s = self.lists.ListSet(str(self.plugin), str(self.repo), deadline=0)
+        with self.assertRaises(self.lists.errors.ListUnusable) as cm:
+            s.match("secret-paths", "q" * 100)
+        self.assertIn("too long", cm.exception.detail)
+
+
+class Paths(unittest.TestCase):
+    """S4 (AC-4): core.paths gives hooks/lib.sh real_path's and lexical_path's result or refusal, case by case."""
+
+    def setUp(self):
+        import os
+        import tempfile
+
+        from sdlc_engine.core import paths
+
+        self.paths = paths
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        B = self.B = Path(os.path.realpath(self._tmp.name))
+        (B / "d" / "sub").mkdir(parents=True)
+        (B / "d" / "a b*").mkdir()
+        (B / "d" / "f").write_text("x")
+        (B / "closed").mkdir()
+        for name, target in (
+            ("ld", "d"), ("lf", str(B / "d" / "f")), ("c1", "c2"), ("c2", "d"), ("dang", str(B / "nowhere")),
+            ("d/rdang", "../target-missing"), ("dang2", str(B / "nope" / "deeper" / "t")), ("ldeep", str(B / "d" / "sub")),
+            ("loop1", "loop2"), ("loop2", "loop1"), ("procself", "/proc/self/cwd"), ("devfd", "/dev/fd/0"),
+            ("nl", "a\nb"), ("long1", "x" * 3000), ("long2", "long1/" + "y" * 3000), ("long3", "long2/" + "z" * 3000),
+        ):  # fmt: skip
+            os.symlink(target, B / name)
+        prev = "d"
+        for k in range(41):  # a chain of 41 links
+            os.symlink(prev, B / f"ch{k}")
+            prev = f"ch{k}"
+        os.chmod(B / "closed", 0)
+        self.addCleanup(os.chmod, B / "closed", 0o755)
+
+    def bash(self, fn, path, cwd, mode=None):
+        import os
+        import subprocess
+
+        args = [fn, path] + ([mode] if mode else [])
+        r = subprocess.run(
+            ["bash", "-c", 'set -euo pipefail\nsource "$LIB"\nrc=0; out=$("$0" "$@") || rc=$?\nprintf "%s\\n%s" "$rc" "$out"', *args],
+            capture_output=True, text=True, cwd=cwd,
+            env={**os.environ, "LIB": str(ROOT / "hooks" / "lib.sh"), "CLAUDE_PLUGIN_ROOT": str(ROOT), "LC_ALL": "C.UTF-8"},
+        )  # fmt: skip
+        rc, _, out = r.stdout.partition("\n")
+        return int(rc), out if int(rc) == 0 else "", r.stderr.strip()
+
+    def py(self, fn, path, cwd, mode=None):
+        try:
+            if fn == "real_path":
+                out = self.paths.real_path(path, str(cwd), pattern=mode == "pattern")
+            else:
+                out = self.paths.lexical_path(path, str(cwd))
+            return 0, out, ""
+        except self.paths.errors.PathUnresolvable as e:
+            return 1, "", f"zouj-ai-sdlc: can't resolve '{self.paths.short(e.path)}': {e.reason}"
+
+    def test_agrees_with_lib_sh(self):
+        import os
+
+        B = self.B
+        cases = [
+            f"{B}/nope/../lf", f"{B}/nope/../ld/x", f"{B}/m1/../m2/../c1/new", f"{B}/d", f"{B}/d/f", f"{B}/d/new",
+            f"{B}/d/x/y/new", f"{B}/d/../d/f", f"{B}/d/missing/../f", f"{B}/ld/f", f"{B}/lf", f"{B}/c1/new",
+            f"{B}/dang", f"{B}/d/rdang", f"{B}/dang2", f"{B}/ldeep/../x", "d/f", f"{B}/d/a b*/new", "./d//f/", "..",
+            "/", "/..", "../../..", f"{B}/loop1", f"{B}/loop1/x", f"{B}/d/f/x", f"{B}/closed/x", f"{B}/procself/x",
+            f"{B}/devfd", "a\nb", f"{B}/nl", f"{B}/nl/x", "x" * 4097, "x/" * 2048, f"{B}/" + "q" * 1100,
+            f"{B}/missing/" + "q/" * 600, f"{B}/long1", f"{B}/long3", f"{B}/ch40/f", f"{B}/ch39/f", f"/proc/{os.getpid()}/cwd",
+            f"{B}/d/é/ü", f"{B}/" + "é" * 600,
+        ]  # fmt: skip
+        if os.geteuid() == 0:
+            cases.remove(f"{B}/closed/x")  # root searches any directory
+        for fn in ("real_path", "lexical_path"):
+            for mode in ((None, "pattern") if fn == "real_path" else (None,)):
+                for path in cases + [f"{B}/missing/" + "q" * 1100 + "/*.pem"]:
+                    with self.subTest(fn=fn, mode=mode, path=path[:60]):
+                        self.assertEqual(self.py(fn, path, B, mode), self.bash(fn, path, B, mode))
+
+    def test_readlink_failure_is_a_refusal(self):
+        from unittest import mock
+
+        with mock.patch.object(self.paths.os, "readlink", side_effect=OSError(5, "EIO")):
+            with self.assertRaises(self.paths.errors.PathUnresolvable) as cm:
+                self.paths.real_path(f"{self.B}/ld/x", str(self.B))
+        self.assertEqual(cm.exception.reason, "readlink failed")
+
+    def test_short_cuts_at_a_character(self):
+        self.assertEqual(self.paths.short("a" * 200), "a" * 200)
+        self.assertEqual(self.paths.short("a" * 199 + "é" + "z"), "a" * 199 + "…")
+        self.assertEqual(self.paths.short("a" * 201), "a" * 200 + "…")
+
+
+class Rules(unittest.TestCase):
+    """S6 (AC-1): the read and file rules behind decide(), driven with hand-built ToolCalls (no JSON) to every rule id
+    of spec R-6 and R-7, and to the allows."""
+
+    AWS = "AKIA" + "ABCDEFGHIJKLMNOP"  # assembled at runtime so secret scanners don't flag this file
+
+    def setUp(self):
+        import os
+        import shutil
+        import subprocess
+        import tempfile
+
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        B = Path(os.path.realpath(self._tmp.name))
+        self.repo, self.plugin, self.home, self.pathdir = B / "repo", B / "plugin", B / "home", B / "pathdir"
+        for d in (self.repo, self.home / "bin", self.pathdir, self.home / ".ssh"):
+            d.mkdir(parents=True)
+        shutil.copytree(ROOT / "defaults", self.plugin / "defaults")
+        (self.plugin / "lib").mkdir()
+        (self.plugin / "lib" / "x.py").write_text("x\n")
+        subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
+        for rel in (".env", "src/app.py"):
+            (self.repo / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / rel).write_text("x\n")
+        (self.home / ".ssh" / "id_ed25519").write_text("k\n")
+
+    def init(self, protected="legacy/* frozen module\n"):
+        cfg = self.repo / ".aiops" / "config"
+        cfg.mkdir(parents=True, exist_ok=True)
+        (cfg / "protected-paths").write_text(protected)
+
+    def call(self, action, paths, content="", hook=None, **kw):
+        base = dict(
+            action=action,
+            paths=tuple(model.PathArg(v, r) for v, r in paths),
+            content=content,
+            cwd=str(self.repo),
+            project_root=str(self.repo),
+            plugin_root=str(self.plugin),
+            home=str(self.home),
+            path_dirs=(str(self.pathdir), "/usr/bin"),
+            hook=hook or ("guard-files" if action == "write" else "guard-read"),
+        )
+        base.update(kw)
+        return port.decide(model.ToolCall(**base))
+
+    def read(self, path, role="target", **kw):
+        return self.call("read", [(path, role)], **kw)
+
+    def write(self, path, content="x", **kw):
+        return self.call("write", [(path, "target")] if path is not None else [], content=content, **kw)
+
+    def assertRule(self, d, rule):
+        self.assertEqual(d.rule_id, rule, d.message())
+        self.assertEqual(d.allowed, rule is None, d.message())
+
+    def test_read_rules(self):
+        self.assertRule(self.read(".env"), "G-SEC-06")
+        self.assertIn("BLOCKED [G-SEC-06] by guard-read: '.env' is secret material (secrets/env files)", self.read(".env").message())
+        self.assertRule(self.read(f"{self.home}/.ssh/id_ed25519"), "G-SEC-06")
+        self.assertRule(self.call("search", [("secrets", "search-root")]), "G-SEC-06")  # probed as <dir>/x
+        self.assertRule(self.call("search", [(".env*", "glob")]), "G-SEC-06")
+        self.assertRule(self.call("search", [(str(self.home), "search-root")]), "G-SEC-03")
+        self.assertRule(self.read("a\nb"), "G-FAIL-05")
+        for allowed in (".env.example", "src/app.py", f"{self.home}/.ssh/id_ed25519.pub"):
+            self.assertRule(self.read(allowed), None)
+        self.assertRule(self.call("search", [("src", "search-root"), ("*.py", "glob")]), None)
+
+    def test_read_list_failures(self):
+        cfg = self.repo / ".aiops" / "config"
+        cfg.mkdir(parents=True)
+        (cfg / "secret-paths").mkdir()
+        self.assertRule(self.read("src/app.py"), "G-FAIL-06")
+        d = self.call("search", [])  # no path field: only the scan reads the list
+        self.assertRule(d, "G-FAIL-03")
+        self.assertIn("BLOCKED [G-FAIL-03] by zouj-ai-sdlc:", d.message())
+
+    def test_file_rules(self):
+        self.assertRule(self.write(".env"), "G-SEC-04")
+        self.assertRule(self.write("src/a.ts", f'k="{self.AWS}"'), "G-SEC-05")
+        self.assertRule(self.write("legacy/old.py"), None)  # not initialized: no protected-paths rule
+        self.init()
+        self.assertRule(self.write("legacy/old.py"), "G-FILE-04")
+        self.assertRule(self.write(f"{self.plugin}/lib/x.py"), "G-TOOL-01")
+        self.assertRule(self.write(f"{self.home}/bin/tool"), "G-TOOL-04")
+        self.assertRule(self.write(f"{self.home}/.bashrc"), "G-TOOL-04")
+        d = self.write(f"{self.pathdir}/git")
+        self.assertRule(d, "G-TOOL-04")
+        self.assertIn(f"(PATH: {self.pathdir})", d.message())
+        self.assertRule(self.write("x" * 4097), "G-FAIL-05")
+        for allowed in ("src/app.py", ".env.example", "id.pub", f"{self.home}/notes.txt"):
+            self.assertRule(self.write(allowed), None)
+        self.assertRule(self.write(None), None)  # NotebookEdit has no file_path: only the content is scanned
+        self.assertRule(self.write(None, content=f"{self.AWS}"), "G-SEC-05")
+
+    def test_tilde_user_roots_reach_the_scan(self):
+        """0022 S12 (review round 1 MAJOR): a `~someone` search root reaches the secret scan as `expanduser` reads it
+        (main passed the raw value), and a `~someone/...` path is also checked in that form (stricter)."""
+        import pwd
+        from unittest import mock
+
+        other = self.home.parent / "someone-home"
+        (other / ".ssh").mkdir(parents=True)
+        (other / ".ssh" / "id_rsa").write_text("k\n")
+        real = pwd.getpwnam
+
+        def getpwnam(name):
+            if name == "someone":
+                return mock.Mock(pw_dir=str(other))
+            return real(name)
+
+        def arg(raw, role):  # the adapter's bash form: a leading ~ becomes $HOME
+            return model.PathArg(str(self.home) + raw[1:], role, raw)
+
+        with mock.patch.object(pwd, "getpwnam", side_effect=getpwnam):
+            for tool_paths in ([arg("~someone", "search-root")], [arg("~someone", "search-root"), arg("*", "glob")]):
+                with self.subTest([a.raw for a in tool_paths]):
+                    d = port.decide(model.ToolCall("search", tool_paths, "", str(self.repo), str(self.repo),
+                                                   str(self.plugin), str(self.home), (), "guard-read"))  # fmt: skip
+                    self.assertRule(d, "G-SEC-03")
+            d = port.decide(model.ToolCall("read", [arg("~someone/.ssh/id_rsa", "target")], "", str(self.repo),
+                                           str(self.repo), str(self.plugin), str(self.home), (), "guard-read"))  # fmt: skip
+            self.assertRule(d, "G-SEC-06")
+
+    def test_scan_expands_tilde_with_the_calls_home(self):
+        """0022 S16 (review round 2 MINOR): the read rule's scan expands `~` with `call.home`, not the process HOME."""
+        import os
+        from unittest import mock
+
+        elsewhere = self.home.parent / "process-home"
+        elsewhere.mkdir()
+        root = model.PathArg(str(self.home), "search-root", "~")
+        with mock.patch.dict(os.environ, {"HOME": str(elsewhere)}):
+            d = port.decide(model.ToolCall("search", [root], "", str(self.repo), str(self.repo), str(self.plugin),
+                                           str(self.home), (), "guard-read"))  # fmt: skip
+        self.assertRule(d, "G-SEC-03")  # call.home holds .ssh; the process HOME doesn't
+
+    def test_plugin_as_the_repo_is_not_the_installed_plugin(self):
+        import shutil
+
+        shutil.copytree(self.plugin / "defaults", self.repo / "defaults")  # this repo is the plugin (dogfooding)
+        self.assertRule(self.write("src/app.py", plugin_root=str(self.repo)), None)
+
+    def test_file_list_failures(self):
+        self.init()
+        cfg = self.repo / ".aiops" / "config" / "protected-paths"
+        cfg.unlink()
+        cfg.mkdir()
+        self.assertRule(self.write("src/app.py"), "G-FAIL-06")
+
+    def test_unset_home_fails_closed(self):
+        self.assertRule(self.write("/tmp/outside-the-repo/x", home=""), "G-FAIL-05")
+
+
+class Adapter(unittest.TestCase):
+    """S7 (AC-2, AC-3): the Claude Code adapter: hook JSON → ToolCall → decide() → exit status and stderr."""
+
+    def test_corpus_through_the_adapter(self):
+        import json
+        from concurrent.futures import ThreadPoolExecutor
+
+        sys.path.insert(0, str(ROOT / "tests"))
+        import guard_corpus
+
+        entries = json.loads(guard_corpus.FIXTURE.read_text())
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(lambda e: guard_corpus.run_case(e, via="adapter"), entries))
+        for e, (rc, rule, err) in zip(entries, results):
+            with self.subTest(e["id"], payload=e.get("payload") or e.get("raw")):
+                self.assertEqual((rc, rule), (e["rc"], e["rule"]), err)
+                if e["rule"] != "G-FAIL-02":
+                    self.assertEqual(err, e["stderr"])
+
+    def run_main(self, name, stdin, env=None):
+        import io
+        from unittest import mock
+
+        from sdlc_engine.adapters import claude_code
+
+        err = io.StringIO()
+        with mock.patch.object(sys, "stdin", io.StringIO(stdin)), mock.patch.object(sys, "stderr", err):
+            with mock.patch.dict("os.environ", env or {}, clear=False):
+                rc = claude_code.main([name])
+        return rc, err.getvalue()
+
+    def test_bad_json(self):
+        for name in ("read", "files"):
+            for stdin in ("not json", "[1, 2]", ""):
+                with self.subTest(name=name, stdin=stdin):
+                    rc, err = self.run_main(name, stdin)
+                    self.assertEqual(rc, 2)
+                    self.assertIn(f"BLOCKED [G-FAIL-02] by guard-{name}:", err)
+                    self.assertIn("(details: `sdlc why G-FAIL-02`)", err)
+
+    def test_a_crash_outside_decide_fails_closed(self):
+        from unittest import mock
+
+        from sdlc_engine.adapters import claude_code
+
+        with mock.patch.object(claude_code, "to_call", side_effect=KeyError("boom")):
+            rc, err = self.run_main("files", '{"tool_input": {"file_path": "x"}}')
+        self.assertEqual(rc, 2)
+        self.assertIn("BLOCKED [G-FAIL-05] by guard-files:", err)
+        self.assertIn("KeyError", err)
+        rc, err = self.run_main("nonsense", "{}")
+        self.assertEqual((rc, "G-FAIL-05" in err), (2, True))
+
+    def test_maps_the_payload(self):
+        from sdlc_engine.adapters import claude_code
+
+        env = {"CLAUDE_PROJECT_DIR": "/r", "CLAUDE_PLUGIN_ROOT": "/p", "HOME": "/h", "PATH": "/a::/b"}
+        c = claude_code.to_call("read", {"tool_name": "Glob", "tool_input": {"pattern": "~/x*", "path": "~"}}, "", env)
+        self.assertEqual(c.action, "search")
+        self.assertEqual([(a.value, a.role) for a in c.paths], [("/h", "search-root"), ("/h/x*", "glob")])
+        u = claude_code.to_call("read", {"tool_name": "Grep", "tool_input": {"pattern": "x", "path": "~someone"}}, "", env)
+        self.assertEqual([(a.value, a.raw, a.role) for a in u.paths], [("/hsomeone", "~someone", "search-root")])  # S12
+        self.assertEqual((c.project_root, c.plugin_root, c.home, c.path_dirs), ("/r", "/p", "/h", ("/a", "", "/b")))
+        g = claude_code.to_call("read", {"tool_name": "Grep", "tool_input": {"pattern": ".env", "glob": "*.py"}}, "", env)
+        self.assertEqual([(a.value, a.role) for a in g.paths], [("*.py", "glob")])  # Grep's pattern is a regex
+        raw = '{"tool_input": {"file_path": "~/a", "content": "\\u0041KIA"}}'
+        import json
+
+        w = claude_code.to_call("files", json.loads(raw), raw, env)
+        self.assertEqual([(a.value, a.role) for a in w.paths], [("~/a", "target")])  # guard-files never expanded ~
+        self.assertIn(raw, w.content)
+        self.assertIn("AKIA", w.content)  # the decoded strings too: an escaped key is still seen
+
+    def test_imports_stay_light(self):
+        import subprocess
+
+        code = (
+            "import io, sys; sys.path.insert(0, sys.argv[1]); sys.stdin = io.StringIO(sys.argv[2])\n"
+            "from sdlc_engine.adapters.claude_code import main\n"
+            "rc = main(['read'])\n"
+            "print(' '.join(sorted(m for m in sys.modules if m.startswith('sdlc_engine') or m in ('dataclasses', 'inspect', 'typing', 'pathlib'))))"
+        )
+        payload = '{"tool_name": "Grep", "tool_input": {"pattern": "x", "path": "src"}}'
+        r = subprocess.run([sys.executable, "-I", "-c", code.replace("['read']", "['read']"), str(ROOT / "lib"), payload],
+                           capture_output=True, text=True)  # fmt: skip
+        loaded = r.stdout.split()
+        self.assertIn("sdlc_engine.core.port", loaded, r.stderr)
+        for heavy in ("sdlc_engine.cli", "sdlc_engine.approvals", "sdlc_engine.lifecycle", "sdlc_engine.setup",
+                      "sdlc_engine.guards", "sdlc_engine.machine"):  # fmt: skip
+            self.assertNotIn(heavy, loaded)
+        # 0022 S10 (AC-5, latency): a write loads neither the read rule and its scan nor dataclasses/inspect/typing
+        write = '{"tool_name": "Write", "tool_input": {"file_path": "src/x.py", "content": "x"}}'
+        r = subprocess.run([sys.executable, "-I", "-c", code.replace("['read']", "['files']"), str(ROOT / "lib"), write],
+                           capture_output=True, text=True)  # fmt: skip
+        loaded = r.stdout.split()
+        self.assertIn("sdlc_engine.core.rules.files", loaded, r.stderr)
+        for heavy in ("sdlc_engine.core.rules.read", "sdlc_engine.secret_scan", "sdlc_engine.shell", "dataclasses", "inspect", "typing"):
+            self.assertNotIn(heavy, loaded)
+
+
+class Payloads(unittest.TestCase):
+    """S13 (review round 1 MINOR, LOW): malformed payloads and a broken environment fail closed as on main, or stricter;
+    NotebookEdit's notebook_path goes through the file rules."""
+
+    setUp = Rules.setUp
+    init = Rules.init
+
+    def run_main(self, name, payload, **env):
+        import io
+        import json
+        import os
+        from unittest import mock
+
+        from sdlc_engine.adapters import claude_code
+
+        base = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(self.home),
+                "CLAUDE_PROJECT_DIR": str(self.repo), "CLAUDE_PLUGIN_ROOT": str(self.plugin)}  # fmt: skip
+        base.update({k: v for k, v in env.items() if v is not None})
+        for k, v in env.items():
+            if v is None:
+                base.pop(k, None)
+        raw = payload if isinstance(payload, str) else json.dumps(payload)
+        err = io.StringIO()
+        with mock.patch.object(sys, "stdin", io.StringIO(raw)), mock.patch.object(sys, "stderr", err), \
+                mock.patch.dict(os.environ, base, clear=True):  # fmt: skip
+            rc = claude_code.main([name])
+        out = err.getvalue()
+        rule = out.split("BLOCKED [", 1)[1].split("]", 1)[0] if "BLOCKED [" in out else None
+        return rc, rule, out
+
+    def assertBlocks(self, result, rule):
+        rc, got, out = result
+        self.assertEqual((rc, got), (2, rule), out)
+
+    def test_tool_input_must_be_an_object(self):
+        for name in ("read", "files"):
+            for ti in ("x", [".env"], 5):
+                with self.subTest(name, ti=ti):
+                    self.assertBlocks(self.run_main(name, {"tool_name": "Read", "tool_input": ti}), "G-FAIL-02")
+
+    def test_path_fields_must_be_strings(self):
+        cases = [
+            ("read", {"tool_name": "Read", "tool_input": {"file_path": 5}}),
+            ("read", {"tool_name": "Grep", "tool_input": {"pattern": "x", "path": [".env"]}}),
+            ("read", {"tool_name": "Grep", "tool_input": {"pattern": "x", "glob": {"a": 1}}}),
+            ("read", {"tool_name": "Glob", "tool_input": {"pattern": 3}}),
+            ("files", {"tool_name": "Write", "tool_input": {"file_path": 5, "content": "x"}}),
+            ("files", {"tool_name": "NotebookEdit", "tool_input": {"notebook_path": [1], "new_source": "x"}}),
+        ]
+        for name, payload in cases:
+            with self.subTest(name, payload=payload):
+                self.assertBlocks(self.run_main(name, payload), "G-FAIL-02")
+        ok = self.run_main("read", {"tool_name": "Grep", "tool_input": {"pattern": "x", "path": None}})
+        self.assertEqual(ok[0], 0, ok[2])  # null is a missing field, as before
+
+    def test_nul_in_a_path(self):
+        self.assertBlocks(self.run_main("read", {"tool_name": "Read", "tool_input": {"file_path": ".e\u0000nv"}}), "G-FAIL-05")
+        self.assertBlocks(self.run_main("files", {"tool_name": "Write", "tool_input": {"file_path": ".e\u0000nv", "content": "x"}}), "G-FAIL-05")
+
+    def test_home_is_required(self):
+        payloads = {"read": {"tool_name": "Read", "tool_input": {"file_path": "src/app.py"}},
+                    "files": {"tool_name": "Write", "tool_input": {"file_path": "src/app.py", "content": "x"}}}  # fmt: skip
+        for name, payload in payloads.items():
+            self.assertEqual(self.run_main(name, payload)[0], 0)  # control
+            for home in (None, "", "relative/home"):
+                with self.subTest(name, home=home):
+                    self.assertBlocks(self.run_main(name, payload, HOME=home), "G-FAIL-05")
+
+    def test_project_root_must_be_an_existing_absolute_directory(self):
+        payloads = {"read": {"tool_name": "Read", "tool_input": {"file_path": "src/app.py"}},
+                    "files": {"tool_name": "Write", "tool_input": {"file_path": "src/app.py", "content": "x"}}}  # fmt: skip
+        for name, payload in payloads.items():
+            for root in ("repo", str(self.repo / "nowhere"), str(self.repo / "src" / "app.py")):
+                with self.subTest(name, root=root):
+                    self.assertBlocks(self.run_main(name, payload, CLAUDE_PROJECT_DIR=root), "G-FAIL-05")
+
+    def test_a_git_failure_counts_as_initialized(self):
+        import subprocess
+        from unittest import mock
+
+        from sdlc_engine.core.rules import common
+
+        write = {"tool_name": "Write", "tool_input": {"file_path": "package-lock.json", "content": "{}"}}
+        self.assertEqual(self.run_main("files", write)[0], 0)  # control: not initialized, no protected-paths rule
+        for failure in (subprocess.TimeoutExpired("git", 10), OSError("no git")):
+            with self.subTest(type(failure).__name__):
+                with mock.patch.object(common.subprocess, "run", side_effect=failure):
+                    self.assertBlocks(self.run_main("files", write), "G-FILE-04")
+
+    def test_notebook_path_is_checked(self):
+        nb = lambda p: {"tool_name": "NotebookEdit", "tool_input": {"notebook_path": p, "new_source": "x"}}  # noqa: E731
+        self.assertBlocks(self.run_main("files", nb(".env")), "G-SEC-04")
+        self.assertBlocks(self.run_main("files", nb(f"{self.plugin}/lib/x.ipynb")), "G-TOOL-01")
+        self.assertBlocks(self.run_main("files", nb(f"{self.home}/bin/x.ipynb")), "G-TOOL-04")
+        self.init()
+        self.assertBlocks(self.run_main("files", nb("legacy/a.ipynb")), "G-FILE-04")
+        for empty in ({"new_source": "x"}, {"notebook_path": "", "new_source": "x"}):
+            rc, _, out = self.run_main("files", {"tool_name": "NotebookEdit", "tool_input": empty})
+            self.assertEqual(rc, 0, out)
+        self.assertEqual(self.run_main("files", nb("src/n.ipynb"))[0], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
+

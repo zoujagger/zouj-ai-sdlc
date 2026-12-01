@@ -1,0 +1,141 @@
+"""The Claude Code adapter (0022 R-2): PreToolUse hook JSON on stdin → ToolCall → core.decide() → exit 0 (allow) or
+2 (block, the message on stderr).
+
+Run by hooks/guard-read.sh (`read`: Read, Grep, Glob) and hooks/guard-files.sh (`files`: Edit, MultiEdit, Write,
+NotebookEdit) as `python3 -I`, with the plugin's lib/ first on sys.path. It imports only the core and the stdlib: no
+cli, approvals, lifecycle or setup, so a hook starts fast.
+"""
+
+import json
+import os
+import sys
+
+from ..core import port
+from ..core.model import Decision, PathArg, ToolCall
+
+HOOKS = {"read": "guard-read", "files": "guard-files"}
+PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
+
+
+def _text(v):
+    """A field as hooks/lib.sh json_get printed it: a string as is, anything else as JSON, missing as ""."""
+    if v is None:
+        return ""
+    return v if isinstance(v, str) else json.dumps(v)
+
+
+def _strings(obj):
+    """Every string in the decoded payload (keys too)."""
+    if isinstance(obj, str):
+        yield obj
+    elif isinstance(obj, dict):
+        for k, v in obj.items():
+            yield k
+            yield from _strings(v)
+    elif isinstance(obj, list):
+        for v in obj:
+            yield from _strings(v)
+
+
+def _cwd(env):
+    pwd = env.get("PWD", "")
+    try:
+        if pwd.startswith("/") and os.path.samefile(pwd, "."):
+            return pwd  # the logical directory, as bash's $PWD
+    except OSError:
+        pass
+    return os.getcwd()
+
+
+def to_call(name, data, raw, env):
+    """The ToolCall for guard `name` (read | files) from the decoded payload `data`, its raw text and the environment."""
+    hook = HOOKS[name]
+    root = env.get("CLAUDE_PROJECT_DIR") or _cwd(env)
+    home = env.get("HOME", "")
+    ti = data.get("tool_input")
+    if ti is None:
+        ti = {}
+    if not isinstance(ti, dict):  # main's jq failed on it: G-FAIL-02 (0022 S13)
+        raise PayloadError(f"tool_input is a {type(ti).__name__}, not an object")
+    for key in ("file_path", "notebook_path", "path", "glob", "pattern"):
+        if key == "pattern" and _text(data.get("tool_name")) != "Glob":
+            continue  # Grep's pattern is a regex, not a path
+        if ti.get(key) is not None and not isinstance(ti.get(key), str):
+            raise PayloadError(f"tool_input.{key} is a {type(ti.get(key)).__name__}, not a string")
+    tool = _text(data.get("tool_name"))
+    if name == "read":
+        fields = [("file_path", "target"), ("path", "search-root"), ("glob", "glob")]
+        if tool == "Glob":
+            fields.append(("pattern", "glob"))  # Grep's pattern is a regex, not a path
+        args = []
+        for key, role in fields:
+            given = _text(ti.get(key))  # as the harness sent it (not `raw`, the payload text)
+            v = home + given[1:] if given.startswith("~") else given  # bash ${v/#\~/$HOME}
+            if v:
+                args.append(PathArg(v, role, given))  # the raw form for the scan and ~user (0022 S12)
+        action = "search" if tool in ("Grep", "Glob") else "read"
+        content = ""
+    else:
+        path = _text(ti.get("file_path")) or _text(ti.get("notebook_path"))  # NotebookEdit's target (0022 S13)
+        args = [PathArg(path, "target")] if path else []
+        action = "write"
+        content = raw + "\n" + "\n".join(_strings(data))  # the raw payload and every decoded string
+    return ToolCall(
+        action=action,
+        paths=tuple(args),
+        content=content,
+        cwd=_cwd(env),
+        project_root=root,
+        plugin_root=env.get("CLAUDE_PLUGIN_ROOT") or PLUGIN_ROOT,
+        home=home,
+        path_dirs=tuple(env.get("PATH", "").split(":")) if env.get("PATH") else (),
+        hook=hook,
+    )
+
+
+class PayloadError(ValueError):
+    """A hook payload whose shape the guard can't read (G-FAIL-02)."""
+
+
+def _emit(text):
+    try:
+        sys.stderr.write(text)
+        sys.stderr.flush()
+    except (AttributeError, OSError, ValueError):
+        pass  # a closed stderr can't turn a block into an allow: the exit status still says 2
+
+
+def _unreadable(hook, e):
+    return Decision.block(
+        "G-FAIL-02",
+        hook,
+        f"the hook input isn't a valid JSON object ({e}), so the guardrail cannot inspect this call.",
+        "tell the human; check that the hook input is valid JSON.",
+    )
+
+
+def main(argv):
+    hook = HOOKS.get(argv[0] if argv else "", "zouj-ai-sdlc")
+    try:
+        raw = sys.stdin.read()
+        try:
+            data = json.loads(raw)
+            if not isinstance(data, dict):
+                raise ValueError(f"expected a JSON object, got {type(data).__name__}")
+        except ValueError as e:
+            d = _unreadable(hook, e)
+        else:
+            if argv[0] not in HOOKS:
+                raise ValueError(f"unknown guard {argv[0]!r}")
+            try:
+                call = to_call(argv[0], data, raw, os.environ)
+            except PayloadError as e:
+                d = _unreadable(hook, e)
+            else:
+                d = port.decide(call)
+    except Exception as e:  # noqa: BLE001 - anything outside decide() fails closed too
+        d = port.internal(e, hook)
+    if d.allowed:
+        return 0
+    _emit(d.message())
+    return 2

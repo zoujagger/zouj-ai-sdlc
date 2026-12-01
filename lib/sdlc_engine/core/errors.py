@@ -1,0 +1,26 @@
+"""Failures a rule raises instead of deciding; the port turns each into today's fail-closed block (0022 R-4, R-5)."""
+
+
+class GuardError(Exception):
+    pass
+
+
+class ListUnusable(GuardError):
+    """A pattern list that can't be used (G-FAIL-06): unreadable, not a regular file, over 1 MiB, an extglob operator,
+    more than two `*` in a pattern, an unresolvable path, or the plugin's own list missing."""
+
+    def __init__(self, name, detail=""):
+        super().__init__(f"the pattern list '{name}' can't be used" + (f": {detail}" if detail else ""))
+        self.name = name
+        self.detail = detail
+
+
+class PathUnresolvable(GuardError):
+    """A path that can't be resolved (G-FAIL-05). `path` is the input named in the reason line, `shown` the path the
+    block names (they differ when the lexical form is the one that failed)."""
+
+    def __init__(self, path, reason, shown=None):
+        super().__init__(reason)
+        self.path = path
+        self.reason = reason
+        self.shown = path if shown is None else shown
