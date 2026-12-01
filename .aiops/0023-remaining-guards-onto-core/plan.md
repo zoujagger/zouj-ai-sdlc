@@ -395,6 +395,129 @@ lock off can't match `main` alone once python parses first (R-11); see Risks and
   - **Test first:** none; this step is the verification.
   - Covers: AC-1, AC-3, AC-5
 
+**Review round 1 remediation (S16-S19).** Review round 1 at e8ebe9a returned CHANGES_REQUESTED 78
+(`review.md`, commit 829ac23). Each step below fixes named findings in one red-then-green cycle:
+- a tests-only commit `… (0023 S<n>, red)` with a `Red:` line quoting the failure;
+- then the code in a commit with `Red:`/`Green:` lines;
+- `make check` green before the step is ticked.
+They run in severity order: HIGH 1, HIGH 2, the MEDIUMs, then the LOWs and the docs. A stricter decision is logged
+under R-11 with its justification.
+
+- [ ] **S16**: guard-bash's regexes decide in bounded time: a linear gcloud check, a growth sweep, a command bound
+  (review HIGH 1).
+  - **Files:**
+    - `tests/test_core.py` (modify, `BashRule`):
+      - `test_regex_growth_is_bounded`: every constant in `REGEXES` runs on adversarial two-unit repeats (each
+        constant's literal tokens paired with its gap classes, including the review's `"gcloud auth "*k +
+        "print-"*2k`) at 4 KB and 8 KB; the 8 KB time is at most 5× the 4 KB time and under 0.5 s;
+      - `test_cred_print_gcloud_is_linear`: the review payload at 64 KB through `decide` in under 1 s, still blocked
+        by the rule `gh auth token` reaches on `main`;
+      - `test_gcloud_equals_bash`: the gcloud alternative's scanner against bash `[[ =~ ]]` (`LC_ALL=C`, `C.UTF-8`)
+        on the corpus commands and 5,000 generated ones, with no disagreement in either direction;
+      - `test_command_bound`: a folded command over 65,536 bytes → `G-FAIL-05` before any pattern or scan, naming
+        the bound and the procedure (split the command); a benign 65,536-byte command is decided as before;
+      - `test_constants_are_the_scripts_values` stays unchanged: the regex texts stay byte for byte.
+    - `tests/test_shell_hooks.py` (modify, `GlobBound` → also `BashBounds`): the review's 26 KB payload through
+      `hooks/guard-bash.sh` blocks with that same rule in under 10 s (60 s hang guard).
+    - `lib/sdlc_engine/core/rules/bash.py` (modify):
+      - `re_cred_print`'s gcloud alternative is evaluated by a linear scanner. `gcloud auth `, then inside one
+        `;&|`-free run a `print-` followed by `token` with only `[a-z-]` between them: one pass per maximal `[a-z-]`
+        stretch, built from the reference text as `deploy.pieces()` does. The rest of the constant stays in `re`.
+      - `decide` refuses a folded command over 65,536 bytes with `G-FAIL-05` first, as guard-deploy does.
+  - **Logged as stricter (R-11):** the 65,536-byte bound blocks commands `main` decided. Justification: past this size
+    `main`'s guard-bash isn't bounded in time (the 0020 tokenizer residual is quadratic and `re` is unbounded), so a
+    decision there can outlast the hook timeout and fail open. **Approving this plan approves this stricter decision.**
+    The spec's Security flag ("single-gap patterns quadratic, as in bash") and the planning probe were wrong for
+    `re_cred_print`; this is recorded in the log.
+  - **Test first:** `test_regex_growth_is_bounded`, `test_cred_print_gcloud_is_linear` and `test_command_bound` fail
+    on today's code (cubic growth, about 20 s at 19 KB; no bound). The end-to-end payload runs past 60 s.
+  - Covers: AC-1, AC-5
+- [ ] **S17**: stop-verify can't loop on any engine failure; the inner-loop adapter's root and wording (review HIGH 2;
+  LOW: relative `CLAUDE_PROJECT_DIR`, the "guard" wording).
+  - **Files:**
+    - `tests/test_core.py` (modify, `InnerLoopUnit`):
+      - `test_second_stop_survives_engine_failure`. `inner_loop`'s import raises ImportError, SyntaxError and
+        RuntimeError in turn; then `enabled()` raises; then `subprocess` raises. With `{"stop_hook_active": true}`,
+        `main(["stop-verify"])` exits 0. With `false`, `{}` or no payload, it exits 2 with `G-FAIL-05` by
+        `stop-verify` and the text "the hook failed internally".
+      - `test_relative_project_dir`: with `CLAUDE_PROJECT_DIR=sub` after the shell's `cd sub`, both hooks act on
+        `sub`. Today they go dormant.
+    - `tests/test_shell_hooks.py` (modify, `InnerLoopAdapters`): `test_broken_inner_loop_module_cannot_loop`, through
+      a copied plugin whose `inner_loop.py` raises and then has a SyntaxError: `true` → exit 0; `false` → exit 2 once.
+    - `lib/sdlc_engine/adapters/claude_code.py` (modify):
+      - for stop-verify, stdin is read and `_second_stop(raw)` decided first, before `inner_loop` is imported or the
+        filesystem is touched;
+      - the whole inner-loop path is inside one catch;
+      - the root is the current directory (the shell already `cd`ed), not `CLAUDE_PROJECT_DIR` resolved again;
+      - an inner-loop crash says "the hook failed internally", naming the hook.
+  - **Kept:** the order is equivalent to `main`'s. On `main` a second stop exits 0 whether dormant or not, so reading
+    it first changes no decision.
+  - **Test first:** the new tests fail today (exit 2 on a second stop with a broken `inner_loop.py`; dormant with a
+    relative directory; "guard" in the message).
+  - Covers: AC-2
+- [ ] **S18**: the lock words get their own deadline; no wall-clock test left in `BashRule`; corpus entries that fit
+  slow hosts (review MEDIUM 1 and 2).
+  - **Files:**
+    - `tests/test_core.py` (modify, `BashRule`):
+      - `test_lock_words_get_their_own_deadline`, with a fake clock (`lists`' and `secret_scan._now`). The scan
+        spends 9 s of its 10 s list deadline; the lock words are still decided (allow, or `G-TEST-02`), not
+        `G-FAIL-06`.
+      - `test_many_dotted_words_are_quick` becomes a work count using S9's `lock_work`/`assertLinearWork` helpers, with
+        no clock and only a 60 s hang guard.
+    - `lib/sdlc_engine/core/rules/bash.py` (modify): `_lock_words` matches `test-paths` with a `ListSet` created after
+      the scan, so it gets a fresh 10 s deadline, as `main` gave each its own process.
+    - `tests/guard_corpus.py` (modify): `--record` gains `--scripts-from DIR`, which runs the hooks of another tree
+      (a `main` worktree).
+    - `tests/fixtures/guard-corpus.json` (modify): `bash-305..308` are re-recorded at 1,000 words or tokens with
+      `main`'s scripts (`--scripts-from` a `main` worktree in the scratchpad). Their 3,000- and 4,000-word sizes
+      stay covered by S9's and S18's work-count tests. Every other entry stays byte for byte.
+  - **Test first:** `test_lock_words_get_their_own_deadline` fails today (`G-FAIL-06`). The converted test fails
+    against S9's committed mutants.
+  - Covers: AC-1, AC-5
+- [ ] **S19**: redirect targets go through the bounded walker; the payload LOWs; the logs, CHANGELOG and Known gaps
+  (review MEDIUM 3, LOWs, plan-conformance gaps).
+  - **Files:**
+    - `tests/test_core.py` (modify, `ScanBounds` and `Adapter`):
+      - `test_redirect_targets_are_bounded`: `echo x > /*/*/*/*/*/nomatch*`, `cat < /*/*/*/*/*/*` and `: 2>>` a huge
+        glob each raise `ScanBounded` naming the glob; `echo x > out.txt` and `> ./build/*.log` on a small tree are
+        allowed.
+      - `test_non_string_command`: a list, object or number `command` → `G-FAIL-02`; null or missing stays `""`, as on
+        `main`.
+      - `test_scan_root_fallback`: with `CLAUDE_PROJECT_DIR` unset, the root is the payload's `cwd`, then the process
+        cwd, as `main`'s `secret_scan._main` took it.
+    - `tests/test_shell_hooks.py` (modify, `GlobBound`): the review's `echo x > /*/*/*/*/*/nomatch*; rm -rf .aiops` in
+      an initialized repo through `guard-bash.sh` blocks with `G-FAIL-03` in under 10 s.
+    - `lib/sdlc_engine/secret_scan.py` (modify): `check_shell` passes every redirect target (`>`, `>>`, `<`, `>|`,
+      `&>`, `N>`, `N>>`, `N<`, attached or separate) of every command, harmless commands included, through
+      `_expand`'s bounded walker. Expansion only: a redirect target is judged as a read only where it already is.
+    - `lib/sdlc_engine/adapters/claude_code.py` (modify): a non-string, non-null `command` raises `PayloadError`; the
+      scan root falls back to the payload's `cwd`, then `os.getcwd()`.
+    - `tests/test_cli.py` (modify, `Docs.test_docs_describe_0023`): also asserts the docs below.
+    - `CHANGELOG.md`, `docs/architecture.md`, `docs/enforcement.md`, `defaults/rules.md`, `defaults/rules` (modify):
+      - the guard-bash 65,536-byte `G-FAIL-05` bound and its linear gcloud check;
+      - redirect targets expanded through the walker (`G-FAIL-03`);
+      - a non-string `command` → `G-FAIL-02`;
+      - strict UTF-8 on stdin → `G-FAIL-05` (stricter, kept);
+      - the corrected loop-guard claim (it holds for every engine failure);
+      - the lock words' own deadline.
+      - Known gaps: the `guards._expand` entry narrowed to the forms guard-bash's scan doesn't cover (engine-only
+        expansions, e.g. `-t` targets of `cp`/`mv` built without a glob word), still a fail-open route by timeout;
+        the tokenizer residual restated as bounded by the 65,536-byte command bound.
+  - **Logged (Deviation log rows):**
+    - S6's three test-expectation corrections in 4c581dd: the corpus floor 500 → 300, `sudo ls; printenv` →
+      `G-ENV-03`, the home case;
+    - the strict UTF-8 decode;
+    - the redirect expansion and the non-string `command` (stricter, R-11: `main` blocked the latter through the
+      scan's crash, and the former now blocks a route that failed open on `main`).
+  - **Test first:** the new tests and the widened docs test fail today.
+  - **Commands, after the green commit (verification, results logged as in S15):**
+    - `make check` three times; `make validate`;
+    - the S15 class set under the `bash:3.2` image (as uid 65534), expected green including `bash-305..308` and the
+      ex-wall-clock tests;
+    - guard-bash latency against a `main` worktree (R-12);
+    - the review's HIGH 1 and MEDIUM 3 payloads, and HIGH 2's probe, end to end.
+  - Covers: AC-1, AC-2, AC-3, AC-5
+
 ## Risks
 | Risk | Likelihood | Impact | Mitigation |
 |---|---|---|---|
@@ -411,6 +534,10 @@ lock off can't match `main` alone once python parses first (R-11); see Risks and
 | guard-bash's Python regexes or the tokenizer outlive the hook timeout on a long command | low | high | S15 times the corpus's longest commands and 64 KB adversarial ones against `main`; unbounded length stays the documented 0020 residual |
 | `make check` itself flakes on another wall-clock test (`test_shell_hooks.py:219`, `test_guards.py:1306`, `:1795`) during the repeated runs | low | low | out of scope unless it flakes (spec R-10); then fixed the same way and logged |
 | Anaconda `ruff` and `jq` on PATH change behaviour or reformat files when the hooks load | high if the hooks load | medium | `git status` after each edit; the corpus runs with a fixed PATH without anaconda |
+| S16's gcloud scanner differs from bash on a form the generator misses (fail-open on a credential print) | low | high | differential against bash `[[ =~ ]]` in two locales plus the corpus, re-run under Bash 3.2 in S19's verification; the reference text stays byte for byte |
+| S16's 65,536-byte bound blocks a legitimate long command (a big heredoc, generated SQL) | low | medium | the message names the bound and says to split the command or write a file with the Write tool; logged as stricter and approved with this plan |
+| S19's redirect expansion blocks a normal redirect into a large directory glob | low | low | only glob words are walked; a plain file target costs one `stat`; the 1,024-entry message says to narrow the glob |
+| S18's re-recorded corpus entries drift from `main` | low | medium | recorded with `main`'s own scripts (`--scripts-from` a `main` worktree); `test_0022_entries_unchanged` and every other entry stay byte for byte |
 
 ## Test definitions
 | AC | Test (file::name) | Type | Proves |
@@ -423,6 +550,10 @@ lock off can't match `main` alone once python parses first (R-11); see Risks and
 | AC-3 | `tests/test_core.py::ScanBounds` (`test_entry_cap`, `test_deadline_per_entry`, `test_walker_equals_glob`, `test_grep_and_glob_bounded`); `tests/test_shell_hooks.py::GlobBound` | unit, integration | a huge glob blocks with `G-FAIL-03` naming the glob after 1,024 entries or 5 s, under 10 s end to end; a deep no-match glob fails as fast; Grep and Glob are bounded too |
 | AC-4 | `tests/test_core.py::Rules::test_template_named_link_is_checked_per_form`; the S2 corpus entries | unit, integration | `keys.pub` → `~/.ssh` and a `.env.example` link to a secret directory get `G-SEC-06` on Grep and Glob; real `*.pub` and `.env.example` files stay allowed |
 | AC-5 | `tests/test_shell_hooks.py::TestLockForms::test_dotted_tokens_cost_like_plain_ones`, `::test_work_count_catches_a_per_token_cost`, `::test_guard_bash_many_dotted_tokens_are_quick`; S9's five `make check` runs; S15's latency medians; `tests/test_cli.py::Docs::test_docs_describe_0023` | unit, repo | the timing tests are deterministic and still catch a per-token cost; latency recorded against `main`; docs say what shipped |
+| AC-1 | `tests/test_core.py::BashRule` (`test_regex_growth_is_bounded`, `test_cred_print_gcloud_is_linear`, `test_gcloud_equals_bash`, `test_command_bound`); `tests/test_shell_hooks.py::BashBounds`; `tests/test_core.py::Adapter` (`test_non_string_command`, `test_scan_root_fallback`) | unit, integration | (S16, S19) guard-bash decides every command within the bound and in bounded time, equal to bash on the gcloud form; a bad `command` blocks; the scan root falls back as on `main` |
+| AC-2 | `tests/test_core.py::InnerLoopUnit` (`test_second_stop_survives_engine_failure`, `test_relative_project_dir`); `tests/test_shell_hooks.py::InnerLoopAdapters::test_broken_inner_loop_module_cannot_loop` | unit, integration | (S17) no failure inside the engine can loop the stops; a relative project directory isn't dormant |
+| AC-3 | `tests/test_core.py::ScanBounds::test_redirect_targets_are_bounded`; `tests/test_shell_hooks.py::GlobBound` (redirect payload) | unit, integration | (S19) a huge glob as a redirect target blocks with `G-FAIL-03` naming it, so the engine's unbounded expansion can't be reached that way |
+| AC-5 | `tests/test_core.py::BashRule::test_lock_words_get_their_own_deadline`, `::test_many_dotted_words_are_quick` (work count); S19's Bash 3.2 rerun | unit, integration | (S18) no wall-clock assertion left in `BashRule`; the lock words aren't starved by the scan's time on slow hosts |
 
 ## Deviation log
 | Date | Step | Deviation from plan | Reason | Commit |
