@@ -375,7 +375,8 @@ class Lists(unittest.TestCase):
 
 
 class Paths(unittest.TestCase):
-    """S4 (AC-4): core.paths gives hooks/lib.sh real_path's and lexical_path's result or refusal, case by case."""
+    """S4 (AC-4): core.paths gives hooks/lib.sh real_path's and lexical_path's result or refusal, case by case (0023
+    S12: against lib.sh's recorded results)."""
 
     def setUp(self):
         import os
@@ -387,67 +388,18 @@ class Paths(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         B = self.B = Path(os.path.realpath(self._tmp.name))
-        (B / "d" / "sub").mkdir(parents=True)
-        (B / "d" / "a b*").mkdir()
-        (B / "d" / "f").write_text("x")
-        (B / "closed").mkdir()
-        for name, target in (
-            ("ld", "d"), ("lf", str(B / "d" / "f")), ("c1", "c2"), ("c2", "d"), ("dang", str(B / "nowhere")),
-            ("d/rdang", "../target-missing"), ("dang2", str(B / "nope" / "deeper" / "t")), ("ldeep", str(B / "d" / "sub")),
-            ("loop1", "loop2"), ("loop2", "loop1"), ("procself", "/proc/self/cwd"), ("devfd", "/dev/fd/0"),
-            ("nl", "a\nb"), ("long1", "x" * 3000), ("long2", "long1/" + "y" * 3000), ("long3", "long2/" + "z" * 3000),
-        ):  # fmt: skip
-            os.symlink(target, B / name)
-        prev = "d"
-        for k in range(41):  # a chain of 41 links
-            os.symlink(prev, B / f"ch{k}")
-            prev = f"ch{k}"
-        os.chmod(B / "closed", 0)
-        self.addCleanup(os.chmod, B / "closed", 0o755)
+        (B / "d").mkdir()
+        os.symlink("d", B / "ld")
 
-    def bash(self, fn, path, cwd, mode=None):
-        import os
-        import subprocess
+    def test_matches_recorded_lib_sh_results(self):
+        """0023 S12: was test_agrees_with_lib_sh, which ran hooks/lib.sh beside the core; the same cases (real_path in
+        both modes, lexical_path) now hold core.paths to lib.sh's status, output and reason as recorded by
+        tests/record_lib_sh.py (tests/fixtures/lib-sh-results.json), so the check outlives lib.sh."""
+        if str(ROOT / "tests") not in sys.path:
+            sys.path.insert(0, str(ROOT / "tests"))
+        import record_lib_sh
 
-        args = [fn, path] + ([mode] if mode else [])
-        r = subprocess.run(
-            ["bash", "-c", 'set -euo pipefail\nsource "$LIB"\nrc=0; out=$("$0" "$@") || rc=$?\nprintf "%s\\n%s" "$rc" "$out"', *args],
-            capture_output=True, text=True, cwd=cwd,
-            env={**os.environ, "LIB": str(ROOT / "hooks" / "lib.sh"), "CLAUDE_PLUGIN_ROOT": str(ROOT), "LC_ALL": "C.UTF-8"},
-        )  # fmt: skip
-        rc, _, out = r.stdout.partition("\n")
-        return int(rc), out if int(rc) == 0 else "", r.stderr.strip()
-
-    def py(self, fn, path, cwd, mode=None):
-        try:
-            if fn == "real_path":
-                out = self.paths.real_path(path, str(cwd), pattern=mode == "pattern")
-            else:
-                out = self.paths.lexical_path(path, str(cwd))
-            return 0, out, ""
-        except self.paths.errors.PathUnresolvable as e:
-            return 1, "", f"zouj-ai-sdlc: can't resolve '{self.paths.short(e.path)}': {e.reason}"
-
-    def test_agrees_with_lib_sh(self):
-        import os
-
-        B = self.B
-        cases = [
-            f"{B}/nope/../lf", f"{B}/nope/../ld/x", f"{B}/m1/../m2/../c1/new", f"{B}/d", f"{B}/d/f", f"{B}/d/new",
-            f"{B}/d/x/y/new", f"{B}/d/../d/f", f"{B}/d/missing/../f", f"{B}/ld/f", f"{B}/lf", f"{B}/c1/new",
-            f"{B}/dang", f"{B}/d/rdang", f"{B}/dang2", f"{B}/ldeep/../x", "d/f", f"{B}/d/a b*/new", "./d//f/", "..",
-            "/", "/..", "../../..", f"{B}/loop1", f"{B}/loop1/x", f"{B}/d/f/x", f"{B}/closed/x", f"{B}/procself/x",
-            f"{B}/devfd", "a\nb", f"{B}/nl", f"{B}/nl/x", "x" * 4097, "x/" * 2048, f"{B}/" + "q" * 1100,
-            f"{B}/missing/" + "q/" * 600, f"{B}/long1", f"{B}/long3", f"{B}/ch40/f", f"{B}/ch39/f", f"/proc/{os.getpid()}/cwd",
-            f"{B}/d/é/ü", f"{B}/" + "é" * 600,
-        ]  # fmt: skip
-        if os.geteuid() == 0:
-            cases.remove(f"{B}/closed/x")  # root searches any directory
-        for fn in ("real_path", "lexical_path"):
-            for mode in ((None, "pattern") if fn == "real_path" else (None,)):
-                for path in cases + [f"{B}/missing/" + "q" * 1100 + "/*.pem"]:
-                    with self.subTest(fn=fn, mode=mode, path=path[:60]):
-                        self.assertEqual(self.py(fn, path, B, mode), self.bash(fn, path, B, mode))
+        record_lib_sh.assert_core_matches(self, "agrees_with_lib_sh")
 
     def test_readlink_failure_is_a_refusal(self):
         from unittest import mock

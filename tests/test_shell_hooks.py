@@ -8,6 +8,7 @@ import subprocess
 import sys
 import unittest
 
+import record_lib_sh
 from helpers import ROOT, RepoCase, git
 
 HOOKS = ROOT / "hooks"
@@ -2011,22 +2012,9 @@ class PathologicalLists(PluginCopyCase):
 AS_ROOT = os.geteuid() == 0
 ROOT_SKIP = "root reads mode-000 files and enters mode-000 directories, so this case can't fail; run it as non-root"
 
-# Today's hooks/lib.sh glob_match, kept as the reference for the matching semantics (0020 S2 must not change them,
-# except that a last line without a final newline now counts).
-REFERENCE_GLOB_MATCH = r"""
-ref_glob_match() {
-  local rel=$1 file=$2 glob rest
-  [[ -f "$file" ]] || return 1
-  while read -r glob rest; do
-    [[ -z "$glob" || "$glob" == \#* ]] && continue
-    if [[ "$rel" == $glob ]]; then
-      printf '%s %s\n' "$glob" "$rest"
-      return 0
-    fi
-  done < "$file"
-  return 1
-}
-"""
+# 0023 S12: the lib-level cases of PatternListErrors and RealPath call hooks/lib.sh no more: tests/record_lib_sh.py
+# recorded lib.sh's results (tests/fixtures/lib-sh-results.json, with REFERENCE_GLOB_MATCH, today's glob_match before
+# 0020 S2, checked there) and the tests hold core.lists and core.paths to them; the call-site cases run the hooks.
 
 
 class PatternListErrors(PluginCopyCase):
@@ -2038,8 +2026,6 @@ class PatternListErrors(PluginCopyCase):
 
     def setUp(self):
         super().setUp()
-        self.fx = pathlib.Path(self._plug.name) / "fx"  # fixtures for the lib-level tests
-        self.fx.mkdir()
         self.config = self.root / ".aiops" / "config"
 
     def lock_out(self, path):
@@ -2055,114 +2041,38 @@ class PatternListErrors(PluginCopyCase):
 
         self.addCleanup(restore)
 
-    def lib(self, script, *args):
-        """Run `script` in bash with the copied lib.sh sourced, under the guards' shell options; return stdout."""
-        r = subprocess.run(
-            ["bash", "-c", f'set -euo pipefail\nsource "$LIB"\n{script}', "lib-test", *args],
-            capture_output=True,
-            text=True,
-            env={**self.env, "LIB": str(self.plugin / "hooks" / "lib.sh"), "CLAUDE_PLUGIN_ROOT": str(self.plugin)},
-        )
-        self.assertEqual(r.returncode, 0, f"harness error: {r.stderr}")  # the snippet itself must never fail
-        return r.stdout
-
-    def status(self, func, *args):
-        """(status, output) of a lib.sh function, captured with `|| rc=$?` as the guards will (safe under set -e)."""
-        out = self.lib(f'rc=0; out=$({func} "$@") || rc=$?; printf "%s\\n%s" "$rc" "$out"', *args)
-        rc, _, text = out.partition("\n")
-        return int(rc), text
-
     # ---------------------------------------------------------------- glob_match's status contract
 
     def test_glob_match_match_no_match_absent_empty(self):
-        good = self.fx / "list"
-        good.write_text("# comment\n\n.env secrets\n*.pem keys\n")
-        (self.fx / "empty").write_text("")
-        (self.fx / "conf").mkdir()
-        for label, rel, path, want in [
-            ("match", ".env", good, 0),
-            ("match with glob", "a/b.pem", good, 0),
-            ("no match", "src/app.py", good, 1),
-            ("empty file", ".env", self.fx / "empty", 1),
-            ("absent file in an existing directory", ".env", self.fx / "conf" / "secret-paths", 1),
-            ("absent: no .aiops/config/", ".env", self.fx / "repo" / ".aiops" / "config" / "secret-paths", 1),
-            ("absent: no .aiops/", ".env", self.fx / "bare" / ".aiops" / "config" / "secret-paths", 1),
-        ]:
-            with self.subTest(label):
-                self.assertEqual(self.status("glob_match", rel, str(path))[0], want)
-        self.assertEqual(self.status("glob_match", ".env", str(good))[1], ".env secrets")
+        # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
+        record_lib_sh.assert_core_matches(self, "glob_match_match_no_match_absent_empty")
 
     @unittest.skipIf(AS_ROOT, ROOT_SKIP)
     def test_glob_match_unreadable_list_is_an_error(self):
-        f = self.fx / "secret-paths"
-        f.write_text(".env secrets\n")
-        self.assertEqual(self.status("glob_match", ".env", str(f))[0], 0)  # control: readable, it matches
-        self.lock_out(f)
-        self.assertEqual(self.status("glob_match", ".env", str(f))[0], 2)
+        # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
+        record_lib_sh.assert_core_matches(self, "glob_match_unreadable_list_is_an_error")
 
     @unittest.skipIf(AS_ROOT, ROOT_SKIP)
     def test_glob_match_inaccessible_parent_is_an_error(self):
-        parent = self.fx / ".aiops"
-        (parent / "config").mkdir(parents=True)
-        f = parent / "config" / "secret-paths"
-        f.write_text(".env secrets\n")
-        self.assertEqual(self.status("glob_match", ".env", str(f))[0], 0)  # control
-        self.lock_out(parent)
-        self.assertEqual(self.status("glob_match", ".env", str(f))[0], 2)
+        # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
+        record_lib_sh.assert_core_matches(self, "glob_match_inaccessible_parent_is_an_error")
 
     def test_glob_match_path_errors(self):
-        (self.fx / "afile").write_text("x\n")
-        (self.fx / "adir").mkdir()
-        (self.fx / "dangling").symlink_to(self.fx / "nowhere")
-        (self.fx / "loop").symlink_to(self.fx / "loop")
-        for label, path in [
-            ("a directory at the list's path (read fails after the open)", self.fx / "adir"),
-            ("a regular file as an ancestor", self.fx / "afile" / "config" / "secret-paths"),
-            ("a dangling symlink", self.fx / "dangling"),
-            ("a symlink loop", self.fx / "loop"),
-        ]:
-            with self.subTest(label):
-                self.assertEqual(self.status("glob_match", ".env", str(path))[0], 2)
-
-    def bounded_status(self, func, *args, timeout=5):
-        """status(), but a call still running after `timeout` seconds returns None instead of stalling the suite."""
-        script = f'set -euo pipefail\nsource "$LIB"\nrc=0; out=$({func} "$@") || rc=$?\nprintf "%s\\n%s" "$rc" "$out"'
-        env = {**self.env, "LIB": str(self.plugin / "hooks" / "lib.sh"), "CLAUDE_PLUGIN_ROOT": str(self.plugin)}
-        r = self.run_bounded(["bash", "-c", script, "lib-test", *args], "", env, self.fx, timeout)
-        if r is None:
-            return None
-        self.assertEqual(r.returncode, 0, f"harness error: {r.stderr}")
-        rc, _, text = r.stdout.partition("\n")
-        return int(rc), text
+        # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
+        record_lib_sh.assert_core_matches(self, "glob_match_path_errors")
 
     def test_list_absent_relative_path(self):
         """0020 S11: list_absent makes a relative path absolute first, so a missing first component reads as absent (its
         callers pass absolute paths; this keeps a relative one from being taken for an error)."""
-        (self.fx / "sub").mkdir()
-        for label, path, want in (("missing first component", "nope/list", 0), ("missing file", "sub/list", 0), ("existing", "sub", 1)):
-            with self.subTest(label):
-                got = self.bounded_status("list_absent", path)
-                self.assertIsNotNone(got)
-                self.assertEqual(got[0], want)
+        # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
+        record_lib_sh.assert_core_matches(self, "list_absent_relative_path")
 
     def test_glob_match_non_regular_list(self):
         """0020 S9 (review finding 2): a list that isn't a regular file (a FIFO, a device, a directory, or a link to one)
         is refused with status 2 before anything reads it. Before S9 a FIFO blocked `cat` until the hook timed out
         (Claude Code then lets the call through), and a device read as an empty list."""
-        fifo = self.fx / "fifo-list"
-        os.mkfifo(fifo)
-        (self.fx / "a-dir").mkdir()
-        cases = [("a FIFO", fifo), ("a directory", self.fx / "a-dir")]
-        for label, target in (("a link to /dev/zero", "/dev/zero"), ("a link to /dev/null", "/dev/null")):
-            if os.path.exists(target):
-                link = self.fx / label.replace(" ", "-").replace("/", "")
-                os.symlink(target, link)
-                cases.append((label, link))
-        for label, path in cases:
-            with self.subTest(label):
-                got = self.bounded_status("glob_match", ".env", str(path))
-                self.assertIsNotNone(got, f"glob_match still running after 5 s on {label}")
-                self.assertEqual(got[0], 2)
+        # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
+        record_lib_sh.assert_core_matches(self, "glob_match_non_regular_list")
 
     def test_fifo_list_at_a_call_site(self):
         """0020 S9: a FIFO in place of .aiops/config/secret-paths blocks guard-files with G-FAIL-06 instead of hanging
@@ -2179,23 +2089,8 @@ class PatternListErrors(PluginCopyCase):
         """0020 S14 (review round 2, the E7 flag): a list over 1 MiB is refused with status 2 before `cat` reads it, sparse
         ones of any apparent size included (they used to make the guard run until the hook timed out); a list of
         exactly 1 MiB is still read."""
-        sparse = self.fx / "sparse-list"
-        with open(sparse, "wb") as f:
-            os.truncate(f.fileno(), 2 * 1024**3)  # 2 GB apparent size, no disk used
-        limit = 1024 * 1024
-        exact = self.fx / "exact-list"
-        head = b".env secrets\n"
-        filler = (b"#" * 1023 + b"\n") * ((limit - len(head)) // 1024)
-        body = head + filler
-        exact.write_bytes(body + b"#" * (limit - len(body) - 1) + b"\n")
-        self.assertEqual(exact.stat().st_size, limit)
-        over = self.fx / "over-list"
-        over.write_bytes(exact.read_bytes() + b"\n")
-        for label, path, want in (("a sparse 2 GB list", sparse, 2), ("one byte over 1 MiB", over, 2), ("exactly 1 MiB", exact, 0)):
-            with self.subTest(label):
-                got = self.bounded_status("glob_match", ".env", str(path))
-                self.assertIsNotNone(got, f"glob_match still running after 5 s on {label}")
-                self.assertEqual(got[0], want)
+        # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
+        record_lib_sh.assert_core_matches(self, "glob_match_oversized_list")
 
     def test_oversized_list_at_a_call_site(self):
         """0020 S14: a sparse .aiops/config/secret-paths blocks guard-files with G-FAIL-06 instead of running it out."""
@@ -2213,16 +2108,8 @@ class PatternListErrors(PluginCopyCase):
 
     def test_read_list_refuses_extglob_operators(self):
         """0020 S33: a list holding an extglob operator, in a glob or a comment, is an error (2), never matched."""
-        ok = self.fx / "ok"
-        ok.write_text("*.pem keys\n[ab]?.key x\n# plain (comment) * ? [x]\n")
-        self.assertEqual(self.status("read_list", str(ok))[0], 0)  # control: plain globs and a bare paren are fine
-        f = self.fx / "eg"
-        for op in self.EXTGLOB_OPS:
-            for where, text in (("glob", f".env secrets\na{op}b) x\n"), ("comment", f".env secrets\n# a{op}b)\n")):
-                with self.subTest(f"{op} in a {where}"):
-                    f.write_text(text)
-                    self.assertEqual(self.status("read_list", str(f))[0], 2)
-                    self.assertEqual(self.status("glob_match", ".env", str(f))[0], 2)
+        # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
+        record_lib_sh.assert_core_matches(self, "read_list_refuses_extglob_operators")
 
     def test_extglob_list_blocks_every_caller_quickly(self):
         """0020 S33 (review round 7 HIGH): an agent-written project list with an exponential extglob line held guard-read
@@ -2257,12 +2144,8 @@ class PatternListErrors(PluginCopyCase):
     def test_read_list_refuses_more_than_two_stars(self):
         """0020 S42 (review round 8): Bash 3.2's matcher backtracks on plain stars (`*a*a*b`: 62 s at 4096 characters,
         two stars 0.05 s), so a pattern with more than two `*` is an error (2). Comments don't count."""
-        f = self.fx / "stars"
-        for text, want in [("*/.aws/* x\n*.pem y\n", 0), ("# ***** a comment\n.env x\n", 0), ("*a*a*b x\n", 2),
-                           (".env x\n*/*/*.key y\n", 2), ("  *a*b*c  spaced\n", 2)]:  # fmt: skip
-            with self.subTest(text):
-                f.write_text(text)
-                self.assertEqual(self.status("read_list", str(f))[0], want)
+        # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
+        record_lib_sh.assert_core_matches(self, "read_list_refuses_more_than_two_stars")
 
     def test_shipped_lists_have_at_most_two_stars(self):
         for name in self.LISTS:
@@ -2295,80 +2178,40 @@ class PatternListErrors(PluginCopyCase):
     def test_list_error_names_every_cause(self):
         """0020 S33-S34 (R-7): the Procedure names a readable regular file, the size, the parents, extglob and the
         plugin's own list."""
-        r = self.lib('(list_error guard-x secret-paths) 2>&1 || :')
-        self.assertIn("BLOCKED [G-FAIL-06] by guard-x: the pattern list 'secret-paths' can't be used, so the guard fails closed.", r)
-        for part in ("a readable regular file", "1 MiB", "a parent that is a file or a broken link", "extglob",
-                     "'?('", "the plugin's own list must exist", "sdlc why G-FAIL-06"):  # fmt: skip
-            self.assertIn(part, r)
+        # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
+        record_lib_sh.assert_core_matches(self, "list_error_names_every_cause")
 
     def test_last_line_without_newline_matches(self):
-        f = self.fx / "nonl"
-        f.write_text(".env secrets\n*.pem keys")  # no final newline: today the last pattern is silently ignored
-        self.assertEqual(self.status("glob_match", "k.pem", str(f)), (0, "*.pem keys"))
+        # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
+        record_lib_sh.assert_core_matches(self, "last_line_without_newline_matches")
 
     def test_matching_equivalent_on_shipped_lists(self):
         """Today's glob_match (the reference) and lib.sh's agree on every shipped list for a spread of paths. The
         shipped lists end with a newline (checked), so the last-line change can't show here."""
-        paths = [
-            ".env", ".env.local", "a/.env", ".env.example", "secrets/x", "id_rsa", "x.pem", "k.pub", ".git/config",
-            "package-lock.json", ".aiops/config.json", ".aiops/state/active", ".claude/settings.json", "governance/x",
-            ".github/workflows/deploy.yml", "/home/u/.bashrc", "/home/u/.local/bin/x", "/home/u/.claude/plugins/p",
-            "/home/u/.gitconfig", "tests/test_a.py", "src/a.test.ts", "a_test.go", "spec/x_spec.rb", "src/main.py",
-            "README.md", "docs/a b.md",
-        ]
-        script = REFERENCE_GLOB_MATCH + r"""
-for list in "$@"; do
-  f="$CLAUDE_PLUGIN_ROOT/defaults/$list"
-  while IFS= read -r p; do
-    a=0; ao=$(ref_glob_match "$p" "$f") || a=$?
-    b=0; bo=$(glob_match "$p" "$f") || b=$?
-    [[ "$a:$ao" == "$b:$bo" ]] || printf 'DIFF %s %s: old=%s[%s] new=%s[%s]\n' "$list" "$p" "$a" "$ao" "$b" "$bo"
-  done <<<"$PATHS"
-done
-"""
-        for name in self.LISTS:
-            self.assertTrue((self.plugin / "defaults" / name).read_text().endswith("\n"), name)
-        self.env["PATHS"] = "\n".join(paths)
-        self.assertEqual(self.lib(script, *self.LISTS), "")
+        # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
+        record_lib_sh.assert_core_matches(self, "matching_equivalent_on_shipped_lists")
 
     # ---------------------------------------------------------------- propagation through config_match / is_test_path
 
     @unittest.skipIf(AS_ROOT, ROOT_SKIP)
     def test_config_match_does_not_fall_through(self):
         """An error on the plugin list returns 2 at once, even when the project list would match."""
-        self.config.joinpath("secret-paths").write_text("src/* project-secret\n")
-        self.assertEqual(self.status("config_match", "src/app.py", str(self.root), "secret-paths")[0], 0)  # control
-        self.lock_out(self.plugin / "defaults" / "secret-paths")
-        self.assertEqual(self.status("config_match", "src/app.py", str(self.root), "secret-paths")[0], 2)
-        self.assertEqual(self.status("config_match", "README.md", str(self.root), "secret-paths")[0], 2)
+        # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
+        record_lib_sh.assert_core_matches(self, "config_match_does_not_fall_through")
 
     @unittest.skipIf(AS_ROOT, ROOT_SKIP)
     def test_config_match_project_list_error(self):
-        f = self.config / "secret-paths"
-        f.write_text("src/* project-secret\n")
-        self.lock_out(f)
-        self.assertEqual(self.status("config_match", "README.md", str(self.root), "secret-paths")[0], 2)
+        # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
+        record_lib_sh.assert_core_matches(self, "config_match_project_list_error")
 
     def test_config_match_absent_project_list(self):
-        self.assertFalse((self.config / "secret-paths").exists())
-        self.assertEqual(self.status("config_match", ".env", str(self.root), "secret-paths")[0], 0)
-        self.assertEqual(self.status("config_match", "README.md", str(self.root), "secret-paths")[0], 1)
+        # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
+        record_lib_sh.assert_core_matches(self, "config_match_absent_project_list")
 
     @unittest.skipIf(AS_ROOT, ROOT_SKIP)
     def test_is_test_path_propagates(self):
-        self.assertEqual(self.status("is_test_path", f"{self.root}/tests/test_a.py", str(self.root))[0], 0)
-        self.assertEqual(self.status("is_test_path", f"{self.root}/src/app.py", str(self.root))[0], 1)
-        for where in ("plugin", "project"):
-            with self.subTest(where):
-                f = self.plugin / "defaults" / "test-paths" if where == "plugin" else self.config / "test-paths"
-                if where == "project":
-                    f.write_text("qa/* tests\n")
-                mode = f.stat().st_mode & 0o777
-                f.chmod(0)
-                try:
-                    self.assertEqual(self.status("is_test_path", f"{self.root}/src/app.py", str(self.root))[0], 2)
-                finally:
-                    f.chmod(mode)
+        # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
+        record_lib_sh.assert_core_matches(self, "is_test_path_propagates")
 
     # ---------------------------------------------------------------- the six call sites
 
@@ -2419,10 +2262,8 @@ done
     def test_missing_shipped_list_fails_closed(self):
         """0020 S34 (review round 7): a shipped defaults/<list> that is absent (a partial install, a CLAUDE_PLUGIN_ROOT
         naming another directory) is an error at every call site, never "no rules"."""
-        self.assertEqual(self.status("config_match", "README.md", str(self.root), "secret-paths")[0], 1)  # control
+        record_lib_sh.assert_core_matches(self, "missing_shipped_list_fails_closed")  # 0023 S12: config_match, recorded
         (self.plugin / "defaults" / "secret-paths").unlink()
-        self.assertEqual(self.status("config_match", "README.md", str(self.root), "secret-paths")[0], 2)
-        self.assertEqual(self.status("config_match", ".env", str(self.root), "secret-paths")[0], 2)
         for payload, hook in (
             ({"tool_name": "Read", "tool_input": {"file_path": ".env"}}, "guard-read.sh"),
             ({"tool_name": "Write", "tool_input": {"file_path": ".env", "content": "x"}}, "guard-files.sh"),
@@ -2856,67 +2697,27 @@ class RealPath(PluginCopyCase):
         return r.stdout.rstrip("\n") if r.returncode == 0 else None
 
     def test_real_path_table(self):
-        B = self.fx
-        (B / "d" / "sub").mkdir(parents=True)
-        (B / "d" / "a b*").mkdir()
-        (B / "d" / "f").write_text("x")
-        os.symlink("d", B / "ld")
-        os.symlink(str(B / "d" / "f"), B / "lf")
-        os.symlink("c2", B / "c1")
-        os.symlink("d", B / "c2")
-        os.symlink(str(B / "nowhere"), B / "dang")
-        os.symlink("../target-missing", B / "d" / "rdang")
-        os.symlink(str(B / "nope" / "deeper" / "t"), B / "dang2")
-        os.symlink(str(B / "d" / "sub"), B / "ldeep")
-        cases = [
-            # 0020 S8: components that exist again after `..` leaves a missing part are resolved through their links
-            ("missing/../<link to a file>", f"{B}/nope/../lf", f"{B}/d/f"),
-            ("missing/../<linkdir>/x", f"{B}/nope/../ld/x", f"{B}/d/x"),
-            ("a chain after two missing parts", f"{B}/m1/../m2/../c1/new", f"{B}/d/new"),
-            ("existing directory", f"{B}/d", f"{B}/d"),
-            ("existing file", f"{B}/d/f", f"{B}/d/f"),
-            ("missing file", f"{B}/d/new", f"{B}/d/new"),
-            ("missing nested directories", f"{B}/d/x/y/new", f"{B}/d/x/y/new"),
-            (".. through existing components", f"{B}/d/../d/f", f"{B}/d/f"),
-            (".. through a missing component", f"{B}/d/missing/../f", f"{B}/d/f"),
-            ("symlinked directory mid-path", f"{B}/ld/f", f"{B}/d/f"),
-            ("symlink to a file (absolute target)", f"{B}/lf", f"{B}/d/f"),
-            ("chain c1 -> c2 -> d", f"{B}/c1/new", f"{B}/d/new"),
-            ("dangling symlink, absolute target", f"{B}/dang", f"{B}/nowhere"),
-            ("dangling symlink, relative target", f"{B}/d/rdang", f"{B}/target-missing"),
-            ("dangling symlink with missing parents", f"{B}/dang2", f"{B}/nope/deeper/t"),
-            (".. after a symlink is physical", f"{B}/ldeep/../x", f"{B}/d/x"),
-            ("relative input", "d/f", f"{B}/d/f"),
-            ("spaces and * in a name", f"{B}/d/a b*/new", f"{B}/d/a b*/new"),
-        ]
-        for label, path, want in cases:
-            with self.subTest(label):
-                self.assertEqual(self.real_path(path)[:2], (0, want))
-                gnu = self.gnu(path)
-                if gnu is not None:  # a reference for these cases, not the specification
-                    self.assertEqual(gnu, want, "GNU realpath -m disagrees")
+        # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
+        record_lib_sh.assert_core_matches(self, "real_path_table", extra=self.gnu_agrees)
+
+    def gnu_agrees(self, case, B):
+        """GNU `realpath -m`, a reference for the resolving cases only (not the specification), agrees with the
+        recorded result."""
+        if case["rc"] == 0:
+            gnu = self.gnu(record_lib_sh.expand(case["args"][0], B), cwd=record_lib_sh.expand(case["cwd"], B))
+            if gnu is not None:
+                self.assertEqual(gnu, record_lib_sh.expand(case["out"], B), "GNU realpath -m disagrees")
+
+    def normpath_agrees(self, case, B):
+        """posixpath.normpath, the reference for lexical_path, agrees with the recorded result."""
+        path, cwd = (record_lib_sh.expand(v, B) for v in (case["args"][0], case["cwd"]))
+        self.assertEqual(posixpath.normpath(os.path.join(cwd, path)), record_lib_sh.expand(case["out"], B))
 
     def test_lexical_path_table(self):
         """0020 S8: lexical_path makes a path absolute and removes //, . and .. as text, touching nothing on disk (a
         symlink is not followed), as Claude Code's path normalisation does."""
-        B = self.fx
-        (B / "d" / "sub").mkdir(parents=True)
-        os.symlink(str(B / "d" / "sub"), B / "ld")
-        cases = [
-            ("a dot", "a/./b", B, f"{B}/a/b"),
-            ("a double slash", "a//b", B, f"{B}/a/b"),
-            ("a dot-dot", "a/x/../b", B, f"{B}/a/b"),
-            ("a trailing slash", "a/b/", B, f"{B}/a/b"),
-            ("../x from a deep cwd", "../x", B / "d" / "sub", f"{B}/d/x"),
-            ("/..", "/..", B, "/"),
-            ("above the root", "/a/b/../../..", B, "/"),
-            ("an absolute mix", "/x/./y//z/..", B, "/x/y"),
-            ("a link is not followed", "ld/../x", B, f"{B}/x"),
-        ]
-        for label, path, cwd, want in cases:
-            with self.subTest(label):
-                self.assertEqual(self.call("lexical_path", path, cwd)[:2], (0, want))
-                self.assertEqual(posixpath.normpath(os.path.join(str(cwd), path)), want, "the reference disagrees")
+        # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
+        record_lib_sh.assert_core_matches(self, "lexical_path_table", extra=self.normpath_agrees)
 
     def test_readlink_failure_blocks(self):
         """0020 S46 (verifier, round 8): `readlink` failing on a link is a resolution failure, never a fallback."""
@@ -2958,65 +2759,14 @@ class RealPath(PluginCopyCase):
                 self.assertIn(reason, r.stderr)
 
     def test_real_path_failures(self):
-        B = self.fx
-        (B / "d").mkdir()
-        (B / "d" / "f").write_text("x")
-        os.symlink("loop", B / "loop")
-        os.symlink("x\ny", B / "nl")
-        cases = [
-            ("a symlink loop", f"{B}/loop", "too many levels of symbolic links"),
-            ("a regular-file parent", f"{B}/d/f/x", "is not a searchable directory"),
-            ("a newline in the path", f"{B}/d/a\nb", "the path contains a newline"),
-            ("a newline in a symlink target", f"{B}/nl", "a symlink target contains a newline"),
-        ]
-        if not AS_ROOT:
-            (B / "locked").mkdir()
-            PatternListErrors.lock_out(self, B / "locked")
-            cases.append(("an unsearchable parent", f"{B}/locked/x", "is not a searchable directory"))
-        # 0020 S13: links under /proc resolve in the reading process, and a resolved path long enough for lstat to fail
-        # could hide a later link: both fail closed.
-        proc = "a link under /proc depends on the process that reads it"
-        if os.path.exists("/proc/self/root"):
-            cases += [
-                ("/proc/self/root", f"/proc/self/root{B}/x", proc),
-                ("/proc/self/cwd", "/proc/self/cwd/x", proc),
-                ("/proc/thread-self", f"/proc/thread-self/root{B}/x", proc),
-            ]
-            if os.path.islink("/dev/fd"):
-                cases.append(("/dev/fd (a link into /proc/self/fd)", "/dev/fd/x", proc))
-        too_long = "the resolved path is too long to check"
-        cases.append(("a resolved path of 1024 bytes or more", f"{self.long_link(B)}/x", too_long))
-        # 0020 S17 (review round 3): the limit covers missing parts too (bytes vs characters: test_real_path_counts_bytes).
-        cases.append(("1500 bytes of missing components", f"{B}/missing/" + "/".join(["a" * 200] * 7) + "/x", too_long))
-        for label, path, reason in cases:
-            with self.subTest(label):
-                rc, out, err = self.real_path(path)
-                self.assertEqual((rc, out), (1, ""), err)
-                self.assertIn(self.CANT, err)
-                self.assertIn(reason, err)
-
-    def utf8_locale(self):
-        """A locale in which bash counts '€' as one character, or None. Probed, not assumed: stock macOS has no
-        C.UTF-8, Alpine's musl accepts it without `locale -a` listing it (0020 S21)."""
-        for loc in ("C.UTF-8", "C.utf8", "en_US.UTF-8", "en_US.utf8"):
-            r = subprocess.run(["bash", "-c", 'x=$1; printf %s "${#x}"', "_", "\u20ac"], capture_output=True, text=True,
-                               env={**self.env, "LC_ALL": loc, "LANG": loc})  # fmt: skip
-            if r.stdout == "1":
-                return loc
-        return None
+        # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
+        record_lib_sh.assert_core_matches(self, "real_path_failures")
 
     def test_real_path_counts_bytes(self):
         """0020 S17/S21: the 1024-byte limit counts bytes, not characters (`local LC_ALL=C` in real_path). Run in a
         locale where bash counts characters, else a character count couldn't differ from a byte count."""
-        loc = self.utf8_locale()
-        if loc is None:
-            self.skipTest("no locale in which bash counts '€' as one character, so bytes and characters can't differ")
-        mb = f"{self.fx}/missing/" + "/".join(["\u20ac" * 80] * 5) + "/x"  # 80 x '€' = 240 bytes, 80 characters
-        self.assertLess(len(mb), 1024)
-        self.assertGreaterEqual(len(mb.encode()), 1024)
-        rc, out, err = self.real_path(mb, env={"LC_ALL": loc, "LANG": loc})
-        self.assertEqual((rc, out), (1, ""), f"locale {loc}: {err}")
-        self.assertIn("the resolved path is too long to check", err)
+        # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
+        record_lib_sh.assert_core_matches(self, "real_path_counts_bytes")
 
     def long_link(self, base, target=None):
         """A short link `<base>/t` to a directory nested deep enough that its resolved path passes 1024 bytes; with
@@ -3228,47 +2978,8 @@ class RealPath(PluginCopyCase):
     def test_path_walk_is_bounded(self):
         """0020 S24 (review round 5): the walk copies the rest of the input for each component, so its time grows with the
         square of the input's length. real_path (both modes) and lexical_path refuse more than 4096 bytes before it."""
-        B = self.fx
-        over = "x/../" * 1000  # 5000 bytes
-        too_long = "the path is too long to check (over 4096 bytes)"
-        for label, fn, mode in (("real_path", "real_path", None), ("real_path pattern", "real_path", "pattern"),
-                                ("lexical_path", "lexical_path", None)):  # fmt: skip
-            with self.subTest(label):
-                rc, out, err = self.call(fn, over, mode=mode)
-                self.assertEqual((rc, out), (1, ""), err)
-                self.assertIn(too_long, err)
-        at = f"{B}/missing/"
-        while len(at) + 201 < 4096:
-            at += "a" * 200 + "/"
-        at += "b" * (4096 - len(at))
-        self.assertEqual(len(at.encode()), 4096)
-        with self.subTest("exactly 4096 bytes, pattern mode"):
-            rc, out, err = self.real_path(at, mode="pattern")
-            self.assertEqual((rc, out), (0, at), err)
-        with self.subTest("4097 bytes, pattern mode"):
-            rc, out, err = self.real_path(at + "b", mode="pattern")
-            self.assertEqual((rc, out), (1, ""), err)
-            self.assertIn(too_long, err)
-        # 0020 S30 (review round 6): lexical_path's own bound, at the boundary and in bytes.
-        lex_at = "/" + "a/" * 2047 + "b"
-        self.assertEqual(len(lex_at), 4096)
-        with self.subTest("lexical_path, exactly 4096 bytes"):
-            rc, out, err = self.call("lexical_path", lex_at)
-            self.assertEqual((rc, out), (0, lex_at), err)
-        with self.subTest("lexical_path, 4097 bytes"):
-            rc, out, err = self.call("lexical_path", lex_at + "b")
-            self.assertEqual((rc, out), (1, ""), err)
-            self.assertIn(too_long, err)
-        loc = self.utf8_locale()
-        with self.subTest("lexical_path, over 4096 bytes in fewer characters"):
-            if loc is None:
-                self.skipTest("no locale in which bash counts '€' as one character")
-            mb = "/" + "/".join(["\u20ac" * 80] * 18)  # 18 x 80 x 3 bytes + separators = 4338 bytes, 1458 characters
-            self.assertLess(len(mb), 4096)
-            self.assertGreater(len(mb.encode()), 4096)
-            rc, out, err = self.call("lexical_path", mb, env={"LC_ALL": loc, "LANG": loc})
-            self.assertEqual((rc, out), (1, ""), f"locale {loc}: {err}")
-            self.assertIn(too_long, err)
+        # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
+        record_lib_sh.assert_core_matches(self, "path_walk_is_bounded")
 
     def link_chain(self, n, size, name="chain"):
         """A chain of `n` symlinks in a fresh directory: L1 -> "L2/" + about `size` bytes of "x/../", ..., the last one
@@ -3284,13 +2995,8 @@ class RealPath(PluginCopyCase):
         """0020 S27 (review round 6): the input plus every symlink target spliced into the walk may total 8192 bytes;
         a chain of long targets would otherwise re-grow the quadratic walk past the input bound. A short chain within
         the budget still resolves."""
-        d = self.link_chain(3, 4000)
-        rc, out, err = self.real_path(f"{d}/L1/x")
-        self.assertEqual((rc, out), (1, ""), err)
-        self.assertIn("the path and its link targets are too long to check (over 8192 bytes)", err)
-        ok = self.link_chain(3, 2000, name="short-chain")
-        rc, out, err = self.real_path(f"{ok}/L1/x")
-        self.assertEqual((rc, out), (0, f"{os.path.realpath(ok)}/x"), err)
+        # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
+        record_lib_sh.assert_core_matches(self, "real_path_walk_budget")
 
     def test_guard_link_chain_blocks_quickly(self):
         """0020 S27 (review round 6): a short path through 40 links with about 4 KB targets blocks with G-FAIL-05 well
@@ -3391,15 +3097,8 @@ class RealPath(PluginCopyCase):
         """0020 S20 (review round 4): in pattern mode the 1024-byte limit applies only to candidates looked up on disk;
         a pattern's missing tail is text, as before S17. The default mode still refuses it, and pattern mode still
         refuses a lookup of 1024 bytes or more."""
-        B = self.fx
-        tail = f"{B}/missing/" + "/".join(["a" * 200] * 7) + "/x"
-        rc, out, err = self.real_path(tail, mode="pattern")
-        self.assertEqual((rc, out), (0, tail), err)
-        rc, out, err = self.real_path(tail)
-        self.assertEqual((rc, out), (1, ""), err)
-        rc, out, err = self.real_path(f"{self.long_link(B)}/x", mode="pattern")
-        self.assertEqual((rc, out), (1, ""), err)
-        self.assertIn("the resolved path is too long to check", err)
+        # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
+        record_lib_sh.assert_core_matches(self, "real_path_pattern_mode")
 
     def test_guard_read_long_patterns(self):
         """0020 S20 (review round 4): Glob `pattern` and Grep `glob` of 1024 bytes or more are checked as before S17
