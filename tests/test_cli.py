@@ -1289,14 +1289,17 @@ class Docs(unittest.TestCase):
         import re
 
         version = json.loads(self.text(".claude-plugin/plugin.json"))["version"]
-        self.assertEqual(version, "0.2.1")  # 0019: the framework positioning, copyright, contribution licensing
+        self.assertEqual(version, "0.3.0")  # 0021: the guards fail closed (0020), a minor release
         manifest = json.loads(self.text(".claude-plugin/plugin.json"))
         self.assertEqual(manifest["license"], "AGPL-3.0-or-later")  # the LICENSE file since PR #36
         self.assertIn(version, json.loads(self.text("defaults/scaffold-history.json")))
         log = self.text("CHANGELOG.md")
         section = log.split(f"## [{version}]", 1)[1].split("\n## [", 1)[0]
-        for piece in ("AI-native software engineering framework", "Copyright", "CLA"):
+        for piece in (".aiops/0020-guard-fail-closed/", "G-FAIL-03", "G-FAIL-05", "G-FAIL-06"):
             self.assertIn(piece, section, piece)
+        v021 = log.split("## [0.2.1]", 1)[1].split("\n## [", 1)[0]  # 0019's release keeps its checks
+        for piece in ("AI-native software engineering framework", "Copyright", "CLA"):
+            self.assertIn(piece, v021, piece)
         v020 = log.split("## [0.2.0]", 1)[1].split("\n## [", 1)[0]  # 0018's release keeps its checks
         for piece in ("AGPL-3.0-or-later", "MIT", "Quick start"):
             self.assertIn(piece, v020, piece)
@@ -1337,6 +1340,9 @@ class Docs(unittest.TestCase):
         self.assertEqual(readme.count(f"@v{version}"), 2)  # both marketplace commands
         self.assertIn(f"checkout v{version}\n", readme)
         self.assertIn(f'"ref": "v{version}"', readme)
+        self.assertIn(f"**Status: {version}.**", readme)  # 0021: the status line and its stability promise
+        self.assertIn("stable within 0.3.x", readme)
+        self.assertNotIn("v0.2.1", readme)
         license_ = readme.split("\n## License", 1)[1].split("\n## ", 1)[0]
         for piece in ("AGPL-3.0-or-later", "MIT", "LICENSE"):
             self.assertIn(piece, license_, piece)
