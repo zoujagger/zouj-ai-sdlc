@@ -5,6 +5,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-01
+
+The PreToolUse bash guards fail closed on internal errors (`.aiops/0020-guard-fail-closed/`). A minor release because
+the guards now refuse calls they used to let through when they failed: after the upgrade, an environment that was
+silently failing open (a missing or broken `lib.sh`, an unreadable or unusable pattern list, a path that can't be
+resolved) sees `G-FAIL-03`, `G-FAIL-05` or `G-FAIL-06` blocks, each saying why and what to do. Every intentional
+allow and block is unchanged.
+
 ### Fixed
 - **The PreToolUse bash guards fail closed on internal errors** (`.aiops/0020-guard-fail-closed/`). Claude Code blocks
   a call only on exit 2, and the five bash guards (`guard-bash`, `guard-files`, `guard-read`, `guard-tests`,
@@ -716,7 +724,8 @@ First release as a Claude Code plugin. Earlier history is the `ai-native-sdlc-te
 - `scripts/bootstrap.sh`, `new-intent.sh`, `doctor.sh`, `validate-template.sh` and `run-evals.py` (replaced by `sdlc init`,
   `sdlc new`, `sdlc doctor`, `make check` and `claude plugin eval`). The template-only workflows have moved to the scaffold.
 
-[Unreleased]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.2.0-beta.4...v0.2.0
 [0.2.0-beta.4]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.2.0-beta.3...v0.2.0-beta.4
