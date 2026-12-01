@@ -1,45 +1,62 @@
-"""The port's types: ToolCall in, Decision out (0022 R-1)."""
+"""The port's types: ToolCall in, Decision out (0022 R-1).
 
-from dataclasses import dataclass
-from typing import Optional, Tuple
+Plain immutable classes rather than dataclasses: `dataclasses` imports `inspect`, about 10 ms on every hook start
+(0022 S10).
+"""
 
 
-@dataclass(frozen=True)
-class PathArg:
+class _Frozen:
+    __slots__ = ()
+
+    def __setattr__(self, name, value):
+        raise AttributeError(f"{type(self).__name__} is immutable")
+
+    def _set(self, **fields):
+        for k, v in fields.items():
+            object.__setattr__(self, k, v)
+
+    def __eq__(self, other):
+        return type(other) is type(self) and all(getattr(self, k) == getattr(other, k) for k in self.__slots__)
+
+    def __hash__(self):
+        return hash(tuple(getattr(self, k) for k in self.__slots__))
+
+    def __repr__(self):
+        return f"{type(self).__name__}({', '.join(f'{k}={getattr(self, k)!r}' for k in self.__slots__)})"
+
+
+class PathArg(_Frozen):
     """A path-like argument and its role: `target` (a file read or written), `search-root` (a directory searched) or
     `glob` (a pattern whose tail need not exist)."""
 
-    value: str
-    role: str
+    __slots__ = ("value", "role")
+
+    def __init__(self, value, role):
+        self._set(value=value, role=role)
 
 
-@dataclass(frozen=True)
-class ToolCall:
+class ToolCall(_Frozen):
     """A tool call, normalized by an adapter. `action`: read | search | write."""
 
-    action: str
-    paths: Tuple[PathArg, ...]
-    content: str
-    cwd: str
-    project_root: str
-    plugin_root: str
-    home: str
-    path_dirs: Tuple[str, ...]
-    hook: str
+    __slots__ = ("action", "paths", "content", "cwd", "project_root", "plugin_root", "home", "path_dirs", "hook")
+
+    def __init__(self, action, paths, content, cwd, project_root, plugin_root, home, path_dirs, hook):
+        self._set(
+            action=action, paths=tuple(paths), content=content, cwd=cwd, project_root=project_root,
+            plugin_root=plugin_root, home=home, path_dirs=tuple(path_dirs), hook=hook,
+        )  # fmt: skip
 
 
-@dataclass(frozen=True)
-class Decision:
-    allowed: bool
-    rule_id: Optional[str] = None
-    hook: str = ""
-    reason: str = ""
-    procedure: str = ""
-    notes: Tuple[str, ...] = ()  # lines shown before the block (a path's "can't resolve" reason)
+class Decision(_Frozen):
+    __slots__ = ("allowed", "rule_id", "hook", "reason", "procedure", "notes")
+
+    def __init__(self, allowed, rule_id=None, hook="", reason="", procedure="", notes=()):
+        # notes: lines shown before the block (a path's "can't resolve" reason)
+        self._set(allowed=allowed, rule_id=rule_id, hook=hook, reason=reason, procedure=procedure, notes=tuple(notes))
 
     @classmethod
     def block(cls, rule_id, hook, reason, procedure, notes=()):
-        return cls(False, rule_id, hook, reason, procedure, tuple(notes))
+        return cls(False, rule_id, hook, reason, procedure, notes)
 
     def message(self):
         """The block as the bash guards printed it: notes, `BLOCKED [id] by hook: reason`, `Procedure: …`."""

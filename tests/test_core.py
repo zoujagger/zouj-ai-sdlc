@@ -198,6 +198,10 @@ class Lists(unittest.TestCase):
             ("*", ""), ("*", "a/b"), ("?", "é"), ("[!a]", "/"), ("a\\", "a\\"), ("[a", "[a"), ("[z-a]", "b"),
             ("**", "x"), ("*.pem", "a/b.pem"), (".env*", ".env.local"), ("**/.env", ".env"), ("[[:alpha:]]", "1"),
         ]  # fmt: skip
+        major = int(subprocess.run(["bash", "-c", "echo ${BASH_VERSINFO[0]}"], capture_output=True, text=True).stdout)
+        if major < 4:  # bash 3.2 differs from bash >= 4 on these forms; the core follows bash >= 4 everywhere (0022 S10)
+            atoms = [a for a in atoms if a not in ("\\", "[[=a=]]", "[[.-.]]")]
+            pairs = [(g, s) for g, s in pairs if g != "a\\"]
         for _ in range(4000):
             g = "".join(rnd.choice(atoms) for _ in range(rnd.randint(1, 5)))
             if g.count("*") > 2:
@@ -519,12 +523,21 @@ class Adapter(unittest.TestCase):
             "import io, sys; sys.path.insert(0, sys.argv[1]); sys.stdin = io.StringIO(sys.argv[2])\n"
             "from sdlc_engine.adapters.claude_code import main\n"
             "rc = main(['read'])\n"
-            "print(' '.join(sorted(m for m in sys.modules if m.startswith('sdlc_engine'))))"
+            "print(' '.join(sorted(m for m in sys.modules if m.startswith('sdlc_engine') or m in ('dataclasses', 'inspect', 'typing', 'pathlib'))))"
         )
         payload = '{"tool_name": "Grep", "tool_input": {"pattern": "x", "path": "src"}}'
-        r = subprocess.run([sys.executable, "-I", "-c", code, str(ROOT / "lib"), payload], capture_output=True, text=True)
+        r = subprocess.run([sys.executable, "-I", "-c", code.replace("['read']", "['read']"), str(ROOT / "lib"), payload],
+                           capture_output=True, text=True)  # fmt: skip
         loaded = r.stdout.split()
         self.assertIn("sdlc_engine.core.port", loaded, r.stderr)
         for heavy in ("sdlc_engine.cli", "sdlc_engine.approvals", "sdlc_engine.lifecycle", "sdlc_engine.setup",
                       "sdlc_engine.guards", "sdlc_engine.machine"):  # fmt: skip
+            self.assertNotIn(heavy, loaded)
+        # 0022 S10 (AC-5, latency): a write loads neither the read rule and its scan nor dataclasses/inspect/typing
+        write = '{"tool_name": "Write", "tool_input": {"file_path": "src/x.py", "content": "x"}}'
+        r = subprocess.run([sys.executable, "-I", "-c", code.replace("['read']", "['files']"), str(ROOT / "lib"), write],
+                           capture_output=True, text=True)  # fmt: skip
+        loaded = r.stdout.split()
+        self.assertIn("sdlc_engine.core.rules.files", loaded, r.stderr)
+        for heavy in ("sdlc_engine.core.rules.read", "sdlc_engine.secret_scan", "sdlc_engine.shell", "dataclasses", "inspect", "typing"):
             self.assertNotIn(heavy, loaded)

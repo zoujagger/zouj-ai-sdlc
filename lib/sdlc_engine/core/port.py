@@ -47,17 +47,21 @@ def internal(err, hook):
     )
 
 
-def _default_rules():
-    from .rules import files, read  # imported on use: the rules need the lists and paths modules
+RULES = {"read": "read", "search": "read", "write": "files"}  # action -> module under core.rules
 
-    return {"read": read.decide, "search": read.decide, "write": files.decide}
+
+def _default_rule(action):
+    """The rule for `action`, imported on use: a write never loads the read rule and its secret scan (0022 S10)."""
+    import importlib
+
+    name = RULES.get(action)
+    return importlib.import_module(f"{__package__}.rules.{name}").decide if name else None
 
 
 def decide(call, rules=None):
     """The decision on `call`. `rules` maps an action to its rule function (tests inject their own)."""
     try:
-        table = _default_rules() if rules is None else rules
-        rule = table.get(call.action)
+        rule = _default_rule(call.action) if rules is None else rules.get(call.action)
         if rule is None:
             raise ValueError(f"no rule for the action '{call.action}'")
         return rule(call)

@@ -18,7 +18,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
   - **Stricter:** the credential scan also reads the payload's decoded strings, so a key behind a JSON escape
     (`AKIA…`) is caught; the secret-read scan now applies 0020's list rules (regular file, 1 MiB, no extglob, at
     most two `*`) and bash glob semantics (`[^…]`, `\` escapes), as `guard-read` does.
-  - **Bounded:** a 1 MiB list of two-star patterns against a 4 KB path decides in well under a second (bash: 43-52 s),
+  - **Faster and bounded:** a Read or Write hook takes about 40 ms (bash here: 146 ms and 51 ms); a 1 MiB list of
+    two-star patterns against a 4 KB path decides in about a second (bash: 37 s here, 43-52 s in 0020's review),
     and matching that runs past 20 s blocks with `G-FAIL-06` before the hook could time out.
 
 ## [0.3.0] - 2026-12-01

@@ -9,13 +9,12 @@ cli, approvals, lifecycle or setup, so a hook starts fast.
 import json
 import os
 import sys
-from pathlib import Path
 
 from ..core import port
 from ..core.model import Decision, PathArg, ToolCall
 
 HOOKS = {"read": "guard-read", "files": "guard-files"}
-PLUGIN_ROOT = str(Path(__file__).resolve().parents[3])
+PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
 
 
 def _text(v):
