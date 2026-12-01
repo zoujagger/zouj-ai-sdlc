@@ -274,6 +274,71 @@ class Lists(unittest.TestCase):
             with self.assertRaises(self.lists.errors.ListUnusable):
                 s.match("secret-paths", "src/app.py")
 
+    @staticmethod
+    def wide_lines(n, seed=22):
+        """n legal patterns of 50 bracket ranges ending at U+FFFF (no star, under 256 bytes), each in its own order so
+        `re`'s cache can't help (review round 2 HIGH)."""
+        import random
+
+        rnd = random.Random(seed)
+        pool = [chr(c) for c in range(33, 127) if chr(c) not in "]\\-^![*?"]
+        out = []
+        for _ in range(n):
+            starts = rnd.sample(pool, 50)
+            out.append("[" + "".join(f"{c}-\uffff" for c in starts) + "]Q x\n")
+        return "".join(out)
+
+    def test_wide_range_lists_are_bounded(self):
+        """0022 S15: 600 wide-range patterns decide or block within the deadline (compiling them took ~90 s)."""
+        import time
+
+        self.project(self.wide_lines(600))
+        start = time.monotonic()
+        s = self.lists.ListSet(str(self.plugin), str(self.repo), deadline=2)
+        try:
+            s.match("secret-paths", "src/app.py")
+        except self.lists.errors.ListUnusable:
+            pass
+        self.assertLess(time.monotonic() - start, 4)
+
+    def test_reading_a_list_compiles_nothing(self):
+        """0022 S15: patterns compile on first use, inside the deadline loop; a match at entry k compiles k + 1."""
+        from unittest import mock
+
+        self.project("".join(f"p{k} x\n" for k in range(50)))
+        built = []
+        real = self.lists.Glob
+        with mock.patch.object(self.lists, "Glob", side_effect=lambda g: built.append(g) or real(g)):
+            s = self.lset()
+            s.entries("secret-paths")
+            self.assertEqual(built, [])
+            self.assertEqual(s.match("secret-paths", ".env"), (".env", "dotenv file"))  # the plugin's first line
+            self.assertEqual(built, [".env"])  # entry 0 of the plugin list; nothing else, the project list unread
+
+    def test_plugin_list_matches_before_the_project_list_is_read(self):
+        """0022 S15: as on main, a hit in the shipped list never waits on (or fails on) the project list."""
+        import os
+
+        cfg = self.repo / ".aiops" / "config" / "secret-paths"
+        for make in (lambda: os.mkfifo(cfg), lambda: cfg.write_text("x y\n" * 300000)):
+            with self.subTest():
+                if cfg.exists() or cfg.is_symlink():
+                    cfg.unlink()
+                make()
+                self.assertEqual(self.lset().match("secret-paths", ".env"), (".env", "dotenv file"))
+                with self.assertRaises(self.lists.errors.ListUnusable):
+                    self.lset().match("secret-paths", "src/app.py")  # no shipped hit: the project list is read
+
+    def test_range_cost_does_not_grow_with_width(self):
+        """0022 S15: a bracket range compiles to the probed string's characters, like a POSIX class."""
+        import time
+
+        texts = [line.split()[0] for line in self.wide_lines(100, seed=7).splitlines()]
+        start = time.monotonic()  # compiling is timed too: that is where the per-code-point cost was
+        for g in texts:
+            self.lists.compile_glob(g).match("src/app.py")
+        self.assertLess(time.monotonic() - start, 1)
+
     def test_matching_past_the_deadline_fails_closed(self):
         self.project("*a*b x\n" * 1000)
         s = self.lists.ListSet(str(self.plugin), str(self.repo), deadline=0)

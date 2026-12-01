@@ -1686,9 +1686,10 @@ class PathologicalLists(PluginCopyCase):
         import time
 
         cfg = self.root / ".aiops" / "config"
-        for shape, line in (("over the cap", self.LONG), ("under the cap", self.SHORT)):
+        wide = __import__("test_core").Lists.wide_lines(600)  # 0022 S15: review round 2's wide-range list
+        for shape, text in (("over the cap", self.LONG * 300), ("under the cap", self.SHORT * 300), ("wide ranges", wide)):
             cfg.mkdir(parents=True, exist_ok=True)
-            (cfg / "secret-paths").write_text(line * 300)
+            (cfg / "secret-paths").write_text(text)
             for name, payload in self.calls.items():
                 with self.subTest(name, shape=shape):
                     start = time.monotonic()
@@ -1697,6 +1698,26 @@ class PathologicalLists(PluginCopyCase):
                     self.assertIsNotNone(r, f"{name} still running after 30 s")
                     self.assertEqual(r.returncode, 2, r.stderr[-400:])
                     self.assertLess(took, 20, f"{name} took {took:.1f} s")
+
+
+    def test_shipped_hit_is_fast_with_a_wide_range_list(self):
+        """0022 S15: as on main, a Read or Write of .env matches the shipped list first: under 2 s."""
+        import time
+
+        cfg = self.root / ".aiops" / "config"
+        cfg.mkdir(parents=True)
+        (cfg / "secret-paths").write_text(__import__("test_core").Lists.wide_lines(600))
+        (self.root / ".env").write_text("X=1\n")
+        for name, payload, rid in (
+            ("guard-read.sh", {"tool_name": "Read", "tool_input": {"file_path": ".env"}}, "G-SEC-06"),
+            ("guard-files.sh", {"tool_name": "Write", "tool_input": {"file_path": ".env", "content": "x"}}, "G-SEC-04"),
+        ):
+            with self.subTest(name):
+                start = time.monotonic()
+                r = self.guard(name, payload, timeout=30)
+                self.assertIsNotNone(r, f"{name} still running after 30 s")
+                self.assertId(r, name.removesuffix(".sh"), rid)
+                self.assertLess(time.monotonic() - start, 2)
 
 
 class ParserStatus(PluginCopyCase):
