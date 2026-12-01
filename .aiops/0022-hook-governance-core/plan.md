@@ -48,7 +48,7 @@ exit mapping the shell adapters copy); the `PluginCopyCase` harness (`tests/test
   - **Test first:** the parity test is green against today's scripts (the baseline), and red when one entry's
     expected rule is altered by hand (shown once, not committed).
   - Covers: AC-2
-- [ ] **S2**: Add the port: `ToolCall`, `Decision`, `decide`, the message renderer.
+- [x] **S2**: Add the port: `ToolCall`, `Decision`, `decide`, the message renderer.
   - **Files:**
     - `tests/test_core.py` (create): `Decision` rendering is byte-equal to today's two-line block format; `decide`
       turns an exception inside a rule into a `G-FAIL-05` block naming the cause; an AST check that no module under
@@ -166,3 +166,4 @@ exit mapping the shell adapters copy); the `PluginCopyCase` harness (`tests/test
 ## Deviation log
 | Date | Step | Deviation from plan | Reason | Commit |
 |---|---|---|---|---|
+| 2026-12-01 | S2 | Added `core/errors.py` (`ListUnusable`, `PathUnresolvable`), and `short()` lives in `core/model.py` instead of S4's `core/paths.py` | The port renders list and path failures as today's G-FAIL-06/05 blocks, so it needs the error types and `short()` before S3/S4 exist; S4 imports `short` from `model` | S2 green commit |
