@@ -5,6 +5,22 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 ## [Unreleased]
 
+### Changed
+- **The read and file guards decide in a harness-neutral Python core** (`.aiops/0022-hook-governance-core/`). The
+  rules of `guard-read` (Read, Grep, Glob) and `guard-files` (Edit, MultiEdit, Write, NotebookEdit), their path
+  resolution and their pattern lists moved from bash into `lib/sdlc_engine/core/`, behind one port,
+  `core.decide(ToolCall) -> Decision`. A Claude Code adapter (`lib/sdlc_engine/adapters/claude_code.py`) turns the hook
+  JSON into a `ToolCall`, so another coding agent will need an adapter, not another copy of the rules.
+  - **python3 >= 3.9 is now required for Read, Grep, Glob, Edit and Write calls**, in every repo with the plugin
+    enabled (it already was for Bash). Without it, or with a python3 that fails, both guards block with `G-FAIL-04`.
+  - **Same decisions:** a corpus of 217 calls recorded from the bash guards replays with the same exit status, rule id
+    and message. `guard-read.sh` and `guard-files.sh` are now 17-line fail-closed adapters (no `lib.sh`, no jq).
+  - **Stricter:** the credential scan also reads the payload's decoded strings, so a key behind a JSON escape
+    (`AKIA…`) is caught; the secret-read scan now applies 0020's list rules (regular file, 1 MiB, no extglob, at
+    most two `*`) and bash glob semantics (`[^…]`, `\` escapes), as `guard-read` does.
+  - **Bounded:** a 1 MiB list of two-star patterns against a 4 KB path decides in well under a second (bash: 43-52 s),
+    and matching that runs past 20 s blocks with `G-FAIL-06` before the hook could time out.
+
 ## [0.3.0] - 2026-12-01
 
 The PreToolUse bash guards fail closed on internal errors (`.aiops/0020-guard-fail-closed/`). A minor release because

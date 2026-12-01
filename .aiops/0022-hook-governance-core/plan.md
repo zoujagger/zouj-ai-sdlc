@@ -119,7 +119,7 @@ exit mapping the shell adapters copy); the `PluginCopyCase` harness (`tests/test
     decision: its recorded expectation is updated in the same commit, and the payload and reason go in the Deviation
     log and the CHANGELOG entry (zoujagger, 2026-12-01). A looser decision is never accepted.
   - Covers: AC-2, AC-3, AC-5
-- [ ] **S9**: Document the core.
+- [x] **S9**: Document the core.
   - **Files:**
     - `tests/test_cli.py` (modify, `Docs`): `docs/architecture.md` names `core.decide` and `adapters/claude_code.py`;
       `defaults/rules.md`'s `G-FAIL-04` names guard-read and guard-files; the CHANGELOG's `[Unreleased]` says python3

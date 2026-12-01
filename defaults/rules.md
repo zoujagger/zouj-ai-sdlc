@@ -252,9 +252,11 @@ Why: a guard that crashes must never silently allow.
 Instead: tell the human; they fix the plugin or run `/plugin disable zouj-ai-sdlc`.
 
 ## G-FAIL-02
-Why: without jq or python3, or when the one it found fails (the message gives its exit status), the hook can't read
-the call, so it blocks rather than allow blindly.
-Instead: install jq (or python3); if one is installed, tell the human so they can check that it works.
+Why: the hook can't read the call, so it blocks rather than allow blindly. In `guard-bash`, `guard-tests` and
+`guard-deploy`: no jq or python3, or the one it found fails (the message gives its exit status). In `guard-read` and
+`guard-files` (the Python core's adapter, 0022): the hook input isn't a valid JSON object (the message names the error).
+Instead: install jq (or python3); if one is installed, tell the human so they can check that it works and that the hook
+input is valid JSON.
 
 ## G-FAIL-03
 Why: the secret-read scan couldn't run, so it blocks rather than allow blindly. That includes a `secret-paths` list it
@@ -263,14 +265,18 @@ can't use: the plugin's own `defaults/secret-paths` missing or not a regular fil
 Instead: install python3 >= 3.9; tell the human if it is installed, or so they fix or restore the list.
 
 ## G-FAIL-04
-Why: the state engine couldn't run, so the gate guard blocks rather than allow blindly.
+Why: the Python engine couldn't run, so the guard blocks rather than allow blindly: the gate guard (`engine.sh`), and
+since 0022 `guard-read` and `guard-files`, whose rules live in the engine's core. No python3, a python3 that exits with
+anything but 0 or 2 (a crash, a syntax error on a version below 3.9, a broken plugin), or a missing adapter module.
 Instead: tell the human; they fix the plugin (python3 >= 3.9) or run `/plugin disable zouj-ai-sdlc`.
 
 ## G-FAIL-05
-Why: a bash guard stopped on an unexpected error (a failing or missing command, an unset variable, a missing or
+Why: in `guard-read` and `guard-files` (0022): the core failed internally (the message names the exception, for example
+an unset HOME), a path can't be resolved (the causes below), or the guard was stopped by a signal. In the bash guards:
+a bash guard stopped on an unexpected error (a failing or missing command, an unset variable, a missing or
 broken `lib.sh`), exited 0 without explicitly allowing the call (`_guard_allow`; Bash 3.2 reports some fatal shell
 errors as status 0), ended with exit 2 without printing a block (a tool such as `grep` or `jq` exiting 2 under
-`set -e`; also the credential scan's own `grep` failing), was stopped by a signal (TERM, INT, HUP), refused a word of
+`set -e`), was stopped by a signal (TERM, INT, HUP), refused a word of
 a command over 4096 bytes under the test lock, refused a command over 65536 bytes (`guard-deploy`), or couldn't
 resolve the path it checks (a symlink loop, a parent that isn't a searchable directory, a newline, a link under `/proc` whose target depends on the process
 that reads it, a path whose resolved form reaches 1024 bytes, an input of more than 4096 bytes, or a path whose link
@@ -287,7 +293,8 @@ readable regular file: it can't be read (permissions), is a FIFO, a device or a 
 it holds an extglob operator (`?(`, `*(`, `+(`, `@(`, `!(`, comments included), which bash matches even with
 `shopt extglob` off and can backtrack on until the hook times out, or a pattern with more than two `*`, on which Bash
 3.2 (stock macOS) backtracks the same way, and when the plugin's own `defaults/<list>` is
-missing (a partial install or a wrong `CLAUDE_PLUGIN_ROOT`). Reading it as "no patterns", or waiting on it until the
+missing (a partial install or a wrong `CLAUDE_PLUGIN_ROOT`). In `guard-read`, `guard-files` and the secret-read scan (the Python core, 0022) also when
+matching a list takes longer than 20 s, so the guard blocks before its hook could time out. Reading it as "no patterns", or waiting on it until the
 hook times out, would let calls through that the list was meant to stop, so the guard blocks instead. An absent
 optional (project) list still means no rule.
 Instead: tell the human; they replace the list with a readable regular file under 1 MiB without extglob operators

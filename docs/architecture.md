@@ -6,7 +6,8 @@ Claude Code session
  ├─ UserPromptSubmit ─────▶ sdlc hook prompt         → "Plan Approved NNNN" ⇒ approvals.approve() ⇒ commit
  │                                                     "/zouj-ai-sdlc:setup <p>" ⇒ setup.set_first_profile() ⇒ commit
  ├─ PreToolUse Bash ──────▶ guard-bash.sh · guard-deploy.sh · sdlc hook pre-bash   (exit 2 = block)
- ├─ PreToolUse Edit|Write ▶ guard-files.sh · guard-tests.sh · sdlc hook pre-edit
+ ├─ PreToolUse Edit|Write ▶ guard-files.sh* · guard-tests.sh · sdlc hook pre-edit
+ ├─ PreToolUse Read|Grep|Glob ▶ guard-read.sh*
  ├─ PostToolUse Edit|Write▶ sdlc hook post-edit (schema) · post-edit-format.sh (make format/lint)
  └─ Stop ─────────────────▶ stop-verify.sh (make check; releases the /fix test lock)
 
@@ -23,7 +24,36 @@ lib/sdlc_engine/
   setup.py       guided setup: preflight, plan, profiles, human steps; set_first_profile() for the typed setup command
   migrations.py  migrations upgrade lists (legacy-approvals: human-only)
   cli.py         `sdlc` commands and the hook dispatcher
+  secret_scan.py the always-on secret-read scan (shell words, Grep/Glob roots and globs)
+  core/          the harness-neutral governance core (0022): port.py core.decide(ToolCall) → Decision, the only entry
+                 point; model.py ToolCall, Decision; lists.py the pattern-list reader and bash-compatible matcher;
+                 paths.py real_path/lexical_path; rules/read.py, rules/files.py
+  adapters/      one per coding agent: claude_code.py turns the hook JSON into a ToolCall and a Decision into exit 0/2
+
+* a thin fail-closed shell adapter: it runs adapters/claude_code.py with /usr/bin/python3 -I and passes 0 or 2 through;
+  anything else, no python3 or a signal blocks (G-FAIL-04/05). The other guard-*.sh move onto the core in 0023.
 ```
+
+## The governance core (ports and adapters)
+```mermaid
+flowchart LR
+  H[harness payload] --> A[adapter: adapters/claude_code.py] --> T[ToolCall]
+  T --> P[core.decide] --> R[rules/read.py, rules/files.py]
+  R --> L[core/lists.py, core/paths.py, secret_scan.py]
+  P --> D[Decision] --> A
+```
+- **One source of truth.** A rule decides on a normalized `ToolCall` (an action, its paths with their roles, the
+  content, the roots, home and PATH directories), never on a harness payload: no module under `core/` reads
+  `tool_input`, a `CLAUDE_*` variable or the environment (a test checks it). Supporting another coding agent means
+  another adapter, not another copy of the rules (intent 0024).
+- **Fail closed at every layer.** A rule's list or path failure is `G-FAIL-06`/`G-FAIL-05`, anything a rule raises is
+  `G-FAIL-05`, bad hook JSON is `G-FAIL-02`, and the shell adapter blocks on every status but 0 and 2 (`G-FAIL-04`)
+  and on TERM, INT and HUP (`G-FAIL-05`).
+- **Bounded.** Paths keep 0020's limits (4096-byte input, 1024-byte candidates, 8192 bytes of link targets, 40 links,
+  no `/proc` links). The matcher splits a glob at its stars into fixed-width segments and never backtracks; past 20 s
+  of matching a list counts as unusable, so a guard blocks before Claude Code's hook timeout would let the call through.
+- **Same decisions.** `tests/fixtures/guard-corpus.json`, recorded from the bash guards before the move, replays through
+  the adapters with the same exit status, rule id and message.
 
 ## Design choices
 - **Derived state, Markdown as the source of truth.** Humans read and edit the artifacts, machines validate them.
@@ -63,8 +93,8 @@ lib/sdlc_engine/
 | The agent removes or rewrites `.aiops/` | `.aiops`, intent folders and their contents can't be a shell target (`rm`, `mv`, `cp`, git rm/mv/checkout/restore, `tar -x`/`unzip` into them, `find -delete` with `-name`/`-iname`/`-path`/`-ipath`) in any state. Targets are brace-expanded, and `VAR=value` set earlier in the command is substituted. Patches (`git apply`/`am`, `patch`) are read at every `-pN` strip level and under `--directory`/`-d`; piped patches are refused. A git-tracked `.aiops/` counts as initialized even if deleted | none for the parsed forms |
 | The agent deletes a protected tree, or brings protected config in from elsewhere | **G-FILE-05**: a delete or move target (`rm`, `rmdir`, `unlink`, `shred`, `mv` sources, an unfiltered `find -delete`) that is the repo, a directory above it or above home, or a directory holding a protected-paths glob or a git-tracked protected or secret file. **G-FILE-06**: `tar -x`/`unzip` into the repo are judged by their member names (stdlib `tarfile`/`zipfile`); `git stash pop/apply`, `git merge/rebase <ref>` and `git cherry-pick` by the paths they bring in; a change to `.aiops/config*`, install-state, `.claude/settings.json` or a protected path is refused unless it comes from main (`origin/<main>`). `git pull` off main is refused: it can't be inspected before it fetches. Wrappers (`nice`, `timeout 5`, `sudo -u x`, …), nested commands (`sh -c`, `trap`, `coproc`, `watch`, `parallel`, `flock -c`, `find -exec`, rebase `--exec`, git aliases), option values, every merge operand, cherry-pick ranges, `--strip-components`, link members, filtered and negated `find`, `pushd`, symlinks made in the same command, `rsync --delete`/`--remove-source-files`, and archives or refs changed earlier in the same command are seen through or refused | dynamic command words (`x=env; $x`) and interpreter writes aren't parsed; untracked secrets below a deleted directory aren't walked; other archivers (`bsdtar`, `7z`) aren't parsed; "main" is trusted by its local refs (merges from it, and cherry-picks of commits already on it), which the agent could move (CI reads config from the base branch). Still open: see [Known gaps (intent 0006)](#known-gaps-intent-0006) |
 | A copied approved folder opens a gate for another intent | gates require front-matter `id` == folder id, and `id` is immutable | none |
-| The engine can't start (python missing, a broken schema) | `hooks/engine.sh` maps any non-0/2 exit of a `pre-*` guard to a block (fail closed) | none |
-| Secrets read into the session | `guard-read.sh` (Read/Grep/Glob) and `secret_scan.py` (every word of every shell command, `$(…)` included, after `~`/`$HOME`/glob expansion and `cd` tracking) block `defaults/secret-paths` in **every** repo. Recursive readers and Grep/Glob are refused on a directory that directly holds a secret directory. Edit/Write and shell writes outside the repo are checked against `secret-paths` too, in every repo. The scaffold ships `.claude/settings.json` deny rules | interpreter reads aren't parsed; a secret directory two or more levels below a recursive read's root, and secret *files* (a root `.env`) under a recursive `grep -r .`; Grep inside the repo relies on `.gitignore`; variables other than `$HOME` |
+| The engine can't start (python missing, a broken schema) | `hooks/engine.sh` maps any non-0/2 exit of a `pre-*` guard to a block (fail closed); `guard-read.sh` and `guard-files.sh` do the same for the core's adapter (`G-FAIL-04`), so python3 >= 3.9 is required for Read, Grep, Glob, Edit and Write | none |
+| Secrets read into the session | `guard-read.sh` (Read/Grep/Glob, decided by the core: `core/rules/read.py`, 0022) and `secret_scan.py` (every word of every shell command, `$(…)` included, after `~`/`$HOME`/glob expansion and `cd` tracking) block `defaults/secret-paths` in **every** repo. Recursive readers and Grep/Glob are refused on a directory that directly holds a secret directory. Edit/Write and shell writes outside the repo are checked against `secret-paths` too, in every repo. The scaffold ships `.claude/settings.json` deny rules | interpreter reads aren't parsed; a secret directory two or more levels below a recursive read's root, and secret *files* (a root `.env`) under a recursive `grep -r .`; Grep inside the repo relies on `.gitignore`; variables other than `$HOME` |
 | Safety off in unrelated repos | secret reads, force-push, history rewrite and prod-deploy guards, and Edit/Write of secrets, the toolchain and the installed plugin are always on. Only the SDLC gates wait for `sdlc init` | interpreter writes (`python -c`) and the other forms static parsing misses; signing and the CI audit keep such tampering from opening a gate silently |
 | The agent edits its own instructions in states 1-3 | the read-only exemption covers docs, README, CHANGELOG, CONTRIBUTING and SECURITY only. CLAUDE.md, REVIEW.md, `skills/` and `agents/` are locked | per-repo `readonly-exempt` can widen it. It's human-owned |
 | An unpinned plugin in privileged CI jobs | the scaffold fetches the plugin at `ZOUJ_SDLC_REF` (`v<version>` from `sdlc init`) and loads it with `--plugin-dir` | a mutable tag. Pin a full sha |
