@@ -2285,6 +2285,33 @@ class SecretScanLists(PluginCopyCase):
         self.assertIn("isn't a regular file", r.stderr)
         self.assertIn("a secret-paths list that can't be used", r.stderr)  # the Procedure names this cause too
 
+    def test_scan_applies_the_list_rules(self):
+        """0022 S5 (R-5): the scan reads secret-paths with the core's reader, so 0020's list rules hold for it too."""
+        project = self.root / ".aiops" / "config" / "secret-paths"
+        project.parent.mkdir(parents=True, exist_ok=True)
+        for why, text in (
+            ("over 1 MiB", "x y\n" * 300000),
+            ("an extglob operator", "?(a|b) x\n"),
+            ("three stars", "*a*b*c x\n"),
+        ):
+            with self.subTest(why):
+                project.write_text(text)
+                self.assertId(self.bash("cat README.md"), "zouj-ai-sdlc", "G-FAIL-03")
+
+    def test_scan_matches_as_bash_does(self):
+        """0022 S5 (R-5): a project glob with `[^…]` or `\\` matches in the scan as it does in guard-read (bash)."""
+        project = self.root / ".aiops" / "config" / "secret-paths"
+        project.parent.mkdir(parents=True, exist_ok=True)
+        (self.root / "src").mkdir(exist_ok=True)
+        (self.root / "src" / "app.py").write_text("x\n")
+        self.assertEqual(self.bash("cat src/app.py").returncode, 0)  # control
+        for glob in ("src/[^b]pp.py", "src/a\\pp.py"):
+            with self.subTest(glob):
+                project.write_text(f"{glob} custom\n")
+                self.assertId(self.bash("cat src/app.py"), "guard-bash", "G-SEC-03")
+                g = self.guard("guard-read.sh", {"tool_name": "Read", "tool_input": {"file_path": "src/app.py"}})
+                self.assertId(g, "guard-read", "G-SEC-06")
+
 
 class RealPath(PluginCopyCase):
     """0020 S6 (AC-6): `real_path` in lib.sh resolves paths without GNU `realpath -m` (BusyBox and macOS lack it) and
