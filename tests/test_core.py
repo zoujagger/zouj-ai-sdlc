@@ -2,6 +2,7 @@
 file rules, and the Claude Code adapter."""
 
 import ast
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -1593,7 +1594,7 @@ BASH_MUTATIONS = (
 )  # fmt: skip
 
 
-def _bash_generated(seeds, rnd, n):
+def _bash_generated(seeds, rnd, n, mutations=BASH_MUTATIONS):
     """n commands: a seed (or two joined), then up to three random insertions, deletions or replacements."""
     out = []
     for _ in range(n):
@@ -1604,13 +1605,47 @@ def _bash_generated(seeds, rnd, n):
             i = rnd.randint(0, len(s))
             op = rnd.random()
             if op < 0.5:
-                s = s[:i] + rnd.choice(BASH_MUTATIONS) + s[i:]
+                s = s[:i] + rnd.choice(mutations) + s[i:]
             elif op < 0.75:
                 s = s[:i] + s[i + rnd.randint(1, 3):]
             else:
-                s = s[:i] + rnd.choice(BASH_MUTATIONS) + s[i + 1:]
+                s = s[:i] + rnd.choice(mutations) + s[i + 1:]
         out.append(s)
     return out
+
+
+# 0023 S16: near misses and hits of re_cred_print's gcloud alternative, for its scanner's differential against bash
+GCLOUD_SEEDS = (
+    "gcloud auth print-access-token", "gcloud auth application-default print-identity-token", "gcloud auth print-token",
+    "gcloud auth print--token", "gcloud auth printtoken", "gcloud auth list; print-token", "gcloud auth x|print-token",
+    "gcloud auth print-x.token", "gcloud auth print-Token", "gcloud auth print-tok en", "gcloud authprint-token",
+    "gcloud auth gcloud auth print-print-token", "xgcloud auth print-tokenx", "gcloud auth print-a-b-token-c",
+    "print-token gcloud auth ", "gcloud auth & print-token", "gcloud auth print-é-token", "gcloud auth  print-token",
+)  # fmt: skip
+GCLOUD_MUTATIONS = BASH_MUTATIONS + ("print-", "token", "gcloud auth ", "-", "a", "T", "_", ".", "print-tok")
+_GROWTH_CLASS = re.compile(r"\[\^?\]?[^\]]*\]")
+_GROWTH_PROBES = " x-a/A*$:_+.;"
+
+
+def _growth_units(regex):
+    """(literals, gap units) of a pattern: its literal runs between metacharacters (and without their spaces), and up
+    to two characters each of its bracket classes (and of `.*`) matches."""
+    text = _GROWTH_CLASS.sub("\x00", regex.replace("\\.", ".").replace("\\$", "$"))
+    lits = set()
+    for piece in re.split(r"[\x00()|*+?^$]", text):
+        if piece.strip():
+            lits.update((piece, piece.strip()))
+    gaps = set()
+    for cls in _GROWTH_CLASS.findall(regex):
+        gaps.update([ch for ch in _GROWTH_PROBES if re.fullmatch(cls, ch)][:2])
+    if ".*" in regex:
+        gaps.update(" x")
+    return sorted(lits), sorted(gaps)
+
+
+def _growth_forms(a, b, size):
+    """The two two-unit repeats of `size` characters: interleaved (`abab…`) and in two phases (`aa…bb…`)."""
+    return ((a + b) * (size // len(a + b)), a * (size // 2 // len(a)) + b * (size // 2 // len(b)))
 
 
 def _script_text(path, marker):
@@ -2039,6 +2074,144 @@ class BashRule(unittest.TestCase):
         t = time.monotonic()
         self.assertTrue(self.decide(fx, cmd).allowed)
         self.assertLess(time.monotonic() - t, 5)
+
+    def test_regex_growth_is_bounded(self):
+        """0023 S16 (review HIGH 1): every constant, on two-unit repeats of its literal tokens and its gap classes'
+        characters (and the review's `gcloud auth `×k + `print-`×2k), takes at 8 KB at most 5× its 4 KB time (best of
+        five, up to three tries; a quadratic pattern gives 4×, a cubic one 8×) and under 0.5 s."""
+        import time
+
+        def took(fn, s, k=1):
+            out = float("inf")
+            for _ in range(k):
+                t = time.perf_counter()
+                fn(s)
+                out = min(out, time.perf_counter() - t)
+            return out
+
+        slow, n = [], 0
+        for name, regex in self.bash.REGEXES.items():
+            lits, gaps = _growth_units(regex)
+            units = lits + gaps
+            pairs = {(a, b) for a in lits for b in units} | {(b, a) for a in lits for b in units}
+            if name == "re_cred_print":
+                pairs.add(("gcloud auth ", "print-print-"))  # the review's payload: k units, then 2k
+
+            def fn(s, name=name):
+                return self.bash._m(name, s)
+
+            for a, b in sorted(pairs):
+                for i, s4 in enumerate(_growth_forms(a, b, 4096)):
+                    n += 1
+                    if took(fn, s4) < 0.001:  # too fast to grow past the bound at 64 KB
+                        continue
+                    s8 = _growth_forms(a, b, 8192)[i]
+                    d8 = took(fn, s8)
+                    d4 = took(fn, s4)
+                    for _ in range(3 if d8 < 0.5 else 0):  # a quadratic one is ~4×: up to three tries past the noise
+                        d8, d4 = took(fn, s8, 5), took(fn, s4, 5)
+                        if d8 <= 5 * max(d4, 0.001):
+                            break
+                    if d8 >= 0.5 or d8 > 5 * max(d4, 0.001):
+                        slow.append(f"{name} {a!r}+{b!r} form {i}: 4 KB {d4:.3f} s, 8 KB {d8:.3f} s")
+        self.assertGreater(n, 2000)
+        self.assertEqual(slow, [])
+
+    def test_cred_print_gcloud_is_linear(self):
+        """0023 S16 (review HIGH 1): the review's payload at 64 KB through decide is blocked by G-ENV-01, the rule
+        `gh auth token` reaches on main, in under 1 s of CPU (best of two), in a child with a 60 s hang guard."""
+        import json
+        import subprocess
+
+        k = 2700
+        cmd = "gcloud auth " * k + "print-" * (2 * k) + "x; gh auth token"
+        self.assertTrue(64000 < len(cmd) <= 65536)
+        fx = self.fx()
+        child = (
+            "import json, sys, time\n"
+            "a = json.load(sys.stdin)\n"
+            "sys.path.insert(0, a['lib'])\n"
+            "from sdlc_engine.core import model, port\n"
+            "c = model.ToolCall(action='shell', paths=(), content=a['cmd'], cwd=a['root'], project_root=a['root'],\n"
+            "    plugin_root=a['plugin'], home=a['home'], path_dirs=(), hook='guard-bash', tool='Bash')\n"
+            "best = None\n"
+            "for _ in range(2):\n"
+            "    t = time.process_time()\n"
+            "    d = port.decide(c)\n"
+            "    took = time.process_time() - t\n"
+            "    best = took if best is None else min(best, took)\n"
+            "print(json.dumps({'rule': d.rule_id, 'took': best}))\n"
+        )
+        args = {"lib": str(ROOT / "lib"), "cmd": cmd, "root": str(fx.root), "plugin": str(ROOT), "home": str(fx.home)}
+        try:
+            r = subprocess.run(
+                [sys.executable, "-I", "-c", child], input=json.dumps(args), capture_output=True, text=True, timeout=60,
+            )  # fmt: skip
+        except subprocess.TimeoutExpired:
+            self.fail("decide still ran after 60 s on the 64 KB payload")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = json.loads(r.stdout)
+        self.assertEqual(out["rule"], "G-ENV-01")
+        self.assertLess(out["took"], 1.0)
+
+    def test_gcloud_equals_bash(self):
+        """0023 S16: the gcloud alternative's linear scanner, and the whole re_cred_print as decide evaluates it, equal
+        bash's `[[ =~ ]]` (`C`, `C.UTF-8`) on the corpus commands and 5,000 generated ones, in both directions."""
+        import random
+        from concurrent.futures import ThreadPoolExecutor
+
+        b = self.bash
+        self.assertIn("|" + b.GCLOUD_REGEX + "|", b.REGEXES["re_cred_print"])
+        generated = _bash_generated(GCLOUD_SEEDS, random.Random(16023), self.GENERATED, GCLOUD_MUTATIONS)
+        lines = self.corpus_lines() + generated
+        jobs = [(rx, loc) for rx in (b.GCLOUD_REGEX, b.REGEXES["re_cred_print"]) for loc in ("C", "C.UTF-8")]
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            said = list(pool.map(lambda j: _bash_says(j[0], lines, j[1]), jobs))
+        for (rx, locale), rcs in zip(jobs, said):
+            ours = b.gcloud_scan if rx == b.GCLOUD_REGEX else (lambda s: b._m("re_cred_print", s))
+            with self.subTest(regex=rx[:40], locale=locale):
+                self.assertEqual(len(rcs), len(lines))
+                self.assertNotIn(2, rcs)
+                diffs = [(line, rc) for line, rc in zip(lines, rcs) if (rc == 0) != ours(line)]
+                self.assertEqual(diffs[:5], [], f"{len(diffs)} disagreements (rc 0: bash matches)")
+        hits = sum(map(b.gcloud_scan, generated))
+        self.assertGreater(hits, self.GENERATED // 50)  # the generated commands reach both outcomes
+        self.assertLess(hits, self.GENERATED - self.GENERATED // 50)
+
+    def test_command_bound(self):
+        """0023 S16 (R-11, stricter): a whitespace-folded command over 65,536 bytes is G-FAIL-05 before any pattern or
+        the secret scan runs (as guard-deploy's bound); one of 65,536 bytes is decided as before."""
+        from unittest import mock
+
+        from sdlc_engine import secret_scan
+
+        want = self.msg(
+            "G-FAIL-05", "the command is too long to check (over 65536 bytes), so it fails closed.",
+            "split the command, or write long content to a file with the Write tool first.",
+        )  # fmt: skip
+        over = (
+            "rm -rf / ; echo " + "a" * 65536,  # the first pattern matches: the bound still comes first
+            "echo " + "é" * 32766,  # 65,537 bytes in 32,771 characters
+            "echo " + "a \t" * 32766,  # 98,303 bytes, folded to 65,537
+        )
+        at = (
+            ("echo " + "a" * 65531, None),
+            ("rm -rf / ; echo " + "a" * 65520, "G-BASH-02"),
+            ("echo" + " \t" * 40000 + "x", None),  # 80,005 bytes, 6 once folded
+            ("echo " + "a" * 65531 + "\n" * 9, None),  # bash's `$(…)` drops the trailing newlines
+        )
+        for setup in ("plain", "init"):
+            fx = self.fx(setup)
+            with mock.patch.object(secret_scan, "check_shell", side_effect=AssertionError("scanned")), mock.patch.object(
+                self.bash, "_m", side_effect=AssertionError("matched")
+            ):  # fmt: skip
+                for cmd in over:
+                    with self.subTest(setup=setup, cmd=cmd[:20], size=len(cmd)):
+                        self.assertEqual(self.decide(fx, cmd).message(), want)
+            for cmd, rule in at:
+                with self.subTest(setup=setup, cmd=cmd[:20], size=len(cmd)):
+                    self.assertEqual(self.decide(fx, cmd).rule_id, rule)
+        self.assertEqual(self.bash.MAX_BYTES, 65536)
 
     def test_corpus_through_the_rule(self):
         """Each recorded guard-bash payload, mapped as the adapter will (S7), gives the recorded decision. G-FAIL-02

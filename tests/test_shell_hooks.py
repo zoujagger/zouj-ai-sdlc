@@ -1220,6 +1220,21 @@ class GlobBound(PluginCopyCase):
         self.assertEqual(r.returncode, 0, r.stderr)
 
 
+class BashBounds(GlobBound):
+    """0023 S16 (review HIGH 1): guard-bash decides the review's 26 KB payload in bounded time. On the branch before
+    S16, re_cred_print's gcloud alternative took 72.5 s (cubic in Python's `re`), past Claude Code's 60 s hook timeout,
+    so the `gh auth token` behind it ran."""
+
+    test_huge_and_deep_globs_block_fast = test_a_normal_glob_is_allowed = None  # GlobBound's own tests run there
+
+    def test_review_payload_blocks_fast(self):
+        k = 1100
+        r, took = self.bash("gcloud auth " * k + "print-" * (2 * k) + "x; gh auth token")
+        self.assertIsNotNone(r, "guard-bash still ran after 60 s")
+        self.assertLess(took, 10, f"{took:.1f} s: {r.stderr}")
+        self.assertId(r, "guard-bash", "G-ENV-01")
+
+
 class GuardFailClosed(PluginCopyCase):
     """0020 S1 (F8): an unexpected exit of a PreToolUse bash guard (anything but 0 or 2, which Claude Code would treat as
     a non-blocking error and let the call through) becomes exit 2 with G-FAIL-05."""
