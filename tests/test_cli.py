@@ -1312,6 +1312,13 @@ class Docs(unittest.TestCase):
         self.assertIn("not a string", fail02)
         for piece in ("notebook_path", "~user"):
             self.assertIn(piece, unreleased, piece)
+        # 0022 S16 (review round 2): the bound is stated as the code gives it
+        bounded = arch.split("- **Bounded.**", 1)[1].split("\n- **", 1)[0]
+        for text, where in ((unreleased, "CHANGELOG"), (bounded, "architecture")):
+            self.assertNotIn("whatever the list's size or pattern shape", text, where)
+            for piece in ("before every entry", "compil", "tokenizer"):
+                self.assertIn(piece, text, f"{where}: {piece}")
+        self.assertIn("compil", fail06)
 
     def test_changelog_has_the_release(self):
         """0007 AC-19: the release section names both intents, and every pin in the shipped docs matches plugin.json."""

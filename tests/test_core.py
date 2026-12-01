@@ -256,11 +256,16 @@ class Lists(unittest.TestCase):
 
     def test_no_segment_uses_a_python_loop(self):
         """0022 S11: a bracket expression with a POSIX class runs in `re` too (no per-character predicate loop)."""
-        for g in ("*[[:print:]]???x*", "[![:alpha:]]a*", "*[[:upper:][:digit:]_]*", "?[[:space:]]"):
+        import re
+
+        probe = "ab/É" * 50
+        for g in ("*[[:print:]]???x*", "[![:alpha:]]a*", "*[[:upper:][:digit:]_]*", "?[[:space:]]", "*[a-\uffff]?b*", "[!x-z]*"):
             with self.subTest(g):
                 glob = self.lists.compile_glob(g)
-                glob.match("ab" * 50)
-                self.assertTrue(all(getattr(seg, "preds", None) is None for seg in glob.segs), g)
+                glob.match(probe)
+                for seg in glob.segs:  # 0022 S16: positive, so a Python loop under any name fails it
+                    if seg.literal is None:
+                        self.assertIsInstance(seg._rx(probe), re.Pattern, g)
 
     def test_deadline_is_read_before_every_entry(self):
         """0022 S11: under 1024 entries the deadline was read only at entry 0; a fake clock that advances one second
@@ -560,6 +565,19 @@ class Rules(unittest.TestCase):
             d = port.decide(model.ToolCall("read", [arg("~someone/.ssh/id_rsa", "target")], "", str(self.repo),
                                            str(self.repo), str(self.plugin), str(self.home), (), "guard-read"))  # fmt: skip
             self.assertRule(d, "G-SEC-06")
+
+    def test_scan_expands_tilde_with_the_calls_home(self):
+        """0022 S16 (review round 2 MINOR): the read rule's scan expands `~` with `call.home`, not the process HOME."""
+        import os
+        from unittest import mock
+
+        elsewhere = self.home.parent / "process-home"
+        elsewhere.mkdir()
+        root = model.PathArg(str(self.home), "search-root", "~")
+        with mock.patch.dict(os.environ, {"HOME": str(elsewhere)}):
+            d = port.decide(model.ToolCall("search", [root], "", str(self.repo), str(self.repo), str(self.plugin),
+                                           str(self.home), (), "guard-read"))  # fmt: skip
+        self.assertRule(d, "G-SEC-03")  # call.home holds .ssh; the process HOME doesn't
 
     def test_plugin_as_the_repo_is_not_the_installed_plugin(self):
         import shutil
