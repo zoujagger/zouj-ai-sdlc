@@ -439,3 +439,92 @@ class Rules(unittest.TestCase):
 
     def test_unset_home_fails_closed(self):
         self.assertRule(self.write("/tmp/outside-the-repo/x", home=""), "G-FAIL-05")
+
+
+class Adapter(unittest.TestCase):
+    """S7 (AC-2, AC-3): the Claude Code adapter: hook JSON → ToolCall → decide() → exit status and stderr."""
+
+    def test_corpus_through_the_adapter(self):
+        import json
+        from concurrent.futures import ThreadPoolExecutor
+
+        sys.path.insert(0, str(ROOT / "tests"))
+        import guard_corpus
+
+        entries = json.loads(guard_corpus.FIXTURE.read_text())
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(lambda e: guard_corpus.run_case(e, via="adapter"), entries))
+        for e, (rc, rule, err) in zip(entries, results):
+            with self.subTest(e["id"], payload=e.get("payload") or e.get("raw")):
+                self.assertEqual((rc, rule), (e["rc"], e["rule"]), err)
+                if e["rule"] != "G-FAIL-02":
+                    self.assertEqual(err, e["stderr"])
+
+    def run_main(self, name, stdin, env=None):
+        import io
+        from unittest import mock
+
+        from sdlc_engine.adapters import claude_code
+
+        err = io.StringIO()
+        with mock.patch.object(sys, "stdin", io.StringIO(stdin)), mock.patch.object(sys, "stderr", err):
+            with mock.patch.dict("os.environ", env or {}, clear=False):
+                rc = claude_code.main([name])
+        return rc, err.getvalue()
+
+    def test_bad_json(self):
+        for name in ("read", "files"):
+            for stdin in ("not json", "[1, 2]", ""):
+                with self.subTest(name=name, stdin=stdin):
+                    rc, err = self.run_main(name, stdin)
+                    self.assertEqual(rc, 2)
+                    self.assertIn(f"BLOCKED [G-FAIL-02] by guard-{name}:", err)
+                    self.assertIn("(details: `sdlc why G-FAIL-02`)", err)
+
+    def test_a_crash_outside_decide_fails_closed(self):
+        from unittest import mock
+
+        from sdlc_engine.adapters import claude_code
+
+        with mock.patch.object(claude_code, "to_call", side_effect=KeyError("boom")):
+            rc, err = self.run_main("files", '{"tool_input": {"file_path": "x"}}')
+        self.assertEqual(rc, 2)
+        self.assertIn("BLOCKED [G-FAIL-05] by guard-files:", err)
+        self.assertIn("KeyError", err)
+        rc, err = self.run_main("nonsense", "{}")
+        self.assertEqual((rc, "G-FAIL-05" in err), (2, True))
+
+    def test_maps_the_payload(self):
+        from sdlc_engine.adapters import claude_code
+
+        env = {"CLAUDE_PROJECT_DIR": "/r", "CLAUDE_PLUGIN_ROOT": "/p", "HOME": "/h", "PATH": "/a::/b"}
+        c = claude_code.to_call("read", {"tool_name": "Glob", "tool_input": {"pattern": "~/x*", "path": "~"}}, "", env)
+        self.assertEqual(c.action, "search")
+        self.assertEqual([(a.value, a.role) for a in c.paths], [("/h", "search-root"), ("/h/x*", "glob")])
+        self.assertEqual((c.project_root, c.plugin_root, c.home, c.path_dirs), ("/r", "/p", "/h", ("/a", "", "/b")))
+        g = claude_code.to_call("read", {"tool_name": "Grep", "tool_input": {"pattern": ".env", "glob": "*.py"}}, "", env)
+        self.assertEqual([(a.value, a.role) for a in g.paths], [("*.py", "glob")])  # Grep's pattern is a regex
+        raw = '{"tool_input": {"file_path": "~/a", "content": "\\u0041KIA"}}'
+        import json
+
+        w = claude_code.to_call("files", json.loads(raw), raw, env)
+        self.assertEqual([(a.value, a.role) for a in w.paths], [("~/a", "target")])  # guard-files never expanded ~
+        self.assertIn(raw, w.content)
+        self.assertIn("AKIA", w.content)  # the decoded strings too: an escaped key is still seen
+
+    def test_imports_stay_light(self):
+        import subprocess
+
+        code = (
+            "import io, sys; sys.path.insert(0, sys.argv[1]); sys.stdin = io.StringIO(sys.argv[2])\n"
+            "from sdlc_engine.adapters.claude_code import main\n"
+            "rc = main(['read'])\n"
+            "print(' '.join(sorted(m for m in sys.modules if m.startswith('sdlc_engine'))))"
+        )
+        payload = '{"tool_name": "Grep", "tool_input": {"pattern": "x", "path": "src"}}'
+        r = subprocess.run([sys.executable, "-I", "-c", code, str(ROOT / "lib"), payload], capture_output=True, text=True)
+        loaded = r.stdout.split()
+        self.assertIn("sdlc_engine.core.port", loaded, r.stderr)
+        for heavy in ("sdlc_engine.cli", "sdlc_engine.approvals", "sdlc_engine.lifecycle", "sdlc_engine.setup",
+                      "sdlc_engine.guards", "sdlc_engine.machine"):  # fmt: skip
+            self.assertNotIn(heavy, loaded)

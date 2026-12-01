@@ -20,6 +20,11 @@ FIXTURE = ROOT / "tests" / "fixtures" / "guard-corpus.json"
 FAKE_AWS_KEY = "AKIA" + "ABCDEFGHIJKLMNOP"  # assembled at runtime so secret scanners don't flag this file
 FAKE_GH = "ghp_" + "A" * 36
 PEM = "-----BEGIN RSA " + "PRIVATE KEY-----"
+ADAPTER = (
+    "import sys; sys.path.insert(0, sys.argv[1])\n"
+    "from sdlc_engine.adapters.claude_code import main\n"
+    "sys.exit(main(sys.argv[2:]))"
+)
 RULE_RE = re.compile(r"BLOCKED \[([A-Z]+-[A-Z]+-\d+)\]")
 
 
@@ -90,7 +95,7 @@ class Fixture:
             text = text.replace(v, k)
         return text
 
-    def run(self, hook, payload, raw=None):
+    def run(self, hook, payload, raw=None, via="script"):
         env = {
             "PATH": f"{self.pathdir}:/usr/bin:/bin",
             "HOME": str(self.home),
@@ -99,8 +104,12 @@ class Fixture:
             "LANG": "C.UTF-8",
         }
         stdin = raw if raw is not None else json.dumps(self.fill(payload))
+        if via == "adapter":  # the Python adapter alone, as the shell adapters run it (0022 S7)
+            cmd = [sys.executable, "-I", "-c", ADAPTER, str(ROOT / "lib"), hook.split("-", 1)[1]]
+        else:
+            cmd = ["bash", str(ROOT / "hooks" / f"{hook}.sh")]
         r = subprocess.run(
-            ["bash", str(ROOT / "hooks" / f"{hook}.sh")],
+            cmd,
             input=stdin, capture_output=True, text=True, env=env, cwd=self.root, timeout=60,
         )  # fmt: skip
         m = RULE_RE.search(r.stderr)
@@ -200,13 +209,13 @@ def expand():
             yield f"{i:03d}-{setup}", {**c, "setup": setup}
 
 
-def run_case(case):
+def run_case(case, via="script"):
     fx = Fixture(case["setup"], case.get("lists"))
     try:
         for name, content in (case.get("lists") or {}).items():  # placeholders in list content, from this fixture
             if content != "<dir>":
                 (fx.root / ".aiops" / "config" / name).write_text(fx.fill(content))
-        return fx.run(case["hook"], case.get("payload"), case.get("raw"))
+        return fx.run(case["hook"], case.get("payload"), case.get("raw"), via)
     finally:
         fx.close()
 
