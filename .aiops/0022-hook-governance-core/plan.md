@@ -5,9 +5,9 @@ status: Approved
 spec: ./spec.md
 created: 2026-12-01
 approved-by: zoujagger <ulrichjagger@gmail.com>
-approved-at: 2026-12-01T08:26:38Z
+approved-at: 2026-12-01T09:35:16Z
 approved-via: cli
-approved-sha256: 7cbe4d90f072eb991955e17bdec92a7260701839334c6a99962e752d85b7bce6
+approved-sha256: eef00d060113323b8a4053e16e1a5661946d3ff2f548c54aaab924c1a24b9c9f
 ---
 
 # Plan: Hook governance core: ports and adapters, read and file guards
@@ -143,6 +143,75 @@ exit mapping the shell adapters copy); the `PluginCopyCase` harness (`tests/test
   - **Test first:** none; this step is the verification.
   - Covers: AC-4, AC-5
 
+- [ ] **S11**: Bound matching for every list size and pattern shape (review round 1 HIGH).
+  - **Files:**
+    - `tests/test_core.py` (modify, `Lists`): a list of 300 lines `*[[:print:]]` + 2000 `?` + `\x01* x` (legal: ≤ 2 `*`,
+      no extglob, under 1 MiB) against a 4000-byte path makes `ListSet.match` finish or raise `ListUnusable` within the
+      deadline, for a list of 10 entries too (the deadline is no longer read only every 1024 entries); a pattern over 256
+      bytes is `ListUnusable`; POSIX classes keep their results (the S3 differential, unchanged) while no segment uses a
+      Python predicate loop.
+    - `tests/test_shell_hooks.py` (modify, new `PathologicalLists`): with that list as `.aiops/config/secret-paths` in a
+      repo without `.aiops/` otherwise, each of the security reviewer's three calls blocks (exit 2) in under 20 s:
+      guard-read on a ~4000-byte path through a symlink to a fixture `~/.ssh/id_rsa`, guard-files on a ~4000-byte path
+      to `~/bin/git`, and guard-bash on `cat <4000 a> ; cat ~/.ssh/id_rsa`.
+    - `lib/sdlc_engine/core/lists.py` (modify):
+      - the deadline is checked before every entry and every 256 positions of any remaining scan loop;
+      - `DEADLINE` drops from 20 s to 10 s per call (one `ListSet` per call, shared by every candidate);
+      - a pattern over 256 bytes makes the list unusable (`G-FAIL-06`);
+      - a bracket expression with a POSIX class compiles to an explicit regex class built from the characters of
+        the probed string that satisfy the class (exact, cached per string), so every segment runs in `re`.
+  - **Test first:** the `Lists` and `PathologicalLists` cases fail on today's code (the first two shell calls run past
+    60 s: the test's own 30 s bound fails them).
+  - Covers: AC-3, AC-4
+- [ ] **S12**: `~user` search roots reach the secret scan as `expanduser` reads them (review round 1 MAJOR).
+  - **Files:**
+    - `tests/test_core.py` (modify): `Adapter.test_maps_the_payload` checks that a Grep/Glob `path` of `~someone` keeps
+      its raw form for the scan; a `Rules` case with `os.path.expanduser` patched to map `~someone` to a fixture home
+      holding `.ssh/` blocks Grep and Glob with `G-SEC-03`, and a Read of `~someone/.ssh/id_rsa` with `G-SEC-06`.
+    - `lib/sdlc_engine/core/model.py` (modify): `PathArg` gains `raw` (the value as the harness sent it).
+    - `lib/sdlc_engine/adapters/claude_code.py` (modify): sets `raw`; the bash-style `~` → `$HOME` form stays the
+      checked `value`.
+    - `lib/sdlc_engine/core/rules/read.py` (modify): the scan gets the raw search root and glob; for a raw value
+      starting with `~`, the `expanduser` form is also checked against `secret-paths` (stricter, logged).
+  - **Test first:** the new cases fail (the scan sees `$HOME` + `someone`).
+  - **Not in the corpus:** what `~<user>` resolves to depends on the machine's user database, so a recorded
+    expectation wouldn't be portable; the unit tests fake `expanduser` instead.
+  - Covers: AC-2
+- [ ] **S13**: Malformed payloads and a broken environment fail closed; NotebookEdit's `notebook_path` is checked
+  (review round 1 MINOR, LOW).
+  - **Files:**
+    - `tests/test_core.py` (modify, `Adapter` and `Rules`):
+      - a `tool_input` that isn't an object, or a path field (`file_path`, `notebook_path`, `path`, `glob`, Glob
+        `pattern`) that is present but not a string, gives `G-FAIL-02`;
+      - a NUL byte in a path gives `G-FAIL-05`;
+      - an unset, empty or relative HOME gives `G-FAIL-05` in both guards;
+      - a `CLAUDE_PROJECT_DIR` that isn't an existing absolute directory gives `G-FAIL-05` in both guards;
+      - an `aiops_enabled` git timeout or OSError counts as initialized, so `protected-paths` applies;
+      - NotebookEdit with `notebook_path` `.env`, a protected path, a plugin path or `~/bin/x` gives `G-SEC-04`,
+        `G-FILE-04`, `G-TOOL-01` or `G-TOOL-04`; with no path it is still allowed.
+    - `lib/sdlc_engine/adapters/claude_code.py` (modify): the payload checks; `notebook_path` is the target when
+      `file_path` is absent.
+    - `lib/sdlc_engine/core/paths.py` (modify): a NUL is refused as a newline is.
+    - `lib/sdlc_engine/core/rules/common.py`, `read.py`, `files.py` (modify): the HOME and project-root checks;
+      `aiops_enabled` treats a git failure as initialized.
+  - **Test first:** each new case fails on today's code (allowed, or the wrong id).
+  - **Logged as stricter:** NotebookEdit's `notebook_path` (main never checked it), a numeric path (main read it as
+    text), HOME required in guard-files outside the outside-repo branch too, a git failure counting as initialized.
+  - Covers: AC-2, AC-3
+- [ ] **S14**: Document the fixes, tidy the review nits, prove the change.
+  - **Files:**
+    - `tests/test_cli.py` (modify, `Docs.test_docs_describe_the_governance_core`): the toolchain and "Safety off"
+      threat-model rows name `core/rules/files.py`; `defaults/rules.md` `G-FAIL-06` names the 256-byte pattern cap and
+      the 10 s deadline, and `G-FAIL-05` the NUL, HOME and project-root causes.
+    - `docs/architecture.md`, `defaults/rules.md`, `CHANGELOG.md` (modify): those rows and entries; the CHANGELOG's
+      `[Unreleased]` entry names NotebookEdit's `notebook_path` and the other stricter decisions.
+    - `tests/test_core.py` (modify): the `if __name__ == "__main__"` block moves to the end of the file.
+  - **Commands:** `make check`; `make validate`; the shell-adapter, parity, core and `PathologicalLists` tests under
+    the `FROM bash:3.2` image (uid 65534) and bash 5; latency medians against `main` (no higher); the security
+    reviewer's three calls timed end to end on the branch and on `main`; `git diff --name-only main...HEAD`.
+  - **Test first:** the `Docs` checks fail before the docs change; the commands are the verification.
+  - Covers: AC-4, AC-5
+
 ## Risks
 | Risk | Likelihood | Impact | Mitigation |
 |---|---|---|---|
@@ -153,14 +222,18 @@ exit mapping the shell adapters copy); the `PluginCopyCase` harness (`tests/test
 | A test stubs a command the Python code no longer calls (readlink, jq), so a fault test silently passes | medium | medium | S8 lists each such case and moves its cause to an S3/S4/S7 test |
 | The secret scan's matcher change alters `guard-bash`'s decisions | low | medium | shipped lists use only `*`, `?`, literals; S5's tests and the full suite cover guard-bash |
 | Anaconda `ruff` on PATH reformats the repo when the hooks load | high if the hooks load | high | `git status` after each edit; restore anything outside the step |
+| A pathological list still outlives the hook timeout through a path S11 misses | low | high: fail-open | the deadline is checked per entry and inside every scan loop; `PathologicalLists` times all three guards end to end; S14 repeats the security reviewer's calls |
+| Explicit POSIX classes built per probed string change a result | low | medium | the S3 differential against bash runs unchanged (POSIX classes included) |
+| A stricter S13 check blocks a real Claude Code payload | low | medium | Claude Code always sends an object `tool_input`, string paths, an absolute existing `CLAUDE_PROJECT_DIR` and HOME; the parity corpus (real payload shapes) must stay green |
+| The flaky `TestLockForms.test_dotted_tokens_cost_like_plain_ones` (guard-tests, unchanged here) turns `make check` red | medium | low | out of scope by zoujagger's decision (2026-12-01): intent 0023; a red run is rerun and logged |
 
 ## Test definitions
 | AC | Test (file::name) | Type | Proves |
 |---|---|---|---|
-| AC-1 | `tests/test_core.py::Port::test_core_reads_no_harness_shape`; `::Rules::test_every_rule_id_without_json` | unit | the core is harness-neutral and reaches every read/file rule id |
-| AC-2 | `tests/test_core_parity.py::Parity::test_corpus_matches`; `::test_corpus_covers_every_rule`; the existing guard-read/guard-files verdict tests | integration | same exit status and rule id as today's scripts |
-| AC-3 | `tests/test_shell_hooks.py::ShellAdapters` (no python, bad status, signals, exit 0 only on allow); `tests/test_core.py::Adapter::test_bad_json`; `::Lists` errors; `SecretScanLists` | integration, unit | every broken environment blocks with the right `G-FAIL` id |
-| AC-4 | `tests/test_core.py::Paths` (differential against `lib.sh`); `::Lists::test_one_mib_list_is_bounded`; S10 timing | unit, repo | path results equal `real_path`'s; matching is bounded |
+| AC-1 | `tests/test_core.py::Port::test_core_reads_no_harness_shape`; `::Rules::test_read_rules`, `::test_read_list_failures`, `::test_file_rules`, `::test_file_list_failures`, `::test_unset_home_fails_closed` | unit | the core is harness-neutral and reaches every read/file rule id |
+| AC-2 | `tests/test_core_parity.py::Parity::test_corpus_matches`; `::test_corpus_covers_every_rule`; the existing guard-read/guard-files verdict tests; S12's `~user` cases; S13's payload cases | integration, unit | same exit status and rule id as today's scripts, and no looser decision outside the corpus |
+| AC-3 | `tests/test_shell_hooks.py::ShellAdapters` (no python, bad status, signals, exit 0 only on allow); `tests/test_core.py::Adapter::test_bad_json`; `::Lists` errors; `SecretScanLists`; S13's HOME, project-root, NUL and non-object cases | integration, unit | every broken environment blocks with the right `G-FAIL` id |
+| AC-4 | `tests/test_core.py::Paths` (differential against `lib.sh`); `::Lists::test_one_mib_list_is_bounded` and S11's pathological-list cases; `tests/test_shell_hooks.py::PathologicalLists`; S10 and S14 timing | unit, integration, repo | path results equal `real_path`'s; matching is bounded for every list size and pattern shape, in all three guards |
 | AC-5 | `ShellAdapters::test_adapters_are_thin`; `tests/test_cli.py::Docs` (S9); S10 `make check`, `make validate`, Bash 3.2, latency | unit, repo | thin adapters, docs, green checks, no added latency |
 
 ## Deviation log
