@@ -1296,6 +1296,22 @@ class Docs(unittest.TestCase):
         unreleased = self.text("CHANGELOG.md").split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
         for piece in (".aiops/0022-hook-governance-core/", "python3", "3.9", "Read", "Grep", "Glob", "Edit", "Write"):
             self.assertIn(piece, unreleased, piece)
+        # 0022 S14 (review round 1): the toolchain and "Safety off" rows name the core; the new limits and causes
+        rows = [ln for ln in arch.splitlines() if ln.startswith("| The agent tampers with the signing toolchain") or ln.startswith("| Safety off")]
+        self.assertEqual(len(rows), 2)
+        for row in rows:
+            self.assertIn("core/rules/files.py", row, row[:60])
+        rules_md = self.text("defaults/rules.md")
+        fail06 = rules_md.split("## G-FAIL-06", 1)[1].split("\n## ", 1)[0]
+        for piece in ("256 bytes", "10 s"):
+            self.assertIn(piece, fail06, piece)
+        fail05 = rules_md.split("## G-FAIL-05", 1)[1].split("\n## ", 1)[0]
+        for piece in ("NUL", "HOME", "project directory"):
+            self.assertIn(piece, fail05, piece)
+        fail02 = rules_md.split("## G-FAIL-02", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("not a string", fail02)
+        for piece in ("notebook_path", "~user"):
+            self.assertIn(piece, unreleased, piece)
 
     def test_changelog_has_the_release(self):
         """0007 AC-19: the release section names both intents, and every pin in the shipped docs matches plugin.json."""
