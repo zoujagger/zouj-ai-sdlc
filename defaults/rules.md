@@ -297,8 +297,8 @@ it holds an extglob operator (`?(`, `*(`, `+(`, `@(`, `!(`, comments included), 
 `shopt extglob` off and can backtrack on until the hook times out, or a pattern with more than two `*`, on which Bash
 3.2 (stock macOS) backtracks the same way, and when the plugin's own `defaults/<list>` is
 missing (a partial install or a wrong `CLAUDE_PLUGIN_ROOT`). In `guard-read`, `guard-files` and the secret-read scan (the Python core, 0022) also when
-a pattern is over 256 bytes, or when matching takes longer than 10 s in one call, so the guard blocks before its hook
-could time out. Reading it as "no patterns", or waiting on it until the
+a pattern is over 256 bytes, or when reading, compiling and matching the lists take longer than 10 s in one call (the
+deadline is read before every entry), so the guard blocks before its hook could time out. Reading it as "no patterns", or waiting on it until the
 hook times out, would let calls through that the list was meant to stop, so the guard blocks instead. An absent
 optional (project) list still means no rule.
 Instead: tell the human; they replace the list with a readable regular file under 1 MiB without extglob operators

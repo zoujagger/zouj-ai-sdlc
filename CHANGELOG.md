@@ -25,8 +25,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
     A Grep or Glob on `~user` reaches the secret-read scan as on 0.3.0 (`G-SEC-03`).
   - **Faster and bounded:** a Read or Write hook takes about 40 ms (bash here: 146 ms and 51 ms); a 1 MiB list of
     two-star patterns against a 4 KB path decides in about a second (bash: 37 s here, 43-52 s in 0020's review),
-    a pattern over 256 bytes makes its list unusable, and matching that runs past 10 s in one call blocks with
-    `G-FAIL-06` before the hook could time out, whatever the list's size or pattern shape.
+    and a pattern over 256 bytes makes its list unusable. The 10 s deadline per call starts before the lists are read
+    and is read before every entry, compiling included (each pattern compiles on first use; a bracket range or POSIX
+    class compiles to the probed string's characters, so its cost doesn't grow with its width), and the plugin's list
+    is matched before the project list is read: past the deadline the guard blocks with `G-FAIL-06` before the hook
+    could time out. Not covered: one entry's own cost is bounded by the input's size, not by the deadline, and
+    guard-bash's shell tokenizer is still quadratic in a command's length (the 0020 residual).
 
 ## [0.3.0] - 2026-12-01
 

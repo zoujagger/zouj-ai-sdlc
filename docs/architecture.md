@@ -52,8 +52,12 @@ flowchart LR
 - **Bounded.** Paths keep 0020's limits (4096-byte input, 1024-byte candidates, 8192 bytes of link targets, 40 links,
   no `/proc` links). The matcher splits a glob at its stars into fixed-width segments, each matched in C (`str.find`
   or `re`; a POSIX class becomes the explicit characters of the probed string it matches), and never backtracks.
-  A pattern over 256 bytes makes its list unusable, and past 10 s of matching per call the list counts as unusable,
-  read before every entry, so a guard blocks before Claude Code's hook timeout would let the call through.
+  A pattern over 256 bytes makes its list unusable. The 10 s deadline per call starts before any list is read and is
+  read before every entry, compiling included: each pattern compiles on first use, a bracket range or POSIX class
+  compiles to the probed string's characters (its cost doesn't grow with its width), and the plugin's list is matched
+  before the project list is read. Past the deadline the list counts as unusable, so a guard blocks before Claude
+  Code's hook timeout would let the call through. One entry's own cost is bounded by the input (paths of at most 4 KB),
+  not by the deadline; guard-bash's shell tokenizer, quadratic in a command's length, is the 0020 residual.
 - **Same decisions.** `tests/fixtures/guard-corpus.json`, recorded from the bash guards before the move, replays through
   the adapters with the same exit status, rule id and message.
 

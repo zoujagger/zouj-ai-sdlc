@@ -179,15 +179,19 @@ def check_shell(cmd, cwd, root, pats=None, depth=0):
     return None
 
 
-def check_search(ti, root, pats=None):
+def check_search(ti, root, pats=None, home=None):
     """Grep/Glob: a `glob` that reaches secret material from `path`, or a `path` outside the repo that directly holds a
     secret directory (`~`). Inside the repo, Grep (ripgrep) honours .gitignore, and secret paths themselves are
-    refused by guard-read.sh, so `path: "."` and no path behave the same."""
+    refused by guard-read.sh, so `path: "."` and no path behave the same. With `home` (the core's `call.home`), `~` and
+    `~/…` expand to it instead of the process HOME; `~user` still comes from the user database (0022 S16)."""
     pats = patterns(root) if pats is None else pats
     path = ti.get("path")
     if not path:
         return None
-    base = os.path.expanduser(path)
+    if home is not None and (path == "~" or path.startswith("~/")):
+        base = home + path[1:]
+    else:
+        base = os.path.expanduser(path)
     base = base if os.path.isabs(base) else os.path.join(root, base)
     g = ti.get("glob") or (ti.get("pattern") if ti.get("_tool") == "Glob" else None)
     if g:

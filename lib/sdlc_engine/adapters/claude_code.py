@@ -69,10 +69,10 @@ def to_call(name, data, raw, env):
             fields.append(("pattern", "glob"))  # Grep's pattern is a regex, not a path
         args = []
         for key, role in fields:
-            raw = _text(ti.get(key))
-            v = home + raw[1:] if raw.startswith("~") else raw  # bash ${v/#\~/$HOME}
+            given = _text(ti.get(key))  # as the harness sent it (not `raw`, the payload text)
+            v = home + given[1:] if given.startswith("~") else given  # bash ${v/#\~/$HOME}
             if v:
-                args.append(PathArg(v, role, raw))  # the raw form for the scan and ~user (0022 S12)
+                args.append(PathArg(v, role, given))  # the raw form for the scan and ~user (0022 S12)
         action = "search" if tool in ("Grep", "Glob") else "read"
         content = ""
     else:
