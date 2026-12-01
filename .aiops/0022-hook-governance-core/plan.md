@@ -76,7 +76,7 @@ exit mapping the shell adapters copy); the `PluginCopyCase` harness (`tests/test
       `short(text)`, `PathError` with today's reasons.
   - **Test first:** the differential tests fail on the missing module.
   - Covers: AC-4
-- [ ] **S5**: Switch the secret-read scan to the shared lists.
+- [x] **S5**: Switch the secret-read scan to the shared lists.
   - **Files:**
     - `tests/test_shell_hooks.py` (modify, `SecretScanLists`): an oversized, extglob or three-star `secret-paths`
       list now gives `G-FAIL-03` from the scan too; a project glob with `[^…]` or `\` matches as bash does.
@@ -168,3 +168,4 @@ exit mapping the shell adapters copy); the `PluginCopyCase` harness (`tests/test
 |---|---|---|---|---|
 | 2026-12-01 | S2 | Added `core/errors.py` (`ListUnusable`, `PathUnresolvable`), and `short()` lives in `core/model.py` instead of S4's `core/paths.py` | The port renders list and path failures as today's G-FAIL-06/05 blocks, so it needs the error types and `short()` before S3/S4 exist; S4 imports `short` from `model` | S2 green commit |
 | 2026-12-01 | S3 | `ListSet` has a 20 s matching deadline: past it the list counts as unusable (`G-FAIL-06`); and the matcher reproduces bash's `*\\` quirk (a lone trailing backslash right after a star matches nothing) | A hook that outlives Claude Code's timeout lets the call through, so a bound on time is what keeps an adversarial list fail-closed; the quirk was found by the differential test (stricter or equal, never looser) | 27d7167 |
+| 2026-12-01 | S5 | `secret_scan.patterns()` now returns a `ListSet` subclass (with `__len__`) and `ListError` is an alias of `core.errors.ListUnusable`; a missing or broken-link list's detail now reads "is missing, a broken link, or under a path that isn't a directory" (was "is missing or a broken link") | Keeps the scan's interface for its callers and the existing `SecretScanLists` helper; the reader's wording covers the third cause it detects. Rule ids and exit statuses unchanged (corpus green) | S5 green commit |
