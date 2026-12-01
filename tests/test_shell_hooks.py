@@ -1585,11 +1585,15 @@ class GuardFailClosed(PluginCopyCase):
 class ShellAdapters(PluginCopyCase):
     """0022 S8 (AC-3, AC-5): guard-read.sh and guard-files.sh are thin fail-closed adapters over the Python core
     (lib/sdlc_engine/adapters/claude_code.py): no lib.sh, no jq; no python3 or a failing one blocks (G-FAIL-04); a
-    signal blocks (G-FAIL-05); exit 0 only when the adapter returned 0."""
+    signal blocks (G-FAIL-05); exit 0 only when the adapter returned 0. 0023 S8 (R-6, AC-2): guard-bash.sh,
+    guard-deploy.sh and guard-tests.sh are the same adapter with their own argument."""
 
     ADAPTERS = {
         "guard-read.sh": {"tool_name": "Read", "tool_input": {"file_path": "README.md"}},
         "guard-files.sh": {"tool_name": "Write", "tool_input": {"file_path": "src/app.py", "content": "x"}},
+        "guard-bash.sh": {"tool_name": "Bash", "tool_input": {"command": "ls"}},
+        "guard-deploy.sh": {"tool_name": "Bash", "tool_input": {"command": "ls"}},
+        "guard-tests.sh": {"tool_name": "Write", "tool_input": {"file_path": "src/app.py", "content": "x"}},
     }
 
     def no_system_python(self, name):
@@ -1620,6 +1624,22 @@ class ShellAdapters(PluginCopyCase):
                 self.assertEqual(self.guard(name, payload).returncode, 0)
         self.assertId(self.guard("guard-read.sh", {"tool_name": "Read", "tool_input": {"file_path": ".env"}}), "guard-read", "G-SEC-06")
         self.assertId(self.guard("guard-files.sh", {"tool_name": "Write", "tool_input": {"file_path": ".env", "content": "x"}}), "guard-files", "G-SEC-04")
+        self.assertId(self.guard("guard-bash.sh", {"tool_name": "Bash", "tool_input": {"command": "rm -rf /"}}), "guard-bash", "G-BASH-02")
+        self.assertId(self.guard("guard-bash.sh", {"tool_name": "Bash", "tool_input": {"command": "cat .env"}}), "guard-bash", "G-SEC-03")
+        prod = {"tool_name": "Bash", "tool_input": {"command": "make deploy ENV=prod"}}
+        self.assertId(self.guard("guard-deploy.sh", prod), "guard-deploy", "G-DEPLOY-01")
+        (self.root / ".aiops" / "state").mkdir(parents=True, exist_ok=True)
+        (self.root / ".aiops" / "state" / "test-lock").write_text("")
+        self.assertId(self.guard("guard-tests.sh", {"tool_name": "Write", "tool_input": {"file_path": "tests/t.py", "content": "x"}}), "guard-tests", "G-TEST-02")
+
+    def test_adapters_pass_their_own_argument(self):
+        """0023 S8: each script names its guard to the adapter, as guard-read.sh passes `read`."""
+        for name, arg in (("guard-read.sh", "read"), ("guard-files.sh", "files"), ("guard-bash.sh", "bash"),
+                          ("guard-deploy.sh", "deploy"), ("guard-tests.sh", "tests")):  # fmt: skip
+            with self.subTest(name):
+                text = (HOOKS / name).read_text()
+                self.assertIn(f"g={name.removesuffix('.sh')}\n", text)
+                self.assertRegex(text, r'"\$plugin/lib" ' + arg + r"\n")
 
     def test_no_python_blocks(self):
         for name, payload in self.ADAPTERS.items():
