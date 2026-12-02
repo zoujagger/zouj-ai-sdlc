@@ -172,25 +172,49 @@ def _second_stop(raw):
     unreadable is no payload (json_get's errors were ignored there)."""
     try:
         data = json.loads(raw)
-    except ValueError:
+    except (ValueError, RecursionError):
         return False
     return isinstance(data, dict) and _subst(_jq(data.get("stop_hook_active"))) == "true"
 
 
-def _inner(name, raw, env):
-    """(status, message) of the inner-loop hook `name` (0023 R-7): `cd "${CLAUDE_PROJECT_DIR:-.}" || exit 0`, dormant
-    without `.aiops/`, then stop-verify's Claude Code inputs (`stop_hook_active`, SKIP_STOP_VERIFY) before the engine."""
+def _inner(name, env):
+    """(status, message) of the inner-loop hook `name` (0023 R-7), in the current directory: the script has already run
+    `cd "${CLAUDE_PROJECT_DIR:-.}" || exit 0`, so a relative value isn't resolved a second time (0023 S17). Dormant
+    without `.aiops/`; then stop-verify's SKIP_STOP_VERIFY before the engine (`stop_hook_active` is read by main())."""
     from .. import inner_loop
 
-    root = env.get("CLAUDE_PROJECT_DIR") or "."
-    if not os.path.isdir(root) or not inner_loop.enabled(root):
+    root = "."
+    if not inner_loop.enabled(root):
         return 0, ""
     profile = inner_loop.hook_profile(env.get("SDLC_HOOK_PROFILE"))
     if name == "post-edit-format":
         return inner_loop.post_edit_format(root, profile)
-    if _second_stop(raw) or env.get("SKIP_STOP_VERIFY", "0") == "1":
+    if env.get("SKIP_STOP_VERIFY", "0") == "1":
         return 0, ""
     return inner_loop.stop_verify(root, profile, os.path.join(root, inner_loop.LOCK))
+
+
+def _inner_failed(err, hook):
+    """An inner-loop crash: G-FAIL-05 by the hook, worded for a hook (port.internal says "guard")."""
+    return Decision.block(
+        "G-FAIL-05",
+        hook,
+        f"the hook failed internally ({type(err).__name__}: {err}), so it fails closed.",
+        "tell the human; the plugin or its environment is broken (see the error above).",
+    )
+
+
+def _inner_main(name):
+    """stop-verify reads `stop_hook_active` first, before inner_loop is imported or the filesystem is touched, so no
+    failure inside the engine can block a second consecutive stop (0023 S17, review round 1 HIGH 2): on `main` a
+    second stop exited 0 whether dormant or not. Everything after that is inside one catch: a crash blocks once."""
+    try:
+        raw = _read_stdin()
+        if name == "stop-verify" and _second_stop(raw):
+            return 0, ""
+        return _inner(name, os.environ)
+    except Exception as e:  # noqa: BLE001 - a crash blocks, with the reason, rather than skipping
+        return 2, _inner_failed(e, name).message()
 
 
 def _read_stdin():
@@ -213,10 +237,7 @@ def _emit_bytes(text):
 
 def main(argv):
     if argv and argv[0] in INNER:  # not guards: no ToolCall, and a payload that isn't JSON is no payload here
-        try:
-            status, message = _inner(argv[0], _read_stdin(), os.environ)
-        except Exception as e:  # noqa: BLE001 - a crash blocks, with the reason, rather than skipping
-            status, message = 2, port.internal(e, argv[0]).message()
+        status, message = _inner_main(argv[0])
         _emit_bytes(message)
         return status
     hook = HOOKS.get(argv[0] if argv else "", "zouj-ai-sdlc")
