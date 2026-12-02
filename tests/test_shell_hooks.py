@@ -9,7 +9,7 @@ import sys
 import unittest
 
 import record_lib_sh
-from helpers import ROOT, RepoCase, git
+from helpers import ROOT, LockWork, RepoCase, git
 
 HOOKS = ROOT / "hooks"
 FAKE_AWS_KEY = "AKIA" + "ABCDEFGHIJKLMNOP"  # assembled at runtime so secret scanners don't flag this file
@@ -2380,7 +2380,7 @@ class PatternListErrors(PluginCopyCase):
         self.assertEqual(r.returncode, 0, r.stderr)
 
 
-class TestLockForms(PluginCopyCase):
+class TestLockForms(LockWork, PluginCopyCase):
     """0020 S35 (review round 7 MEDIUM): under the /fix test lock, a test file named through `..`, `./`, `//` or a repo
     symlink is still a test file. guard-tests matches the lexical and physical forms; guard-bash the lexical one."""
 
@@ -2434,85 +2434,21 @@ class TestLockForms(PluginCopyCase):
                 r = self.guard("guard-bash.sh", {"tool_name": "Bash", "tool_input": {"command": cmd}})
                 self.assertEqual(r.returncode, 0, r.stderr)
 
-    def lock_work(self, tokens, lexical=None):
-        """The work the bash rule does, in-process and under the lock, on `cat <tokens> > out.txt`: its list matches
-        (by list), `paths.lexical_path` and `paths.real_path` calls and subprocesses started (each refused), with no
-        clock. `lexical` replaces `paths.lexical_path` (the mutant check). Returns (counts, decision or exception)."""
-        from unittest import mock
+    def work_call(self, content):
+        """The locked call `helpers.LockWork` decides (0023 S9; the helpers moved there in S18)."""
+        from sdlc_engine.core import model
 
-        from sdlc_engine.core import model, paths
-        from sdlc_engine.core.lists import ListSet
-        from sdlc_engine.core.rules import bash
-
-        counts = {"test-paths": 0, "secret-paths": 0, "lexical_path": 0, "real_path": 0, "subprocess": 0}
-        match, lexical_path, real_path = ListSet.match, lexical or paths.lexical_path, paths.real_path
-
-        def counted(key, fn):
-            def wrapper(*a, **kw):
-                counts[key] += 1
-                return fn(*a, **kw)
-
-            return wrapper
-
-        def listed(lists, name, rel):
-            counts[name] = counts.get(name, 0) + 1
-            return match(lists, name, rel)
-
-        def spawn(*a, **kw):
-            counts["subprocess"] += 1
-            raise OSError("the lock's word loop starts no subprocess")
-
-        call = model.ToolCall(
-            action="shell", paths=(), content="cat " + " ".join(tokens) + " > out.txt", cwd=str(self.root),
-            project_root=str(self.root), plugin_root=str(self.plugin), home=str(self.home), path_dirs=(),
-            hook="guard-bash", tool="Bash",
-        )  # fmt: skip
         self.assertTrue(self.lock.is_file())
-        with mock.patch.object(ListSet, "match", listed), mock.patch.object(subprocess, "Popen", spawn), \
-                mock.patch.object(os, "system", spawn), mock.patch.object(paths, "real_path", counted("real_path", real_path)), \
-                mock.patch.object(paths, "lexical_path", counted("lexical_path", lexical_path)):  # fmt: skip
-            try:
-                result = bash.decide(call)
-            except Exception as e:  # noqa: BLE001 - reported by assertLinearWork after the counts
-                result = e
-        return counts, result
-
-    def assertLinearWork(self, tokens, lexical=None):
-        """0023 S9 (R-10): per word (the tokens, `cat` and `out.txt`) at most 2 test-paths matches (as written, and once
-        more for a `..`/`.`/`//` form from the root; each match covers the plugin's and the project's list) and at
-        most 2 secret-paths matches (the scan's), at most 1 `lexical_path` per token, and for the whole call no
-        `real_path` and no subprocess. The rule must allow the command. Returns the counts."""
-        n, words = len(tokens), len(tokens) + 2
-        counts, result = self.lock_work(tokens, lexical)
-        self.assertEqual(counts["subprocess"], 0, f"subprocesses started: {counts}")
-        self.assertEqual(counts["real_path"], 0, f"paths resolved: {counts}")
-        self.assertLessEqual(counts["lexical_path"], n, f"lexical_path calls: {counts}")
-        self.assertLessEqual(counts["test-paths"], 2 * words, f"test-paths matches: {counts}")
-        self.assertLessEqual(counts["secret-paths"], 2 * words, f"secret-paths matches: {counts}")
-        self.assertNotIsInstance(result, Exception, f"the rule raised: {result!r}")
-        self.assertTrue(result.allowed, result.message() if not result.allowed else "")
-        return counts
+        return model.ToolCall(
+            action="shell", paths=(), content=content, cwd=str(self.root), project_root=str(self.root),
+            plugin_root=str(self.plugin), home=str(self.home), path_dirs=(), hook="guard-bash", tool="Bash",
+        )  # fmt: skip
 
     def test_work_count_catches_a_per_token_cost(self):
         """0023 S9 (R-10): the committed mutant check. A `paths.lexical_path` that also resolves the path, or starts a
         subprocess, per `..` token is the 0020 S41 regression; the work count must fail on both, so it can't go vacuous."""
-        from sdlc_engine.core import paths
-
-        orig = paths.lexical_path
-
-        def resolves(path, cwd):
-            try:
-                paths.real_path(path, cwd)
-            except Exception:  # noqa: BLE001 - only the call is counted
-                pass
-            return orig(path, cwd)
-
-        def spawns(path, cwd):
-            subprocess.run(["true"], check=False)
-            return orig(path, cwd)
-
         dotted = [f"../x{i}" for i in range(3000)]
-        for name, mutant in (("real_path per token", resolves), ("a subprocess per token", spawns)):
+        for name, mutant in self.per_token_mutants():
             with self.subTest(name), self.assertRaises(AssertionError):
                 self.assertLinearWork(dotted, lexical=mutant)
 

@@ -12,6 +12,9 @@ sys.path.insert(0, str(ROOT / "lib"))
 
 from sdlc_engine.core import errors, model, port  # noqa: E402
 
+sys.path.insert(0, str(ROOT / "tests"))
+import helpers  # noqa: E402
+
 CORE = ROOT / "lib" / "sdlc_engine" / "core"
 
 
@@ -1681,7 +1684,7 @@ def _script_definitions():
     return dict(zip(names, r.stdout.decode().split("\0")))
 
 
-class BashRule(unittest.TestCase):
+class BashRule(helpers.LockWork, unittest.TestCase):
     """0023 S6 (AC-1, AC-3, R-2): guard-bash's rule in the core: the same normalisations, the 21 patterns in the script's
     order (each proven equal to bash's `[[ =~ ]]`), the secret scan in-process with the call's lists, home and clock,
     the heuristic allowance on the block path only, and the test-lock words."""
@@ -2066,14 +2069,64 @@ class BashRule(unittest.TestCase):
         self.assertTrue(self.decide(self.fx("init"), "echo x > tests/test_x.py").allowed)  # no lock
         self.assertTrue(self.decide(self.fx("plain"), "rm " + self.LOCK).allowed)
 
+    def work_call(self, content):
+        """The locked call `helpers.LockWork` decides (0023 S18): `self.work_fx`, a locked fixture."""
+        return self.call(self.work_fx, content)
+
     def test_many_dotted_words_are_quick(self):
-        import time
+        """0023 S18 (review MEDIUM 1, R-10, AC-5): 3,000 `../x<i>` words under the lock cost a work count linear in the
+        words (S9's helper, on a clock that never moves), no wall-clock ceiling; S9's per-token mutants make it fail.
+        Its one bound is a 60 s hang guard (Claude Code's hook timeout), not a performance claim."""
+        from concurrent.futures import ThreadPoolExecutor
+
+        self.work_fx = self.locked()
+        dotted = [f"../x{i}" for i in range(3000)]
+
+        def work():
+            self.assertLinearWork(dotted)
+            for name, mutant in self.per_token_mutants():
+                with self.subTest(name), self.assertRaises(AssertionError):
+                    self.assertLinearWork(dotted, lexical=mutant)
+
+        pool = ThreadPoolExecutor(max_workers=1)
+        try:
+            pool.submit(work).result(timeout=60)  # an AssertionError in the work is re-raised here
+        finally:
+            pool.shutdown(wait=False)
+
+    def test_lock_words_get_their_own_deadline(self):
+        """0023 S18 (review MEDIUM 2, R-11, AC-5): on `main` the secret scan and the lock words ran in two processes,
+        each with its own 10 s; sharing one deadline gave `G-FAIL-06` on a slow host (bash-305/306 under Bash 3.2).
+        On a fake clock the scan spends 9 s of its 10 s and the 4,000 lock words 2 s more: they are still decided
+        (`G-TEST-02`, or allowed), as on `main`, not `G-FAIL-06`."""
+        from unittest import mock
+
+        from sdlc_engine import secret_scan
+        from sdlc_engine.core.lists import ListSet
 
         fx = self.locked()
-        cmd = "cat " + " ".join(f"../x{i}" for i in range(3000)) + " > out.txt"
-        t = time.monotonic()
-        self.assertTrue(self.decide(fx, cmd).allowed)
-        self.assertLess(time.monotonic() - t, 5)
+        words = " ".join(f"a{i}" for i in range(4000))
+        now, clock = self.fake_clock(100.0)
+        scan, match = secret_scan.check_shell, ListSet.match
+
+        def slow_scan(*a, **kw):
+            try:
+                return scan(*a, **kw)
+            finally:
+                now[0] += 9.0  # the scan's share of its 10 s
+
+        def ticking(lists, name, rel):
+            if name == "test-paths":
+                now[0] += 0.0005  # about 2 s over the 4,000 words
+            return match(lists, name, rel)
+
+        with clock, mock.patch.object(secret_scan, "check_shell", slow_scan), mock.patch.object(ListSet, "match", ticking):
+            for cmd, rule in ((f"echo {words} > tests/test_a.py", "G-TEST-02"), (f"echo {words} > notes.txt", None)):
+                with self.subTest(rule=rule):
+                    start = now[0]
+                    d = self.decide(fx, cmd)
+                    self.assertEqual(d.rule_id, rule, d.message())
+                    self.assertGreater(now[0] - start, 10.5)  # the call's work did pass the old shared deadline
 
     def test_regex_growth_is_bounded(self):
         """0023 S16 (review HIGH 1): every constant, on two-unit repeats of its literal tokens and its gap classes'
@@ -2262,8 +2315,6 @@ class BashRule(unittest.TestCase):
         self.assertGreater(n, 540)
 
 
-sys.path.insert(0, str(ROOT / "tests"))
-import helpers  # noqa: E402
 import test_shell_hooks as tsh  # noqa: E402 - the InnerLoop fixture and today's messages, not its tests
 
 
