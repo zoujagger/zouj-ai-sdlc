@@ -1966,6 +1966,36 @@ class InnerLoopAdapters(PluginCopyCase):
             with self.subTest(name):
                 self.assertId(self.hook(name), name.removesuffix(".sh"), "G-FAIL-04")
 
+    def test_broken_inner_loop_module_cannot_loop(self):
+        """0023 S17 (review round 1 HIGH 2, the code reviewer's probe): with an inner_loop.py that raises, or doesn't
+        parse, a first stop blocks once with G-FAIL-05 and the second consecutive stop goes through."""
+        module = self.plugin / "lib" / "sdlc_engine" / "inner_loop.py"
+        for label, text in (("raises", 'raise RuntimeError("broken inner loop")\n'), ("SyntaxError", "x = (\n")):
+            module.write_text(text)
+            with self.subTest(label, stop="second"):
+                r = self.hook("stop-verify.sh", stdin='{"stop_hook_active": true}')
+                self.assertEqual((r.returncode, r.stderr), (0, ""))
+            for stdin in ('{"stop_hook_active": false}', "{}"):
+                with self.subTest(label, stop="first", stdin=stdin):
+                    r = self.hook("stop-verify.sh", stdin=stdin)
+                    self.assertId(r, "stop-verify", "G-FAIL-05")
+                    self.assertIn("the hook failed internally", r.stderr)
+                    self.assertEqual(r.stderr.count("BLOCKED"), 1, r.stderr)
+
+    def test_relative_and_missing_project_dir(self):
+        """0023 S17 (review round 1 LOW): a relative CLAUDE_PROJECT_DIR is the directory the script `cd`s into, so both
+        hooks act there; one that doesn't exist skips (`cd … || exit 0`)."""
+        parent = self.root.parent
+        for name in self.SCRIPTS:
+            with self.subTest(name, project="relative"):
+                r = self.hook(name, extra={"CLAUDE_PROJECT_DIR": self.root.name}, cwd=parent)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertTrue(r.stderr.startswith(STOP_HEAD if name == "stop-verify.sh" else FORMAT_NONBLOCKING),
+                                r.stderr)  # fmt: skip
+            with self.subTest(name, project="missing"):
+                r = self.hook(name, extra={"CLAUDE_PROJECT_DIR": str(self.root / "nope")})
+                self.assertEqual((r.returncode, self.log.read_text()), (0, ""), r.stderr)  # stderr: bash's own `cd` error
+
 
 class PathologicalLists(PluginCopyCase):
     """0022 S11 (review round 1 HIGH): an agent-written project secret-paths list of long POSIX-class patterns made the

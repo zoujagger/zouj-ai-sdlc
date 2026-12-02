@@ -2468,9 +2468,8 @@ class InnerLoopUnit(helpers.RepoCase):
         with self.subTest("CLAUDE_PROJECT_DIR unset or empty: the cwd"):
             self.assertEqual(self.run_main("stop-verify", "{}", {"CLAUDE_PROJECT_DIR": None}), (2, red))
             self.assertEqual(self.run_main("stop-verify", "{}", {"CLAUDE_PROJECT_DIR": ""}), (2, red))
-        with self.subTest("a project dir that doesn't exist"):
-            for name in ("post-edit-format", "stop-verify"):
-                self.assertEqual(self.run_main(name, "{}", {"CLAUDE_PROJECT_DIR": str(self.root / "nope")}), (0, ""))
+        # A project dir that doesn't exist: the shell's `cd … || exit 0` skips (InnerLoopAdapters
+        # test_relative_and_missing_project_dir); the adapter acts on its cwd (test_relative_project_dir, 0023 S17).
         shutil.rmtree(self.root / ".aiops")
         helpers.git(self.root, "rm", "-rq", "--cached", "--ignore-unmatch", ".aiops")
         self.ran()
@@ -2478,6 +2477,84 @@ class InnerLoopUnit(helpers.RepoCase):
             for name in ("post-edit-format", "stop-verify"):
                 self.assertEqual(self.run_main(name, "{}", {"SDLC_HOOK_PROFILE": "strict"}), (0, ""))
             self.assertEqual(self.ran(), [])
+
+    @staticmethod
+    def _broken_import(exc):
+        """A context in which `from .. import inner_loop` raises `exc` (a half-applied plugin update)."""
+        import contextlib
+        import importlib.abc
+
+        import sdlc_engine
+
+        class Raising(importlib.abc.MetaPathFinder):
+            def find_spec(self, fullname, path=None, target=None):
+                if fullname == "sdlc_engine.inner_loop":
+                    raise exc
+                return None
+
+        @contextlib.contextmanager
+        def ctx():
+            saved = sys.modules.pop("sdlc_engine.inner_loop", None)
+            attr = sdlc_engine.__dict__.pop("inner_loop", None)
+            finder = Raising()
+            sys.meta_path.insert(0, finder)
+            try:
+                yield
+            finally:
+                sys.meta_path.remove(finder)
+                sys.modules.pop("sdlc_engine.inner_loop", None)
+                if saved is not None:
+                    sys.modules["sdlc_engine.inner_loop"] = saved
+                if attr is not None:
+                    sdlc_engine.inner_loop = attr
+
+        return ctx()
+
+    def test_second_stop_survives_engine_failure(self):
+        """0023 S17 (review round 1 HIGH 2): a failure anywhere inside the engine blocks a first stop once with
+        G-FAIL-05 and never a second one, so the stops can't loop (R-7's decided loop guard)."""
+        import subprocess
+        from unittest import mock
+
+        from sdlc_engine import inner_loop
+
+        self.mk(check="fail")
+        self.change()
+        failures = [
+            ("import ImportError", lambda: self._broken_import(ImportError("half-applied update"))),
+            ("import SyntaxError", lambda: self._broken_import(SyntaxError("invalid syntax"))),
+            ("import RuntimeError", lambda: self._broken_import(RuntimeError("broken inner loop"))),
+            ("enabled() raises", lambda: mock.patch.object(inner_loop, "enabled", side_effect=RuntimeError("x"))),
+            ("subprocess raises", lambda: mock.patch.object(subprocess, "Popen", side_effect=RuntimeError("no fork"))),
+        ]
+        for label, failure in failures:
+            for stdin in ('{"stop_hook_active": true}', '{"stop_hook_active": "true"}'):
+                with self.subTest("a second stop goes through", failure=label, stdin=stdin), failure():
+                    self.assertEqual(self.run_main("stop-verify", stdin), (0, ""))
+            for stdin in ('{"stop_hook_active": false}', "{}", ""):
+                with self.subTest("a first stop blocks once", failure=label, stdin=stdin), failure():
+                    rc, err = self.run_main("stop-verify", stdin)
+                    self.assertEqual(rc, 2, err)
+                    self.assertTrue(err.startswith("BLOCKED [G-FAIL-05] by stop-verify: "), err)
+                    self.assertIn("the hook failed internally", err)
+                    self.assertNotIn("guard", err)
+        with self.subTest("post-edit-format says hook too"), failures[0][1]():
+            rc, err = self.run_main("post-edit-format", "{}")
+            self.assertEqual(rc, 2, err)
+            self.assertTrue(err.startswith("BLOCKED [G-FAIL-05] by post-edit-format: the hook failed internally"), err)
+            self.assertNotIn("guard", err)
+
+    def test_relative_project_dir(self):
+        """0023 S17 (review round 1 LOW): the shell has already `cd`ed into CLAUDE_PROJECT_DIR, so the adapter acts on
+        its cwd; a relative value isn't resolved a second time from there (which made both hooks dormant)."""
+        self.mk(format="fail", lint="fail", check="fail")
+        self.change()
+        red = tsh.STOP_HEAD + "---\n" + self.expect("check")
+        lint = tsh.FORMAT_NONBLOCKING + tsh.LINT_BLOCK + self.expect("lint")
+        for value in (self.root.name, "./" + self.root.name, str(self.root / "nope")):
+            with self.subTest(CLAUDE_PROJECT_DIR=value):
+                self.assertEqual(self.run_main("post-edit-format", "{}", {"CLAUDE_PROJECT_DIR": value}), (2, lint))
+                self.assertEqual(self.run_main("stop-verify", "{}", {"CLAUDE_PROJECT_DIR": value}), (2, red))
 
 
 if __name__ == "__main__":
