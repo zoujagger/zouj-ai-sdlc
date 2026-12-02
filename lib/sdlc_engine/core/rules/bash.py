@@ -284,7 +284,9 @@ def decide(call):
     if _m("re_lock", c) and _m("re_write_op", c):
         return _block("G-TEST-01", "modifying the test lock", "fix the code until make check passes; the Stop hook releases the lock.")
     if os.path.isfile(test_lock(root)) and _m("re_write_op", c):
-        d = _lock_words(root, lists, u)
+        # a ListSet of their own, made after the scan: the lock words get a fresh 10 s, as main ran them in their own
+        # process; sharing the scan's gave G-FAIL-06 on a slow host (0023 S18, review MEDIUM 2)
+        d = _lock_words(root, ListSet(call.plugin_root, root), u)
         if d is not None:
             return d
     return ALLOW

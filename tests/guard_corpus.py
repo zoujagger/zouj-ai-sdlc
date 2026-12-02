@@ -3,7 +3,8 @@
 Each case is a hook payload run in a fixture repo. `--record` runs every case through today's scripts and writes the
 exit status, the rule id and the stderr (paths turned back into placeholders) to tests/fixtures/guard-corpus.json;
 tests/test_core_parity.py runs them again and compares. `--record HOOK…` re-records only those hooks' entries and
-keeps every other entry byte for byte. Placeholders in payloads: {root} (the project), {home}, {plugin} (the plugin
+keeps every other entry byte for byte; `--record ID…` re-records only those entries (0023 S18), and
+`--record --scripts-from DIR …` runs the hooks of another tree (a `main` worktree) as the plugin. Placeholders in payloads: {root} (the project), {home}, {plugin} (the plugin
 root, this repo), {pathdir} (a user-writable directory on PATH), {outside} (a directory outside the repo, home and
 PATH), {lock} (the test lock's path, relative to the root; payloads only, never turned back in stderr).
 A case's `files` (0023) adds files to its fixture: a path relative to the root or under {home}, with its content,
@@ -20,6 +21,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests" / "fixtures" / "guard-corpus.json"
+SCRIPTS = ROOT  # the plugin whose hooks/ a recording runs: `--scripts-from DIR` (0023 S18); replay always runs ROOT's
 FAKE_AWS_KEY = "AKIA" + "ABCDEFGHIJKLMNOP"  # assembled at runtime so secret scanners don't flag this file
 FAKE_GH = "ghp_" + "A" * 36
 PEM = "-----BEGIN RSA " + "PRIVATE KEY-----"
@@ -57,7 +59,7 @@ class Fixture:
         _w(r / ".env.example", "X=\n")
         (r / "docs").mkdir()
         os.symlink(r / ".env", r / "docs" / "x.md")  # a link to a secret
-        os.symlink(ROOT / "lib", r / "pluginlib")  # a link into the plugin
+        os.symlink(SCRIPTS / "lib", r / "pluginlib")  # a link into the plugin
         os.symlink(h / "bin", r / "homebin")  # a link into ~/bin
         os.symlink("loop2", r / "loop1")
         os.symlink("loop1", r / "loop2")
@@ -78,7 +80,7 @@ class Fixture:
         self.subs = {
             "{root}": str(self.root),
             "{home}": str(self.home),
-            "{plugin}": str(ROOT),
+            "{plugin}": str(SCRIPTS),
             "{pathdir}": str(self.pathdir),
             "{outside}": str(self.outside),
         }
@@ -117,14 +119,14 @@ class Fixture:
             "PATH": f"{self.pathdir}:/usr/local/bin:/usr/bin:/bin",
             "HOME": str(self.home),
             "CLAUDE_PROJECT_DIR": str(self.root),
-            "CLAUDE_PLUGIN_ROOT": str(ROOT),
+            "CLAUDE_PLUGIN_ROOT": str(SCRIPTS),
             "LANG": "C.UTF-8",
         }
         stdin = raw if raw is not None else json.dumps(self.fill(payload))
         if via == "adapter":  # the Python adapter alone, as the shell adapters run it (0022 S7)
             cmd = [sys.executable, "-I", "-c", ADAPTER, str(ROOT / "lib"), hook.split("-", 1)[1]]
         else:
-            cmd = ["bash", str(ROOT / "hooks" / f"{hook}.sh")]
+            cmd = ["bash", str(SCRIPTS / "hooks" / f"{hook}.sh")]
         r = subprocess.run(
             cmd,
             input=stdin, capture_output=True, text=True, env=env, cwd=self.root, timeout=60,
@@ -533,11 +535,15 @@ def cases_0023():
         "echo x > " + "a/../" * 818,  # 4090 bytes: under the word bound, over 4096 once joined to the root
         "echo x > tests/" + "d/" * 1900 + "x.py",
         "cat " + " ".join(f"a/../b{i}" for i in range(1000)) + " > out.txt",
-        "echo " + " ".join(f"a{i}" for i in range(4000)) + " > tests/test_a.py",
-        "echo " + " ".join(f"a{i}" for i in range(4000)) + " > notes.txt",
+        # 1,000 words since 0023 S18 (4,000 before), so the replay fits a slow host's deadline; the 4,000-word size
+        # stays covered by BashRule.test_lock_words_get_their_own_deadline
+        "echo " + " ".join(f"a{i}" for i in range(1000)) + " > tests/test_a.py",
+        "echo " + " ".join(f"a{i}" for i in range(1000)) + " > notes.txt",
     ):  # fmt: skip
         bash.append(_locked(_bash(c)))
-    for tokens in ([f"../x{i}" for i in range(3000)], [f"xx{i}" for i in range(3000)]):
+    # the `../x` tokens are 1,000 since 0023 S18 (3,000 before: the 0020 tokenizer residual at the deadline on a slow
+    # host); the 3,000-token size stays covered by the work-count tests (TestLockForms, BashRule)
+    for tokens in ([f"../x{i}" for i in range(1000)], [f"xx{i}" for i in range(3000)]):
         bash.append(_bash("cat " + " ".join(tokens) + " > out.txt", setup="plain"))  # large: one setup each
         bash.append(_locked(_bash("cat " + " ".join(tokens) + " > out.txt")))
     bash.append(_locked(_bash("echo x > e2e/a.js"), **{".aiops/config/test-paths": "e2e/* end-to-end tests\n"}))
@@ -654,13 +660,14 @@ def run_case(case, via="script"):
         fx.close()
 
 
-def record(hooks=()):
-    """Run every case (or only the named hooks' cases) through today's scripts; the other entries are kept as they are
-    in the fixture, byte for byte."""
+def record(hooks=(), ids=()):
+    """Run every case (or only the named hooks' cases and the named entries) through the scripts of SCRIPTS; the other
+    entries are kept as they are in the fixture, byte for byte."""
     from concurrent.futures import ThreadPoolExecutor
 
-    kept = {e["id"]: e for e in json.loads(FIXTURE.read_text())} if hooks and FIXTURE.exists() else {}
-    todo = [(cid, case) for cid, case in expand() if not hooks or case["hook"] in hooks]
+    some = bool(hooks or ids)
+    kept = {e["id"]: e for e in json.loads(FIXTURE.read_text())} if some and FIXTURE.exists() else {}
+    todo = [(cid, case) for cid, case in expand() if not some or case["hook"] in hooks or cid in ids]
     with ThreadPoolExecutor(max_workers=8) as pool:
         fresh = dict(zip((cid for cid, _ in todo), pool.map(lambda t: run_case(t[1]), todo)))
     entries = []
@@ -677,8 +684,22 @@ def record(hooks=()):
     print(f"recorded {len(fresh)} of {len(entries)} entries to {FIXTURE.relative_to(ROOT)}")
 
 
+def main(argv):
+    usage = "usage: python3 tests/guard_corpus.py --record [--scripts-from DIR] [HOOK|ID…]"
+    global SCRIPTS
+    if argv[:1] != ["--record"]:
+        sys.exit(usage)
+    args = argv[1:]
+    if args[:1] == ["--scripts-from"]:
+        if len(args) < 2 or not (Path(args[1]) / "hooks").is_dir():
+            sys.exit(f"{usage}\n--scripts-from needs a plugin tree with hooks/ (a `main` worktree)")
+        SCRIPTS, args = Path(os.path.realpath(args[1])), args[2:]
+    known = {cid for cid, _ in expand()}
+    bad = [a for a in args if not a.startswith("guard-") and a not in known]
+    if bad:
+        sys.exit(f"{usage}\nnot a hook or an entry id: {' '.join(bad)}")
+    record(tuple(a for a in args if a.startswith("guard-")), tuple(a for a in args if not a.startswith("guard-")))
+
+
 if __name__ == "__main__":
-    if sys.argv[1:2] == ["--record"] and all(h.startswith("guard-") for h in sys.argv[2:]):
-        record(tuple(sys.argv[2:]))
-    else:
-        sys.exit("usage: python3 tests/guard_corpus.py --record [HOOK…]")
+    main(sys.argv[1:])
