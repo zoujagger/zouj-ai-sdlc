@@ -254,8 +254,8 @@ Instead: tell the human; they fix the plugin or run `/plugin disable zouj-ai-sdl
 ## G-FAIL-02
 Why: the hook can't read the call, so it blocks rather than allow blindly. Every guard reads the call through the
 Python core's adapter (0022, 0023; no other JSON parser): the hook input isn't a valid JSON object, its `tool_input` isn't
-an object, or a path field (`file_path`, `notebook_path`, `path`, `glob`, Glob's `pattern`) is not a string (the
-message names the error). `guard-tests` parses the input first, so this holds with the `/fix` test lock off too.
+an object, or a path field (`file_path`, `notebook_path`, `path`, `glob`, Glob's `pattern`) or
+`guard-bash`'s `command` is not a string (the message names the error; a null command is the empty one). `guard-tests` parses the input first, so this holds with the `/fix` test lock off too.
 Instead: tell the human so they can check that the hook input is valid JSON (and python3 >= 3.9 works).
 
 ## G-FAIL-03
@@ -266,6 +266,7 @@ internal failure of the scan, and its bound (0023): the scan expands a glob itse
 entries traversed per glob, or after 5 s for the whole call, on the same clock as the lists' 10 s deadline. The block
 names the glob (cut to 200 bytes) and the limit it reached. A glob over a directory of more than 1,024 entries blocks
 even if few of them match (`cat src/*.py`), and so does a deep glob that matches nothing (`/*/*/*/*/*/nomatch*`).
+A glob as a redirect target (`echo x > build/*`) is expanded the same way, whatever the command.
 Instead: narrow the glob or the search path, or name the files; for a list, tell the human so they fix or restore it.
 
 ## G-FAIL-04
@@ -274,15 +275,15 @@ every hook script, each a thin adapter over the engine: `guard-bash`, `guard-dep
 `guard-read`, `guard-files` (0022), and in an initialized repo `post-edit-format` and `stop-verify` (0023; without
 `.aiops/` they stay dormant and need no python3). No python3, a python3 that exits with anything but 0 or 2 (a crash,
 a syntax error on a version below 3.9, a broken plugin), or a missing adapter module. `stop-verify` blocks once: on a
-second consecutive stop (the payload's `"stop_hook_active": true`) it lets the stop through, so a broken python3
-can't loop the stops.
+second consecutive stop (the payload's `"stop_hook_active": true`) it lets the stop through, on every engine failure (no
+python3, or a crash inside the engine, `G-FAIL-05`), so it can't loop the stops.
 Instead: tell the human; they fix the plugin (python3 >= 3.9) or run `/plugin disable zouj-ai-sdlc`.
 
 ## G-FAIL-05
 Why: the core failed internally (the message names the exception), HOME is not an absolute path, the
 project directory (`CLAUDE_PROJECT_DIR`) isn't an existing absolute directory, a path holds a NUL byte, an input is
-over a bound (a word of a command over 4096 bytes under the test lock in `guard-bash`, a command over 65536 bytes in
-`guard-deploy`), a path can't be resolved (a symlink loop, a parent that isn't a searchable directory, a newline, a
+over a bound (a word of a command over 4096 bytes under the test lock in `guard-bash`, a command over 65536 bytes in `guard-bash` and `guard-deploy`), the hook input isn't valid UTF-8 (except under the `C`,
+`POSIX` and `C.UTF-8` locales, where its bytes are kept), a path can't be resolved (a symlink loop, a parent that isn't a searchable directory, a newline, a
 link under `/proc` whose target depends on the process that reads it, a path whose resolved form reaches 1024 bytes, an
 input of more than 4096 bytes, or a path whose link targets make the walk exceed 8192 bytes), or the hook script was
 stopped by a signal (TERM, INT, HUP). Claude Code would let the call through on any exit other than 2, so the hook

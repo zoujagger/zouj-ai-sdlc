@@ -27,15 +27,17 @@ exception, the signal or the path), and a pattern list it can't use (`G-FAIL-06`
 device or a directory; it's over 1 MiB; it holds an extglob operator, a pattern with more than two `*` or one over 256
 bytes; it is the plugin's own list and is missing; or its path can't be resolved; an absent optional list still means
 no rule). The secret-read scan blocks (`G-FAIL-03`) on a `secret-paths` list it can't use, and on its bound: it walks a
-glob itself, at most 1,024 directory entries per glob and 5 s per call, and the block names the glob. `guard-deploy`
-blocks a command over 64 KB (`G-FAIL-05`) and matches its patterns with a linear scanner. In an initialized repo
-`post-edit-format` and `stop-verify` block too when the engine can't run; `stop-verify` blocks once and lets a second
-consecutive stop through, so it can't loop. Not covered, so these still let the call through: SIGKILL; a stream of
+glob itself, every redirect target included, at most 1,024 directory entries per glob and 5 s per call, and the block
+names the glob. `guard-bash` and `guard-deploy` block a command over 65,536 bytes (`G-FAIL-05`); `guard-deploy`'s
+patterns and `guard-bash`'s gcloud check run on linear scanners. In an initialized repo `post-edit-format` and
+`stop-verify` block too when the engine can't run; `stop-verify` blocks once and lets a second consecutive stop through
+on every engine failure, so it can't loop. Not covered, so these still let the call through: SIGKILL; a stream of
 signals, or any signal other than a single TERM, INT or HUP, including one the agent sends to the hook processes; a
-pattern list swapped by another process between the core's checks and its read; a long command that holds
-`guard-bash`'s regexes or its shell tokenizer (quadratic in the command's length; known before 0020) past a 60 s hook
-timeout, since the scan's bound covers the scan's file-system walk, not the parsing; the engine's own glob expansion in
-`engine.sh pre-bash` (`G-FILE-05`'s delete targets), still unbounded; under the `/fix` test lock, a write through a
+pattern list swapped by another process between the core's checks and its read; a command under that bound on a host slow enough that `guard-bash`'s regexes or its shell tokenizer (quadratic in the
+command's length; known before 0020) outlast a 60 s hook timeout; the engine's own glob expansion in
+`engine.sh pre-bash` (`G-FILE-05`'s delete targets), still unbounded for a glob the scan doesn't expand (in a brace list,
+behind a variable or `bash -c`, in `cp -t<glob>`, an argument of `mkdir`:
+[Known gaps](architecture.md#known-gaps-intent-0006)); under the `/fix` test lock, a write through a
 repo symlink to a test file from a shell command (`guard-bash` normalises `..` as text but doesn't follow links), and
 the shell scan's secret check, which follows no symlink either; and a hook script that can't start or times out.
 

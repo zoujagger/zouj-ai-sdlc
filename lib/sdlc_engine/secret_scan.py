@@ -7,7 +7,8 @@ Stdlib only, no engine state: in-process, called by the rules (0023 S13: the std
 
 Bounded (0023 R-8): a glob word is expanded by `_walk`, which stops after 1,024 directory entries traversed per glob,
 and the walk and `ancestor_hit`'s listings read the call's deadline (the lists' clock, `ListSet.started` + 5 s) on
-every entry; either limit raises `errors.ScanBounded`, which the rules render as G-FAIL-03.
+every entry; either limit raises `errors.ScanBounded`, which the rules render as G-FAIL-03. Every redirect target is
+expanded the same way, a harmless command's too, but only for the bound: it is no read by itself (0023 S19).
 """
 
 import os
@@ -19,7 +20,7 @@ from pathlib import Path
 from .core import errors
 from .core.lists import ListSet
 from .core.model import short
-from .shell import RESET, scoped_segments, tokenize
+from .shell import KEYWORD, RESET, SEPARATORS, scoped_segments, tokenize
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[2]
 GLOB_CHARS = re.compile(r"[*?\[]")
@@ -196,6 +197,25 @@ def _expand(word, cwd, home=None, deadline=None):
     return found
 
 
+REDIR_MARK = "\x00<"  # a command holds no NUL, so no word starts with it
+
+
+def _mark_inputs(tokens):
+    """tokens with the target of each `<` marked: scoped_segments() drops the operator and keeps the target as a word,
+    so a harmless command's input file would look like one of its arguments. `<<<` takes a string, not a file."""
+    out, after = [], False
+    for t in tokens:
+        out.append(REDIR_MARK + t if after and t not in SEPARATORS and t not in KEYWORD and t != RESET else t)
+        after = set(t) <= set("<>&|") and t.endswith("<") and not t.endswith("<<")
+    return out
+
+
+def _split_inputs(words):
+    """(words without the marks, the marked ones): the words as scoped_segments() gives them, and the `<` targets."""
+    inputs = [w[len(REDIR_MARK) :] for w in words if w.startswith(REDIR_MARK)]
+    return ([w[len(REDIR_MARK) :] if w.startswith(REDIR_MARK) else w for w in words] if inputs else words), inputs
+
+
 def _skip_indexes(name, args):
     """Argument positions that are prose or a search pattern, not paths."""
     skip, operands = set(), 0
@@ -223,14 +243,17 @@ def check_shell(cmd, cwd, root, pats=None, home=None, deadline=None, depth=0):
         if depth < 3 and (why := check_shell(inner, cwd, root, pats, home, deadline, depth + 1)):
             return why
     try:
-        segs = scoped_segments(tokenize(cmd))
+        segs = scoped_segments(_mark_inputs(tokenize(cmd)))
     except Exception:  # noqa: BLE001: unparsable input: every whitespace word is judged (no harmless skip)
         segs = [(["\x00unparsed"] + cmd.split(), [])]
     start_cwd = cwd
-    for words, _redirs in segs:
-        if _redirs is None:  # the second reading (comments kept) starts afresh
+    for words, redirs in segs:
+        if redirs is None:  # the second reading (comments kept) starts afresh
             cwd = start_cwd if words == RESET else cwd
             continue
+        words, inputs = _split_inputs(words)
+        for target in (*redirs, *inputs):  # for the bound alone (ScanBounded), before any `cd`: the engine's own
+            _expand(target, cwd, home, deadline)  # expansion of these in `engine.sh pre-bash` has none (0023 S19)
         while words and re.match(r"^[A-Za-z_]\w*=", words[0]):
             words = words[1:]
         if not words:

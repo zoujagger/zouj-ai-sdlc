@@ -23,7 +23,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
     directory entries traversed per glob, or after 5 s for the whole call, on the lists' clock: a glob such as
     `grep -l zz /*/*/*/*/*/*` used to hold `guard-bash` past the 60 s hook timeout, which let the call through. The
     block names the glob and the limit, and says to narrow the glob. New false positives: a glob over a directory of
-    more than 1,024 entries, even if few match (`cat src/*.py`). Grep and Glob are bounded the same way.
+    more than 1,024 entries, even if few match (`cat src/*.py`). Grep and Glob are bounded the same way. Every
+    redirect target (`>`, `>>`, `<`, `2>`, `&>`, …) is expanded by the same walk, a harmless command's too
+    (`echo x > /*/*/*/*/*/nomatch*`), so it can't reach the gate guard's unbounded expansion; it isn't judged as a read.
+  - **Stricter: `guard-bash` refuses a command over 65,536 bytes** (whitespace folded) with `G-FAIL-05`, as
+    `guard-deploy` does, before any pattern runs. Its gcloud token check is a linear scan, proven equal to bash's
+    `[[ =~ ]]` (the pattern is cubic in Python's `re`).
+  - **Changed: a `command` that isn't a string** (a list, an object, a number, a boolean) is `G-FAIL-02` by
+    `guard-bash`; the scan used to crash on it and block with `G-FAIL-03`. A `null` command is the empty command and is
+    allowed (it crashed the scan too).
+  - **Stricter: hook input that isn't valid UTF-8** is `G-FAIL-05` in the guards (jq replaced the bad bytes), except
+    under the `C`, `POSIX` and `C.UTF-8` locales, where python keeps the bytes and the call is judged with them.
   - **Stricter: a template-named link to a secret directory is no exemption** (`G-SEC-06`). A Grep or Glob on a link
     named `keys.pub` (to `~/.ssh`) or `.env.example` (to a secret directory) now blocks, as the same link under a plain
     name did; a real `*.pub` or `.env.example` file is still allowed.
@@ -34,22 +44,25 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
     message no longer names jq.
   - **Stricter: `test-paths` follows 0022's list rules** in `guard-bash` and `guard-tests`: a pattern over 256 bytes
     makes the list unusable, and the 10 s deadline per call applies, with the plugin's list matched before the
-    project's is read (`G-FAIL-06`).
+    project's is read (`G-FAIL-06`). In `guard-bash` the lock words have their own 10 s deadline, after the scan's.
   - **Stricter: `stop_hook_active` is read from the payload as one JSON object**, so a payload with trailing text
     after `{"stop_hook_active": true}` runs the check instead of skipping it.
   - **Stricter: the inner-loop hooks fail closed** in an initialized repo: no python3, a python3 exiting with anything
     but 0 or 2, or a broken adapter module is `G-FAIL-04` by `post-edit-format` or `stop-verify` (they used to skip
-    silently or run `make` without the engine), and TERM, INT or HUP is `G-FAIL-05`. `stop-verify` blocks once: when
-    the engine can't run, a payload showing `"stop_hook_active": true` lets the second consecutive stop through, so a
-    broken python3 can't loop the stops.
+    silently or run `make` without the engine), and TERM, INT or HUP is `G-FAIL-05`. `stop-verify` blocks once: a
+    payload showing `"stop_hook_active": true` lets the second consecutive stop through. That holds for every engine failure:
+    the engine reads it before anything else, and the script reads it when the engine can't run, so neither a broken
+    python3 nor a crash inside the engine can loop the stops.
   - **Also changed:** the scan's own failures are `G-FAIL-03` with the exception named, not python's traceback; the
     timing tests of the test lock count work instead of comparing wall-clock runs, so they no longer flake on a loaded
     runner.
   - **Known gaps, for a later intent** (`docs/architecture.md`): the engine's own glob expansion
-    (`guards._expand`, `_protected_files_under`) in `engine.sh pre-bash` is still unbounded; the shell scan's
+    (`guards._expand`, `_protected_files_under`) in `engine.sh pre-bash` is still unbounded, so a huge glob that the
+    scan doesn't expand (behind a brace list, a variable or `bash -c`, in `cp -t<glob>`, or as an argument of `mkdir`)
+    still fails open by timeout; the shell scan's
     `secret_hit` still exempts template names and follows no links (`ln -s ~/.ssh k; cat k/config`); the gate path
-    still matches with `machine.globs`/`glob_hit` next to `core/lists.py`; and `guard-bash`'s regexes and tokenizer stay
-    unbounded in a command's length.
+    still matches with `machine.globs`/`glob_hit` next to `core/lists.py`; and `guard-bash`'s other regexes and its
+    tokenizer are still quadratic, now on at most 65,536 bytes.
 - **The read and file guards decide in a harness-neutral Python core** (`.aiops/0022-hook-governance-core/`). The
   rules of `guard-read` (Read, Grep, Glob) and `guard-files` (Edit, MultiEdit, Write, NotebookEdit), their path
   resolution and their pattern lists moved from bash into `lib/sdlc_engine/core/`, behind one port,

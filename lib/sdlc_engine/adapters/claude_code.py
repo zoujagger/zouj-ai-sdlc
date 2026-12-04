@@ -66,9 +66,10 @@ def _cwd(env):
 
 
 def _guard_call(name, data, env):
-    """(action, paths, content, cwd, tool) for guard-bash, guard-deploy or guard-tests (0023 R-5), each field as the
-    script's `json_get` read it. A tool_input jq couldn't index (not an object or null) is G-FAIL-02 wherever the
-    script read a field of it; guard-tests reads it first, lock or not (R-11)."""
+    """(action, paths, content, cwd, tool, scan_root) for guard-bash, guard-deploy or guard-tests (0023 R-5), each
+    field as the script's `json_get` read it. A tool_input jq couldn't index (not an object or null) is G-FAIL-02
+    wherever the script read a field of it; guard-tests reads it first, lock or not (R-11). `scan_root`: the scan's
+    root (guard-bash only, else None)."""
     tool = _subst(_jq(data.get("tool_name")))  # tool=$(json_get tool_name)
     ti = data.get("tool_input")
 
@@ -78,18 +79,22 @@ def _guard_call(name, data, env):
         return ti or {}
 
     cwd = _cwd(env)
-    if name == "bash":  # the command as printed; the rule drops NULs and trailing newlines itself
-        root = env.get("CLAUDE_PROJECT_DIR") or cwd
-        return "shell", (), _jq(fields().get("command")), _jq(data.get("cwd")) or root, tool
+    if name == "bash":  # the command as sent; the rule drops NULs and trailing newlines itself
+        command = fields().get("command")
+        if command is not None and not isinstance(command, str):  # main's scan crashed on it and blocked (0023 S19)
+            raise PayloadError(f"tool_input.command is a {type(command).__name__}, not a string")
+        given = _jq(data.get("cwd"))
+        scan_root = env.get("CLAUDE_PROJECT_DIR") or given or os.getcwd()  # as main's scan took it, not `$PWD`
+        return "shell", (), command or "", given or scan_root, tool, scan_root
     if name == "deploy":
         if tool == "Bash":
-            return "shell", (), _jq(fields().get("command")), cwd, tool
+            return "shell", (), _jq(fields().get("command")), cwd, tool, None
         if tool.startswith("mcp__"):
-            return "mcp", (), _jq(ti), cwd, tool  # the whole tool_input; the rule takes `$(…)` and `tr` itself
-        return "other", (), "", cwd, tool  # main read only tool_name
+            return "mcp", (), _jq(ti), cwd, tool, None  # the whole tool_input; the rule takes `$(…)` and `tr` itself
+        return "other", (), "", cwd, tool, None  # main read only tool_name
     ti = fields()
     path = _subst(_jq(ti.get("file_path"))) or _subst(_jq(ti.get("notebook_path")))  # notebook_path: decision 4
-    return "write", (PathArg(path, "target"),) if path else (), "", cwd, tool
+    return "write", (PathArg(path, "target"),) if path else (), "", cwd, tool, None
 
 
 def to_call(name, data, raw, env):
@@ -99,11 +104,12 @@ def to_call(name, data, raw, env):
     root = env.get("CLAUDE_PROJECT_DIR") or _cwd(env)
     home = env.get("HOME", "")
     if name in ("bash", "deploy", "tests"):
-        action, args, content, cwd, tool = _guard_call(name, data, env)
+        action, args, content, cwd, tool, scan_root = _guard_call(name, data, env)
         return ToolCall(
             action=action, paths=args, content=content, cwd=cwd, project_root=root,
             plugin_root=env.get("CLAUDE_PLUGIN_ROOT") or PLUGIN_ROOT, home=home,
             path_dirs=tuple(env.get("PATH", "").split(":")) if env.get("PATH") else (), hook=hook, tool=tool,
+            scan_root=scan_root,
         )  # fmt: skip
     ti = data.get("tool_input")
     if ti is None:

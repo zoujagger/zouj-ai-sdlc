@@ -71,10 +71,13 @@ flowchart LR
   not by the deadline. The secret-read scan (guard-bash's shell words, guard-read's Grep and Glob) walks a glob itself
   and stops after 1,024 directory entries traversed per glob, reading the call's deadline on every entry, at most 5 s
   on the lists' clock: past either limit it blocks with `G-FAIL-03` naming the glob, so the scan too ends before the
-  hook timeout (0023). guard-tests (`core/rules/tests.py`) refuses a path over 4096 bytes before any other work.
+  hook timeout (0023). Every redirect target goes through that walk too, a harmless command's included, for the bound
+  only: it isn't judged as a read. guard-tests (`core/rules/tests.py`) refuses a path over 4096 bytes before any other work.
   guard-deploy keeps its 65,536-byte command cap and its five regex texts byte for byte, but
-  evaluates them with a linear scanner (Python's `re` is cubic on them), proven equal to bash's `[[ =~ ]]`. Still
-  unbounded in a command's length: guard-bash's regexes and its shell tokenizer, quadratic (the 0020 residual).
+  evaluates them with a linear scanner (Python's `re` is cubic on them), proven equal to bash's `[[ =~ ]]`.
+  guard-bash has the same 65,536-byte cap (`G-FAIL-05`, before any pattern) and a linear scan for its one cubic pattern,
+  the gcloud token check; its lock words have a 10 s deadline of their own, after the scan's. Its other regexes and its
+  shell tokenizer are still quadratic (the 0020 residual), on at most 65,536 bytes.
 - **Same decisions.** `tests/fixtures/guard-corpus.json`, recorded from the bash guards before each move (0022's 217
   calls, then guard-bash, guard-deploy and guard-tests: 911 in all), replays through the adapters with the same exit
   status, rule id and message, or a stricter one logged in the intent's plan (`CHANGELOG.md`).
@@ -191,8 +194,15 @@ for a later intent.
   setup command (found in the 0007 spec, rated MEDIUM in the PR #18 security review).
 - **The engine's own glob expansion** (0023). `guards._expand` and `_protected_files_under` call `glob.glob`
   unbounded. They run in `engine.sh pre-bash` (G-FILE-05's delete targets) in every repo, `.aiops/` or not, so a
-  glob over a huge tree can hold that hook past Claude Code's timeout, which lets the call through: the DoS the
-  secret-read scan's bound (1,024 entries, 5 s) closed, outside it.
+  glob over a huge tree can hold that hook past Claude Code's timeout, which lets the call through: **a fail-open
+  route**, for every rule of that hook (`…; rm -rf .aiops` behind the glob runs). guard-bash's scan (1,024 entries, 5 s)
+  blocks the call first when it expands the same glob: a plain word of a command that isn't harmless, and every redirect
+  target (S19). Still open, each measured past 12 s: a glob in a brace list (`rm /{*,x}/*/…`), behind a variable
+  (`d=/; rm $d*/*/…`) or inside `bash -c '…'` or `eval '…'`, whether a word or a redirect target; attached to a short
+  option (`cp -t/*/*/…`); and an argument of a command the scan counts as harmless but the engine as a write (`mkdir`).
+  The fix is to bound `guards._expand` itself.
+- **guard-bash's quadratic parsing** (0020, 0023). Its shell tokenizer and its regexes other than the gcloud check cost
+  the square of the command's length, as bash's did, on at most 65,536 bytes: a longer command is `G-FAIL-05`.
 - **The shell scan's template and link handling** (0023). guard-read decides template-ness per form, so a link named
   `keys.pub` or `.env.example` that leads to a secret directory blocks (`G-SEC-06`). The shell scan's `secret_hit`
   still exempts a template name and follows no links: `ln -s ~/.ssh k; cat k/config` passes it.

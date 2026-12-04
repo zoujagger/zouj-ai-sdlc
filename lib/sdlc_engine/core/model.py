@@ -39,14 +39,18 @@ class PathArg(_Frozen):
 class ToolCall(_Frozen):
     """A tool call, normalized by an adapter. `action`: read | search | write | shell (a shell command in `content`)
     | mcp (an MCP tool, its arguments in `content`) | other (any other tool). `tool` names the tool, for a message
-    only (0023 R-5)."""
+    only (0023 R-5). `scan_root` is the secret-read scan's root for a shell command, where it differs from
+    `project_root` (0023 S19); it defaults to it."""
 
-    __slots__ = ("action", "paths", "content", "cwd", "project_root", "plugin_root", "home", "path_dirs", "hook", "tool")
+    __slots__ = ("action", "paths", "content", "cwd", "project_root", "plugin_root", "home", "path_dirs", "hook", "tool",
+                 "scan_root")  # fmt: skip
 
-    def __init__(self, action, paths, content, cwd, project_root, plugin_root, home, path_dirs, hook, tool=""):
+    def __init__(self, action, paths, content, cwd, project_root, plugin_root, home, path_dirs, hook, tool="",
+                 scan_root=None):  # fmt: skip
         self._set(
             action=action, paths=tuple(paths), content=content, cwd=cwd, project_root=project_root,
             plugin_root=plugin_root, home=home, path_dirs=tuple(path_dirs), hook=hook, tool=tool,
+            scan_root=project_root if scan_root is None else scan_root,
         )  # fmt: skip
 
 

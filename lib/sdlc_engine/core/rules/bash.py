@@ -161,7 +161,7 @@ def _scan(call, lists):
     try:
         lists.entries("secret-paths")  # read first, as the scan always did: an unusable list fails it
         why = secret_scan.check_shell(
-            call.content, call.cwd, call.project_root, lists, home=call.home,
+            call.content, call.cwd, call.scan_root, lists, home=call.home,
             deadline=lists.started + secret_scan.SCAN_SECONDS,
         )  # fmt: skip
     except errors.ScanBounded as e:  # 0023 R-8: name the word and the limit
@@ -245,7 +245,7 @@ def decide(call):
         return _block("G-BASH-05", "attempt to bypass hooks or permissions", "fix what the hook reports; ask the human if a hook is wrong.")
     if _m("re_pipe_sh", c):
         return _block("G-BASH-06", "piping remote script to shell", "download the script, show it for review, then run it.")
-    lists = ListSet(call.plugin_root, root)
+    lists = ListSet(call.plugin_root, call.scan_root)
     d = _scan(call, lists)
     if d is not None:
         return d
