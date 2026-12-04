@@ -729,6 +729,57 @@ class ScanBounds(unittest.TestCase):
                 self.assertEqual((cm.exception.word, cm.exception.limit), ("w", "5 s"))
                 self.assertLessEqual(counting.count, 6)  # on the next entry, not after the listing
 
+    def test_redirect_targets_are_bounded(self):
+        """0023 S19 (review MEDIUM 3): every redirect target is expanded by the bounded walker, harmless commands'
+        included, so a glob there can't reach the engine's unbounded expansion. Expansion only: it is no read."""
+        from sdlc_engine.core import errors as errs
+
+        ss = self.scan()
+        root = str(self.repo)
+        deep, hit = "/*/*/*/*/*/nomatch*", "/*/*/*/*/*/*"
+        flat = self.home / "flat"
+        flat.mkdir()
+        for i in range(1025):
+            (flat / f"f{i}").write_text("")
+        many = f"{flat}/*"
+        for command, word in (
+            (f"echo x > {deep}", deep),
+            (f"cat < {hit}", hit),
+            (f": 2>> {many}", many),
+            (f"echo x >{many}", many),
+            (f"echo x >>{many}", many),
+            (f"echo x >| {many}", many),
+            (f"echo x &> {many}", many),
+            (f"echo x 2>{many}", many),
+            (f"echo x < {many}", many),
+            (f"echo x 0<{many}", many),
+            (f": <> {many}", many),
+            (f"> {many}", many),
+            (f"A=1 > {many}", many),
+            (f"cd src > {many}", many),
+            (f"grep < {many} x", many),
+            (f"true & < {many}", many),
+            (f"echo ok; echo x > {many}", many),
+        ):
+            with self.subTest(command=command):
+                with self.assertRaises(errs.ScanBounded) as cm:
+                    ss.check_shell(command, root, root)
+                self.assertEqual((cm.exception.word, cm.exception.limit), (word, "1,024 directory entries"))
+        (self.repo / "build").mkdir()
+        (self.repo / "build" / "a.log").write_text("")
+        for command in (
+            "echo x > out.txt",
+            "echo x > ./build/*.log",
+            "echo x 2>&1 >/dev/null",
+            "echo x < src/*",
+            f"echo {many}",  # a harmless command's words are still never expanded
+            f"echo x <<< {many}",  # a here-string is no file
+            "echo x > .env",  # judged as a write by the file rules, not as a read here
+            "echo x < .env",
+        ):
+            with self.subTest(command=command):
+                self.assertIsNone(ss.check_shell(command, root, root))
+
     def test_scan_deadline_shares_the_lists_clock(self):
         import time
         from unittest import mock
@@ -870,9 +921,8 @@ class Adapter(unittest.TestCase):
         self.assertEqual((b.action, b.content, b.cwd, b.hook, b.tool, b.paths), ("shell", "ls  x\n\n", "/c", "guard-bash", "Bash", ()))
         self.assertEqual((b.project_root, b.plugin_root, b.home, b.path_dirs), ("/r", "/p", "/h", ("/a", "", "/b")))
         self.assertEqual(claude_code.to_call("bash", {"tool_name": "Bash", "tool_input": {"command": "x"}}, "", env).cwd, "/r")
-        for cmd, want in ((None, ""), (False, ""), (["é", 1], '["é",1]'), ({"a": True}, '{"a":true}'), (5, "5")):
-            with self.subTest(cmd=cmd):
-                self.assertEqual(claude_code.to_call("bash", {"tool_name": "Bash", "tool_input": {"command": cmd}}, "", env).content, want)
+        # 0023 S19: a command that is neither a string nor null is G-FAIL-02 (test_non_string_command)
+        self.assertEqual(claude_code.to_call("bash", {"tool_name": "Bash", "tool_input": {"command": None}}, "", env).content, "")
         self.assertEqual(claude_code.to_call("bash", {"tool_name": "Bash"}, "", env).content, "")
         # guard-deploy: Bash -> shell, mcp__* -> mcp (the whole tool_input, compact, non-ASCII kept), else other
         d = claude_code.to_call("deploy", {"tool_name": "Bash", "tool_input": {"command": "make  deploy\n"}}, "", env)
@@ -896,6 +946,69 @@ class Adapter(unittest.TestCase):
         self.assertEqual([a.value for a in nb.paths], ["tests/n.ipynb"])
         self.assertEqual([a.value for a in claude_code.to_call("tests", {"tool_input": {"file_path": "t/\u0000a"}}, "", env).paths], ["t/a"])
         self.assertEqual(claude_code.to_call("tests", {"tool_name": "Write"}, "", env).paths, ())
+
+    def test_non_string_command(self):
+        """0023 S19 (review LOW, R-11): guard-bash can't judge a command that isn't a string (main's scan crashed on it
+        and blocked): G-FAIL-02. Null or missing is the empty command."""
+        import json
+
+        for cmd in (["cat", ".env"], {"a": True}, 5, 0, False, True):
+            with self.subTest(cmd=cmd):
+                rc, err = self.run_main("bash", json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}}))
+                self.assertEqual(rc, 2, err)
+                self.assertIn("BLOCKED [G-FAIL-02] by guard-bash:", err)
+                self.assertIn("tool_input.command is a", err)
+        for ti in ({"command": None}, {}, {"command": ""}):
+            with self.subTest(ti=ti):
+                rc, err = self.run_main("bash", json.dumps({"tool_name": "Bash", "tool_input": ti}))
+                self.assertEqual((rc, err), (0, ""))
+
+    def test_scan_root_fallback(self):
+        """0023 S19 (review LOW): with CLAUDE_PROJECT_DIR unset, the secret scan's root is the payload's `cwd`, then the
+        process cwd, as main's `secret_scan._main` took it; every other rule's root stays `$PWD`, as in main's script."""
+        import json
+        import os
+        import tempfile
+        from unittest import mock
+
+        from sdlc_engine.adapters import claude_code
+
+        with tempfile.TemporaryDirectory() as tmp:
+            here, there = os.path.join(os.path.realpath(tmp), "here"), os.path.join(os.path.realpath(tmp), "there")
+            os.makedirs(os.path.join(here, ".aiops"))
+            os.makedirs(os.path.join(there, ".aiops", "config"))
+            with open(os.path.join(there, ".aiops", "config", "secret-paths"), "w") as f:
+                f.write("vault/*\n")
+            old = os.getcwd()
+            self.addCleanup(os.chdir, old)
+            os.chdir(here)
+            env = {"HOME": tmp, "PATH": os.environ["PATH"], "PWD": here}
+
+            def call(cwd=None, **more):
+                data = {"tool_name": "Bash", "tool_input": {"command": "cat vault/key"}}
+                return claude_code.to_call("bash", {**data, **({"cwd": cwd} if cwd else {})}, "", {**env, **more})
+
+            for got, want in (
+                (call(there), (there, there, here)),
+                (call(), (here, here, here)),
+                (call(there, CLAUDE_PROJECT_DIR="/r"), ("/r", there, "/r")),
+                (call(None, CLAUDE_PROJECT_DIR="/r"), ("/r", "/r", "/r")),
+            ):
+                self.assertEqual((got.scan_root, got.cwd, got.project_root), want)
+
+            def run(command, cwd):
+                with mock.patch.dict("os.environ", env, clear=True):
+                    return self.run_main(
+                        "bash", json.dumps({"tool_name": "Bash", "tool_input": {"command": command}, "cwd": cwd})
+                    )
+
+            rc, err = run("cat vault/key", there)  # `there`'s own secret-paths, relative to it
+            self.assertEqual(rc, 2, err)
+            self.assertIn("BLOCKED [G-SEC-03] by guard-bash:", err)
+            self.assertEqual(run("cat vault/key", here), (0, ""))
+            os.rmdir(os.path.join(here, ".aiops"))  # `$PWD` isn't initialized now, the payload's cwd is
+            self.assertEqual(run("git push origin main", there), (0, ""))
+        os.chdir(old)
 
     def test_tool_input_shapes(self):
         """0023 S7: a tool_input main's jq couldn't index is G-FAIL-02 where the guard read it; guard-deploy read

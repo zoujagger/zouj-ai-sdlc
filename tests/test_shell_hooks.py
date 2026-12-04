@@ -1200,6 +1200,9 @@ class GlobBound(PluginCopyCase):
         for command, word in (
             ("grep -l zz /*/*/*/*/*/*; cat ~/.ssh/id_ed25519", "/*/*/*/*/*/*"),
             ("cat /*/*/*/*/*/nomatch*", "/*/*/*/*/*/nomatch*"),
+            # 0023 S19 (review MEDIUM 3): a redirect target of a harmless command; `engine.sh pre-bash` expands it
+            # unbounded, and past its timeout the delete behind it ran
+            ("echo x > /*/*/*/*/*/nomatch*; rm -rf .aiops", "/*/*/*/*/*/nomatch*"),
         ):
             with self.subTest(command=command):
                 r, took = self.bash(command)
