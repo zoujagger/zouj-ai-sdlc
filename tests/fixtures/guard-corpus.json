@@ -7783,7 +7783,7 @@
   "setup": "init",
   "rc": 2,
   "rule": "G-SEC-03",
-  "stderr": "BLOCKED [G-SEC-03] by guard-bash: `rg` with hidden files searches '{root}', which holds secret material (id.pem/ (*.pem))\nProcedure: use .env.example / documentation for names; never read real secrets into the session. (details: `sdlc why G-SEC-03`)\n"
+  "stderr": "BLOCKED [G-SEC-03] by guard-bash: `rg` with hidden files searches '{root}', which holds secret material (.env/ (.env*))\nProcedure: use .env.example / documentation for names; never read real secrets into the session. (details: `sdlc why G-SEC-03`)\n"
  },
  {
   "id": "bash-113-plain",
@@ -7803,7 +7803,7 @@
   "setup": "plain",
   "rc": 2,
   "rule": "G-SEC-03",
-  "stderr": "BLOCKED [G-SEC-03] by guard-bash: `rg` with hidden files searches '{root}', which holds secret material (id.pem/ (*.pem))\nProcedure: use .env.example / documentation for names; never read real secrets into the session. (details: `sdlc why G-SEC-03`)\n"
+  "stderr": "BLOCKED [G-SEC-03] by guard-bash: `rg` with hidden files searches '{root}', which holds secret material (.env/ (.env*))\nProcedure: use .env.example / documentation for names; never read real secrets into the session. (details: `sdlc why G-SEC-03`)\n"
  },
  {
   "id": "bash-114-init",
@@ -7823,7 +7823,7 @@
   "setup": "init",
   "rc": 2,
   "rule": "G-SEC-03",
-  "stderr": "BLOCKED [G-SEC-03] by guard-bash: `rg` with hidden files searches '{root}', which holds secret material (id.pem/ (*.pem))\nProcedure: use .env.example / documentation for names; never read real secrets into the session. (details: `sdlc why G-SEC-03`)\n"
+  "stderr": "BLOCKED [G-SEC-03] by guard-bash: `rg` with hidden files searches '{root}', which holds secret material (.env/ (.env*))\nProcedure: use .env.example / documentation for names; never read real secrets into the session. (details: `sdlc why G-SEC-03`)\n"
  },
  {
   "id": "bash-114-plain",
@@ -7843,7 +7843,7 @@
   "setup": "plain",
   "rc": 2,
   "rule": "G-SEC-03",
-  "stderr": "BLOCKED [G-SEC-03] by guard-bash: `rg` with hidden files searches '{root}', which holds secret material (id.pem/ (*.pem))\nProcedure: use .env.example / documentation for names; never read real secrets into the session. (details: `sdlc why G-SEC-03`)\n"
+  "stderr": "BLOCKED [G-SEC-03] by guard-bash: `rg` with hidden files searches '{root}', which holds secret material (.env/ (.env*))\nProcedure: use .env.example / documentation for names; never read real secrets into the session. (details: `sdlc why G-SEC-03`)\n"
  },
  {
   "id": "bash-115-init",
@@ -8703,7 +8703,7 @@
   "setup": "init",
   "rc": 2,
   "rule": "G-SEC-03",
-  "stderr": "BLOCKED [G-SEC-03] by guard-bash: `rg` with hidden files searches '{root}', which holds secret material (id.pem/ (*.pem))\nProcedure: use .env.example / documentation for names; never read real secrets into the session. (details: `sdlc why G-SEC-03`)\n"
+  "stderr": "BLOCKED [G-SEC-03] by guard-bash: `rg` with hidden files searches '{root}', which holds secret material (.env/ (.env*))\nProcedure: use .env.example / documentation for names; never read real secrets into the session. (details: `sdlc why G-SEC-03`)\n"
  },
  {
   "id": "bash-136-plain",
@@ -8723,7 +8723,7 @@
   "setup": "plain",
   "rc": 2,
   "rule": "G-SEC-03",
-  "stderr": "BLOCKED [G-SEC-03] by guard-bash: `rg` with hidden files searches '{root}', which holds secret material (id.pem/ (*.pem))\nProcedure: use .env.example / documentation for names; never read real secrets into the session. (details: `sdlc why G-SEC-03`)\n"
+  "stderr": "BLOCKED [G-SEC-03] by guard-bash: `rg` with hidden files searches '{root}', which holds secret material (.env/ (.env*))\nProcedure: use .env.example / documentation for names; never read real secrets into the session. (details: `sdlc why G-SEC-03`)\n"
  },
  {
   "id": "bash-137-init",

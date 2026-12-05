@@ -99,21 +99,26 @@ def _check_time(deadline, word):
 
 def ancestor_hit(path, root, pats, files=False, deadline=None, word=None):
     """A secret directory (or, with files=True, a secret file) directly inside directory `path`. The deadline is read
-    before every entry (`word` is what a ScanBounded names, default `path`)."""
+    before every entry (`word` is what a ScanBounded names, default `path`). The entries are read first and checked
+    in name order, so the secret named is the first by name, not the first the filesystem lists (`os.scandir` order
+    differs between filesystems: 0023, PR #45 CI)."""
+    entries = []
     try:
         with os.scandir(path) as it:
             for e in it:
                 _check_time(deadline, path if word is None else word)
                 try:
-                    if not (files or e.is_dir(follow_symlinks=False)):
-                        continue
+                    if files or e.is_dir(follow_symlinks=False):
+                        entries.append(e)
                 except OSError:
                     continue
-                hit = secret_hit(e.path, root, pats)
-                if hit:
-                    return f"{e.name}/ ({hit})"
     except OSError:
         return None
+    for e in sorted(entries, key=lambda e: e.name):
+        _check_time(deadline, path if word is None else word)
+        hit = secret_hit(e.path, root, pats)
+        if hit:
+            return f"{e.name}/ ({hit})"
     return None
 
 
@@ -142,7 +147,7 @@ def _walk(pattern, budget=SCAN_ENTRIES, deadline=None, word=None):
             return []
         if not pat.startswith("."):
             out = [n for n in out if not n.startswith(".")]
-        return [n for n in out if fnmatchcase(n, pat)]
+        return sorted(n for n in out if fnmatchcase(n, pat))  # name order, as bash's glob (0023, PR #45 CI)
 
     def walk(pathname, dironly):
         dirname, basename = os.path.split(pathname)
