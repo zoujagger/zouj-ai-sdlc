@@ -2,7 +2,7 @@
 ## Remaining guards onto the governance core, lib.sh removed, 0022 security follow-ups
 
 **Intent:** `.aiops/0023-remaining-guards-onto-core/` ([intent](intent.md) · [spec](spec.md) · [plan](plan.md) · [review](review.md))
-**Review:** PASS, 95/100 at `de9ebea`, review round 2
+**Review:** PASS, 95/100, review round 2 (run at `de9ebea`; re-pinned to the docs-only fix `49933cb`)
 
 ### What and why
 `guard-bash.sh`, `guard-deploy.sh` and `guard-tests.sh` still made their decisions in bash on top of `hooks/lib.sh`.
@@ -57,8 +57,8 @@ From review round 1 (S16-S19):
   - `core/model.py`'s `ToolCall.scan_root`, for parity with main's two roots.
 - **By the human's decision:** `test_cred_print_gcloud_is_linear` asserts growth (under 4× per doubling) instead of
   S16's 1 s ceiling, which failed on Bash 3.2's musl Python.
-- **Looser than main, for the human to accept:** a `null` `command` is allowed as the empty command. Main blocked it
-  through a crash; Claude Code's schema requires a string.
+- **Looser than main, accepted by the human:** a `null` `command` is allowed as the empty command, a no-op. Main
+  blocked it through a crash; Claude Code's schema requires a string.
 
 ### Risks and rollback
 - **Rollout:** one PR, released with 0022 in 0.4.0. jq is no longer used. python3 >= 3.9 is now needed for MCP deploy
@@ -69,8 +69,10 @@ From review round 1 (S16-S19):
 - **Open, documented (not regressions):**
   - the engine's `guards._expand` is still unbounded, a fail-open route by timeout for the forms guard-bash's scan
     doesn't expand (Known gaps);
-  - the heredoc pre-pass isn't bounded by the folded-command bound, and the docs overstate it (review MEDIUM, a
-    follow-up).
+  - the 65,536-byte cap is measured after whitespace normalization, so the tokenizer's heredoc pre-pass isn't bounded
+    by it (review MEDIUM; the docs now say so, 49933cb).
+  - Deferred by the human to the next hardening intent: the `_expand` bound, a raw-length cap, a linear heredoc
+    delimiter search, and the `test_regex_growth_is_bounded` cleanup.
 
 ### Human decision
 The agent does not merge. A CODEOWNER reviews and decides.

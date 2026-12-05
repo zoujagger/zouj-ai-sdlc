@@ -1,7 +1,7 @@
 ---
 id: 0023
 verdict: PASS   # PASS | CHANGES_REQUESTED (the human still decides the merge)
-commit: de9ebeab1483bbf2133e1003e17214dbc51e144c
+commit: 49933cb4022ece60b8d8417fca573460042789de
 score: 95/100
 reviewers: verifier, code-reviewer, security-reviewer
 created: 2026-12-05
@@ -36,6 +36,17 @@ Every LOW is fixed or logged.
 1. accept a `null` `command` being allowed (looser than main, where it blocked through a crash; logged at S19);
 2. the security MEDIUM: the 65,536-byte bound counts the folded command, so the heredoc pre-pass is not bounded by it.
    The docs overstate the bound. It is not a regression (main behaves the same).
+
+**The human's decisions (2026-12-05), after round 2:**
+- The `null` `command` allowance is accepted as implemented: the empty command, a no-op.
+- The code follow-ups are deferred to the next hardening intent: the `guards._expand` bound, a raw-length cap before
+  whitespace folding, a linear heredoc delimiter search, and the `test_regex_growth_is_bounded` cleanup.
+- The docs are corrected before the PR. 49933cb rewrites `docs/architecture.md` (the guard-bash bound and Known gaps)
+  and `CHANGELOG.md`: the 65,536-byte cap is measured after whitespace normalization and doesn't bound the tokenizer,
+  and a raw-length cap is a tracked follow-up.
+- `commit:` is re-pinned to 49933cb. It is a docs-only commit (`docs/architecture.md`, `CHANGELOG.md`) after de9ebea,
+  where the reviewers ran. No code or test changed, and the docs test (`tests/test_cli.py` `Docs`) passes. The scores
+  stand.
 
 ## Spec conformance
 | AC | Verdict | Evidence (test, path:line) |
