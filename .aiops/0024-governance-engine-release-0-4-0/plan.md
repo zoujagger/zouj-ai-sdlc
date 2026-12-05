@@ -58,7 +58,7 @@ and the two release tests; the README's only `guarantee`s are `the hard guarante
 anchor `docs/architecture.md#the-governance-core-ports-and-adapters` is the heading at `docs/architecture.md:44`.
 
 ## Steps
-- [ ] **S1**: State the governance-engine positioning.
+- [x] **S1**: State the governance-engine positioning.
   - **Files:**
     - `tests/test_cli.py` (modify): `Docs.test_framework_positioning` becomes `Docs.test_governance_engine_positioning`
       (docstring: 0024 AC-1/AC-2, replacing 0019's check of the old identity). Sketch:
@@ -119,7 +119,7 @@ anchor `docs/architecture.md#the-governance-core-ports-and-adapters` is the head
   - **Test first:** the rewritten test fails on the manifest description (`deterministic ai sdlc governance engine`
     not in the 0.3.0 description).
   - Covers: AC-1, AC-2
-- [ ] **S2**: Release 0.4.0.
+- [x] **S2**: Release 0.4.0.
   - **Files:**
     - `tests/test_shell_hooks.py` (modify): `ShellHooks.test_version_matches_changelog` expects `0.4.0` (comment:
       every guard on the core, 0022 and 0023, 0024).
@@ -237,3 +237,4 @@ tag is a 0.4.1 release; the tag is never moved, and the repository description i
 |---|---|---|---|---|
 | 2026-12-05 | S1 | **`## Main features` is a bold lead line, `**Main features**`, not a heading.** `ShellHooks.test_onboarding_docs` (an earlier intent's onboarding check) requires the README's first `##` heading to be `## Start using` (task-first), and the plan's heading broke it. Spec R-5 asks only that the four features come above `## Start using`, so the lead line meets it and keeps the README task-first. S1's test finds the section by that lead line, and the bullet list ends at the first blank line; S3's structural check and AC-2's test row read `## Main features` as this lead line | an existing test the plan missed; the heading name was the planner's choice, not the spec's | S1 green commit |
 | 2026-12-05 | S1 | The red commit's bullet count split on `"\n- "` and dropped the first bullet (the section text starts with `- `); fixed in the green commit by prefixing a newline. The red result is unchanged: it failed earlier, on the `plugin.json` description | a bug in the new test | S1 green commit |
+| 2026-12-05 | S2 | **The moved 0023 entry drops "Bash calls, "** from its python3 sentence ("python3 >= 3.9 is now required for MCP deploy tools and, in initialized repos, the inner-loop hooks"); every other moved word is as merged. Spec R-6 said the entries move unchanged | stress-test decision 1 (zoujagger): Bash calls already needed python3 in 0.3.0, so the release would contradict its own upgrade notes | S2 green commit |
