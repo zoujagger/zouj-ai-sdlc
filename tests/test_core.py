@@ -2339,6 +2339,52 @@ class BashRule(helpers.LockWork, unittest.TestCase):
         self.fail(f"decide's CPU grows {', '.join(f'{x:.1f}x' for x in ratios)} per doubling (16/32/64 KB), "
                   f"not under 4x: {took}")
 
+    def test_listing_order_is_canonical(self):
+        """0023 (PR #45 CI): the secret a block names doesn't depend on the order the filesystem lists a directory.
+        `os.scandir` order is the filesystem's (WSL named `id.pem`, CI's ext4 `.env/` for bash-113/114/136), so the
+        scan sorts each listing by name (bytes, as bash's glob under `LC_ALL=C`) and the first secret in that order is
+        named: `ancestor_hit` (rg's hidden-file forms, a recursive read) and the glob walk (`cat *`)."""
+        import os
+        from unittest import mock
+
+        from sdlc_engine import secret_scan
+
+        real = os.scandir
+
+        class Listing:
+            def __init__(self, path, backwards):
+                with real(path) as it:
+                    self.entries = list(it)
+                if backwards:
+                    self.entries.reverse()
+
+            def __enter__(self):
+                return iter(self.entries)
+
+            def __exit__(self, *exc):
+                return False
+
+            def __iter__(self):
+                return iter(self.entries)
+
+        fx = self.fx()
+        names = sorted(e.name for e in real(fx.root))
+        self.assertLess(names.index(".env"), names.index("id.pem"))  # the fixture still has both, `.env` first
+        for cmd, named in (
+            ("rg --hidden KEY", ".env/ (.env*)"),
+            ("rg -uu KEY", ".env/ (.env*)"),
+            ("rg -. SECRET", ".env/ (.env*)"),
+            ("grep -r KEY .", "secrets/"),
+            ("cat *", "'*' matches"),
+        ):
+            got = {}
+            for backwards in (False, True):
+                with mock.patch.object(secret_scan.os, "scandir", lambda p=".", b=backwards: Listing(p, b)):
+                    got[backwards] = self.decide(fx, cmd).message()
+            with self.subTest(cmd=cmd):
+                self.assertEqual(got[False], got[True])
+                self.assertIn(named, got[False])
+
     def test_gcloud_equals_bash(self):
         """0023 S16: the gcloud alternative's linear scanner, and the whole re_cred_print as decide evaluates it, equal
         bash's `[[ =~ ]]` (`C`, `C.UTF-8`) on the corpus commands and 5,000 generated ones, in both directions."""
