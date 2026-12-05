@@ -1281,9 +1281,9 @@ class Docs(unittest.TestCase):
         self.assertNotIn("zero dependency", low)
         self.assertEqual(low.count("guarantee"), low.count("the hard guarantee"))  # only the CI audit's
         top = readme.split("\n## Start using", 1)[0]  # the features come before the setup routes (AC-2)
-        self.assertIn("\n## Main features\n", top)
-        features = top.split("\n## Main features\n", 1)[1].split("\n## ", 1)[0]
-        bullets = features.split("\n- ")[1:]
+        self.assertIn("\n**Main features**\n", top)  # a lead line, not a heading: `## Start using` stays first
+        features = top.split("\n**Main features**\n", 1)[1].split("\n\n", 1)[0]  # the bullet list
+        bullets = ("\n" + features).split("\n- ")[1:]  # top-level bullets only (sub-bullets are indented)
         self.assertEqual(len(bullets), 4, "four main features")
         for b in bullets:
             self.assertRegex(b, r"\]\([^)]+\)", f"each feature links its reference: {b[:60]}")

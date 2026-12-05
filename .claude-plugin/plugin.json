@@ -1,7 +1,7 @@
 {
   "name": "zouj-ai-sdlc",
   "version": "0.3.0",
-  "description": "AI-native software engineering framework, implemented as a Claude Code plugin: a deterministic 5-state machine (intent → spec → read-only plan → TDD → review) over Git-versioned Markdown artifacts, with human approval gates and hook-enforced guardrails. Modeled on Anthropic's AI-Native SDLC Playbook.",
+  "description": "Deterministic AI SDLC governance engine, with Claude Code as its first native adapter (the only one today): a Python core decides every guarded tool call and fails closed, human approval gates (intent → spec → plan → implement → review) over Git-versioned Markdown artifacts, a test lock for TDD, and a signed-approval audit in CI.",
   "author": {
     "name": "zoujagger"
   },

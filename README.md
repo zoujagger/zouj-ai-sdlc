@@ -11,9 +11,9 @@
 **Coding agents skip steps.** They write code before anyone agreed on what to build, approve their own plans, and
 call work done when the tests are red. Instructions in a prompt ask them not to; nothing stops them.
 
-zouj-ai-sdlc is an AI-native software engineering framework, currently implemented as a
-[Claude Code](https://code.claude.com) plugin, that brings structure, discipline, and verifiable controls to
-AI-assisted software development.
+zouj-ai-sdlc is a deterministic AI SDLC governance engine. Claude Code is its first native adapter, and the only one
+today: the engine ships as a [Claude Code](https://code.claude.com) plugin that brings structure, discipline, and
+verifiable controls to AI-assisted software development.
 
 It orchestrates the software development lifecycle through a deterministic state machine backed by Markdown
 artifacts versioned in Git. Each stage builds on validated outputs from the previous one, while human approval gates
@@ -24,9 +24,11 @@ Combining Specification Driven Development (SDD), TDD workflows, small planned s
 fresh-context review, zouj-ai-sdlc aims to make AI-assisted software development more predictable, traceable, and
 auditable.
 
-- **Category:** an AI-native software engineering framework.
-- **Current implementation:** a Claude Code plugin (skills, agents and hooks) around the `sdlc` engine (Python,
-  stdlib only). Claude Code is the only execution environment supported today.
+- **Category:** a deterministic AI SDLC governance engine: its core decides each guarded tool call from the artifacts,
+  the rules and the call, never from the model's judgment.
+- **Current implementation:** Claude Code, its first native adapter and the only one today, packaged as a Claude Code
+  plugin (skills, agents and hooks) around the `sdlc` engine (Python, stdlib only, no third-party packages). Claude
+  Code is the only execution environment supported today.
 - **Core mechanism:** a deterministic state machine whose state is derived on every call from Markdown artifacts and
   Git, never stored.
 - **Engineering practices:** specification-driven development; a test-first step for each planned change (proof
@@ -46,6 +48,21 @@ flowchart TD
   E -->|"CHANGES_REQUESTED"| D
   E -->|"✋ the human merges"| F(["DONE"])
 ```
+
+**Main features**
+- **The governance core (hexagonal).** One port, `core.decide(ToolCall) -> Decision`. An adapter per coding agent turns
+  its hook payload into a `ToolCall` and the `Decision` back into the agent's allow or block;
+  `lib/sdlc_engine/adapters/claude_code.py` is the only adapter today, and the rules never read a harness payload
+  ([ports and adapters](docs/architecture.md#the-governance-core-ports-and-adapters)).
+- **Human-in-the-loop gates.** intent → spec → plan → implement → review: only a human opens a gate (the typed phrase
+  or `sdlc approve`) and merges, and code is read-only until the plan is approved
+  ([state machine](docs/state-machine.md)).
+- **The test lock (TDD).** Each plan step runs proof test, see it fail, code, green. `/zouj-ai-sdlc:fix` locks the
+  approved failing test, and `guard-tests` refuses edits to the locked test files until the fix is green
+  (`G-TEST-01`, `G-TEST-02`; [the rules](defaults/rules.md)).
+- **Fail closed.** A guard that can't decide blocks: a crash, unreadable hook input, an unusable pattern list, a bound
+  reached or a missing python3 is a `G-FAIL-01`…`G-FAIL-06` block that says why and what to do
+  ([what is enforced](docs/enforcement.md)).
 
 ## Start using
 Start from what you're doing. Every route runs the same playbook workflow, with a human at every gate.

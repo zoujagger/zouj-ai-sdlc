@@ -1,7 +1,8 @@
 # CLAUDE.md
 
-This repo is **zouj-ai-sdlc**, an AI-native software engineering framework implemented as a Claude Code plugin, and it
-dogfoods itself: changes go through `.aiops/NNNN-slug/{intent,spec,plan,review}.md` (`bin/sdlc status`).
+This repo is **zouj-ai-sdlc**, a deterministic AI SDLC governance engine with Claude Code as its first native adapter
+(the only one today), shipped as a Claude Code plugin, and it dogfoods itself: changes go through
+`.aiops/NNNN-slug/{intent,spec,plan,review}.md` (`bin/sdlc status`).
 Docs: @docs/state-machine.md · @docs/architecture.md
 
 ## Layout
