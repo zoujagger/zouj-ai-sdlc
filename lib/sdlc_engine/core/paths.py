@@ -1,4 +1,4 @@
-"""Path resolution: hooks/lib.sh real_path and lexical_path in Python (0022 R-4), same results and refusals.
+"""Path resolution: the shell guards' real_path and lexical_path in Python (0022 R-4), same results and refusals.
 
 real_path walks the path component by component from `/` (a relative path counts from `cwd`), keeping a physical
 prefix: `.` is skipped; `..` takes the prefix's parent (physical while the prefix exists, text inside a missing part);

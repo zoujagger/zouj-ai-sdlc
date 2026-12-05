@@ -1088,6 +1088,8 @@ class Ids(RepoCase):
         self.assertIn("sdlc why G-ART-09", r.stderr)
 
     def test_secret_scan_carries_id(self):
+        """0023 S13: the scan runs through the core's adapter (`bash`, as guard-bash.sh calls it), no longer through
+        secret_scan.main(), deleted with hooks/lib.sh, its last hook caller."""
         import subprocess
         import sys
         from helpers import ROOT
@@ -1099,8 +1101,9 @@ class Ids(RepoCase):
                 "-I",
                 "-c",
                 "import sys; sys.path.insert(0, sys.argv[1])\n"
-                "from sdlc_engine.secret_scan import main; sys.exit(main())",
+                "from sdlc_engine.adapters.claude_code import main; sys.exit(main(sys.argv[2:]))",
                 str(ROOT / "lib"),
+                "bash",
             ],
             input=__import__("json").dumps(self.hook_input("Bash", command="cat .env")),
             capture_output=True,

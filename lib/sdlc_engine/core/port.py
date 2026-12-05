@@ -19,7 +19,7 @@ PATH_PROCEDURE = (
 
 
 def from_error(err, hook):
-    """The block for a GuardError, worded as hooks/lib.sh list_error and path_error were."""
+    """The block for a GuardError, worded as the shell guards' list_error and path_error were (0020)."""
     if isinstance(err, errors.ListUnusable):
         return Decision.block(
             "G-FAIL-06",
@@ -47,23 +47,34 @@ def internal(err, hook):
     )
 
 
-RULES = {"read": "read", "search": "read", "write": "files"}  # action -> module under core.rules
+# (hook, action) -> module under core.rules: two guards decide the same Bash call (0023 R-5)
+RULES = {
+    ("guard-read", "read"): "read",
+    ("guard-read", "search"): "read",
+    ("guard-files", "write"): "files",
+    ("guard-bash", "shell"): "bash",
+    ("guard-deploy", "shell"): "deploy",
+    ("guard-deploy", "mcp"): "deploy",
+    ("guard-deploy", "other"): "deploy",
+    ("guard-tests", "write"): "tests",
+}
 
 
-def _default_rule(action):
-    """The rule for `action`, imported on use: a write never loads the read rule and its secret scan (0022 S10)."""
+def _default_rule(key):
+    """The rule for `key`, imported on use: a write never loads the read rule and its secret scan (0022 S10)."""
     import importlib
 
-    name = RULES.get(action)
+    name = RULES.get(key)
     return importlib.import_module(f"{__package__}.rules.{name}").decide if name else None
 
 
 def decide(call, rules=None):
-    """The decision on `call`. `rules` maps an action to its rule function (tests inject their own)."""
+    """The decision on `call`. `rules` maps (hook, action) to its rule function (tests inject their own)."""
     try:
-        rule = _default_rule(call.action) if rules is None else rules.get(call.action)
+        key = (call.hook, call.action)
+        rule = _default_rule(key) if rules is None else rules.get(key)
         if rule is None:
-            raise ValueError(f"no rule for the action '{call.action}'")
+            raise ValueError(f"no rule for the action '{call.action}' of {call.hook}")
         return rule(call)
     except errors.GuardError as e:
         return from_error(e, call.hook)

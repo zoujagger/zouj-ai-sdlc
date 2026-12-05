@@ -130,13 +130,14 @@ class Coverage(unittest.TestCase):
         self.assertEqual(sorted(live - set(emitted)), [], "registered ids that no hook emits")
 
     def test_only_heuristic_rules_consult_allowances(self):
-        # guard-bash: `heuristic <id>` (which consults allowed-commands) is used exactly for the heuristic class
-        src = (ROOT / "hooks" / "guard-bash.sh").read_text()
-        via_helper = set(re.findall(r"&& heuristic (G-[A-Z]+-\d\d)", src))
+        # guard-bash's rule (in the core since 0023 S8): `heuristic("<id>"` (which consults allowed-commands) is used
+        # exactly for the heuristic class, and no heuristic id is blocked directly
+        src = (ROOT / "lib" / "sdlc_engine" / "core" / "rules" / "bash.py").read_text()
+        via_helper = set(re.findall(r'\bheuristic\("(G-[A-Z]+-\d\d)"', src))
         heur = {rid for rid, r in rules.load().items() if r.cls == "heuristic"}
         self.assertEqual(via_helper, heur)
         for rid in heur:
-            self.assertNotRegex(src, rf"block {rid}\b", rid)
+            self.assertNotRegex(src, rf'_block\("{rid}"', rid)
 
     def test_every_block_call_names_an_id(self):
         for f in (ROOT / "hooks").glob("*.sh"):

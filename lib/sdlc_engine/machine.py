@@ -96,7 +96,7 @@ def globs(root, name):
 
 
 def glob_hit(rel, patterns):
-    """Bash-style glob match (`*` crosses `/`), mirroring hooks/lib.sh glob_match."""
+    """Bash-style glob match (`*` crosses `/`), mirroring the shell guards' glob_match (0020)."""
     return next(((g, r) for g, r in patterns if fnmatchcase(rel, g)), None)
 
 

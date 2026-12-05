@@ -246,3 +246,102 @@ class RepoCase(unittest.TestCase):
 
     def hook(self, event, payload, env=None):
         return self.run_sdlc("hook", event, stdin=json.dumps(payload), env=env)
+
+
+class LockWork:
+    """0023 S9/S18 (R-10, AC-5): the work the bash rule does in-process under the test lock, counted with no clock.
+    A test case mixes it in and defines `work_call(content)`, the locked `ToolCall` to decide."""
+
+    @staticmethod
+    def fake_clock(start=0.0):
+        """A clock that moves only when a test moves it: `[now]`, and the patches that put it under the lists'
+        deadline and the secret scan's (`lists.time.monotonic`, `secret_scan._now`)."""
+        import types
+        from contextlib import ExitStack
+        from unittest import mock
+
+        from sdlc_engine import secret_scan
+        from sdlc_engine.core import lists
+
+        now = [start]
+        stack = ExitStack()
+        stack.enter_context(mock.patch.object(lists, "time", types.SimpleNamespace(monotonic=lambda: now[0])))
+        stack.enter_context(mock.patch.object(secret_scan, "_now", lambda: now[0]))
+        return now, stack
+
+    def lock_work(self, tokens, lexical=None):
+        """The work the bash rule does, in-process and under the lock, on `cat <tokens> > out.txt`: its list matches
+        (by list), `paths.lexical_path` and `paths.real_path` calls and subprocesses started (each refused), on a clock
+        that never moves (a slow host can't reach a deadline). `lexical` replaces `paths.lexical_path` (the mutant
+        check). Returns (counts, decision or exception)."""
+        from unittest import mock
+
+        from sdlc_engine.core import paths
+        from sdlc_engine.core.lists import ListSet
+        from sdlc_engine.core.rules import bash
+
+        counts = {"test-paths": 0, "secret-paths": 0, "lexical_path": 0, "real_path": 0, "subprocess": 0}
+        match, lexical_path, real_path = ListSet.match, lexical or paths.lexical_path, paths.real_path
+
+        def counted(key, fn):
+            def wrapper(*a, **kw):
+                counts[key] += 1
+                return fn(*a, **kw)
+
+            return wrapper
+
+        def listed(lists, name, rel):
+            counts[name] = counts.get(name, 0) + 1
+            return match(lists, name, rel)
+
+        def spawn(*a, **kw):
+            counts["subprocess"] += 1
+            raise OSError("the lock's word loop starts no subprocess")
+
+        call = self.work_call("cat " + " ".join(tokens) + " > out.txt")
+        _, clock = self.fake_clock()
+        with clock, mock.patch.object(ListSet, "match", listed), mock.patch.object(subprocess, "Popen", spawn), \
+                mock.patch.object(os, "system", spawn), mock.patch.object(paths, "real_path", counted("real_path", real_path)), \
+                mock.patch.object(paths, "lexical_path", counted("lexical_path", lexical_path)):  # fmt: skip
+            try:
+                result = bash.decide(call)
+            except Exception as e:  # noqa: BLE001 - reported by assertLinearWork after the counts
+                result = e
+        return counts, result
+
+    def assertLinearWork(self, tokens, lexical=None):
+        """0023 S9 (R-10): per word (the tokens, `cat` and `out.txt`) at most 2 test-paths matches (as written, and once
+        more for a `..`/`.`/`//` form from the root; each match covers the plugin's and the project's list) and at
+        most 2 secret-paths matches (the scan's), at most 1 `lexical_path` per token, and for the whole call no
+        `real_path` and no subprocess. The rule must allow the command. Returns the counts."""
+        n, words = len(tokens), len(tokens) + 2
+        counts, result = self.lock_work(tokens, lexical)
+        self.assertEqual(counts["subprocess"], 0, f"subprocesses started: {counts}")
+        self.assertEqual(counts["real_path"], 0, f"paths resolved: {counts}")
+        self.assertLessEqual(counts["lexical_path"], n, f"lexical_path calls: {counts}")
+        self.assertLessEqual(counts["test-paths"], 2 * words, f"test-paths matches: {counts}")
+        self.assertLessEqual(counts["secret-paths"], 2 * words, f"secret-paths matches: {counts}")
+        self.assertNotIsInstance(result, Exception, f"the rule raised: {result!r}")
+        self.assertTrue(result.allowed, result.message() if not result.allowed else "")
+        return counts
+
+    @staticmethod
+    def per_token_mutants():
+        """S9's committed mutants, the 0020 S41 regression: a `paths.lexical_path` that also resolves the path, or
+        starts a subprocess, per `..` token. The work count must fail on both, so it can't go vacuous."""
+        from sdlc_engine.core import paths
+
+        orig = paths.lexical_path
+
+        def resolves(path, cwd):
+            try:
+                paths.real_path(path, cwd)
+            except Exception:  # noqa: BLE001 - only the call is counted
+                pass
+            return orig(path, cwd)
+
+        def spawns(path, cwd):
+            subprocess.run(["true"], check=False)
+            return orig(path, cwd)
+
+        return (("real_path per token", resolves), ("a subprocess per token", spawns))

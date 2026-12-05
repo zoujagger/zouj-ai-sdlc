@@ -1674,7 +1674,7 @@ def _git_config_writes_signing(rest, cwd, root):
 
 
 def _secret_template(rel):
-    """`.env.example|.sample|.template` and public keys are documentation, not secrets (mirrors hooks/lib.sh)."""
+    """`.env.example|.sample|.template` and public keys are documentation, not secrets (as the shell guards had it)."""
     name = rel.rsplit("/", 1)[-1]
     return name in (".env.example", ".env.sample", ".env.template") or name.endswith(".pub")
 
