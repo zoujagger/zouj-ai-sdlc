@@ -76,8 +76,10 @@ flowchart LR
   guard-deploy keeps its 65,536-byte command cap and its five regex texts byte for byte, but
   evaluates them with a linear scanner (Python's `re` is cubic on them), proven equal to bash's `[[ =~ ]]`.
   guard-bash has the same 65,536-byte cap (`G-FAIL-05`, before any pattern) and a linear scan for its one cubic pattern,
-  the gcloud token check; its lock words have a 10 s deadline of their own, after the scan's. Its other regexes and its
-  shell tokenizer are still quadratic (the 0020 residual), on at most 65,536 bytes.
+  the gcloud token check; its lock words have a 10 s deadline of their own, after the scan's. The cap is measured on
+  the command after whitespace normalization (every run of whitespace folded to one space), so it bounds the regexes,
+  which see that folded text, to at most 65,536 bytes; they are still quadratic (the 0020 residual). The shell
+  tokenizer reads the raw command, which the cap doesn't bound: see [Known gaps](#known-gaps-intent-0006).
 - **Same decisions.** `tests/fixtures/guard-corpus.json`, recorded from the bash guards before each move (0022's 217
   calls, then guard-bash, guard-deploy and guard-tests: 911 in all), replays through the adapters with the same exit
   status, rule id and message, or a stricter one logged in the intent's plan (`CHANGELOG.md`).
@@ -202,7 +204,13 @@ for a later intent.
   option (`cp -t/*/*/…`); and an argument of a command the scan counts as harmless but the engine as a write (`mkdir`).
   The fix is to bound `guards._expand` itself.
 - **guard-bash's quadratic parsing** (0020, 0023). Its shell tokenizer and its regexes other than the gcloud check cost
-  the square of the command's length, as bash's did, on at most 65,536 bytes: a longer command is `G-FAIL-05`.
+  the square of the command's length, as bash's did. The 65,536-byte cap (`G-FAIL-05`) is measured after whitespace
+  normalization, so it bounds the regexes, which see the folded text, but not the tokenizer, which reads the raw
+  command: a long run of newlines folds to one space. The tokenizer's heredoc pre-pass (`shell._prescan`) rescans the
+  remaining lines once per unmatched `<<` marker, and `tokenize` runs it twice, so many markers followed by many lines
+  can hold guard-bash, and `engine.sh pre-bash` (which has no cap), toward the hook timeout. Found in the 0023 review
+  (round 2, estimated from the code, not measured); `main` behaves the same. Tracked for the next hardening intent: a
+  cap on the raw command (bytes or lines) before the scan, and a linear delimiter search.
 - **The shell scan's template and link handling** (0023). guard-read decides template-ness per form, so a link named
   `keys.pub` or `.env.example` that leads to a secret directory blocks (`G-SEC-06`). The shell scan's `secret_hit`
   still exempts a template name and follows no links: `ln -s ~/.ssh k; cat k/config` passes it.

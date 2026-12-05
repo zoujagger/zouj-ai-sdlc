@@ -62,7 +62,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
     still fails open by timeout; the shell scan's
     `secret_hit` still exempts template names and follows no links (`ln -s ~/.ssh k; cat k/config`); the gate path
     still matches with `machine.globs`/`glob_hit` next to `core/lists.py`; and `guard-bash`'s other regexes and its
-    tokenizer are still quadratic, now on at most 65,536 bytes.
+    tokenizer are still quadratic. The 65,536-byte cap is measured after whitespace normalization, so it bounds the
+    regexes but not the tokenizer, which reads the raw command (its heredoc pre-pass rescans the remaining lines once
+    per unmatched `<<` marker); a cap on the raw length is a tracked follow-up.
 - **The read and file guards decide in a harness-neutral Python core** (`.aiops/0022-hook-governance-core/`). The
   rules of `guard-read` (Read, Grep, Glob) and `guard-files` (Edit, MultiEdit, Write, NotebookEdit), their path
   resolution and their pattern lists moved from bash into `lib/sdlc_engine/core/`, behind one port,
