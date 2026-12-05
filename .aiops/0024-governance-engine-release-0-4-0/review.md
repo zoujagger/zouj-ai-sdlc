@@ -1,7 +1,7 @@
 ---
 id: 0024
 verdict: PASS   # PASS | CHANGES_REQUESTED (the human still decides the merge)
-commit: f8bcbbb7644a1a7880035ac874f84537348999a1
+commit: 56c339fb0502e1c7cece9f817d4daa9244f737e4
 score: 96/100
 reviewers: verifier, code-reviewer, security-reviewer
 created: 2026-12-05
@@ -25,6 +25,16 @@ changed (R-8).
 **PASS (96/100).** Before the merge, the human decides on the security LOW. The Main features bullet says "only a human
 opens a gate", and the Known gaps (an agent-started session typing a phrase, unsigned under `solo`) make that
 stronger than the threat model allows. The release date (2026-12-05) is corrected if the merge lands later.
+
+**Fixed before the PR, at zoujagger's request (56c339f, after the reviewers ran at f8bcbbb):** follow-ups 1 and 2.
+- The gates bullet now says a gate opens on the human's typed phrase or `sdlc approve`. Under `team` and `strict`,
+  CI accepts an approval only with the human's signature; under `solo`, a session the agent starts could type a
+  phrase too, linked to Known gaps.
+- The Current implementation bullet no longer repeats itself.
+
+The commit changes only `README.md` and the plan's Deviation log. `make check` passes (797 OK, 4 skipped), and the
+README checks hold: 34 links resolve, and the setup part is byte-equal to main's apart from the pin. `commit:` is
+re-pinned to 56c339f. The scores stay as the reviewers gave them.
 
 ## Spec conformance
 | AC | Verdict | Evidence (test, path:line) |
@@ -99,8 +109,8 @@ stronger than the threat model allows. The release date (2026-12-05) is correcte
 | **Total** | 100 | **96** | PASS needs ≥ 80, no BLOCKER, no CRITICAL/HIGH, every AC met |
 
 ## Follow-ups (not blocking)
-1. **LOW:** qualify "only a human opens a gate" (the human decides: before the merge, or a later wording pass).
-2. **MINOR:** drop the repeated sentence in the Current implementation bullet.
+1. ~~**LOW:** qualify "only a human opens a gate"~~: done in 56c339f.
+2. ~~**MINOR:** drop the repeated sentence in the Current implementation bullet~~: done in 56c339f.
 3. **MINOR:** a later wording pass on "core decides every guarded tool call" once the gate checks move onto the core,
    and on "AI-native SDLC workflow" in `engine.sh`, `cli.py` and the `using-zouj-ai-sdlc` skill.
 4. **Next intent:** the fourth skip, `BashRule.test_constants_are_the_scripts_values`, which can't run now that no

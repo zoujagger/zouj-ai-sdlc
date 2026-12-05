@@ -2,7 +2,8 @@
 ## Governance engine positioning and release 0.4.0
 
 **Intent:** `.aiops/0024-governance-engine-release-0-4-0/` ([intent](intent.md) · [spec](spec.md) · [plan](plan.md) · [review](review.md))
-**Review:** PASS, 96/100 at `f8bcbbb` (three fresh-context reviewers: verifier, code-reviewer, security-reviewer)
+**Review:** PASS, 96/100 (three fresh-context reviewers at `f8bcbbb`: verifier, code-reviewer, security-reviewer);
+its security LOW and a wording MINOR fixed in `56c339f`, where the review is pinned
 
 ### What and why
 Releases intents 0022 (PR #43) and 0023 (PR #45), plus the Dependabot bump (PR #44), as **0.4.0**: every guard now
@@ -49,8 +50,8 @@ No engine, hook, skill, template, schema or config change.
 - **The README pins and the scaffold's `ZOUJ_SDLC_REF` name `v0.4.0`**, which exists only once the merge commit is
   tagged; until then an install from the README, and the CI audit of a repo scaffolded from main, fail closed.
 - **The CHANGELOG date** is 2026-12-05; if the merge lands later, it's corrected in this PR first.
-- **Review follow-ups, not blocking:** the security LOW ("only a human opens a gate" is stronger than the Known gaps
-  allow under `solo`) and two README wording MINORs; see review.md.
+- **Review follow-ups:** the security LOW (the gates bullet now matches the threat model, with the `solo` gap linked)
+  and the repeated sentence are fixed; two wording MINORs remain for a later pass (see review.md).
 - **After the merge** (at your request, once you've read the rendered README): an annotated tag `v0.4.0` on the merge
   commit, a GitHub release `0.4.0` marked latest with the CHANGELOG section as notes, and the repository description.
 - **Rollback:** revert the PR. After the tag, a wording rollback is a 0.4.1 release (the tag never moves), and the
