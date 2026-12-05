@@ -2289,41 +2289,55 @@ class BashRule(helpers.LockWork, unittest.TestCase):
         self.assertEqual(slow, [])
 
     def test_cred_print_gcloud_is_linear(self):
-        """0023 S16 (review HIGH 1): the review's payload at 64 KB through decide is blocked by G-ENV-01, the rule
-        `gh auth token` reaches on main, in under 1 s of CPU (best of two), in a child with a 60 s hang guard."""
+        """0023 S16 (review HIGH 1): the review's payload through decide is blocked by G-ENV-01, the rule
+        `gh auth token` reaches on main, at 16, 32 and 64 KB, and its cost grows less than quadratically: each
+        doubling costs under 4x the CPU (linear ~2x, the review's cubic ~8x), in a child with a 60 s hang guard.
+        0023 S19: no absolute ceiling (the R-10 class S18 removed): the 1.0 s one failed on Bash 3.2's musl Python,
+        about 2.9x slower than the host, at 1.05-1.28 s while still growing ~2.4x per doubling."""
         import json
         import subprocess
 
-        k = 2700
-        cmd = "gcloud auth " * k + "print-" * (2 * k) + "x; gh auth token"
-        self.assertTrue(64000 < len(cmd) <= 65536)
+        ks = (675, 1350, 2700)
+        cmds = ["gcloud auth " * k + "print-" * (2 * k) + "x; gh auth token" for k in ks]
+        self.assertTrue(64000 < len(cmds[-1]) <= 65536)
         fx = self.fx()
         child = (
             "import json, sys, time\n"
             "a = json.load(sys.stdin)\n"
             "sys.path.insert(0, a['lib'])\n"
             "from sdlc_engine.core import model, port\n"
-            "c = model.ToolCall(action='shell', paths=(), content=a['cmd'], cwd=a['root'], project_root=a['root'],\n"
-            "    plugin_root=a['plugin'], home=a['home'], path_dirs=(), hook='guard-bash', tool='Bash')\n"
-            "best = None\n"
-            "for _ in range(2):\n"
-            "    t = time.process_time()\n"
-            "    d = port.decide(c)\n"
-            "    took = time.process_time() - t\n"
-            "    best = took if best is None else min(best, took)\n"
-            "print(json.dumps({'rule': d.rule_id, 'took': best}))\n"
+            "out = []\n"
+            "for cmd in a['cmds']:\n"
+            "    c = model.ToolCall(action='shell', paths=(), content=cmd, cwd=a['root'], project_root=a['root'],\n"
+            "        plugin_root=a['plugin'], home=a['home'], path_dirs=(), hook='guard-bash', tool='Bash')\n"
+            "    best = None\n"
+            "    for _ in range(3):\n"
+            "        t = time.process_time()\n"
+            "        d = port.decide(c)\n"
+            "        took = time.process_time() - t\n"
+            "        best = took if best is None else min(best, took)\n"
+            "    out.append({'rule': d.rule_id, 'took': best})\n"
+            "print(json.dumps(out))\n"
         )
-        args = {"lib": str(ROOT / "lib"), "cmd": cmd, "root": str(fx.root), "plugin": str(ROOT), "home": str(fx.home)}
-        try:
-            r = subprocess.run(
-                [sys.executable, "-I", "-c", child], input=json.dumps(args), capture_output=True, text=True, timeout=60,
-            )  # fmt: skip
-        except subprocess.TimeoutExpired:
-            self.fail("decide still ran after 60 s on the 64 KB payload")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        out = json.loads(r.stdout)
-        self.assertEqual(out["rule"], "G-ENV-01")
-        self.assertLess(out["took"], 1.0)
+        args = {"lib": str(ROOT / "lib"), "cmds": cmds, "root": str(fx.root), "plugin": str(ROOT), "home": str(fx.home)}
+        ratios = []
+        for _attempt in range(3):  # a noisy host gets two retries; a quadratic or cubic cost fails all three
+            try:
+                r = subprocess.run(
+                    [sys.executable, "-I", "-c", child], input=json.dumps(args), capture_output=True, text=True,
+                    timeout=60,
+                )  # fmt: skip
+            except subprocess.TimeoutExpired:
+                self.fail("decide still ran after 60 s on the 16-64 KB payloads")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            out = json.loads(r.stdout)
+            self.assertEqual([o["rule"] for o in out], ["G-ENV-01"] * len(ks))
+            took = [max(o["took"], 0.01) for o in out]
+            ratios = [b / a for a, b in zip(took, took[1:])]
+            if max(ratios) < 4:
+                return
+        self.fail(f"decide's CPU grows {', '.join(f'{x:.1f}x' for x in ratios)} per doubling (16/32/64 KB), "
+                  f"not under 4x: {took}")
 
     def test_gcloud_equals_bash(self):
         """0023 S16: the gcloud alternative's linear scanner, and the whole re_cred_print as decide evaluates it, equal
