@@ -1260,17 +1260,37 @@ class Docs(unittest.TestCase):
         ]
         self.assertEqual(found, [], found)
 
-    def test_framework_positioning(self):
-        """0019 AC-1/AC-2: the project is stated as an AI-native software engineering framework implemented as a Claude
-        Code plugin, with no overclaiming, and the README's engineering practices have a reference section."""
-        phrase = "AI-native software engineering framework"
+    def test_governance_engine_positioning(self):
+        """0024 AC-1/AC-2 (replacing 0019's check of the old identity): the project is stated as a deterministic AI SDLC
+        governance engine with Claude Code as its first native adapter, the only one today, in both manifests,
+        CLAUDE.md and the README, with no overclaiming; the README presents the four main features, each linked,
+        before the setup routes; the engineering practices keep their reference section (0019)."""
+        phrase, first, only = "deterministic ai sdlc governance engine", "first native adapter", "the only one today"
         manifest = json.loads(self.text(".claude-plugin/plugin.json"))["description"]
         market = json.loads(self.text(".claude-plugin/marketplace.json"))["plugins"][0]["description"]
+        readme, claude = self.text("README.md"), self.text("CLAUDE.md")
+        for name, text in (("plugin.json", manifest), ("marketplace.json", market), ("CLAUDE.md", claude),
+                           ("README.md", readme)):  # fmt: skip
+            for piece in (phrase, first, only):
+                self.assertIn(piece, " ".join(text.lower().split()), f"{name}: {piece}")
         for text in (manifest, market):
-            self.assertIn(phrase, text)
-            for word in ("orchestration", "guarantee", "sandbox"):
+            for word in ("orchestration", "guarantee", "sandbox", "zero-dependency"):
                 self.assertNotIn(word, text.lower(), word)
-        self.assertIn("an AI-native software engineering framework implemented as a Claude Code plugin", self.text("CLAUDE.md"))
+        low = readme.lower()
+        self.assertNotIn("zero-dependency", low)
+        self.assertNotIn("zero dependency", low)
+        self.assertEqual(low.count("guarantee"), low.count("the hard guarantee"))  # only the CI audit's
+        top = readme.split("\n## Start using", 1)[0]  # the features come before the setup routes (AC-2)
+        self.assertIn("\n## Main features\n", top)
+        features = top.split("\n## Main features\n", 1)[1].split("\n## ", 1)[0]
+        bullets = features.split("\n- ")[1:]
+        self.assertEqual(len(bullets), 4, "four main features")
+        for b in bullets:
+            self.assertRegex(b, r"\]\([^)]+\)", f"each feature links its reference: {b[:60]}")
+        for piece in ("core.decide", "ToolCall", "Decision", "adapters/claude_code.py", "G-TEST-02", "G-FAIL-",
+                      "docs/architecture.md#the-governance-core-ports-and-adapters", "docs/state-machine.md",
+                      "docs/enforcement.md", "intent → spec → plan → implement → review"):  # fmt: skip
+            self.assertIn(piece, top, piece)
         practices = self.text("docs/sdlc.md").split("\n## Engineering practices\n", 1)[1].split("\n## ", 1)[0]
         for piece in (
             "Specification-driven development",
