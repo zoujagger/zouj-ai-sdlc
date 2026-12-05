@@ -1,7 +1,7 @@
 ---
 id: 0023
 verdict: PASS   # PASS | CHANGES_REQUESTED (the human still decides the merge)
-commit: 49933cb4022ece60b8d8417fca573460042789de
+commit: 1ee52e7b7478eecfdd0aadcbbcd099f7c3d4e69f
 score: 95/100
 reviewers: verifier, code-reviewer, security-reviewer
 created: 2026-12-05
@@ -47,6 +47,39 @@ Every LOW is fixed or logged.
 - `commit:` is re-pinned to 49933cb. It is a docs-only commit (`docs/architecture.md`, `CHANGELOG.md`) after de9ebea,
   where the reviewers ran. No code or test changed, and the docs test (`tests/test_cli.py` `Docs`) passes. The scores
   stand.
+
+**Targeted re-review (2026-12-05), after PR #45's CI failure.**
+
+*What failed.* CI's `make check` (ubuntu, ext4) failed corpus `bash-113/114/136`. The scan named the first secret
+in `os.scandir` order, and that order depends on the filesystem: WSL listed `id.pem` first, ext4 listed `.env/`.
+
+*The fix, decided by the human and test-first:*
+- red at dcd0b6a: `BashRule.test_listing_order_is_canonical`, which forces forward and reversed listings;
+- green at 1ee52e7: `ancestor_hit` and the glob walk check entries in name order;
+- the six corpus messages now name `.env/ (.env*)`, with rc and rule unchanged.
+
+*Results.* `make check` passed: 797 tests OK, 3 skipped, locally and in the code reviewer's run. CI on PR #45 is
+green (`check`, `aiops-gates`). A code-reviewer and a security-reviewer, in fresh contexts, reviewed only
+8a8bb33..1ee52e7. Both returned PASS and kept the scores, so `commit:` is re-pinned to 1ee52e7. Their findings, none
+blocking:
+- **[LOW] (security) `lib/sdlc_engine/secret_scan.py:105-121`: memory and a late block on a huge directory.**
+  `ancestor_hit` now holds the whole listing and sorts it with no deadline check during the sort. On a directory
+  with millions of entries the hook can use a lot of memory and run past the 5 s budget, still far under the hook
+  timeout. A crash is a non-0/2 exit, which the adapter turns into a block. A secret listed early used to block at
+  once as G-SEC-03; now the call can run to the deadline and block as G-FAIL-03. It never fails open. Optional fix:
+  count entries against `SCAN_ENTRIES`, or read the deadline after the sort. (The code reviewer raised the same
+  point as MINOR.)
+- **[MINOR] (code) "Bytes" order is imprecise.** `tests/test_core.py:2345` says "bytes, as bash's glob under
+  `LC_ALL=C`", and `secret_scan.py:150` says "as bash's glob". Python sorts by code point, which equals UTF-8 byte
+  order except for undecodable names. Bash sorts with `strcoll`. Only the named secret could differ. Reword to
+  "name (code-point) order".
+- **[MINOR] (code) Grep and Glob aren't covered by the new test.** guard-read's `check_search` uses the same
+  `ancestor_hit`, but no read-hook case checks listing order. Optional.
+- **[INFO] (security) Six corpus messages edited, not re-recorded from `main`.** Re-recording would reproduce the
+  host's listing order. Acceptable as logged.
+
+The only unsorted listing left is `guards._expand` (`glob.glob`, `guards.py:1088`). It can change which file a
+G-FILE-05 message names, never a decision. It is covered by the deferred `_expand` follow-up.
 
 ## Spec conformance
 | AC | Verdict | Evidence (test, path:line) |
@@ -152,3 +185,5 @@ test of the five hooks was weakened.
 2. **Next intent:** bound `guards._expand` with `secret_scan._walk`, which closes the remaining fail-open route.
 3. **Human decision:** accept the `null` `command` allowance, or make it `G-FAIL-02`.
 4. **MINOR:** drop the 0.5 s absolute part of `test_regex_growth_is_bounded`.
+5. **LOW (targeted re-review):** bound `ancestor_hit`'s listing by entry count (`SCAN_ENTRIES`) or read the deadline
+   after its sort; reword "bytes" to code-point order; add a Grep/Glob case for listing order.

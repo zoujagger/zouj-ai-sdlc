@@ -2,7 +2,8 @@
 ## Remaining guards onto the governance core, lib.sh removed, 0022 security follow-ups
 
 **Intent:** `.aiops/0023-remaining-guards-onto-core/` ([intent](intent.md) · [spec](spec.md) · [plan](plan.md) · [review](review.md))
-**Review:** PASS, 95/100, review round 2 (run at `de9ebea`; re-pinned to the docs-only fix `49933cb`)
+**Review:** PASS, 95/100, review round 2 (run at `de9ebea`), plus a targeted re-review of the listing-order fix;
+pinned at `1ee52e7`
 
 ### What and why
 `guard-bash.sh`, `guard-deploy.sh` and `guard-tests.sh` still made their decisions in bash on top of `hooks/lib.sh`.
@@ -57,6 +58,9 @@ From review round 1 (S16-S19):
   - `core/model.py`'s `ToolCall.scan_root`, for parity with main's two roots.
 - **By the human's decision:** `test_cred_print_gcloud_is_linear` asserts growth (under 4× per doubling) instead of
   S16's 1 s ceiling, which failed on Bash 3.2's musl Python.
+- **Found by this PR's CI:** the secret a block names depended on the filesystem's directory listing order (ext4 vs
+  WSL; `main` has the same loop). The scan now checks entries in name order (`1ee52e7`, red at `dcd0b6a`). Six
+  corpus messages (bash-113/114/136) now name `.env/` instead of `id.pem/`; rc and rule are unchanged.
 - **Looser than main, accepted by the human:** a `null` `command` is allowed as the empty command, a no-op. Main
   blocked it through a crash; Claude Code's schema requires a string.
 
