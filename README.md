@@ -27,8 +27,7 @@ auditable.
 - **Category:** a deterministic AI SDLC governance engine: its core decides each guarded tool call from the artifacts,
   the rules and the call, never from the model's judgment.
 - **Current implementation:** Claude Code, its first native adapter and the only one today, packaged as a Claude Code
-  plugin (skills, agents and hooks) around the `sdlc` engine (Python, stdlib only, no third-party packages). Claude
-  Code is the only execution environment supported today.
+  plugin (skills, agents and hooks) around the `sdlc` engine (Python, stdlib only, no third-party packages).
 - **Core mechanism:** a deterministic state machine whose state is derived on every call from Markdown artifacts and
   Git, never stored.
 - **Engineering practices:** specification-driven development; a test-first step for each planned change (proof
@@ -54,9 +53,11 @@ flowchart TD
   its hook payload into a `ToolCall` and the `Decision` back into the agent's allow or block;
   `lib/sdlc_engine/adapters/claude_code.py` is the only adapter today, and the rules never read a harness payload
   ([ports and adapters](docs/architecture.md#the-governance-core-ports-and-adapters)).
-- **Human-in-the-loop gates.** intent → spec → plan → implement → review: only a human opens a gate (the typed phrase
-  or `sdlc approve`) and merges, and code is read-only until the plan is approved
-  ([state machine](docs/state-machine.md)).
+- **Human-in-the-loop gates.** intent → spec → plan → implement → review: a gate opens on the human's typed phrase or
+  `sdlc approve`, the human merges, and code is read-only until the plan is approved
+  ([state machine](docs/state-machine.md)). Under `team` and `strict`, CI accepts an approval only with the human's
+  signature; under `solo`, a session the agent starts could type a phrase too
+  ([known gaps](docs/architecture.md#known-gaps-intent-0006)).
 - **The test lock (TDD).** Each plan step runs proof test, see it fail, code, green. `/zouj-ai-sdlc:fix` locks the
   approved failing test, and `guard-tests` refuses edits to the locked test files until the fix is green
   (`G-TEST-01`, `G-TEST-02`; [the rules](defaults/rules.md)).
