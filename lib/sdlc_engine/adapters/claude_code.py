@@ -2,8 +2,10 @@
 2 (block, the message on stderr).
 
 Run by hooks/guard-read.sh (`read`: Read, Grep, Glob) and hooks/guard-files.sh (`files`: Edit, MultiEdit, Write,
-NotebookEdit) as `python3 -I`, with the plugin's lib/ first on sys.path. It imports only the core and the stdlib: no
-cli, approvals, lifecycle or setup, so a hook starts fast.
+NotebookEdit) as `python3 -I`, with the plugin's lib/ first on sys.path; 0023 R-5 adds `bash` (guard-bash), `deploy`
+(guard-deploy) and `tests` (guard-tests), mapped as their scripts read the payload with jq, and R-7 the inner-loop hooks
+`post-edit-format` and `stop-verify` (exit 0 or 2, decided by inner_loop.py). It imports only the core, inner_loop and
+the stdlib: no cli, approvals, lifecycle or setup, so a hook starts fast.
 """
 
 import json
@@ -13,15 +15,31 @@ import sys
 from ..core import port
 from ..core.model import Decision, PathArg, ToolCall
 
-HOOKS = {"read": "guard-read", "files": "guard-files"}
+HOOKS = {
+    "read": "guard-read", "files": "guard-files", "bash": "guard-bash", "deploy": "guard-deploy", "tests": "guard-tests",
+}  # fmt: skip
+INNER = ("post-edit-format", "stop-verify")  # the inner-loop hooks (0023 R-7): lib/sdlc_engine/inner_loop.py
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
 
 
 def _text(v):
-    """A field as hooks/lib.sh json_get printed it: a string as is, anything else as JSON, missing as ""."""
+    """A field as the shell guards' json_get printed it: a string as is, anything else as JSON, missing as ""."""
     if v is None:
         return ""
     return v if isinstance(v, str) else json.dumps(v)
+
+
+def _jq(v):
+    """A field as the shell guards' json_get printed it with jq: a string as is, null and false as "" (jq's `//`),
+    anything else as jq's `tojson` (compact, non-ASCII kept)."""
+    if v is None or v is False:
+        return ""
+    return v if isinstance(v, str) else json.dumps(v, separators=(",", ":"), ensure_ascii=False)
+
+
+def _subst(text):
+    """What bash's `$(…)` kept of a printed value: NULs dropped, trailing newlines removed."""
+    return text.replace("\x00", "").rstrip("\n")
 
 
 def _strings(obj):
@@ -47,11 +65,52 @@ def _cwd(env):
     return os.getcwd()
 
 
+def _guard_call(name, data, env):
+    """(action, paths, content, cwd, tool, scan_root) for guard-bash, guard-deploy or guard-tests (0023 R-5), each
+    field as the script's `json_get` read it. A tool_input jq couldn't index (not an object or null) is G-FAIL-02
+    wherever the script read a field of it; guard-tests reads it first, lock or not (R-11). `scan_root`: the scan's
+    root (guard-bash only, else None)."""
+    tool = _subst(_jq(data.get("tool_name")))  # tool=$(json_get tool_name)
+    ti = data.get("tool_input")
+
+    def fields():
+        if ti is not None and not isinstance(ti, dict):  # main's jq failed on it: G-FAIL-02
+            raise PayloadError(f"tool_input is a {type(ti).__name__}, not an object")
+        return ti or {}
+
+    cwd = _cwd(env)
+    if name == "bash":  # the command as sent; the rule drops NULs and trailing newlines itself
+        command = fields().get("command")
+        if command is not None and not isinstance(command, str):  # main's scan crashed on it and blocked (0023 S19)
+            raise PayloadError(f"tool_input.command is a {type(command).__name__}, not a string")
+        given = _jq(data.get("cwd"))
+        scan_root = env.get("CLAUDE_PROJECT_DIR") or given or os.getcwd()  # as main's scan took it, not `$PWD`
+        return "shell", (), command or "", given or scan_root, tool, scan_root
+    if name == "deploy":
+        if tool == "Bash":
+            return "shell", (), _jq(fields().get("command")), cwd, tool, None
+        if tool.startswith("mcp__"):
+            return "mcp", (), _jq(ti), cwd, tool, None  # the whole tool_input; the rule takes `$(…)` and `tr` itself
+        return "other", (), "", cwd, tool, None  # main read only tool_name
+    ti = fields()
+    path = _subst(_jq(ti.get("file_path"))) or _subst(_jq(ti.get("notebook_path")))  # notebook_path: decision 4
+    return "write", (PathArg(path, "target"),) if path else (), "", cwd, tool, None
+
+
 def to_call(name, data, raw, env):
-    """The ToolCall for guard `name` (read | files) from the decoded payload `data`, its raw text and the environment."""
+    """The ToolCall for guard `name` (a key of HOOKS) from the decoded payload `data`, its raw text and the
+    environment."""
     hook = HOOKS[name]
     root = env.get("CLAUDE_PROJECT_DIR") or _cwd(env)
     home = env.get("HOME", "")
+    if name in ("bash", "deploy", "tests"):
+        action, args, content, cwd, tool, scan_root = _guard_call(name, data, env)
+        return ToolCall(
+            action=action, paths=args, content=content, cwd=cwd, project_root=root,
+            plugin_root=env.get("CLAUDE_PLUGIN_ROOT") or PLUGIN_ROOT, home=home,
+            path_dirs=tuple(env.get("PATH", "").split(":")) if env.get("PATH") else (), hook=hook, tool=tool,
+            scan_root=scan_root,
+        )  # fmt: skip
     ti = data.get("tool_input")
     if ti is None:
         ti = {}
@@ -114,7 +173,79 @@ def _unreadable(hook, e):
     )
 
 
+def _second_stop(raw):
+    """stop-verify's `[[ "$(json_get stop_hook_active)" == "true" ]]`: true or "true" in a JSON object; anything
+    unreadable is no payload (json_get's errors were ignored there)."""
+    try:
+        data = json.loads(raw)
+    except (ValueError, RecursionError):
+        return False
+    return isinstance(data, dict) and _subst(_jq(data.get("stop_hook_active"))) == "true"
+
+
+def _inner(name, env):
+    """(status, message) of the inner-loop hook `name` (0023 R-7), in the current directory: the script has already run
+    `cd "${CLAUDE_PROJECT_DIR:-.}" || exit 0`, so a relative value isn't resolved a second time (0023 S17). Dormant
+    without `.aiops/`; then stop-verify's SKIP_STOP_VERIFY before the engine (`stop_hook_active` is read by main())."""
+    from .. import inner_loop
+
+    root = "."
+    if not inner_loop.enabled(root):
+        return 0, ""
+    profile = inner_loop.hook_profile(env.get("SDLC_HOOK_PROFILE"))
+    if name == "post-edit-format":
+        return inner_loop.post_edit_format(root, profile)
+    if env.get("SKIP_STOP_VERIFY", "0") == "1":
+        return 0, ""
+    return inner_loop.stop_verify(root, profile, os.path.join(root, inner_loop.LOCK))
+
+
+def _inner_failed(err, hook):
+    """An inner-loop crash: G-FAIL-05 by the hook, worded for a hook (port.internal says "guard")."""
+    return Decision.block(
+        "G-FAIL-05",
+        hook,
+        f"the hook failed internally ({type(err).__name__}: {err}), so it fails closed.",
+        "tell the human; the plugin or its environment is broken (see the error above).",
+    )
+
+
+def _inner_main(name):
+    """stop-verify reads `stop_hook_active` first, before inner_loop is imported or the filesystem is touched, so no
+    failure inside the engine can block a second consecutive stop (0023 S17, review round 1 HIGH 2): on `main` a
+    second stop exited 0 whether dormant or not. Everything after that is inside one catch: a crash blocks once."""
+    try:
+        raw = _read_stdin()
+        if name == "stop-verify" and _second_stop(raw):
+            return 0, ""
+        return _inner(name, os.environ)
+    except Exception as e:  # noqa: BLE001 - a crash blocks, with the reason, rather than skipping
+        return 2, _inner_failed(e, name).message()
+
+
+def _read_stdin():
+    stream = getattr(sys.stdin, "buffer", None)
+    return stream.read().decode("utf-8", "surrogateescape") if stream is not None else sys.stdin.read()
+
+
+def _emit_bytes(text):
+    """The inner loop's output as make printed it (undecodable bytes kept)."""
+    try:
+        stream = getattr(sys.stderr, "buffer", None)
+        if stream is None:
+            sys.stderr.write(text)
+        else:
+            stream.write(text.encode("utf-8", "surrogateescape"))
+        sys.stderr.flush()
+    except (AttributeError, OSError, ValueError):
+        pass
+
+
 def main(argv):
+    if argv and argv[0] in INNER:  # not guards: no ToolCall, and a payload that isn't JSON is no payload here
+        status, message = _inner_main(argv[0])
+        _emit_bytes(message)
+        return status
     hook = HOOKS.get(argv[0] if argv else "", "zouj-ai-sdlc")
     try:
         raw = sys.stdin.read()

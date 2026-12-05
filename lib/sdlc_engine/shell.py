@@ -185,7 +185,7 @@ def _prescan(cmd, comments=True):
                 quote = None if c == '"' else quote
                 j += 1
                 continue
-            prev = (logical + "".join(buf))[-1:]
+            prev = buf[-1][-1] if buf else logical[-1:]  # not a join per character: quadratic (0023 S16)
             if comments and c == "#" and prev in ("", " ", "\t", ";", "&", "|", "("):
                 if comments:
                     break  # a comment, to the end of the line

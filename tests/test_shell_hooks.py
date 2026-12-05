@@ -8,7 +8,8 @@ import subprocess
 import sys
 import unittest
 
-from helpers import ROOT, RepoCase
+import record_lib_sh
+from helpers import ROOT, LockWork, RepoCase, git
 
 HOOKS = ROOT / "hooks"
 FAKE_AWS_KEY = "AKIA" + "ABCDEFGHIJKLMNOP"  # assembled at runtime so secret scanners don't flag this file
@@ -304,7 +305,8 @@ class ShellHooks(RepoCase):
         for cmd in ("kubectl config view", "git -C src status", "op --version"):
             self.assertEqual(self.bash(cmd), 0, cmd)
         self.assertTrue((ROOT / "bin" / "sdlc").read_text().startswith("#!/bin/sh\n"))
-        for f in ("hooks/engine.sh", "hooks/lib.sh"):
+        adapters = (*ShellAdapters.ADAPTERS, *InnerLoopAdapters.SCRIPTS)  # 0023 S13: the adapters, lib.sh being gone
+        for f in ("hooks/engine.sh", *(f"hooks/{a}" for a in adapters)):
             self.assertIn("/usr/bin/python3", (ROOT / f).read_text(), f)  # not the first python3 on PATH
         r = subprocess.run([str(ROOT / "bin" / "sdlc"), "--help"], capture_output=True, text=True, env=self.env)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -780,9 +782,8 @@ class ShellHooks(RepoCase):
         self.assertEqual(r.returncode, 2, r.stderr)
 
     def test_hook_scripts_are_executable_and_parse(self):
-        for f in HOOKS.glob("*.sh"):
-            if f.name != "lib.sh":
-                self.assertTrue(os.access(f, os.X_OK), f)
+        for f in HOOKS.glob("*.sh"):  # 0023 S13: every script is executable, none is sourced (lib.sh is gone)
+            self.assertTrue(os.access(f, os.X_OK), f)
             self.assertEqual(subprocess.run(["bash", "-n", str(f)]).returncode, 0, f)
 
     def test_hooks_json_references_existing_executables(self):
@@ -871,32 +872,16 @@ class Ids(RepoCase):
         self.assertIn("name the paths", bash("rm -rf /").stderr)
         self.assertIn("fix what the hook reports", bash("git commit --no-verify -m x").stderr)
 
-    def test_secret_scan_failure_carries_id(self):
-        import tempfile
-
-        with tempfile.TemporaryDirectory() as tmp:
-            plugin = pathlib.Path(tmp)
-            (plugin / "lib" / "sdlc_engine").mkdir(parents=True)
-            (plugin / "lib" / "sdlc_engine" / "__init__.py").write_text("")
-            (plugin / "lib" / "sdlc_engine" / "secret_scan.py").write_text("def main():\n    return 3\n")
-            (plugin / "defaults").symlink_to(ROOT / "defaults")
-            r = self.hook_err(
-                "guard-bash.sh", {"tool_input": {"command": "ls"}}, env={"CLAUDE_PLUGIN_ROOT": str(plugin)}
-            )
-            self.assertId(r, "zouj-ai-sdlc", "G-FAIL-03")
+    # 0023 S8: test_secret_scan_failure_carries_id (a secret_scan.main() returning 3 → G-FAIL-03 through lib.sh) is
+    # gone with secret_scan's shell entry: the scan runs in the bash rule, and its failure is G-FAIL-03 there
+    # (tests/test_core.py BashRule.test_scan_failure_is_g_fail_03, test_unusable_secret_paths_is_g_fail_03).
 
     def test_fail_closed_paths_carry_ids(self):
-        import shutil
         import tempfile
 
         with tempfile.TemporaryDirectory() as tmp:
-            bindir = pathlib.Path(tmp) / "bin"  # a PATH with neither jq nor python3
-            bindir.mkdir()
-            for tool in ("cat", "dirname", "tr", "bash", "git", "head"):
-                if shutil.which(tool):
-                    (bindir / tool).symlink_to(shutil.which(tool))
-            r = self.hook_err("guard-deploy.sh", {"tool_name": "Bash"}, env={"PATH": str(bindir)})
-            self.assertId(r, "guard-deploy", "G-FAIL-02")
+            # 0023 S8: guard-deploy has no jq to miss (it was G-FAIL-02 here); no python3 is G-FAIL-04
+            # (ShellAdapters.test_no_python_blocks, all five guards)
             plugin = pathlib.Path(tmp) / "plugin"  # an engine that exits 3: engine.sh fails closed
             (plugin / "bin").mkdir(parents=True)
             (plugin / "bin" / "sdlc").write_text("import sys\nsys.exit(3)\n")
@@ -1122,11 +1107,9 @@ class EnvRound4(EnvSpellings):
             self.assertEqual(self.bash(cmd).returncode, 2, cmd)
 
 
-GUARDS = ("guard-bash.sh", "guard-files.sh", "guard-read.sh", "guard-tests.sh", "guard-deploy.sh")
-# 0022 S8: guard-read and guard-files are thin adapters over the Python core; the tests of lib.sh and of the 0020
-# trap structure run on the three guards that still source lib.sh (0023 moves them). Their causes for the two
-# adapters are covered by ShellAdapters (no python, a failing one, signals) and tests/test_core.py.
-BASH_GUARDS = ("guard-bash.sh", "guard-tests.sh", "guard-deploy.sh")
+# 0022 S8 and 0023 S8: all five guards are thin adapters over the Python core; the causes of the 0020 tests of the
+# shared shell library (deleted in 0023 S13) and of the trap structure are covered by ShellAdapters (no python, a
+# failing one, signals), NoLibSh and tests/test_core.py.
 
 
 class PluginCopyCase(RepoCase):
@@ -1202,42 +1185,80 @@ class PluginCopyCase(RepoCase):
 
 
 
+class GlobBound(PluginCopyCase):
+    """0023 S3 (R-8, AC-3): a glob over a huge tree, or a deep one that matches nothing, no longer outlives Claude
+    Code's 60 s hook timeout (which lets the call through): guard-bash blocks with G-FAIL-03 naming the glob."""
+
+    def bash(self, command):
+        import time
+
+        t0 = time.monotonic()
+        r = self.guard("guard-bash.sh", {"tool_name": "Bash", "tool_input": {"command": command}}, timeout=60)
+        return r, time.monotonic() - t0
+
+    def test_huge_and_deep_globs_block_fast(self):
+        for command, word in (
+            ("grep -l zz /*/*/*/*/*/*; cat ~/.ssh/id_ed25519", "/*/*/*/*/*/*"),
+            ("cat /*/*/*/*/*/nomatch*", "/*/*/*/*/*/nomatch*"),
+            # 0023 S19 (review MEDIUM 3): a redirect target of a harmless command; `engine.sh pre-bash` expands it
+            # unbounded, and past its timeout the delete behind it ran
+            ("echo x > /*/*/*/*/*/nomatch*; rm -rf .aiops", "/*/*/*/*/*/nomatch*"),
+        ):
+            with self.subTest(command=command):
+                r, took = self.bash(command)
+                self.assertIsNotNone(r, f"guard-bash still ran after 60 s: {command}")
+                self.assertLess(took, 10, f"{took:.1f} s: {r.stderr}")
+                self.assertId(r, "zouj-ai-sdlc", "G-FAIL-03")
+                self.assertIn(f"'{word}'", r.stderr)
+                self.assertIn("1,024 directory entries", r.stderr)
+                self.assertIn("narrow the glob", r.stderr)
+
+    def test_a_normal_glob_is_allowed(self):
+        src = self.root / "src"
+        src.mkdir(exist_ok=True)
+        for i in range(50):
+            (src / f"m{i}.py").write_text("x = 1\n")
+        r, _ = self.bash("cat src/*.py")
+        self.assertIsNotNone(r)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+
+class BashBounds(GlobBound):
+    """0023 S16 (review HIGH 1): guard-bash decides the review's 26 KB payload in bounded time. On the branch before
+    S16, re_cred_print's gcloud alternative took 72.5 s (cubic in Python's `re`), past Claude Code's 60 s hook timeout,
+    so the `gh auth token` behind it ran."""
+
+    test_huge_and_deep_globs_block_fast = test_a_normal_glob_is_allowed = None  # GlobBound's own tests run there
+
+    def test_review_payload_blocks_fast(self):
+        k = 1100
+        r, took = self.bash("gcloud auth " * k + "print-" * (2 * k) + "x; gh auth token")
+        self.assertIsNotNone(r, "guard-bash still ran after 60 s")
+        self.assertLess(took, 10, f"{took:.1f} s: {r.stderr}")
+        self.assertId(r, "guard-bash", "G-ENV-01")
+
+
 class GuardFailClosed(PluginCopyCase):
     """0020 S1 (F8): an unexpected exit of a PreToolUse bash guard (anything but 0 or 2, which Claude Code would treat as
     a non-blocking error and let the call through) becomes exit 2 with G-FAIL-05."""
 
-    def assertFailClosed(self, r, hook, status):
-        self.assertId(r, hook.removesuffix(".sh"), "G-FAIL-05")
-        self.assertIn(f"exit {status}", r.stderr)
-
-    def test_unexpected_exit_from_a_failing_command(self):
-        """E1: `tr` exits 1 inside `c=$(… | tr …)` (pipefail): today guard-bash ends with 1 and the call goes ahead."""
-        self.stub("tr", 1)
-        self.assertFailClosed(self.guard("guard-bash.sh", {"tool_input": {"command": "rm -rf /"}}), "guard-bash", 1)
-
-    def test_unexpected_exit_127(self):
-        """E2: a command that exits 127 (as a missing one does). The original E2 stubbed `realpath`, which the guards no
-        longer use (0020 S6), so this stubs `cat`, which every guard runs to read its input."""
-        self.stub("cat", 127)  # guard-files no longer runs cat (0022 S8: ShellAdapters.test_failing_python_blocks, 127)
-        self.assertFailClosed(self.guard("guard-deploy.sh", {"tool_name": "Bash", "tool_input": {"command": "ls"}}), "guard-deploy", 127)
-
-    def test_missing_lib_sh_in_every_guard(self):
-        """E5: every guard sources lib.sh; without it the normaliser (set before `source`) still blocks."""
-        (self.plugin / "hooks" / "lib.sh").unlink()
-        payloads = {
-            "guard-bash.sh": {"tool_name": "Bash", "tool_input": {"command": "ls"}},
-            "guard-files.sh": {"tool_name": "Write", "tool_input": {"file_path": "README.md", "content": "x"}},
-            "guard-read.sh": {"tool_name": "Read", "tool_input": {"file_path": "README.md"}},
-            "guard-tests.sh": {"tool_name": "Write", "tool_input": {"file_path": "README.md", "content": "x"}},
-            "guard-deploy.sh": {"tool_name": "Bash", "tool_input": {"command": "ls"}},
-        }
-        for name in BASH_GUARDS:
-            with self.subTest(name):
-                r = self.guard(name, payloads[name])
-                self.assertId(r, name.removesuffix(".sh"), "G-FAIL-05")
-                # bash 5.3 reports the failed `source` as exit 1; Bash 3.2 reports it to the EXIT trap as status 0,
-                # which only the explicit allow (0020 S5) turns into a block. Either way the message says which.
-                self.assertRegex(r.stderr, r"exit [1-9]|exited 0 without an explicit allow")
+    # 0023 S8 (R-6, R-11): guard-bash, guard-deploy and guard-tests are thin adapters like guard-read and guard-files,
+    # so the 0020 tests of their bash mechanics (set -e, lib.sh, the EXIT trap, _guard_allow/_guard_block) are gone;
+    # each cause is now covered by:
+    # - test_unexpected_exit_from_a_failing_command (E1, `tr` exits 1), test_unexpected_exit_127 (E2):
+    #   ShellAdapters.test_failing_python_blocks (status 1, 3, 127 → G-FAIL-04);
+    # - test_missing_lib_sh_in_every_guard (E5), test_lib_sh_load_failures, test_lib_sh_exit_0: no guard sources
+    #   lib.sh (ShellAdapters.test_adapters_are_thin); a missing or broken engine is
+    #   ShellAdapters.test_missing_adapter_module_blocks and test_no_python_blocks (G-FAIL-04);
+    # - test_unset_variable_after_source, test_bare_exit_0_is_not_an_allow, test_error_before_allow,
+    #   test_allow_in_a_child_does_not_authorize, test_preset_allow_flag_is_ignored, test_explicit_allow_structure:
+    #   ShellAdapters.test_only_the_adapters_zero_allows (exit 0 only on the adapter's 0) and test_adapters_are_thin;
+    # - test_unflagged_exit_2_is_reported, test_block_flag_structure (the guards' part): every block the adapter
+    #   returns prints its message (tests/test_core.py Adapter.test_corpus_through_the_adapter, test_bad_json,
+    #   test_a_crash_outside_decide_fails_closed); the scripts pass 2 through (test_only_the_adapters_zero_allows);
+    # - test_signal_is_reported: ShellAdapters.test_signal_blocks (TERM, INT, HUP → G-FAIL-05, all five scripts);
+    # - test_normaliser_before_source_and_no_err_trap (the EXIT-trap part): no trap but the signal traps
+    #   (ShellAdapters.test_signal_blocks); the no-ERR-trap part is kept below.
 
     def test_unset_home(self):
         """E6: an unset HOME stops guard-files on its outside-repo branch: a block, never an allow (0022: the core's
@@ -1247,16 +1268,8 @@ class GuardFailClosed(PluginCopyCase):
         self.assertId(r, "guard-files", "G-FAIL-05")
         self.assertIn("HOME is not set", r.stderr)
 
-    def test_normaliser_before_source_and_no_err_trap(self):
-        """The EXIT trap is set before lib.sh is sourced in all five guards, and no hook uses an ERR trap."""
-        import re
-
-        for name in BASH_GUARDS:
-            lines = (HOOKS / name).read_text().splitlines()
-            trap = next((i for i, ln in enumerate(lines) if re.match(r"^trap\b.*\bEXIT\s*$", ln)), None)
-            src = next(i for i, ln in enumerate(lines) if re.match(r"^source\b.*lib\.sh", ln))
-            self.assertIsNotNone(trap, f"{name}: no EXIT trap")
-            self.assertLess(trap, src, f"{name}: the EXIT trap must come before `source lib.sh`")
+    def test_no_err_trap(self):
+        """No hook uses an ERR trap."""
         for f in HOOKS.glob("*.sh"):
             self.assertNotRegex(f.read_text(), r"(?m)^\s*trap\b.*\bERR\b", f.name)
 
@@ -1287,9 +1300,6 @@ class GuardFailClosed(PluginCopyCase):
                 r = self.guard(name, payload)
                 self.assertEqual(r.returncode, 0, r.stderr)
 
-
-    # ---------------------------------------------------------------- 0020 S5: only an explicit allow succeeds
-
     ALLOW = {
         "guard-bash.sh": {"tool_name": "Bash", "tool_input": {"command": "ls"}},
         "guard-files.sh": {"tool_name": "Write", "tool_input": {"file_path": "src/app.py", "content": "x"}},
@@ -1297,91 +1307,11 @@ class GuardFailClosed(PluginCopyCase):
         "guard-tests.sh": {"tool_name": "Write", "tool_input": {"file_path": "src/app.py", "content": "x"}},
         "guard-deploy.sh": {"tool_name": "Bash", "tool_input": {"command": "ls"}},
     }
-    UNAUTHORIZED = "exited 0 without an explicit allow"
-
-    def inject(self, name, line):
-        """Insert `line` right after `source …lib.sh` in the copied guard `name`."""
-        f = self.plugin / "hooks" / name
-        lines = f.read_text().splitlines(keepends=True)
-        at = next(i for i, ln in enumerate(lines) if ln.startswith("source ") and "lib.sh" in ln)
-        lines.insert(at + 1, line + "\n")
-        f.write_text("".join(lines))
-
-    def assertBlocked(self, r, name, unauthorized=False):
-        self.assertId(r, name.removesuffix(".sh"), "G-FAIL-05")
-        if unauthorized:
-            self.assertIn(self.UNAUTHORIZED, r.stderr)
-
-    def test_lib_sh_load_failures(self):
-        """A missing, unreadable or syntactically broken lib.sh blocks in every guard. Bash 3.2 reports these fatal errors
-        to the EXIT trap as status 0 (checked there in S7); bash 5.3 exits 1, or, for a syntax error, 2 by itself,
-        which since S37 is an unflagged 2 and also gives G-FAIL-05, so the id is asserted in every case (0020 S46)."""
-        lib = self.plugin / "hooks" / "lib.sh"
-        good = lib.read_text()
-        cases = [("missing", lambda: lib.unlink()), ("syntax error", lambda: lib.write_text(good + "\nf() {\n  if then fi\n}\n"))]
-        if not AS_ROOT:
-            cases.append(("unreadable", lambda: lib.chmod(0)))
-        for label, breakit in cases:
-            for name in BASH_GUARDS:
-                with self.subTest(f"{label}: {name}"):
-                    breakit()
-                    try:
-                        r = self.guard(name, self.ALLOW[name])
-                    finally:
-                        if lib.exists():
-                            lib.chmod(0o644)
-                        lib.write_text(good)
-                    self.assertEqual(r.returncode, 2, r.stderr)
-                    self.assertBlocked(r, name)
-
-    def test_lib_sh_exit_0(self):
-        """A lib.sh that runs `exit 0` at top level: the status-0 fatal exit of Bash 3.2, reproducible on any Bash."""
-        lib = self.plugin / "hooks" / "lib.sh"
-        lib.write_text(lib.read_text() + "\nexit 0\n")
-        for name in BASH_GUARDS:
-            with self.subTest(name):
-                self.assertBlocked(self.guard(name, self.ALLOW[name]), name, unauthorized=True)
-
-    def test_unset_variable_after_source(self):
-        for name in BASH_GUARDS:
-            with self.subTest(name):
-                self.inject(name, 'echo "$UNSET_0020_VAR" >/dev/null')
-                self.assertBlocked(self.guard(name, self.ALLOW[name]), name)
-
-    def test_bare_exit_0_is_not_an_allow(self):
-        for name in BASH_GUARDS:
-            with self.subTest(name):
-                self.inject(name, "exit 0")
-                self.assertBlocked(self.guard(name, self.ALLOW[name]), name, unauthorized=True)
-
-    def test_error_before_allow(self):
-        """An error stops the guard before a later allow can run."""
-        for name in BASH_GUARDS:
-            with self.subTest(name):
-                self.inject(name, "false; _guard_allow")
-                r = self.guard(name, self.ALLOW[name])
-                self.assertBlocked(r, name)
-                self.assertIn("exit 1", r.stderr)
-
-    def test_allow_in_a_child_does_not_authorize(self):
-        """_guard_allow in a command substitution, a subshell or a pipeline sets the flag only in the child."""
-        for child in ("x=$(_guard_allow)", "( _guard_allow )", "_guard_allow | cat"):
-            for name in BASH_GUARDS:
-                with self.subTest(f"{child}: {name}"):
-                    self.inject(name, f"{child}; exit 0")
-                    self.assertBlocked(self.guard(name, self.ALLOW[name]), name, unauthorized=True)
-                    self.plugin.joinpath("hooks", name).write_text((HOOKS / name).read_text())
-
-    def test_preset_allow_flag_is_ignored(self):
-        for name in BASH_GUARDS:
-            with self.subTest(name):
-                self.inject(name, "exit 0")
-                r = self.guard(name, self.ALLOW[name], extra={"_guard_allowed": "1"})
-                self.assertBlocked(r, name, unauthorized=True)
 
     def test_closed_stderr_still_blocks(self):
         """C1: with stderr closed, a block and an internal failure still end with 2 (under Bash 3.2 the committed S1
-        trap ended with 1: checked there in S7)."""
+        trap ended with 1: checked there in S7). 0023 S8: the internal failure is a broken adapter module (E1's `tr`
+        stub no longer reaches guard-bash)."""
         blocks = {
             "guard-bash.sh": {"tool_name": "Bash", "tool_input": {"command": "rm -rf /"}},
             "guard-files.sh": {"tool_name": "Write", "tool_input": {"file_path": ".env", "content": "x"}},
@@ -1390,28 +1320,11 @@ class GuardFailClosed(PluginCopyCase):
         for name, payload in blocks.items():
             with self.subTest(f"block: {name}"):
                 self.assertEqual(self.guard(name, payload, closed_stderr=True).returncode, 2)
-        self.stub("tr", 1)  # E1: an internal failure in guard-bash
-        r = self.guard("guard-bash.sh", self.ALLOW["guard-bash.sh"], closed_stderr=True)
-        self.assertEqual(r.returncode, 2)
-
-    # ---------------------------------------------------------------- 0020 S37: an unflagged exit 2 is reported
-
-    def test_unflagged_exit_2_is_reported(self):
-        """A command exiting 2 under `set -e` (grep, jq) used to pass as a block with no message: no reason and no
-        procedure (CLAUDE.md rule 2). It now gives G-FAIL-05 "exit 2"; a block flag preset in the environment is ignored."""
-        for name in BASH_GUARDS:
-            for extra in (None, {"_guard_blocked": "1"}):
-                with self.subTest(f"{name}, preset flag: {bool(extra)}"):
-                    f = self.plugin / "hooks" / name
-                    original = f.read_text()
-                    self.inject(name, "sh -c 'exit 2'")
-                    try:
-                        r = self.guard(name, self.ALLOW[name], extra=extra)
-                    finally:
-                        f.write_text(original)
-                    self.assertFailClosed(r, name, 2)
-        self.stub("tr", 2)  # E1's tool, exiting 2 inside guard-bash's pipeline
-        self.assertFailClosed(self.guard("guard-bash.sh", self.ALLOW["guard-bash.sh"]), "guard-bash", 2)
+        (self.plugin / "lib" / "sdlc_engine" / "adapters" / "claude_code.py").write_text("raise SystemExit(7)\n")
+        for name in ("guard-bash.sh", "guard-deploy.sh", "guard-tests.sh"):
+            with self.subTest(f"internal failure: {name}"):
+                r = self.guard(name, self.ALLOW[name], closed_stderr=True)
+                self.assertEqual(r.returncode, 2)
 
     def test_intentional_blocks_print_one_message(self):
         """Every kind of intentional block prints its own message and no G-FAIL-05 after it."""
@@ -1441,120 +1354,57 @@ class GuardFailClosed(PluginCopyCase):
                 if rid:
                     self.assertId(r, name.removesuffix(".sh"), rid)
                 self.assertEqual(r.stderr.count("BLOCKED ["), 1, r.stderr)
-        f = self.plugin / "defaults" / "secret-paths"  # list_error, from lib.sh
+        f = self.plugin / "defaults" / "secret-paths"  # list_error's case (lib.sh's until 0023 S13, now the core's)
         f.write_text(f.read_text() + "a*(b) x\n")
         r = self.guard("guard-read.sh", self.ALLOW["guard-read.sh"])
         self.assertId(r, "guard-read", "G-FAIL-06")
         self.assertEqual(r.stderr.count("BLOCKED ["), 1, r.stderr)
-        self.stub("jq", 5)  # fail_closed, from lib.sh (guard-read has no jq since 0022: Adapter.test_bad_json)
-        r = self.guard("guard-bash.sh", {"tool_name": "Bash", "tool_input": {"command": "ls"}})
+        # 0023 S8: no guard runs jq any more (lib.sh's fail_closed, stubbed `jq` exiting 5, was guard-bash's last use);
+        # bad input is the adapter's one G-FAIL-02: tests/test_core.py Adapter.test_bad_json (all five guards)
+        r = subprocess.run(
+            ["bash", str(self.plugin / "hooks" / "guard-bash.sh")], input="not json", capture_output=True, text=True,
+            env={**self.env, "HOME": str(self.home), "CLAUDE_PROJECT_DIR": str(self.root), "CLAUDE_PLUGIN_ROOT": str(self.plugin)},
+            cwd=self.root,
+        )  # fmt: skip
         self.assertId(r, "guard-bash", "G-FAIL-02")
         self.assertEqual(r.stderr.count("BLOCKED ["), 1, r.stderr)
 
-    def test_block_flag_structure(self):
-        """In all five guards `_guard_blocked=0` and `_guard_block` come before `source`, and no `exit 2` is left outside
-        `_guard_block`, `_guard_signal` and `_guard_exit`; in lib.sh every `exit 2` follows `_guard_blocked=1`."""
+    # 0023 S13: test_lib_sh_block_flag (every `exit 2` in lib.sh followed `_guard_blocked=1`) went with lib.sh;
+    # NoLibSh.test_lib_sh_is_gone checks nothing sources it, and ShellAdapters.test_only_the_adapters_zero_allows the
+    # adapters' exits.
+
+
+class NoLibSh(unittest.TestCase):
+    """0023 S13 (R-7, AC-2): hooks/lib.sh is gone, and no file the plugin ships in hooks/, bin/, lib/ or templates/
+    sources or names it."""
+
+    def test_lib_sh_is_gone(self):
         import re
 
-        for name in BASH_GUARDS:
-            with self.subTest(name):
-                lines = (HOOKS / name).read_text().splitlines()
-                at = next(i for i, ln in enumerate(lines) if re.match(r"^source\b.*lib\.sh", ln))
-                head, body = lines[:at], lines[at:]
-                self.assertIn("_guard_blocked=0", head)
-                self.assertIn("_guard_block() { _guard_blocked=1; exit 2; }", head)
-                start = next(i for i, ln in enumerate(head) if ln.startswith("_guard_signal() {"))
-                end = next(i for i in range(start, len(head)) if head[i] == "}")
-                self.assertIn("  _guard_blocked=1; exit 2", head[start:end], "_guard_signal sets the flag")
-                self.assertIn("  [[ $rc == 2 && $_guard_blocked == 1 ]] && return 0", head)
-                code = [ln.split(" #", 1)[0] for ln in body if not ln.lstrip().startswith("#")]
-                for ln in code:
-                    self.assertNotRegex(ln, r"\bexit 2\b", f"{name}: an exit 2 outside _guard_block: {ln}")
-        for ln in (HOOKS / "lib.sh").read_text().splitlines():
-            if re.search(r"\bexit 2\b", ln.split(" #", 1)[0]) and not ln.lstrip().startswith("#"):
-                self.assertRegex(ln, r"_guard_blocked=1; exit 2\b", f"lib.sh: {ln}")
-
-    def test_explicit_allow_structure(self):
-        """C2, in all five guards: `_guard_allowed=0`, `_guard_allow` and the EXIT trap come before `source lib.sh`; the
-        trap's writes can't fail (`|| :`); no bare `exit 0` and no `exec`; `_guard_allow` only alone on its line or after
-        a `[[ … ]] ||` / `(( … )) ||` test; no `source … ||` / `if source`; no ERR trap."""
-        import re
-
-        allowed_use = re.compile(r"^\s*(\[\[ .+ \]\]|\(\( .+ \)\)) \|\| _guard_allow\s*(#.*)?$|^\s*_guard_allow\s*(#.*)?$")
-        for name in BASH_GUARDS:
-            with self.subTest(name):
-                src = (HOOKS / name).read_text()
-                lines = src.splitlines()
-                at = next(i for i, ln in enumerate(lines) if re.match(r"^source\b.*lib\.sh", ln))
-                head, body = lines[:at], lines[at:]
-                self.assertIn("_guard_allowed=0", head)
-                self.assertTrue(any(re.match(r"^_guard_allow\(\) \{ _guard_allowed=1; exit 0; \}$", ln) for ln in head))
-                self.assertTrue(any(re.match(r"^trap _guard_exit EXIT$", ln) for ln in head))
-                for sig in ("TERM", "INT", "HUP"):  # 0020 S11: the three signal traps, also before `source`
-                    self.assertIn(f"trap '_guard_signal {sig}' {sig}", head, f"{name}: no {sig} trap before source")
-                traps = [ln.strip() for ln in lines if re.match(r"^\s*trap\b", ln)]
-                self.assertEqual(
-                    sorted(traps),
-                    sorted(["trap _guard_exit EXIT"] + [f"trap '_guard_signal {s}' {s}" for s in ("TERM", "INT", "HUP")]),
-                    f"{name}: only the EXIT trap and the three signal traps",
-                )
-                for ln in head:
-                    if re.search(r"\bprintf\b.*>&2", ln):
-                        self.assertRegex(ln, r"\|\| :\s*$", f"a trap write that can fail: {ln}")
-                code = [ln.split(" #", 1)[0] for ln in body if not ln.lstrip().startswith("#")]
-                for ln in code:
-                    self.assertNotRegex(ln, r"\bexit 0\b", f"bare exit 0: {ln}")
-                    self.assertNotRegex(ln, r"(^|[;&|]\s*)exec\b", f"exec: {ln}")
-                    if "_guard_allow" in ln:
-                        self.assertRegex(ln, allowed_use, f"_guard_allow after a command that can fail: {ln}")
-                self.assertNotRegex(src, r"source [^\n]*\|\||\bif source\b")
-                self.assertNotRegex(src, r"(?m)^\s*trap\b.*\bERR\b")
-                self.assertGreaterEqual(sum("_guard_allow" in ln for ln in code), 1)
-
-
-    def test_signal_is_reported(self):
-        """0020 S11: a guard stopped by SIGTERM (in all five guards), SIGINT or SIGHUP exits 2 with a G-FAIL-05 message
-        naming the signal; before S11 it ended with 143 (128 + 15), which Claude Code reads as "go ahead". Bash runs the
-        trap once the injected `sleep` it is waiting on ends."""
-        import signal
-        import time
-
-        cases = [(name, "TERM") for name in BASH_GUARDS] + [("guard-bash.sh", "INT"), ("guard-bash.sh", "HUP")]
-        for name, sig in cases:
-            with self.subTest(f"{sig}: {name}"):
-                self.plugin.joinpath("hooks", name).write_text((HOOKS / name).read_text())
-                self.inject(name, "sleep 1")
-                env = {**self.env, "HOME": str(self.home), "CLAUDE_PROJECT_DIR": str(self.root), "CLAUDE_PLUGIN_ROOT": str(self.plugin)}
-                proc = subprocess.Popen(
-                    ["bash", str(self.plugin / "hooks" / name)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE, text=True, env=env, cwd=self.root, start_new_session=True,
-                )  # fmt: skip
-                proc.stdin.write(json.dumps(self.ALLOW[name]))
-                proc.stdin.close()
-                time.sleep(0.4)
-                proc.send_signal(getattr(signal, f"SIG{sig}"))
-                try:
-                    proc.wait(timeout=15)  # not communicate(): stdin is already closed, which Python 3.12 rejects there
-                except subprocess.TimeoutExpired:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                    proc.wait()
-                    self.fail(f"{name} still running 15 s after SIG{sig}")
-                err = proc.stderr.read()
-                proc.stdout.close()
-                proc.stderr.close()
-                self.assertEqual(proc.returncode, 2, err)
-                self.assertIn(f"stopped by a signal ({sig})", err)
-                self.assertIn(f"BLOCKED [G-FAIL-05] by {name.removesuffix('.sh')}", err)
+        with self.subTest("the file"):
+            self.assertFalse((HOOKS / "lib.sh").exists(), "hooks/lib.sh")
+        named = re.compile(rb"(?<![\w-])lib\.sh(?!\w)")  # not hashlib.sha256
+        found = []
+        for top in ("hooks", "bin", "lib", "templates"):
+            for f in sorted((ROOT / top).rglob("*")):
+                if f.is_file() and "__pycache__" not in f.parts and named.search(f.read_bytes()):
+                    found.append(str(f.relative_to(ROOT)))
+        with self.subTest("named"):
+            self.assertEqual(found, [])
 
 
 class ShellAdapters(PluginCopyCase):
     """0022 S8 (AC-3, AC-5): guard-read.sh and guard-files.sh are thin fail-closed adapters over the Python core
     (lib/sdlc_engine/adapters/claude_code.py): no lib.sh, no jq; no python3 or a failing one blocks (G-FAIL-04); a
-    signal blocks (G-FAIL-05); exit 0 only when the adapter returned 0."""
+    signal blocks (G-FAIL-05); exit 0 only when the adapter returned 0. 0023 S8 (R-6, AC-2): guard-bash.sh,
+    guard-deploy.sh and guard-tests.sh are the same adapter with their own argument."""
 
     ADAPTERS = {
         "guard-read.sh": {"tool_name": "Read", "tool_input": {"file_path": "README.md"}},
         "guard-files.sh": {"tool_name": "Write", "tool_input": {"file_path": "src/app.py", "content": "x"}},
+        "guard-bash.sh": {"tool_name": "Bash", "tool_input": {"command": "ls"}},
+        "guard-deploy.sh": {"tool_name": "Bash", "tool_input": {"command": "ls"}},
+        "guard-tests.sh": {"tool_name": "Write", "tool_input": {"file_path": "src/app.py", "content": "x"}},
     }
 
     def no_system_python(self, name):
@@ -1585,6 +1435,22 @@ class ShellAdapters(PluginCopyCase):
                 self.assertEqual(self.guard(name, payload).returncode, 0)
         self.assertId(self.guard("guard-read.sh", {"tool_name": "Read", "tool_input": {"file_path": ".env"}}), "guard-read", "G-SEC-06")
         self.assertId(self.guard("guard-files.sh", {"tool_name": "Write", "tool_input": {"file_path": ".env", "content": "x"}}), "guard-files", "G-SEC-04")
+        self.assertId(self.guard("guard-bash.sh", {"tool_name": "Bash", "tool_input": {"command": "rm -rf /"}}), "guard-bash", "G-BASH-02")
+        self.assertId(self.guard("guard-bash.sh", {"tool_name": "Bash", "tool_input": {"command": "cat .env"}}), "guard-bash", "G-SEC-03")
+        prod = {"tool_name": "Bash", "tool_input": {"command": "make deploy ENV=prod"}}
+        self.assertId(self.guard("guard-deploy.sh", prod), "guard-deploy", "G-DEPLOY-01")
+        (self.root / ".aiops" / "state").mkdir(parents=True, exist_ok=True)
+        (self.root / ".aiops" / "state" / "test-lock").write_text("")
+        self.assertId(self.guard("guard-tests.sh", {"tool_name": "Write", "tool_input": {"file_path": "tests/t.py", "content": "x"}}), "guard-tests", "G-TEST-02")
+
+    def test_adapters_pass_their_own_argument(self):
+        """0023 S8: each script names its guard to the adapter, as guard-read.sh passes `read`."""
+        for name, arg in (("guard-read.sh", "read"), ("guard-files.sh", "files"), ("guard-bash.sh", "bash"),
+                          ("guard-deploy.sh", "deploy"), ("guard-tests.sh", "tests")):  # fmt: skip
+            with self.subTest(name):
+                text = (HOOKS / name).read_text()
+                self.assertIn(f"g={name.removesuffix('.sh')}\n", text)
+                self.assertRegex(text, r'"\$plugin/lib" ' + arg + r"\n")
 
     def test_no_python_blocks(self):
         for name, payload in self.ADAPTERS.items():
@@ -1657,6 +1523,483 @@ class ShellAdapters(PluginCopyCase):
                 self.assertId(self.guard(name, payload), name.removesuffix(".sh"), "G-FAIL-04")
 
 
+# 0023 S10 (R-7, AC-2): the inner-loop hooks' fixture and today's messages, shared with test_core.InnerLoopUnit.
+INNER_LOCK = ".aiops/state/test-lock"
+INNER_LINES = {"format": 40, "lint": 40, "check": 70}
+INNER_MAKE_ENV = ("MAKEFLAGS", "MAKELEVEL", "MFLAGS", "MAKEOVERRIDES", "SKIP_STOP_VERIFY", "SDLC_HOOK_PROFILE")
+NO_MAKE = "stop-verify: make not installed, skipping definition-of-done check\n"
+SPIKE_STOP = (
+    "stop-verify: spike profile, definition of done not enforced. Unset SDLC_HOOK_PROFILE before "
+    "/zouj-ai-sdlc:review or /zouj-ai-sdlc:pr.\n"
+)
+RELEASED = "stop-verify: make check is green, test lock released.\n"
+FORMAT_NONBLOCKING = "post-edit: 'make format' failed (non-blocking)\n"
+FORMAT_STRICT = "post-edit: 'make format' failed (strict profile). Fix before continuing:\n"
+LINT_SPIKE = "post-edit: 'make lint' failed (spike profile: not blocking; fix before leaving spike mode)\n"
+LINT_BLOCK = "post-edit: 'make lint' failed after your edit. Fix these before continuing:\n"
+STOP_HEAD = (
+    "BLOCKED [G-STOP-01] by stop-verify: definition of done not met: 'make check' failed.\n"
+    "Procedure: fix the issues below before finishing. (details: `sdlc why G-STOP-01`)\n"
+)
+STOP_LOCKED = "Tests are locked (/zouj-ai-sdlc:fix): change production code only.\n"
+
+
+def inner_makefile(format="ok", lint="ok", check="ok"):
+    """A Makefile whose targets succeed (`ok`), fail after printing INNER_LINES lines and one stderr line (`fail`),
+    print `not configured` (`unconf`), or are absent (None). A target that runs appends its name to $INNER_LOG."""
+    out = [".PHONY: " + " ".join(t for t, k in (("format", format), ("lint", lint), ("check", check)) if k)]
+    for t, kind in (("format", format), ("lint", lint), ("check", check)):
+        if kind is None:
+            continue
+        out += [f"{t}:", f'\t@echo {t} >> "$${{INNER_LOG:-/dev/null}}"']
+        if kind == "ok":
+            out.append(f"\t@echo '{t} ok'")
+        elif kind == "unconf":
+            out.append(f'\t@echo "[{t}] not configured - edit Makefile"')
+        else:
+            n = INNER_LINES[t]
+            loop = f'i=1; while [ $$i -le {n} ]; do echo "{t} line $$i"; i=$$((i+1)); done'
+            out.append(f'\t@{loop}; echo "{t} err" >&2; exit 1')
+    return "\n".join(out) + "\n"
+
+
+def bash_tail(text, n):
+    """`printf '%s\\n' "$(…)" | tail -n <n>`: what the hooks print of a command's output."""
+    lines = text.replace("\x00", "").rstrip("\n").split("\n")
+    return "\n".join(lines[-n:]) + "\n"
+
+
+def make_output(root, target, env):
+    """`make <target> 2>&1` in `root`, as the hooks capture it."""
+    r = subprocess.run(["make", target], cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    return r.stdout
+
+
+class InnerLoop(PluginCopyCase):
+    """0023 S10 (R-7, AC-2): the characterisation of today's post-edit-format.sh and stop-verify.sh, in every profile.
+    Committed green against the lib.sh scripts before the move; it must stay green, unchanged, through the adapters."""
+
+    def setUp(self):
+        super().setUp()
+        self.log = pathlib.Path(self._plug.name) / "make.log"
+        (self.root / "Makefile").write_text(inner_makefile())
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "fixture")  # a clean tree: only what a test changes counts
+
+    def hook_env(self, extra=None, drop=()):
+        env = {
+            **self.env,
+            "PATH": f"{self.stubs}:{self.env.get('PATH', '/usr/bin:/bin')}",
+            "HOME": str(self.home),
+            "CLAUDE_PROJECT_DIR": str(self.root),
+            "CLAUDE_PLUGIN_ROOT": str(self.plugin),
+            "INNER_LOG": str(self.log),
+        }
+        for k in INNER_MAKE_ENV + tuple(drop):
+            env.pop(k, None)
+        env.update(extra or {})
+        return env
+
+    def hook(self, name, stdin="{}", extra=None, drop=(), cwd=None):
+        self.log.write_text("")
+        return subprocess.run(
+            ["bash", str(self.plugin / "hooks" / name)], input=stdin, capture_output=True, text=True,
+            env=self.hook_env(extra, drop), cwd=cwd or self.root,
+        )  # fmt: skip
+
+    def ran(self):
+        return self.log.read_text().split()
+
+    def expect(self, target):
+        env = {**self.hook_env(), "INNER_LOG": os.devnull}  # not logged: ran() is the hook's runs only
+        return bash_tail(make_output(self.root, target, env), 30 if target != "check" else 60)
+
+    def no_make_path(self):
+        import shutil
+
+        d = pathlib.Path(self._plug.name) / "nomake"
+        d.mkdir(exist_ok=True)
+        for tool in ("bash", "sh", "cat", "dirname", "git", "jq", "python3", "head", "grep", "tail", "rm", "env", "tr"):
+            found = shutil.which(tool, path=self.env.get("PATH"))
+            if found and not (d / tool).exists():
+                os.symlink(found, d / tool)
+        return str(d)
+
+    def mk(self, **kw):
+        (self.root / "Makefile").write_text(inner_makefile(**kw))
+
+    def change(self):
+        (self.root / "src" / "app.py").write_text("x = 2\n")
+
+    # post-edit-format.sh
+
+    def test_post_edit_green_and_unconfigured(self):
+        for kw, ran in (
+            ({}, ["format", "lint"]),
+            ({"format": "unconf"}, ["lint"]),
+            ({"lint": "unconf"}, ["format"]),
+            ({"format": "unconf", "lint": "unconf"}, []),
+        ):
+            for profile in ("strict", "standard", "spike"):
+                with self.subTest(kw=kw, profile=profile):
+                    self.mk(**kw)
+                    r = self.hook("post-edit-format.sh", extra={"SDLC_HOOK_PROFILE": profile})
+                    self.assertEqual((r.returncode, r.stderr), (0, ""))
+                    self.assertEqual(self.ran(), ran)
+
+    def test_post_edit_format_failure(self):
+        self.mk(format="fail")
+        for profile in ("", "standard", "spike", "bogus"):
+            with self.subTest(profile=profile):
+                r = self.hook("post-edit-format.sh", extra={"SDLC_HOOK_PROFILE": profile})
+                self.assertEqual((r.returncode, r.stderr), (0, FORMAT_NONBLOCKING))
+                self.assertEqual(self.ran(), ["format", "lint"])
+        with self.subTest("strict blocks with the last 30 lines, before lint"):
+            r = self.hook("post-edit-format.sh", extra={"SDLC_HOOK_PROFILE": "strict"})
+            self.assertEqual(self.ran(), ["format"])
+            self.assertEqual((r.returncode, r.stderr), (2, FORMAT_STRICT + self.expect("format")))
+            self.assertIn("format line 40\nformat err\n", r.stderr)
+            self.assertIn("format line 13\n", r.stderr)
+            self.assertNotIn("format line 12\n", r.stderr)
+
+    def test_post_edit_lint_failure(self):
+        self.mk(lint="fail")
+        for profile in ("strict", "standard", "bogus", ""):
+            with self.subTest(profile=profile):
+                r = self.hook("post-edit-format.sh", extra={"SDLC_HOOK_PROFILE": profile})
+                self.assertEqual((r.returncode, r.stderr), (2, LINT_BLOCK + self.expect("lint")))
+                self.assertEqual(self.ran(), ["format", "lint"])
+                self.assertNotIn("lint line 12\n", r.stderr)
+        with self.subTest("spike"):
+            r = self.hook("post-edit-format.sh", extra={"SDLC_HOOK_PROFILE": "spike"})
+            self.assertEqual((r.returncode, r.stderr), (0, LINT_SPIKE))
+        with self.subTest("a format failure, then a lint failure"):
+            self.mk(format="fail", lint="fail")
+            r = self.hook("post-edit-format.sh")
+            self.assertEqual((r.returncode, r.stderr), (2, FORMAT_NONBLOCKING + LINT_BLOCK + self.expect("lint")))
+            r = self.hook("post-edit-format.sh", extra={"SDLC_HOOK_PROFILE": "spike"})
+            self.assertEqual((r.returncode, r.stderr), (0, FORMAT_NONBLOCKING + LINT_SPIKE))
+
+    def test_post_edit_missing_targets_count_as_configured(self):
+        """`make -n <target>` failing (no such target, no Makefile) isn't "not configured": the target runs and fails."""
+        self.mk(lint=None)
+        r = self.hook("post-edit-format.sh")
+        self.assertEqual((r.returncode, r.stderr), (2, LINT_BLOCK + self.expect("lint")))
+        self.assertIn("No rule to make target", r.stderr)
+        (self.root / "Makefile").unlink()
+        r = self.hook("post-edit-format.sh")
+        self.assertEqual((r.returncode, r.stderr), (2, FORMAT_NONBLOCKING + LINT_BLOCK + self.expect("lint")))
+
+    def test_post_edit_skips(self):
+        self.mk(format="fail", lint="fail")
+        with self.subTest("no make"):
+            r = self.hook("post-edit-format.sh", extra={"PATH": self.no_make_path()})
+            self.assertEqual((r.returncode, r.stderr), (0, ""))
+        with self.subTest("stdin is drained, whatever it is"):
+            for stdin in ("", "not json", '{"tool_name": "Write"}'):
+                self.assertEqual(self.hook("post-edit-format.sh", stdin=stdin).returncode, 2)
+        with self.subTest("CLAUDE_PROJECT_DIR unset: the cwd"):
+            r = self.hook("post-edit-format.sh", drop=("CLAUDE_PROJECT_DIR",))
+            self.assertEqual((r.returncode, r.stderr), (2, FORMAT_NONBLOCKING + LINT_BLOCK + self.expect("lint")))
+
+    def test_dormant_without_aiops_and_active_when_tracked(self):
+        import shutil
+
+        self.mk(format="fail", lint="fail", check="fail")
+        self.change()
+        git(self.root, "rm", "-rq", "--cached", ".aiops")
+        git(self.root, "commit", "-qm", "untrack .aiops")
+        shutil.rmtree(self.root / ".aiops")
+        for name in ("post-edit-format.sh", "stop-verify.sh"):
+            with self.subTest("dormant", hook=name):
+                r = self.hook(name, extra={"SDLC_HOOK_PROFILE": "strict"})
+                self.assertEqual((r.returncode, r.stderr, self.ran()), (0, "", []))
+        git(self.root, "checkout", "-q", "HEAD~1", "--", ".aiops")  # tracked again
+        git(self.root, "commit", "-qm", "track .aiops")
+        shutil.rmtree(self.root / ".aiops")  # only tracked: still initialized
+        with self.subTest("tracked only", hook="post-edit-format.sh"):
+            self.assertEqual(self.hook("post-edit-format.sh").returncode, 2)
+        with self.subTest("tracked only", hook="stop-verify.sh"):
+            r = self.hook("stop-verify.sh")
+            self.assertEqual((r.returncode, r.stderr), (2, STOP_HEAD + "---\n" + self.expect("check")))
+
+    # stop-verify.sh
+
+    def test_stop_red_and_green(self):
+        self.mk(check="fail")
+        self.change()
+        lock = self.root / INNER_LOCK
+        with self.subTest("red: G-STOP-01 with the last 60 lines"):
+            r = self.hook("stop-verify.sh")
+            self.assertEqual((r.returncode, r.stderr), (2, STOP_HEAD + "---\n" + self.expect("check")))
+            self.assertEqual(self.ran(), ["check"])
+            self.assertIn("check line 13\n", r.stderr)
+            self.assertNotIn("check line 12\n", r.stderr)
+            self.assertIn("check line 70\ncheck err\n", r.stderr)
+        with self.subTest("red under the lock"):
+            lock.write_text("x")
+            r = self.hook("stop-verify.sh")
+            self.assertEqual((r.returncode, r.stderr), (2, STOP_HEAD + STOP_LOCKED + "---\n" + self.expect("check")))
+            self.assertTrue(lock.exists())
+        self.mk(check="ok")
+        with self.subTest("green under the lock: released"):
+            r = self.hook("stop-verify.sh")
+            self.assertEqual((r.returncode, r.stderr), (0, RELEASED))
+            self.assertFalse(lock.exists())
+        with self.subTest("green without the lock"):
+            r = self.hook("stop-verify.sh")
+            self.assertEqual((r.returncode, r.stderr, self.ran()), (0, "", ["check"]))
+
+    def test_stop_nothing_changed(self):
+        self.mk(check="fail")
+        git(self.root, "commit", "-qam", "red check")
+        lock = self.root / INNER_LOCK
+        with self.subTest("clean tree, no lock: make doesn't run"):
+            r = self.hook("stop-verify.sh")
+            self.assertEqual((r.returncode, r.stderr, self.ran()), (0, "", []))
+        with self.subTest("a change under .aiops/state only"):
+            (self.root / ".aiops" / "state" / "scratch").write_text("x")
+            r = self.hook("stop-verify.sh")
+            self.assertEqual((r.returncode, r.stderr, self.ran()), (0, "", []))
+        with self.subTest("a change elsewhere under .aiops counts"):
+            (self.root / ".aiops" / "0001-csv-export" / "notes.md").write_text("x")
+            self.assertEqual(self.hook("stop-verify.sh").returncode, 2)
+            (self.root / ".aiops" / "0001-csv-export" / "notes.md").unlink()
+        with self.subTest("clean tree with the lock: runs"):
+            lock.write_text("x")
+            r = self.hook("stop-verify.sh")
+            self.assertEqual((r.returncode, r.stderr), (2, STOP_HEAD + STOP_LOCKED + "---\n" + self.expect("check")))
+            lock.unlink()
+        with self.subTest("not a git work tree: runs"):
+            import shutil
+
+            other = pathlib.Path(self._plug.name) / "nogit"
+            (other / ".aiops").mkdir(parents=True)
+            shutil.copy(self.root / "Makefile", other / "Makefile")
+            r = self.hook("stop-verify.sh", extra={"CLAUDE_PROJECT_DIR": str(other)}, cwd=other)
+            self.assertEqual((r.returncode, self.ran()), (2, ["check"]))
+            self.assertTrue(r.stderr.startswith(STOP_HEAD + "---\n"), r.stderr)
+
+    def test_stop_skips(self):
+        self.mk(check="fail")
+        self.change()
+        for stdin in ('{"stop_hook_active": true}', '{"stop_hook_active": "true"}', '{"stop_hook_active":true,"x":1}'):
+            with self.subTest("stop_hook_active", stdin=stdin):
+                r = self.hook("stop-verify.sh", stdin=stdin)
+                self.assertEqual((r.returncode, r.stderr, self.ran()), (0, "", []))
+        for stdin in ('{"stop_hook_active": false}', '{"stop_hook_active": "yes"}', '{"stop_hook_active": 1}', "", "x{"):
+            with self.subTest("not a second stop: runs", stdin=stdin):
+                r = self.hook("stop-verify.sh", stdin=stdin)
+                self.assertEqual((r.returncode, r.stderr), (2, STOP_HEAD + "---\n" + self.expect("check")))
+        with self.subTest("SKIP_STOP_VERIFY=1"):
+            r = self.hook("stop-verify.sh", extra={"SKIP_STOP_VERIFY": "1"})
+            self.assertEqual((r.returncode, r.stderr, self.ran()), (0, "", []))
+        with self.subTest("SKIP_STOP_VERIFY other than 1 runs"):
+            self.assertEqual(self.hook("stop-verify.sh", extra={"SKIP_STOP_VERIFY": "true"}).returncode, 2)
+        with self.subTest("no make"):
+            r = self.hook("stop-verify.sh", extra={"PATH": self.no_make_path()})
+            self.assertEqual((r.returncode, r.stderr), (0, NO_MAKE))
+        with self.subTest("CLAUDE_PROJECT_DIR unset: the cwd"):
+            self.assertEqual(self.hook("stop-verify.sh", drop=("CLAUDE_PROJECT_DIR",)).returncode, 2)
+
+    def test_stop_profiles(self):
+        self.mk(check="fail")
+        self.change()
+        lock = self.root / INNER_LOCK
+        with self.subTest("spike without the lock"):
+            r = self.hook("stop-verify.sh", extra={"SDLC_HOOK_PROFILE": "spike"})
+            self.assertEqual((r.returncode, r.stderr, self.ran()), (0, SPIKE_STOP, []))
+        with self.subTest("spike with the lock: runs"):
+            lock.write_text("x")
+            r = self.hook("stop-verify.sh", extra={"SDLC_HOOK_PROFILE": "spike"})
+            self.assertEqual((r.returncode, r.stderr), (2, STOP_HEAD + STOP_LOCKED + "---\n" + self.expect("check")))
+            lock.unlink()
+        for profile in ("strict", "standard", "bogus", ""):
+            with self.subTest(profile=profile):
+                r = self.hook("stop-verify.sh", extra={"SDLC_HOOK_PROFILE": profile})
+                self.assertEqual((r.returncode, r.stderr), (2, STOP_HEAD + "---\n" + self.expect("check")))
+
+
+class InnerLoopAdapters(PluginCopyCase):
+    """0023 S11 (R-7, AC-2): post-edit-format.sh and stop-verify.sh are thin fail-closed adapters over
+    adapters/claude_code.py: no lib.sh, no jq; dormant without .aiops/ before python3 is needed; in an initialized repo
+    no python3, or one exiting other than 0 or 2, blocks with G-FAIL-04 and a signal with G-FAIL-05. stop-verify's
+    loop guard: when the engine can't run, a payload showing `"stop_hook_active": true` lets the stop through."""
+
+    SCRIPTS = ("post-edit-format.sh", "stop-verify.sh")
+    hook_env = InnerLoop.hook_env
+    hook = InnerLoop.hook
+    no_system_python = ShellAdapters.no_system_python
+    py_stub = ShellAdapters.py_stub
+
+    def setUp(self):
+        super().setUp()
+        self.log = pathlib.Path(self._plug.name) / "make.log"
+        (self.root / "Makefile").write_text(inner_makefile(format="fail", lint="fail", check="fail"))
+        (self.root / "src" / "app.py").write_text("x = 2\n")  # a changed tree: the real engine would block
+
+    def bare_path(self):
+        """A PATH with no python3 (and no make): only what the shell part needs."""
+        import shutil
+
+        d = pathlib.Path(self._plug.name) / "nopython"
+        d.mkdir(exist_ok=True)
+        for tool in ("bash", "cat", "dirname", "git", "head"):
+            found = shutil.which(tool, path=self.env.get("PATH"))
+            if found and not (d / tool).exists():
+                os.symlink(found, d / tool)
+        return str(d)
+
+    def test_scripts_are_thin(self):
+        for name in self.SCRIPTS:
+            with self.subTest(name):
+                text = (HOOKS / name).read_text()
+                self.assertLessEqual(len(text.splitlines()), 25)
+                self.assertNotIn("lib.sh", text)
+                self.assertNotIn("jq", text)
+                self.assertIn("sdlc_engine.adapters.claude_code", text)
+                self.assertIn('"$py" -I', text)  # no cwd, PYTHONPATH or user site
+                self.assertIn(f"g={name.removesuffix('.sh')}\n", text)
+                self.assertRegex(text, r'"\$plugin/lib" ' + name.removesuffix(".sh") + r"\n")
+                self.assertNotRegex(text, r"=~ *[^ $]")  # CLAUDE.md rule 3: regexes in variables, never inline
+        text = (HOOKS / "stop-verify.sh").read_text()
+        self.assertIn("""='"stop_hook_active"[[:space:]]*:[[:space:]]*true'\n""", text)
+        self.assertRegex(text, r"=~ \$\w+")
+
+    def test_dormant_without_aiops_needs_no_python(self):
+        import shutil
+
+        shutil.rmtree(self.root / ".aiops")  # untracked in this fixture: not initialized
+        self.assertEqual(git(self.root, "ls-files", "--", ".aiops"), "")
+        for name in self.SCRIPTS:
+            with self.subTest(name):
+                self.no_system_python(name)
+                r = self.hook(name, extra={"PATH": self.bare_path(), "SDLC_HOOK_PROFILE": "strict"})
+                self.assertEqual((r.returncode, r.stderr), (0, ""))
+
+    def test_no_python_blocks(self):
+        for name in self.SCRIPTS:
+            with self.subTest(name):
+                self.no_system_python(name)
+                r = self.hook(name, extra={"PATH": self.bare_path()})
+                self.assertId(r, name.removesuffix(".sh"), "G-FAIL-04")
+                self.assertIn("python3 >= 3.9", r.stderr)
+
+    def test_failing_python_blocks(self):
+        for status in (1, 3, 127):
+            for name in self.SCRIPTS:
+                with self.subTest(name, status=status):
+                    self.no_system_python(name)
+                    self.py_stub(f"exit {status}")
+                    r = self.hook(name)
+                    self.assertId(r, name.removesuffix(".sh"), "G-FAIL-04")
+                    self.assertIn(f"(exit {status})", r.stderr)
+
+    def test_only_the_engines_status_passes(self):
+        for status in (0, 2):
+            for name in self.SCRIPTS:
+                with self.subTest(name, status=status):
+                    self.no_system_python(name)
+                    self.py_stub(f"echo engine-says >&2; exit {status}")
+                    r = self.hook(name)
+                    self.assertEqual((r.returncode, r.stderr), (status, "engine-says\n"))
+
+    def test_the_payload_reaches_the_engine(self):
+        self.no_system_python("stop-verify.sh")
+        (self.stubs / "python3").write_text('#!/bin/sh\ncat > "$INNER_LOG"\n')
+        (self.stubs / "python3").chmod(0o755)
+        payload = '{"stop_hook_active": true, "session_id": "s"}'
+        self.assertEqual(self.hook("stop-verify.sh", stdin=payload).returncode, 0)
+        self.assertEqual(self.log.read_text(), payload)
+
+    def test_stop_loop_guard_with_a_broken_python(self):
+        """A broken python3 can't read stop_hook_active, so the shell does: the second stop goes through."""
+        for status in (1, 127):
+            self.no_system_python("stop-verify.sh")
+            self.py_stub(f"exit {status}")
+            for stdin in ('{"stop_hook_active": true}', '{"session_id": "s", "stop_hook_active" :\n  true}',
+                          '{"stop_hook_active":true}'):  # fmt: skip
+                with self.subTest("second stop passes", status=status, stdin=stdin):
+                    r = self.hook("stop-verify.sh", stdin=stdin)
+                    self.assertEqual(r.returncode, 0, r.stderr)
+            for stdin in ('{"stop_hook_active": false}', "{}", "", '{"stop_hook_active": "true"}'):
+                with self.subTest("first stop blocks once", status=status, stdin=stdin):
+                    self.assertId(self.hook("stop-verify.sh", stdin=stdin), "stop-verify", "G-FAIL-04")
+        with self.subTest("no python3 at all"):
+            r = self.hook("stop-verify.sh", stdin='{"stop_hook_active": true}', extra={"PATH": self.bare_path()})
+            self.assertEqual(r.returncode, 0, r.stderr)
+        with self.subTest("post-edit-format has no such pass"):
+            self.no_system_python("post-edit-format.sh")
+            r = self.hook("post-edit-format.sh", stdin='{"stop_hook_active": true}')
+            self.assertId(r, "post-edit-format", "G-FAIL-04")
+
+    def test_signal_blocks(self):
+        import signal
+        import time
+
+        for name in self.SCRIPTS:
+            for sig in ("TERM", "INT", "HUP"):
+                with self.subTest(name, sig=sig):
+                    self.no_system_python(name)
+                    self.py_stub("sleep 1; exit 0")
+                    proc = subprocess.Popen(
+                        ["bash", str(self.plugin / "hooks" / name)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE, text=True, env=self.hook_env(), cwd=self.root, start_new_session=True,
+                    )  # fmt: skip
+                    proc.stdin.write("{}")
+                    proc.stdin.close()
+                    time.sleep(0.4)
+                    proc.send_signal(getattr(signal, f"SIG{sig}"))
+                    try:
+                        proc.wait(timeout=15)
+                    except subprocess.TimeoutExpired:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                        proc.wait()
+                        self.fail(f"{name} still running 15 s after SIG{sig}")
+                    err = proc.stderr.read()
+                    proc.stdout.close()
+                    proc.stderr.close()
+                    self.assertEqual(proc.returncode, 2, err)
+                    self.assertIn(f"stopped by a signal ({sig})", err)
+                    self.assertIn(f"BLOCKED [G-FAIL-05] by {name.removesuffix('.sh')}", err)
+
+    def test_missing_adapter_module_blocks(self):
+        (self.plugin / "lib" / "sdlc_engine" / "adapters" / "claude_code.py").write_text("raise SystemExit(7)\n")
+        for name in self.SCRIPTS:
+            with self.subTest(name):
+                self.assertId(self.hook(name), name.removesuffix(".sh"), "G-FAIL-04")
+
+    def test_broken_inner_loop_module_cannot_loop(self):
+        """0023 S17 (review round 1 HIGH 2, the code reviewer's probe): with an inner_loop.py that raises, or doesn't
+        parse, a first stop blocks once with G-FAIL-05 and the second consecutive stop goes through."""
+        module = self.plugin / "lib" / "sdlc_engine" / "inner_loop.py"
+        for label, text in (("raises", 'raise RuntimeError("broken inner loop")\n'), ("SyntaxError", "x = (\n")):
+            module.write_text(text)
+            with self.subTest(label, stop="second"):
+                r = self.hook("stop-verify.sh", stdin='{"stop_hook_active": true}')
+                self.assertEqual((r.returncode, r.stderr), (0, ""))
+            for stdin in ('{"stop_hook_active": false}', "{}"):
+                with self.subTest(label, stop="first", stdin=stdin):
+                    r = self.hook("stop-verify.sh", stdin=stdin)
+                    self.assertId(r, "stop-verify", "G-FAIL-05")
+                    self.assertIn("the hook failed internally", r.stderr)
+                    self.assertEqual(r.stderr.count("BLOCKED"), 1, r.stderr)
+
+    def test_relative_and_missing_project_dir(self):
+        """0023 S17 (review round 1 LOW): a relative CLAUDE_PROJECT_DIR is the directory the script `cd`s into, so both
+        hooks act there; one that doesn't exist skips (`cd … || exit 0`)."""
+        parent = self.root.parent
+        for name in self.SCRIPTS:
+            with self.subTest(name, project="relative"):
+                r = self.hook(name, extra={"CLAUDE_PROJECT_DIR": self.root.name}, cwd=parent)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertTrue(r.stderr.startswith(STOP_HEAD if name == "stop-verify.sh" else FORMAT_NONBLOCKING),
+                                r.stderr)  # fmt: skip
+            with self.subTest(name, project="missing"):
+                r = self.hook(name, extra={"CLAUDE_PROJECT_DIR": str(self.root / "nope")})
+                self.assertEqual((r.returncode, self.log.read_text()), (0, ""), r.stderr)  # stderr: bash's own `cd` error
+
+
 class PathologicalLists(PluginCopyCase):
     """0022 S11 (review round 1 HIGH): an agent-written project secret-paths list of long POSIX-class patterns made the
     Python matcher outlive Claude Code's 60 s hook timeout, which lets the call through. With such a list, the security
@@ -1720,67 +2063,17 @@ class PathologicalLists(PluginCopyCase):
                 self.assertLess(time.monotonic() - start, 2)
 
 
-class ParserStatus(PluginCopyCase):
-    """0020 S3 (E4): when the JSON parser runs but fails, G-FAIL-02 reports its exit status instead of claiming that no
-    parser is installed; with no parser at all the message is today's. Both still block (exit 2)."""
-
-    PAYLOADS = {
-        "guard-bash.sh": {"tool_name": "Bash", "tool_input": {"command": "ls"}},
-        "guard-files.sh": {"tool_name": "Write", "tool_input": {"file_path": "src/app.py", "content": "x"}},
-        "guard-read.sh": {"tool_name": "Read", "tool_input": {"file_path": "README.md"}},
-        "guard-tests.sh": {"tool_name": "Write", "tool_input": {"file_path": "src/app.py", "content": "x"}},
-        "guard-deploy.sh": {"tool_name": "Bash", "tool_input": {"command": "ls"}},
-    }
-
-    def test_failing_parser_reports_its_status(self):
-        (self.root / ".aiops" / "state" / "test-lock").write_text("")  # guard-tests reads its input only under a lock
-        self.stub("jq", 5)
-        for name in BASH_GUARDS:
-            with self.subTest(name):
-                r = self.guard(name, self.PAYLOADS[name])
-                self.assertId(r, name.removesuffix(".sh"), "G-FAIL-02")
-                self.assertIn("exit 5", r.stderr)
-                self.assertNotIn("neither jq nor python3 is installed", r.stderr)
-
-    def test_missing_parser_keeps_its_message(self):
-        import shutil
-
-        bindir = pathlib.Path(self._plug.name) / "noparser"  # a PATH with neither jq nor python3
-        bindir.mkdir()
-        for tool in ("cat", "dirname", "tr", "bash", "git", "head"):
-            if shutil.which(tool):
-                (bindir / tool).symlink_to(shutil.which(tool))
-        r = subprocess.run(
-            [shutil.which("bash"), str(self.plugin / "hooks" / "guard-deploy.sh")],
-            input=json.dumps(self.PAYLOADS["guard-deploy.sh"]),
-            capture_output=True,
-            text=True,
-            env={**self.env, "PATH": str(bindir), "CLAUDE_PROJECT_DIR": str(self.root), "CLAUDE_PLUGIN_ROOT": str(self.plugin)},
-            cwd=self.root,
-        )
-        self.assertId(r, "guard-deploy", "G-FAIL-02")
-        self.assertIn("neither jq nor python3 is installed", r.stderr)
+# 0023 S8: ParserStatus (0020 S3, E4: a failing jq reports its status; with no parser, "neither jq nor python3 is
+# installed") is gone with jq: bad input is the adapter's G-FAIL-02 (tests/test_core.py Adapter.test_bad_json, all five
+# guards) and no python3 is G-FAIL-04 naming python3 >= 3.9 (ShellAdapters.test_no_python_blocks).
 
 
 AS_ROOT = os.geteuid() == 0
 ROOT_SKIP = "root reads mode-000 files and enters mode-000 directories, so this case can't fail; run it as non-root"
 
-# Today's hooks/lib.sh glob_match, kept as the reference for the matching semantics (0020 S2 must not change them,
-# except that a last line without a final newline now counts).
-REFERENCE_GLOB_MATCH = r"""
-ref_glob_match() {
-  local rel=$1 file=$2 glob rest
-  [[ -f "$file" ]] || return 1
-  while read -r glob rest; do
-    [[ -z "$glob" || "$glob" == \#* ]] && continue
-    if [[ "$rel" == $glob ]]; then
-      printf '%s %s\n' "$glob" "$rest"
-      return 0
-    fi
-  done < "$file"
-  return 1
-}
-"""
+# 0023 S12: the lib-level cases of PatternListErrors and RealPath call hooks/lib.sh no more: tests/record_lib_sh.py
+# recorded lib.sh's results (tests/fixtures/lib-sh-results.json, with REFERENCE_GLOB_MATCH, today's glob_match before
+# 0020 S2, checked there) and the tests hold core.lists and core.paths to them; the call-site cases run the hooks.
 
 
 class PatternListErrors(PluginCopyCase):
@@ -1792,8 +2085,6 @@ class PatternListErrors(PluginCopyCase):
 
     def setUp(self):
         super().setUp()
-        self.fx = pathlib.Path(self._plug.name) / "fx"  # fixtures for the lib-level tests
-        self.fx.mkdir()
         self.config = self.root / ".aiops" / "config"
 
     def lock_out(self, path):
@@ -1809,114 +2100,38 @@ class PatternListErrors(PluginCopyCase):
 
         self.addCleanup(restore)
 
-    def lib(self, script, *args):
-        """Run `script` in bash with the copied lib.sh sourced, under the guards' shell options; return stdout."""
-        r = subprocess.run(
-            ["bash", "-c", f'set -euo pipefail\nsource "$LIB"\n{script}', "lib-test", *args],
-            capture_output=True,
-            text=True,
-            env={**self.env, "LIB": str(self.plugin / "hooks" / "lib.sh"), "CLAUDE_PLUGIN_ROOT": str(self.plugin)},
-        )
-        self.assertEqual(r.returncode, 0, f"harness error: {r.stderr}")  # the snippet itself must never fail
-        return r.stdout
-
-    def status(self, func, *args):
-        """(status, output) of a lib.sh function, captured with `|| rc=$?` as the guards will (safe under set -e)."""
-        out = self.lib(f'rc=0; out=$({func} "$@") || rc=$?; printf "%s\\n%s" "$rc" "$out"', *args)
-        rc, _, text = out.partition("\n")
-        return int(rc), text
-
     # ---------------------------------------------------------------- glob_match's status contract
 
     def test_glob_match_match_no_match_absent_empty(self):
-        good = self.fx / "list"
-        good.write_text("# comment\n\n.env secrets\n*.pem keys\n")
-        (self.fx / "empty").write_text("")
-        (self.fx / "conf").mkdir()
-        for label, rel, path, want in [
-            ("match", ".env", good, 0),
-            ("match with glob", "a/b.pem", good, 0),
-            ("no match", "src/app.py", good, 1),
-            ("empty file", ".env", self.fx / "empty", 1),
-            ("absent file in an existing directory", ".env", self.fx / "conf" / "secret-paths", 1),
-            ("absent: no .aiops/config/", ".env", self.fx / "repo" / ".aiops" / "config" / "secret-paths", 1),
-            ("absent: no .aiops/", ".env", self.fx / "bare" / ".aiops" / "config" / "secret-paths", 1),
-        ]:
-            with self.subTest(label):
-                self.assertEqual(self.status("glob_match", rel, str(path))[0], want)
-        self.assertEqual(self.status("glob_match", ".env", str(good))[1], ".env secrets")
+        # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
+        record_lib_sh.assert_core_matches(self, "glob_match_match_no_match_absent_empty")
 
     @unittest.skipIf(AS_ROOT, ROOT_SKIP)
     def test_glob_match_unreadable_list_is_an_error(self):
-        f = self.fx / "secret-paths"
-        f.write_text(".env secrets\n")
-        self.assertEqual(self.status("glob_match", ".env", str(f))[0], 0)  # control: readable, it matches
-        self.lock_out(f)
-        self.assertEqual(self.status("glob_match", ".env", str(f))[0], 2)
+        # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
+        record_lib_sh.assert_core_matches(self, "glob_match_unreadable_list_is_an_error")
 
     @unittest.skipIf(AS_ROOT, ROOT_SKIP)
     def test_glob_match_inaccessible_parent_is_an_error(self):
-        parent = self.fx / ".aiops"
-        (parent / "config").mkdir(parents=True)
-        f = parent / "config" / "secret-paths"
-        f.write_text(".env secrets\n")
-        self.assertEqual(self.status("glob_match", ".env", str(f))[0], 0)  # control
-        self.lock_out(parent)
-        self.assertEqual(self.status("glob_match", ".env", str(f))[0], 2)
+        # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
+        record_lib_sh.assert_core_matches(self, "glob_match_inaccessible_parent_is_an_error")
 
     def test_glob_match_path_errors(self):
-        (self.fx / "afile").write_text("x\n")
-        (self.fx / "adir").mkdir()
-        (self.fx / "dangling").symlink_to(self.fx / "nowhere")
-        (self.fx / "loop").symlink_to(self.fx / "loop")
-        for label, path in [
-            ("a directory at the list's path (read fails after the open)", self.fx / "adir"),
-            ("a regular file as an ancestor", self.fx / "afile" / "config" / "secret-paths"),
-            ("a dangling symlink", self.fx / "dangling"),
-            ("a symlink loop", self.fx / "loop"),
-        ]:
-            with self.subTest(label):
-                self.assertEqual(self.status("glob_match", ".env", str(path))[0], 2)
-
-    def bounded_status(self, func, *args, timeout=5):
-        """status(), but a call still running after `timeout` seconds returns None instead of stalling the suite."""
-        script = f'set -euo pipefail\nsource "$LIB"\nrc=0; out=$({func} "$@") || rc=$?\nprintf "%s\\n%s" "$rc" "$out"'
-        env = {**self.env, "LIB": str(self.plugin / "hooks" / "lib.sh"), "CLAUDE_PLUGIN_ROOT": str(self.plugin)}
-        r = self.run_bounded(["bash", "-c", script, "lib-test", *args], "", env, self.fx, timeout)
-        if r is None:
-            return None
-        self.assertEqual(r.returncode, 0, f"harness error: {r.stderr}")
-        rc, _, text = r.stdout.partition("\n")
-        return int(rc), text
+        # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
+        record_lib_sh.assert_core_matches(self, "glob_match_path_errors")
 
     def test_list_absent_relative_path(self):
         """0020 S11: list_absent makes a relative path absolute first, so a missing first component reads as absent (its
         callers pass absolute paths; this keeps a relative one from being taken for an error)."""
-        (self.fx / "sub").mkdir()
-        for label, path, want in (("missing first component", "nope/list", 0), ("missing file", "sub/list", 0), ("existing", "sub", 1)):
-            with self.subTest(label):
-                got = self.bounded_status("list_absent", path)
-                self.assertIsNotNone(got)
-                self.assertEqual(got[0], want)
+        # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
+        record_lib_sh.assert_core_matches(self, "list_absent_relative_path")
 
     def test_glob_match_non_regular_list(self):
         """0020 S9 (review finding 2): a list that isn't a regular file (a FIFO, a device, a directory, or a link to one)
         is refused with status 2 before anything reads it. Before S9 a FIFO blocked `cat` until the hook timed out
         (Claude Code then lets the call through), and a device read as an empty list."""
-        fifo = self.fx / "fifo-list"
-        os.mkfifo(fifo)
-        (self.fx / "a-dir").mkdir()
-        cases = [("a FIFO", fifo), ("a directory", self.fx / "a-dir")]
-        for label, target in (("a link to /dev/zero", "/dev/zero"), ("a link to /dev/null", "/dev/null")):
-            if os.path.exists(target):
-                link = self.fx / label.replace(" ", "-").replace("/", "")
-                os.symlink(target, link)
-                cases.append((label, link))
-        for label, path in cases:
-            with self.subTest(label):
-                got = self.bounded_status("glob_match", ".env", str(path))
-                self.assertIsNotNone(got, f"glob_match still running after 5 s on {label}")
-                self.assertEqual(got[0], 2)
+        # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
+        record_lib_sh.assert_core_matches(self, "glob_match_non_regular_list")
 
     def test_fifo_list_at_a_call_site(self):
         """0020 S9: a FIFO in place of .aiops/config/secret-paths blocks guard-files with G-FAIL-06 instead of hanging
@@ -1933,23 +2148,8 @@ class PatternListErrors(PluginCopyCase):
         """0020 S14 (review round 2, the E7 flag): a list over 1 MiB is refused with status 2 before `cat` reads it, sparse
         ones of any apparent size included (they used to make the guard run until the hook timed out); a list of
         exactly 1 MiB is still read."""
-        sparse = self.fx / "sparse-list"
-        with open(sparse, "wb") as f:
-            os.truncate(f.fileno(), 2 * 1024**3)  # 2 GB apparent size, no disk used
-        limit = 1024 * 1024
-        exact = self.fx / "exact-list"
-        head = b".env secrets\n"
-        filler = (b"#" * 1023 + b"\n") * ((limit - len(head)) // 1024)
-        body = head + filler
-        exact.write_bytes(body + b"#" * (limit - len(body) - 1) + b"\n")
-        self.assertEqual(exact.stat().st_size, limit)
-        over = self.fx / "over-list"
-        over.write_bytes(exact.read_bytes() + b"\n")
-        for label, path, want in (("a sparse 2 GB list", sparse, 2), ("one byte over 1 MiB", over, 2), ("exactly 1 MiB", exact, 0)):
-            with self.subTest(label):
-                got = self.bounded_status("glob_match", ".env", str(path))
-                self.assertIsNotNone(got, f"glob_match still running after 5 s on {label}")
-                self.assertEqual(got[0], want)
+        # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
+        record_lib_sh.assert_core_matches(self, "glob_match_oversized_list")
 
     def test_oversized_list_at_a_call_site(self):
         """0020 S14: a sparse .aiops/config/secret-paths blocks guard-files with G-FAIL-06 instead of running it out."""
@@ -1967,16 +2167,8 @@ class PatternListErrors(PluginCopyCase):
 
     def test_read_list_refuses_extglob_operators(self):
         """0020 S33: a list holding an extglob operator, in a glob or a comment, is an error (2), never matched."""
-        ok = self.fx / "ok"
-        ok.write_text("*.pem keys\n[ab]?.key x\n# plain (comment) * ? [x]\n")
-        self.assertEqual(self.status("read_list", str(ok))[0], 0)  # control: plain globs and a bare paren are fine
-        f = self.fx / "eg"
-        for op in self.EXTGLOB_OPS:
-            for where, text in (("glob", f".env secrets\na{op}b) x\n"), ("comment", f".env secrets\n# a{op}b)\n")):
-                with self.subTest(f"{op} in a {where}"):
-                    f.write_text(text)
-                    self.assertEqual(self.status("read_list", str(f))[0], 2)
-                    self.assertEqual(self.status("glob_match", ".env", str(f))[0], 2)
+        # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
+        record_lib_sh.assert_core_matches(self, "read_list_refuses_extglob_operators")
 
     def test_extglob_list_blocks_every_caller_quickly(self):
         """0020 S33 (review round 7 HIGH): an agent-written project list with an exponential extglob line held guard-read
@@ -2011,12 +2203,8 @@ class PatternListErrors(PluginCopyCase):
     def test_read_list_refuses_more_than_two_stars(self):
         """0020 S42 (review round 8): Bash 3.2's matcher backtracks on plain stars (`*a*a*b`: 62 s at 4096 characters,
         two stars 0.05 s), so a pattern with more than two `*` is an error (2). Comments don't count."""
-        f = self.fx / "stars"
-        for text, want in [("*/.aws/* x\n*.pem y\n", 0), ("# ***** a comment\n.env x\n", 0), ("*a*a*b x\n", 2),
-                           (".env x\n*/*/*.key y\n", 2), ("  *a*b*c  spaced\n", 2)]:  # fmt: skip
-            with self.subTest(text):
-                f.write_text(text)
-                self.assertEqual(self.status("read_list", str(f))[0], want)
+        # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
+        record_lib_sh.assert_core_matches(self, "read_list_refuses_more_than_two_stars")
 
     def test_shipped_lists_have_at_most_two_stars(self):
         for name in self.LISTS:
@@ -2049,80 +2237,40 @@ class PatternListErrors(PluginCopyCase):
     def test_list_error_names_every_cause(self):
         """0020 S33-S34 (R-7): the Procedure names a readable regular file, the size, the parents, extglob and the
         plugin's own list."""
-        r = self.lib('(list_error guard-x secret-paths) 2>&1 || :')
-        self.assertIn("BLOCKED [G-FAIL-06] by guard-x: the pattern list 'secret-paths' can't be used, so the guard fails closed.", r)
-        for part in ("a readable regular file", "1 MiB", "a parent that is a file or a broken link", "extglob",
-                     "'?('", "the plugin's own list must exist", "sdlc why G-FAIL-06"):  # fmt: skip
-            self.assertIn(part, r)
+        # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
+        record_lib_sh.assert_core_matches(self, "list_error_names_every_cause")
 
     def test_last_line_without_newline_matches(self):
-        f = self.fx / "nonl"
-        f.write_text(".env secrets\n*.pem keys")  # no final newline: today the last pattern is silently ignored
-        self.assertEqual(self.status("glob_match", "k.pem", str(f)), (0, "*.pem keys"))
+        # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
+        record_lib_sh.assert_core_matches(self, "last_line_without_newline_matches")
 
     def test_matching_equivalent_on_shipped_lists(self):
-        """Today's glob_match (the reference) and lib.sh's agree on every shipped list for a spread of paths. The
-        shipped lists end with a newline (checked), so the last-line change can't show here."""
-        paths = [
-            ".env", ".env.local", "a/.env", ".env.example", "secrets/x", "id_rsa", "x.pem", "k.pub", ".git/config",
-            "package-lock.json", ".aiops/config.json", ".aiops/state/active", ".claude/settings.json", "governance/x",
-            ".github/workflows/deploy.yml", "/home/u/.bashrc", "/home/u/.local/bin/x", "/home/u/.claude/plugins/p",
-            "/home/u/.gitconfig", "tests/test_a.py", "src/a.test.ts", "a_test.go", "spec/x_spec.rb", "src/main.py",
-            "README.md", "docs/a b.md",
-        ]
-        script = REFERENCE_GLOB_MATCH + r"""
-for list in "$@"; do
-  f="$CLAUDE_PLUGIN_ROOT/defaults/$list"
-  while IFS= read -r p; do
-    a=0; ao=$(ref_glob_match "$p" "$f") || a=$?
-    b=0; bo=$(glob_match "$p" "$f") || b=$?
-    [[ "$a:$ao" == "$b:$bo" ]] || printf 'DIFF %s %s: old=%s[%s] new=%s[%s]\n' "$list" "$p" "$a" "$ao" "$b" "$bo"
-  done <<<"$PATHS"
-done
-"""
-        for name in self.LISTS:
-            self.assertTrue((self.plugin / "defaults" / name).read_text().endswith("\n"), name)
-        self.env["PATHS"] = "\n".join(paths)
-        self.assertEqual(self.lib(script, *self.LISTS), "")
+        """Today's glob_match (the reference) and lib.sh's agreed (when recorded) on every shipped list for a spread
+        of paths. The shipped lists end with a newline (checked), so the last-line change can't show here."""
+        # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
+        record_lib_sh.assert_core_matches(self, "matching_equivalent_on_shipped_lists")
 
     # ---------------------------------------------------------------- propagation through config_match / is_test_path
 
     @unittest.skipIf(AS_ROOT, ROOT_SKIP)
     def test_config_match_does_not_fall_through(self):
         """An error on the plugin list returns 2 at once, even when the project list would match."""
-        self.config.joinpath("secret-paths").write_text("src/* project-secret\n")
-        self.assertEqual(self.status("config_match", "src/app.py", str(self.root), "secret-paths")[0], 0)  # control
-        self.lock_out(self.plugin / "defaults" / "secret-paths")
-        self.assertEqual(self.status("config_match", "src/app.py", str(self.root), "secret-paths")[0], 2)
-        self.assertEqual(self.status("config_match", "README.md", str(self.root), "secret-paths")[0], 2)
+        # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
+        record_lib_sh.assert_core_matches(self, "config_match_does_not_fall_through")
 
     @unittest.skipIf(AS_ROOT, ROOT_SKIP)
     def test_config_match_project_list_error(self):
-        f = self.config / "secret-paths"
-        f.write_text("src/* project-secret\n")
-        self.lock_out(f)
-        self.assertEqual(self.status("config_match", "README.md", str(self.root), "secret-paths")[0], 2)
+        # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
+        record_lib_sh.assert_core_matches(self, "config_match_project_list_error")
 
     def test_config_match_absent_project_list(self):
-        self.assertFalse((self.config / "secret-paths").exists())
-        self.assertEqual(self.status("config_match", ".env", str(self.root), "secret-paths")[0], 0)
-        self.assertEqual(self.status("config_match", "README.md", str(self.root), "secret-paths")[0], 1)
+        # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
+        record_lib_sh.assert_core_matches(self, "config_match_absent_project_list")
 
     @unittest.skipIf(AS_ROOT, ROOT_SKIP)
     def test_is_test_path_propagates(self):
-        self.assertEqual(self.status("is_test_path", f"{self.root}/tests/test_a.py", str(self.root))[0], 0)
-        self.assertEqual(self.status("is_test_path", f"{self.root}/src/app.py", str(self.root))[0], 1)
-        for where in ("plugin", "project"):
-            with self.subTest(where):
-                f = self.plugin / "defaults" / "test-paths" if where == "plugin" else self.config / "test-paths"
-                if where == "project":
-                    f.write_text("qa/* tests\n")
-                mode = f.stat().st_mode & 0o777
-                f.chmod(0)
-                try:
-                    self.assertEqual(self.status("is_test_path", f"{self.root}/src/app.py", str(self.root))[0], 2)
-                finally:
-                    f.chmod(mode)
+        # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
+        record_lib_sh.assert_core_matches(self, "is_test_path_propagates")
 
     # ---------------------------------------------------------------- the six call sites
 
@@ -2173,10 +2321,8 @@ done
     def test_missing_shipped_list_fails_closed(self):
         """0020 S34 (review round 7): a shipped defaults/<list> that is absent (a partial install, a CLAUDE_PLUGIN_ROOT
         naming another directory) is an error at every call site, never "no rules"."""
-        self.assertEqual(self.status("config_match", "README.md", str(self.root), "secret-paths")[0], 1)  # control
+        record_lib_sh.assert_core_matches(self, "missing_shipped_list_fails_closed")  # 0023 S12: config_match, recorded
         (self.plugin / "defaults" / "secret-paths").unlink()
-        self.assertEqual(self.status("config_match", "README.md", str(self.root), "secret-paths")[0], 2)
-        self.assertEqual(self.status("config_match", ".env", str(self.root), "secret-paths")[0], 2)
         for payload, hook in (
             ({"tool_name": "Read", "tool_input": {"file_path": ".env"}}, "guard-read.sh"),
             ({"tool_name": "Write", "tool_input": {"file_path": ".env", "content": "x"}}, "guard-files.sh"),
@@ -2237,7 +2383,7 @@ done
         self.assertEqual(r.returncode, 0, r.stderr)
 
 
-class TestLockForms(PluginCopyCase):
+class TestLockForms(LockWork, PluginCopyCase):
     """0020 S35 (review round 7 MEDIUM): under the /fix test lock, a test file named through `..`, `./`, `//` or a repo
     symlink is still a test file. guard-tests matches the lexical and physical forms; guard-bash the lexical one."""
 
@@ -2291,35 +2437,46 @@ class TestLockForms(PluginCopyCase):
                 r = self.guard("guard-bash.sh", {"tool_name": "Bash", "tool_input": {"command": cmd}})
                 self.assertEqual(r.returncode, 0, r.stderr)
 
+    def work_call(self, content):
+        """The locked call `helpers.LockWork` decides (0023 S9; the helpers moved there in S18)."""
+        from sdlc_engine.core import model
+
+        self.assertTrue(self.lock.is_file())
+        return model.ToolCall(
+            action="shell", paths=(), content=content, cwd=str(self.root), project_root=str(self.root),
+            plugin_root=str(self.plugin), home=str(self.home), path_dirs=(), hook="guard-bash", tool="Bash",
+        )  # fmt: skip
+
+    def test_work_count_catches_a_per_token_cost(self):
+        """0023 S9 (R-10): the committed mutant check. A `paths.lexical_path` that also resolves the path, or starts a
+        subprocess, per `..` token is the 0020 S41 regression; the work count must fail on both, so it can't go vacuous."""
+        dotted = [f"../x{i}" for i in range(3000)]
+        for name, mutant in self.per_token_mutants():
+            with self.subTest(name), self.assertRaises(AssertionError):
+                self.assertLinearWork(dotted, lexical=mutant)
+
     def test_dotted_tokens_cost_like_plain_ones(self):
         """0020 S41 (review round 8, NEW in S35): a subshell per `..` token made the lock's loop several times slower, so a
         padded write passed the hook timeout at a smaller size than at the base. The time the lock adds for 3000
-        `../x<i>` tokens is now at most 1.5 times that for 3000 plain tokens, plus 1 s (at beb6230: 8.6 s vs 1.2 s)."""
-        import time
-
-        def added(tokens):
-            cmd = {"tool_name": "Bash", "tool_input": {"command": "cat " + " ".join(tokens) + " > out.txt"}}
-            times = {}
-            for locked in (False, True):
-                if locked:
-                    self.lock.write_text("")
-                elif self.lock.exists():
-                    self.lock.unlink()
-                t0 = time.monotonic()
-                r = self.guard("guard-bash.sh", cmd, timeout=120)
-                times[locked] = time.monotonic() - t0
-                self.assertIsNotNone(r)
-                self.assertEqual(r.returncode, 0, r.stderr)
-            return times[True] - times[False]
-
-        dotted = added([f"../x{i}" for i in range(3000)])
-        plain = added([f"xx{i}" for i in range(3000)])
-        self.assertLessEqual(dotted, 1.5 * plain + 1.0, f"the lock adds {dotted:.2f} s for .. tokens, {plain:.2f} s for plain ones")
+        `../x<i>` tokens was a wall-clock ratio until 0023 S9 (R-10), which flaked on a loaded runner; it is now a work
+        count, in-process with no clock: a dotted token costs a plain one plus at most one `lexical_path` and one more
+        test-paths match, and never a resolution or a subprocess."""
+        n = 3000
+        dotted = self.assertLinearWork([f"../x{i}" for i in range(n)])
+        plain = self.assertLinearWork([f"xx{i}" for i in range(n)])
+        self.assertEqual(plain["lexical_path"], 0, plain)  # a plain token is never normalised
+        for key in dotted:
+            with self.subTest(key):
+                self.assertLessEqual(dotted[key], plain[key] + n, f"dotted {dotted}, plain {plain}")
 
     def test_guard_bash_many_dotted_tokens_are_quick(self):
-        cmd = "cat " + " ".join(f"a/../b{i}" for i in range(1000)) + " > out.txt"
-        r = self.guard("guard-bash.sh", {"tool_name": "Bash", "tool_input": {"command": cmd}}, timeout=15)
-        self.assertIsNotNone(r, "guard-bash still running after 15 s on 1000 dotted tokens")
+        """The same work count on 1,000 `a/../b<i>` tokens, and one run through guard-bash.sh that must allow them. Its
+        60 s bound is a hang guard (Claude Code's hook timeout), not a performance claim (0023 S9, R-10)."""
+        tokens = [f"a/../b{i}" for i in range(1000)]
+        self.assertLinearWork(tokens)
+        cmd = "cat " + " ".join(tokens) + " > out.txt"
+        r = self.guard("guard-bash.sh", {"tool_name": "Bash", "tool_input": {"command": cmd}}, timeout=60)
+        self.assertIsNotNone(r, "guard-bash still running after 60 s (the hook timeout) on 1000 dotted tokens")
         self.assertEqual(r.returncode, 0, r.stderr)
 
 
@@ -2491,9 +2648,9 @@ class SecretScanLists(PluginCopyCase):
 
 
 class RealPath(PluginCopyCase):
-    """0020 S6 (AC-6): `real_path` in lib.sh resolves paths without GNU `realpath -m` (BusyBox and macOS lack it) and
-    without Python: symlinks followed, the existing part resolved physically, a missing tail normalised; a loop, a bad
-    parent or a newline fails with a `can't resolve` message and no fallback. The guards' decisions are tested with a
+    """0020 S6 (AC-6): `real_path` (lib.sh's until 0023 S13, core.paths since 0022) resolves paths without GNU
+    `realpath -m` (BusyBox and macOS lack it): symlinks followed, the existing part resolved physically, a missing
+    tail normalised; a loop, a bad parent or a newline fails with a `can't resolve` message and no fallback. The guards' decisions are tested with a
     `realpath` stub that always fails, first on PATH. GNU `realpath -m` is a reference for the normal cases only."""
 
     CANT = "zouj-ai-sdlc: can't resolve '"
@@ -2505,24 +2662,8 @@ class RealPath(PluginCopyCase):
         self.fx = pathlib.Path(os.path.realpath(tempfile.mkdtemp(dir=self._plug.name)))  # physical, for comparisons
         self.stub("realpath", 1)
 
-    def real_path(self, path, cwd=None, env=None, mode=None):
-        """(status, stdout, stderr) of real_path from the copied lib.sh; the harness itself must not fail. `mode`
-        is real_path's optional second argument (`pattern`, 0020 S20)."""
-        return self.call("real_path", path, cwd, env, mode)
-
-    def call(self, fn, path, cwd=None, env=None, mode=None):
-        """(status, stdout, stderr) of the lib.sh function `fn` on `path`, captured as the guards do."""
-        args = [fn, path] + ([mode] if mode else [])
-        r = subprocess.run(
-            ["bash", "-c", 'set -euo pipefail\nsource "$LIB"\nrc=0; out=$("$0" "$@") || rc=$?\nprintf "%s\\n%s" "$rc" "$out"', *args],
-            capture_output=True,
-            text=True,
-            cwd=cwd or self.fx,
-            env={**self.env, "LIB": str(self.plugin / "hooks" / "lib.sh"), "CLAUDE_PLUGIN_ROOT": str(self.plugin), **(env or {})},
-        )
-        self.assertEqual(r.returncode, 0, f"harness error: {r.stderr}")
-        rc, _, out = r.stdout.partition("\n")
-        return int(rc), out, r.stderr
+    # 0023 S13: real_path() and call(), which ran the copied lib.sh's functions, went with lib.sh; the core is held to
+    # lib.sh's recorded results (record_lib_sh.assert_core_matches).
 
     def gnu(self, path, cwd=None):
         """GNU `realpath -m`'s answer, or None where it isn't available."""
@@ -2535,78 +2676,31 @@ class RealPath(PluginCopyCase):
         return r.stdout.rstrip("\n") if r.returncode == 0 else None
 
     def test_real_path_table(self):
-        B = self.fx
-        (B / "d" / "sub").mkdir(parents=True)
-        (B / "d" / "a b*").mkdir()
-        (B / "d" / "f").write_text("x")
-        os.symlink("d", B / "ld")
-        os.symlink(str(B / "d" / "f"), B / "lf")
-        os.symlink("c2", B / "c1")
-        os.symlink("d", B / "c2")
-        os.symlink(str(B / "nowhere"), B / "dang")
-        os.symlink("../target-missing", B / "d" / "rdang")
-        os.symlink(str(B / "nope" / "deeper" / "t"), B / "dang2")
-        os.symlink(str(B / "d" / "sub"), B / "ldeep")
-        cases = [
-            # 0020 S8: components that exist again after `..` leaves a missing part are resolved through their links
-            ("missing/../<link to a file>", f"{B}/nope/../lf", f"{B}/d/f"),
-            ("missing/../<linkdir>/x", f"{B}/nope/../ld/x", f"{B}/d/x"),
-            ("a chain after two missing parts", f"{B}/m1/../m2/../c1/new", f"{B}/d/new"),
-            ("existing directory", f"{B}/d", f"{B}/d"),
-            ("existing file", f"{B}/d/f", f"{B}/d/f"),
-            ("missing file", f"{B}/d/new", f"{B}/d/new"),
-            ("missing nested directories", f"{B}/d/x/y/new", f"{B}/d/x/y/new"),
-            (".. through existing components", f"{B}/d/../d/f", f"{B}/d/f"),
-            (".. through a missing component", f"{B}/d/missing/../f", f"{B}/d/f"),
-            ("symlinked directory mid-path", f"{B}/ld/f", f"{B}/d/f"),
-            ("symlink to a file (absolute target)", f"{B}/lf", f"{B}/d/f"),
-            ("chain c1 -> c2 -> d", f"{B}/c1/new", f"{B}/d/new"),
-            ("dangling symlink, absolute target", f"{B}/dang", f"{B}/nowhere"),
-            ("dangling symlink, relative target", f"{B}/d/rdang", f"{B}/target-missing"),
-            ("dangling symlink with missing parents", f"{B}/dang2", f"{B}/nope/deeper/t"),
-            (".. after a symlink is physical", f"{B}/ldeep/../x", f"{B}/d/x"),
-            ("relative input", "d/f", f"{B}/d/f"),
-            ("spaces and * in a name", f"{B}/d/a b*/new", f"{B}/d/a b*/new"),
-        ]
-        for label, path, want in cases:
-            with self.subTest(label):
-                self.assertEqual(self.real_path(path)[:2], (0, want))
-                gnu = self.gnu(path)
-                if gnu is not None:  # a reference for these cases, not the specification
-                    self.assertEqual(gnu, want, "GNU realpath -m disagrees")
+        # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
+        record_lib_sh.assert_core_matches(self, "real_path_table", extra=self.gnu_agrees)
+
+    def gnu_agrees(self, case, B):
+        """GNU `realpath -m`, a reference for the resolving cases only (not the specification), agrees with the
+        recorded result."""
+        if case["rc"] == 0:
+            gnu = self.gnu(record_lib_sh.expand(case["args"][0], B), cwd=record_lib_sh.expand(case["cwd"], B))
+            if gnu is not None:
+                self.assertEqual(gnu, record_lib_sh.expand(case["out"], B), "GNU realpath -m disagrees")
+
+    def normpath_agrees(self, case, B):
+        """posixpath.normpath, the reference for lexical_path, agrees with the recorded result."""
+        path, cwd = (record_lib_sh.expand(v, B) for v in (case["args"][0], case["cwd"]))
+        self.assertEqual(posixpath.normpath(os.path.join(cwd, path)), record_lib_sh.expand(case["out"], B))
 
     def test_lexical_path_table(self):
         """0020 S8: lexical_path makes a path absolute and removes //, . and .. as text, touching nothing on disk (a
         symlink is not followed), as Claude Code's path normalisation does."""
-        B = self.fx
-        (B / "d" / "sub").mkdir(parents=True)
-        os.symlink(str(B / "d" / "sub"), B / "ld")
-        cases = [
-            ("a dot", "a/./b", B, f"{B}/a/b"),
-            ("a double slash", "a//b", B, f"{B}/a/b"),
-            ("a dot-dot", "a/x/../b", B, f"{B}/a/b"),
-            ("a trailing slash", "a/b/", B, f"{B}/a/b"),
-            ("../x from a deep cwd", "../x", B / "d" / "sub", f"{B}/d/x"),
-            ("/..", "/..", B, "/"),
-            ("above the root", "/a/b/../../..", B, "/"),
-            ("an absolute mix", "/x/./y//z/..", B, "/x/y"),
-            ("a link is not followed", "ld/../x", B, f"{B}/x"),
-        ]
-        for label, path, cwd, want in cases:
-            with self.subTest(label):
-                self.assertEqual(self.call("lexical_path", path, cwd)[:2], (0, want))
-                self.assertEqual(posixpath.normpath(os.path.join(str(cwd), path)), want, "the reference disagrees")
+        # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
+        record_lib_sh.assert_core_matches(self, "lexical_path_table", extra=self.normpath_agrees)
 
-    def test_readlink_failure_blocks(self):
-        """0020 S46 (verifier, round 8): `readlink` failing on a link is a resolution failure, never a fallback."""
-        B = self.fx
-        (B / "real").mkdir()
-        os.symlink(str(B / "real"), B / "lnk")
-        self.stub("readlink", 1)
-        rc, _, err = self.call("real_path", f"{B}/lnk/x", env={"PATH": f"{self.stubs}:{os.environ.get('PATH', '/usr/bin:/bin')}"})
-        self.assertEqual(rc, 1)
-        self.assertIn("readlink failed", err)
-        # guard-read resolves in Python since 0022 (no `readlink` command): test_core.Paths.test_readlink_failure_is_a_refusal
+    # 0023 S13: test_readlink_failure_blocks (0020 S46: lib.sh's real_path with a failing `readlink` command) went with
+    # lib.sh; the core resolves with os.readlink, and test_core.Paths.test_readlink_failure_is_a_refusal holds its
+    # failure to the same refusal ("readlink failed", never a fallback).
 
     def test_proc_pid_link_blocks(self):
         """0020 S46 (verifier, round 8): a link under /proc/<pid>/ (not only /proc/self) is refused."""
@@ -2617,85 +2711,33 @@ class RealPath(PluginCopyCase):
         self.assertId(r, "guard-read", "G-FAIL-05")
         self.assertIn("a link under /proc depends on the process that reads it", r.stderr)
 
-    def test_lexical_to_sets_a_variable(self):
-        """0020 S41: lexical_to <var> <path> sets the variable to lexical_path's output in the caller's own process (no
-        subshell per call) and fails as lexical_path does."""
-        B = self.fx
-        script = 'set -euo pipefail\nsource "$LIB"\nv=unset; rc=0; lexical_to v "$0" || rc=$?\nprintf "%s\\n%s" "$rc" "$v"'
+    def test_lexical_path_values(self):
+        """0020 S41: lexical_path's results and refusals. 0023 S13: was test_lexical_to_sets_a_variable, which also
+        checked that lib.sh's lexical_to set a shell variable in the caller's process (bash mechanics, gone with
+        lib.sh); the same paths now go through core.paths.lexical_path."""
+        if str(ROOT / "lib") not in sys.path:
+            sys.path.insert(0, str(ROOT / "lib"))
+        from sdlc_engine.core import errors, paths
+
+        B = str(self.fx)
         for path, want in [("a/./b", f"{B}/a/b"), ("a/x/../b", f"{B}/a/b"), ("/x/./y//z/..", "/x/y"), ("/..", "/")]:
             with self.subTest(path):
-                r = subprocess.run(["bash", "-c", script, path], capture_output=True, text=True, cwd=B,
-                                   env={**self.env, "LIB": str(self.plugin / "hooks" / "lib.sh"), "CLAUDE_PLUGIN_ROOT": str(self.plugin)})  # fmt: skip
-                self.assertEqual(r.returncode, 0, r.stderr)
-                self.assertEqual(r.stdout, f"0\n{want}")
-                self.assertEqual(self.call("lexical_path", path, B)[:2], (0, want))  # lexical_path agrees
+                self.assertEqual(paths.lexical_path(path, B), want)
         for label, path, reason in [("a newline", "a\nb", "contains a newline"), ("over 4096 bytes", "a/" * 2049, "over 4096 bytes")]:
             with self.subTest(label):
-                r = subprocess.run(["bash", "-c", script, path], capture_output=True, text=True, cwd=B,
-                                   env={**self.env, "LIB": str(self.plugin / "hooks" / "lib.sh"), "CLAUDE_PLUGIN_ROOT": str(self.plugin)})  # fmt: skip
-                self.assertEqual(r.stdout.split("\n")[0], "1", r.stderr)
-                self.assertIn(reason, r.stderr)
+                with self.assertRaises(errors.PathUnresolvable) as cm:
+                    paths.lexical_path(path, B)
+                self.assertIn(reason, cm.exception.reason)
 
     def test_real_path_failures(self):
-        B = self.fx
-        (B / "d").mkdir()
-        (B / "d" / "f").write_text("x")
-        os.symlink("loop", B / "loop")
-        os.symlink("x\ny", B / "nl")
-        cases = [
-            ("a symlink loop", f"{B}/loop", "too many levels of symbolic links"),
-            ("a regular-file parent", f"{B}/d/f/x", "is not a searchable directory"),
-            ("a newline in the path", f"{B}/d/a\nb", "the path contains a newline"),
-            ("a newline in a symlink target", f"{B}/nl", "a symlink target contains a newline"),
-        ]
-        if not AS_ROOT:
-            (B / "locked").mkdir()
-            PatternListErrors.lock_out(self, B / "locked")
-            cases.append(("an unsearchable parent", f"{B}/locked/x", "is not a searchable directory"))
-        # 0020 S13: links under /proc resolve in the reading process, and a resolved path long enough for lstat to fail
-        # could hide a later link: both fail closed.
-        proc = "a link under /proc depends on the process that reads it"
-        if os.path.exists("/proc/self/root"):
-            cases += [
-                ("/proc/self/root", f"/proc/self/root{B}/x", proc),
-                ("/proc/self/cwd", "/proc/self/cwd/x", proc),
-                ("/proc/thread-self", f"/proc/thread-self/root{B}/x", proc),
-            ]
-            if os.path.islink("/dev/fd"):
-                cases.append(("/dev/fd (a link into /proc/self/fd)", "/dev/fd/x", proc))
-        too_long = "the resolved path is too long to check"
-        cases.append(("a resolved path of 1024 bytes or more", f"{self.long_link(B)}/x", too_long))
-        # 0020 S17 (review round 3): the limit covers missing parts too (bytes vs characters: test_real_path_counts_bytes).
-        cases.append(("1500 bytes of missing components", f"{B}/missing/" + "/".join(["a" * 200] * 7) + "/x", too_long))
-        for label, path, reason in cases:
-            with self.subTest(label):
-                rc, out, err = self.real_path(path)
-                self.assertEqual((rc, out), (1, ""), err)
-                self.assertIn(self.CANT, err)
-                self.assertIn(reason, err)
-
-    def utf8_locale(self):
-        """A locale in which bash counts '€' as one character, or None. Probed, not assumed: stock macOS has no
-        C.UTF-8, Alpine's musl accepts it without `locale -a` listing it (0020 S21)."""
-        for loc in ("C.UTF-8", "C.utf8", "en_US.UTF-8", "en_US.utf8"):
-            r = subprocess.run(["bash", "-c", 'x=$1; printf %s "${#x}"', "_", "\u20ac"], capture_output=True, text=True,
-                               env={**self.env, "LC_ALL": loc, "LANG": loc})  # fmt: skip
-            if r.stdout == "1":
-                return loc
-        return None
+        # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
+        record_lib_sh.assert_core_matches(self, "real_path_failures")
 
     def test_real_path_counts_bytes(self):
         """0020 S17/S21: the 1024-byte limit counts bytes, not characters (`local LC_ALL=C` in real_path). Run in a
         locale where bash counts characters, else a character count couldn't differ from a byte count."""
-        loc = self.utf8_locale()
-        if loc is None:
-            self.skipTest("no locale in which bash counts '€' as one character, so bytes and characters can't differ")
-        mb = f"{self.fx}/missing/" + "/".join(["\u20ac" * 80] * 5) + "/x"  # 80 x '€' = 240 bytes, 80 characters
-        self.assertLess(len(mb), 1024)
-        self.assertGreaterEqual(len(mb.encode()), 1024)
-        rc, out, err = self.real_path(mb, env={"LC_ALL": loc, "LANG": loc})
-        self.assertEqual((rc, out), (1, ""), f"locale {loc}: {err}")
-        self.assertIn("the resolved path is too long to check", err)
+        # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
+        record_lib_sh.assert_core_matches(self, "real_path_counts_bytes")
 
     def long_link(self, base, target=None):
         """A short link `<base>/t` to a directory nested deep enough that its resolved path passes 1024 bytes; with
@@ -2907,47 +2949,8 @@ class RealPath(PluginCopyCase):
     def test_path_walk_is_bounded(self):
         """0020 S24 (review round 5): the walk copies the rest of the input for each component, so its time grows with the
         square of the input's length. real_path (both modes) and lexical_path refuse more than 4096 bytes before it."""
-        B = self.fx
-        over = "x/../" * 1000  # 5000 bytes
-        too_long = "the path is too long to check (over 4096 bytes)"
-        for label, fn, mode in (("real_path", "real_path", None), ("real_path pattern", "real_path", "pattern"),
-                                ("lexical_path", "lexical_path", None)):  # fmt: skip
-            with self.subTest(label):
-                rc, out, err = self.call(fn, over, mode=mode)
-                self.assertEqual((rc, out), (1, ""), err)
-                self.assertIn(too_long, err)
-        at = f"{B}/missing/"
-        while len(at) + 201 < 4096:
-            at += "a" * 200 + "/"
-        at += "b" * (4096 - len(at))
-        self.assertEqual(len(at.encode()), 4096)
-        with self.subTest("exactly 4096 bytes, pattern mode"):
-            rc, out, err = self.real_path(at, mode="pattern")
-            self.assertEqual((rc, out), (0, at), err)
-        with self.subTest("4097 bytes, pattern mode"):
-            rc, out, err = self.real_path(at + "b", mode="pattern")
-            self.assertEqual((rc, out), (1, ""), err)
-            self.assertIn(too_long, err)
-        # 0020 S30 (review round 6): lexical_path's own bound, at the boundary and in bytes.
-        lex_at = "/" + "a/" * 2047 + "b"
-        self.assertEqual(len(lex_at), 4096)
-        with self.subTest("lexical_path, exactly 4096 bytes"):
-            rc, out, err = self.call("lexical_path", lex_at)
-            self.assertEqual((rc, out), (0, lex_at), err)
-        with self.subTest("lexical_path, 4097 bytes"):
-            rc, out, err = self.call("lexical_path", lex_at + "b")
-            self.assertEqual((rc, out), (1, ""), err)
-            self.assertIn(too_long, err)
-        loc = self.utf8_locale()
-        with self.subTest("lexical_path, over 4096 bytes in fewer characters"):
-            if loc is None:
-                self.skipTest("no locale in which bash counts '€' as one character")
-            mb = "/" + "/".join(["\u20ac" * 80] * 18)  # 18 x 80 x 3 bytes + separators = 4338 bytes, 1458 characters
-            self.assertLess(len(mb), 4096)
-            self.assertGreater(len(mb.encode()), 4096)
-            rc, out, err = self.call("lexical_path", mb, env={"LC_ALL": loc, "LANG": loc})
-            self.assertEqual((rc, out), (1, ""), f"locale {loc}: {err}")
-            self.assertIn(too_long, err)
+        # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
+        record_lib_sh.assert_core_matches(self, "path_walk_is_bounded")
 
     def link_chain(self, n, size, name="chain"):
         """A chain of `n` symlinks in a fresh directory: L1 -> "L2/" + about `size` bytes of "x/../", ..., the last one
@@ -2963,13 +2966,8 @@ class RealPath(PluginCopyCase):
         """0020 S27 (review round 6): the input plus every symlink target spliced into the walk may total 8192 bytes;
         a chain of long targets would otherwise re-grow the quadratic walk past the input bound. A short chain within
         the budget still resolves."""
-        d = self.link_chain(3, 4000)
-        rc, out, err = self.real_path(f"{d}/L1/x")
-        self.assertEqual((rc, out), (1, ""), err)
-        self.assertIn("the path and its link targets are too long to check (over 8192 bytes)", err)
-        ok = self.link_chain(3, 2000, name="short-chain")
-        rc, out, err = self.real_path(f"{ok}/L1/x")
-        self.assertEqual((rc, out), (0, f"{os.path.realpath(ok)}/x"), err)
+        # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
+        record_lib_sh.assert_core_matches(self, "real_path_walk_budget")
 
     def test_guard_link_chain_blocks_quickly(self):
         """0020 S27 (review round 6): a short path through 40 links with about 4 KB targets blocks with G-FAIL-05 well
@@ -3070,15 +3068,8 @@ class RealPath(PluginCopyCase):
         """0020 S20 (review round 4): in pattern mode the 1024-byte limit applies only to candidates looked up on disk;
         a pattern's missing tail is text, as before S17. The default mode still refuses it, and pattern mode still
         refuses a lookup of 1024 bytes or more."""
-        B = self.fx
-        tail = f"{B}/missing/" + "/".join(["a" * 200] * 7) + "/x"
-        rc, out, err = self.real_path(tail, mode="pattern")
-        self.assertEqual((rc, out), (0, tail), err)
-        rc, out, err = self.real_path(tail)
-        self.assertEqual((rc, out), (1, ""), err)
-        rc, out, err = self.real_path(f"{self.long_link(B)}/x", mode="pattern")
-        self.assertEqual((rc, out), (1, ""), err)
-        self.assertIn("the resolved path is too long to check", err)
+        # 0023 S12: lib.sh's results as recorded by tests/record_lib_sh.py; the core is held to them
+        record_lib_sh.assert_core_matches(self, "real_path_pattern_mode")
 
     def test_guard_read_long_patterns(self):
         """0020 S20 (review round 4): Glob `pattern` and Grep `glob` of 1024 bytes or more are checked as before S17

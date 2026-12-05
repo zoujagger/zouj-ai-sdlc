@@ -24,3 +24,13 @@ class PathUnresolvable(GuardError):
         self.path = path
         self.reason = reason
         self.shown = path if shown is None else shown
+
+
+class ScanBounded(GuardError):
+    """The secret-read scan stopped at a limit (G-FAIL-03, 0023 R-8): `word` is the glob or path it was expanding or
+    listing, `limit` the one it reached ("1,024 directory entries" per glob, or "5 s" per call)."""
+
+    def __init__(self, word, limit):
+        super().__init__(f"the secret-read scan stopped at '{word}' after {limit}")
+        self.word = word
+        self.limit = limit

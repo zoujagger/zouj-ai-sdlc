@@ -1,45 +1,23 @@
 #!/usr/bin/env bash
-# Stop: enforce the definition of done. If the working tree changed, `make check` must pass.
-# Exit 2 sends the failure back to Claude so it keeps working. A second consecutive stop is allowed through.
-# When make check is green, the /fix test lock is released.
-# SDLC_HOOK_PROFILE=spike skips the check (exploration only) unless a /fix test lock is active.
-set -uo pipefail
+# Stop: the definition of done (`make check` if the tree changed; green releases the /fix test lock), decided by
+# lib/sdlc_engine/inner_loop.py through the Claude Code adapter (0023 R-7). Dormant without .aiops/ (no python3 needed).
+# If the engine can't run, it blocks once with G-FAIL-04; a second consecutive stop (the raw payload's
+# "stop_hook_active": true, matched here) goes through, so a broken python3 can't loop the stops.
+g=stop-verify
+block() { printf 'BLOCKED [%s] by %s: %s\nProcedure: %s (details: `sdlc why %s`)\n' "$1" "$g" "$2" "$3" "$1" >&2 || :; exit 2; }
+stopped() { block G-FAIL-05 "the hook was stopped by a signal ($1), so it fails closed." "tell the human; a hook that is stopped cannot check the stop."; }
+trap 'stopped TERM' TERM
+trap 'stopped INT' INT
+trap 'stopped HUP' HUP
+second_stop_re='"stop_hook_active"[[:space:]]*:[[:space:]]*true'
+plugin=${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)}
 cd "${CLAUDE_PROJECT_DIR:-.}" || exit 0
-# shellcheck source=lib.sh
-source "$(dirname "$0")/lib.sh"
-
 input=$(cat)
-aiops_enabled . || exit 0
-[[ "$(json_get stop_hook_active <<<"$input" 2>/dev/null)" == "true" ]] && exit 0
-[[ "${SKIP_STOP_VERIFY:-0}" == "1" ]] && exit 0
-command -v make >/dev/null 2>&1 || { echo "stop-verify: make not installed, skipping definition-of-done check" >&2; exit 0; }
-
-lock=.aiops/state/test-lock
-if [[ "$(hook_profile)" == spike && ! -f "$lock" ]]; then
-  echo "stop-verify: spike profile, definition of done not enforced. Unset SDLC_HOOK_PROFILE before /zouj-ai-sdlc:review or /zouj-ai-sdlc:pr." >&2
-  exit 0
-fi
-
-# Nothing changed → nothing to verify.
-if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  if [[ -z "$(git status --porcelain -- . ':!.aiops/state' 2>/dev/null)" ]] && [[ ! -f "$lock" ]]; then
-    exit 0
-  fi
-fi
-
-if ! out=$(make check 2>&1); then
-  {
-    echo "BLOCKED [G-STOP-01] by stop-verify: definition of done not met: 'make check' failed."
-    echo "Procedure: fix the issues below before finishing. (details: \`sdlc why G-STOP-01\`)"
-    [[ -f "$lock" ]] && echo "Tests are locked (/zouj-ai-sdlc:fix): change production code only."
-    echo "---"
-    printf '%s\n' "$out" | tail -n 60
-  } >&2
-  exit 2
-fi
-
-if [[ -f "$lock" ]]; then
-  rm -f "$lock"
-  echo "stop-verify: make check is green, test lock released." >&2
-fi
-exit 0
+[[ -d .aiops ]] || [[ -n "$(git ls-files -- .aiops 2>/dev/null | head -n1)" ]] || exit 0   # as hooks/engine.sh
+py=/usr/bin/python3; [[ -x "$py" ]] || py=python3   # not the first python3 on PATH, which an agent could plant
+printf '%s' "$input" | "$py" -I -c 'import sys; sys.path.insert(0, sys.argv[1])
+from sdlc_engine.adapters.claude_code import main; sys.exit(main(sys.argv[2:]))' "$plugin/lib" stop-verify
+rc=$?
+case $rc in 0|2) exit "$rc" ;; esac
+[[ "$input" =~ $second_stop_re ]] && exit 0
+block G-FAIL-04 "the hook's engine failed to run (exit $rc), so it fails closed." "tell the human; the plugin needs python3 >= 3.9 (see the error above), or run /plugin disable zouj-ai-sdlc."

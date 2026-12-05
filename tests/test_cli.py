@@ -1320,6 +1320,83 @@ class Docs(unittest.TestCase):
                 self.assertIn(piece, text, f"{where}: {piece}")
         self.assertIn("compil", fail06)
 
+    def test_docs_describe_0023(self):
+        """0023 S14 (R-13, AC-1..AC-5): the docs say what shipped: every guard on the core, lib.sh and jq gone, the
+        scan's bound, the inner-loop adapters, the three Known gaps, and each stricter decision of the Deviation log."""
+        arch = self.text("docs/architecture.md")
+        self.assertNotIn("move onto the core in 0023", arch)
+        self.assertNotIn("lib.sh", arch)
+        for piece in ("core/rules/bash.py", "core/rules/deploy.py", "core/rules/tests.py", "inner_loop.py"):
+            self.assertIn(piece, arch, piece)
+        bounded = arch.split("- **Bounded.**", 1)[1].split("\n- **", 1)[0]
+        for piece in ("1,024", "5 s", "linear"):
+            self.assertIn(piece, bounded, piece)
+        known = arch.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+        for piece in ("guards._expand", "_protected_files_under", "secret_hit", "ln -s ~/.ssh k", "machine.globs"):
+            self.assertIn(piece, known, piece)
+        self.assertIn("stop_hook_active", known)  # the loop guard's raw-text match, a residual
+        rules_md = self.text("defaults/rules.md")
+
+        def section(rid):
+            return rules_md.split(f"## {rid}\n", 1)[1].split("\n## ", 1)[0]
+
+        self.assertNotIn("jq", section("G-FAIL-02"))
+        for piece in ("1,024", "5 s", "narrow the glob"):
+            self.assertIn(piece, section("G-FAIL-03"), piece)
+        fail04 = section("G-FAIL-04")
+        for script in ("guard-bash", "guard-deploy", "guard-tests", "guard-read", "guard-files", "post-edit-format",
+                       "stop-verify", "stop_hook_active"):
+            self.assertIn(script, fail04, script)
+        for rid in ("G-FAIL-02", "G-FAIL-03", "G-FAIL-04", "G-FAIL-05", "G-FAIL-06"):
+            self.assertNotIn("lib.sh", section(rid), rid)
+            self.assertNotIn("_guard_allow", section(rid), rid)
+        enforcement = self.text("docs/enforcement.md")
+        self.assertNotIn("_guard_allow", enforcement)
+        for piece in ("1,024", "tokenizer", "symlink"):
+            self.assertIn(piece, enforcement, piece)
+        unreleased = self.text("CHANGELOG.md").split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
+        entry = unreleased.split(".aiops/0023-remaining-guards-onto-core/", 1)[1].split("\n- **", 1)[0]
+        for piece in (
+            "jq", "python3 >= 3.9", "MCP", "post-edit-format", "stop-verify",  # what the upgrade needs
+            "keys.pub", "G-SEC-06",  # S2: a template-named link to a secret directory
+            "1,024", "5 s", "G-FAIL-03",  # S3: the glob bound
+            "notebook_path", "G-TEST-02",  # S5/S7: NotebookEdit under the test lock
+            "G-FAIL-02",  # S7: guard-tests parses first
+            "stop_hook_active",  # S10: one JSON object
+            "G-FAIL-04",  # S11: the inner-loop hooks fail closed
+            "test-paths", "256 bytes",  # S5: the lists' 0022 limits
+        ):
+            self.assertIn(piece, entry, piece)
+        # S19: review round 1's remediation (S16-S19)
+        flat = " ".join(entry.split())
+        for piece in (
+            "65,536 bytes", "gcloud",  # S16: guard-bash's bound and its linear check
+            "redirect target",  # S19: expanded by the walker
+            "`command` that isn't a string",  # S19: G-FAIL-02
+            "UTF-8",  # S7: strict decode, kept
+            "every engine failure",  # S17: the loop guard
+            "their own 10 s deadline",  # S18: the lock words
+        ):
+            self.assertIn(piece, flat, piece)
+        self.assertNotIn("stay unbounded in a command's length", flat)
+        self.assertIn("redirect target", " ".join(section("G-FAIL-03").split()))
+        self.assertIn("`command`", section("G-FAIL-02"))
+        fail05 = " ".join(section("G-FAIL-05").split())
+        for piece in ("65536 bytes in `guard-bash` and `guard-deploy`", "UTF-8"):
+            self.assertIn(piece, fail05, piece)
+        self.assertIn("every engine failure", " ".join(fail04.split()))
+        for piece in ("gcloud", "redirect target", "65,536"):
+            self.assertIn(piece, bounded, piece)
+        self.assertNotIn("unbounded in a command's length", " ".join(bounded.split()))
+        gap = " ".join(known.split("**The engine's own glob expansion**", 1)[1].split("\n- **", 1)[0].split())
+        for piece in ("fail-open", "redirect target", "brace", "bash -c"):  # what the scan covers, and what it doesn't
+            self.assertIn(piece, gap, piece)
+        self.assertIn("65,536", known)  # the tokenizer residual, bounded
+        for piece in ("redirect target", "65,536"):
+            self.assertIn(piece, " ".join(enforcement.split()), piece)
+        registry = self.text("defaults/rules")
+        self.assertIn("redirect", next(x for x in registry.splitlines() if x.startswith("G-FAIL-03 ")))
+
     def test_changelog_has_the_release(self):
         """0007 AC-19: the release section names both intents, and every pin in the shipped docs matches plugin.json."""
         import re
