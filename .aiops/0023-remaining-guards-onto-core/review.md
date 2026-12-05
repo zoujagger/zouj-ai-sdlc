@@ -1,201 +1,143 @@
 ---
 id: 0023
-verdict: CHANGES_REQUESTED   # PASS | CHANGES_REQUESTED (the human still decides the merge)
-commit: e8ebe9a693b4ff70c0284e066f424a6e0fb965e2
-score: 78/100
+verdict: PASS   # PASS | CHANGES_REQUESTED (the human still decides the merge)
+commit: de9ebeab1483bbf2133e1003e17214dbc51e144c
+score: 95/100
 reviewers: verifier, code-reviewer, security-reviewer
-created: 2026-12-02
+created: 2026-12-05
 ---
 
 # Review: Remaining guards onto the governance core, lib.sh removed, 0022 security follow-ups
 
-<!-- State 5 PRE-REVIEW, round 1. Written from the reports of three fresh-context reviewer agents (verifier,
+<!-- State 5 PRE-REVIEW, round 2. Written from the reports of three fresh-context reviewer agents (verifier,
      code-reviewer, security-reviewer), each given only the intent folder and the base branch (main = e172c16), run at
-     e8ebe9a, read-only. -->
+     de9ebea, read-only. Round 1 (CHANGES_REQUESTED 78/100 at e8ebe9a) is in git history at 829ac23; S16-S19 fixed
+     its findings. -->
 
 ## Summary
-The move itself holds:
-- **Parity:** all 911 corpus entries give the same results as main through the new adapters and through the
-  adapter itself.
-- **Scope delivered:** `lib.sh` and jq are gone; the AC-3 glob bound blocks in 0.10 s where main ran past 90 s; the
-  AC-4 template-link fix works; the deploy scanner equals bash on more than 90,000 locale-runs.
-- **Process:** every `lib/` and `hooks/` change has a tests-only red commit before it.
-- **Verifier:** VERIFIED; `make check` 783 OK; `make validate` passes.
+Both round-1 HIGH findings are fixed and tested:
+- **guard-bash's `re_cred_print` is linear.** Its gcloud alternative is decided by a scanner that equals bash's
+  `[[ =~ ]]`, and a 65,536-byte `G-FAIL-05` bound comes before any pattern. The review's 26 KB payload now blocks in
+  0.53 s; main takes 10 s.
+- **stop-verify's loop guard holds for every engine failure.** `stop_hook_active` is read before anything else, and
+  everything after it is inside one `except`. Probed end to end with an ImportError, a SyntaxError and a RuntimeError.
 
-**CHANGES_REQUESTED (78/100)**, for two HIGH findings, both reproduced:
-1. **guard-bash's `re_cred_print` is cubic in Python.** A 26 KB command keeps guard-bash running past Claude Code's
-   60 s hook timeout, so every rule after it fails open. Main decides the same command in 6 s.
-2. **stop-verify's loop guard is bypassed** when the engine fails inside Python. A broken `inner_loop.py` then blocks
-   every Stop, and the stops loop.
+The three round-1 MEDIUMs are fixed as well:
+- the 5 s wall-clock test is now a work count;
+- the lock words get their own deadline;
+- redirect targets go through the bounded walker. The engine's remaining `_expand` forms stay a documented Known gap.
 
-Three MEDIUM findings are also open: a new flaky wall-clock test, a stricter decision from the shared deadline that
-wasn't logged, and the engine's unbounded glob, which is a Known gap that is still reachable.
+Every LOW is fixed or logged.
+- **Verifier:** VERIFIED; `make check` 796 OK, 3 skipped; `make validate` passes.
+- **Code reviewer:** PASS; 4 MINOR findings.
+- **Security reviewer:** PASS; 0 critical or high, 1 MEDIUM and 2 LOW.
+
+**PASS (95/100).** Two items still need the human:
+1. accept a `null` `command` being allowed (looser than main, where it blocked through a crash; logged at S19);
+2. the security MEDIUM: the 65,536-byte bound counts the folded command, so the heredoc pre-pass is not bounded by it.
+   The docs overstate the bound. It is not a regression (main behaves the same).
 
 ## Spec conformance
 | AC | Verdict | Evidence (test, path:line) |
 |---|---|---|
-| AC-1 | ✅ met | `tests/test_core_parity.py:63` `test_corpus_matches`, `:41` `test_corpus_covers_every_rule`, `:47` `test_0022_entries_unchanged`; `tests/test_core.py:787` `Adapter.test_corpus_through_the_adapter`; `Deploy` (`:1159` `test_scanner_equals_bash`, `:1200` `test_worst_case_is_linear`), `BashRule.test_regexes_equal_bash` (`:1710`), `TestsRule` (`:1294`), `Port` (`:86`, `:108`). 911 entries (guard-bash 554, guard-read 130, guard-files 95, guard-deploy 86, guard-tests 46); stricter entries logged (S2, S5, S7, S8). The security reviewer's 31 odd payload shapes are equal or stricter, except LOW 3 below |
-| AC-2 | ⚠️ partial | `tests/test_shell_hooks.py:1363` `NoLibSh.test_lib_sh_is_gone`, `:1378` `ShellAdapters`, `:1805` `InnerLoopAdapters`, `:1560` `InnerLoop`; `tests/test_core.py:2092` `InnerLoopUnit`, `:394` `Paths.test_matches_recorded_lib_sh_results`. `lib.sh` is absent and nothing in hooks/, bin/, lib/ or templates/ names it; the scripts are 17/17/17/22/23 lines; `hooks.json` is unchanged. **But** the loop guard fails for a failure inside the engine (HIGH 2): an exception in the inner-loop path exits 2, so the shell's `stop_hook_active` fallback never runs, and no test covers that case |
-| AC-3 | ✅ met | `tests/test_shell_hooks.py:1188` `GlobBound.test_huge_and_deep_globs_block_fast` (both spec commands, under 10 s, `G-FAIL-03`, the glob named, "1,024 directory entries"); `tests/test_core.py:629` `ScanBounds` (`:659` walker equals `glob`, `:673` entry cap, `:701` deadline per entry, `:752` Grep and Glob). S15 measured branch 0.10/0.11 s against main past 90 s; the security reviewer reproduced it |
-| AC-4 | ✅ met | `tests/test_core.py:487` `Rules.test_template_named_link_is_checked_per_form` (`keys.pub` → `~/.ssh`, `.env.example` → `secrets/`, plain-named controls, real `id.pub` and `docs/.env.example` allowed); corpus `read-000..003`; `core/rules/read.py:57-59` probes per form |
-| AC-5 | ⚠️ partial | `tests/test_shell_hooks.py:2451` `test_work_count_catches_a_per_token_cost` (two committed mutants), `:2474`, `:2488` (work counts, no clock); `tests/test_cli.py:1323` `test_docs_describe_0023`. Latency: guard-bash 62 vs 74 ms; guard-tests with the lock on 52 vs 70 ms; guard-deploy 42 vs 37 ms and guard-tests with the lock off 50 vs 24 ms pass only against the slowest parallel hook (stress-test decision 1). **But** the branch adds a new flaky wall-clock test, `tests/test_core.py:2034` (MEDIUM 1) |
+| AC-1 | ✅ met | `tests/test_core_parity.py` `test_corpus_matches`, `test_corpus_covers_every_rule`, `test_0022_entries_unchanged`; `tests/test_core.py` `Adapter.test_corpus_through_the_adapter`, `BashRule.test_corpus_through_the_rule` (`:2401`), `Deploy.test_scanner_equals_bash`, `BashRule.test_regexes_equal_bash`. Added in round 2: `test_gcloud_equals_bash` (`:2342`, both directions, `C` and `C.UTF-8`), `test_command_bound` (`:2366`), `Adapter.test_non_string_command` (`:950`), `test_scan_root_fallback` (`:966`). Only `bash-305..308` were re-recorded (S18, with main's scripts). Every stricter decision is logged (the S16 bound, the S19 redirects, non-string `command`, UTF-8) |
+| AC-2 | ✅ met | `NoLibSh.test_lib_sh_is_gone`; `ShellAdapters`; `InnerLoopAdapters`, including `test_broken_inner_loop_module_cannot_loop` (`tests/test_shell_hooks.py:1972`) and `:1988`; `InnerLoop`; `InnerLoopUnit`, including `test_second_stop_survives_engine_failure` (`tests/test_core.py:2691`) and `test_relative_project_dir` (`:2725`). `lib.sh` is absent; the scripts are 17/17/17/22/23 lines; `hooks.json` is unchanged |
+| AC-3 | ✅ met | `tests/test_shell_hooks.py:1199` `GlobBound.test_huge_and_deep_globs_block_fast` (now also `echo x > /*/*/*/*/*/nomatch*; rm -rf .aiops`, `G-FAIL-03` under 10 s, the glob named); `tests/test_core.py:732` `ScanBounds.test_redirect_targets_are_bounded` (17 blocking redirect forms, 8 allowed) |
+| AC-4 | ✅ met | `tests/test_core.py` `Rules.test_template_named_link_is_checked_per_form`; corpus `read-000..003` (unchanged since round 1, still green) |
+| AC-5 | ✅ met | `BashRule.test_many_dotted_words_are_quick` (`:2189`, a work count on a frozen clock, S9's mutants as subtests); `test_lock_words_get_their_own_deadline` (`:2210`); `test_cred_print_gcloud_is_linear` (`:2291`, CPU growth under 4× per doubling, no absolute ceiling, by the human's decision); the TestLockForms work counts. Latency (S19 log): guard-bash 43.9/44.0 ms against main 56.8/56.6. Bash 3.2: 145/146, and the remaining failure became the growth form in de9ebea, 3/3 there |
 
 ## Security
-- **[HIGH] `lib/sdlc_engine/core/rules/bash.py:31-35`, evaluated at `:186`: `re_cred_print`'s gcloud alternative is
-  cubic in Python's `re`, with no command-length bound in `decide()` (`:158`). (security-reviewer, reproduced end to
-  end)**
-  - **Why:** `[^;&|]*` and `[a-z-]*` overlap on a run of `print-`, so the cost grows as (`gcloud auth ` starts) × (the
-    run's length)². In-process: 4.8 KB 0.43 s, 9.6 KB 2.6 s, 19 KB 21.4 s.
-  - **Measured** through `hooks/guard-bash.sh`, payload `"gcloud auth "*k + "print-"*2k + "x; gh auth token"`:
-
-    | k (size) | branch | main |
-    |---|---|---|
-    | 800 | 26.4 s | 3.19 s |
-    | 1100 (26 KB) | 72.5 s | 6.1 s |
-
-    On the 26 KB payload, guard-deploy (0.06 s) and `engine.sh pre-bash` (5.4 s) allow. So past the 60 s timeout,
-    `gh auth token` runs.
-  - **Rules skipped:** every rule after `re_cred_print`, in every repo: G-ENV-01/03/04/05, G-BASH-07, and with
-    `.aiops/` G-MERGE-04 and G-TEST-01/02.
-  - **Claims it disproves:** the spec's Security flag ("single-gap patterns … quadratic in Python, as in bash") and the
-    plan's planning probe ("none took > 0.2 s on 64 KB adversarial inputs").
+- **[MEDIUM] `lib/sdlc_engine/core/rules/bash.py:224` (the bound on the folded `c`), `:161-163` (the scan tokenizes
+  the raw command), `lib/sdlc_engine/shell.py:212-223` (`_prescan`'s heredoc search): the tokenizer is not bounded by
+  the 65,536-byte bound. (security-reviewer, estimated from the code, not measured; the code reviewer found the same
+  gap as MINOR)**
+  - **Scenario:** `gh auth token; cat <<A <<A …` with about 15,000 heredoc markers, then thousands of newlines and no
+    `A` line. A run of newlines folds to one space, so the bound passes. Each unmatched marker rescans every remaining
+    line, and `tokenize` runs `_prescan` twice. At about 10,000 lines that could approach the 60 s hook timeout.
+    `engine.sh pre-bash` (`guards.check_bash`) tokenizes the same text with no bound. guard-deploy allows. Both guards
+    could then fail open by timeout.
+  - **Not a regression:** main and e8ebe9a behave the same. But `docs/architecture.md:80` and `:205`,
+    `CHANGELOG.md:65` and S16's justification say the tokenizer is bounded "on at most 65,536 bytes", which isn't
+    true.
   - **Fix:**
-    - evaluate the gcloud alternative in linear time (deploy-style scanner, or one pass per `[a-z-]` stretch inside
-      each `;&|`-free run);
-    - add a `BashRule` sweep test: every constant on repeated two-unit inputs at 4 and 8 KB, growth ratio < ~5;
-    - add a guard-bash command-length bound like guard-deploy's 65,536-byte `G-FAIL-05`, with a worst-case timing test
-      at the bound.
-- **[HIGH] `lib/sdlc_engine/adapters/claude_code.py:215-221` (and `:180-193`), `hooks/stop-verify.sh:21-22`: the
-  stop-verify loop guard is bypassed when the engine fails inside Python. (code-reviewer, reproduced with a copied
-  plugin whose `inner_loop.py` raises, and with one that has a SyntaxError)**
-  - **Why:** `main()` turns any exception on the inner-loop path into status 2 (`port.internal`). Examples: an
-    ImportError or SyntaxError in `inner_loop.py`, an error in `enabled()`, a subprocess error. The shell passes 0 and 2
-    through, so the `stop_hook_active` regex fallback never runs. Inside Python, `_second_stop(raw)` is read only after
-    the import and `enabled()`.
-  - **Result:** both `{"stop_hook_active": false}` and `true` exit 2 with `G-FAIL-05`, so every Stop blocks and the
-    stops loop (for example, after a half-applied plugin update). This violates the decided R-7 mitigation ("blocks
-    once … can't loop the stops"), and the CHANGELOG's claim is wrong.
-  - **Scope:** the security reviewer confirmed that a failure *inside* `make check` doesn't loop: `_second_stop` is
-    read before `stop_verify()`. The gap is failures before that point.
-  - **Fix:**
-    - read `_second_stop(raw)` first and catch around everything on the stop-verify path, or exit with a status other
-      than 0 or 2 on an internal crash so the shell fallback applies;
-    - add the probe as a test.
-- **[MEDIUM] `lib/sdlc_engine/guards.py:1071-1089` (`_expand`, unbounded `glob.glob`): left open and reachable by a
-  form the new bound doesn't cover. (security-reviewer, reproduced; main behaves the same)**
-  - **Scenario:** in an initialized repo, `echo x > /*/*/*/*/*/nomatch*; rm -rf .aiops`.
-    - guard-bash allows it in 0.07 s: `check_shell` scans words, not redirect targets.
-    - `engine.sh pre-bash` was still running at 70 s, so G-FILE-05 and the `.aiops` deletion protection fail open by
-      timeout.
-    - For plain glob words (`rm -f /*/*/*/*/*/nomatch*`), the branch's guard-bash now blocks in 0.10 s and covers it.
-  - **Status:** a decided Known gap (spec OQ 6), now documented; but the redirect route shows the new bound doesn't
-    stand in for it.
-  - **Fix:** bound `guards._expand` with `secret_scan._walk`, or scan redirect targets in `check_shell`. Otherwise keep
-    it in Known gaps, named as a fail-open route.
-- **[LOW] `lib/sdlc_engine/adapters/claude_code.py:83`: a non-string `tool_input.command` (a list) is now allowed by
-  guard-bash; main's scan crashed and blocked.**
-  - Claude Code validates the Bash schema, so a real call shouldn't reach the hook in this shape.
-  - **Fix:** raise `PayloadError` (`G-FAIL-02`) when `command` isn't a string or null.
+    1. Also bound the raw command (its byte or line count) before the scan.
+    2. Make the delimiter search linear.
+    3. Add a growth test over N markers × M newlines.
+    4. Until then, correct the docs and add the case to Known gaps.
+- **[LOW] `guards._expand` is still a fail-open route by timeout (accepted Known gap).** The forms still open: a brace
+  list, a variable, `bash -c`/`eval`, `cp -t<glob>`, `mkdir`'s argument. They are documented in `docs/architecture.md`
+  Known gaps and the S19 Deviation log. Main behaves the same. Fix in a later intent: bound `_expand` with
+  `secret_scan._walk`.
+- **[LOW] `lib/sdlc_engine/adapters/claude_code.py:84-87`: a `null` `command` is allowed as the empty command.** Main
+  blocked it with `G-FAIL-03` through a crash. Claude Code's schema requires a string and nothing runs. Logged at S19;
+  the human accepts it or asks for `G-FAIL-02`.
 
-Spec flags:
-| Flag | Mitigated? | Evidence |
+| Spec flag | Mitigated? | Evidence |
 |---|---|---|
-| Parity gap fails open | Partly | decisions match (corpus, 31 shapes); timing doesn't: HIGH 1 turns a decision main makes in 6 s into a fail-open |
-| Python `re` cubic past 60 s | guard-deploy yes; **guard-bash no** | deploy scanner linear and equal to bash (0 diffs in 90k locale-runs, worst case ≤ 0.107 s at 64 KB); `re_cred_print` cubic (HIGH 1) |
-| python3 a single point of failure | Yes | `/usr/bin/python3` first, `-I`, `G-FAIL-04/05`; the inner-loop hooks test `.aiops/` in shell before python3 |
-| stop-verify loop | **Partly** | holds for failures inside `make check`; not for failures inside the engine before `_second_stop` (HIGH 2) |
-| Planted module or program | Yes | `-I`, the plugin's `lib/` only; `make`/`git` from PATH by design |
-| Glob bound (AC-3) | Yes for guard-bash and guard-read | 0.10 s against more than 90 s; the engine's `_expand` is still open (MEDIUM) |
-| Template link (AC-4) | Yes in the read rule | the shell scan's name exemption is still open (decided Known gap, OQ 8) |
-| Deadline vs 60 s timeout | **No** for guard-bash | regexes unbounded and one is cubic (HIGH 1) |
-| guard-deploy cap and patterns | Yes | cap kept; patterns byte for byte; differential under bash 5 and Bash 3.2 |
+| Parity gap fails open | Yes | 911-entry corpus through the scripts and the adapter; stricter decisions logged; the scan root falls back as main did (`ToolCall.scan_root`) |
+| Python `re` cubic past 60 s | Yes | guard-deploy's scanner; guard-bash's gcloud scanner (`bash.py:96-110`); `test_regex_growth_is_bounded`; `test_cred_print_gcloud_is_linear` |
+| python3 a single point of failure | Yes | unchanged: `G-FAIL-04/05`, `-I`, the shell `.aiops/` test before the inner-loop hooks |
+| stop-verify loop | Yes | `_second_stop` read first, all later work caught (`claude_code.py:213-223`); probes for ImportError, SyntaxError and RuntimeError |
+| Planted module or program | Yes | unchanged |
+| Glob bound (AC-3) | Yes for guard-bash and guard-read | redirect targets walked too; the engine's `_expand` is a Known gap (LOW) |
+| Template link (AC-4) | Yes in the read rule | the shell scan's name exemption is a decided Known gap |
+| Deadline vs 60 s timeout | **Partly** | regexes bounded, lock words have their own deadline; the heredoc pre-pass is outside the folded bound (MEDIUM) |
+| guard-deploy cap and patterns | Yes | unchanged |
 
 ## Other findings
-- **[MEDIUM] `tests/test_core.py:2034-2041` `BashRule.test_many_dotted_words_are_quick`: a new wall-clock test with a
-  5 s ceiling.**
-  - It failed once in the code review (5.27 s on a loaded 12-core host, then 4.54 s twice) and in S15's Bash 3.2 run
-    (8.86 s).
-  - `make check` gates every Stop, so this contradicts R-10/AC-5's intent.
-  - **Fix:** use S9's work-count helper, or keep only a 60 s hang guard.
-- **[MEDIUM] `lib/sdlc_engine/core/rules/bash.py:182,221`: the secret scan and the lock words share one 10 s
-  deadline, which gives a new stricter decision on slow hosts.**
-  - `bash-305-init`/`bash-306-init` (4,000-word writes under the lock) get `G-FAIL-06` on the branch only in the
-    `bash:3.2` image (S15).
-  - R-11 allows stricter only where main fails open or R-7..R-9 say so; the CHANGELOG doesn't list it. It also makes
-    `Parity.test_corpus_matches` depend on machine speed (CI runs on `ubuntu-latest`).
-  - The same holds for `bash-307-plain`/`bash-308-init` (3,000 `../x` words, `G-FAIL-03` at about 10 s), but main
-    fails those the same way (the 0020 residual).
-  - **Fix:** give the lock words a fresh deadline (a `ListSet` created after the scan), or log the case as an accepted
-    stricter decision in the CHANGELOG and cut the corpus entries' size.
-- **[LOW] `adapters/claude_code.py:99`: with `CLAUDE_PROJECT_DIR` unset, the scan's root is `$PWD`; main used the
-  payload's `cwd`, then `getcwd`.** Not logged; Claude Code always sets the variable.
-- **[LOW] `adapters/claude_code.py:185`, `hooks/post-edit-format.sh:13`, `hooks/stop-verify.sh:14`: a relative
-  `CLAUDE_PROJECT_DIR` makes the inner-loop hooks dormant.** The shell `cd`s into it, and Python resolves it again from
-  there. Fix: pass `.`, or make it absolute.
-- **[LOW] `adapters/claude_code.py:219`: an inner-loop crash says "the guard failed internally"** (`port.internal`),
-  where S11 deliberately says "hook".
-- **[LOW] Invalid UTF-8 on stdin is now `G-FAIL-05`** (strict decode); jq replaced the bytes. Stricter, not logged.
-- **[LOW] Stop-verify's raw-text loop guard and the `cd … || exit 0` skip:** both logged (S11) and listed in Known
-  gaps; accepted.
+- **[MINOR] `lib/sdlc_engine/adapters/claude_code.py:84-87`:** the `null` `command` loosening above (R-11), pending the
+  human's acceptance. (code-reviewer)
+- **[MINOR] `lib/sdlc_engine/core/rules/bash.py:224`, `:164`:** the bound covers the folded form while the scan reads
+  the raw content; the docs overstate the bound. This is the security MEDIUM above. (code-reviewer)
+- **[MINOR] `tests/test_core.py:2244` `test_regex_growth_is_bounded`** is still a wall-clock test in `BashRule`: an
+  8 KB/4 KB ratio of at most 5×, plus a 0.5 s ceiling at 8 KB. It is mitigated by best of three and three retries,
+  and it passed under Bash 3.2. A quadratic pattern's 4× sits near the 5× limit on a noisy host. Consider dropping the
+  0.5 s part, or convert it as de9ebea did. (code-reviewer; the verifier noted the same)
+- **[MINOR] Residual, documented:** per call, guard-bash can spend about 5 s on the scan, plus a fresh 10 s on the
+  lock words, plus quadratic regexes (`git push ` repeated at 64 KB: 4.3 s through `decide` on the host, about 3×
+  that on musl). That is still under 60 s. (code-reviewer, verifier)
 
 ## Plan conformance
-- S1-S15 are implemented as described. Every Deviation log row the code reviewer checked matches the code. 39 files in
-  the diff, all step files or `.aiops/0023-*` (`tests/test_rules.py` logged at S8). Nothing out of scope.
-- Gaps:
-  - the shared-deadline stricter decision is logged at S15 only "for the human's decision", not as a stricter
-    decision;
-  - S6's green commit (4c581dd) changed three test expectations with no log row: the corpus floor 500 → 300,
-    `sudo ls; printenv` G-BASH-07 → G-ENV-03, and the home case. The commit body explains them, and each is a
-    correction, not a weakened verdict;
-  - the CHANGELOG's "can't loop the stops" is wrong (HIGH 2).
+- S16-S19 match their step text. Each divergence is logged:
+  - S16's `shell.py` `_prescan` change (behaviour-neutral) and the rewrite of `test_regex_growth_is_bounded`;
+  - S17's `_inner_failed`;
+  - S18's `--record` entry ids and `tests/helpers.py`;
+  - S19's `ToolCall.scan_root` and the step's wrong premise on `null`;
+  - de9ebea replacing S16's "under 1 s" with a growth ratio, by the human's decision.
+- The plan was re-approved (d5193e3) before S16's red commit.
+- Round 1's plan gaps are closed: the S6 test-expectation corrections and the stricter UTF-8 decode are logged; the
+  shared-deadline decision is superseded at S18; the CHANGELOG's loop claim is corrected.
+- `git diff --name-only main...HEAD`: 42 files, all step files, `.aiops/0023-*` or files the log names. Nothing out of
+  scope.
+- The Bash 3.2 run and the latency medians come from the S19 Deviation log. The reviewers' tool limits don't let them
+  run those.
 
 ## Test-first evidence
 | Step | Red (tests only) | Green |
 |---|---|---|
-| S1 | n/a (baseline corpus, red shown by hand) | 86244dc |
-| S2 | 569577a | 865a594 |
-| S3 | 9cfc69a | d548557 |
-| S4 | e7db359 | 895000e |
-| S5 | 55f3805 | 4c137b1 |
-| S6 | 637cdb6 | 4c581dd |
-| S7 | 528d8b6 | 712875c |
-| S8 | fe9a1f1 | 0528d64 |
-| S9 | 0f1aa4e (committed mutant) | 8ce96be |
-| S10 | 6760312 (characterisation, green), 27c5743 | 753d589 |
-| S11 | e884d1c | c9aee4f |
-| S12 | 2eeae96 | eabf16a |
-| S13 | 0434340 | 928735b |
-| S14 | 23811f5 | 46f506a |
-| S15 | n/a (verification) | e8ebe9a |
+| S1-S15 | as in round 1 (829ac23): every `lib/` and `hooks/` change has a tests-only red commit | e8ebe9a |
+| S16 | d58ce37 (0.357 → 2.822 s; G-FAIL-03 != G-ENV-01; no bound) | c1628b1 |
+| S17 | 7bee5d1 (a second stop with a broken `inner_loop` exits 2; relative dir dormant) | 662bf4e |
+| S18 | 4946627 (G-FAIL-06 != G-TEST-02) | 99b791a |
+| S19 | 9c5c96f (ScanBounded not raised; 0 != 2; no `scan_root`; docs piece missing) | f67e94a; then de9ebea (a test-form change by the human's decision; the cubic mutant was shown to fail it once and not committed) |
 
-The bash-mechanics tests removed in S8 and S13 each name the test that now covers them. No verdict test of the five
-hooks was weakened.
+Every red commit touches only `tests/` (and `tests/helpers.py`), with `Red:`/`Green:` lines in the bodies. No verdict
+test of the five hooks was weakened.
 
 ## Score
 | Dimension | Weight | Score | Notes |
 |---|---|---|---|
-| Spec conformance | 40 | 33 | AC-1, AC-3, AC-4 met; AC-2 partial (loop guard, HIGH 2); AC-5 partial (new flaky timing test) |
-| Security | 25 | 17 | HIGH 1 regression (cubic `re_cred_print`, fail-open by timeout); HIGH 2 (loop guard); engine `_expand` still reachable |
-| Test quality & test-first | 20 | 16 | strong red/green discipline, corpus and differentials; a new flaky wall-clock test; no test for an engine crash in stop-verify; no regex growth sweep |
-| Plan conformance | 10 | 8 | S6 test edits not logged; shared-deadline decision not logged as stricter; CHANGELOG wrong |
-| Maintainability | 5 | 4 | the adapter's crash message wording; relative-path handling |
-| **Total** | 100 | **78** | PASS needs ≥ 80, no BLOCKER, no CRITICAL/HIGH, every AC met |
+| Spec conformance | 40 | 39 | all 5 ACs met; −1 for the `null` `command` loosening (R-11), pending the human's acceptance |
+| Security | 25 | 22 | both round-1 HIGHs fixed; MEDIUM: the heredoc pre-pass outside the folded bound and the docs overstating it (not a regression); `_expand` Known gap still open |
+| Test quality & test-first | 20 | 19 | red/green on every step; differentials against real bash; growth and end-to-end tests; −1 for the remaining wall-clock sweep in `BashRule` |
+| Plan conformance | 10 | 10 | every divergence logged; the plan re-approved before S16 |
+| Maintainability | 5 | 5 | the scanner's shape check fails loudly; comments name their step |
+| **Total** | 100 | **95** | PASS needs ≥ 80, no BLOCKER, no CRITICAL/HIGH, every AC met |
 
-## Fixes requested
-1. **HIGH:**
-   - guard-bash's `re_cred_print` gcloud alternative evaluated in linear time;
-   - a regex growth sweep test over every `BashRule` constant;
-   - a guard-bash command-length bound (`G-FAIL-05`) with a worst-case timing test at the bound.
-2. **HIGH:** the stop-verify loop guard holds for every failure inside the engine. Read `stop_hook_active` before any
-   other work and catch around all of it, or exit with a status other than 0 or 2 so the shell fallback applies. Add a
-   test with a broken `inner_loop.py`, and correct the CHANGELOG.
-3. **MEDIUM:** replace `BashRule.test_many_dotted_words_are_quick`'s 5 s ceiling with a work count.
-4. **MEDIUM:** give the lock words their own deadline (or log the shared-deadline decision as stricter, add it to the
-   CHANGELOG and make the corpus entries fit slow hosts).
-5. **MEDIUM:** bound `guards._expand` with the walker, or scan redirect targets in the secret scan; at minimum name the
-   redirect route as fail-open in Known gaps.
-6. **LOW:**
-   - `G-FAIL-02` for a non-string `command`;
-   - pass `.` (or an absolute path) to the inner-loop adapter;
-   - the crash message says "hook";
-   - log the S6 test-expectation changes, the `$PWD` root fallback and the strict UTF-8 decode.
+## Follow-ups (not blocking)
+1. **MEDIUM:** bound the raw command (or its line count) before the secret scan, and make `_prescan`'s heredoc
+   delimiter search linear, with a growth test. Until then, correct `docs/architecture.md:80`, `:205`,
+   `CHANGELOG.md:65` and add the case to Known gaps.
+2. **Next intent:** bound `guards._expand` with `secret_scan._walk`, which closes the remaining fail-open route.
+3. **Human decision:** accept the `null` `command` allowance, or make it `G-FAIL-02`.
+4. **MINOR:** drop the 0.5 s absolute part of `test_regex_growth_is_bounded`.
