@@ -1,10 +1,14 @@
 ---
 id: 0026
 title: Close the shell-parser gaps carried from the 0006 draft
-status: Draft          # Draft → Approved (human types `Spec Approved 0026`)
+status: Approved
 risk: medium           # low | medium | high (high: involve the tech lead before approving)
 intent: ./intent.md
 created: 2026-12-07
+approved-by: zoujagger <ulrichjagger@gmail.com>
+approved-at: 2026-12-07T18:44:39Z
+approved-via: cli
+approved-sha256: 1e465c0764018a4aeaaa735f66f2ecd86a2f731c58f89a3160c7b7e595673ea3
 ---
 
 # Spec: Close the shell-parser gaps carried from the 0006 draft
