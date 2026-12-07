@@ -287,8 +287,12 @@ def _prescan(cmd, comments=True):
             logical += "\n"
             continue
         marks = _heredoc_marks(logical, comments)
-        for start, end, _delim, _quoted in reversed(marks):
-            logical = logical[:start] + " " + logical[end:]
+        if marks:  # each marker becomes one space, the line rebuilt once (0025 S9: not once per marker)
+            pieces, prev = [], 0
+            for start, end, _delim, _quoted in marks:
+                pieces += (logical[prev:start], " ")
+                prev = end
+            logical = "".join(pieces) + logical[prev:]
         out.append(logical)
         logical = ""
         for _start, _end, delim, quoted in marks:  # skip each body, through its delimiter line (0025 R-3: indexed)
