@@ -136,8 +136,14 @@ class Coverage(unittest.TestCase):
         via_helper = set(re.findall(r'\bheuristic\("(G-[A-Z]+-\d\d)"', src))
         heur = {rid for rid, r in rules.load().items() if r.cls == "heuristic"}
         self.assertEqual(via_helper, heur)
+        # the one exception (0026 R-3): the environment dumps by export/declare/typeset/set/ps e are G-ENV-03 that no
+        # allowance lifts, blocked directly in `_dump_block` and nowhere else
+        dump = re.search(r"\ndef _dump_block\(u\):\n(?:    .*\n|\n)*?(?=\S)", src)
+        self.assertIsNotNone(dump)
+        self.assertEqual(len(re.findall(r'_block\("G-ENV-03"', dump.group(0))), 1)
+        rest = src[: dump.start()] + src[dump.end() :]
         for rid in heur:
-            self.assertNotRegex(src, rf'_block\("{rid}"', rid)
+            self.assertNotRegex(rest, rf'_block\("{rid}"', rid)
 
     def test_every_block_call_names_an_id(self):
         for f in (ROOT / "hooks").glob("*.sh"):

@@ -98,4 +98,4 @@ G-FAIL-06 safety every-repo a pattern list can't be used, so the guard fails clo
 
 # Heuristics (every repo): the only rules an exact-command allowance can lift
 G-BASH-07 heuristic every-repo a privileged or dangerous system command (sudo, mkfs, dd if=, chmod -R 777)
-G-ENV-03 heuristic every-repo dumping the environment (env or printenv as a word)
+G-ENV-03 heuristic every-repo dumping the environment (env or printenv as a word; export, declare, typeset, set or ps e with no name, never allowable)
