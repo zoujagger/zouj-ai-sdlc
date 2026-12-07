@@ -1403,6 +1403,44 @@ class ListingBound(ProtectedTree):
         self.assertIn("[G-FAIL-03]", said)
         self.assertIn("directory entries", said)
 
+    def test_find_protected_tests_cap(self):
+        """0025 S16 (review round 3, HIGH): G-FILE-05's filtered `find` meets every test against every protected file
+        (all of `.git`); more than 1,024 tests block before any listing."""
+        from unittest import mock
+
+        from sdlc_engine import guards
+
+        tests = " ".join(["-path a"] * 1025)
+        with mock.patch.object(guards, "_protected_files_under", side_effect=AssertionError("listed")):
+            said = self.bash_said(f"find . {tests} -delete")
+        self.assertIn("[G-FAIL-03]", said)
+        self.assertIn("1,024 find tests", said)
+
+    def test_find_protected_reads_the_deadline(self):
+        """0025 S16: `_find_hits_protected` reads the deadline per file; `_find_hits_aiops` is never reached."""
+        from unittest import mock
+
+        from helpers import LockWork
+        from sdlc_engine import guards
+
+        real = guards._fnmatch
+
+        calls = []
+
+        def slow(*a, **kw):
+            calls.append(1)
+            now[0] += 0.1
+            return real(*a, **kw)
+
+        now, stack = LockWork.fake_clock()
+        tests = " ".join(f"-iname x{i}" for i in range(60))
+        aiops = mock.patch.object(guards, "_find_hits_aiops", side_effect=AssertionError("reached .aiops"))
+        with stack, aiops, mock.patch.object(guards, "_fnmatch", slow):
+            said = self.bash_said(f"find . {tests} -delete")
+        self.assertIn("[G-FAIL-03]", said)
+        self.assertIn("after 5 s", said)
+        self.assertLessEqual(len(calls), 50 + 2 * 60, "the file loop ran past the deadline")  # one file's tests late
+
     def test_one_git_lookup_per_segment(self):
         import subprocess
         from unittest import mock
@@ -2859,6 +2897,41 @@ class CommandBound(RepoCase):
         shutil.rmtree(self.root / ".aiops")
         self.run_cases()
 
+    def test_engine_sh_mentions_are_linear(self):
+        """0025 S16 (review round 3, MEDIUM): each engine.sh mention no longer re-walks every earlier `cd`; the
+        hook-feeding check grows linearly (a ratio, no absolute time), and more than 1,024 mentions block."""
+        import shutil
+        import tempfile
+        import time
+
+        from sdlc_engine import guards
+
+        shutil.rmtree(self.root / ".aiops")
+        os.environ["CLAUDE_PROJECT_DIR"] = str(self.root)
+        d = tempfile.mkdtemp(dir=str(self.root.parent))
+        self.addCleanup(shutil.rmtree, d, True)
+        from pathlib import Path
+
+        (Path(d) / "engine.sh").write_text("#!/bin/sh\necho harmless\n")
+
+        def cost(n):
+            cmd = f"cd {d}; " * n + ". ./engine.sh; " * n + "true"
+            best = None
+            for _ in range(3):
+                t = time.process_time()
+                said = guards.check_bash(self.hook_input("Bash", command=cmd)) or ""
+                el = time.process_time() - t
+                best = el if best is None else min(best, el)
+            return best, said
+
+        sizes = [cost(n) for n in (250, 500, 1000)]
+        self.assertEqual({said for _, said in sizes}, {""})
+        for (a, _), (b, _) in zip(sizes, sizes[1:]):
+            self.assertLess(b / max(a, 1e-3), 3.0, [round(t, 3) for t, _ in sizes])
+        said = guards.check_bash(self.hook_input("Bash", command=f"cd {d}; " + ". ./engine.sh; " * 1025)) or ""
+        self.assertIn("[G-FAIL-03]", said)
+        self.assertIn("1,024 engine.sh mentions", said)
+
     def test_newline_fold_keeps_decisions(self):
         """0025 S12 (review round 1): S2's fold of a newline run to two changes no decision of the gate guard; the
         same commands with the run kept (the fold patched out) are decided the same way."""
@@ -3427,10 +3500,11 @@ class ExpansionBound(RepoCase):
 
         now, stack = LockWork.fake_clock()
         tests = " ".join(f"-iname x{i}" for i in range(60))
-        with stack, mock.patch.object(guards, "_fnmatch", slow):
+        protected = mock.patch.object(guards, "_find_hits_protected", return_value=None)  # 0025 S16: only .aiops's
+        with stack, protected, mock.patch.object(guards, "_fnmatch", slow):
             said = self.decide(f"find . {tests} -delete")
         self.assertIn("[G-FAIL-03]", said)
-        self.assertIn("after 5 s", said)
+        self.assertIn("'.aiops' after 5 s", said)
         said = self.decide("find . " + " ".join(f"-name x{i}" for i in range(1025)) + " -delete")
         self.assertIn("[G-FAIL-03]", said)
         self.assertIn("1,024 find tests", said)
@@ -3443,6 +3517,41 @@ class ExpansionBound(RepoCase):
         self.assertIn("[G-FAIL-03]", said)
         self.assertIn("65,536 bytes of substituted variables", said)
         self.assertEqual(self.decide(f"{b}; echo $b"), "")
+
+    def test_cd_chain_is_bounded(self):
+        """0025 S16 (review round 3, HIGH): a `cd` chain is bounded in length (a cwd of 4,096 bytes or more blocks
+        before it is joined), in time (the deadline at the top of every segment) and in substituted bytes per call
+        (1 MiB across segments and nested readings, besides each segment's 65,536)."""
+        from unittest import mock
+
+        from helpers import LockWork
+        from sdlc_engine import guards
+
+        self.to_execution()
+        b = "b=a/" + "; b=$b$b" * 9  # 1,024 bytes
+        said = self.decide(f"{b}; " + "cd $b; " * 5 + "true")
+        self.assertIn("[G-FAIL-03]", said)
+        self.assertIn("4,096 bytes per path", said)
+        self.assertEqual(self.decide(f"{b}; cd $b; cd $b; true"), "")
+        real, segs = guards._strip_prefix, []
+
+        def slow(*a, **kw):
+            segs.append(1)
+            now[0] += 1.0
+            return real(*a, **kw)
+
+        now, stack = LockWork.fake_clock()
+        with stack, mock.patch.object(guards, "_strip_prefix", slow):
+            said = self.decide("cd x; " * 50 + "true")
+        self.assertIn("[G-FAIL-03]", said)
+        self.assertIn("after 5 s", said)
+        self.assertLessEqual(len(segs), 10, "the chain ran past the deadline")
+        big = "b=é" + "; b=$b$b" * 14  # 32,768 bytes
+        said = self.decide(f"{big}; " + "echo $b; " * 40 + "true")
+        self.assertIn("[G-FAIL-03]", said)
+        self.assertIn("1 MiB of substituted variables per call", said)
+        said = self.decide(f"{big}; " + "bash -c 'echo $b; " * 1 + "'; " + "echo $b; " * 20 + "true")
+        self.assertEqual(said, "")
 
     def test_dir_rels_pass_reads_the_deadline(self):
         """0025 S14 (review round 2): the `dir_rels` pass reads the deadline per judged target."""
