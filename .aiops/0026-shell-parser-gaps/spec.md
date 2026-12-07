@@ -43,15 +43,24 @@ id, its reason and its procedure.
   - `git switch <branch>`, `git checkout <branch>` (no `--`, no paths), `git reset [--hard|--soft|--mixed] <ref>`
     (`--mixed` is the default; `--keep` and `--merge` likewise) and `git revert <commit…>` are refused with
     **`G-FILE-06`** when what they bring into the working tree, the index or HEAD changes `.aiops/config*`,
-    install-state, `.claude/settings.json` or a protected path, unless it comes from main (the trusted refs
-    `_incoming_git` already uses: `<main>`, `origin/<main>` and their `refs/` forms). Intent folders (approval
-    commits) pass, as for merges.
+    install-state, `.claude/settings.json` or a protected path (the protected lockfiles included, as for merges:
+    resolved question 6), unless it comes from main. "From main" means **the main refs only** (resolved question 1):
+    `<main>`, `origin/<main>` and their `refs/` forms, as `_incoming_git` already trusts them; an older commit merely
+    reachable from main (`git reset --hard HEAD~1` on main) is not trusted, and `revert` of a commit touching those
+    paths is never "from main". Intent folders (approval commits) pass, as for merges.
+  - **Ref plumbing** (resolved question 8) is inspected like a switch: `git symbolic-ref HEAD <ref>` (target `<ref>`)
+    and `git update-ref <ref> <new>` when `<ref>` is `HEAD` or the branch HEAD names (target `<new>`, as
+    `reset --soft <new>`). `update-ref --stdin` and a `<ref>` or `<new>` the guard can't resolve are refused
+    fail-closed. `update-ref` of another branch passes: a later `switch`, `checkout` or `reset` to it is inspected,
+    and the same command's later use is caught by `refs_moved`. Read-only forms (`symbolic-ref HEAD` with no target,
+    `symbolic-ref --short HEAD`) pass.
   - The comparison is between HEAD and the target (`switch`/`checkout`/`reset`) or the reverted commit's change
     (`revert`), for those paths only. A target the guard can't resolve, or a git lookup that fails or times out in a
     git work tree, is refused fail-closed, as 0025 made the other git lookups.
   - `--soft` and `--mixed` count (resolved question 4): moving HEAD or staging a protected path into the index brings
     in unapproved state.
-  - The lock is unchanged: in states 1-3 and idle `reset` and `revert` keep `G-LOCK-03`.
+  - The lock is unchanged: in states 1-3 and idle `reset`, `revert`, `symbolic-ref` and `update-ref` keep
+    `G-LOCK-03`.
   - Everyday forms pass: `git switch -c x`, `git checkout -b x`, `git checkout -- <file>` (judged as today),
     `git switch <branch>` and `git reset --hard <ref>` whose target changes none of those paths, `git reset`
     with no ref, `git stash`.
@@ -69,9 +78,12 @@ id, its reason and its procedure.
   - The gate guard (`engine.sh pre-bash`, `guards.check_bash`, and `check_edit` for Edit/Write) compares `.aiops`
     and its contents (`_aiops_protected`, `GUARDED_RE`, `INTENT_TREE_RE`), `.git`, the protected-paths globs and the
     read-only lock's paths case-insensitively, so `rm -rf .AIOPS` blocks with `G-ART-05` as `rm -rf .aiops` does, and
-    `echo x > .GitHub/workflows/ci.yml` and `echo x > .Claude/settings.json` block with `G-FILE-01`.
-  - The secret-path globs (`defaults/secret-paths`) are compared case-insensitively wherever the gate guard and
-    guard-bash's secret scan match them (see Open questions for guard-read and guard-files).
+    `echo x > .GitHub/workflows/aiops-gates.yml` and `echo x > .Claude/settings.json` block with `G-FILE-01`.
+  - The secret-path and protected-path globs (`defaults/secret-paths`, `defaults/protected-paths` and the repo's
+    lists) are compared case-insensitively wherever they are matched: the gate guard, guard-bash's secret scan,
+    guard-read (Read/Grep/Glob) and guard-files (Edit/Write), all through the core's `ListSet.match` or
+    `machine.glob_hit_ci` (resolved question 2). So `Write .AIOPS/config.json` blocks with `G-ART-01`,
+    `Write .Claude/settings.json` with `G-FILE-04` and `Read .ENV` with `G-SEC-06`, as their lower-case forms do.
   - No filesystem probe: the comparison is the same on Linux, where a literal `.AIOPS` directory is refused too (the
     intent's accepted consequence). Exemption lists (`readonly-exempt`) stay case-sensitive, so case never widens an
     allowance.
@@ -83,7 +95,8 @@ id, its reason and its procedure.
     `approve|close|unlock|hook|legacy-approvals` and the plugin's `hooks/engine.sh` (`ENGINE_RES`,
     `_dynamic_engine_call`).
   - All three ids run in a repo without `.aiops/`, on the command text, before `_check_command`, with today's
-    messages. `G-GATE-06` is included: like the other two it reads only the command text, needs no `.aiops/`
+    messages. `G-ENV-02` runs in full there, `env -i` and `env -` included (resolved question 3): one meaning per rule
+    id in every repo. `G-GATE-06` is included: like the other two it reads only the command text, needs no `.aiops/`
     state, and an approval commit forged from another repo (`cd <repo> && git commit … AIOps-Approval: …`) is
     the same human-only action as `sdlc approve`.
   - The typed `/zouj-ai-sdlc:setup <profile>` prompt path (ADR 0003) and `sdlc init|setup` run by the agent in the
@@ -117,23 +130,28 @@ id, its reason and its procedure.
      3 to 5 user-observable ACs (never more than 7): `sdlc validate` warns above 5 and refuses a Draft spec above 8.
      Technical detail (codes, validation, logging, schemas) goes in Requirements, Data model, API contracts. -->
 - **AC-1**: Given a repo in state 4, when the agent runs `git update-index --add --cacheinfo
-  100644,<sha>,.aiops/config/readonly-exempt`, `git update-index --add --cacheinfo 100644,<sha>,.github/workflows/ci.yml`,
+  100644,<sha>,.aiops/config/readonly-exempt`, `git update-index --add --cacheinfo
+  100644,<sha>,.github/workflows/aiops-gates.yml`,
   `git checkout-index -f -- .aiops/config/readonly-exempt`, `git checkout-index -a -f`, `git read-tree -u -m HEAD~1`
   or `git hash-object -w .aiops/config.json`, then `engine.sh pre-bash` blocks each with a registered rule id
   (`G-ART-08`, `G-FILE-03` or `G-LOCK-03`) and its reason and procedure; `git hash-object src/x.py` and
   `git update-index --refresh` are allowed.
-- **AC-2**: Given a repo in state 4 and a branch `other` whose `.aiops/config.json` or `.github/workflows/ci.yml`
-  differs from HEAD, when the agent runs `git switch other`, `git checkout other`, `git reset --hard other`,
-  `git reset --soft HEAD~1` or `git revert --no-edit HEAD` where that commit changed such a path, then each is blocked
-  with `G-FILE-06`; when the target is `main` or `origin/main`, or changes none of those paths, or the command is
-  `git switch -c x`, `git checkout -b x` or `git checkout -- <file>`, it is allowed as before.
+- **AC-2**: Given a repo in state 4 and a branch `other` whose `.aiops/config.json`,
+  `.github/workflows/aiops-gates.yml` or `.github/workflows/deploy.yml` differs from HEAD, when the agent runs
+  `git switch other`, `git checkout other`, `git reset --hard other`, `git reset --soft HEAD~1`,
+  `git revert --no-edit HEAD` where that commit changed such a path, `git symbolic-ref HEAD refs/heads/other` or
+  `git update-ref HEAD other`, then `engine.sh pre-bash` blocks each with `G-FILE-06`; when the target is `main` or
+  `origin/main`, or changes none of those paths, or the command is `git switch -c x`, `git checkout -b x` or
+  `git checkout -- <file>`, it allows it as before. (guard-bash's `G-BASH-04` keeps refusing every
+  `git reset --hard`, unchanged; AC-2 asserts the gate guard's decision.)
 - **AC-3**: Given a repo with `.aiops/` and one without, when the agent runs `export`, `export -p`, `declare -x`,
   `declare -p`, `typeset -x`, a bare `set`, `ps eww $$` or `ps -E`, then guard-bash blocks each with `G-ENV-03`; and
   `export FOO=1`, `declare -a arr`, `set -e`, `set -euo pipefail`, `set -o`, `set +o` and `ps aux` are allowed.
 - **AC-4**: Given a repo in state 4 on any filesystem, when the agent runs `rm -rf .AIOPS`, `rm -rf .Aiops/0001-demo`,
-  `echo x > .AIOPS/config.json`, `echo x > .GitHub/workflows/ci.yml` or `echo x > .Claude/settings.json`, then each
-  is blocked with the same rule id as its lower-case form (`G-ART-05` for `.aiops`, `G-FILE-01` for the protected
-  paths).
+  `echo x > .AIOPS/config.json`, `echo x > .GitHub/workflows/aiops-gates.yml` or `echo x > .Claude/settings.json`, or
+  calls `Write .AIOPS/config.json`, `Write .Claude/settings.json` or `Read .ENV`, then each is blocked with the same
+  rule id as its lower-case form (`G-ART-05` and `G-FILE-01` from `engine.sh pre-bash`, `G-ART-01`, `G-FILE-04` and
+  `G-SEC-06` from the Edit/Write and Read guards); `readonly-exempt` entries still match only literally.
 - **AC-5**: Given a session in a git repo without `.aiops/` and an initialized repo beside it, when the agent runs
   `cd <repo> && unset CLAUDECODE; sdlc close 0025`, `unset CLAUDECODE CLAUDE_CODE_CHILD_SESSION`,
   `env -u CLAUDECODE bin/sdlc approve 0001 intent`, `cd <repo> && sdlc unlock`, `sdlc close 0001`,
@@ -158,7 +176,8 @@ None (no changes)
   (`symbolic-ref HEAD`, `update-ref`) that repoints HEAD so a later `git reset` + `git checkout -- .` writes another
   ref's tree → stdin/pipe forms are refused fail-closed (`G-ART-08`, "can't be inspected"); `--prefix` is joined to
   every path before judging; `-c alias.*` already resolves through the existing alias path (`guards.py:2481`);
-  `symbolic-ref`/`update-ref` stay a Known gap unless the human adds them (Open questions) → zoujagger.
+  `symbolic-ref HEAD` and `update-ref` of HEAD's branch are inspected like a switch (R-2, resolved question 8);
+  `update-ref -d` stays in Known gaps (it deletes a ref, bringing nothing into the tree) → zoujagger.
 - ⚠️ **Plumbing false positives** [AC-1]: `checkout-index -a` and `read-tree -u` are refused outright in an
   initialized repo (the whole index or tree holds `.aiops/`), including harmless `read-tree -u -m HEAD`; no
   everyday agent workflow uses them, and the message names the porcelain (`git restore`, `git switch`) → accept →
@@ -167,8 +186,8 @@ None (no changes)
 - ⚠️ **Switch/reset false positives** [AC-2]: `_incoming_problem` (`guards.py:1452`) counts every protected path,
   the lockfiles (`defaults/protected-paths:5-11`) included, so `git switch` between two of the agent's own branches
   whose `package-lock.json`/`uv.lock` differ (changed through the package manager, which is allowed) is refused, as
-  `git merge` of such a branch is today → keep the merge-consistent set, or narrow it for switch/checkout/reset
-  (Open questions) → zoujagger.
+  `git merge` of such a branch is today → **kept merge-consistent**, no lockfile exemption (resolved question 6); the
+  message names merging main or committing the lockfile change on the current branch → zoujagger.
 - ⚠️ **Switch/reset bypass routes** [AC-2]: `checkout -b x <start>`, `switch -c x <start>`, `--track origin/x`,
   `--detach <ref>`, `checkout -`/`switch -` (`@{-1}`), DWIM checkout of `origin/<name>` (no local branch), a ref moved
   earlier in the same command (`git branch -f other evil && git switch other`), `git -C <dir>` → every start point
@@ -212,7 +231,8 @@ None (no changes)
   (`guards.py:361-373`) and `G-GATE-07`'s dynamic forms (`sdlc $x`, a function or alias wrapping `sdlc`,
   `-m sdlc_engine`, `guards.py:328-339`) now refuse in every repo; a project with its own `sdlc` command loses
   `sdlc close|unlock|approve` from the agent; no allowance can lift a gate rule (ADR 0002), and an uninitialized repo
-  has no allowed-commands → accept the full set or narrow `G-ENV-02` there (Open questions) → zoujagger.
+  has no allowed-commands → **accepted**: the full set runs in every repo (resolved question 3); a hermetic build is
+  the human's to run there → zoujagger.
 - ⚠️ **Always-on checks: what leaks and fails** [AC-5]: the checks read only the command text, already folded
   (`guards.py:1168`), before any filesystem or git work, so they add no lookup and no bound; messages are today's,
   naming no environment value; a crash stays `G-FAIL-04` through `hooks/engine.sh:37-40` → architect.
@@ -246,7 +266,9 @@ for `--stdin`, `--index-info`, `--stdin-paths`. The checks then reuse the `GIT_T
 factored into one helper: `_aiops_protected` → `G-ART-08`, a protected glob or a directory above one → `G-FILE-03`;
 `whole` and `opaque` → `G-ART-08`; with the lock on, a write form with a code path, or `whole`/`opaque`, →
 `G-LOCK-03` (`lock_procedure`, `:63`). Read-only forms (`--refresh`, `--really-refresh`, no `-w`, no `-u`) return
-no targets. The four subcommands join the `refs_moved` non-read-only set by default (they aren't in
+no targets. `hash-object -w` stays in, as defence in depth (resolved question 7): it writes only `.git/objects`, so
+its message says "staging or writing" rather than "rewriting".
+The four subcommands join the `refs_moved` non-read-only set by default (they aren't in
 `GIT_READONLY_SUBS`, `:1728`). No new rule id: G-ART-08's registry line and `rules.md` text widen to "or staging and
 writing .aiops/ through plumbing".
 
@@ -259,8 +281,11 @@ operand that is an existing path keeps today's path handling (`:2733`, `:2780`).
 them (`:1829-1837`, factored into one helper), each diffed against its parent (`-m` honoured), with no "already on
 main" trust. The diff is `git diff -z --name-only HEAD <target>` (two dots: what the working tree becomes, not
 merge's `HEAD...ref`, `:1816`), judged by `_incoming_problem` (`:1452`, reused unchanged: intent folders pass). The
-trusted set is `trusted` (`:1779`), per the analyst's assumption. The lock is unchanged: `reset` and `revert` keep
-`G-LOCK-03` in states 1-3 (`GIT_LOCKED`, `:256`). The `inspected` set at `:2440` gains the four, so a ref moved earlier
+trusted set is `trusted` (`:1779`): the main refs only, with no ancestry trust (resolved question 1). `symbolic-ref
+HEAD <ref>` and `update-ref <HEAD or its branch> <new>` get the same diff, `HEAD` against `<ref>` or `<new>`
+(resolved question 8); HEAD's branch is read with `git symbolic-ref -q HEAD` through `_git_bounded(strict=True)`.
+The lock is unchanged: `reset`, `revert`, `symbolic-ref` and `update-ref` keep `G-LOCK-03` in
+states 1-3 (`GIT_LOCKED`, `:256`). The `inspected` set at `:2440` gains the six, so a ref moved earlier
 in the command refuses them (`:1785`).
 
 **R-3 environment dumps** [AC-3] go in `core/rules/bash.py` `decide` (`:219`): one regex in `REGEXES` (`:24`) for
@@ -281,9 +306,10 @@ holds no overlapping quantifiers (options are `( -[A-Za-z]+)*` then `_E`), so it
   `_tracked_under` (`:2299`) passes `:(icase)` pathspecs.
 - `core/lists.py` (guard-bash's secret scan, `secret_scan.py:88`): `ListSet.match` (`:343`) gains the same
   literal-or-folded comparison for `secret-paths` and `protected-paths` only (a compiled folded `Glob` cached beside
-  the literal one, under the same deadline). Because guard-read (`core/rules/read.py:66`) and guard-files
-  (`core/rules/files.py:44`, `:51`) call the same `ListSet.match`, folding the scan folds them too unless a flag keeps
-  them literal: that's Open question 2.
+  the literal one, under the same deadline). guard-read (`core/rules/read.py:66`) and guard-files
+  (`core/rules/files.py:44`, `:51`) call the same `ListSet.match`, so they fold too, with no flag (resolved
+  question 2); `check_edit`'s `G-ART-01` test folds through `_aiops_protected`. Their corpus entries can change only
+  towards stricter decisions on upper-case paths.
 A `.AIOPS` target then reaches `_aiops_protected` and blocks `G-ART-05` at `guards.py:2623`, a `.Claude/settings.json`
 target the protected glob and `G-FILE-01` at `:2631`, with the same messages.
 
@@ -302,7 +328,7 @@ and "The agent deletes a protected tree" (switch, checkout, reset, revert added 
 default" names the human-only text checks; Known gaps loses plumbing (`update-index`, `checkout-index`, `read-tree`)
 and `switch`/`checkout <branch>`, `reset`, `revert` under "Git commands", "case-insensitive filesystems (`.AIOPS`)"
 under "File forms", and the `export`, `declare`, `set`, `ps e` dumps; it gains the residuals named in the flags
-(ref plumbing, dynamic dump words, filesystem Unicode folding, `_incoming_git`'s older lookups for 0027).
+(`update-ref -d`, dynamic dump words, filesystem Unicode folding, `_incoming_git`'s older lookups for 0027).
 CLAUDE.md rule 3 adds "the human-only text checks (`G-GATE-06`, `G-ENV-02`, `G-GATE-07`)" to the always-on list.
 
 **Alternatives considered**
@@ -318,7 +344,7 @@ CLAUDE.md rule 3 adds "the human-only text checks (`G-GATE-06`, `G-ENV-02`, `G-G
 - *Diff `read-tree -u <tree>` and `checkout-index -a` against HEAD instead of refusing them.* Why not: `-m` with two
   or three trees merges, `--prefix` and `--index-output` change the target, and every listing is another bounded git
   lookup; no agent workflow needs them.
-- *Inspect switches by ancestry (`merge-base --is-ancestor <target> main`).* Why not (for Open question 1): an older
+- *Inspect switches by ancestry (`merge-base --is-ancestor <target> main`).* Why not (resolved question 1): an older
   main commit holds an older, weaker config, so `reset --hard HEAD~3` on main would roll back a human's tightening
   unseen by the local guards.
 
@@ -342,49 +368,21 @@ literal-or-folded semantics of the human-owned path lists).
   the corpus against `main`'s (the new git lookups run only for the four subcommands).
 
 ## Open questions
-- [ ] R-2 "comes from main": is a commit merely reachable from main (`git reset --hard HEAD~1` on main, an older
-  approved config) trusted, as G-FILE-06 trusts cherry-picks of commits already on main, or only the main refs
-  themselves (`<main>`, `origin/<main>`)? The spec assumes the refs only, fail-closed, and `revert` of a commit
-  touching those paths is never "from main" (zoujagger). *Architecture input:* refs only. Ancestry would trust an
-  older main commit, whose config can be weaker than today's (`reset --hard HEAD~3` on main undoing a human's
-  tightened `protected-paths` or `readonly-exempt`), and the local guards read the local config. A middle option if
-  refs-only proves noisy: trust a target whose guarded paths are byte-equal to `<main>`'s (one more
-  `git diff --name-only <main> <target>`), which lets through a branch that merged main and nothing older.
-  Cherry-pick's ancestry trust (`guards.py:1838-1840`) is then the odd one out; leave it to 0027.
-- [ ] R-4 scope: do the case-insensitive secret and protected globs also apply to guard-read (Read/Grep/Glob) and
-  guard-files (Edit/Write outside the repo, `core/lists.py`), which the intent's Systems list doesn't name, or only
-  to the gate guard and guard-bash's scan? Widening them changes the 0022/0023 corpus matcher (zoujagger).
-  *Architecture input:* yes, fold in `ListSet.match` for `secret-paths` and `protected-paths`. guard-bash's scan
-  already shares that matcher with guard-read and guard-files, so scan-only folding needs a flag that keeps the
-  easier routes open: on macOS `Read .ENV` reads the real `.env` and `Write .Claude/settings.json` (guard-files'
-  G-FILE-04, `core/rules/files.py:51`; `check_edit` never matches protected-paths) rewrites the real settings. The
-  literal-or-folded match only adds blocks, so the corpus can change only towards stricter decisions on upper-case
-  paths. If yes, AC-4 has no Edit/Write or Read case; suggested additions: `Write .AIOPS/config.json` → `G-ART-01`,
-  `Write .Claude/settings.json` → `G-FILE-04`, `Read .ENV` → `G-SEC-06`.
-- [ ] R-5 consequence: `G-ENV-02` in every repo also refuses `env -i …` and `env -` in unrelated projects (build
-  scripts use them). Accept, as the intent's outcome 5 implies, or narrow `G-ENV-02` there to the marker forms only?
-  (zoujagger). *Architecture input:* accept. What `env -i` threatens (a marker-free shell that then runs a
-  human-only command static parsing misses, such as `env -i bash ./x.sh` in another repo) doesn't depend on the cwd
-  having `.aiops/`, and narrowing only there gives a session in an unrelated repo exactly the route 0026 closes. The
-  cost is an agent-run hermetic build in an unrelated repo; the human runs it. Narrowing would also make one rule id
-  mean two things depending on the repo.
-- [ ] AC-1, AC-2 and AC-4 treat `.github/workflows/ci.yml` as protected, but `defaults/protected-paths:16-17` protects
-  only `deploy.yml` and `aiops-gates.yml`, and the scaffold's project list is empty. Should the tests add `.github/*`
-  to the repo's `.aiops/config/protected-paths` (as `tests/test_guards.py:2507` does), or the ACs use
-  `.github/workflows/aiops-gates.yml`? (zoujagger)
-- [ ] AC-2's `git reset --hard other` and "allowed" `reset --hard main`: guard-bash's `G-BASH-04` (`re_history`,
-  `core/rules/bash.py:28`) refuses every `git reset --hard` in every repo, before the gate guard runs. Confirm AC-2's
-  assertions are about `engine.sh pre-bash` (`guards.check_bash`) only. (zoujagger)
-- [ ] R-2's path set is `_incoming_problem`'s, which includes the protected lockfiles (`defaults/protected-paths:5-11`):
-  `git switch` between the agent's own branches whose lockfiles differ (changed through the package manager, which is
-  allowed) is refused, as `git merge` of such a branch already is. Keep it merge-consistent, or narrow switch,
-  checkout and reset to human-owned config (`INCOMING_GUARDED_RE`) plus the protected paths that aren't lockfiles?
-  (zoujagger)
-- [ ] `git hash-object -w <path>` (R-1, AC-1) writes only `.git/objects`, never `.aiops/` or the index; once
-  `update-index`, `checkout-index` and `read-tree -u` are judged, refusing it adds no protection and its `G-ART-08`
-  text ("rewriting an artifact") doesn't describe it. Keep it as defence in depth, or drop it from R-1 and AC-1?
-  (zoujagger)
-- [ ] Ref plumbing: `git symbolic-ref HEAD refs/heads/other` or `git update-ref refs/heads/<current> other`, then in a
-  later call `git reset` and `git checkout -- .`, brings another ref's config into the tree with no switch (the
-  same-command case is caught by `refs_moved`). Add `symbolic-ref HEAD` and `update-ref` of HEAD's branch to R-2
-  (inspected like a switch), or leave them in Known gaps with `update-ref -d`? (zoujagger)
+- [x] R-2 "comes from main": **the main refs only** (`<main>`, `origin/<main>`); a commit merely reachable from main,
+  such as an older approved config, is not trusted, and `revert` of a commit touching those paths is never "from
+  main" (zoujagger, 2026-12-07).
+- [x] R-4 scope: **fold case in guard-read and guard-files too**, through `ListSet.match` for `secret-paths` and
+  `protected-paths`; exemption lists stay literal; AC-4 gains `Write .AIOPS/config.json` → `G-ART-01`,
+  `Write .Claude/settings.json` → `G-FILE-04` and `Read .ENV` → `G-SEC-06` (zoujagger, 2026-12-07).
+- [x] R-5 consequence: **accepted**: `G-ENV-02` runs in full in every repo, `env -i` and `env -` included
+  (zoujagger, 2026-12-07).
+- [x] Workflow path: the ACs use **`.github/workflows/aiops-gates.yml` and `deploy.yml`**, protected by default; no
+  `.github/*` line in the test fixtures (zoujagger, 2026-12-07).
+- [x] `git reset --hard` and `G-BASH-04`: **confirmed**: AC-2 asserts `engine.sh pre-bash` (`guards.check_bash`);
+  guard-bash's `G-BASH-04` stays unchanged (zoujagger, 2026-12-07).
+- [x] Lockfiles on switch, checkout and reset: **kept identical to merges** (`_incoming_problem`'s set), no lockfile
+  exemption (zoujagger, 2026-12-07).
+- [x] `git hash-object -w`: **kept** in R-1 and AC-1 as defence in depth (zoujagger, 2026-12-07).
+- [x] Ref plumbing: **added to R-2**: `git symbolic-ref HEAD <ref>` and `git update-ref` of HEAD or its branch are
+  inspected like a switch (`G-FILE-06`), `update-ref --stdin` refused fail-closed; `update-ref -d` stays in Known gaps
+  (zoujagger, 2026-12-07).
