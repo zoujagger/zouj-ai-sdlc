@@ -223,7 +223,10 @@ for a later intent.
   setup command (found in the 0007 spec, rated MEDIUM in the PR #18 security review).
 - **The guards' quadratic regexes** (0020, 0023). guard-bash's regexes other than the gcloud check, and
   `engine.sh pre-bash`'s own, cost the square of the command's length, as bash's did, within the 65,536-byte cap
-  (`G-FAIL-05`, on the raw command and on the folded one). The shell parse itself is linear since 0025.
+  (`G-FAIL-05`, on the raw command and on the folded one). The shell parse itself is linear since 0025. At the cap
+  they cost about 5 s on a typical host (Python 3.14) and over 10 s on musl Python 3.12 (the Bash 3.2 image), where
+  the 10 s watchdog blocks a 65,536-byte command that a faster host allows: fail closed, but not "decided as before".
+  For 0026.
 - **The shell scan's template and link handling** (0023). guard-read decides template-ness per form, so a link named
   `keys.pub` or `.env.example` that leads to a secret directory blocks (`G-SEC-06`). The shell scan's `secret_hit`
   still exempts a template name and follows no links: `ln -s ~/.ssh k; cat k/config` passes it.
