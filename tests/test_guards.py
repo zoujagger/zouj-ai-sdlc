@@ -1532,6 +1532,30 @@ class ListingBound(ProtectedTree):
         self.assertIn("[G-FILE-05]", said)
         self.assertIn("deploy/prod/secrets.yaml", said)
 
+    def test_delete_inside_a_submodule(self):
+        """0025 S14 (review round 2): a strict `ls-files` blocks on a non-zero exit, so a pathspec git rejects inside a
+        submodule would turn a delete 0.4.0 allowed into G-FAIL-03. The submodule is a gitlink to a nested repo (no
+        clone, no protocol override); the deletes inside it and of it are decided as 0.4.0 decides them."""
+        from protected_oracle import old_contains_protected
+
+        sub = self.root / "vendor" / "sub"
+        sub.mkdir(parents=True)
+        git(sub, "init", "-q")
+        (sub / "keep.txt").write_text("x\n")
+        git(sub, "add", "keep.txt")
+        git(sub, "-c", "user.name=t", "-c", "user.email=t@x", "commit", "-qm", "sub")
+        git(self.root, "update-index", "--add", "--cacheinfo", f"160000,{git(sub, 'rev-parse', 'HEAD')},vendor/sub")
+        git(self.root, "commit", "-qm", "submodule")
+        (sub / "build").mkdir()
+        for target in ("vendor/sub/build", "vendor/sub"):
+            with self.subTest(target=target):
+                said = self.bash_said(f"rm -rf {target}")
+                old = old_contains_protected(self.root, target, self.root)
+                if old:
+                    self.assertIn("[G-FILE-05]", said)
+                else:
+                    self.assertEqual(said, "")  # 0.4.0 allowed it: no "failed git lookup"
+
 
 class EverydayCommands(RepoCase):
     """0025 S7 (R-8, AC-4): the everyday commands pass all three Bash hooks under the new bounds: the gate guard
@@ -3235,6 +3259,82 @@ class ExpansionBound(RepoCase):
         said = self.decide("d=x" + "; d=$d$d" * 20 + "; rm -rf $d")
         self.assertIn("[G-FAIL-03]", said)
         self.assertIn("65,536 bytes", said)
+
+    def test_find_filters_read_the_deadline(self):
+        """0025 S14 (review round 2, MEDIUM): a filtered `find` matches every test against every `.aiops` entry; the
+        loop reads the deadline per entry, and more than 1,024 tests block."""
+        from unittest import mock
+
+        from helpers import LockWork
+        from sdlc_engine import guards
+
+        self.to_execution()
+        real = guards._fnmatch
+
+        def slow(*a, **kw):
+            now[0] += 0.1
+            return real(*a, **kw)
+
+        now, stack = LockWork.fake_clock()
+        tests = " ".join(f"-iname x{i}" for i in range(60))
+        with stack, mock.patch.object(guards, "_fnmatch", slow):
+            said = self.decide(f"find . {tests} -delete")
+        self.assertIn("[G-FAIL-03]", said)
+        self.assertIn("after 5 s", said)
+        said = self.decide("find . " + " ".join(f"-name x{i}" for i in range(1025)) + " -delete")
+        self.assertIn("[G-FAIL-03]", said)
+        self.assertIn("1,024 find tests", said)
+
+    def test_substituted_total_cap(self):
+        """0025 S14 (review round 2): the substituted bytes of one segment are capped in total, counted in bytes."""
+        self.to_execution()
+        b = "b=é" + "; b=$b$b" * 14  # 16,384 characters, 32,768 bytes
+        said = self.decide(f"{b}; echo $b $b $b")
+        self.assertIn("[G-FAIL-03]", said)
+        self.assertIn("65,536 bytes of substituted variables", said)
+        self.assertEqual(self.decide(f"{b}; echo $b"), "")
+
+    def test_dir_rels_pass_reads_the_deadline(self):
+        """0025 S14 (review round 2): the `dir_rels` pass reads the deadline per judged target."""
+        from unittest import mock
+
+        from helpers import LockWork
+        from sdlc_engine import guards
+
+        self.to_execution()
+        for i in range(50):
+            (self.root / "many" / f"d{i:02}").mkdir(parents=True)
+        real, calls = guards._dir_rel, []
+
+        def slow(*a, **kw):
+            calls.append(a)
+            now[0] += 1.0
+            return real(*a, **kw)
+
+        now, stack = LockWork.fake_clock()
+        with stack, mock.patch.object(guards, "_dir_rel", slow):
+            said = self.decide("rm -rf many/d*")
+        self.assertIn("[G-FAIL-03]", said)
+        self.assertLessEqual(len(calls), 7, "the pass ran past the deadline")
+
+    def test_brace_group_counted_first(self):
+        """0025 S14 (review round 2): a group's alternatives are counted before any is built, so a long word with
+        many commas blocks without allocating them."""
+        import tracemalloc
+
+        from sdlc_engine.core import errors as _e
+        from sdlc_engine import guards
+
+        word = "a" * 30000 + "{" + "," * 1100 + "}"
+        tracemalloc.start()
+        try:
+            with self.assertRaises(_e.ScanBounded) as e:
+                guards._braces(word)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertEqual(e.exception.limit, "1,024 brace alternatives")
+        self.assertLess(peak, 4 * 1024 * 1024, "the alternatives were built before they were counted")
 
     def test_per_target_loops_read_the_deadline(self):
         from unittest import mock

@@ -1422,8 +1422,10 @@ class Docs(unittest.TestCase):
         arch = self.text("docs/architecture.md")
         bounded = " ".join(arch.split("- **Bounded.**", 1)[1].split("\n- **", 1)[0].split())
         for piece in ("raw", "65,536", "linear", "_walk", "65,536 directory entries", "git ls-files", "ancestor_hit",
-                      "brace", "1 MiB", "65,536 bytes of pathspecs"):  # fmt: skip  (0025 S12: review round 1)
+                      "brace", "1 MiB", "65,536 bytes of pathspecs", "4,096 bytes per path", "1,024 find tests",
+                      "node_modules"):  # fmt: skip  (0025 S12-S14: review rounds 1 and 2)
             self.assertIn(piece, bounded, piece)
+        self.assertNotIn("and the folded one", self.text("lib/sdlc_engine/core/rules/bash.py"))
         aiops_row = next(x for x in arch.splitlines() if x.startswith("| The agent removes or rewrites `.aiops/`"))
         self.assertIn("1 MiB", aiops_row)
         self.assertNotIn("which the cap doesn't bound", bounded)
@@ -1440,7 +1442,8 @@ class Docs(unittest.TestCase):
         def section(rid):
             return " ".join(rules_md.split(f"## {rid}\n", 1)[1].split("\n## ", 1)[0].split())
 
-        for piece in ("gate guard", "65,536", "git", "brace", "patch", "failed git lookup"):
+        for piece in ("gate guard", "65,536", "git", "brace", "patch", "failed git lookup", "4,096 bytes per path",
+                      "1,024 find tests"):  # fmt: skip
             self.assertIn(piece, section("G-FAIL-03"), piece)
         for piece in ("engine.sh pre-bash", "raw"):
             self.assertIn(piece, section("G-FAIL-05"), piece)
@@ -1464,7 +1467,8 @@ class Docs(unittest.TestCase):
         log = self.text("CHANGELOG.md")
         section = " ".join(log.split(f"## [{version}]", 1)[1].split("\n## [", 1)[0].split())
         for piece in (".aiops/0025-guard-bounds-hardening/", "G-FAIL-03", "G-FAIL-05", "65,536", "1,024", "5 s",
-                      "folded", "no interface change", "brace", "1 MiB", "failed git lookup", "Known gaps"):  # fmt: skip
+                      "folded", "no interface change", "brace", "1 MiB", "failed git lookup", "Known gaps",
+                      "4,096 bytes per path", "1,024 find tests", "node_modules"):  # fmt: skip (0025 S13, S14)
             self.assertIn(piece, section, piece)
         self.assertNotIn("no command can", section)  # 0025 S12: the lead claimed more than the Known gaps allow
         v040 = log.split("## [0.4.0]", 1)[1].split("\n## [", 1)[0]  # 0024's release keeps its checks
