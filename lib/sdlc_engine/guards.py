@@ -986,8 +986,16 @@ def _scaffold_elsewhere(cwd, plain):
     return None
 
 
+MAX_COMMAND_BYTES = 65536  # the raw command, as guard-bash's bound (0025 R-2)
+
+
 def check_bash(data):
     cmd = (data.get("tool_input") or {}).get("command", "")
+    if isinstance(cmd, str) and len(cmd.encode("utf-8", "surrogatepass")) > MAX_COMMAND_BYTES:  # before any parse
+        return _block(
+            "G-FAIL-05", f"the command is too long to check (over {MAX_COMMAND_BYTES} bytes), so it fails closed.",
+            "split the command, or write long content to a file with the Write tool first.",
+        )  # fmt: skip
     cwd = data.get("cwd") or "."
     plain = re.sub(r"[\\'\"]", "", cmd)
     elsewhere = _scaffold_elsewhere(cwd, plain)  # before the initialized check: the other repo may not be

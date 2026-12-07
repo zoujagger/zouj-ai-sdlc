@@ -88,7 +88,7 @@ payloads from files in the scratchpad.
    `test_shell_hooks.py:220`, `test_core.py:258-371`, `test_stacks.py:503`): a follow-up, named in S9's report.
 
 ## Steps
-- [ ] **S1**: Cap the raw command at 65,536 bytes in guard-bash and in `engine.sh pre-bash`, before any tokenizing.
+- [x] **S1**: Cap the raw command at 65,536 bytes in guard-bash and in `engine.sh pre-bash`, before any tokenizing.
   - Files:
     - `lib/sdlc_engine/core/rules/bash.py` (modify): in `decide` (`:219`), before `forms` (`:223`), check
       `_blen(call.content) > MAX_BYTES` and return the existing G-FAIL-05 message (`:225-228`), unchanged. The

@@ -119,7 +119,7 @@ SCAN_FAIL_PROCEDURE = (
     "be used: the plugin's missing, or one that isn't a regular file)."
 )
 MAX_WORD = 4096
-MAX_BYTES = 65536  # the folded command, as guard-deploy's bound (0023 S16)
+MAX_BYTES = 65536  # the raw command, before any parsing (0025 R-2), and the folded one, as guard-deploy's (0023 S16)
 _SPACE = re.compile("[ \t\n\v\f\r]+")  # tr's [:space:], byte-based: ASCII only
 _UNQUOTE = str.maketrans("", "", "\"'\\")
 _WORD_BREAKS = str.maketrans("<>|&;()", "       ")
@@ -220,6 +220,11 @@ def decide(call):
     if call.action != "shell":
         raise ValueError(f"guard-bash has no rule for the action '{call.action}'")
     root = call.project_root
+    if _blen(call.content) > MAX_BYTES:  # the raw command, before `forms` folds it (0025 R-2): no parse is unbounded
+        return _block(
+            "G-FAIL-05", f"the command is too long to check (over {MAX_BYTES} bytes), so it fails closed.",
+            "split the command, or write long content to a file with the Write tool first.",
+        )  # fmt: skip
     cmd, c, u = forms(call.content)
     if _blen(c) > MAX_BYTES:  # before any pattern or the scan (0023 S16): past it no decision is bounded in time
         return _block(
