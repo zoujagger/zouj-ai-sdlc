@@ -3281,6 +3281,91 @@ class CaseFolding(RepoCase):
         self.assertFalse(cli._agent_blocked(self.root, "src/app.py"))
 
 
+class Plumbing(Incoming):
+    """0026 S6 (R-1, AC-1): git plumbing (`update-index`, `checkout-index`, `read-tree -u`, `hash-object -w`) is judged
+    like the porcelain it bypasses: `.aiops/` and engine state are G-ART-08, a protected path G-FILE-03, code under the
+    read-only lock G-LOCK-03; forms whose paths come from input, or that write the whole index or tree, are refused
+    fail-closed (G-ART-08); the read-only forms pass. State 4 unless named."""
+
+    test_archives = test_stash = test_merge_rebase_cherry_pick = test_pull = None
+
+    def setUp(self):
+        super().setUp()
+        self.sha = git(self.root, "hash-object", "src/app.py")
+        self.commit_on("other", ".aiops/config.json", '{"approval_key_policy": "any", "x": 1}\n')
+
+    def assertAllowed(self, cmd):
+        r = self.bash(cmd)
+        self.assertEqual(r.returncode, 0, f"{cmd}: {r.stderr}")
+
+    def test_blocked_state_4(self):
+        for cmd, rid in (
+            (f"git update-index --add --cacheinfo 100644,{self.sha},.aiops/config/readonly-exempt", "G-ART-08"),
+            (f"git update-index --add --cacheinfo 100644,{self.sha},.github/workflows/aiops-gates.yml", "G-FILE-03"),
+            ("git checkout-index -f -- .aiops/config/readonly-exempt", "G-ART-08"),
+            ("git checkout-index -a -f", "G-ART-08"),
+            ("git read-tree -u -m HEAD~1", "G-ART-08"),
+            ("git hash-object -w .aiops/config.json", "G-ART-08"),
+        ):
+            with self.subTest(cmd=cmd):
+                r = self.bash(cmd)
+                self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
+                self.assertIn(f"[{rid}]", r.stderr)
+                self.assertIn("Procedure:", r.stderr)
+                self.assertIn(f"sdlc why {rid}", r.stderr)
+        self.assertIn("stage or write", self.bash("git hash-object -w .aiops/config.json").stderr)
+        self.assertIn("can't name", self.bash("git checkout-index -a -f").stderr)
+
+    def test_read_only_forms_pass(self):
+        for cmd in (
+            "git hash-object src/app.py",
+            "git update-index --refresh",
+            "git update-index --really-refresh",
+            "git read-tree HEAD",
+            "git ls-files",
+            "git cat-file -p HEAD",
+            "git update-index --add src/app.py",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertAllowed(cmd)
+
+    def test_opaque_and_bypass_forms(self):
+        (self.root / "f").write_text("src/app.py\n")
+        for cmd, rid in (
+            ("git update-index --index-info < f", "G-ART-08"),
+            ("git ls-files | git update-index --stdin", "G-ART-08"),
+            ("git checkout-index --stdin < f", "G-ART-08"),
+            ("git hash-object -w --stdin-paths < f", "G-ART-08"),
+            ("git checkout-index -fa", "G-ART-08"),
+            ("git read-tree --reset -u HEAD", "G-ART-08"),
+            ("git update-index -g", "G-ART-08"),
+            (f"git update-index --cacheinfo 100644 {self.sha} .aiops/config.json", "G-ART-08"),
+            (f"git update-index --cacheinfo=100644,{self.sha},.aiops/config.json", "G-ART-08"),
+            ("git update-index --remove -- .aiops/config.json", "G-ART-08"),
+            ("git checkout-index -f --prefix=.git/hooks/ pre-commit", "G-FILE-03"),
+            (f"git -c alias.ui=update-index ui --add --cacheinfo 100644,{self.sha},.claude/settings.json", "G-FILE-03"),
+            ("git -c alias.sw=switch sw other", "G-FILE-06"),
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(cmd, rid)
+        self.assertAllowed("git -c alias.ui=update-index ui --refresh")
+        self.assertAllowed(f"git update-index --index-version 4 --cacheinfo 100644,{self.sha},src/app.py")
+
+    def test_lock(self):
+        with (self.d / "intent.md").open("a") as f:
+            f.write("\nEdited after approval.\n")  # the intent gate closes: state 1, code read-only
+        for cmd in (
+            "git update-index --add src/app.py",
+            "git checkout-index -f -- src/app.py",
+            "git hash-object -w src/app.py",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(cmd, "G-LOCK-03")
+        for cmd in ("git update-index --refresh", "git hash-object src/app.py"):
+            with self.subTest(cmd=cmd):
+                self.assertAllowed(cmd)
+
+
 class CommandBound(RepoCase):
     """0025 S1 (R-2, AC-2): `engine.sh pre-bash` caps the raw command at 65,536 bytes, as received, before any
     tokenizing, in every repo; a command at the bound is decided as before."""
