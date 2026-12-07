@@ -5,9 +5,9 @@ status: Approved
 spec: ./spec.md
 created: 2026-12-07
 approved-by: zoujagger <ulrichjagger@gmail.com>
-approved-at: 2026-12-07T12:30:20Z
+approved-at: 2026-12-07T13:59:26Z
 approved-via: cli
-approved-sha256: 53d0a74b6395993149b016c9ec6ce7671aad6c19cc72213cd6a9e60445b29755
+approved-sha256: fde348d72836407c45845c1f5b7d5a69b8a0f37260b4ca6dbcfbd594113ddb21
 ---
 
 # Plan: Bounded guard expansion and parsing, canonical order, test hygiene
