@@ -1460,6 +1460,52 @@ class ListingBound(ProtectedTree):
             self.assertEqual(self.bash_said("rm -rf conf"), "")  # no answer from git: nothing tracked, as before
 
 
+class EverydayCommands(RepoCase):
+    """0025 S7 (R-8, AC-4): the everyday commands pass all three Bash hooks under the new bounds: the gate guard
+    (`sdlc hook pre-bash`, as engine.sh runs it), guard-bash and guard-deploy, in a state-4 repo and in one without
+    `.aiops/`."""
+
+    COMMANDS = ("rm -rf build/*", "ls src/**/*.py", "mkdir -p a/b", "cat <<EOF > notes.txt\nhello\nEOF", "git add -A")
+
+    def setUp(self):
+        super().setUp()
+        for i in range(200):
+            (self.root / "build" / f"o{i:03}").mkdir(parents=True)
+        (self.root / "src" / "pkg").mkdir()
+        (self.root / "src" / "pkg" / "m.py").write_text("x = 1\n")
+        self.home = self.root.parent / f"{self.root.name}.home"
+        self.home.mkdir()
+        self.addCleanup(__import__("shutil").rmtree, self.home, True)
+
+    def all_pass(self):
+        from sdlc_engine.core import model, port
+
+        for cmd in self.COMMANDS:
+            with self.subTest(cmd=cmd):
+                r = self.hook("pre-bash", self.hook_input("Bash", command=cmd), env={"CLAUDE_PROJECT_DIR": str(self.root)})
+                self.assertEqual((r.returncode, r.stderr), (0, ""))
+                for hook in ("guard-bash", "guard-deploy"):
+                    d = port.decide(model.ToolCall(
+                        action="shell", paths=(), content=cmd, cwd=str(self.root), project_root=str(self.root),
+                        plugin_root=str(ROOT), home=str(self.home), path_dirs=(), hook=hook, tool="Bash",
+                    ))  # fmt: skip
+                    if hook == "guard-bash" and cmd == "rm -rf build/*":  # 0.4.0's decision, unchanged: a glob that
+                        # could name `.env` counts as a read of it (secret_scan._expand), whatever the command
+                        self.assertEqual((d.rule_id, d.reason), ("G-SEC-03", "reading secret material ('build/*' matches */.env*)"))
+                        continue
+                    self.assertTrue(d.allowed, f"{hook}: {d.message()}")
+
+    def test_state_4(self):
+        self.to_execution()
+        self.all_pass()
+
+    def test_uninitialized(self):
+        import shutil
+
+        shutil.rmtree(self.root / ".aiops")
+        self.all_pass()
+
+
 class Incoming(RepoCase):
     """0005 S6-S7 (gap 4): archives, stashes, merges and pulls can't bring in protected config (G-FILE-06)."""
 

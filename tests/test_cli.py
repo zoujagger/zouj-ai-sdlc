@@ -1352,7 +1352,7 @@ class Docs(unittest.TestCase):
         for piece in ("1,024", "5 s", "linear"):
             self.assertIn(piece, bounded, piece)
         known = arch.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
-        for piece in ("guards._expand", "_protected_files_under", "secret_hit", "ln -s ~/.ssh k", "machine.globs"):
+        for piece in ("secret_hit", "ln -s ~/.ssh k", "machine.globs"):  # 0025 closed the engine's expansion gap
             self.assertIn(piece, known, piece)
         self.assertIn("stop_hook_active", known)  # the loop guard's raw-text match, a residual
         rules_md = self.text("defaults/rules.md")
@@ -1409,14 +1409,45 @@ class Docs(unittest.TestCase):
         for piece in ("gcloud", "redirect target", "65,536"):
             self.assertIn(piece, bounded, piece)
         self.assertNotIn("unbounded in a command's length", " ".join(bounded.split()))
-        gap = " ".join(known.split("**The engine's own glob expansion**", 1)[1].split("\n- **", 1)[0].split())
-        for piece in ("fail-open", "redirect target", "brace", "bash -c"):  # what the scan covers, and what it doesn't
-            self.assertIn(piece, gap, piece)
         self.assertIn("65,536", known)  # the tokenizer residual, bounded
         for piece in ("redirect target", "65,536"):
             self.assertIn(piece, " ".join(enforcement.split()), piece)
         registry = self.text("defaults/rules")
         self.assertIn("redirect", next(x for x in registry.splitlines() if x.startswith("G-FAIL-03 ")))
+
+    def test_docs_describe_0025(self):
+        """0025 S7 (R-9, AC-4, AC-5): the docs say what the bounds now cover: the raw cap in both Bash hooks, the linear
+        pre-pass, the gate guard's expansion and listings, one deadline with git lookups; the two closed Known gaps
+        are gone and the two left open by the stress test are named."""
+        arch = self.text("docs/architecture.md")
+        bounded = " ".join(arch.split("- **Bounded.**", 1)[1].split("\n- **", 1)[0].split())
+        for piece in ("raw", "65,536", "linear", "_walk", "65,536 directory entries", "git ls-files", "ancestor_hit"):
+            self.assertIn(piece, bounded, piece)
+        self.assertNotIn("which the cap doesn't bound", bounded)
+        known = arch.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+        self.assertNotIn("**The engine's own glob expansion**", known)
+        self.assertNotIn("guards._expand", known)
+        parsing = known.split("quadratic", 1)[1].split("\n- **", 1)[0] if "quadratic" in known else ""
+        for piece in ("tokenizer", "_prescan"):
+            self.assertNotIn(piece, parsing, piece)
+        for piece in ("getmembers", "_incoming_git"):  # stress-test decision 1
+            self.assertIn(piece, known, piece)
+        rules_md = self.text("defaults/rules.md")
+
+        def section(rid):
+            return " ".join(rules_md.split(f"## {rid}\n", 1)[1].split("\n## ", 1)[0].split())
+
+        for piece in ("gate guard", "65,536", "git"):
+            self.assertIn(piece, section("G-FAIL-03"), piece)
+        for piece in ("engine.sh pre-bash", "raw"):
+            self.assertIn(piece, section("G-FAIL-05"), piece)
+        registry = next(x for x in self.text("defaults/rules").splitlines() if x.startswith("G-FAIL-03 "))
+        for piece in ("glob", "listing"):
+            self.assertIn(piece, registry, piece)
+        enforcement = " ".join(self.text("docs/enforcement.md").split())
+        not_covered = enforcement.split("Not covered", 1)[1].split("## ", 1)[0]
+        for piece in ("glob expansion", "shell tokenizer"):
+            self.assertNotIn(piece, not_covered, piece)
 
     def test_changelog_has_the_release(self):
         """0007 AC-19: the release section names both intents, and every pin in the shipped docs matches plugin.json."""
