@@ -5,6 +5,67 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-07
+
+A security and DoS hardening patch (`.aiops/0025-guard-bounds-hardening/`): the Bash hooks' command, parsing, brace
+and glob expansion, listings, git lookups and patch reading are now bounded, so none of the forms named below can hold
+a hook past Claude Code's 60 s timeout, which lets the call through. What stays open (archive members, incoming git,
+the quadratic regexes within the cap) is listed in the Known gaps of `docs/architecture.md`. It makes no interface
+change: no CLI command, hook, config key or artifact format changed. Each new refusal is past a bound and named below.
+
+### Changed
+- **The raw command is capped at 65,536 bytes in `guard-bash` and in `engine.sh pre-bash`** (`G-FAIL-05`), as received,
+  before any parsing, in every repo. 0.4.0's cap bounded only the whitespace-folded command, so a long run of newlines
+  (folded to one space) reached the tokenizer unbounded, and `engine.sh pre-bash` had no cap at all.
+- **The heredoc pre-pass is linear.** Each `<<` marker finds its delimiter through an index built once per call instead
+  of rescanning the remaining lines (quadratic: many markers followed by many lines took minutes); its output equals
+  0.4.0's. The gate guard reads a run of three or more newlines as two before its own regexes, which were cubic on such
+  a run.
+- **The gate guard's glob expansion and listings are bounded** (`G-FAIL-03`, in every repo, `.aiops/` or not): its
+  glob expansion uses the secret scan's walker (1,024 directory entries per glob, in name order), its protected-file
+  and `.aiops` walks stop after 65,536 entries (no silent 2,000-directory cut), and one 5 s deadline covers each
+  pre-bash call, nested readings (`bash -c`, `eval`) included. This closes 0023's Known gap: a glob in a brace list,
+  behind a variable, inside `bash -c` or `eval`, attached to `cp -t`, or an argument of `mkdir` held the hook past its
+  timeout and let a delete behind it run.
+- **The gate guard's brace expansion is bounded** (`G-FAIL-03`): a word stops after 1,024 brace alternatives or the
+  call's 5 s (`{a,b}` repeated 20 times, about 110 bytes, held pre-bash for hours with no glob at all), and a word
+  that grows past 65,536 bytes once its variables are substituted (`d=$d$d`) blocks. Every target after its walk
+  reads the deadline, and the writable PATH directories are resolved once per call instead of once per target.
+- **A git lookup that times out or fails blocks** (`G-FAIL-03`, "a failed git lookup") instead of reading "nothing
+  tracked" (a fail-open); only a directory that isn't a git work tree still means nothing tracked. A delete's
+  directory targets share `git ls-files` calls of at most 1,024 paths and 65,536 bytes of pathspecs, far under the
+  system's argument limit (a longer argument list failed with E2BIG and read as nothing tracked).
+- **A protected glob with `**` and no literal prefix** (`**/secrets.yaml` in a project's `protected-paths`) finds
+  untracked files at any depth again, as 0.4.0's `glob(recursive=True)` did, in a bounded walk.
+- **A patch file is read within 1 MiB** (`G-FAIL-03`) by the gate guard's `git apply`/`git am`/`patch` check, a header
+  path over 4,096 bytes or 256 components blocks, and each strip level reads the call's deadline. Its `-d`/`--directory`
+  and `-i`/`--input` values are taken once each, at most 1,024 of them, each within the path limit, the deadline read
+  per value.
+- **The gate guard resolves no path of 4,096 bytes or more** (`G-FAIL-03`, "4,096 bytes per path"; PATH_MAX
+  counts the terminating NUL): every resolution checks the length first (a 32 KB path built by a doubled variable
+  cost over a second, quadratic in its components, and a dozen of them held pre-bash past the timeout). A filtered `find` takes at most 1,024 name and path tests
+  ("1,024 find tests"), in both its checks (the protected files and the `.aiops` tree), and matching them reads
+  the deadline per file and per entry. The substituted variables of one command segment total at most 65,536 bytes,
+  counted as they are built, and those of one call 1 MiB; every segment after the first reads the deadline; a `cd`
+  whose cwd would reach 4,096 bytes blocks; and the hook-feeding check reads each `cd` once instead of once per
+  `engine.sh` mention, at most 1,024 mentions.
+- **Two stricter refusals to know about**: a project `protected-paths` glob with `**` and no literal prefix makes a
+  filtered `find … -delete` walk the whole work tree, `node_modules` included, and it blocks past 65,536 entries
+  (0.4.0 walked it without a bound); and `git apply`/`patch` of a patch file over 1 MiB is refused.
+- **A 10 s wall-clock watchdog over every `engine.sh pre-bash` call** (`G-FAIL-03`, "10 s per call"): whatever loop
+  runs, it ends the call and blocks, a child process killed with it, so the archive-member and incoming-git checks
+  left in the Known gaps no longer outlast the hook timeout either. A 12 s backstop in the hook process (faulthandler's
+  C watchdog, which needs no GIL) ends what the signal can't reach, one long regex call, as `G-FAIL-04`.
+- **`ancestor_hit` (a recursive read, Grep and Glob outside the repo) stops after 65,536 directory entries**
+  (`G-FAIL-03`), and a `G-FILE-05` message names the same protected path whatever order the filesystem lists entries.
+- The new refusals: a raw command over 65,536 bytes; a gate-guard glob past 1,024 entries or a word past 1,024 brace
+  alternatives or 65,536 bytes after its variables; a protected-file, `.aiops` or Grep/Glob listing past 65,536
+  entries; a patch file over 1 MiB or a patch path over 4,096 bytes or 256 components; more than 1,024 patch option
+  values or find tests; a path of 4,096 bytes or more; a segment's substituted variables past 65,536 bytes or a call's past 1 MiB; a cwd of 4,096 bytes or more;
+  more than 1,024 `engine.sh` mentions; a failed
+  `git ls-files` in a git work tree; any of these past 5 s per call; any pre-bash call past 10 s.
+- Tests: no test skips by design or asserts an absolute time in a growth check (`make check` reports no skips).
+
 ## [0.4.0] - 2026-12-07
 
 Every guard decides in a harness-neutral Python core (`.aiops/0022-hook-governance-core/`,
@@ -834,7 +895,8 @@ First release as a Claude Code plugin. Earlier history is the `ai-native-sdlc-te
 - `scripts/bootstrap.sh`, `new-intent.sh`, `doctor.sh`, `validate-template.sh` and `run-evals.py` (replaced by `sdlc init`,
   `sdlc new`, `sdlc doctor`, `make check` and `claude plugin eval`). The template-only workflows have moved to the scaffold.
 
-[Unreleased]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.2.0...v0.2.1

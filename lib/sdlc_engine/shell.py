@@ -1,6 +1,7 @@
 """Static shell parsing shared by the gate guard (guards.py) and the always-on secret scan (secret_scan.py).
 Stdlib only and free of engine state, so a hook can import it without loading the engine."""
 
+import bisect
 import re
 import shlex
 
@@ -144,6 +145,86 @@ KEYWORD = {v: k for k, v in KEYWORD_MARK.items()}
 KEYWORD_RE = re.compile(r"(case|esac|in)(?=[\s;&|()]|$)")
 
 
+class _Bodies:
+    r"""Where each heredoc body ends, found in O(log n) per marker instead of a rescan of the remaining lines (0025
+    R-3). A quoted body compares each line's stripped text. An unquoted one compares continuation-joined chains: the
+    old loop joined while the joined text `endswith('\\') and not endswith('\\\\')`, and that depends on the last line
+    joined alone (a lone `\` follows a character that isn't one), so chains are cut once from line 0. A start inside a
+    chain is checked by its offset in the chain's joined text. Built lazily, once per `_prescan` call."""
+
+    def __init__(self, lines):
+        self.lines, self._quoted, self._chains = lines, None, None
+
+    def _index_quoted(self):
+        if self._quoted is None:
+            self._quoted = {}
+            for k, line in enumerate(self.lines):
+                self._quoted.setdefault(line.strip(), []).append(k)
+        return self._quoted
+
+    def _index_chains(self):
+        if self._chains is None:
+            n, lines = len(self.lines), self.lines
+            last = [0] * n  # last[k]: the index of the last line of the chain holding k
+            for k in range(n - 1, -1, -1):
+                joins = lines[k].endswith("\\") and not lines[k].endswith("\\\\") and k + 1 < n
+                last[k] = last[k + 1] if joins else k
+            first, keys, c = [0] * n, {}, 0  # first[k]: the first line of the chain holding k, cut from line 0
+            while c < n:
+                first[c : last[c] + 1] = [c] * (last[c] + 1 - c)
+                keys.setdefault(self._joined(c, last[c]).strip(), []).append(c)
+                c = last[c] + 1
+            self.last, self.first, self._chains, self._detail = last, first, keys, {}
+        return self._chains
+
+    def _joined(self, a, b):
+        return "".join(line[:-1] for line in self.lines[a:b]) + self.lines[b]
+
+    def _first_chain_matches(self, s, delim):
+        """Whether the chain from `s` (inside a longer chain) is the delimiter, in O(len(delim) + log n): its joined
+        text is a suffix of the whole chain's."""
+        if delim != delim.strip():
+            return False
+        c = self.first[s]
+        if c not in self._detail:
+            pieces = [line[:-1] for line in self.lines[c : self.last[c]]] + [self.lines[self.last[c]]]
+            offs, o = [], 0
+            for p in pieces:
+                offs.append(o)
+                o += len(p)
+            text = "".join(pieces)
+            rstripped = text.rstrip()
+            nonws = [k for k, ch in enumerate(rstripped) if not ch.isspace()]
+            self._detail[c] = (offs, rstripped, nonws)
+        offs, rstripped, nonws = self._detail[c]
+        off = offs[s - c]
+        if delim == "":
+            return off >= (nonws[-1] + 1 if nonws else 0)
+        cut = len(rstripped) - len(delim)
+        if cut < off or not rstripped.endswith(delim):
+            return False
+        k = bisect.bisect_left(nonws, cut)  # the last non-space before the delimiter must come before `off`
+        return k == 0 or nonws[k - 1] < off
+
+    def end(self, start, delim, quoted):
+        """The index after the delimiter line or chain at or after `start`, else None (read on: fail closed)."""
+        n = len(self.lines)
+        if start >= n:
+            return None
+        if quoted:
+            hits = self._index_quoted().get(delim, ())
+            k = bisect.bisect_left(hits, start)
+            return hits[k] + 1 if k < len(hits) else None
+        keys = self._index_chains()
+        if self.first[start] != start:  # mid-chain: its own first chain, then the canonical ones
+            if self._first_chain_matches(start, delim):
+                return self.last[start] + 1
+            start = self.last[start] + 1
+        hits = keys.get(delim, ())
+        k = bisect.bisect_left(hits, start)
+        return self.last[hits[k]] + 1 if k < len(hits) else None
+
+
 def _prescan(cmd, comments=True):
     r"""cmd as bash reads it, in one left-to-right pass: comments dropped (an unquoted `#` at the start of a word),
     unquoted backslash-newline continuations joined, and heredoc bodies removed up to their delimiter line (in an
@@ -154,6 +235,7 @@ def _prescan(cmd, comments=True):
     ordinary word character, as main read it: the second reading tokenize() judges whenever this one dropped a
     comment, so a real separator that a misread comment hid still splits (review round 7)."""
     lines, out, logical, quote, i = cmd.split("\n"), [], "", None, 0
+    bodies = None
     while i < len(lines):
         line, buf, j, cont = lines[i], [], 0, False
         i += 1
@@ -205,22 +287,18 @@ def _prescan(cmd, comments=True):
             logical += "\n"
             continue
         marks = _heredoc_marks(logical, comments)
-        for start, end, _delim, _quoted in reversed(marks):
-            logical = logical[:start] + " " + logical[end:]
+        if marks:  # each marker becomes one space, the line rebuilt once (0025 S9: not once per marker)
+            pieces, prev = [], 0
+            for start, end, _delim, _quoted in marks:
+                pieces += (logical[prev:start], " ")
+                prev = end
+            logical = "".join(pieces) + logical[prev:]
         out.append(logical)
         logical = ""
-        for _start, _end, delim, quoted in marks:  # skip each body, through its delimiter line
-            j, found = i, False
-            while j < len(lines):
-                body = lines[j]
-                j += 1
-                while not quoted and body.endswith("\\") and not body.endswith("\\\\") and j < len(lines):
-                    body = body[:-1] + lines[j]
-                    j += 1
-                if body.strip() == delim:
-                    found = True
-                    break
-            i = j if found else i  # no delimiter line: read the rest (fail closed)
+        for _start, _end, delim, quoted in marks:  # skip each body, through its delimiter line (0025 R-3: indexed)
+            if bodies is None:
+                bodies = _Bodies(lines)
+            i = bodies.end(i, delim, quoted) or i  # no delimiter line: read the rest (fail closed)
     if logical:
         out.append(logical)
     return "\n".join(out)

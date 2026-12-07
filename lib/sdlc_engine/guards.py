@@ -8,18 +8,27 @@ Rules (only in repos initialized with `.aiops/`):
   * Always: no shell writes to artifacts or `.aiops/config|state`, no forged approvals, no merging into main.
 """
 
+import bisect
+import contextvars
 import fnmatch
-import glob
 import os
 import posixpath
 import re
 import shlex
+import signal
+import subprocess
+import threading
+import time
 from fnmatch import fnmatchcase
 from pathlib import Path
 
 from . import artifacts as A
+from . import secret_scan
+from .core import errors
+from .core.model import short as _short
 from .shell import RESET, scoped_segments, segments, tokenize
 from .machine import (
+    GIT,
     PLUGIN_ROOT,
     SCHEMAS,
     active_dir,
@@ -63,11 +72,34 @@ def lock_procedure(st):
     return "this intent is finished. Start a new one with /zouj-ai-sdlc:intent."
 
 
+PATH_BYTES = 4096  # PATH_MAX: the OS refuses a longer path (ENAMETOOLONG), so no real command needs one (0025 S13)
+PATH_LIMIT = f"{PATH_BYTES:,} bytes per path"
+
+
+def _path_capped(p, word):
+    """Refuse a path over PATH_BYTES before resolving it (0025 S13): resolution walks a path component by component,
+    so a 32 KB path cost seconds, and a dozen held pre-bash past the hook timeout."""
+    if len(os.fsencode(str(p))) >= PATH_BYTES:  # PATH_MAX counts the terminating NUL: 4,095 bytes is the longest
+        raise errors.ScanBounded(str(word if word is not None else p)[:80], PATH_LIMIT)
+
+
+def _realpath(p, word=None):
+    """os.path.realpath, after the path cap."""
+    _path_capped(p, word)
+    return os.path.realpath(p)
+
+
+def _resolved(p, word=None):
+    """Path(p).resolve(), after the path cap."""
+    _path_capped(p, word)
+    return Path(p).resolve()
+
+
 def _rel(root, path, cwd):
     p = Path(path).expanduser()
     p = (Path(cwd) / p) if not p.is_absolute() else p
     try:
-        return p.resolve().relative_to(root).as_posix()
+        return _resolved(p).relative_to(root).as_posix()
     except ValueError:
         return None  # outside the project: not this repo's application code
 
@@ -343,6 +375,10 @@ ENV_RES = (
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "fish", "ash", "mksh", "yash", "csh", "tcsh"}
 
 
+ENGINE_MENTIONS = 1024
+ENGINE_MENTIONS_LIMIT = f"{ENGINE_MENTIONS:,} engine.sh mentions"
+
+
 def _plugin_engine_sh(plain, cwd):
     """True when the command may run the plugin's hooks/engine.sh (0007 r8-r12). It fails closed. A script run with
     an engine event as its first argument (`prompt`, `pre-bash`, …), or named engine.sh, runs only when its path is
@@ -350,28 +386,63 @@ def _plugin_engine_sh(plain, cwd):
     plugin's nor byte-equal to it. A bare name with no `/` before an event is a PATH command (`make prompt`). The
     plugin's directory, a variable, a glob, `popd`, `cd -`, a bare `cd`, `CDPATH`, `env -C` or an unknown home counts
     as the plugin's; so does any name that could expand to engine.sh (`engine.s?`)."""
-    ours_path = (PLUGIN_ROOT / "hooks" / "engine.sh").resolve()
+    ours_path = _resolved(PLUGIN_ROOT / "hooks" / "engine.sh")
     try:
         ours = ours_path.read_bytes()
     except OSError:
         ours = None
     home = str(Path.home())
+    if plain.count("engine.sh") > ENGINE_MENTIONS:  # 0025 S16: each mention resolves a path
+        raise errors.ScanBounded("engine.sh", ENGINE_MENTIONS_LIMIT)
+    cds, ends, bases, elsewhere = [], [], [Path(cwd)], []  # read on the first mention, once (0025 S16): one forward
+    # pass over the cds, bases[k] the directory after the first k (None once one is unknown), extended on demand
+
+    def step(base, c):
+        """The directory after cd/pushd/popd `c` from `base`; None when the parser can't know it."""
+        if base is None:
+            return None
+        args = [w for w in c.group("args").split() if w != "--" and not CD_OPTION_RE.match(w)]
+        args = [w for w in args if not re.match(r"^[0-9]*[<>]", w) and w not in ("/dev/null",)]
+        if c.group("cmd") == "popd" or not args or args[0].startswith(("-", "+")):
+            return None  # back to a directory the parser didn't see
+        d = re.sub(r"^\$(HOME\b|\{HOME\})", lambda _: home, args[0])
+        if UNREADABLE_PATH_RE.search(d):
+            return None
+        try:
+            d = Path(d).expanduser()
+        except RuntimeError:  # an unknown ~user
+            return None
+        if len(os.fsencode(str(base))) + 1 + len(os.fsencode(str(d))) >= PATH_BYTES:
+            raise errors.ScanBounded(args[0][:80], PATH_LIMIT)
+        return base / d
+
+    def base_at(start):
+        """The directory a mention at `start` runs in: every cd that ends before it, as `plain[:start]` reads them."""
+        if not elsewhere:
+            cds.extend(DIR_CMD_RE.finditer(plain))
+            ends.extend(c.end() for c in cds)
+            elsewhere.append(bool(DIR_ELSEWHERE_RE.search(plain)))
+        k = bisect.bisect_right(ends, start)
+        while len(bases) <= k:
+            bases.append(step(bases[-1], cds[len(bases) - 1]))
+        base = bases[k]
+        if k < len(cds) and cds[k].start() < start:  # a cd cut by the mention: read as plain[:start] reads it
+            cut = DIR_CMD_RE.match(plain, cds[k].start(), start)
+            if cut:
+                base = step(base, cut)
+        return base
 
     def ours_or_unreadable(path, start):
-        if DIR_ELSEWHERE_RE.search(plain) or UNREADABLE_PATH_RE.search(path):
+        secret_scan._check_time(_deadline(), path)  # per mention (0025 S16)
+        if UNREADABLE_PATH_RE.search(path):
             return True
-        base = Path(cwd)
         try:
-            for c in DIR_CMD_RE.finditer(plain[:start]):
-                args = [w for w in c.group("args").split() if w != "--" and not CD_OPTION_RE.match(w)]
-                args = [w for w in args if not re.match(r"^[0-9]*[<>]", w) and w not in ("/dev/null",)]
-                if c.group("cmd") == "popd" or not args or args[0].startswith(("-", "+")):
-                    return True  # back to a directory the parser didn't see
-                d = re.sub(r"^\$(HOME\b|\{HOME\})", lambda _: home, args[0])
-                if UNREADABLE_PATH_RE.search(d):
-                    return True
-                base = base / Path(d).expanduser()
-            target = (base / Path(path).expanduser()).resolve()
+            base = base_at(start)
+            if elsewhere[0]:  # CDPATH, env -C: a directory the parser can't follow
+                return True
+            if base is None:
+                return True
+            target = _resolved(base / Path(path).expanduser())
             return target == ours_path or not target.is_file() or same_as_ours(target)
         except (OSError, RuntimeError):  # an unknown ~user, an unreadable file: refuse as the plugin's
             return True
@@ -405,7 +476,7 @@ def _plugin_engine_sh(plain, cwd):
                     return True
                 continue
             try:  # a literal path, or a bare name read from the cwd first (`bash run prompt`, run -> ours)
-                target = (Path(cwd) / Path(word).expanduser()).resolve()
+                target = _resolved(Path(cwd) / Path(word).expanduser())
                 if target.is_file() and (target == ours_path or same_as_ours(target)):
                     return True
             except (OSError, RuntimeError):
@@ -737,11 +808,11 @@ def _git_config_outside(rest, cwd, root, env_file):
 def _holds_toolchain(p, root=None):
     """True if the directory p is the home directory, or holds a toolchain, secret or plugin directory: a copy or an
     extraction into it can overwrite what runs when the human approves."""
-    real = os.path.realpath(str(p))
-    home = os.path.realpath(str(Path.home()))
+    real = _realpath(str(p))
+    home = _realpath(str(Path.home()))
     inside = [os.path.join(home, d) for d in (".ssh", ".config", ".claude", ".aws", "bin", ".local/bin", ".gnupg")]
-    real_root = os.path.realpath(str(root)) if root is not None else None
-    inside += [os.path.realpath(str(PLUGIN_ROOT))] + [  # an activated in-repo venv isn't the human's toolchain
+    real_root = _realpath(str(root)) if root is not None else None
+    inside += [_realpath(str(PLUGIN_ROOT))] + [  # an activated in-repo venv isn't the human's toolchain
         d for d in _writable_path_dirs() if not (real_root and (d == real_root or d.startswith(real_root + "/")))
     ]
     return real == home or home.startswith(real + "/") or any(c == real or c.startswith(real + "/") for c in inside)
@@ -986,10 +1057,115 @@ def _scaffold_elsewhere(cwd, plain):
     return None
 
 
+SPACE_RUN_RE = re.compile(r"\s+")  # greedy from each start, no backtracking: linear
+
+
+def _fold_newline_run(m):
+    r"""A whitespace run with three or more newlines keeps what comes before its first and after its last, with two
+    newlines between: a single `\s` crosses neither, `\s+` crosses both, so no pattern reads them differently."""
+    run = m.group()
+    first, last = run.find("\n"), run.rfind("\n")
+    return run if run.count("\n") < 3 else run[:first] + "\n\n" + run[last + 1 :]
+
+
+MAX_COMMAND_BYTES = 65536  # the raw command, as guard-bash's bound (0025 R-2)
+
+
+# The deadline of the pre-bash call in progress (0025 R-1): its glob expansion, protected-file listings and git
+# lookups share one 5 s, nested readings (`bash -c`, `eval`) included. None outside a call.
+_DEADLINE = contextvars.ContextVar("zouj_sdlc_deadline", default=None)
+
+
+def _deadline():
+    return _DEADLINE.get()
+
+
+WATCHDOG_SECONDS = 10.0  # a hard wall-clock limit per pre-bash call (0025 S15): twice its own 5 s, a sixth of 60 s
+
+
+class WatchdogExpired(BaseException):
+    """Raised by the SIGALRM handler when a pre-bash call passes WATCHDOG_SECONDS. A BaseException, so no
+    `except Exception` between the loop it interrupts and check_bash can swallow it."""
+
+
+def _watchdog_message():
+    return _block(
+        "G-FAIL-03",
+        f"the gate guard stopped after {WATCHDOG_SECONDS:g} s per call (a wall-clock watchdog over every pre-bash "
+        "call), so it fails closed.",
+        secret_scan.BOUNDED_PROCEDURE,
+    )
+
+
+def _arm_watchdog():
+    """On the main thread of a platform with SIGALRM: the handler and timer found, and a WATCHDOG_SECONDS timer whose
+    handler raises WatchdogExpired. Elsewhere None (the hook process's backstop in cli.py still applies)."""
+    if not hasattr(signal, "SIGALRM") or threading.current_thread() is not threading.main_thread():
+        return None
+
+    def expired(_signum, _frame):
+        raise WatchdogExpired()
+
+    state = {"handler": signal.signal(signal.SIGALRM, expired), "start": time.monotonic()}
+    state["timer"] = signal.setitimer(signal.ITIMER_REAL, WATCHDOG_SECONDS)
+    return state
+
+
+def _disarm_watchdog(state):
+    """Stop the timer and put back the handler and any timer the caller had armed, with its remaining time."""
+    if not state or state.get("done"):
+        return
+    signal.setitimer(signal.ITIMER_REAL, 0)
+    state["done"] = True
+    signal.signal(signal.SIGALRM, state["handler"])
+    delay, interval = state["timer"]
+    if delay > 0:
+        signal.setitimer(signal.ITIMER_REAL, max(delay - (time.monotonic() - state["start"]), 0.001), interval)
+
+
 def check_bash(data):
+    state = None
+    try:
+        state = _arm_watchdog()
+        try:
+            return _check_bash_bounded(data)
+        finally:
+            _disarm_watchdog(state)
+    except WatchdogExpired:  # also when it fires between the return and the disarm
+        _disarm_watchdog(state)
+        return _watchdog_message()
+
+
+def _check_bash_bounded(data):
     cmd = (data.get("tool_input") or {}).get("command", "")
+    if isinstance(cmd, str) and len(cmd.encode("utf-8", "surrogatepass")) > MAX_COMMAND_BYTES:  # before any parse
+        return _block(
+            "G-FAIL-05", f"the command is too long to check (over {MAX_COMMAND_BYTES} bytes), so it fails closed.",
+            "split the command, or write long content to a file with the Write tool first.",
+        )  # fmt: skip
+    token = _DEADLINE.set(secret_scan._now() + secret_scan.SCAN_SECONDS)  # pre-bash's own 5 s (0025 R-1)
+    dirs_token = _PATH_DIRS.set({})
+    subst_token = _SUBSTITUTED.set([0])
+    try:
+        return _check_bash(data, cmd)
+    except errors.ScanBounded as e:
+        return _block(
+            "G-FAIL-03",
+            f"the gate guard stopped at '{_short(e.word)}' after {e.limit} (its brace and glob expansion, "
+            "protected-file listings, git lookups and patch reading are bounded), so it fails closed.",
+            secret_scan.BOUNDED_PROCEDURE,
+        )
+    finally:
+        _SUBSTITUTED.reset(subst_token)
+        _PATH_DIRS.reset(dirs_token)
+        _DEADLINE.reset(token)
+
+
+def _check_bash(data, cmd):
     cwd = data.get("cwd") or "."
-    plain = re.sub(r"[\\'\"]", "", cmd)
+    # a run of newlines reads as two (0025 S2): the patterns see the same separators, and CMD_POS's `\s*` after
+    # each `\n` no longer rescans a long run of newlines (cubic: hours at 64 KB)
+    plain = SPACE_RUN_RE.sub(_fold_newline_run, re.sub(r"[\\'\"]", "", cmd))
     elsewhere = _scaffold_elsewhere(cwd, plain)  # before the initialized check: the other repo may not be
     if elsewhere:
         return elsewhere
@@ -1010,7 +1186,10 @@ def check_bash(data):
             )
         return _check_command(cmd, Path(cwd), root, False, "", None, False, depth=0, gates=False)
     if TRAILER_RE.search(plain) or (
-        FORMAT_TRAILER_RE.search(plain) and "Approval" in plain and re.search(r"\bgit\b", plain)
+        "AIOps-" in plain  # both alternatives need it; the scan is quadratic on one long word (0025 S17)
+        and "Approval" in plain
+        and re.search(r"\bgit\b", plain)
+        and FORMAT_TRAILER_RE.search(plain)
     ):  # also printf- or variable-built
         return _block(
             "G-GATE-06",
@@ -1054,15 +1233,30 @@ VAR_RE = re.compile(r"\$\{(\w+)\}|\$(\w+)")
 DECLARERS = {"export", "declare", "typeset", "local", "readonly"}
 
 
-def _braces(word):
-    """Bash brace expansion of `{a,b}` lists, innermost first (a superset is fine here; `${…}` is left alone)."""
-    m = BRACE_RE.search(word)
-    if not m:
-        return [word]
-    out = []
-    for alt in m.group(1).split(","):
-        out += [w for w in _braces(word[: m.start()] + alt + word[m.end() :]) if w not in out]
-    return out
+BRACE_LIMIT = f"{secret_scan.SCAN_ENTRIES:,} brace alternatives"
+
+
+def _braces(word, budget=None, deadline=None, name=None):
+    """Bash brace expansion of `{a,b}` lists, innermost first (a superset is fine here; `${…}` is left alone), in
+    0.4.0's order. Bounded (0025 S10): past `budget` alternatives (1,024, duplicates counted) or the deadline, read
+    per alternative, ScanBounded names `name` (default `word`): the alternatives multiply with the groups."""
+    budget = secret_scan.SCAN_ENTRIES if budget is None else budget
+    name = word if name is None else name
+    out, stack, leaves = {}, [word], 0
+    while stack:  # depth first, first alternative first: the recursive version's order, without its recursion
+        secret_scan._check_time(deadline, name)
+        w = stack.pop()
+        m = BRACE_RE.search(w)
+        if not m:
+            leaves += 1
+            if leaves > budget:
+                raise errors.ScanBounded(name, BRACE_LIMIT)
+            out.setdefault(w)  # the first occurrence keeps its place
+            continue
+        if leaves + len(stack) + m.group(1).count(",") + 1 > budget:  # each pending word yields a leaf at least:
+            raise errors.ScanBounded(name, BRACE_LIMIT)  # counted before any is built (0025 S14)
+        stack += [w[: m.start()] + alt + w[m.end() :] for alt in reversed(m.group(1).split(","))]
+    return list(out)
 
 
 HOME_VAR_RE = re.compile(r"\$\{(HOME|XDG_CONFIG_HOME)\}|\$(HOME|XDG_CONFIG_HOME)\b")
@@ -1080,12 +1274,14 @@ def _expand(target, cwd):
         target,
     )
     target = os.path.expanduser(target) if target.startswith("~") and not target.startswith("~+") else target
-    for t in _braces(PWD_RE.sub(lambda _m: str(cwd), target)):
+    word = target  # what a G-FAIL-03 names: the word after its variables, before its braces
+    for t in _braces(PWD_RE.sub(lambda _m: str(cwd), target), deadline=_deadline(), name=word):
         if not GLOB_CHARS.search(t):
             out.append(t)
             continue
         pattern = t if Path(t).is_absolute() else str(Path(cwd) / t)
-        out += glob.glob(pattern) or [t]
+        # the bounded walker, in name order (0025 R-1): 1,024 entries per alternative, the call's deadline
+        out += secret_scan._walk(pattern, secret_scan.SCAN_ENTRIES, _deadline(), word=word) or [t]
     return out
 
 
@@ -1103,6 +1299,10 @@ def _find_hits_aiops(args, cwd, root):
         for i, a in enumerate(args[:-1])
         if a in ("-path", "-ipath", "-wholename", "-iwholename")
     ]
+    if len(names) + len(paths) > FIND_TESTS:  # every test meets every .aiops entry (0025 S14)
+        raise errors.ScanBounded(" ".join(args)[:80], FIND_TESTS_LIMIT)
+    names = [(n.lower() if ci else n, ci) for n, ci in names]  # each -i* pattern lowered once
+    paths = [(q.lower() if ci else q, ci) for q, ci in paths]
     aiops = root / ".aiops"
     for start in starts:
         rel = _rel(root, start, cwd)
@@ -1110,22 +1310,28 @@ def _find_hits_aiops(args, cwd, root):
             continue
         if _aiops_protected(rel):
             return True
-        base = (root / rel).resolve() if rel != "." else root
+        base = _resolved(root / rel) if rel != "." else root
         if not (aiops == base or base in aiops.parents):
             continue
         if not names and not paths:
             return True  # everything below the start, .aiops included
-        entries = [aiops] + list(aiops.rglob("*"))
+        # the .aiops tree, bounded (0025 R-1): rglob's view (no symlinked directory entered), 65,536 entries, the deadline
+        entries = [aiops] + [aiops / r for r, _d in secret_scan._tree(aiops, None, _deadline(), word=".aiops")]
         for e in entries:
+            secret_scan._check_time(_deadline(), ".aiops")  # per entry (0025 S14)
             shown = f"{start.rstrip('/')}/{e.relative_to(base).as_posix()}"
             if any(_fnmatch(e.name, n, ci) for n, ci in names) or any(_fnmatch(shown, q, ci) for q, ci in paths):
                 return True
     return False
 
 
+FIND_TESTS = 1024  # -name/-iname/-path/… tests of one find (0025 S14)
+FIND_TESTS_LIMIT = f"{FIND_TESTS:,} find tests"
+
+
 def _fnmatch(name, pattern, ci):
-    """find's matching: -name/-path are case-sensitive, their -i* forms are not."""
-    return fnmatchcase(name.lower(), pattern.lower()) if ci else fnmatchcase(name, pattern)
+    """find's matching: -name/-path are case-sensitive, their -i* forms are not (the caller lowers the pattern)."""
+    return fnmatchcase(name.lower(), pattern) if ci else fnmatchcase(name, pattern)
 
 
 PATCH_PATH_RE = re.compile(r"^(?:diff --git a/(\S+) b/(\S+)|(?:---|\+\+\+) ([^\t\n ]+)|rename (?:from|to) (\S+))", re.M)
@@ -1151,6 +1357,13 @@ PATCH_VALUE_OPTS = {
 AM_CONTROL = {"--continue", "--abort", "--skip", "--quit", "--show-current-patch", "--resolved", "-r"}
 
 
+PATCH_BYTES = 1 << 20  # a patch file the gate guard reads (0025 S12)
+PATCH_LIMIT = "1 MiB of patch"
+PATCH_PATH_LIMIT = "4,096 bytes or 256 components per patch path"
+PATCH_VALUES = 1024  # distinct -d/--directory and -i/--input values (0025 S13)
+PATCH_VALUES_LIMIT = f"{PATCH_VALUES:,} patch option values"
+
+
 def _patch_check(args, cwd, root, git_am=False):
     """Why applying this patch is refused: "aiops" if it could write into the .aiops tree (any `-pN` strip level,
     under any `--directory`/`-d`), "stdin" if the patch can't be read, else None."""
@@ -1173,21 +1386,36 @@ def _patch_check(args, cwd, root, git_am=False):
         elif not a.startswith("-"):
             files.append(a)
         i += 1
+    dirs, files = list(dict.fromkeys(dirs)), list(dict.fromkeys(files))  # each value once (0025 S13)
+    if len(dirs) + len(files) > PATCH_VALUES + 1:  # "" is the default directory
+        raise errors.ScanBounded(" ".join(args)[:80], PATCH_VALUES_LIMIT)
+    for v in dirs + files:
+        if len(os.fsencode(v)) >= PATH_BYTES or v.count("/") >= 256:
+            raise errors.ScanBounded(v[:80], PATH_LIMIT)
     for f in files:
+        secret_scan._check_time(_deadline(), f)
         rel = _rel(root, f, cwd)
         if rel and _aiops_protected(rel):
             return "aiops"  # `patch .aiops/…/plan.md < x`: the file patched in place
-    readable = [Path(cwd) / f for f in files if (Path(cwd) / f).is_file()]
+    readable = [(f, Path(cwd) / f) for f in files if (Path(cwd) / f).is_file()]
     if stdin or not readable:
         return "stdin"
-    for f in readable:
-        for m in PATCH_PATH_RE.finditer(f.read_text(errors="replace")):
+    for name, f in readable:
+        with open(f, "rb") as fh:  # bounded (0025 S12): the file, each path and the strip levels, under the deadline
+            data = fh.read(PATCH_BYTES + 1)
+        if len(data) > PATCH_BYTES:
+            raise errors.ScanBounded(name, PATCH_LIMIT)
+        for m in PATCH_PATH_RE.finditer(data.decode("utf-8", errors="replace")):
             for g in filter(None, m.groups()):
                 if g.startswith('"') and g.endswith('"'):  # git's C-quoted names: "a/.aio\160s/…"
                     g = g[1:-1].encode("latin-1", "backslashreplace").decode("unicode_escape")
+                if len(g.encode("utf-8", "surrogatepass")) > 4096 or g.count("/") >= 256:
+                    raise errors.ScanBounded(g, PATCH_PATH_LIMIT)
                 parts = g.split("/")
                 for k in range(len(parts)):  # every -pN strip level
+                    secret_scan._check_time(_deadline(), g)
                     for d in dirs:
+                        secret_scan._check_time(_deadline(), g)  # per value too (0025 S13)
                         rel = _rel(root, "/".join(filter(None, [d] + parts[k:])), cwd)
                         if rel and _aiops_protected(rel):
                             return "aiops"
@@ -1386,14 +1614,14 @@ def _incoming_archive(name, args, cwd, root, links=None, written=(), opaque=Fals
             if _dest_guarded(root, _rel(root, d, cwd)):
                 return f"`{name}` reads an archive that can't be inspected ({archive or 'no archive named'})"
         return None
-    real_root = os.path.realpath(str(root))
+    real_root = _realpath(str(root))
     for d in dests:
         base = _rel(root, d, cwd)
         landed = []
         for m in members:
             rel = posixpath.join(base, m)
             landed.append(rel)
-            real = os.path.realpath(os.path.join(real_root, rel))  # through symlinks already in the repo
+            real = _realpath(os.path.join(real_root, rel))  # through symlinks already in the repo
             if real.startswith(real_root + "/"):
                 landed.append(os.path.relpath(real, real_root))
         hit = _incoming_problem(root, landed)
@@ -1679,11 +1907,23 @@ def _secret_template(rel):
     return name in (".env.example", ".env.sample", ".env.template") or name.endswith(".pub")
 
 
+_SUBSTITUTED = contextvars.ContextVar("_SUBSTITUTED", default=None)  # [bytes added], one per pre-bash call (0025 S16)
+SUBSTITUTED_CALL_BYTES = 1 << 20
+SUBSTITUTED_CALL_LIMIT = "1 MiB of substituted variables per call"
+_PATH_DIRS = contextvars.ContextVar("_PATH_DIRS", default=None)  # {PATH: dirs}, one per pre-bash call (0025 S10)
+
+
 def _writable_path_dirs():
+    cache = _PATH_DIRS.get()
+    path = os.environ.get("PATH", "")
+    if cache is not None and path in cache:  # an access() and a realpath per PATH entry: once per call, not per target
+        return list(cache[path])
     out = []
-    for d in os.environ.get("PATH", "").split(os.pathsep):
+    for d in path.split(os.pathsep):
         if d and os.path.isabs(d) and os.access(d, os.W_OK):
-            out.append(os.path.realpath(d))
+            out.append(_realpath(d))
+    if cache is not None:
+        cache[path] = tuple(out)
     return out
 
 
@@ -1691,9 +1931,9 @@ def _toolchain_path(p, root):
     """Shell startup files, git's global config, installed plugins (defaults/toolchain-paths), ~/bin and every
     user-writable PATH directory: an agent's write there runs inside the human's next approval. The target is
     resolved (symlinks, `..`) and also probed as a directory (`cp x ~/.local/bin/`, `cp x ~/.config/fish`)."""
-    real = os.path.realpath(str(p))
+    real = _realpath(str(p))
     probes = [real, real + "/x"]  # a directory target, existing or not, counts as inside
-    homebin = os.path.realpath(str(Path.home() / "bin"))
+    homebin = _realpath(str(Path.home() / "bin"))
     dirs = _writable_path_dirs() + [homebin]
     return any(
         glob_hit(q, globs(root, "toolchain-paths")) or any(q == d or q.startswith(d + "/") for d in dirs)
@@ -1723,12 +1963,12 @@ def _rewrites_tree_from_rev(sub, rest):
 
 def _in_plugin(target, cwd, root):
     """True for a write into the installed plugin (not when the project *is* the plugin checkout)."""
-    if PLUGIN_ROOT.resolve() == root.resolve():
+    if _resolved(PLUGIN_ROOT) == _resolved(root):
         return False
     p = Path(target).expanduser()
     p = (Path(cwd) / p) if not p.is_absolute() else p
     try:
-        p.resolve().relative_to(PLUGIN_ROOT.resolve())
+        _resolved(p).relative_to(_resolved(PLUGIN_ROOT))
         return True
     except ValueError:
         return False
@@ -1916,37 +2156,77 @@ def _find_only_empty_dirs(args):
 
 
 def _find_name_filters(args):
-    """[(test, pattern)] for -name/-iname/-path/-ipath/-wholename tests."""
-    return [
+    """[(test, pattern)] for -name/-iname/-path/-ipath/-wholename tests; more than FIND_TESTS block (0025 S16: both
+    find checks match every test against every entry)."""
+    tests = [
         (a, args[i + 1])
         for i, a in enumerate(args[:-1])
         if a in ("-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename")
     ]
+    if len(tests) > FIND_TESTS:
+        raise errors.ScanBounded(" ".join(args)[:80], FIND_TESTS_LIMIT)
+    return tests
+
+
+GIT_FAILED = "a failed git lookup"
+
+
+def _git_bounded(root, *args, word="git", strict=False):
+    """stdout of `git args` in root under the call's deadline (0025 R-1): the time left is git's timeout (10 s outside a
+    call, as machine.git), and running out raises ScanBounded naming `word`. Any other failure is None, machine.git's
+    meaning, unless `strict` (the `ls-files` lookups, 0025 S11): then a failure (an OSError such as E2BIG, a non-zero
+    exit) raises ScanBounded too, and only a root that isn't a git work tree still reads as None, "nothing tracked"."""
+    dl = _deadline()
+    left = 10 if dl is None else dl - secret_scan._now()
+    if left <= 0:
+        raise errors.ScanBounded(word, secret_scan.TIME_LIMIT)
+    try:
+        r = subprocess.run([GIT, *args], cwd=root, capture_output=True, text=True, timeout=left)
+    except subprocess.TimeoutExpired:
+        raise errors.ScanBounded(word, secret_scan.TIME_LIMIT) from None
+    except OSError:
+        r = None
+    if r is not None and r.returncode == 0:
+        return r.stdout.strip()
+    if strict and _git_bounded(root, "rev-parse", "--is-inside-work-tree", word=word) == "true":
+        raise errors.ScanBounded(word, GIT_FAILED)
+    return None
 
 
 def _protected_files_under(root, rel):
-    """Existing protected files (protected-paths globs) and git-tracked protected or secret files under rel."""
-    from glob import glob as _glob
-
+    """Existing protected files (protected-paths globs) and git-tracked protected or secret files under rel. Every
+    listing is bounded (0025 R-1): a glob by the walker, its literal prefix by one tree walk (65,536 entries, no
+    2,000-directory cut), git by the call's deadline."""
     prefix = "" if rel in ("", ".") else rel.rstrip("/") + "/"
     pglobs, sglobs = globs(root, "protected-paths"), globs(root, "secret-paths")
     found = set()
     for g, why in pglobs:
         if not (g.startswith(prefix) or not prefix):
             continue
-        for f in _glob(str(Path(root) / g), recursive=True):
+        full = str(Path(root) / g)
+        if not GLOB_CHARS.search(g):
+            hits = [full] if os.path.lexists(full) else []
+        else:
+            hits = secret_scan._walk(full, secret_scan.LIST_ENTRIES, _deadline(), word=g)
+            if "**" in g:  # glob(recursive=True): `**` also matches zero or more directories
+                hits += secret_scan._walk(full.replace("**/", ""), secret_scan.LIST_ENTRIES, _deadline(), word=g)
+        for f in hits:
             found.add(Path(f).relative_to(root).as_posix())
-        lit = re.split(r"[*?\[]", g, 1)[0].rsplit("/", 1)[0] if re.search(r"[*?\[]", g) else ""
+        lit = re.split(r"[*?\[]", g, maxsplit=1)[0].rsplit("/", 1)[0] if GLOB_CHARS.search(g) else ""
         base = Path(root) / lit
+        flat = [(g, why), (g.replace("**/", ""), why)] if "**" in g else [(g, why)]
         if lit and base.is_dir():  # a bash-style * crosses /: walk the literal prefix
-            for n, (dirpath, _dirs, fnames) in enumerate(os.walk(base)):
-                if n > 2000:
-                    break
-                for fn in fnames:
-                    rel_f = (Path(dirpath) / fn).relative_to(root).as_posix()
-                    if glob_hit(rel_f, [(g, why)]):
-                        found.add(rel_f)
-    for f in filter(None, (git(root, "ls-files", "-z", "--", rel or ".") or "").split("\0")):
+            for r, is_dir in secret_scan._tree(base, None, _deadline(), word=g):
+                rel_f = f"{lit}/{r}"
+                if glob_hit(rel_f, flat) and (not is_dir or "**" in g):
+                    found.add(rel_f)
+        elif not lit and "**" in g:  # `**/x`: glob's `**` at any depth, from the root (0025 S11), as glob(recursive)
+            for r, _is_dir in secret_scan._tree(Path(root), None, _deadline(), word=g, globbing=True):
+                if glob_hit(r, flat):
+                    found.add(r)
+    for f in filter(
+        None, (_git_bounded(root, "ls-files", "-z", "--", rel or ".", word=rel or ".", strict=True) or "").split("\0")
+    ):
         if glob_hit(f, pglobs) or (not _secret_template(f) and glob_hit(f, sglobs)):
             found.add(f)
     return sorted(found)
@@ -1956,8 +2236,8 @@ def _find_hits_protected(args, cwd, root):
     """A filtered find that deletes: the first protected file under its roots that a name/path test would reach."""
     if not _find_deletes(args) or _find_negated(args):  # negated tests: delete_targets judges the tree
         return None
-    tests = _find_name_filters(args)
-    for r in _find_roots(args):
+    tests = [(t, pat.lower() if t.startswith("-i") else pat, t.startswith("-i")) for t, pat in _find_name_filters(args)]
+    for r in _find_roots(args):  # each -i* pattern lowered once, outside the file loop (0025 S16)
         rel = _rel(root, r, cwd)
         if rel is None:
             continue
@@ -1969,8 +2249,8 @@ def _find_hits_protected(args, cwd, root):
             if str(p) != "." and str(p).startswith(rel.rstrip("/")) or (rel in ("", ".") and str(p) != ".")
         }  # `-name .github -exec rm -rf`: the directories too
         for f in files + sorted(str(d) for d in dirs):
-            for t, pat in tests:
-                ci = t.startswith("-i")
+            secret_scan._check_time(_deadline(), f)  # per file (0025 S16)
+            for t, pat, ci in tests:
                 subject = f.rsplit("/", 1)[-1] if t in ("-name", "-iname") else f"./{f}"
                 if _fnmatch(subject, pat, ci) or (t not in ("-name", "-iname") and _fnmatch(f, pat, ci)):
                     return f
@@ -1989,34 +2269,79 @@ def _via_links(target, cwd, links):
     return target
 
 
-def _contains_protected(root, target, cwd):
-    """Why deleting the directory `target` is refused (G-FILE-05), else None: it is the repo, a directory above it or
-    above home, or a directory with a protected-paths glob or a git-tracked protected or secret file under it.
-    Untracked trees (node_modules, build output) are never walked; `rm link` (no trailing slash) is fine."""
+def _dir_rel(root, target, cwd):
+    """(why, rel) for deleting `target`: `why` when it is the repo, a directory above it or above home; else `rel`,
+    its path in the repo when it is a directory there (the only case `_contains_protected` lists), else None."""
     raw = Path(os.path.expanduser(str(target)))
     raw = raw if raw.is_absolute() else Path(cwd) / raw
     if not str(target).endswith("/") and raw.is_symlink():
-        return None  # `rm link` removes the link, not what it points to
-    p = Path(os.path.realpath(str(raw)))
-    real_root = Path(os.path.realpath(str(root)))
+        return None, None  # `rm link` removes the link, not what it points to
+    p = Path(_realpath(str(raw)))
+    real_root = Path(_realpath(str(root)))
     if p == real_root or p in real_root.parents:
-        return f"'{target}' is the repository itself or a directory above it"
-    home = Path(os.path.realpath(str(Path.home())))
+        return f"'{target}' is the repository itself or a directory above it", None
+    home = Path(_realpath(str(Path.home())))
     if p == home or p in home.parents:  # ~/.ssh, the global git config, the installed plugin
-        return f"'{target}' is your home directory or a directory above it"
+        return f"'{target}' is your home directory or a directory above it", None
     try:
         rel = p.relative_to(real_root).as_posix()
     except ValueError:
-        return None
-    if not p.is_dir():
-        return None
+        return None, None
+    return None, (rel if p.is_dir() else None)
+
+
+SUBSTITUTED_LIMIT = f"{MAX_COMMAND_BYTES:,} bytes of substituted variables"
+PATHSPEC_MAGIC_RE = re.compile(r"[*?\[]|^:")
+LS_FILES_CHUNK = secret_scan.SCAN_ENTRIES  # one glob's expansion fits in one lookup (0025 S4)
+LS_FILES_BYTES = 65536  # and its pathspecs in 64 KB, far under ARG_MAX (0025 S11: E2BIG was read as nothing tracked)
+
+
+def _tracked_under(root, rels):
+    """{rel: the tracked files under it, in git's order} for directory rels, from one `git ls-files` per 1,024 of them
+    under the call's deadline (0025 R-1). A rel with pathspec magic is looked up alone, as before."""
+    import bisect
+
+    plain = sorted({r for r in rels if not PATHSPEC_MAGIC_RE.search(r)})
+    out, chunks = {}, []
+    for r in plain:  # at most 1,024 rels and 65,536 bytes of them per call, far under ARG_MAX (0025 S11)
+        size = len(r.encode("utf-8", "surrogateescape")) + 1
+        if not chunks or len(chunks[-1][0]) >= LS_FILES_CHUNK or chunks[-1][1] + size > LS_FILES_BYTES:
+            chunks.append(([], 0))
+        chunks[-1] = (chunks[-1][0] + [r], chunks[-1][1] + size)
+    for chunk, _size in chunks:
+        files = [
+            f
+            for f in (_git_bounded(root, "ls-files", "-z", "--", *chunk, word=chunk[0], strict=True) or "").split("\0")
+            if f
+        ]
+        files.sort()  # code point order is UTF-8 byte order, git's
+        for r in chunk:
+            lo, hi = bisect.bisect_left(files, r + "/"), bisect.bisect_left(files, r + "0")  # "0" follows "/"
+            out[r] = files[lo:hi]
+    for r in set(rels) - set(plain):
+        found = _git_bounded(root, "ls-files", "-z", "--", r, word=r, strict=True) or ""
+        out[r] = [f for f in found.split("\0") if f]
+    return out
+
+
+def _contains_protected(root, target, cwd, tracked=None):
+    """Why deleting the directory `target` is refused (G-FILE-05), else None: it is the repo, a directory above it or
+    above home, or a directory with a protected-paths glob or a git-tracked protected or secret file under it.
+    Untracked trees (node_modules, build output) are never walked; `rm link` (no trailing slash) is fine. `tracked`
+    ({rel: files}, `_tracked_under`) holds the segment's one git lookup; a rel missing from it is looked up alone."""
+    why, rel = _dir_rel(root, target, cwd)
+    if why or rel is None:
+        return why
     prefix = rel.rstrip("/") + "/"
     pglobs, sglobs = globs(root, "protected-paths"), globs(root, "secret-paths")
     hit = next((g for g, _ in pglobs if g.startswith(prefix)), None)
     if hit:
         return f"'{rel}' contains a protected path ({hit})"
-    tracked = (git(root, "ls-files", "-z", "--", rel) or "").split("\0")
-    for f in filter(None, tracked):
+    if tracked is not None and rel in tracked:
+        files = tracked[rel]
+    else:
+        files = (_git_bounded(root, "ls-files", "-z", "--", rel, word=rel, strict=True) or "").split("\0")
+    for f in filter(None, files):
         if glob_hit(f, pglobs):
             return f"'{rel}' contains the protected file '{f}'"
         if not _secret_template(f) and glob_hit(f, sglobs):
@@ -2030,17 +2355,36 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
     of signing keys, and nesting."""
     assigned = {}
     dirstack, links, written, refs_moved, sticky_config_env, opaque = [], {}, set(), False, False, False
-    tar_env = False
+    tar_env, seen_segment = False, False
     start_cwd = cwd
     for words, redirs in scoped_segments(tokenize(PWD_RE.sub(lambda _m: shlex.quote(str(cwd)), cmd))):
         if redirs is None:  # subshell scopes are not applied: cd and assignments persist, as on main (a `)`
             if words == RESET:  # bash keeps inside a word fooled every scoped reading; 0005 review round 9).
                 cwd, dirstack, assigned, links = start_cwd, [], {}, {}  # A new reading starts afresh: state that
             continue  # weakens a check is reset, state that only adds blocks persists
+        if seen_segment:  # every later segment (0025 S16); the first comes straight after the regex pass, whose
+            secret_scan._check_time(_deadline(), " ".join(words)[:80] or "cd")  # residual cost isn't a chain's
+        seen_segment = True
         config_env = sticky_config_env or any(GIT_CONFIG_ENV_RE.match(w) for w in words)
-        words, redirs = (
-            [VAR_RE.sub(lambda m: assigned.get(m[1] or m[2], m[0]), w) for w in ws] for ws in (words, redirs)
-        )
+        total = 0  # `d=$d$d` doubles a word per segment (0025 S10): a segment's words stay within the command cap,
+
+        def substituted(w):  # counted in bytes as each is built (0025 S14), so `rm $b $b …` stops at the first
+            nonlocal total
+            if "$" not in w:
+                out = w
+            else:
+                out = VAR_RE.sub(lambda m: assigned.get(m[1] or m[2], m[0]), w)
+                call = _SUBSTITUTED.get()  # across segments and nested readings too (0025 S16)
+                if call is not None and len(out) > len(w):
+                    call[0] += len(out.encode("utf-8", "surrogatepass")) - len(w.encode("utf-8", "surrogatepass"))
+                    if call[0] > SUBSTITUTED_CALL_BYTES:
+                        raise errors.ScanBounded(out[:80], SUBSTITUTED_CALL_LIMIT)
+            total += len(out.encode("utf-8", "surrogatepass"))
+            if total > MAX_COMMAND_BYTES:
+                raise errors.ScanBounded(out[:80], SUBSTITUTED_LIMIT)
+            return out
+
+        words, redirs = ([substituted(w) for w in ws] for ws in (words, redirs))
         extra_targets, prior_written = [], set(written)  # only earlier segments count for time of check
         seg_tar_env = any(w.startswith("TAR_OPTIONS=") for w in words)
         for w in words:  # GIT_EDITOR=… git commit: the variable runs a command
@@ -2064,6 +2408,8 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
         words = _strip_prefix(words)
         if words and words[0] in ("cd", "pushd"):
             dest = next((a for a in words[1:] if not a.startswith("-")), "~")
+            if len(os.fsencode(str(cwd))) + 1 + len(os.fsencode(dest)) >= PATH_BYTES:  # before the join (0025 S16)
+                raise errors.ScanBounded(dest[:80], PATH_LIMIT)
             if words[0] == "pushd":
                 dirstack.append(cwd)
             cwd = Path(dest).expanduser() if Path(dest).expanduser().is_absolute() else cwd / dest
@@ -2179,11 +2525,23 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                     "narrow the find so it skips protected paths; a human removes protected files.",
                 )
         if gates:
+            judged = []
             for t in (e for t in delete_targets(words) for e in _expand(_via_links(t, cwd, links), cwd)):
+                secret_scan._check_time(_deadline(), t)  # per target, after its walk (0025 S10)
                 rel = _rel(root, t, cwd)
                 if rel is not None and (_aiops_protected(rel) or rel == ".git" or rel.startswith(".git/")):
                     continue  # the .aiops / .git rules below name it more precisely
-                hit = _contains_protected(root, t, cwd)
+                judged.append(t)
+            dir_rels = []
+            for t in judged:  # the deadline per target here too (0025 S14)
+                secret_scan._check_time(_deadline(), t)
+                r = _dir_rel(root, t, cwd)[1]
+                if r is not None:
+                    dir_rels.append(r)
+            tracked = _tracked_under(root, dir_rels) if len(dir_rels) > 1 else None  # one lookup per segment
+            for t in judged:
+                secret_scan._check_time(_deadline(), t)
+                hit = _contains_protected(root, t, cwd, tracked)
                 if hit and words[0] == "find" and _find_negated(words[1:]):
                     return _block(
                         "G-FILE-05",
@@ -2212,6 +2570,7 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
         if words:
             targets += [_via_links(d, cwd, links) for d in _extract_dirs(Path(words[0]).name, words[1:])]
         for t in targets:
+            secret_scan._check_time(_deadline(), t)  # per target, after its walk (0025 S10)
             if t.startswith("/dev/"):
                 continue
             if _in_plugin(t, cwd, root):

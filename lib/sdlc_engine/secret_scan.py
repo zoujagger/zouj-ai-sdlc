@@ -7,7 +7,8 @@ Stdlib only, no engine state: in-process, called by the rules (0023 S13: the std
 
 Bounded (0023 R-8): a glob word is expanded by `_walk`, which stops after 1,024 directory entries traversed per glob,
 and the walk and `ancestor_hit`'s listings read the call's deadline (the lists' clock, `ListSet.started` + 5 s) on
-every entry; either limit raises `errors.ScanBounded`, which the rules render as G-FAIL-03. Every redirect target is
+every entry; a listing stops after 65,536 entries (0025 R-4); each listing is checked in code point order; every limit
+raises `errors.ScanBounded`, which the rules render as G-FAIL-03. Every redirect target is
 expanded the same way, a harmless command's too, but only for the bound: it is no read by itself (0023 S19).
 """
 
@@ -43,6 +44,8 @@ TEMPLATES = (".env.example", ".env.sample", ".env.template")
 SCAN_ENTRIES = 1024  # directory entries traversed per glob word (0023 R-8)
 SCAN_SECONDS = 5  # per call, from ListSet.started: ends before the lists' 10 s deadline
 ENTRY_LIMIT = "1,024 directory entries"
+LIST_ENTRIES = 65536  # directory entries per listing or tree walk (0025 R-1, R-4)
+LIST_LIMIT = "65,536 directory entries"
 TIME_LIMIT = "5 s"
 _now = time.monotonic  # the clock ListSet's deadline reads
 FIND_READS = {"-exec", "-execdir", "-ok", "-okdir", "-print0", "-fprint", "-fprint0", "-fprintf", "-fls"}
@@ -99,14 +102,18 @@ def _check_time(deadline, word):
 
 def ancestor_hit(path, root, pats, files=False, deadline=None, word=None):
     """A secret directory (or, with files=True, a secret file) directly inside directory `path`. The deadline is read
-    before every entry (`word` is what a ScanBounded names, default `path`). The entries are read first and checked
-    in name order, so the secret named is the first by name, not the first the filesystem lists (`os.scandir` order
-    differs between filesystems: 0023, PR #45 CI)."""
-    entries = []
+    before every entry (`word` is what a ScanBounded names, default `path`), and every entry the listing yields counts
+    against LIST_ENTRIES (0025 R-4). The entries are read first and checked in name order (code point order), so the
+    secret named is the first by name, not the first the filesystem lists (`os.scandir` order differs between
+    filesystems: 0023, PR #45 CI)."""
+    entries, left = [], LIST_ENTRIES
     try:
         with os.scandir(path) as it:
             for e in it:
                 _check_time(deadline, path if word is None else word)
+                left -= 1
+                if left < 0:
+                    raise errors.ScanBounded(path if word is None else word, _list_limit())
                 try:
                     if files or e.is_dir(follow_symlinks=False):
                         entries.append(e)
@@ -137,7 +144,7 @@ def _walk(pattern, budget=SCAN_ENTRIES, deadline=None, word=None):
                     _check_time(deadline, word)
                     left[0] -= 1
                     if left[0] < 0:
-                        raise errors.ScanBounded(word, ENTRY_LIMIT)
+                        raise errors.ScanBounded(word, f"{budget:,} directory entries")  # its own budget (0025 S12)
                     try:
                         if not dironly or entry.is_dir():
                             out.append(entry.name)
@@ -170,6 +177,51 @@ def _walk(pattern, budget=SCAN_ENTRIES, deadline=None, word=None):
         return out
 
     return walk(pattern, False)
+
+
+def _list_limit():
+    """The listing limit's text, from the constant at raise time (a patched constant names itself)."""
+    return f"{LIST_ENTRIES:,} directory entries"
+
+
+def _tree(base, budget=None, deadline=None, word=None, globbing=False):
+    """`(relpath, is_dir)` for everything below directory `base`, as `os.walk(base)` sees it (0025 R-1): a symlinked
+    directory is listed but not entered, an unreadable directory is skipped, each directory in name order. Every entry
+    counts against `budget` (default LIST_ENTRIES) after the deadline is read; past either, ScanBounded names `word`
+    (default `base`). With `globbing`, it enters directories as `glob`'s `**` does (0025 S11): not a hidden one, and a
+    symlinked one too, unless it leads back to a directory above it (a loop)."""
+    word = base if word is None else word
+    left = LIST_ENTRIES if budget is None else budget
+    limit = f"{left:,} directory entries"
+    stack = [("", str(base), (os.path.realpath(str(base)),) if globbing else ())]
+    while stack:
+        rel, path, above = stack.pop()
+        entries = []
+        try:
+            with os.scandir(path) as it:
+                for e in it:
+                    _check_time(deadline, word)
+                    left -= 1
+                    if left < 0:
+                        raise errors.ScanBounded(word, limit)
+                    entries.append(e)
+        except OSError:
+            continue
+        below = []
+        for e in sorted(entries, key=lambda e: e.name):
+            try:
+                is_dir = e.is_dir()
+                enter = is_dir and not e.is_symlink()
+                real = os.path.realpath(e.path) if globbing and is_dir else None
+                if real is not None:
+                    enter = not e.name.startswith(".") and real not in above
+            except OSError:
+                is_dir = enter = False
+            name = f"{rel}/{e.name}" if rel else e.name
+            yield name, is_dir
+            if enter:
+                below.append((name, e.path, above + (real,) if globbing else ()))
+        stack += reversed(below)
 
 
 def _home(text, home):
@@ -327,8 +379,8 @@ def check_search(ti, root, pats=None, home=None, deadline=None):
 
 
 BOUNDED_PROCEDURE = (
-    "narrow the glob or the search path (the scan walks at most 1,024 directory entries per glob, within 5 s per "
-    "call), or name the files."
+    "narrow the glob or the search path (a glob is walked for at most 1,024 directory entries and a listing for at "
+    "most 65,536, within 5 s per call), or name the files."
 )
 
 

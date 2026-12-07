@@ -834,6 +834,67 @@ class ScanBounds(unittest.TestCase):
         # a small search outside the repo is still allowed in time
         self.assertRule(self.call("search", [(str(far), "search-root")]), None)
 
+    def test_listing_entry_cap(self):
+        """0025 S5 (R-4, AC-3): `ancestor_hit` counts every entry a listing yields; past LIST_ENTRIES a Grep or a Glob
+        on that root blocks with G-FAIL-03 naming the path and the limit, which names itself from the constant."""
+        import os
+        from types import SimpleNamespace
+        from unittest import mock
+
+        ss = self.scan()
+        root = self.home / "wide"
+        root.mkdir()
+        for i in range(100):
+            (root / f"f{i:03}").write_text("")
+        searches = ([(str(root), "search-root")], [(str(root), "search-root"), ("*", "glob")])  # Grep, Glob
+        with mock.patch.object(ss, "LIST_ENTRIES", 100):
+            for tool_paths in searches:
+                self.assertRule(self.call("search", tool_paths), None)  # 100 entries: allowed
+            (root / "one-more").write_text("")
+            for tool_paths in searches:
+                with self.subTest(paths=tool_paths):
+                    d = self.call("search", tool_paths)
+                    self.assertRule(d, "G-FAIL-03")
+                    self.assertIn(str(root), d.reason)
+                    self.assertIn("100 directory entries", d.reason)
+        real = os.scandir
+        fake = [SimpleNamespace(name=f"n{i}", path=f"/x/n{i}", is_dir=lambda follow_symlinks=True: False)
+                for i in range(65537)]  # fmt: skip
+
+        class Stub:
+            def __init__(self, path="."):
+                self.it = iter(fake) if str(path) == str(root) else real(path)
+
+            def __enter__(self):
+                return self.it
+
+            def __exit__(self, *a):
+                return False
+
+        with mock.patch.object(ss.os, "scandir", Stub):
+            d = self.call("search", searches[0])
+        self.assertRule(d, "G-FAIL-03")
+        self.assertIn("65,536 directory entries", d.reason)
+
+    def test_walk_names_its_budget(self):
+        """0025 S12 (review round 1): `_walk` names the limit it was given, the listing's 65,536 entries when the gate
+        guard walks a protected glob with LIST_ENTRIES, not always the glob's 1,024."""
+        from unittest import mock
+
+        from sdlc_engine.core import errors
+
+        ss = self.scan()
+        root = self.home / "wide"
+        root.mkdir()
+        for i in range(1100):
+            (root / f"f{i:04}").write_text("")
+        with self.assertRaises(errors.ScanBounded) as e:
+            ss._walk(str(root / "*"), ss.SCAN_ENTRIES)
+        self.assertEqual(e.exception.limit, "1,024 directory entries")
+        with mock.patch.object(ss, "LIST_ENTRIES", 1000), self.assertRaises(errors.ScanBounded) as e:
+            ss._walk(str(root / "*"), ss.LIST_ENTRIES)
+        self.assertEqual(e.exception.limit, "1,000 directory entries")
+
 
 class Adapter(unittest.TestCase):
     """S7 (AC-2, AC-3): the Claude Code adapter: hook JSON → ToolCall → decide() → exit status and stderr. 0023 S7
@@ -1656,7 +1717,6 @@ class TestsRule(unittest.TestCase):
         self.assertGreater(n, 40)
 
 
-BASH_SH = ROOT / "hooks" / "guard-bash.sh"
 BASH_NAMES = (
     "re_rm_root", "re_force_push", "re_push_main", "re_history", "re_bypass", "re_pipe_sh", "re_cred_print",
     "re_dump_env", "re_dump_env_cmd", "re_environ", "re_environ_word", "re_environ_path", "re_proc_ctx", "re_env_glob",
@@ -1764,39 +1824,6 @@ def _growth_forms(a, b, size):
     return ((a + b) * (size // len(a + b)), a * (size // 2 // len(a)) + b * (size // 2 // len(b)))
 
 
-def _script_text(path, marker):
-    """The text of the bash guard at `path` from the work tree while it still has `marker` (its definitions), else
-    from main or origin/main (0023 S8 replaced the scripts with adapters); None if none of them has it."""
-    import subprocess
-
-    src = path.read_text() if path.exists() else ""
-    if marker in src:
-        return src
-    for ref in ("main", "origin/main"):
-        r = subprocess.run(["git", "-C", str(ROOT), "show", f"{ref}:{path.relative_to(ROOT).as_posix()}"], capture_output=True, text=True, check=False)
-        if r.returncode == 0 and marker in r.stdout:
-            return r.stdout
-    return None
-
-
-def _script_definitions():
-    """The regex variables as bash itself sets them from guard-bash.sh's definitions (the work tree's while it has
-    them, else main's: S8 replaces the script with an adapter), in the script's order; None if neither is there."""
-    import subprocess
-
-    src = _script_text(BASH_SH, "\nre_rm_root=")
-    if src is None:
-        return None
-    lines = src.splitlines()
-    start = next(i for i, line in enumerate(lines) if line.startswith("S='"))
-    end = next(i for i, line in enumerate(lines) if line.startswith("re_write_op="))
-    defs = "\n".join(lines[start : end + 1])
-    names = [line.split("=", 1)[0] for line in lines[start : end + 1] if line.startswith("re_")]
-    script = defs + '\nfor v in "$@"; do printf "%s\\0" "${!v}"; done'
-    r = subprocess.run(["bash", "-c", script, "_", *names], capture_output=True, check=True)
-    return dict(zip(names, r.stdout.decode().split("\0")))
-
-
 class BashRule(helpers.LockWork, unittest.TestCase):
     """0023 S6 (AC-1, AC-3, R-2): guard-bash's rule in the core: the same normalisations, the 21 patterns in the script's
     order (each proven equal to bash's `[[ =~ ]]`), the secret scan in-process with the call's lists, home and clock,
@@ -1838,14 +1865,6 @@ class BashRule(helpers.LockWork, unittest.TestCase):
 
     def test_port_has_the_key(self):
         self.assertEqual(port.RULES[("guard-bash", "shell")], "bash")
-
-    def test_constants_are_the_scripts_values(self):
-        defs = _script_definitions()
-        if defs is None:
-            self.skipTest("no guard-bash.sh with its definitions (work tree, main or origin/main)")
-        self.assertEqual(tuple(defs), BASH_NAMES)  # the script's order
-        self.assertEqual(self.bash.REGEXES, defs)
-        self.assertEqual(tuple(self.bash.REGEXES), BASH_NAMES)
 
     def corpus_lines(self):
         import json
@@ -2245,7 +2264,8 @@ class BashRule(helpers.LockWork, unittest.TestCase):
         """0023 S16 (review HIGH 1): every constant, on two-unit repeats of its literal tokens and its gap classes'
         characters (and the review's `gcloud auth `×k + `print-`×2k), at 4 KB; its three slowest take at 8 KB at most
         5× their 4 KB time (a quadratic pattern gives 4×, a cubic one 8×; up to three retries, best of three, past a
-        loaded host's noise) and under 0.5 s. What is fast at 4 KB (under 1 ms) can't outgrow the 64 KB bound."""
+        loaded host's noise). What is fast at 4 KB (under 1 ms) can't outgrow the 64 KB bound. 0025 S6 (R-7): no
+        absolute ceiling, only the ratio."""
         import time
 
         def took(fn, s, k=1):
@@ -2278,11 +2298,11 @@ class BashRule(helpers.LockWork, unittest.TestCase):
                 measured += 1
                 s4, s8 = _growth_forms(a, b, 4096)[i], _growth_forms(a, b, 8192)[i]
                 d8 = took(fn, s8)
-                for _ in range(3 if 5 * max(d4, 0.001) < d8 < 0.5 else 0):
+                for _ in range(3 if 5 * max(d4, 0.001) < d8 else 0):
                     d8, d4 = took(fn, s8, 3), took(fn, s4, 3)
                     if d8 <= 5 * max(d4, 0.001):
                         break
-                if d8 >= 0.5 or d8 > 5 * max(d4, 0.001):
+                if d8 > 5 * max(d4, 0.001):
                     slow.append(f"{name} {a!r}+{b!r} form {i}: 4 KB {d4:.3f} s, 8 KB {d8:.3f} s")
         self.assertGreater(n, 1000)
         self.assertGreater(measured, 15)  # the quadratic ones (git push, curl, /proc/, tar, …) reach the 8 KB check
@@ -2342,8 +2362,9 @@ class BashRule(helpers.LockWork, unittest.TestCase):
     def test_listing_order_is_canonical(self):
         """0023 (PR #45 CI): the secret a block names doesn't depend on the order the filesystem lists a directory.
         `os.scandir` order is the filesystem's (WSL named `id.pem`, CI's ext4 `.env/` for bash-113/114/136), so the
-        scan sorts each listing by name (bytes, as bash's glob under `LC_ALL=C`) and the first secret in that order is
-        named: `ancestor_hit` (rg's hidden-file forms, a recursive read) and the glob walk (`cat *`)."""
+        scan sorts each listing by name (code point order, as bash's glob under `LC_ALL=C`) and the first secret in
+        that order is named: `ancestor_hit` (rg's hidden-file forms, a recursive read) and the glob walk (`cat *`).
+        0025 S5 (R-5): also guard-read's Grep and Glob, and the gate guard's G-FILE-05 (`rm -rf b*`)."""
         import os
         from unittest import mock
 
@@ -2384,6 +2405,41 @@ class BashRule(helpers.LockWork, unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertEqual(got[False], got[True])
                 self.assertIn(named, got[False])
+        # 0025 S5 (R-5): guard-read's Grep and Glob outside the repo (ancestor_hit) and the gate guard's G-FILE-05
+        far = fx.home / "o"
+        (far / ".aws").mkdir(parents=True)
+        (far / ".ssh").mkdir()
+        for tool, tool_paths in (("Grep", [(str(far), "search-root")]), ("Glob", [(str(far), "search-root"), ("*", "glob")])):
+            got = {}
+            for backwards in (False, True):
+                c = model.ToolCall(
+                    action="search", paths=tuple(model.PathArg(v, r) for v, r in tool_paths), content="",
+                    cwd=str(fx.root), project_root=str(fx.root), plugin_root=str(ROOT), home=str(fx.home),
+                    path_dirs=(), hook="guard-read", tool=tool,
+                )  # fmt: skip
+                with mock.patch.object(secret_scan.os, "scandir", lambda p=".", b=backwards: Listing(p, b)):
+                    got[backwards] = port.decide(c).message()
+            with self.subTest(tool=tool):
+                self.assertEqual(got[False], got[True])
+                self.assertIn(".aws/", got[False])
+        repo = helpers.RepoCase()  # a state-4 repo for the gate guard (engine.sh pre-bash, in-process)
+        repo.setUp()
+        try:
+            from sdlc_engine import guards
+
+            repo.to_execution()
+            (repo.root / ".aiops" / "config" / "protected-paths").write_text("b1/p one\nb2/p two\n")
+            for d in ("b1", "b2"):
+                (repo.root / d).mkdir()
+            os.environ["CLAUDE_PROJECT_DIR"] = str(repo.root)
+            got = {}
+            for backwards in (False, True):  # glob and _walk both call os.scandir
+                with mock.patch("os.scandir", lambda p=".", b=backwards: Listing(p, b)):
+                    got[backwards] = guards.check_bash(repo.hook_input("Bash", command="rm -rf b*")) or ""
+            self.assertEqual(got[False], got[True])
+            self.assertIn("'b1' contains a protected path (b1/p)", got[False])
+        finally:
+            repo.tearDown()
 
     def test_gcloud_equals_bash(self):
         """0023 S16: the gcloud alternative's linear scanner, and the whole re_cred_print as decide evaluates it, equal
@@ -2411,7 +2467,8 @@ class BashRule(helpers.LockWork, unittest.TestCase):
 
     def test_command_bound(self):
         """0023 S16 (R-11, stricter): a whitespace-folded command over 65,536 bytes is G-FAIL-05 before any pattern or
-        the secret scan runs (as guard-deploy's bound); one of 65,536 bytes is decided as before."""
+        the secret scan runs (as guard-deploy's bound); one of 65,536 bytes is decided as before. 0025 R-2 (stricter):
+        the raw command, as received, has the same cap, so a long run of whitespace no longer folds under it."""
         from unittest import mock
 
         from sdlc_engine import secret_scan
@@ -2424,12 +2481,14 @@ class BashRule(helpers.LockWork, unittest.TestCase):
             "rm -rf / ; echo " + "a" * 65536,  # the first pattern matches: the bound still comes first
             "echo " + "é" * 32766,  # 65,537 bytes in 32,771 characters
             "echo " + "a \t" * 32766,  # 98,303 bytes, folded to 65,537
+            "echo" + " \t" * 40000 + "x",  # 80,005 bytes raw, 6 once folded (0025 R-2)
+            "echo " + "a" * 65531 + "\n" * 9,  # 65,545 bytes raw (0025 R-2)
+            "echo x" + "\n" * 70000 + "y",  # a long run of newlines, 7 bytes folded (0025 R-2)
+            "cat <<E" + "\n" * 70000 + "E",  # the same with a heredoc marker (0025 R-2)
         )
         at = (
             ("echo " + "a" * 65531, None),
             ("rm -rf / ; echo " + "a" * 65520, "G-BASH-02"),
-            ("echo" + " \t" * 40000 + "x", None),  # 80,005 bytes, 6 once folded
-            ("echo " + "a" * 65531 + "\n" * 9, None),  # bash's `$(…)` drops the trailing newlines
         )
         for setup in ("plain", "init"):
             fx = self.fx(setup)
@@ -2486,6 +2545,274 @@ class BashRule(helpers.LockWork, unittest.TestCase):
                 fx.close()
         self.assertEqual(sorted(adapters), ["bash-237-init", "bash-237-plain", "bash-238-init", "bash-238-plain"])
         self.assertGreater(n, 540)
+
+
+class Prescan(unittest.TestCase):
+    """0025 S2 (R-3, R-6, AC-2): the heredoc pre-pass is linear in the command's size and gives 0.4.0's exact output
+    (`tests/prescan_oracle.py`) on the corpus, the tokenizer tests' literals and generated heredoc shapes. The growth
+    tests compare CPU time per doubling in a child, never an absolute time."""
+
+    TOKENIZER_CLASSES = ("TokenizerKeywords", "TokenizerRound5", "TokenizerRecheck", "ReviewRound6", "CommentsWhenLocked")
+    SIZES = (16000, 32000, 65000)
+
+    @staticmethod
+    def corpus_commands():
+        import json
+
+        out = []
+        for e in json.loads((ROOT / "tests" / "fixtures" / "guard-corpus.json").read_text()):
+            pl = e.get("payload")
+            ti = pl.get("tool_input") if isinstance(pl, dict) else None
+            if isinstance(ti, dict) and isinstance(ti.get("command"), str):
+                out.append(ti["command"])
+        return out
+
+    def tokenizer_literals(self):
+        import warnings
+
+        with warnings.catch_warnings():  # the file's own literals hold escapes such as "\;": not this test's concern
+            warnings.simplefilter("ignore", SyntaxWarning)
+            tree = ast.parse((ROOT / "tests" / "test_guards.py").read_text())
+        out = []
+        for node in tree.body:
+            if isinstance(node, ast.ClassDef) and node.name in self.TOKENIZER_CLASSES:
+                out += [n.value for n in ast.walk(node) if isinstance(n, ast.Constant) and isinstance(n.value, str)]
+        self.assertEqual(
+            {n.name for n in tree.body if isinstance(n, ast.ClassDef)} & set(self.TOKENIZER_CLASSES),
+            set(self.TOKENIZER_CLASSES),
+        )
+        return out
+
+    @staticmethod
+    def generated(count=5000, seed=25025):
+        import random
+
+        rnd = random.Random(seed)
+        names = ("E", "EOF", "X1", "")
+        markers = ("<<{d}", "<<-{d}", "<<'{d}'", '<<"{d}"', "<<\\{d}", "<< {d}")
+        wraps = ("{m}", "{m}", "{m}", "'{m}'", '"{m}"', "$'{m}'", "# {m}", "x{m}", "({m})", "$({m})")
+        body = (
+            "{d}", "  {d}", "\t{d}", "{d} ", "{d}x", "x", "", "\\", "a\\", "a\\\\", "a\\\\\\", "{d}\\", "\\{d}",
+            "'", '"', "# c", "a # '", "echo x", "$'q'", "{d}\\\\", "cat <<{d}", "  ", "\\\\",
+        )  # fmt: skip
+        out = []
+        for _ in range(count):
+            lines, used = [], []
+            for _m in range(rnd.randint(1, 4)):
+                d = rnd.choice(names)
+                used.append(d)
+                parts = [rnd.choice(wraps).format(m=rnd.choice(markers).format(d=d))]
+                if rnd.random() < 0.3:  # two on one line
+                    d2 = rnd.choice(names)
+                    used.append(d2)
+                    parts.append(rnd.choice(markers).format(d=d2))
+                lines.append("cat " + " ".join(parts) + rnd.choice(("", "", " > f", " | x", ";", " \\")))
+                for _b in range(rnd.randint(0, 6)):
+                    lines.append(rnd.choice(body).format(d=rnd.choice(used)))
+            out.append("\n".join(lines) + rnd.choice(("", "\n", "\nrm x")))
+        return out
+
+    def test_equals_the_old_prescan(self):
+        from prescan_oracle import old_prescan
+
+        from sdlc_engine import shell
+
+        groups = {
+            "corpus": self.corpus_commands(),
+            "literals": self.tokenizer_literals(),
+            "generated": self.generated(),
+        }
+        self.assertGreater(len(groups["corpus"]), 400)
+        self.assertGreater(len(groups["literals"]), 100)
+        bodies = sum(old_prescan(c) != c.replace("\\\n", "") for c in groups["generated"])
+        self.assertGreater(bodies, 1000)  # the generator reaches bodies, not only marker lines
+        for name, cmds in groups.items():
+            for comments in (True, False):
+                diffs = [c for c in cmds if shell._prescan(c, comments) != old_prescan(c, comments)]
+                with self.subTest(group=name, comments=comments):
+                    self.assertEqual(diffs[:3], [], f"{len(diffs)} of {len(cmds)} differ")
+
+    @staticmethod
+    def shapes(size):
+        def fit(make, per):
+            n = size // per
+            while len(make(n)) > size:
+                n -= 1
+            return make(n)
+
+        return (
+            fit(lambda n: "cat " + " ".join(f"<<E{i}" for i in range(n)) + "\n" + "x\n" * n, 9),
+            fit(lambda n: "cat <<E\n" * n, 8),
+            fit(lambda n: "echo a" + "\n" * n + "b", 1),
+        )
+
+    def growth(self, child, extra=None):
+        """The best of three CPU times per shape and size, from a child; each doubling must cost under 3x."""
+        import json
+        import subprocess
+
+        args = {"lib": str(ROOT / "lib"), "cmds": [list(self.shapes(s)) for s in self.SIZES], **(extra or {})}
+        for _attempt in range(3):  # a noisy host gets two retries; a quadratic cost fails all three
+            try:
+                r = subprocess.run(
+                    [sys.executable, "-I", "-c", child], input=json.dumps(args), capture_output=True, text=True,
+                    timeout=60,
+                )  # fmt: skip
+            except subprocess.TimeoutExpired:
+                self.fail("still parsing after 60 s on the 16-64 KB shapes")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            out = json.loads(r.stdout)  # out[size][shape] = [took, decision]
+            bad = []
+            for k in range(3):
+                took = [max(out[s][k][0], 0.002) for s in range(len(self.SIZES))]
+                ratios = [b / a for a, b in zip(took, took[1:])]
+                if any(x >= 3 for x in ratios):
+                    bad.append((k, ratios))
+            if not bad:
+                return out
+        self.fail(f"a doubling cost 3x or more (shape, ratios): {bad}")
+
+    def test_tokenize_growth_is_linear(self):
+        child = (
+            "import json, sys, time\n"
+            "a = json.load(sys.stdin)\n"
+            "sys.path.insert(0, a['lib'])\n"
+            "from sdlc_engine import shell\n"
+            "out = []\n"
+            "for cmds in a['cmds']:\n"
+            "    row = []\n"
+            "    for cmd in cmds:\n"
+            "        best = None\n"
+            "        for _ in range(3):\n"
+            "            t = time.process_time()\n"
+            "            shell.tokenize(cmd)\n"
+            "            took = time.process_time() - t\n"
+            "            best = took if best is None else min(best, took)\n"
+            "        row.append([best, None])\n"
+            "    out.append(row)\n"
+            "print(json.dumps(out))\n"
+        )
+        self.growth(child)
+
+    def test_check_bash_growth_is_linear(self):
+        import shutil
+        import subprocess
+        import tempfile
+
+        child = (
+            "import json, os, sys, time\n"
+            "a = json.load(sys.stdin)\n"
+            "sys.path.insert(0, a['lib'])\n"
+            "for k in ('CLAUDECODE', 'CLAUDE_CODE_CHILD_SESSION', 'AIOPS_INTENT', 'SDLC_HOOK_PROFILE'):\n"
+            "    os.environ.pop(k, None)\n"
+            "os.environ['CLAUDE_PROJECT_DIR'] = a['root']\n"
+            "from sdlc_engine import guards\n"
+            "out = []\n"
+            "for cmds in a['cmds']:\n"
+            "    row = []\n"
+            "    for cmd in cmds:\n"
+            "        data = {'tool_name': 'Bash', 'tool_input': {'command': cmd}, 'cwd': a['root']}\n"
+            "        best = None\n"
+            "        for _ in range(3):\n"
+            "            t = time.process_time()\n"
+            "            said = guards.check_bash(data)\n"
+            "            took = time.process_time() - t\n"
+            "            best = took if best is None else min(best, took)\n"
+            "        row.append([best, (said or '').split(']')[0]])\n"
+            "    out.append(row)\n"
+            "print(json.dumps(out))\n"
+        )
+        for initialized in (True, False):
+            with self.subTest(initialized=initialized), tempfile.TemporaryDirectory() as tmp:
+                root = str(Path(tmp).resolve())
+                subprocess.run(["git", "init", "-q", root], check=True)
+                if initialized:
+                    shutil.copytree(ROOT / "templates" / "scaffold" / ".aiops", Path(root) / ".aiops")
+                out = self.growth(child, {"root": root})
+                for k in range(3):  # the same decision at every size
+                    self.assertEqual(len({out[s][k][1] for s in range(len(self.SIZES))}), 1, [r[k] for r in out])
+
+
+class Hygiene(unittest.TestCase):
+    """0025 S6 (R-7, AC-5): every test runs and checks something on every host. A skip is allowed only for a host
+    that can't run the case (no /proc, running as root, no make, not a git checkout with main), and no growth test
+    asserts an absolute time."""
+
+    def test_no_broad_base_exception_handlers(self):
+        """0025 S15: the watchdog raises a BaseException; no bare `except:` or `except BaseException` between it and
+        check_bash may swallow it."""
+        import ast
+
+        broad = []
+        for name in ("guards.py", "shell.py", "secret_scan.py"):
+            for node in ast.walk(ast.parse((ROOT / "lib" / "sdlc_engine" / name).read_text())):
+                if isinstance(node, ast.ExceptHandler):
+                    t = node.type
+                    names = [t] if not isinstance(t, ast.Tuple) else t.elts
+                    if t is None or any(isinstance(n, ast.Name) and n.id == "BaseException" for n in names):
+                        broad.append(f"{name}:{node.lineno}")
+        self.assertEqual(broad, [])
+
+    def test_guards_resolve_through_the_cap(self):
+        """0025 S13 (review round 2, HIGH): every path resolution in guards.py goes through `_realpath` or
+        `_resolved`, which refuse a path over 4,096 bytes before resolving it."""
+        import ast
+
+        tree = ast.parse((ROOT / "lib" / "sdlc_engine" / "guards.py").read_text())
+        bare = []
+
+        def visit(node, inside):
+            for child in ast.iter_child_nodes(node):
+                name = child.name if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) else None
+                ok = inside or name in ("_realpath", "_resolved")
+                if isinstance(child, ast.Call) and isinstance(child.func, ast.Attribute) and not ok:
+                    if child.func.attr in ("resolve", "realpath"):
+                        bare.append(child.lineno)
+                visit(child, ok)
+
+        visit(tree, False)
+        self.assertEqual(bare, [])
+
+    ALLOWED_SKIPS = {  # the reason a skip gives: each names a host condition
+        "no /proc",
+        "needs /proc",
+        "ROOT_SKIP",  # running as root: mode-000 files are readable
+        "make not installed",
+        "not a git checkout with main",
+    }
+
+    @staticmethod
+    def skips():
+        """(file, line, reason) for every skipTest, skipIf and skipUnless call in tests/*.py, found by ast."""
+        import warnings
+
+        out = []
+        for f in sorted((ROOT / "tests").glob("*.py")):
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", SyntaxWarning)
+                tree = ast.parse(f.read_text())
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call):
+                    continue
+                fn = node.func
+                name = fn.attr if isinstance(fn, ast.Attribute) else fn.id if isinstance(fn, ast.Name) else ""
+                if name not in ("skipTest", "skipIf", "skipUnless"):
+                    continue
+                arg = node.args[0 if name == "skipTest" else 1] if len(node.args) > (0 if name == "skipTest" else 1) else None
+                reason = arg.value if isinstance(arg, ast.Constant) else arg.id if isinstance(arg, ast.Name) else ast.dump(arg)
+                out.append((f.name, node.lineno, reason))
+        return out
+
+    def test_no_unconditional_skip(self):
+        found = self.skips()
+        self.assertGreater(len(found), 5)  # the scan sees the host skips
+        self.assertEqual([s for s in found if s[2] not in self.ALLOWED_SKIPS], [])
+
+    def test_no_absolute_ceiling_in_growth_tests(self):
+        import inspect
+
+        src = inspect.getsource(BashRule.test_regex_growth_is_bounded)
+        self.assertNotIn("0.5", src)
 
 
 import test_shell_hooks as tsh  # noqa: E402 - the InnerLoop fixture and today's messages, not its tests

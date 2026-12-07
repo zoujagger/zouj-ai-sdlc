@@ -266,7 +266,17 @@ internal failure of the scan, and its bound (0023): the scan expands a glob itse
 entries traversed per glob, or after 5 s for the whole call, on the same clock as the lists' 10 s deadline. The block
 names the glob (cut to 200 bytes) and the limit it reached. A glob over a directory of more than 1,024 entries blocks
 even if few of them match (`cat src/*.py`), and so does a deep glob that matches nothing (`/*/*/*/*/*/nomatch*`).
-A glob as a redirect target (`echo x > build/*`) is expanded the same way, whatever the command.
+A glob as a redirect target (`echo x > build/*`) is expanded the same way, whatever the command. The gate guard
+(`engine.sh pre-bash`, in every repo) is bounded the same way since 0025: its glob expansion uses the same walk (1,024
+entries per glob), its protected-file and `.aiops` walks and the listings of a recursive read, Grep or Glob stop after
+65,536 directory entries, and one 5 s covers each pre-bash call, its git lookups included: a git timeout blocks, and
+so does a failed git lookup in a git work tree. Its brace expansion stops after 1,024 brace alternatives per word (or
+65,536 bytes once a word's variables are substituted), and a patch file it reads for `git apply`/`am` or `patch` stops
+at 1 MiB, or at a path over 4,096 bytes or 256 components, or past 1,024 `-d`/`-i` values. It resolves no path of
+4,096 bytes or more ("4,096 bytes per path"), and a filtered `find` takes at most 1,024 name and path tests ("1,024 find
+tests", both its checks). A call's substituted variables stop at 1 MiB, a `cd` whose cwd would reach 4,096 bytes
+blocks, and more than 1,024 `engine.sh` mentions block ("1,024 engine.sh mentions"). Over all of it, a wall-clock watchdog ends every pre-bash call at 10 s ("10 s per call"), and the hook process
+ends itself at 12 s if the watchdog can't fire (one long C call): exit 1, which `engine.sh` blocks as `G-FAIL-04`.
 Instead: narrow the glob or the search path, or name the files; for a list, tell the human so they fix or restore it.
 
 ## G-FAIL-04
@@ -282,7 +292,7 @@ Instead: tell the human; they fix the plugin (python3 >= 3.9) or run `/plugin di
 ## G-FAIL-05
 Why: the core failed internally (the message names the exception), HOME is not an absolute path, the
 project directory (`CLAUDE_PROJECT_DIR`) isn't an existing absolute directory, a path holds a NUL byte, an input is
-over a bound (a word of a command over 4096 bytes under the test lock in `guard-bash`, a command over 65536 bytes in `guard-bash` and `guard-deploy`), the hook input isn't valid UTF-8 (except under the `C`,
+over a bound (a word of a command over 4096 bytes under the test lock in `guard-bash`, a command over 65536 bytes in `guard-bash` and `guard-deploy`; a command over 65536 bytes as received, raw, before any parsing, in `guard-bash` and `engine.sh pre-bash`, 0025), the hook input isn't valid UTF-8 (except under the `C`,
 `POSIX` and `C.UTF-8` locales, where its bytes are kept), a path can't be resolved (a symlink loop, a parent that isn't a searchable directory, a newline, a
 link under `/proc` whose target depends on the process that reads it, a path whose resolved form reaches 1024 bytes, an
 input of more than 4096 bytes, or a path whose link targets make the walk exceed 8192 bytes), or the hook script was

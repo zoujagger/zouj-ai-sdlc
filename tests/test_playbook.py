@@ -124,8 +124,6 @@ class Playbook(SetupCase):
         """0009 S10 (AC-22): stack detection changes the Makefile's recipes, install-state and setup's output, and
         nothing the gates, approvals, profile or CI audit read: two repos set up with --stack auto and --stack none
         differ only there."""
-        if type(self) is not Playbook:
-            self.skipTest("run once, on the full scaffold")
         trees = {}
         for choice in ("auto", "none"):
             d = self.root.parent / f"{self.root.name}.stack-{choice}"
@@ -384,6 +382,7 @@ class CoreWalk(Playbook):
     """The same walk, every profile, on the default scaffold: the 16 core files and no opt-in part (0007, AC-16)."""
 
     parts = None
+    test_detection_changes_only_the_makefile = None  # run once, in Playbook (0025 S6)
 
 
 class CommandWalk(Playbook):
@@ -392,6 +391,7 @@ class CommandWalk(Playbook):
     Each prompt goes through hooks/engine.sh, as in a session (0007 S17: AC-2, AC-16)."""
 
     parts = None
+    test_detection_changes_only_the_makefile = None  # run once, in Playbook (0025 S6)
 
     def typed(self, d, text):
         """The human types `text` as their whole prompt: the UserPromptSubmit hook's context ("" if it said nothing)."""
@@ -436,6 +436,7 @@ class Mutation(Playbook):
     decision): upgrade runs for real, then a planted break happens; playbook_violations must report each one."""
 
     test_solo = test_team = test_strict = None  # the walks run once, in Playbook
+    test_detection_changes_only_the_makefile = None  # so does the detection check (0025 S6)
 
     def test_conformance_catches_broken_upgrade(self):
         import os

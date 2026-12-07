@@ -1,6 +1,7 @@
 """Gate guards and hooks, driven through `bin/sdlc hook <event>` exactly as Claude Code calls them."""
 
 import json
+import os
 import unittest
 
 from helpers import INTENT, PLAN, ROOT, SPEC, RepoCase, git
@@ -1318,6 +1319,328 @@ class ProtectedTree(RepoCase):
         self.assertIn("[G-FILE-05]", r.stderr)
 
 
+class ListingBound(ProtectedTree):
+    """0025 S4 (R-1, AC-1, AC-4): the protected-file listings (`_protected_files_under`, the `.aiops` walk of a
+    filtered `find`) walk at most 65,536 entries within the call's 5 s, and `_contains_protected`'s `git ls-files`
+    runs once per segment under that deadline: a timeout blocks instead of reading "nothing tracked". The listing
+    and the messages equal 0.4.0's (`tests/protected_oracle.py`)."""
+
+    test_blocks_in_unlocked_state = test_allows_ordinary_deletes = test_tracked_secret_dir = None  # run there
+
+    def bash_said(self, cmd):
+        from sdlc_engine import guards
+
+        os.environ["CLAUDE_PROJECT_DIR"] = str(self.root)
+        return guards.check_bash(self.hook_input("Bash", command=cmd)) or ""
+
+    def test_equals_the_old_listing(self):
+        from protected_oracle import old_protected_files_under
+
+        from sdlc_engine import guards
+
+        junk = self.root / ".git" / "zz-junk"
+        for i in range(30):
+            (junk / f"d{i:02}").mkdir(parents=True)
+            for j in range(100):
+                (junk / f"d{i:02}" / f"f{j:02}").write_text("")
+        (self.root / ".aiops" / "config" / "protected-paths").write_text(
+            "docs/CODEOWNERS ownership is human-owned\ngovernance/* org policy\na/**/b deep\nx/*/y* nested\n"
+            "*.lock lockfiles\n**/b any depth\n**/secrets.yaml secrets at any depth\n"
+        )  # 0025 S11: `**/` with no literal prefix (review round 1)
+        for rel in (
+            "governance/p.md", "governance/.hidden", "governance/sub/q.md", "a/b", "a/c/b", "a/c/d/b", "x/m/y1",
+            "x/m/n/y2", "x/.h/y3", "z.lock", "sub/q.lock", "docs/.env", "docs/k.pem", "docs/.env.example",
+            "secrets.yaml", "deploy/secrets.yaml", "deploy/prod/secrets.yaml", "deploy/prod/eu/secrets.yaml",
+            ".hid/secrets.yaml",
+        ):  # fmt: skip
+            (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / rel).write_text("x\n")
+        (self.root / "governance" / "link").symlink_to(self.root / "a", target_is_directory=True)
+        locked = self.root / "governance" / "locked"
+        locked.mkdir()
+        (locked / "in.md").write_text("x\n")
+        git(self.root, "add", "-f", "docs/.env", "docs/k.pem", "docs/.env.example", "z.lock", "a/c/b")
+        git(self.root, "commit", "-qm", "fixture")
+        locked.chmod(0)
+        try:  # restored here: tearDown removes the tree before any cleanup would run
+            for rel in ("", ".", ".github", "docs", "zz", "governance", "a", "x"):
+                with self.subTest(rel=rel):
+                    self.assertEqual(
+                        guards._protected_files_under(self.root, rel), old_protected_files_under(self.root, rel)
+                    )
+        finally:
+            locked.chmod(0o755)
+        self.assertIn(".git/zz-junk/d00/f00", guards._protected_files_under(self.root, ""))  # the walk reaches it
+
+    def test_listing_cap(self):
+        from unittest import mock
+
+        from sdlc_engine import secret_scan
+
+        objects = self.root / ".git" / "objects" / "zz"
+        objects.mkdir(parents=True, exist_ok=True)
+        for i in range(600):
+            (objects / f"o{i:03}").write_text("")
+        self.assertEqual(self.bash_said("find . -name '*.pyc' -delete"), "")
+        with mock.patch.object(secret_scan, "LIST_ENTRIES", 500):
+            said = self.bash_said("find . -name '*.pyc' -delete")
+        self.assertIn("[G-FAIL-03]", said)
+        self.assertIn("'.git/*'", said)
+        self.assertIn("directory entries", said)
+
+    def test_listing_cap_aiops(self):
+        from unittest import mock
+
+        from sdlc_engine import secret_scan
+
+        many = self.root / ".aiops" / "0001-csv-export" / "notes"
+        many.mkdir()
+        for i in range(600):
+            (many / f"n{i:03}.txt").write_text("")
+        self.assertEqual(self.bash_said("find build -name '*.o' -delete"), "")
+        with mock.patch.object(secret_scan, "LIST_ENTRIES", 500):
+            said = self.bash_said("find . -name '*.o' -delete")
+        self.assertIn("[G-FAIL-03]", said)
+        self.assertIn("directory entries", said)
+
+    def test_find_protected_tests_cap(self):
+        """0025 S16 (review round 3, HIGH): G-FILE-05's filtered `find` meets every test against every protected file
+        (all of `.git`); more than 1,024 tests block before any listing."""
+        from unittest import mock
+
+        from sdlc_engine import guards
+
+        tests = " ".join(["-path a"] * 1025)
+        with mock.patch.object(guards, "_protected_files_under", side_effect=AssertionError("listed")):
+            said = self.bash_said(f"find . {tests} -delete")
+        self.assertIn("[G-FAIL-03]", said)
+        self.assertIn("1,024 find tests", said)
+
+    def test_find_protected_reads_the_deadline(self):
+        """0025 S16: `_find_hits_protected` reads the deadline per file; `_find_hits_aiops` is never reached."""
+        from unittest import mock
+
+        from helpers import LockWork
+        from sdlc_engine import guards
+
+        real = guards._fnmatch
+
+        calls = []
+
+        def slow(*a, **kw):
+            calls.append(1)
+            now[0] += 0.1
+            return real(*a, **kw)
+
+        now, stack = LockWork.fake_clock()
+        tests = " ".join(f"-iname x{i}" for i in range(60))
+        aiops = mock.patch.object(guards, "_find_hits_aiops", side_effect=AssertionError("reached .aiops"))
+        with stack, aiops, mock.patch.object(guards, "_fnmatch", slow):
+            said = self.bash_said(f"find . {tests} -delete")
+        self.assertIn("[G-FAIL-03]", said)
+        self.assertIn("after 5 s", said)
+        self.assertLessEqual(len(calls), 50 + 2 * 60, "the file loop ran past the deadline")  # one file's tests late
+
+    def test_one_git_lookup_per_segment(self):
+        import subprocess
+        from unittest import mock
+
+        from protected_oracle import old_contains_protected
+
+        build = self.root / "build"
+        for i in range(300):
+            (build / f"d{i:03}").mkdir(parents=True, exist_ok=True)
+            (build / f"d{i:03}" / "o.txt").write_text("x\n")
+        (build / "d150" / ".env").write_text("S=1\n")
+        git(self.root, "add", "-f", "build")
+        git(self.root, "commit", "-qm", "build")
+        real, calls = subprocess.run, []
+
+        def counted(args, *a, **kw):
+            if "ls-files" in list(args):
+                calls.append(args)
+            return real(args, *a, **kw)
+
+        with mock.patch("subprocess.run", counted):
+            said = self.bash_said("rm -rf build/*")
+        self.assertEqual(len(calls), 1, [c[-3:] for c in calls[:5]])
+        targets = sorted(str(p.relative_to(self.root)) for p in build.iterdir())
+        want = next(r for r in (old_contains_protected(self.root, t, self.root) for t in targets) if r)
+        self.assertIn("[G-FILE-05]", said)
+        self.assertIn(want, said)
+
+    def test_git_timeout_blocks(self):
+        import subprocess
+        from unittest import mock
+
+        (self.root / "conf").mkdir()
+        (self.root / "conf" / ".env").write_text("S=1\n")
+        git(self.root, "add", "-f", "conf/.env")
+        git(self.root, "commit", "-qm", "conf")
+        self.assertIn("[G-FILE-05]", self.bash_said("rm -rf conf"))
+        real = subprocess.run
+
+        def timing_out(args, *a, **kw):
+            if "ls-files" in list(args):
+                raise subprocess.TimeoutExpired(args, kw.get("timeout") or 0)
+            return real(args, *a, **kw)
+
+        with mock.patch("subprocess.run", timing_out):
+            said = self.bash_said("rm -rf conf")
+        self.assertIn("[G-FAIL-03]", said)
+        self.assertIn("'conf'", said)
+        self.assertIn("5 s", said)
+
+        def failing(args, *a, **kw):
+            if "ls-files" in list(args):
+                return subprocess.CompletedProcess(args, 128, "", "fatal: not a git repository")
+            return real(args, *a, **kw)
+
+        with mock.patch("subprocess.run", failing):  # 0025 S11: a failed lookup in a git repo blocks
+            said = self.bash_said("rm -rf conf")
+        self.assertIn("[G-FAIL-03]", said)
+        self.assertIn("'conf'", said)
+
+    def test_lookup_error_blocks(self):  # 0025 S11 (review round 1): E2BIG read as "nothing tracked" was a fail-open
+        import errno
+        import subprocess
+        import tempfile
+        from unittest import mock
+
+        from sdlc_engine import guards
+
+        (self.root / "conf").mkdir()
+        (self.root / "conf" / ".env").write_text("S=1\n")
+        (self.root / "build").mkdir(exist_ok=True)
+        git(self.root, "add", "-f", "conf/.env")
+        git(self.root, "commit", "-qm", "conf")
+        real = subprocess.run
+
+        def too_long(args, *a, **kw):
+            if "ls-files" in list(args):
+                raise OSError(errno.E2BIG, "Argument list too long")
+            return real(args, *a, **kw)
+
+        for cmd, word in (("rm -rf conf", "'conf'"), ("rm -rf build conf", "'build'")):
+            with self.subTest(cmd=cmd), mock.patch("subprocess.run", too_long):
+                said = self.bash_said(cmd)
+                self.assertIn("[G-FAIL-03]", said)
+                self.assertIn(word, said)
+                self.assertIn("a failed git lookup", said)
+        with tempfile.TemporaryDirectory() as plain:  # not a git repo: nothing tracked, 0.4.0's meaning
+            self.assertIsNone(guards._git_bounded(plain, "ls-files", "-z", "--", ".", word=".", strict=True))
+
+    def test_lookup_chunks_by_bytes(self):
+        import subprocess
+        from unittest import mock
+
+        from protected_oracle import old_contains_protected
+        from sdlc_engine import guards
+
+        base = self.root / "build" / ("p" * 250) / ("q" * 250) / ("r" * 250)
+        for i in range(300):
+            (base / f"{'s' * 200}{i:03}").mkdir(parents=True)
+            (base / f"{'s' * 200}{i:03}" / "o.txt").write_text("x\n")
+        (base / f"{'s' * 200}150" / ".env").write_text("S=1\n")
+        git(self.root, "add", "-f", "build")
+        git(self.root, "commit", "-qm", "build")
+        real, calls = subprocess.run, []
+
+        def counted(args, *a, **kw):
+            if "ls-files" in list(args):
+                calls.append(args)
+            return real(args, *a, **kw)
+
+        rel = base.relative_to(self.root)
+        with mock.patch("subprocess.run", counted):
+            said = self.bash_said(f"rm -rf {rel}/s*")
+        self.assertGreater(len(calls), 1)
+        for c in calls:
+            self.assertLessEqual(sum(len(a.encode()) + 1 for a in c), guards.LS_FILES_BYTES + 200, c[:4])
+        targets = sorted(str(p.relative_to(self.root)) for p in base.iterdir())
+        want = next(r for r in (old_contains_protected(self.root, t, self.root) for t in targets) if r)
+        self.assertIn("[G-FILE-05]", said)
+        self.assertIn(want, said)
+
+    def test_prefixless_double_star_untracked(self):
+        (self.root / ".aiops" / "config" / "protected-paths").write_text("**/secrets.yaml secrets at any depth\n")
+        (self.root / "deploy" / "prod").mkdir(parents=True)
+        (self.root / "deploy" / "prod" / "secrets.yaml").write_text("k: v\n")
+        said = self.bash_said("find . -name secrets.yaml -delete")
+        self.assertIn("[G-FILE-05]", said)
+        self.assertIn("deploy/prod/secrets.yaml", said)
+
+    def test_delete_inside_a_submodule(self):
+        """0025 S14 (review round 2): a strict `ls-files` blocks on a non-zero exit, so a pathspec git rejects inside a
+        submodule would turn a delete 0.4.0 allowed into G-FAIL-03. The submodule is a gitlink to a nested repo (no
+        clone, no protocol override); the deletes inside it and of it are decided as 0.4.0 decides them."""
+        from protected_oracle import old_contains_protected
+
+        sub = self.root / "vendor" / "sub"
+        sub.mkdir(parents=True)
+        git(sub, "init", "-q")
+        (sub / "keep.txt").write_text("x\n")
+        git(sub, "add", "keep.txt")
+        git(sub, "-c", "user.name=t", "-c", "user.email=t@x", "commit", "-qm", "sub")
+        git(self.root, "update-index", "--add", "--cacheinfo", f"160000,{git(sub, 'rev-parse', 'HEAD')},vendor/sub")
+        git(self.root, "commit", "-qm", "submodule")
+        (sub / "build").mkdir()
+        for target in ("vendor/sub/build", "vendor/sub"):
+            with self.subTest(target=target):
+                said = self.bash_said(f"rm -rf {target}")
+                old = old_contains_protected(self.root, target, self.root)
+                if old:
+                    self.assertIn("[G-FILE-05]", said)
+                else:
+                    self.assertEqual(said, "")  # 0.4.0 allowed it: no "failed git lookup"
+
+
+class EverydayCommands(RepoCase):
+    """0025 S7 (R-8, AC-4): the everyday commands pass all three Bash hooks under the new bounds: the gate guard
+    (`sdlc hook pre-bash`, as engine.sh runs it), guard-bash and guard-deploy, in a state-4 repo and in one without
+    `.aiops/`."""
+
+    COMMANDS = ("rm -rf build/*", "ls src/**/*.py", "mkdir -p a/b", "cat <<EOF > notes.txt\nhello\nEOF", "git add -A")
+
+    def setUp(self):
+        super().setUp()
+        for i in range(200):
+            (self.root / "build" / f"o{i:03}").mkdir(parents=True)
+        (self.root / "src" / "pkg").mkdir()
+        (self.root / "src" / "pkg" / "m.py").write_text("x = 1\n")
+        self.home = self.root.parent / f"{self.root.name}.home"
+        self.home.mkdir()
+        self.addCleanup(__import__("shutil").rmtree, self.home, True)
+
+    def all_pass(self):
+        from sdlc_engine.core import model, port
+
+        for cmd in self.COMMANDS:
+            with self.subTest(cmd=cmd):
+                r = self.hook("pre-bash", self.hook_input("Bash", command=cmd), env={"CLAUDE_PROJECT_DIR": str(self.root)})
+                self.assertEqual((r.returncode, r.stderr), (0, ""))
+                for hook in ("guard-bash", "guard-deploy"):
+                    d = port.decide(model.ToolCall(
+                        action="shell", paths=(), content=cmd, cwd=str(self.root), project_root=str(self.root),
+                        plugin_root=str(ROOT), home=str(self.home), path_dirs=(), hook=hook, tool="Bash",
+                    ))  # fmt: skip
+                    if hook == "guard-bash" and cmd == "rm -rf build/*":  # 0.4.0's decision, unchanged: a glob that
+                        # could name `.env` counts as a read of it (secret_scan._expand), whatever the command
+                        self.assertEqual((d.rule_id, d.reason), ("G-SEC-03", "reading secret material ('build/*' matches */.env*)"))
+                        continue
+                    self.assertTrue(d.allowed, f"{hook}: {d.message()}")
+
+    def test_state_4(self):
+        self.to_execution()
+        self.all_pass()
+
+    def test_uninitialized(self):
+        import shutil
+
+        shutil.rmtree(self.root / ".aiops")
+        self.all_pass()
+
+
 class Incoming(RepoCase):
     """0005 S6-S7 (gap 4): archives, stashes, merges and pulls can't bring in protected config (G-FILE-06)."""
 
@@ -2534,6 +2857,810 @@ class IncomingRound6(Incoming):
             self.assertEqual(r.returncode, 0, f"{cmd}: {r.stderr}")
         for cmd in (f"git cherry-pick {bad}", f"git cherry-pick {main_change} {bad}", "git cherry-pick main..x"):
             self.assertBlocked(cmd)
+
+
+class CommandBound(RepoCase):
+    """0025 S1 (R-2, AC-2): `engine.sh pre-bash` caps the raw command at 65,536 bytes, as received, before any
+    tokenizing, in every repo; a command at the bound is decided as before."""
+
+    NEWLINES = "echo x" + "\n" * 70000 + "y"  # 70,007 bytes raw, 7 once folded
+    WIDE = "echo " + "é" * 32766  # 65,537 bytes in 32,771 characters
+    AT = "echo " + "a" * 65531  # 65,536 bytes
+
+    def run_cases(self):
+        from unittest import mock
+
+        from sdlc_engine import guards
+
+        env = {"CLAUDE_PROJECT_DIR": str(self.root)}
+        for cmd in (self.NEWLINES, self.WIDE):
+            with self.subTest(size=len(cmd.encode())):
+                r = self.hook("pre-bash", self.hook_input("Bash", command=cmd), env=env)
+                self.assertEqual(r.returncode, 2, r.stderr[:300])
+                self.assertIn("[G-FAIL-05]", r.stderr)
+                self.assertIn("65536 bytes", r.stderr)
+        r = self.hook("pre-bash", self.hook_input("Bash", command=self.AT), env=env)
+        self.assertEqual(r.returncode, 0, r.stderr[:300])
+        self.assertEqual(guards.MAX_COMMAND_BYTES, 65536)
+        with mock.patch.object(guards, "tokenize", side_effect=AssertionError("tokenized")):
+            for cmd in (self.NEWLINES, self.WIDE):
+                said = guards.check_bash(self.hook_input("Bash", command=cmd))
+                self.assertIn("[G-FAIL-05]", said or "")
+
+    def test_raw_cap_initialized(self):
+        self.to_execution()
+        self.run_cases()
+
+    def test_raw_cap_uninitialized(self):
+        import shutil
+
+        shutil.rmtree(self.root / ".aiops")
+        self.run_cases()
+
+    def test_format_trailer_scan_needs_its_literal(self):
+        """0025 S17 (CI on PR #47): FORMAT_TRAILER_RE cost 4.9 s of the at-cap command's 5 s (quadratic on one long
+        word). Both its alternatives need the literal `AIOps-`, so a command without it never reaches the scan and is
+        decided as before; one with it still blocks as G-GATE-06."""
+        import shutil
+        from unittest import mock
+
+        from sdlc_engine import guards
+
+        class Stub:
+            def search(self, _s):
+                raise AssertionError("FORMAT_TRAILER_RE searched without `AIOps-`")
+
+        os.environ["CLAUDE_PROJECT_DIR"] = str(self.root)
+        self.to_execution()
+        for kind in ("initialized", "uninitialized"):
+            if kind == "uninitialized":
+                shutil.rmtree(self.root / ".aiops")
+            for cmd in (self.AT, 'git commit -m "Approval x"', "ls"):
+                with self.subTest(kind=kind, cmd=cmd[:30]):
+                    before = guards.check_bash(self.hook_input("Bash", command=cmd)) if len(cmd) < 100 else None
+                    with mock.patch.object(guards, "FORMAT_TRAILER_RE", Stub()):
+                        said = guards.check_bash(self.hook_input("Bash", command=cmd))
+                    self.assertNotIn("[G-FAIL-01]", said or "")
+                    if before is not None:
+                        self.assertEqual(said, before)
+                    else:
+                        self.assertIsNone(said)  # the at-cap command is allowed
+        self.setUp()
+        self.to_execution()
+        os.environ["CLAUDE_PROJECT_DIR"] = str(self.root)
+        said = guards.check_bash(self.hook_input("Bash", command="printf 'AIOps-%s:' Approval | git commit -F -"))
+        self.assertIn("[G-GATE-06]", said or "")
+
+    def test_engine_sh_mentions_are_linear(self):
+        """0025 S16 (review round 3, MEDIUM): each engine.sh mention no longer re-walks every earlier `cd`; the
+        hook-feeding check grows linearly (a ratio, no absolute time), and more than 1,024 mentions block."""
+        import shutil
+        import tempfile
+        import time
+
+        from sdlc_engine import guards
+
+        shutil.rmtree(self.root / ".aiops")
+        os.environ["CLAUDE_PROJECT_DIR"] = str(self.root)
+        d = tempfile.mkdtemp(dir=str(self.root.parent))
+        self.addCleanup(shutil.rmtree, d, True)
+        from pathlib import Path
+
+        (Path(d) / "engine.sh").write_text("#!/bin/sh\necho harmless\n")
+
+        def cost(n):
+            cmd = f"cd {d}; " * n + ". ./engine.sh; " * n + "true"
+            best = None
+            for _ in range(3):
+                t = time.process_time()
+                said = guards.check_bash(self.hook_input("Bash", command=cmd)) or ""
+                el = time.process_time() - t
+                best = el if best is None else min(best, el)
+            return best, said
+
+        sizes = [cost(n) for n in (250, 500, 1000)]
+        self.assertEqual({said for _, said in sizes}, {""})
+        for (a, _), (b, _) in zip(sizes, sizes[1:]):
+            self.assertLess(b / max(a, 1e-3), 3.0, [round(t, 3) for t, _ in sizes])
+        said = guards.check_bash(self.hook_input("Bash", command=f"cd {d}; " + ". ./engine.sh; " * 1025)) or ""
+        self.assertIn("[G-FAIL-03]", said)
+        self.assertIn("1,024 engine.sh mentions", said)
+
+    def test_newline_fold_keeps_decisions(self):
+        """0025 S12 (review round 1): S2's fold of a newline run to two changes no decision of the gate guard; the
+        same commands with the run kept (the fold patched out) are decided the same way."""
+        from unittest import mock
+
+        from sdlc_engine import guards
+
+        self.to_execution()
+        os.environ["CLAUDE_PROJECT_DIR"] = str(self.root)
+        cmds = (
+            "unset\n\n\nCLAUDECODE", "bash\n\n\n\n./hooks/engine.sh prompt", "cat <<EOF\n\n\n\nx\nEOF",
+            "cd src\n\n\n\nrm -rf .aiops", "echo a\n\n\n\n\nsdlc approve 0001 plan", "ls\n \n\t\n\nls",
+            "env -i\n\n\nls", "x\n\n\n\nsdlc hook prompt",
+        )  # fmt: skip
+        blocked = 0
+        for cmd in cmds:
+            with self.subTest(cmd=cmd):
+                folded = guards.check_bash(self.hook_input("Bash", command=cmd)) or ""
+                with mock.patch.object(guards, "_fold_newline_run", lambda m: m.group()):
+                    kept = guards.check_bash(self.hook_input("Bash", command=cmd)) or ""
+                self.assertEqual(folded, kept)
+                blocked += bool(folded)
+        self.assertGreaterEqual(blocked, 3)  # the pin compares blocks, not only allows
+
+
+class PatchBound(RepoCase):
+    """0025 S12 (review round 1, MEDIUM): the gate guard reads a patch file within 1 MiB, refuses a header path over
+    4,096 bytes or 256 components, and reads the call's deadline per strip level: a slow patch can no longer hold
+    pre-bash past the hook timeout and let a second `git apply` into `.aiops/` through."""
+
+    def setUp(self):
+        super().setUp()
+        self.to_execution()
+        os.environ["CLAUDE_PROJECT_DIR"] = str(self.root)
+
+    def decide(self, cmd):
+        from sdlc_engine import guards
+
+        return guards.check_bash(self.hook_input("Bash", command=cmd)) or ""
+
+    def test_patch_file_cap(self):
+        (self.root / "big.patch").write_text("--- a/src/app.py\n+++ b/src/app.py\n" + "+x\n" * 400000)
+        (self.root / "ok.patch").write_text("--- a/src/app.py\n+++ b/src/app.py\n+x\n")
+        for cmd in ("git apply big.patch", "patch -p1 -i big.patch", "git am big.patch"):
+            with self.subTest(cmd=cmd):
+                said = self.decide(cmd)
+                self.assertIn("[G-FAIL-03]", said)
+                self.assertIn("'big.patch'", said)
+                self.assertIn("1 MiB", said)
+        self.assertEqual(self.decide("git apply ok.patch"), "")
+
+    def test_patch_header_path_cap(self):
+        from unittest import mock
+
+        from helpers import LockWork
+        from sdlc_engine import guards
+
+        (self.root / "long.patch").write_text(f"--- a/{'x' * 250}/{'y' * 4000}\n+++ b/src/app.py\n")
+        (self.root / "deep.patch").write_text(f"--- a/{'d/' * 300}f\n+++ b/src/app.py\n")
+        for cmd in ("git apply long.patch", "git apply deep.patch"):
+            with self.subTest(cmd=cmd):
+                said = self.decide(cmd)
+                self.assertIn("[G-FAIL-03]", said)
+                self.assertIn("4,096 bytes or 256 components", said)
+        (self.root / "many.patch").write_text("".join(f"--- a/src/f{i}.py\n+++ b/src/f{i}.py\n" for i in range(50)))
+        real = guards._rel
+
+        def slow(*a, **kw):  # each resolution costs a second on the fake clock
+            now[0] += 1.0
+            return real(*a, **kw)
+
+        now, stack = LockWork.fake_clock()
+        with stack, mock.patch.object(guards, "_rel", slow):
+            said = self.decide("git apply many.patch")
+        self.assertIn("[G-FAIL-03]", said)
+        self.assertIn("after 5 s", said)
+
+    def test_patch_then_aiops(self):
+        slow = "".join(f"--- a/{'/'.join(['x'] * 2000)}{i}\n+++ b/src/app.py\n" for i in range(30))
+        (self.root / "slow.patch").write_text(slow)
+        (self.root / "aiops.patch").write_text(
+            "--- a/.aiops/0001-csv-export/plan.md\n+++ b/.aiops/0001-csv-export/plan.md\n"
+        )
+        got = ExpansionBound.decide_child(self, "git apply slow.patch; git apply aiops.patch")
+        self.assertIsNotNone(got, "pre-bash still ran after 30 s")
+        self.assertRegex(got[0], r"\[G-(FAIL-03|ART-06)\]")
+
+    # 0025 S13 (review round 2, HIGH): a doubled variable makes each 4-byte `-d$b` a 32 KB path, whose resolution
+    # took seconds (quadratic in its components); about a dozen held pre-bash past the hook timeout.
+    B = "b=a/" + "; b=$b$b" * 14  # 32,768 bytes: under the substituted-word cap
+
+    def test_amplified_option_values_block(self):
+        (self.root / "x.patch").write_text("--- a/src/app.py\n+++ b/src/app.py\n")
+        many = 60
+        for opts in (
+            "git apply " + " ".join(["-d$b"] * many) + " x.patch",
+            "git apply " + " ".join(["--directory=$b"] * many) + " x.patch",
+            "git apply " + " ".join(["-i$b"] * many),
+            "git apply " + " ".join(["--input=$b"] * many),
+            "patch -p1 " + " ".join(["-d$b"] * many) + " -i x.patch",
+        ):
+            with self.subTest(opts=opts[:40]):
+                got = ExpansionBound.decide_child(self, f"{self.B}; {opts}; rm -rf .aiops")
+                self.assertIsNotNone(got, "pre-bash still ran after 30 s")
+                self.assertIn("[G-FAIL-03]", got[0])  # S14's per-segment substituted total may stop it first
+                self.assertRegex(got[0], "4,096 bytes per path|65,536 bytes of substituted variables")
+        for one in ("git apply -d$b x.patch", "git apply --input=$b", "patch -p1 -d$b -i x.patch"):
+            with self.subTest(one=one):
+                said = self.decide(f"{self.B}; {one}")
+                self.assertIn("[G-FAIL-03]", said)
+                self.assertIn("4,096 bytes per path", said)
+
+    def test_option_values_read_the_deadline(self):
+        from unittest import mock
+
+        from helpers import LockWork
+        from sdlc_engine import guards
+
+        (self.root / "one.patch").write_text("--- app.py\n+++ app.py\n")  # one strip level
+        real = guards._rel
+
+        def slow(*a, **kw):  # each resolution costs a second on the fake clock
+            now[0] += 1.0
+            return real(*a, **kw)
+
+        now, stack = LockWork.fake_clock()
+        with stack, mock.patch.object(guards, "_rel", slow):
+            said = self.decide("git apply " + " ".join(f"-dd{i}" for i in range(50)) + " one.patch")
+        self.assertIn("[G-FAIL-03]", said)
+        self.assertIn("after 5 s", said)
+
+    def test_option_values_cap(self):
+        (self.root / "x.patch").write_text("--- a/src/app.py\n+++ b/src/app.py\n")
+        values = " ".join(f"-dd{i}" for i in range(1025))
+        said = self.decide(f"git apply {values} x.patch")
+        self.assertIn("[G-FAIL-03]", said)
+        self.assertIn("1,024 patch option values", said)
+        self.assertEqual(self.decide("git apply " + " ".join(["-dd0"] * 1025) + " x.patch"), "")  # duplicates once
+
+
+class Watchdog(RepoCase):
+    """0025 S15 (review round 3): a wall-clock watchdog over every pre-bash call (`WATCHDOG_SECONDS`, 10 s) blocks
+    with G-FAIL-03 whatever loop runs, a handler that swallows `Exception` or a child process included, and restores
+    the timer and handler it found; in the hook process a 12 s backstop ends what the signal can't reach. The cases
+    patch the limit to 0.5 s and run in a child (30 s cap), so a missing watchdog can't hang the suite."""
+
+    CHILD = r"""
+import json, os, signal, subprocess, sys, time
+sys.path.insert(0, sys.argv[1])
+from sdlc_engine import guards
+guards.WATCHDOG_SECONDS = 0.5
+mode = sys.argv[2]
+
+def hung(data, cmd):
+    if mode == "loop":
+        while True:
+            pass
+    if mode == "swallow":
+        while True:
+            try:
+                while True:
+                    pass
+            except Exception:
+                pass
+    if mode == "subprocess":
+        subprocess.run(["sleep", "30.4173"])
+    return None
+
+guards._check_bash = hung
+t = time.monotonic()
+said = guards.check_bash({"tool_input": {"command": "ls"}, "cwd": sys.argv[3]}) or ""
+print(json.dumps([said, time.monotonic() - t]))
+"""
+
+    def child(self, mode, code=None):
+        import json
+        import subprocess
+        import sys
+
+        try:
+            r = subprocess.run(
+                [sys.executable, "-c", code or self.CHILD, str(ROOT / "lib"), mode, str(self.root)],
+                capture_output=True, text=True, timeout=30,
+            )  # fmt: skip
+        except subprocess.TimeoutExpired:
+            return None
+        if code:
+            return r
+        self.assertEqual(r.returncode, 0, r.stderr[-2000:])
+        return json.loads(r.stdout)
+
+    def test_hung_loop_blocks(self):
+        import shutil
+
+        for kind in ("initialized", "uninitialized"):
+            if kind == "uninitialized":
+                shutil.rmtree(self.root / ".aiops")
+            with self.subTest(kind=kind):
+                got = self.child("loop")
+                self.assertIsNotNone(got, "check_bash still ran after 30 s")
+                self.assertIn("[G-FAIL-03]", got[0])
+                self.assertIn("0.5 s per call", got[0])
+                self.assertLess(got[1], 3)
+
+    def test_not_swallowed(self):
+        got = self.child("swallow")
+        self.assertIsNotNone(got, "an `except Exception` swallowed the watchdog")
+        self.assertIn("[G-FAIL-03]", got[0])
+
+    def test_subprocess_interrupted(self):
+        got = self.child("subprocess")
+        self.assertIsNotNone(got, "check_bash waited for its child")
+        self.assertIn("[G-FAIL-03]", got[0])
+        self.assertLess(got[1], 3)
+        alive = []
+        for pid in os.listdir("/proc") if os.path.isdir("/proc") else []:
+            try:
+                with open(f"/proc/{pid}/cmdline", "rb") as f:
+                    if b"30.4173" in f.read():
+                        alive.append(pid)
+            except OSError:
+                continue
+        self.assertEqual(alive, [], "the child outlived the watchdog")
+
+    def test_timer_and_handler_restored(self):
+        import signal
+
+        from sdlc_engine import guards
+
+        self.assertEqual(guards.WATCHDOG_SECONDS, 10.0)
+        self.to_execution()
+        os.environ["CLAUDE_PROJECT_DIR"] = str(self.root)
+        fired = []
+
+        def mine(*_a):
+            fired.append(1)
+
+        before = signal.signal(signal.SIGALRM, mine)
+        try:
+            for cmd in ("ls", "rm -rf .aiops"):
+                with self.subTest(cmd=cmd):
+                    guards.check_bash(self.hook_input("Bash", command=cmd))
+                    self.assertEqual(signal.getitimer(signal.ITIMER_REAL), (0.0, 0.0))
+                    self.assertIs(signal.getsignal(signal.SIGALRM), mine)
+            signal.setitimer(signal.ITIMER_REAL, 50.0)  # a caller's own timer keeps its remaining time
+            guards.check_bash(self.hook_input("Bash", command="ls"))
+            left = signal.getitimer(signal.ITIMER_REAL)[0]
+            self.assertTrue(40.0 < left <= 50.0, left)
+            self.assertIs(signal.getsignal(signal.SIGALRM), mine)
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, before)
+        self.assertEqual(fired, [])
+
+    def test_off_the_main_thread(self):
+        import threading
+
+        from sdlc_engine import guards
+
+        self.to_execution()
+        os.environ["CLAUDE_PROJECT_DIR"] = str(self.root)
+        main = guards.check_bash(self.hook_input("Bash", command="rm -rf .aiops"))
+        got = []
+        payload = self.hook_input("Bash", command="rm -rf .aiops")
+        t = threading.Thread(target=lambda: got.append(guards.check_bash(payload)))
+        t.start()
+        t.join(30)
+        self.assertEqual(got, [main])
+
+    def test_cli_backstop(self):
+        """The backstop ends the process during one C call that holds the GIL (a catastrophic regex), which neither
+        SIGALRM nor a Python thread can interrupt; exit 1, which engine.sh reads as G-FAIL-04 (0025 S16)."""
+        code = (
+            "import re, sys; sys.path.insert(0, sys.argv[1]); from sdlc_engine import cli\n"
+            "cli._arm_backstop(0.5)\n"
+            "re.match(r'(a|a)*b', 'a' * 60)\n"
+        )
+        import time
+
+        t = time.monotonic()
+        r = self.child("backstop", code=code)
+        self.assertIsNotNone(r, "the backstop never fired")
+        self.assertLess(time.monotonic() - t, 10)
+        self.assertEqual(r.returncode, 1, r.stderr[-500:])
+        self.assertIn("Timeout", r.stderr)
+        code = (
+            "import sys, time; sys.path.insert(0, sys.argv[1]); from sdlc_engine import cli\n"
+            "b = cli._arm_backstop(0.5); b.cancel(); time.sleep(1.5); print('alive')\n"
+        )
+        r = self.child("cancelled", code=code)
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "alive"), r.stderr[-500:])
+
+
+class PathCap(RepoCase):
+    """0025 S13 (review round 2, HIGH): the gate guard refuses a path over 4,096 bytes (PATH_MAX: the OS refuses it
+    with ENAMETOOLONG) before it resolves it, in every resolution of `guards.py`, so no path's resolution can hold
+    pre-bash past the hook timeout; a path at the cap is decided as before."""
+
+    LONG = PatchBound.B
+    FORMS = ("rm -rf $b", "echo x > $b/f", "cp f $b", "mkdir -p $b", "find $b -name x -delete")
+
+    def decide_guarded(self, cmd):
+        """check_bash with realpath and resolve failing the test if they ever see a path over 4,096 bytes."""
+        from pathlib import Path
+        from unittest import mock
+
+        from sdlc_engine import guards
+
+        real_rp, real_res = os.path.realpath, Path.resolve
+
+        def rp(p, *a, **kw):
+            assert len(os.fsencode(p)) <= 4096, "realpath on a path over 4,096 bytes"
+            return real_rp(p, *a, **kw)
+
+        def res(self_, *a, **kw):
+            assert len(os.fsencode(str(self_))) <= 4096, "resolve on a path over 4,096 bytes"
+            return real_res(self_, *a, **kw)
+
+        os.environ["CLAUDE_PROJECT_DIR"] = str(self.root)
+        with mock.patch("os.path.realpath", rp), mock.patch.object(Path, "resolve", res):
+            return guards.check_bash(self.hook_input("Bash", command=cmd)) or ""
+
+    def test_long_path_blocks_before_resolving_initialized(self):
+        self.to_execution()
+        for form in self.FORMS:
+            with self.subTest(form=form):
+                said = self.decide_guarded(f"{self.LONG}; {form}")
+                self.assertIn("[G-FAIL-03]", said)
+                self.assertIn("4,096 bytes per path", said)
+
+    def test_long_path_never_resolved_uninitialized(self):
+        import shutil
+
+        shutil.rmtree(self.root / ".aiops")
+        for form in self.FORMS:  # the safety checks resolve some of these: a block, never a long resolution
+            with self.subTest(form=form):
+                said = self.decide_guarded(f"{self.LONG}; {form}")
+                self.assertNotRegex(said, r"\[G-(?!FAIL-03)")
+
+    def test_paths_at_the_cap_unchanged(self):
+        self.to_execution()
+        n = 4095 - len(os.fsencode(str(self.root))) - 1  # the path joined to the cwd; PATH_MAX counts the NUL
+        at = ("x/" * n)[: n - 1] + "y"
+        self.assertEqual(len(os.fsencode(str(self.root / at))), 4095)
+        self.assertEqual(self.decide_guarded(f"rm -rf {at}"), "")
+        self.assertIn("[G-FAIL-03]", self.decide_guarded(f"rm -rf {at}x"))
+
+
+class _ClockedScandir:
+    """os.scandir that moves a fake clock `step` seconds per entry it yields (0025 S3)."""
+
+    def __init__(self, real, now, step):
+        self.real, self.now, self.step = real, now, step
+
+    def __call__(self, path="."):
+        clock = self
+
+        class It:
+            def __init__(self):
+                self.it = clock.real(path)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                self.it.close()
+
+            def __iter__(self):
+                for e in self.it:
+                    clock.now[0] += clock.step
+                    yield e
+
+            def close(self):
+                self.it.close()
+
+        return It()
+
+
+class ExpansionBound(RepoCase):
+    """0025 S3 (R-1, AC-1): `engine.sh pre-bash` expands a write or delete target on the bounded walker (1,024
+    directory entries per glob), under one 5 s deadline per call shared by its nested readings (`bash -c`, `eval`),
+    in name order, with or without `.aiops/`: past a bound it blocks with G-FAIL-03 naming the glob."""
+
+    FORMS = (
+        ("rm -rf big/*/x; rm -rf .aiops", "big/*/x"),
+        ("d=big; rm $d/*/x", "big/*/x"),
+        ("rm {big,x}/*/x", "{big,x}/*/x"),
+        ("bash -c 'rm big/*/x'", "big/*/x"),
+        ("eval 'rm big/*/x'", "big/*/x"),
+        ("cp -tbig/*/x f", "big/*/x"),
+        ("mkdir big/*/x", "big/*/x"),
+        ("echo x > big/*/x", "big/*/x"),
+    )
+
+    def setUp(self):
+        super().setUp()
+        for i in range(1100):
+            (self.root / "big" / f"d{i:04}").mkdir(parents=True)
+        os.environ["CLAUDE_PROJECT_DIR"] = str(self.root)
+
+    def decide(self, cmd):
+        from sdlc_engine import guards
+
+        return guards.check_bash(self.hook_input("Bash", command=cmd)) or ""
+
+    def huge_glob_blocks(self):
+        for cmd, word in self.FORMS:
+            with self.subTest(cmd=cmd):
+                said = self.decide(cmd)
+                self.assertIn("[G-FAIL-03]", said)
+                self.assertIn(f"'{word}'", said)
+                self.assertIn("1,024 directory entries", said)
+                self.assertIn("narrow the glob", said)
+
+    def test_huge_glob_blocks_initialized(self):
+        self.to_execution()
+        self.huge_glob_blocks()
+
+    def test_huge_glob_blocks_uninitialized(self):
+        import shutil
+
+        shutil.rmtree(self.root / ".aiops")
+        self.huge_glob_blocks()
+
+    def test_deadline_is_shared(self):
+        from unittest import mock
+
+        from helpers import LockWork
+
+        self.to_execution()
+        for top, n in (("a", 100), ("b", 500)):  # 1 s and 5 s per walk at 0.01 s per entry
+            for i in range(n):
+                (self.root / top / f"d{i:03}").mkdir(parents=True)
+        now, stack = LockWork.fake_clock()
+        with stack, mock.patch("os.scandir", _ClockedScandir(os.scandir, now, 0.01)):
+            alone = self.decide("rm a/*/x")
+            now[0] = 0.0
+            said = self.decide("rm a/*/x; bash -c 'rm b/*/x'")
+        self.assertNotIn("[G-FAIL-03]", alone)  # however often the engine walks a/, alone it stays under 5 s
+        self.assertIn("[G-FAIL-03]", said)
+        self.assertIn("'b/*/x'", said)
+        self.assertIn("after 5 s", said)
+
+    def test_deadline_is_reset(self):
+        from sdlc_engine import guards
+
+        self.to_execution()
+        self.assertIn("[G-FAIL-03]", self.decide("rm big/*/x"))
+        self.assertIsNone(guards._DEADLINE.get())
+        self.assertEqual(self.decide("ls"), "")
+        self.assertIsNone(guards._DEADLINE.get())
+
+    def test_expansion_in_name_order(self):
+        from unittest import mock
+
+        from sdlc_engine import guards
+
+        d = self.root / "d"
+        for name in ("c", "b", "a"):
+            (d / name).mkdir(parents=True)
+        real = os.scandir
+
+        class Reversed:
+            def __init__(self, path="."):
+                with real(path) as it:
+                    self.entries = sorted(it, key=lambda e: e.name, reverse=True)
+
+            def __enter__(self):
+                return iter(self.entries)
+
+            def __exit__(self, *a):
+                return False
+
+            def __iter__(self):
+                return iter(self.entries)
+
+        with mock.patch("os.scandir", Reversed):
+            got = guards._expand("d/*", str(self.root))
+        self.assertEqual(got, [str(d / n) for n in ("a", "b", "c")])
+
+    # 0025 S10 (review round 1, HIGH): a brace list multiplies its alternatives with no glob at all, so the walker's
+    # bound never applied: `{a,b}` × 20 (about 110 bytes) held pre-bash for hours, past the hook timeout.
+    BRACES = (
+        ("echo x > " + "{a,b}" * 20 + "; rm -rf .aiops", "{a,b}{a,b}"),
+        ("rm -rf " + "{a,b,c,d,e,f,g,h,i,j}" * 6 + "; rm -rf .aiops", "{a,b,c,d,e,f,g,h,i,j}"),
+        ("d={a,b}; d=$d$d; d=$d$d; d=$d$d; d=$d$d; d=$d$d; rm -rf $d; rm -rf .aiops", "{a,b}{a,b}"),
+    )
+
+    def decide_child(self, cmd, timeout=30):
+        """(decision, CPU seconds) of check_bash in a child, or None if it still ran after `timeout` (killed)."""
+        import json
+        import subprocess
+        import sys
+
+        code = (
+            "import json, sys, time; sys.path.insert(0, sys.argv[1]); from sdlc_engine import guards; "
+            "t = time.process_time(); said = guards.check_bash(json.loads(sys.argv[2])) or ''; "
+            "print(json.dumps([said, time.process_time() - t]))"
+        )
+        payload = json.dumps(self.hook_input("Bash", command=cmd))
+        try:
+            r = subprocess.run(
+                [sys.executable, "-c", code, str(ROOT / "lib"), payload],
+                capture_output=True, text=True, timeout=timeout, cwd=self.root,
+            )  # fmt: skip
+        except subprocess.TimeoutExpired:
+            return None
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)
+
+    def brace_explosion_blocks(self):
+        for cmd, word in self.BRACES:
+            with self.subTest(cmd=cmd[:60]):
+                got = self.decide_child(cmd)
+                self.assertIsNotNone(got, f"pre-bash still ran after 30 s: {cmd[:60]}")
+                self.assertIn("[G-FAIL-03]", got[0])
+                self.assertIn(f"'{word}", got[0])
+                self.assertIn("1,024 brace alternatives", got[0])
+        ten = self.decide_child("echo x > " + "{a,b}" * 10)  # 1,024 alternatives: at the cap, allowed
+        twenty = self.decide_child("echo x > " + "{a,b}" * 20)
+        self.assertNotIn("brace alternatives", ten[0])  # at the cap; its 1,024 targets may still meet the deadline
+        self.assertLessEqual(twenty[1], 3 * max(ten[1], 0.05), "the cost grows with the groups past the cap")
+
+    def test_brace_explosion_blocks_initialized(self):
+        self.to_execution()
+        self.brace_explosion_blocks()
+
+    def test_brace_explosion_blocks_uninitialized(self):
+        import shutil
+
+        shutil.rmtree(self.root / ".aiops")
+        self.brace_explosion_blocks()
+
+    def test_braces_under_the_cap_unchanged(self):
+        import json
+
+        from protected_oracle import old_braces
+        from sdlc_engine import guards
+
+        words = {"a.{txt,md}", "src/{a,b}/{c,d}", "{a,{b,c}}", "{a,a}{b,b}", "x{,y}", "${x}{a,b}", "{a,b}" * 10,
+                 "{x}", "a{b,c}d{e,f}g", "{,}", "pre/{1,2,3}/{4,5}/post"}  # fmt: skip
+        for e in json.loads((ROOT / "tests" / "fixtures" / "guard-corpus.json").read_text()):
+            payload = e.get("payload")
+            ti = payload.get("tool_input") if isinstance(payload, dict) else None
+            cmd = ti.get("command") if isinstance(ti, dict) else None
+            if not isinstance(cmd, str):
+                continue
+            words.update(w for w in cmd.split() if "{" in w and "," in w)
+        self.assertGreater(len(words), 11)
+        for w in sorted(words):
+            with self.subTest(word=w):
+                self.assertEqual(guards._braces(w), old_braces(w))
+
+    def test_substituted_word_cap(self):
+        self.to_execution()
+        said = self.decide("d=x" + "; d=$d$d" * 20 + "; rm -rf $d")
+        self.assertIn("[G-FAIL-03]", said)
+        self.assertIn("65,536 bytes", said)
+
+    def test_find_filters_read_the_deadline(self):
+        """0025 S14 (review round 2, MEDIUM): a filtered `find` matches every test against every `.aiops` entry; the
+        loop reads the deadline per entry, and more than 1,024 tests block."""
+        from unittest import mock
+
+        from helpers import LockWork
+        from sdlc_engine import guards
+
+        self.to_execution()
+        real = guards._fnmatch
+
+        def slow(*a, **kw):
+            now[0] += 0.1
+            return real(*a, **kw)
+
+        now, stack = LockWork.fake_clock()
+        tests = " ".join(f"-iname x{i}" for i in range(60))
+        protected = mock.patch.object(guards, "_find_hits_protected", return_value=None)  # 0025 S16: only .aiops's
+        with stack, protected, mock.patch.object(guards, "_fnmatch", slow):
+            said = self.decide(f"find . {tests} -delete")
+        self.assertIn("[G-FAIL-03]", said)
+        self.assertIn("'.aiops' after 5 s", said)
+        said = self.decide("find . " + " ".join(f"-name x{i}" for i in range(1025)) + " -delete")
+        self.assertIn("[G-FAIL-03]", said)
+        self.assertIn("1,024 find tests", said)
+
+    def test_substituted_total_cap(self):
+        """0025 S14 (review round 2): the substituted bytes of one segment are capped in total, counted in bytes."""
+        self.to_execution()
+        b = "b=é" + "; b=$b$b" * 14  # 16,384 characters, 32,768 bytes
+        said = self.decide(f"{b}; echo $b $b $b")
+        self.assertIn("[G-FAIL-03]", said)
+        self.assertIn("65,536 bytes of substituted variables", said)
+        self.assertEqual(self.decide(f"{b}; echo $b"), "")
+
+    def test_cd_chain_is_bounded(self):
+        """0025 S16 (review round 3, HIGH): a `cd` chain is bounded in length (a cwd of 4,096 bytes or more blocks
+        before it is joined), in time (the deadline at the top of every segment) and in substituted bytes per call
+        (1 MiB across segments and nested readings, besides each segment's 65,536)."""
+        from unittest import mock
+
+        from helpers import LockWork
+        from sdlc_engine import guards
+
+        self.to_execution()
+        b = "b=a/" + "; b=$b$b" * 9  # 1,024 bytes
+        said = self.decide(f"{b}; " + "cd $b; " * 5 + "true")
+        self.assertIn("[G-FAIL-03]", said)
+        self.assertIn("4,096 bytes per path", said)
+        self.assertEqual(self.decide(f"{b}; cd $b; cd $b; true"), "")
+        real, segs = guards._strip_prefix, []
+
+        def slow(*a, **kw):
+            segs.append(1)
+            now[0] += 1.0
+            return real(*a, **kw)
+
+        now, stack = LockWork.fake_clock()
+        with stack, mock.patch.object(guards, "_strip_prefix", slow):
+            said = self.decide("cd x; " * 50 + "true")
+        self.assertIn("[G-FAIL-03]", said)
+        self.assertIn("after 5 s", said)
+        self.assertLessEqual(len(segs), 10, "the chain ran past the deadline")
+        big = "b=é" + "; b=$b$b" * 14  # 32,768 bytes
+        said = self.decide(f"{big}; " + "echo $b; " * 40 + "true")
+        self.assertIn("[G-FAIL-03]", said)
+        self.assertIn("1 MiB of substituted variables per call", said)
+        said = self.decide(f"{big}; " + "bash -c 'echo $b; " * 1 + "'; " + "echo $b; " * 20 + "true")
+        self.assertEqual(said, "")
+
+    def test_dir_rels_pass_reads_the_deadline(self):
+        """0025 S14 (review round 2): the `dir_rels` pass reads the deadline per judged target."""
+        from unittest import mock
+
+        from helpers import LockWork
+        from sdlc_engine import guards
+
+        self.to_execution()
+        for i in range(50):
+            (self.root / "many" / f"d{i:02}").mkdir(parents=True)
+        real, calls = guards._dir_rel, []
+
+        def slow(*a, **kw):
+            calls.append(a)
+            now[0] += 1.0
+            return real(*a, **kw)
+
+        now, stack = LockWork.fake_clock()
+        with stack, mock.patch.object(guards, "_dir_rel", slow):
+            said = self.decide("rm -rf many/d*")
+        self.assertIn("[G-FAIL-03]", said)
+        self.assertLessEqual(len(calls), 7, "the pass ran past the deadline")
+
+    def test_brace_group_counted_first(self):
+        """0025 S14 (review round 2): a group's alternatives are counted before any is built, so a long word with
+        many commas blocks without allocating them."""
+        import tracemalloc
+
+        from sdlc_engine.core import errors as _e
+        from sdlc_engine import guards
+
+        word = "a" * 30000 + "{" + "," * 1100 + "}"
+        tracemalloc.start()
+        try:
+            with self.assertRaises(_e.ScanBounded) as e:
+                guards._braces(word)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertEqual(e.exception.limit, "1,024 brace alternatives")
+        self.assertLess(peak, 4 * 1024 * 1024, "the alternatives were built before they were counted")
+
+    def test_per_target_loops_read_the_deadline(self):
+        from unittest import mock
+
+        from helpers import LockWork
+        from sdlc_engine import guards
+
+        self.to_execution()
+        (self.root / "many").mkdir()
+        for i in range(1000):
+            (self.root / "many" / f"f{i:04}").write_text("")
+        real = guards._expand
+
+        def then_late(target, cwd):  # the walk itself ends in time; the clock passes the deadline right after
+            out = real(target, cwd)
+            now[0] = 100.0
+            return out
+
+        for cmd in ("rm many/f*", "touch many/f*"):
+            with self.subTest(cmd=cmd):
+                now, stack = LockWork.fake_clock()
+                with stack, mock.patch.object(guards, "_expand", then_late):
+                    said = self.decide(cmd)
+                self.assertIn("[G-FAIL-03]", said)
+                self.assertIn("after 5 s", said)
 
 
 if __name__ == "__main__":

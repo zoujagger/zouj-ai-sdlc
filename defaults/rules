@@ -91,7 +91,7 @@ G-BASH-02 safety every-repo recursive delete of root, home, the current director
 G-BASH-06 safety every-repo piping a downloaded script into a shell
 G-FAIL-01 safety every-repo the gate guard crashed, so it fails closed
 G-FAIL-02 safety every-repo the hook input isn't a readable JSON object, so the hook fails closed
-G-FAIL-03 safety every-repo the secret-read scan failed or hit its glob bound (redirect targets too), so it fails closed
+G-FAIL-03 safety every-repo the secret-read scan failed, or a glob or listing the engine bounds hit its limit (redirect targets too), so it fails closed
 G-FAIL-04 safety every-repo the Python engine failed to run, so the hook fails closed
 G-FAIL-05 safety every-repo a guard failed internally, was stopped or refused an input, so it fails closed
 G-FAIL-06 safety every-repo a pattern list can't be used, so the guard fails closed

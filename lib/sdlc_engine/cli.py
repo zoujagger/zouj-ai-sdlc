@@ -1039,6 +1039,7 @@ def hook(event):
         data = json.loads(raw) if raw.strip() else {}
     except ValueError:
         data = {}
+    backstop = _arm_backstop(guards.WATCHDOG_SECONDS + 2) if event == "pre-bash" else None
     try:
         return HOOKS[event](data)
     except Exception as exc:  # noqa: BLE001: a guard that crashes must not silently allow
@@ -1052,6 +1053,25 @@ def hook(event):
             return 2
         out(f"zouj-ai-sdlc {event} hook error: {exc}", sys.stderr)
         return 0
+    finally:
+        if backstop is not None:
+            backstop.cancel()
+
+
+def _arm_backstop(seconds):
+    """Ends the hook process after `seconds` (0025 S15, S16): faulthandler's watchdog is a C thread that needs no GIL,
+    so it fires even while one long C call (a regex within the quadratic residual) holds it, which neither
+    check_bash's SIGALRM nor a Python timer thread can interrupt. It writes "Timeout" and the stack to stderr and exits
+    1, which engine.sh turns into a G-FAIL-04 block. Returns an object whose cancel() disarms it."""
+    import faulthandler
+
+    class Backstop:
+        @staticmethod
+        def cancel():
+            faulthandler.cancel_dump_traceback_later()
+
+    faulthandler.dump_traceback_later(seconds, exit=True, file=sys.stderr)
+    return Backstop()
 
 
 def _pre(check):

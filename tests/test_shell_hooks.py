@@ -606,7 +606,7 @@ class ShellHooks(RepoCase):
         import re
 
         version = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text())["version"]
-        self.assertEqual(version, "0.4.0")  # every guard on the core (0022, 0023, 0024)
+        self.assertEqual(version, "0.4.1")  # 0025, bounds hardening, a patch release
         log = (ROOT / "CHANGELOG.md").read_text()
         released = re.findall(r"^## \[(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)\]", log, re.M)
         self.assertEqual(released[0], version, "the newest CHANGELOG release must match plugin.json")
@@ -1236,6 +1236,69 @@ class BashBounds(GlobBound):
         self.assertIsNotNone(r, "guard-bash still ran after 60 s")
         self.assertLess(took, 10, f"{took:.1f} s: {r.stderr}")
         self.assertId(r, "guard-bash", "G-ENV-01")
+
+
+class EngineBounds(GlobBound):
+    """0025 S3 (R-1, AC-1): the Known-gaps forms through `hooks/engine.sh pre-bash` return and block with G-FAIL-03
+    naming the glob, in an initialized and an uninitialized repo. Before 0025 the engine's own expansion
+    (`guards._expand`'s `glob.glob`) held the hook past Claude Code's 60 s timeout, which let the delete behind it
+    run. The 30 s limit is half that timeout: the AC's margin, not a speed ceiling."""
+
+    test_huge_and_deep_globs_block_fast = test_a_normal_glob_is_allowed = None  # GlobBound's own tests run there
+
+    FORMS = (
+        ("rm /{*,x}/*/*/*; rm -rf .aiops", "/{*,x}/*/*/*"),
+        ("d=/; rm $d*/*/*; rm -rf .aiops", "/*/*/*"),
+        ("bash -c 'rm /*/*/*'; rm -rf .aiops", "/*/*/*"),
+        ("cp -t/*/*/* f; rm -rf .aiops", "/*/*/*"),
+        ("mkdir /*/*/*/x; rm -rf .aiops", "/*/*/*/x"),
+        ("echo x > /*/*/*; rm -rf .aiops", "/*/*/*"),
+    )
+
+    def engine(self, command):
+        env = {
+            **self.env,
+            "HOME": str(self.home),
+            "CLAUDE_PROJECT_DIR": str(self.root),
+            "CLAUDE_PLUGIN_ROOT": str(ROOT),
+        }
+        payload = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(self.root)}
+        return self.run_bounded(
+            ["bash", str(ROOT / "hooks" / "engine.sh"), "pre-bash"], json.dumps(payload), env, self.root, 30
+        )
+
+    def forms_block(self):
+        for command, word in self.FORMS:
+            with self.subTest(command=command):
+                r = self.engine(command)
+                self.assertIsNotNone(r, f"engine.sh pre-bash still ran after 30 s: {command}")
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn("[G-FAIL-03]", r.stderr)
+                self.assertIn(f"'{word}'", r.stderr)
+
+    def test_forms_block_initialized(self):
+        self.to_execution()  # state 4: no read-only lock decides first
+        self.forms_block()
+
+    def test_forms_block_uninitialized(self):
+        import shutil
+
+        shutil.rmtree(self.root / ".aiops")
+        self.forms_block()
+
+    def test_brace_explosion_blocks(self):  # 0025 S10: no glob, only braces (review round 1, HIGH)
+        import shutil
+
+        self.to_execution()
+        for kind in ("initialized", "uninitialized"):
+            if kind == "uninitialized":
+                shutil.rmtree(self.root / ".aiops")
+            with self.subTest(kind=kind):
+                r = self.engine("echo x > " + "{a,b}" * 20 + "; rm -rf .aiops")
+                self.assertIsNotNone(r, "engine.sh pre-bash still ran after 30 s")
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn("[G-FAIL-03]", r.stderr)
+                self.assertIn("1,024 brace alternatives", r.stderr)
 
 
 class GuardFailClosed(PluginCopyCase):
