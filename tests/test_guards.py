@@ -1674,7 +1674,10 @@ class EverydayCommands(RepoCase):
     (`sdlc hook pre-bash`, as engine.sh runs it), guard-bash and guard-deploy, in a state-4 repo and in one without
     `.aiops/`."""
 
-    COMMANDS = ("rm -rf build/*", "ls src/**/*.py", "mkdir -p a/b", "cat <<EOF > notes.txt\nhello\nEOF", "git add -A")
+    COMMANDS = ("rm -rf build/*", "ls src/**/*.py", "mkdir -p a/b", "cat <<EOF > notes.txt\nhello\nEOF", "git add -A",
+                # 0026 S8 (R-6): the everyday forms next to the new branch, plumbing and dump checks
+                "git switch -c x", "git checkout -b y", "git stash", "set -euo pipefail", "set -o", "set +o",
+                "export FOO=1", "declare -a arr", "ps aux")  # fmt: skip
 
     def setUp(self):
         super().setUp()

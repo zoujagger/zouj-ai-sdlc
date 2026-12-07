@@ -1455,6 +1455,91 @@ class Docs(unittest.TestCase):
         for piece in ("glob expansion", "shell tokenizer"):
             self.assertNotIn(piece, not_covered, piece)
 
+    def test_docs_describe_0026(self):
+        """0026 S8 (R-6, AC-1..AC-5): the docs say what 0026 closed (git plumbing, the branch moves, the dumps, case
+        folding, the human-only checks in every repo) and what stays open for 0027 (stress-test decision 3)."""
+        arch = self.text("docs/architecture.md")
+        known = arch.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+
+        def entry(head):
+            return " ".join(known.split(f"- **{head}", 1)[1].split("\n- **", 1)[0].split())
+
+        git_cmds = entry("Git commands")
+        for piece in ("update-index", "checkout-index", "`switch`", "revert", "`reset`"):
+            self.assertNotIn(piece, git_cmds, piece)
+        for piece in ("update-ref -d", "symbolic-ref -d", "read-tree", "without `-u`", "git co other", "0027",
+                      "clone's default directory"):  # fmt: skip
+            self.assertIn(piece, git_cmds, piece)
+        files = entry("File forms")
+        self.assertNotIn(".AIOPS", files)
+        self.assertIn("casefold()", files)
+        for piece in ("APFS", "NTFS"):
+            self.assertIn(piece, files, piece)
+        dumps = entry("Environment dumps")
+        for piece in ("`export`", "ps e", "`declare`"):
+            self.assertNotIn(piece, dumps, piece)
+        for piece in ("dynamic command words", "$x -p", "G-ENV-05"):
+            self.assertIn(piece, dumps, piece)
+        incoming = entry("Archive members and incoming git")
+        for piece in ("rename", "non-strict", "0027"):
+            self.assertIn(piece, incoming, piece)
+        quadratic = entry("The guards' quadratic regexes")
+        self.assertIn("every repo", quadratic)  # R-5: the human-only text checks run there now
+
+        def row(start):
+            return next(x for x in arch.splitlines() if x.startswith(f"| {start}"))
+
+        human = row("The agent runs a human-only engine command")
+        for piece in ("every repo", "ADR 0004"):
+            self.assertIn(piece, human, piece)
+        aiops = row("The agent removes or rewrites `.aiops/`")
+        for piece in (".AIOPS", "ADR 0005", "casefold"):
+            self.assertIn(piece, aiops, piece)
+        tree = row("The agent deletes a protected tree")
+        for piece in ("switch", "reset", "revert", "update-ref", "symbolic-ref", "update-index", "checkout-index",
+                      "read-tree -u", "G-ART-08"):  # fmt: skip
+            self.assertIn(piece, tree, piece)
+        secrets = row("Secrets read into the session")
+        for piece in ("G-ENV-03", "ps e", ".ENV"):
+            self.assertIn(piece, secrets, piece)
+        safety = row("Safety off in unrelated repos")
+        for piece in ("G-ENV-03", "G-GATE-06", "G-ENV-02", "G-GATE-07", "ADR 0004"):
+            self.assertIn(piece, safety, piece)
+        dormant = " ".join(arch.split("- **Gates dormant by default.**", 1)[1].split("\n- **", 1)[0].split())
+        for piece in ("G-GATE-06", "G-ENV-02", "G-GATE-07", "ADR 0004"):
+            self.assertIn(piece, dormant, piece)
+        rule3 = " ".join(self.text("CLAUDE.md").split("\n3. ", 1)[1].split("\n4. ", 1)[0].split())
+        for piece in ("G-GATE-06", "G-ENV-02", "G-GATE-07"):
+            self.assertIn(piece, rule3, piece)
+        for adr in ("0004", "0005"):
+            path = next((self.root / "docs" / "adr").glob(f"{adr}-*.md"))
+            self.assertIn("- Status: Accepted\n", path.read_text(), adr)
+        rules_md = self.text("defaults/rules.md")
+
+        def section(rid):
+            return " ".join(rules_md.split(f"## {rid}\n", 1)[1].split("\n## ", 1)[0].split())
+
+        self.assertNotIn("only the hook-feeding forms are refused", section("G-GATE-07"))
+        for rid in ("G-GATE-06", "G-GATE-07", "G-ENV-02"):
+            self.assertIn("every repo", section(rid), rid)
+        for piece in ("`export`", "`set`", "`ps e`", "never"):
+            self.assertIn(piece, section("G-ENV-03"), piece)
+        for piece in ("switch", "reset", "revert", "update-ref"):
+            self.assertIn(piece, section("G-FILE-06"), piece)
+        for piece in ("plumbing", "update-index", "read-tree -u"):
+            self.assertIn(piece, section("G-ART-08"), piece)
+        for piece in ("update-ref", "update-index"):
+            self.assertIn(piece, section("G-LOCK-03"), piece)
+        for rid in ("G-ART-05", "G-FILE-01", "G-SEC-06"):
+            self.assertIn("case", section(rid), rid)
+        registry = next(x for x in self.text("defaults/rules").splitlines() if x.startswith("G-FILE-06 "))
+        for piece in ("switch", "reset", "revert", "ref"):
+            self.assertIn(piece, registry, piece)
+        install = " ".join(self.text("docs/install.md").split("safety guards are on in", 1)[1].split("\n## ", 1)[0]
+                           .split())  # fmt: skip
+        for piece in ("environment dumps", "human-only engine commands"):
+            self.assertIn(piece, install, piece)
+
     def test_changelog_has_the_release(self):
         """0007 AC-19: the release section names both intents, and every pin in the shipped docs matches plugin.json."""
         import re
