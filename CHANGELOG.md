@@ -5,7 +5,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 ## [Unreleased]
 
-## [0.4.0] - 2026-12-05
+## [0.4.0] - 2026-12-07
 
 Every guard decides in a harness-neutral Python core (`.aiops/0022-hook-governance-core/`,
 `.aiops/0023-remaining-guards-onto-core/`), and the project is restated as a deterministic AI SDLC governance engine
