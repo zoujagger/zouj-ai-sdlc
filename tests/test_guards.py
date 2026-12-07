@@ -1319,6 +1319,147 @@ class ProtectedTree(RepoCase):
         self.assertIn("[G-FILE-05]", r.stderr)
 
 
+class ListingBound(ProtectedTree):
+    """0025 S4 (R-1, AC-1, AC-4): the protected-file listings (`_protected_files_under`, the `.aiops` walk of a
+    filtered `find`) walk at most 65,536 entries within the call's 5 s, and `_contains_protected`'s `git ls-files`
+    runs once per segment under that deadline: a timeout blocks instead of reading "nothing tracked". The listing
+    and the messages equal 0.4.0's (`tests/protected_oracle.py`)."""
+
+    test_blocks_in_unlocked_state = test_allows_ordinary_deletes = test_tracked_secret_dir = None  # run there
+
+    def bash_said(self, cmd):
+        from sdlc_engine import guards
+
+        os.environ["CLAUDE_PROJECT_DIR"] = str(self.root)
+        return guards.check_bash(self.hook_input("Bash", command=cmd)) or ""
+
+    def test_equals_the_old_listing(self):
+        from protected_oracle import old_protected_files_under
+
+        from sdlc_engine import guards
+
+        junk = self.root / ".git" / "zz-junk"
+        for i in range(30):
+            (junk / f"d{i:02}").mkdir(parents=True)
+            for j in range(100):
+                (junk / f"d{i:02}" / f"f{j:02}").write_text("")
+        (self.root / ".aiops" / "config" / "protected-paths").write_text(
+            "docs/CODEOWNERS ownership is human-owned\ngovernance/* org policy\na/**/b deep\nx/*/y* nested\n"
+            "*.lock lockfiles\n"
+        )
+        for rel in (
+            "governance/p.md", "governance/.hidden", "governance/sub/q.md", "a/b", "a/c/b", "a/c/d/b", "x/m/y1",
+            "x/m/n/y2", "x/.h/y3", "z.lock", "sub/q.lock", "docs/.env", "docs/k.pem", "docs/.env.example",
+        ):  # fmt: skip
+            (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / rel).write_text("x\n")
+        (self.root / "governance" / "link").symlink_to(self.root / "a", target_is_directory=True)
+        locked = self.root / "governance" / "locked"
+        locked.mkdir()
+        (locked / "in.md").write_text("x\n")
+        git(self.root, "add", "-f", "docs/.env", "docs/k.pem", "docs/.env.example", "z.lock", "a/c/b")
+        git(self.root, "commit", "-qm", "fixture")
+        locked.chmod(0)
+        try:  # restored here: tearDown removes the tree before any cleanup would run
+            for rel in ("", ".", ".github", "docs", "zz", "governance", "a", "x"):
+                with self.subTest(rel=rel):
+                    self.assertEqual(
+                        guards._protected_files_under(self.root, rel), old_protected_files_under(self.root, rel)
+                    )
+        finally:
+            locked.chmod(0o755)
+        self.assertIn(".git/zz-junk/d00/f00", guards._protected_files_under(self.root, ""))  # the walk reaches it
+
+    def test_listing_cap(self):
+        from unittest import mock
+
+        from sdlc_engine import secret_scan
+
+        objects = self.root / ".git" / "objects" / "zz"
+        objects.mkdir(parents=True, exist_ok=True)
+        for i in range(600):
+            (objects / f"o{i:03}").write_text("")
+        self.assertEqual(self.bash_said("find . -name '*.pyc' -delete"), "")
+        with mock.patch.object(secret_scan, "LIST_ENTRIES", 500):
+            said = self.bash_said("find . -name '*.pyc' -delete")
+        self.assertIn("[G-FAIL-03]", said)
+        self.assertIn("'.git/*'", said)
+        self.assertIn("directory entries", said)
+
+    def test_listing_cap_aiops(self):
+        from unittest import mock
+
+        from sdlc_engine import secret_scan
+
+        many = self.root / ".aiops" / "0001-csv-export" / "notes"
+        many.mkdir()
+        for i in range(600):
+            (many / f"n{i:03}.txt").write_text("")
+        self.assertEqual(self.bash_said("find build -name '*.o' -delete"), "")
+        with mock.patch.object(secret_scan, "LIST_ENTRIES", 500):
+            said = self.bash_said("find . -name '*.o' -delete")
+        self.assertIn("[G-FAIL-03]", said)
+        self.assertIn("directory entries", said)
+
+    def test_one_git_lookup_per_segment(self):
+        import subprocess
+        from unittest import mock
+
+        from protected_oracle import old_contains_protected
+
+        build = self.root / "build"
+        for i in range(300):
+            (build / f"d{i:03}").mkdir(parents=True, exist_ok=True)
+            (build / f"d{i:03}" / "o.txt").write_text("x\n")
+        (build / "d150" / ".env").write_text("S=1\n")
+        git(self.root, "add", "-f", "build")
+        git(self.root, "commit", "-qm", "build")
+        real, calls = subprocess.run, []
+
+        def counted(args, *a, **kw):
+            if "ls-files" in list(args):
+                calls.append(args)
+            return real(args, *a, **kw)
+
+        with mock.patch("subprocess.run", counted):
+            said = self.bash_said("rm -rf build/*")
+        self.assertEqual(len(calls), 1, [c[-3:] for c in calls[:5]])
+        targets = sorted(str(p.relative_to(self.root)) for p in build.iterdir())
+        want = next(r for r in (old_contains_protected(self.root, t, self.root) for t in targets) if r)
+        self.assertIn("[G-FILE-05]", said)
+        self.assertIn(want, said)
+
+    def test_git_timeout_blocks(self):
+        import subprocess
+        from unittest import mock
+
+        (self.root / "conf").mkdir()
+        (self.root / "conf" / ".env").write_text("S=1\n")
+        git(self.root, "add", "-f", "conf/.env")
+        git(self.root, "commit", "-qm", "conf")
+        self.assertIn("[G-FILE-05]", self.bash_said("rm -rf conf"))
+        real = subprocess.run
+
+        def timing_out(args, *a, **kw):
+            if "ls-files" in list(args):
+                raise subprocess.TimeoutExpired(args, kw.get("timeout") or 0)
+            return real(args, *a, **kw)
+
+        with mock.patch("subprocess.run", timing_out):
+            said = self.bash_said("rm -rf conf")
+        self.assertIn("[G-FAIL-03]", said)
+        self.assertIn("'conf'", said)
+        self.assertIn("5 s", said)
+
+        def failing(args, *a, **kw):
+            if "ls-files" in list(args):
+                return subprocess.CompletedProcess(args, 128, "", "fatal: not a git repository")
+            return real(args, *a, **kw)
+
+        with mock.patch("subprocess.run", failing):
+            self.assertEqual(self.bash_said("rm -rf conf"), "")  # no answer from git: nothing tracked, as before
+
+
 class Incoming(RepoCase):
     """0005 S6-S7 (gap 4): archives, stashes, merges and pulls can't bring in protected config (G-FILE-06)."""
 
