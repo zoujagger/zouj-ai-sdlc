@@ -2001,10 +2001,14 @@ def _find_name_filters(args):
     ]
 
 
-def _git_bounded(root, *args, word="git"):
+GIT_FAILED = "a failed git lookup"
+
+
+def _git_bounded(root, *args, word="git", strict=False):
     """stdout of `git args` in root under the call's deadline (0025 R-1): the time left is git's timeout (10 s outside a
-    call, as machine.git), and running out raises ScanBounded naming `word`. Any other failure (not a git repo) is
-    None, machine.git's meaning."""
+    call, as machine.git), and running out raises ScanBounded naming `word`. Any other failure is None, machine.git's
+    meaning, unless `strict` (the `ls-files` lookups, 0025 S11): then a failure (an OSError such as E2BIG, a non-zero
+    exit) raises ScanBounded too, and only a root that isn't a git work tree still reads as None, "nothing tracked"."""
     dl = _deadline()
     left = 10 if dl is None else dl - secret_scan._now()
     if left <= 0:
@@ -2014,8 +2018,12 @@ def _git_bounded(root, *args, word="git"):
     except subprocess.TimeoutExpired:
         raise errors.ScanBounded(word, secret_scan.TIME_LIMIT) from None
     except OSError:
-        return None
-    return r.stdout.strip() if r.returncode == 0 else None
+        r = None
+    if r is not None and r.returncode == 0:
+        return r.stdout.strip()
+    if strict and _git_bounded(root, "rev-parse", "--is-inside-work-tree", word=word) == "true":
+        raise errors.ScanBounded(word, GIT_FAILED)
+    return None
 
 
 def _protected_files_under(root, rel):
@@ -2037,15 +2045,21 @@ def _protected_files_under(root, rel):
                 hits += secret_scan._walk(full.replace("**/", ""), secret_scan.LIST_ENTRIES, _deadline(), word=g)
         for f in hits:
             found.add(Path(f).relative_to(root).as_posix())
-        lit = re.split(r"[*?\[]", g, 1)[0].rsplit("/", 1)[0] if GLOB_CHARS.search(g) else ""
+        lit = re.split(r"[*?\[]", g, maxsplit=1)[0].rsplit("/", 1)[0] if GLOB_CHARS.search(g) else ""
         base = Path(root) / lit
+        flat = [(g, why), (g.replace("**/", ""), why)] if "**" in g else [(g, why)]
         if lit and base.is_dir():  # a bash-style * crosses /: walk the literal prefix
-            flat = [(g, why), (g.replace("**/", ""), why)] if "**" in g else [(g, why)]
             for r, is_dir in secret_scan._tree(base, None, _deadline(), word=g):
                 rel_f = f"{lit}/{r}"
                 if glob_hit(rel_f, flat) and (not is_dir or "**" in g):
                     found.add(rel_f)
-    for f in filter(None, (_git_bounded(root, "ls-files", "-z", "--", rel or ".", word=rel or ".") or "").split("\0")):
+        elif not lit and "**" in g:  # `**/x`: glob's `**` at any depth, from the root (0025 S11), as glob(recursive)
+            for r, _is_dir in secret_scan._tree(Path(root), None, _deadline(), word=g, globbing=True):
+                if glob_hit(r, flat):
+                    found.add(r)
+    for f in filter(
+        None, (_git_bounded(root, "ls-files", "-z", "--", rel or ".", word=rel or ".", strict=True) or "").split("\0")
+    ):
         if glob_hit(f, pglobs) or (not _secret_template(f) and glob_hit(f, sglobs)):
             found.add(f)
     return sorted(found)
@@ -2112,6 +2126,7 @@ def _dir_rel(root, target, cwd):
 SUBSTITUTED_LIMIT = f"{MAX_COMMAND_BYTES:,} bytes of substituted variables"
 PATHSPEC_MAGIC_RE = re.compile(r"[*?\[]|^:")
 LS_FILES_CHUNK = secret_scan.SCAN_ENTRIES  # one glob's expansion fits in one lookup (0025 S4)
+LS_FILES_BYTES = 65536  # and its pathspecs in 64 KB, far under ARG_MAX (0025 S11: E2BIG was read as nothing tracked)
 
 
 def _tracked_under(root, rels):
@@ -2120,16 +2135,25 @@ def _tracked_under(root, rels):
     import bisect
 
     plain = sorted({r for r in rels if not PATHSPEC_MAGIC_RE.search(r)})
-    out = {}
-    for k in range(0, len(plain), LS_FILES_CHUNK):
-        chunk = plain[k : k + LS_FILES_CHUNK]
-        files = [f for f in (_git_bounded(root, "ls-files", "-z", "--", *chunk, word=chunk[0]) or "").split("\0") if f]
+    out, chunks = {}, []
+    for r in plain:  # at most 1,024 rels and 65,536 bytes of them per call, far under ARG_MAX (0025 S11)
+        size = len(r.encode("utf-8", "surrogateescape")) + 1
+        if not chunks or len(chunks[-1][0]) >= LS_FILES_CHUNK or chunks[-1][1] + size > LS_FILES_BYTES:
+            chunks.append(([], 0))
+        chunks[-1] = (chunks[-1][0] + [r], chunks[-1][1] + size)
+    for chunk, _size in chunks:
+        files = [
+            f
+            for f in (_git_bounded(root, "ls-files", "-z", "--", *chunk, word=chunk[0], strict=True) or "").split("\0")
+            if f
+        ]
         files.sort()  # code point order is UTF-8 byte order, git's
         for r in chunk:
             lo, hi = bisect.bisect_left(files, r + "/"), bisect.bisect_left(files, r + "0")  # "0" follows "/"
             out[r] = files[lo:hi]
     for r in set(rels) - set(plain):
-        out[r] = [f for f in (_git_bounded(root, "ls-files", "-z", "--", r, word=r) or "").split("\0") if f]
+        found = _git_bounded(root, "ls-files", "-z", "--", r, word=r, strict=True) or ""
+        out[r] = [f for f in found.split("\0") if f]
     return out
 
 
@@ -2149,7 +2173,7 @@ def _contains_protected(root, target, cwd, tracked=None):
     if tracked is not None and rel in tracked:
         files = tracked[rel]
     else:
-        files = (_git_bounded(root, "ls-files", "-z", "--", rel, word=rel) or "").split("\0")
+        files = (_git_bounded(root, "ls-files", "-z", "--", rel, word=rel, strict=True) or "").split("\0")
     for f in filter(None, files):
         if glob_hit(f, pglobs):
             return f"'{rel}' contains the protected file '{f}'"

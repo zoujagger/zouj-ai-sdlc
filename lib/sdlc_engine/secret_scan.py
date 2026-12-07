@@ -184,16 +184,17 @@ def _list_limit():
     return f"{LIST_ENTRIES:,} directory entries"
 
 
-def _tree(base, budget=None, deadline=None, word=None):
+def _tree(base, budget=None, deadline=None, word=None, globbing=False):
     """`(relpath, is_dir)` for everything below directory `base`, as `os.walk(base)` sees it (0025 R-1): a symlinked
     directory is listed but not entered, an unreadable directory is skipped, each directory in name order. Every entry
     counts against `budget` (default LIST_ENTRIES) after the deadline is read; past either, ScanBounded names `word`
-    (default `base`)."""
+    (default `base`). With `globbing`, it enters directories as `glob`'s `**` does (0025 S11): not a hidden one, and a
+    symlinked one too, unless it leads back to a directory above it (a loop)."""
     word = base if word is None else word
     left = LIST_ENTRIES if budget is None else budget
-    stack = [("", str(base))]
+    stack = [("", str(base), (os.path.realpath(str(base)),) if globbing else ())]
     while stack:
-        rel, path = stack.pop()
+        rel, path, above = stack.pop()
         entries = []
         try:
             with os.scandir(path) as it:
@@ -210,12 +211,15 @@ def _tree(base, budget=None, deadline=None, word=None):
             try:
                 is_dir = e.is_dir()
                 enter = is_dir and not e.is_symlink()
+                real = os.path.realpath(e.path) if globbing and is_dir else None
+                if real is not None:
+                    enter = not e.name.startswith(".") and real not in above
             except OSError:
                 is_dir = enter = False
             name = f"{rel}/{e.name}" if rel else e.name
             yield name, is_dir
             if enter:
-                below.append((name, e.path))
+                below.append((name, e.path, above + (real,) if globbing else ()))
         stack += reversed(below)
 
 
