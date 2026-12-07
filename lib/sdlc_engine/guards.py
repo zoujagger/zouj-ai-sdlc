@@ -986,6 +986,17 @@ def _scaffold_elsewhere(cwd, plain):
     return None
 
 
+SPACE_RUN_RE = re.compile(r"\s+")  # greedy from each start, no backtracking: linear
+
+
+def _fold_newline_run(m):
+    """A whitespace run with three or more newlines keeps what comes before its first and after its last, with two
+    newlines between: a single `\s` crosses neither, `\s+` crosses both, so no pattern reads them differently."""
+    run = m.group()
+    first, last = run.find("\n"), run.rfind("\n")
+    return run if run.count("\n") < 3 else run[:first] + "\n\n" + run[last + 1 :]
+
+
 MAX_COMMAND_BYTES = 65536  # the raw command, as guard-bash's bound (0025 R-2)
 
 
@@ -997,7 +1008,9 @@ def check_bash(data):
             "split the command, or write long content to a file with the Write tool first.",
         )  # fmt: skip
     cwd = data.get("cwd") or "."
-    plain = re.sub(r"[\\'\"]", "", cmd)
+    # a run of newlines reads as two (0025 S2): the patterns see the same separators, and CMD_POS's `\s*` after
+    # each `\n` no longer rescans a long run of newlines (cubic: hours at 64 KB)
+    plain = SPACE_RUN_RE.sub(_fold_newline_run, re.sub(r"[\\'\"]", "", cmd))
     elsewhere = _scaffold_elsewhere(cwd, plain)  # before the initialized check: the other repo may not be
     if elsewhere:
         return elsewhere
