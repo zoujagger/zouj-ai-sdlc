@@ -71,6 +71,18 @@ and deadline per entry), `secret_scan._check_time` (`:95`), `errors.ScanBounded`
 written with the Edit and Write tools, never in a heredoc or `echo … |` on the command line. The S9 probes read their
 payloads from files in the scratchpad.
 
+**Stress-test decisions (zoujagger, 2026-12-07):**
+1. **Archive members and `_incoming_git` stay out of 0025.** `tarfile.getmembers` on a `tar -x` archive
+   (`guards.py:1276`, unbounded) and `_incoming_git`'s git calls (`machine.git`'s 10 s each, a timeout read as no
+   answer) can still outlast the hook timeout. S7 lists both in `docs/architecture.md` Known gaps for the next
+   hardening intent.
+2. **Fixed constants, no per-repo override.** 1,024 entries per glob, 65,536 per walk or listing, 65,536 raw bytes
+   and 5 s per pre-bash call are constants. A false block in a real repo is fixed in a 0.4.2 (a constant change or a
+   revert), never by a config key in 0.4.1.
+3. **S6 as planned.** R-7's two tests, Playbook's three "run once" skips and the `Hygiene` class. The other
+   absolute-time assertions stay as they are (`Round2Timing`'s 0.2 s, `test_guards.py:1304`/`:1309`/`:1798`,
+   `test_shell_hooks.py:220`, `test_core.py:258-371`, `test_stacks.py:503`): a follow-up, named in S9's report.
+
 ## Steps
 - [ ] **S1**: Cap the raw command at 65,536 bytes in guard-bash and in `engine.sh pre-bash`, before any tokenizing.
   - Files:
@@ -305,6 +317,7 @@ payloads from files in the scratchpad.
           `git ls-files` and `ancestor_hit`;
         - Known gaps no longer holds `**The engine's own glob expansion**` or `guards._expand`, and its parsing
           entry (if kept) names only the regexes' residual, with no `tokenizer` and no `_prescan`;
+        - Known gaps names `getmembers` and `_incoming_git` (stress-test decision 1);
         - `rules.md` G-FAIL-03 names `gate guard`, `65,536` and `git`, and G-FAIL-05 names `engine.sh pre-bash`
           and `raw`;
         - the `defaults/rules` G-FAIL-03 line names `glob` and `listing`;
@@ -318,6 +331,9 @@ payloads from files in the scratchpad.
       - Delete "The engine's own glob expansion" (`:197-205`).
       - Reduce "guard-bash's quadratic parsing" (`:206-…`) to what stays open: the regexes are quadratic within the
         65,536-byte cap, and so are `engine.sh pre-bash`'s own regexes.
+      - Add a Known gaps entry, "Archive members and incoming git" (stress-test decision 1): `tarfile.getmembers`
+        on a `tar -x` archive (`guards.py:1276`) is unbounded, and `_incoming_git`'s git calls wait 10 s each and
+        read a timeout as no answer, outside the pre-bash deadline. For the next hardening intent.
       - The threat-model row "The engine can't start" and the "Fail closed" line are unchanged.
     - `docs/enforcement.md` (modify) (`:29-37`): the bounds as above. The "Not covered" list drops the tokenizer
       and the engine's expansion, and keeps the regexes' residual.
