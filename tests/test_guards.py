@@ -2658,12 +2658,15 @@ class ExpansionBound(RepoCase):
         from helpers import LockWork
 
         self.to_execution()
-        for top in ("a", "b"):
-            for i in range(300):
+        for top, n in (("a", 100), ("b", 500)):  # 1 s and 5 s per walk at 0.01 s per entry
+            for i in range(n):
                 (self.root / top / f"d{i:03}").mkdir(parents=True)
         now, stack = LockWork.fake_clock()
         with stack, mock.patch("os.scandir", _ClockedScandir(os.scandir, now, 0.01)):
+            alone = self.decide("rm a/*/x")
+            now[0] = 0.0
             said = self.decide("rm a/*/x; bash -c 'rm b/*/x'")
+        self.assertNotIn("[G-FAIL-03]", alone)  # however often the engine walks a/, alone it stays under 5 s
         self.assertIn("[G-FAIL-03]", said)
         self.assertIn("'b/*/x'", said)
         self.assertIn("after 5 s", said)

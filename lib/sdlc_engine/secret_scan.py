@@ -43,6 +43,8 @@ TEMPLATES = (".env.example", ".env.sample", ".env.template")
 SCAN_ENTRIES = 1024  # directory entries traversed per glob word (0023 R-8)
 SCAN_SECONDS = 5  # per call, from ListSet.started: ends before the lists' 10 s deadline
 ENTRY_LIMIT = "1,024 directory entries"
+LIST_ENTRIES = 65536  # directory entries per listing or tree walk (0025 R-1, R-4)
+LIST_LIMIT = "65,536 directory entries"
 TIME_LIMIT = "5 s"
 _now = time.monotonic  # the clock ListSet's deadline reads
 FIND_READS = {"-exec", "-execdir", "-ok", "-okdir", "-print0", "-fprint", "-fprint0", "-fprintf", "-fls"}
@@ -327,8 +329,8 @@ def check_search(ti, root, pats=None, home=None, deadline=None):
 
 
 BOUNDED_PROCEDURE = (
-    "narrow the glob or the search path (the scan walks at most 1,024 directory entries per glob, within 5 s per "
-    "call), or name the files."
+    "narrow the glob or the search path (a glob is walked for at most 1,024 directory entries and a listing for at "
+    "most 65,536, within 5 s per call), or name the files."
 )
 
 

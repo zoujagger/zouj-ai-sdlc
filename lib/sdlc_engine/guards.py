@@ -8,8 +8,8 @@ Rules (only in repos initialized with `.aiops/`):
   * Always: no shell writes to artifacts or `.aiops/config|state`, no forged approvals, no merging into main.
 """
 
+import contextvars
 import fnmatch
-import glob
 import os
 import posixpath
 import re
@@ -18,6 +18,9 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 
 from . import artifacts as A
+from . import secret_scan
+from .core import errors
+from .core.model import short as _short
 from .shell import RESET, scoped_segments, segments, tokenize
 from .machine import (
     PLUGIN_ROOT,
@@ -1000,6 +1003,15 @@ def _fold_newline_run(m):
 MAX_COMMAND_BYTES = 65536  # the raw command, as guard-bash's bound (0025 R-2)
 
 
+# The deadline of the pre-bash call in progress (0025 R-1): its glob expansion, protected-file listings and git
+# lookups share one 5 s, nested readings (`bash -c`, `eval`) included. None outside a call.
+_DEADLINE = contextvars.ContextVar("zouj_sdlc_deadline", default=None)
+
+
+def _deadline():
+    return _DEADLINE.get()
+
+
 def check_bash(data):
     cmd = (data.get("tool_input") or {}).get("command", "")
     if isinstance(cmd, str) and len(cmd.encode("utf-8", "surrogatepass")) > MAX_COMMAND_BYTES:  # before any parse
@@ -1007,6 +1019,21 @@ def check_bash(data):
             "G-FAIL-05", f"the command is too long to check (over {MAX_COMMAND_BYTES} bytes), so it fails closed.",
             "split the command, or write long content to a file with the Write tool first.",
         )  # fmt: skip
+    token = _DEADLINE.set(secret_scan._now() + secret_scan.SCAN_SECONDS)  # pre-bash's own 5 s (0025 R-1)
+    try:
+        return _check_bash(data, cmd)
+    except errors.ScanBounded as e:
+        return _block(
+            "G-FAIL-03",
+            f"the gate guard stopped at '{_short(e.word)}' after {e.limit} (its glob expansion, protected-file "
+            "listings and git lookups are bounded), so it fails closed.",
+            secret_scan.BOUNDED_PROCEDURE,
+        )
+    finally:
+        _DEADLINE.reset(token)
+
+
+def _check_bash(data, cmd):
     cwd = data.get("cwd") or "."
     # a run of newlines reads as two (0025 S2): the patterns see the same separators, and CMD_POS's `\s*` after
     # each `\n` no longer rescans a long run of newlines (cubic: hours at 64 KB)
@@ -1101,12 +1128,14 @@ def _expand(target, cwd):
         target,
     )
     target = os.path.expanduser(target) if target.startswith("~") and not target.startswith("~+") else target
+    word = target  # what a G-FAIL-03 names: the word after its variables, before its braces
     for t in _braces(PWD_RE.sub(lambda _m: str(cwd), target)):
         if not GLOB_CHARS.search(t):
             out.append(t)
             continue
         pattern = t if Path(t).is_absolute() else str(Path(cwd) / t)
-        out += glob.glob(pattern) or [t]
+        # the bounded walker, in name order (0025 R-1): 1,024 entries per alternative, the call's deadline
+        out += secret_scan._walk(pattern, secret_scan.SCAN_ENTRIES, _deadline(), word=word) or [t]
     return out
 
 

@@ -159,7 +159,7 @@ payloads from files in the scratchpad.
     `test_equals_the_old_prescan` passes at red (oracle against itself), which shows the generator and the harvest
     work.
   - Covers: AC-2
-- [ ] **S3**: Give `engine.sh pre-bash` one deadline and expand its globs on the bounded walker, in name order.
+- [x] **S3**: Give `engine.sh pre-bash` one deadline and expand its globs on the bounded walker, in name order.
   - Files:
     - `lib/sdlc_engine/secret_scan.py` (modify): new constants `LIST_ENTRIES = 65536` and
       `LIST_LIMIT = "65,536 directory entries"` next to `SCAN_ENTRIES` (`:52`), used from S4 on. `BOUNDED_PROCEDURE`
@@ -438,4 +438,4 @@ zoujagger's request, as 0024 did.
 ## Deviation log
 | Date | Step | Deviation from plan | Reason | Commit |
 |---|---|---|---|---|
-| 2026-12-07 | S2 | `lib/sdlc_engine/guards.py` also changes in S2 (the plan names `shell.py` only): `check_bash` folds a whitespace run holding three or more newlines to its leading part, two newlines and its trailing part (`SPACE_RUN_RE`, `_fold_newline_run`) before its regexes run | with the linear `_prescan`, `test_check_bash_growth_is_linear` still timed out on the newline-run shape: `CMD_POS`'s `\s*` after each `\n` made five gate-guard regexes (`ENGINE_RES[1]`, `[2]`, `ENGINE_EVENT_RE`, `ENGINE_SH_RE`, `SHELL_RUN_RE`) cubic on it (18 s at 4 KB, hours at 64 KB: a fail-open past the hook timeout). Two newlines keep every decision: a differential of 8,722 commands (test literals, corpus, whitespace variants) decided with and without the fold gives 0 differences (folding to one newline gave 6 stricter ones, `unset\n\nCLAUDE*`) | (this commit) |
+| 2026-12-07 | S2 | `lib/sdlc_engine/guards.py` also changes in S2 (the plan names `shell.py` only): `check_bash` folds a whitespace run holding three or more newlines to its leading part, two newlines and its trailing part (`SPACE_RUN_RE`, `_fold_newline_run`) before its regexes run | with the linear `_prescan`, `test_check_bash_growth_is_linear` still timed out on the newline-run shape: `CMD_POS`'s `\s*` after each `\n` made five gate-guard regexes (`ENGINE_RES[1]`, `[2]`, `ENGINE_EVENT_RE`, `ENGINE_SH_RE`, `SHELL_RUN_RE`) cubic on it (18 s at 4 KB, hours at 64 KB: a fail-open past the hook timeout). Two newlines keep every decision: a differential of 8,722 commands (test literals, corpus, whitespace variants) decided with and without the fold gives 0 differences (folding to one newline gave 6 stricter ones, `unset\n\nCLAUDE*`) | 71cfe61 |
