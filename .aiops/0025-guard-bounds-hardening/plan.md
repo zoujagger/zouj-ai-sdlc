@@ -648,6 +648,24 @@ payloads from files in the scratchpad.
     against `main` as S9, and `test_core`, `ExpansionBound`, `ListingBound`, `PatchBound`, `PathCap`, `Watchdog`,
     `CommandBound` and `EngineBounds` in the image.
   - Covers: AC-1, AC-4, AC-5
+- [ ] **S17**: Skip the quadratic `FORMAT_TRAILER_RE` scan when its literal can't match (CI on PR #47).
+  - Files:
+    - `tests/test_guards.py` (modify) `CommandBound.test_format_trailer_scan_needs_its_literal`: with
+      `guards.FORMAT_TRAILER_RE` replaced by a stub whose `search` fails the test, `check_bash` decides the at-cap
+      `echo a…` (65,536 bytes), `git commit -m "Approval x"` and `ls` exactly as before, in a repo with `.aiops/` and
+      in one without; a command that does carry `AIOps-` (`printf 'AIOps-%s:' Approval | git commit -F -`) still
+      reaches the real regex and blocks as before (G-GATE-06 or its current rule id, read from the 0.4.0 decision).
+    - `lib/sdlc_engine/guards.py` (modify) `:1189`: `"AIOps-" in plain` and the existing `"Approval" in plain` and
+      `\bgit\b` checks run before `FORMAT_TRAILER_RE.search(plain)`; both of its alternatives need the literal
+      `AIOps-`, so no decision changes.
+    - `docs/architecture.md` (modify) Known gaps "The guards' quadratic regexes": the at-cap cost on a single word
+      is gone (it was `FORMAT_TRAILER_RE`: 4.9 s of the 5 s); what stays quadratic is listed as measured.
+    - `.aiops/0025-guard-bounds-hardening/plan.md` Deviation log: the CI result and the human's earlier acceptance of
+      the musl at-cap block, now superseded.
+  - Test first: the stub's `search` is reached by the at-cap command (the test fails).
+  - Then: `make check`, `CommandBound` in the Bash 3.2 image (the at-cap command allowed on musl Python 3.12), push
+    to PR #47 and watch CI, and review round 5 of this change.
+  - Covers: AC-2, AC-4
 
 ### After the merge (spec Rollout; not plan steps)
 An annotated tag `v0.4.1` (`zouj-ai-sdlc 0.4.1`) on the merge commit, pushed, checked with
@@ -691,6 +709,7 @@ zoujagger's request, as 0024 did.
 | AC-1, AC-4 | `tests/test_guards.py::ExpansionBound::test_find_filters_read_the_deadline`, `::test_substituted_total_cap`, `::test_dir_rels_pass_reads_the_deadline`, `::test_brace_group_counted_first`; `ListingBound::test_delete_inside_a_submodule` | unit | the `find` filter loop, the substituted bytes per segment, the `dir_rels` pass and a brace group are bounded; a delete inside a submodule is decided as recorded (S14) |
 | AC-1, AC-4 | `tests/test_guards.py::Watchdog`; `tests/test_core.py::Hygiene::test_no_broad_base_exception_handlers` | unit | every pre-bash call ends within its 10 s watchdog (12 s backstop in the hook process), a hung loop, a swallowing handler or a child process included, and the timer and handler are restored (S15) |
 | AC-1, AC-4 | `tests/test_guards.py::ListingBound::test_find_protected_tests_cap`, `::test_find_protected_reads_the_deadline`; `ExpansionBound::test_find_filters_read_the_deadline`, `::test_cd_chain_is_bounded`; `CommandBound::test_engine_sh_mentions_are_linear` | unit | both `find` checks cap their tests and read the deadline, a `cd` chain is bounded in length, time and substituted bytes, and the `engine.sh` mention check is linear and capped (S16) |
+| AC-2, AC-4 | `tests/test_guards.py::CommandBound::test_format_trailer_scan_needs_its_literal` | unit | the trailer regex runs only on a command carrying `AIOps-`; the at-cap command is decided as before without it (S17) |
 
 ## Deviation log
 | Date | Step | Deviation from plan | Reason | Commit |
