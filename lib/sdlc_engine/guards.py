@@ -1651,6 +1651,9 @@ GIT_VALUE_OPTS = {  # options whose value is the next word (0005 review round 1:
     "switch": {"-c", "-C", "--create", "--force-create", "--orphan", "--conflict"},  # 0026 S2
     "checkout": {"-b", "-B", "--orphan", "--conflict", "--pathspec-from-file"},
     "reset": {"--pathspec-from-file"},
+    "revert": {"-m", "--mainline", "-X", "--strategy", "--strategy-option", "--cleanup"},  # 0026 S3
+    "update-ref": {"-m"},
+    "symbolic-ref": {"-m"},
 }
 
 
@@ -1824,14 +1827,88 @@ def _head_target(sub, rest, root, cwd):
     return None, f"`git {sub} {op}` can't be inspected (unknown ref: fetch it first)"
 
 
-def _incoming_head(sub, rest, root, refs_moved, cwd=None):
-    """Why a switch, checkout <branch> or reset <ref> is refused (G-FILE-06, 0026 R-2): the commit it moves HEAD, the
-    index or the tree to changes human-owned config or a protected path (lockfiles included, as for merges), and it
-    isn't a main ref. `--soft`, `--mixed`, `--keep`, `--merge` and `--hard` all count. A failed or timed-out lookup is
-    G-FAIL-03 (`_git_bounded`). revert, symbolic-ref and update-ref are 0026 S3's. None if fine."""
-    if sub not in ("switch", "checkout", "reset"):
+def _listed_commits(ops, lookup):
+    """The commits a cherry-pick or revert lists (ranges through `rev-list`, else each operand), or None if one
+    doesn't resolve. `lookup(*args)` runs git: `machine.git` for cherry-pick (0027's), `_git_bounded` for revert."""
+    if any(".." in o or o.startswith("^") for o in ops):
+        listed = lookup("rev-list", *ops)
+        return listed.split() if listed else None
+    commits = [lookup("rev-parse", "-q", "--verify", f"{o}^{{commit}}") for o in ops]
+    return None if None in commits else commits
+
+
+def _incoming_revert(rest, root, refs_moved):
+    """Why a `git revert` is refused (G-FILE-06, 0026 R-2): a reverted commit's change touches human-owned config or a
+    protected path. No commit is trusted as "from main" (resolved question 1). Lookups are bounded and fail closed."""
+    if any(a in ("--abort", "--continue", "--skip", "--quit") for a in rest):
         return None
-    target, why = _head_target(sub, rest, root, cwd or root)
+    if "--stdin" in rest:
+        return "`git revert --stdin` reads its commits from input, so they can't be inspected"
+    ops, vals = _git_operands("revert", rest)
+    if refs_moved:
+        return "an earlier part of this command moves a ref, so `git revert` can't be inspected before it runs"
+    mainline = vals.get("-m") or vals.get("--mainline") or "1"
+    commits = _listed_commits(ops, lambda *a: _git_bounded(root, *a, word=" ".join(ops)[:80] or "revert"))
+    if not commits:
+        return "`git revert` can't be inspected (unknown commit: fetch it first)"
+    for c in commits:
+        parents = (_git_bounded(root, "rev-list", "--parents", "-n", "1", c, word=c, strict=True) or "").split()[1:]
+        if parents:
+            base = f"{c}^{mainline}" if len(parents) > 1 else f"{c}^"
+            out = _git_bounded(root, "diff", "-z", "--name-only", "--no-renames", base, c, "--", word=c, strict=True)
+        else:  # a root commit
+            out = _git_bounded(root, "show", "-z", "--name-only", "--no-renames", "--format=", c, word=c, strict=True)
+        hit = _incoming_problem(root, [p for p in (out or "").split("\0") if p])
+        if hit:
+            return f"`git revert {c[:10]}` would bring in '{hit}', which is human-owned or protected"
+    return None
+
+
+def _ref_move(sub, rest, root):
+    """(moves, new, why) for `git symbolic-ref` / `git update-ref` (0026 R-2, resolved question 8): `moves` when it
+    repoints HEAD or the branch HEAD names (`symbolic-ref -q HEAD`, a non-strict probe: detached, only HEAD counts),
+    `new` the commit-ish HEAD would then be. `update-ref --stdin` can't be inspected (`why`). The `-d` forms delete a
+    ref and bring nothing in: a Known gap, they pass. Any other ref passes (a later switch to it is inspected)."""
+    if sub not in ("symbolic-ref", "update-ref"):
+        return False, None, None
+    if sub == "update-ref" and "--stdin" in rest:
+        return True, None, "`git update-ref --stdin` reads its updates from input, so they can't be inspected"
+    if any(a in ("-d", "--delete") for a in rest):
+        return False, None, None
+    ops, _vals = _git_operands(sub, rest)
+    if len(ops) < 2:
+        return False, None, None  # the read forms: `symbolic-ref [-q] [--short] HEAD`
+    if ops[0] not in ("HEAD", "@"):
+        branch = _git_bounded(root, "symbolic-ref", "-q", "HEAD", word=ops[0])
+        if not branch or ops[0] != branch:
+            return False, None, None
+    return True, ops[1], None
+
+
+def _moves_head(sub, rest, root):
+    """True for the HEAD-moving `symbolic-ref` and `update-ref` forms: locked in states 1-3 (0026 spec correction 1)."""
+    return _ref_move(sub, rest, root)[0]
+
+
+def _incoming_head(sub, rest, root, refs_moved, cwd=None):
+    """Why a switch, checkout <branch>, reset <ref>, revert, `symbolic-ref HEAD <ref>` or `update-ref` of HEAD is
+    refused (G-FILE-06, 0026 R-2): the commit it moves HEAD, the index or the tree to (or the reverted change) changes
+    human-owned config or a protected path (lockfiles included, as for merges), and it isn't a main ref (a revert
+    never is). `--soft`, `--mixed`, `--keep`, `--merge` and `--hard` all count. An unresolvable target is refused; a
+    failed or timed-out lookup is G-FAIL-03 (`_git_bounded`). None if fine."""
+    if sub == "revert":
+        return _incoming_revert(rest, root, refs_moved)
+    if sub in ("symbolic-ref", "update-ref"):
+        moves, new, why = _ref_move(sub, rest, root)
+        if why or not moves:
+            return why
+        target = new
+        if _git_bounded(root, "rev-parse", "-q", "--verify", f"{new}^{{commit}}", word=new) is None:
+            target, why = None, f"`git {sub} {new}` can't be inspected (unknown ref: fetch it first)"
+    elif sub in ("switch", "checkout", "reset"):
+        target, why = _head_target(sub, rest, root, cwd or root)
+    else:
+        return None
     if refs_moved and (target or why):
         return f"an earlier part of this command moves a ref, so `git {sub}` can't be inspected before it runs"
     if why or target is None or target in _main_refs(root):
@@ -1901,12 +1978,7 @@ def _incoming_git(sub, rest, root, on_main, args=(), refs_moved=False, cwd=None)
         if "--stdin" in rest:
             return "`git cherry-pick --stdin` reads its commits from input, so they can't be inspected"
         mainline = vals.get("-m") or vals.get("--mainline") or "1"
-        if any(".." in o or o.startswith("^") for o in ops):
-            listed = git(root, "rev-list", *ops)
-            commits = listed.split() if listed else None
-        else:
-            commits = [git(root, "rev-parse", "-q", "--verify", f"{o}^{{commit}}") for o in ops]
-            commits = None if None in commits else commits
+        commits = _listed_commits(ops, lambda *a: git(root, *a))
         if commits is None:
             return "`git cherry-pick` can't be inspected (unknown commit: fetch it first)"
         for c in commits:
@@ -2858,7 +2930,8 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                 root,
                 [r for r in (_rel(root, a, gcwd) for a in rest if not a.startswith("-") and (gcwd / a).is_file()) if r],
             )
-            if sub in GIT_LOCKED or (sub == "checkout" and "--" in rest) or checkout_paths:
+            moves = sub in GIT_LOCKED or (sub == "checkout" and "--" in rest) or checkout_paths
+            if moves or _moves_head(sub, rest, root):
                 return _block("G-LOCK-03", f"`git {sub}` changes the working tree: {reason}.", lock_procedure(st))
             if sub == "add":
                 paths = [a for a in rest if not a.startswith("-")]
