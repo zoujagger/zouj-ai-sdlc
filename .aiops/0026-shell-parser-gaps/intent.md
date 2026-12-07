@@ -1,11 +1,15 @@
 ---
 id: 0026
 title: Close the shell-parser gaps carried from the 0006 draft
-status: Draft          # Draft → Approved (human types `Intent Approved 0026`) · Closed
+status: Approved
 owner: zoujagger
 initiator: zoujagger
 source: the 0006 draft (branch feat/0006-parser-gaps, 3a3f590), from the 0005 security review round 1 (2026-11-06); re-verified on main 9999e96 (v0.4.1) on 2026-12-07; docs/architecture.md (Known gaps (intent 0006)); scope split by zoujagger on 2026-12-07
 created: 2026-12-07
+approved-by: zoujagger <ulrichjagger@gmail.com>
+approved-at: 2026-12-07T17:20:34Z
+approved-via: cli
+approved-sha256: c3700927b066bb3dc2712051ca70f682ed2adaf5a43f7d630233b32a588a2900
 ---
 
 # Intent: Close the shell-parser gaps carried from the 0006 draft
