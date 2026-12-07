@@ -5,6 +5,35 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-07
+
+A security and DoS hardening patch (`.aiops/0025-guard-bounds-hardening/`): every input, glob, listing and git lookup
+the Bash hooks act on is now bounded, so no command can hold a hook past Claude Code's 60 s timeout, which lets the
+call through. It makes no interface change: no CLI command, hook, config key or artifact format changed. Each new
+refusal is past a bound and named below.
+
+### Changed
+- **The raw command is capped at 65,536 bytes in `guard-bash` and in `engine.sh pre-bash`** (`G-FAIL-05`), as received,
+  before any parsing, in every repo. 0.4.0's cap bounded only the whitespace-folded command, so a long run of newlines
+  (folded to one space) reached the tokenizer unbounded, and `engine.sh pre-bash` had no cap at all.
+- **The heredoc pre-pass is linear.** Each `<<` marker finds its delimiter through an index built once per call instead
+  of rescanning the remaining lines (quadratic: many markers followed by many lines took minutes); its output equals
+  0.4.0's. The gate guard reads a run of three or more newlines as two before its own regexes, which were cubic on such
+  a run.
+- **The gate guard's glob expansion and listings are bounded** (`G-FAIL-03`, in every repo, `.aiops/` or not): its
+  glob expansion uses the secret scan's walker (1,024 directory entries per glob, in name order), its protected-file
+  and `.aiops` walks stop after 65,536 entries (no silent 2,000-directory cut), and one 5 s deadline covers each
+  pre-bash call, nested readings (`bash -c`, `eval`) included. This closes 0023's Known gap: a glob in a brace list,
+  behind a variable, inside `bash -c` or `eval`, attached to `cp -t`, or an argument of `mkdir` held the hook past its
+  timeout and let a delete behind it run.
+- **A git lookup that times out blocks** (`G-FAIL-03`) instead of reading "nothing tracked" (a fail-open), and a
+  delete's directory targets share one `git ls-files` per command segment.
+- **`ancestor_hit` (a recursive read, Grep and Glob outside the repo) stops after 65,536 directory entries**
+  (`G-FAIL-03`), and a `G-FILE-05` message names the same protected path whatever order the filesystem lists entries.
+- The new refusals: a raw command over 65,536 bytes; a gate-guard glob past 1,024 entries; a protected-file, `.aiops`
+  or Grep/Glob listing past 65,536 entries; any of these or a git lookup past 5 s per call.
+- Tests: no test skips by design or asserts an absolute time in a growth check (`make check` reports no skips).
+
 ## [0.4.0] - 2026-12-07
 
 Every guard decides in a harness-neutral Python core (`.aiops/0022-hook-governance-core/`,
@@ -834,7 +863,8 @@ First release as a Claude Code plugin. Earlier history is the `ai-native-sdlc-te
 - `scripts/bootstrap.sh`, `new-intent.sh`, `doctor.sh`, `validate-template.sh` and `run-evals.py` (replaced by `sdlc init`,
   `sdlc new`, `sdlc doctor`, `make check` and `claude plugin eval`). The template-only workflows have moved to the scaffold.
 
-[Unreleased]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.2.0...v0.2.1

@@ -350,7 +350,7 @@ payloads from files in the scratchpad.
   - Test first: `test_docs_describe_0025` fails on the current docs. `EverydayCommands` passes at red and is the
     regression pin.
   - Covers: AC-4, AC-5
-- [ ] **S8**: Release 0.4.1.
+- [x] **S8**: Release 0.4.1.
   - Files:
     - `tests/test_shell_hooks.py` (modify) `ShellHooks.test_version_matches_changelog` (`:609`): `"0.4.1"` (comment:
       0025, bounds hardening, a patch release).
