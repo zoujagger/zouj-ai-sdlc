@@ -2491,6 +2491,192 @@ class BashRule(helpers.LockWork, unittest.TestCase):
         self.assertGreater(n, 540)
 
 
+class Prescan(unittest.TestCase):
+    """0025 S2 (R-3, R-6, AC-2): the heredoc pre-pass is linear in the command's size and gives 0.4.0's exact output
+    (`tests/prescan_oracle.py`) on the corpus, the tokenizer tests' literals and generated heredoc shapes. The growth
+    tests compare CPU time per doubling in a child, never an absolute time."""
+
+    TOKENIZER_CLASSES = ("TokenizerKeywords", "TokenizerRound5", "TokenizerRecheck", "ReviewRound6", "CommentsWhenLocked")
+    SIZES = (16000, 32000, 65000)
+
+    @staticmethod
+    def corpus_commands():
+        import json
+
+        out = []
+        for e in json.loads((ROOT / "tests" / "fixtures" / "guard-corpus.json").read_text()):
+            pl = e.get("payload")
+            ti = pl.get("tool_input") if isinstance(pl, dict) else None
+            if isinstance(ti, dict) and isinstance(ti.get("command"), str):
+                out.append(ti["command"])
+        return out
+
+    def tokenizer_literals(self):
+        import warnings
+
+        with warnings.catch_warnings():  # the file's own literals hold escapes such as "\;": not this test's concern
+            warnings.simplefilter("ignore", SyntaxWarning)
+            tree = ast.parse((ROOT / "tests" / "test_guards.py").read_text())
+        out = []
+        for node in tree.body:
+            if isinstance(node, ast.ClassDef) and node.name in self.TOKENIZER_CLASSES:
+                out += [n.value for n in ast.walk(node) if isinstance(n, ast.Constant) and isinstance(n.value, str)]
+        self.assertEqual(
+            {n.name for n in tree.body if isinstance(n, ast.ClassDef)} & set(self.TOKENIZER_CLASSES),
+            set(self.TOKENIZER_CLASSES),
+        )
+        return out
+
+    @staticmethod
+    def generated(count=5000, seed=25025):
+        import random
+
+        rnd = random.Random(seed)
+        names = ("E", "EOF", "X1", "")
+        markers = ("<<{d}", "<<-{d}", "<<'{d}'", '<<"{d}"', "<<\\{d}", "<< {d}")
+        wraps = ("{m}", "{m}", "{m}", "'{m}'", '"{m}"', "$'{m}'", "# {m}", "x{m}", "({m})", "$({m})")
+        body = (
+            "{d}", "  {d}", "\t{d}", "{d} ", "{d}x", "x", "", "\\", "a\\", "a\\\\", "a\\\\\\", "{d}\\", "\\{d}",
+            "'", '"', "# c", "a # '", "echo x", "$'q'", "{d}\\\\", "cat <<{d}", "  ", "\\\\",
+        )  # fmt: skip
+        out = []
+        for _ in range(count):
+            lines, used = [], []
+            for _m in range(rnd.randint(1, 4)):
+                d = rnd.choice(names)
+                used.append(d)
+                parts = [rnd.choice(wraps).format(m=rnd.choice(markers).format(d=d))]
+                if rnd.random() < 0.3:  # two on one line
+                    d2 = rnd.choice(names)
+                    used.append(d2)
+                    parts.append(rnd.choice(markers).format(d=d2))
+                lines.append("cat " + " ".join(parts) + rnd.choice(("", "", " > f", " | x", ";", " \\")))
+                for _b in range(rnd.randint(0, 6)):
+                    lines.append(rnd.choice(body).format(d=rnd.choice(used)))
+            out.append("\n".join(lines) + rnd.choice(("", "\n", "\nrm x")))
+        return out
+
+    def test_equals_the_old_prescan(self):
+        from prescan_oracle import old_prescan
+
+        from sdlc_engine import shell
+
+        groups = {
+            "corpus": self.corpus_commands(),
+            "literals": self.tokenizer_literals(),
+            "generated": self.generated(),
+        }
+        self.assertGreater(len(groups["corpus"]), 400)
+        self.assertGreater(len(groups["literals"]), 100)
+        bodies = sum(old_prescan(c) != c.replace("\\\n", "") for c in groups["generated"])
+        self.assertGreater(bodies, 1000)  # the generator reaches bodies, not only marker lines
+        for name, cmds in groups.items():
+            for comments in (True, False):
+                diffs = [c for c in cmds if shell._prescan(c, comments) != old_prescan(c, comments)]
+                with self.subTest(group=name, comments=comments):
+                    self.assertEqual(diffs[:3], [], f"{len(diffs)} of {len(cmds)} differ")
+
+    @staticmethod
+    def shapes(size):
+        def fit(make, per):
+            n = size // per
+            while len(make(n)) > size:
+                n -= 1
+            return make(n)
+
+        return (
+            fit(lambda n: "cat " + " ".join(f"<<E{i}" for i in range(n)) + "\n" + "x\n" * n, 9),
+            fit(lambda n: "cat <<E\n" * n, 8),
+            fit(lambda n: "echo a" + "\n" * n + "b", 1),
+        )
+
+    def growth(self, child, extra=None):
+        """The best of three CPU times per shape and size, from a child; each doubling must cost under 3x."""
+        import json
+        import subprocess
+
+        args = {"lib": str(ROOT / "lib"), "cmds": [list(self.shapes(s)) for s in self.SIZES], **(extra or {})}
+        for _attempt in range(3):  # a noisy host gets two retries; a quadratic cost fails all three
+            try:
+                r = subprocess.run(
+                    [sys.executable, "-I", "-c", child], input=json.dumps(args), capture_output=True, text=True,
+                    timeout=60,
+                )  # fmt: skip
+            except subprocess.TimeoutExpired:
+                self.fail("still parsing after 60 s on the 16-64 KB shapes")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            out = json.loads(r.stdout)  # out[size][shape] = [took, decision]
+            bad = []
+            for k in range(3):
+                took = [max(out[s][k][0], 0.002) for s in range(len(self.SIZES))]
+                ratios = [b / a for a, b in zip(took, took[1:])]
+                if any(x >= 3 for x in ratios):
+                    bad.append((k, ratios))
+            if not bad:
+                return out
+        self.fail(f"a doubling cost 3x or more (shape, ratios): {bad}")
+
+    def test_tokenize_growth_is_linear(self):
+        child = (
+            "import json, sys, time\n"
+            "a = json.load(sys.stdin)\n"
+            "sys.path.insert(0, a['lib'])\n"
+            "from sdlc_engine import shell\n"
+            "out = []\n"
+            "for cmds in a['cmds']:\n"
+            "    row = []\n"
+            "    for cmd in cmds:\n"
+            "        best = None\n"
+            "        for _ in range(3):\n"
+            "            t = time.process_time()\n"
+            "            shell.tokenize(cmd)\n"
+            "            took = time.process_time() - t\n"
+            "            best = took if best is None else min(best, took)\n"
+            "        row.append([best, None])\n"
+            "    out.append(row)\n"
+            "print(json.dumps(out))\n"
+        )
+        self.growth(child)
+
+    def test_check_bash_growth_is_linear(self):
+        import shutil
+        import subprocess
+        import tempfile
+
+        child = (
+            "import json, os, sys, time\n"
+            "a = json.load(sys.stdin)\n"
+            "sys.path.insert(0, a['lib'])\n"
+            "for k in ('CLAUDECODE', 'CLAUDE_CODE_CHILD_SESSION', 'AIOPS_INTENT', 'SDLC_HOOK_PROFILE'):\n"
+            "    os.environ.pop(k, None)\n"
+            "os.environ['CLAUDE_PROJECT_DIR'] = a['root']\n"
+            "from sdlc_engine import guards\n"
+            "out = []\n"
+            "for cmds in a['cmds']:\n"
+            "    row = []\n"
+            "    for cmd in cmds:\n"
+            "        data = {'tool_name': 'Bash', 'tool_input': {'command': cmd}, 'cwd': a['root']}\n"
+            "        best = None\n"
+            "        for _ in range(3):\n"
+            "            t = time.process_time()\n"
+            "            said = guards.check_bash(data)\n"
+            "            took = time.process_time() - t\n"
+            "            best = took if best is None else min(best, took)\n"
+            "        row.append([best, (said or '').split(']')[0]])\n"
+            "    out.append(row)\n"
+            "print(json.dumps(out))\n"
+        )
+        for initialized in (True, False):
+            with self.subTest(initialized=initialized), tempfile.TemporaryDirectory() as tmp:
+                root = str(Path(tmp).resolve())
+                subprocess.run(["git", "init", "-q", root], check=True)
+                if initialized:
+                    shutil.copytree(ROOT / "templates" / "scaffold" / ".aiops", Path(root) / ".aiops")
+                out = self.growth(child, {"root": root})
+                for k in range(3):  # the same decision at every size
+                    self.assertEqual(len({out[s][k][1] for s in range(len(self.SIZES))}), 1, [r[k] for r in out])
+
+
 import test_shell_hooks as tsh  # noqa: E402 - the InnerLoop fixture and today's messages, not its tests
 
 
