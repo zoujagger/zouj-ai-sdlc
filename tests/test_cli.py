@@ -1454,16 +1454,20 @@ class Docs(unittest.TestCase):
         import re
 
         version = json.loads(self.text(".claude-plugin/plugin.json"))["version"]
-        self.assertEqual(version, "0.4.0")  # 0024: every guard on the core (0022, 0023), a minor release
+        self.assertEqual(version, "0.4.1")  # 0025: bounds hardening, a patch release
         manifest = json.loads(self.text(".claude-plugin/plugin.json"))
         self.assertEqual(manifest["license"], "AGPL-3.0-or-later")  # the LICENSE file since PR #36
         self.assertIn(version, json.loads(self.text("defaults/scaffold-history.json")))
         log = self.text("CHANGELOG.md")
-        section = log.split(f"## [{version}]", 1)[1].split("\n## [", 1)[0]
+        section = " ".join(log.split(f"## [{version}]", 1)[1].split("\n## [", 1)[0].split())
+        for piece in (".aiops/0025-guard-bounds-hardening/", "G-FAIL-03", "G-FAIL-05", "65,536", "1,024", "5 s",
+                      "folded", "no interface change"):  # fmt: skip
+            self.assertIn(piece, section, piece)
+        v040 = log.split("## [0.4.0]", 1)[1].split("\n## [", 1)[0]  # 0024's release keeps its checks
         for piece in (".aiops/0022-hook-governance-core/", ".aiops/0023-remaining-guards-onto-core/",
                       ".aiops/0024-governance-engine-release-0-4-0/", "### Upgrading from 0.3.0", "jq",
                       "python3 >= 3.9", "G-FAIL-04", "name order"):  # fmt: skip
-            self.assertIn(piece, section, piece)
+            self.assertIn(piece, v040, piece)
         v030 = log.split("## [0.3.0]", 1)[1].split("\n## [", 1)[0]  # 0021's release keeps its checks
         for piece in (".aiops/0020-guard-fail-closed/", "G-FAIL-03", "G-FAIL-05", "G-FAIL-06"):
             self.assertIn(piece, v030, piece)
@@ -1514,6 +1518,7 @@ class Docs(unittest.TestCase):
         self.assertIn(f"**Status: {version}.**", readme)  # 0021: the status line and its stability promise
         self.assertIn("stable within 0.4.x", readme)
         self.assertNotIn("v0.3.0", readme)
+        self.assertNotIn("v0.4.0", readme)
         license_ = readme.split("\n## License", 1)[1].split("\n## ", 1)[0]
         for piece in ("AGPL-3.0-or-later", "MIT", "LICENSE"):
             self.assertIn(piece, license_, piece)

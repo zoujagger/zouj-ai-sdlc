@@ -606,7 +606,7 @@ class ShellHooks(RepoCase):
         import re
 
         version = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text())["version"]
-        self.assertEqual(version, "0.4.0")  # every guard on the core (0022, 0023, 0024)
+        self.assertEqual(version, "0.4.1")  # 0025, bounds hardening, a patch release
         log = (ROOT / "CHANGELOG.md").read_text()
         released = re.findall(r"^## \[(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)\]", log, re.M)
         self.assertEqual(released[0], version, "the newest CHANGELOG release must match plugin.json")
