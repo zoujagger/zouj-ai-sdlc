@@ -2119,6 +2119,115 @@ class BashRule(helpers.LockWork, unittest.TestCase):
                 )  # fmt: skip
                 self.assertEqual(r.stdout.strip(), want, r.stderr)
 
+    # environment dumps (0026 R-3, AC-3)
+
+    ENV_DUMPS = (
+        "export", "export -p", "declare -x", "declare -p", "declare", "typeset -x", "typeset -p", "set", "ps eww $$",
+        "ps aeux", "ps e", "ps -E", "export -p | grep TOKEN",
+    )  # fmt: skip
+    ENV_EVERYDAY = (
+        "export FOO=1", "export FOO", "declare -a arr", "declare -p FOO", "set -e", "set -euo pipefail", "set -o",
+        "set +o", "set -- a b", "ps aux", "ps -ef", "ps -e", "ps -C chrome", "ps -o user,etime", "ps o user",
+        "ps -p 1 -o comm=", "npm config set x y", "gcloud config set project p", "poetry export -f requirements.txt",
+        "docker export c", "echo set", "git commit -m export",
+    )  # fmt: skip
+
+    def assertEnvDump(self, d):
+        self.assertRule(d, "G-ENV-03")
+        self.assertEqual(d.message(), self.msg("G-ENV-03", "dumping the environment can print secrets", self.bash.ENV_PROCEDURE))
+
+    def test_env_dumps(self):
+        for setup in ("init", "plain"):
+            fx = self.fx(setup)
+            for cmd in self.ENV_DUMPS:
+                with self.subTest(cmd, setup=setup):
+                    self.assertEnvDump(self.decide(fx, cmd))
+            for cmd in self.ENV_EVERYDAY:
+                with self.subTest(cmd, setup=setup):
+                    self.assertRule(self.decide(fx, cmd), None)
+
+    def test_env_dump_positions(self):
+        cases = (
+            "builtin export -p", "command declare -x", "eval set", "bash -c 'export -p'", "x; set",
+            "if true; then set; fi", "(set -o posix; set)", "FOO=1 export", "{ export; }",
+        )  # fmt: skip
+        for setup in ("init", "plain"):
+            fx = self.fx(setup)
+            for cmd in cases:
+                with self.subTest(cmd, setup=setup):
+                    self.assertEnvDump(self.decide(fx, cmd))
+
+    def test_env_dump_not_allowable(self):
+        fx = self.fx("init", files={".aiops/config/allowed-commands": "G-ENV-03 export -p\nG-ENV-03 set\nG-ENV-03 ls env\n"})
+        for cmd in ("export -p", "set"):
+            with self.subTest(cmd):
+                self.assertEnvDump(self.decide(fx, cmd))
+        self.assertRule(self.decide(fx, "ls env"), None)  # the allowance itself still works
+
+    def test_env_dump_scan_is_linear(self):
+        """The scanner's CPU time per doubling (16, 32 and 64 KB, under the cap), best of three in a child: each doubling
+        under 3x, as Prescan's growth tests. Before the scanner exists this times nothing (it pins the scanner)."""
+        import json
+        import subprocess
+
+        def fit(make, size):
+            n = size
+            while len(make(n)) > size:
+                n -= max(1, (len(make(n)) - size) // 8)
+            return make(n)
+
+        makers = (
+            lambda n: "export" + " -p" * (n // 3) + " x",
+            lambda n: "ps " + "a" * n,
+            lambda n: "x=1 " * (n // 4) + "export",
+            lambda n: "set -e; " * (n // 8) + "set",
+            lambda n: "bash -c " * (n // 8) + "set",
+            lambda n: "x=;" * (n // 3) + " export",
+        )
+        sizes = (16000, 32000, 64000)
+        cmds = [[fit(m, s) for m in makers] for s in sizes]
+        self.assertLessEqual(max(len(c) for row in cmds for c in row), self.bash.MAX_BYTES)
+        child = (
+            "import json, sys, time\n"
+            "a = json.load(sys.stdin)\n"
+            "sys.path.insert(0, a['lib'])\n"
+            "from sdlc_engine.core.rules import bash\n"
+            "scan = getattr(bash, '_env_dump', lambda u: None)\n"
+            "out = []\n"
+            "for cmds in a['cmds']:\n"
+            "    row = []\n"
+            "    for cmd in cmds:\n"
+            "        u = bash.forms(cmd)[2]\n"
+            "        best, said = None, None\n"
+            "        for _ in range(3):\n"
+            "            t = time.process_time()\n"
+            "            said = scan(u)\n"
+            "            took = time.process_time() - t\n"
+            "            best = took if best is None else min(best, took)\n"
+            "        row.append([best, said])\n"
+            "    out.append(row)\n"
+            "print(json.dumps(out))\n"
+        )
+        bad = []
+        for _attempt in range(3):  # a noisy host gets two retries; a quadratic cost fails all three
+            r = subprocess.run(
+                [sys.executable, "-I", "-c", child], input=json.dumps({"lib": str(ROOT / "lib"), "cmds": cmds}),
+                capture_output=True, text=True, timeout=60,
+            )  # fmt: skip
+            self.assertEqual(r.returncode, 0, r.stderr)
+            out = json.loads(r.stdout)
+            for k in range(len(makers)):
+                self.assertEqual(len({out[s][k][1] for s in range(len(sizes))}), 1, [row[k] for row in out])
+            bad = []
+            for k in range(len(makers)):
+                took = [max(out[s][k][0], 0.002) for s in range(len(sizes))]
+                ratios = [b / a for a, b in zip(took, took[1:])]
+                if any(x >= 3 for x in ratios):
+                    bad.append((k, ratios))
+            if not bad:
+                return
+        self.fail(f"a doubling cost 3x or more (shape, ratios): {bad}")
+
     # the secret scan, in-process
 
     def test_scan_gets_the_calls_lists_home_and_clock(self):

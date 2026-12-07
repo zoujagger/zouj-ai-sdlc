@@ -3189,5 +3189,26 @@ class RealPath(PluginCopyCase):
             self.assertEqual(hits, [], f.name)
 
 
+class EnvDumps(PluginCopyCase):
+    """0026 R-3 (AC-3): guard-bash refuses the environment dumps by `export`, `declare`, `typeset`, `set` and `ps e`
+    with G-ENV-03 in every repo, and lets the everyday forms through."""
+
+    def test_guard_bash_blocks_dumps(self):
+        import shutil
+
+        def bash(cmd):
+            return self.guard("guard-bash.sh", {"tool_name": "Bash", "tool_input": {"command": cmd}})
+
+        for initialized in (True, False):
+            if not initialized:
+                shutil.rmtree(self.root / ".aiops")
+            for cmd in ("export -p", "set", "ps -E"):
+                with self.subTest(cmd, initialized=initialized):
+                    self.assertId(bash(cmd), "guard-bash", "G-ENV-03")
+            with self.subTest("set -euo pipefail", initialized=initialized):
+                r = bash("set -euo pipefail")
+                self.assertEqual(r.returncode, 0, r.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
