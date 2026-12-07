@@ -266,7 +266,10 @@ internal failure of the scan, and its bound (0023): the scan expands a glob itse
 entries traversed per glob, or after 5 s for the whole call, on the same clock as the lists' 10 s deadline. The block
 names the glob (cut to 200 bytes) and the limit it reached. A glob over a directory of more than 1,024 entries blocks
 even if few of them match (`cat src/*.py`), and so does a deep glob that matches nothing (`/*/*/*/*/*/nomatch*`).
-A glob as a redirect target (`echo x > build/*`) is expanded the same way, whatever the command.
+A glob as a redirect target (`echo x > build/*`) is expanded the same way, whatever the command. The gate guard
+(`engine.sh pre-bash`, in every repo) is bounded the same way since 0025: its glob expansion uses the same walk (1,024
+entries per glob), its protected-file and `.aiops` walks and the listings of a recursive read, Grep or Glob stop after
+65,536 directory entries, and one 5 s covers each pre-bash call, its git lookups included: a git timeout blocks.
 Instead: narrow the glob or the search path, or name the files; for a list, tell the human so they fix or restore it.
 
 ## G-FAIL-04
@@ -282,7 +285,7 @@ Instead: tell the human; they fix the plugin (python3 >= 3.9) or run `/plugin di
 ## G-FAIL-05
 Why: the core failed internally (the message names the exception), HOME is not an absolute path, the
 project directory (`CLAUDE_PROJECT_DIR`) isn't an existing absolute directory, a path holds a NUL byte, an input is
-over a bound (a word of a command over 4096 bytes under the test lock in `guard-bash`, a command over 65536 bytes in `guard-bash` and `guard-deploy`), the hook input isn't valid UTF-8 (except under the `C`,
+over a bound (a word of a command over 4096 bytes under the test lock in `guard-bash`, a command over 65536 bytes in `guard-bash` and `guard-deploy`; a command over 65536 bytes as received, raw, before any parsing, in `guard-bash` and `engine.sh pre-bash`, 0025), the hook input isn't valid UTF-8 (except under the `C`,
 `POSIX` and `C.UTF-8` locales, where its bytes are kept), a path can't be resolved (a symlink loop, a parent that isn't a searchable directory, a newline, a
 link under `/proc` whose target depends on the process that reads it, a path whose resolved form reaches 1024 bytes, an
 input of more than 4096 bytes, or a path whose link targets make the walk exceed 8192 bytes), or the hook script was

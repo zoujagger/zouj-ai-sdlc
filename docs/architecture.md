@@ -76,10 +76,18 @@ flowchart LR
   guard-deploy keeps its 65,536-byte command cap and its five regex texts byte for byte, but
   evaluates them with a linear scanner (Python's `re` is cubic on them), proven equal to bash's `[[ =~ ]]`.
   guard-bash has the same 65,536-byte cap (`G-FAIL-05`, before any pattern) and a linear scan for its one cubic pattern,
-  the gcloud token check; its lock words have a 10 s deadline of their own, after the scan's. The cap is measured on
-  the command after whitespace normalization (every run of whitespace folded to one space), so it bounds the regexes,
-  which see that folded text, to at most 65,536 bytes; they are still quadratic (the 0020 residual). The shell
-  tokenizer reads the raw command, which the cap doesn't bound: see [Known gaps](#known-gaps-intent-0006).
+  the gcloud token check; its lock words have a 10 s deadline of their own, after the scan's. The cap applies to the
+  raw command as received, before any parsing, and again after whitespace normalization (every run of whitespace
+  folded to one space), so the regexes, which see the folded text, read at most 65,536 bytes; they are still quadratic
+  (the 0020 residual). `engine.sh pre-bash` (the gate guard, `guards.check_bash`) has the same raw cap as its first
+  check, in every repo (0025). The shell tokenizer's heredoc pre-pass is linear: each marker finds its delimiter in an
+  index built once per call, not by rescanning the remaining lines (0025). The gate guard reads a run of three or more
+  newlines as two before its own regexes run, so they too stay within the quadratic residual. Its glob expansion uses
+  the scan's walker (`secret_scan._walk`: 1,024 directory entries per glob, name order); its protected-file listings,
+  the `.aiops` walk of a filtered `find`, and `ancestor_hit`'s listings stop after 65,536 directory entries; and its
+  `git ls-files` lookups run once per command segment with the time left as their timeout. One 5 s deadline covers
+  each pre-bash call, nested readings (`bash -c`, `eval`) included; past any of these bounds it blocks with
+  `G-FAIL-03` naming the glob or path, and a git timeout blocks instead of reading "nothing tracked" (0025).
 - **Same decisions.** `tests/fixtures/guard-corpus.json`, recorded from the bash guards before each move (0022's 217
   calls, then guard-bash, guard-deploy and guard-tests: 911 in all), replays through the adapters with the same exit
   status, rule id and message, or a stricter one logged in the intent's plan (`CHANGELOG.md`).
@@ -145,8 +153,8 @@ status check (better: a required workflow), require CODEOWNERS review on `.aiops
 protect your signing key.
 
 ## Known gaps (intent 0006)
-Found in the 0005 reviews and not yet closed, plus one accepted in the 0007 spec and four found in 0023 (the
-last entries). The 0005 ones are no weaker than 0.2.0-alpha.3; each is a form static parsing doesn't see yet. The 0007
+Found in the 0005 reviews and not yet closed, plus one accepted in the 0007 spec, four found in 0023 and one left
+open by 0025 (the last entries). The 0005 ones are no weaker than 0.2.0-alpha.3; each is a form static parsing doesn't see yet. The 0007
 one arrived with the typed setup command. The 0023 ones were found while moving the guards onto the core, and each is
 for a later intent.
 - **Git config keys and variables** not yet known to the guard: `protocol.ext.allow`, `core.gitProxy`,
@@ -194,23 +202,9 @@ for a later intent.
   (`systemMessage`) reach a human only in the human's own session; in a session the agent starts, the human sees
   only the commit. To add: a pre-bash rule against starting a Claude session that carries a gate phrase or the
   setup command (found in the 0007 spec, rated MEDIUM in the PR #18 security review).
-- **The engine's own glob expansion** (0023). `guards._expand` and `_protected_files_under` call `glob.glob`
-  unbounded. They run in `engine.sh pre-bash` (G-FILE-05's delete targets) in every repo, `.aiops/` or not, so a
-  glob over a huge tree can hold that hook past Claude Code's timeout, which lets the call through: **a fail-open
-  route**, for every rule of that hook (`…; rm -rf .aiops` behind the glob runs). guard-bash's scan (1,024 entries, 5 s)
-  blocks the call first when it expands the same glob: a plain word of a command that isn't harmless, and every redirect
-  target (S19). Still open, each measured past 12 s: a glob in a brace list (`rm /{*,x}/*/…`), behind a variable
-  (`d=/; rm $d*/*/…`) or inside `bash -c '…'` or `eval '…'`, whether a word or a redirect target; attached to a short
-  option (`cp -t/*/*/…`); and an argument of a command the scan counts as harmless but the engine as a write (`mkdir`).
-  The fix is to bound `guards._expand` itself.
-- **guard-bash's quadratic parsing** (0020, 0023). Its shell tokenizer and its regexes other than the gcloud check cost
-  the square of the command's length, as bash's did. The 65,536-byte cap (`G-FAIL-05`) is measured after whitespace
-  normalization, so it bounds the regexes, which see the folded text, but not the tokenizer, which reads the raw
-  command: a long run of newlines folds to one space. The tokenizer's heredoc pre-pass (`shell._prescan`) rescans the
-  remaining lines once per unmatched `<<` marker, and `tokenize` runs it twice, so many markers followed by many lines
-  can hold guard-bash, and `engine.sh pre-bash` (which has no cap), toward the hook timeout. Found in the 0023 review
-  (round 2, estimated from the code, not measured); `main` behaves the same. Tracked for the next hardening intent: a
-  cap on the raw command (bytes or lines) before the scan, and a linear delimiter search.
+- **The guards' quadratic regexes** (0020, 0023). guard-bash's regexes other than the gcloud check, and
+  `engine.sh pre-bash`'s own, cost the square of the command's length, as bash's did, within the 65,536-byte cap
+  (`G-FAIL-05`, on the raw command and on the folded one). The shell parse itself is linear since 0025.
 - **The shell scan's template and link handling** (0023). guard-read decides template-ness per form, so a link named
   `keys.pub` or `.env.example` that leads to a secret directory blocks (`G-SEC-06`). The shell scan's `secret_hit`
   still exempts a template name and follows no links: `ln -s ~/.ssh k; cat k/config` passes it.
@@ -221,6 +215,10 @@ for a later intent.
   if the payload's text matches `"stop_hook_active"[[:space:]]*:[[:space:]]*true`, wherever that text sits; a working
   engine reads the payload as one JSON object. Claude Code sends the field as a boolean at the top level, so this
   only lets through what a second consecutive stop already does.
+- **Archive members and incoming git** (0025, stress-test decision 1). `tarfile.getmembers` on a `tar -x` archive
+  (G-FILE-06's member names, `guards.py`) reads the whole archive with no bound, and `_incoming_git`'s git calls
+  (stash, merge, rebase, cherry-pick sources) wait 10 s each through `machine.git` and read a timeout as no answer,
+  outside the pre-bash deadline. Either can still outlast the hook timeout. For the next hardening intent.
 
 ## Approval isolation
 An approval is only as strong as the human-only step behind its signature. From strongest to weakest:

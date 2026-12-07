@@ -29,15 +29,17 @@ bytes; it is the plugin's own list and is missing; or its path can't be resolved
 no rule). The secret-read scan blocks (`G-FAIL-03`) on a `secret-paths` list it can't use, and on its bound: it walks a
 glob itself, every redirect target included, at most 1,024 directory entries per glob and 5 s per call, and the block
 names the glob. `guard-bash` and `guard-deploy` block a command over 65,536 bytes (`G-FAIL-05`); `guard-deploy`'s
-patterns and `guard-bash`'s gcloud check run on linear scanners. In an initialized repo `post-edit-format` and
+patterns and `guard-bash`'s gcloud check run on linear scanners. Since 0025 the gate guard (`engine.sh pre-bash`)
+blocks a raw command over 65,536 bytes before any parsing too, the shell tokenizer is linear, and the gate guard's own
+glob expansion, protected-file listings and `git ls-files` lookups are bounded (1,024 entries per glob, 65,536 per
+listing, one 5 s deadline per call, a git timeout included): past a bound it blocks with `G-FAIL-03`. In an initialized repo `post-edit-format` and
 `stop-verify` block too when the engine can't run; `stop-verify` blocks once and lets a second consecutive stop through
 on every engine failure, so it can't loop. Not covered, so these still let the call through: SIGKILL; a stream of
 signals, or any signal other than a single TERM, INT or HUP, including one the agent sends to the hook processes; a
-pattern list swapped by another process between the core's checks and its read; a command under that bound on a host slow enough that `guard-bash`'s regexes or its shell tokenizer (quadratic in the
-command's length; known before 0020) outlast a 60 s hook timeout; the engine's own glob expansion in
-`engine.sh pre-bash` (`G-FILE-05`'s delete targets), still unbounded for a glob the scan doesn't expand (in a brace list,
-behind a variable or `bash -c`, in `cp -t<glob>`, an argument of `mkdir`:
-[Known gaps](architecture.md#known-gaps-intent-0006)); under the `/fix` test lock, a write through a
+pattern list swapped by another process between the core's checks and its read; a command under that bound on a host slow enough that the guards' regexes (quadratic in the
+command's length; known before 0020) outlast a 60 s hook timeout; a `tar -x` archive's member list and the git calls
+that judge incoming changes (stash, merge, rebase, cherry-pick), still outside the pre-bash deadline
+([Known gaps](architecture.md#known-gaps-intent-0006)); under the `/fix` test lock, a write through a
 repo symlink to a test file from a shell command (`guard-bash` normalises `..` as text but doesn't follow links), and
 the shell scan's secret check, which follows no symlink either; and a hook script that can't start or times out.
 
