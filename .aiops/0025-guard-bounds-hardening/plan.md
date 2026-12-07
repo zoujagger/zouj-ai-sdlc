@@ -261,7 +261,7 @@ payloads from files in the scratchpad.
   - Test first: `test_listing_cap` and `test_git_timeout_blocks` are allowed today. `test_one_git_lookup_per_segment`
     counts 300 calls. `test_equals_the_old_listing` passes at red (oracle against itself).
   - Covers: AC-1, AC-4
-- [ ] **S5**: Cap `ancestor_hit`'s listing by entries, and pin listing order for Grep, Glob and `G-FILE-05`.
+- [x] **S5**: Cap `ancestor_hit`'s listing by entries, and pin listing order for Grep, Glob and `G-FILE-05`.
   - Files:
     - `lib/sdlc_engine/secret_scan.py` (modify) `ancestor_hit` (`:100`): a counter over every entry the listing
       yields (before the `is_dir` filter). Past `LIST_ENTRIES` it raises `ScanBounded(word or path, LIST_LIMIT)`.

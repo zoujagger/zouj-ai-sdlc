@@ -7,7 +7,8 @@ Stdlib only, no engine state: in-process, called by the rules (0023 S13: the std
 
 Bounded (0023 R-8): a glob word is expanded by `_walk`, which stops after 1,024 directory entries traversed per glob,
 and the walk and `ancestor_hit`'s listings read the call's deadline (the lists' clock, `ListSet.started` + 5 s) on
-every entry; either limit raises `errors.ScanBounded`, which the rules render as G-FAIL-03. Every redirect target is
+every entry; a listing stops after 65,536 entries (0025 R-4); each listing is checked in code point order; every limit
+raises `errors.ScanBounded`, which the rules render as G-FAIL-03. Every redirect target is
 expanded the same way, a harmless command's too, but only for the bound: it is no read by itself (0023 S19).
 """
 
@@ -101,14 +102,18 @@ def _check_time(deadline, word):
 
 def ancestor_hit(path, root, pats, files=False, deadline=None, word=None):
     """A secret directory (or, with files=True, a secret file) directly inside directory `path`. The deadline is read
-    before every entry (`word` is what a ScanBounded names, default `path`). The entries are read first and checked
-    in name order, so the secret named is the first by name, not the first the filesystem lists (`os.scandir` order
-    differs between filesystems: 0023, PR #45 CI)."""
-    entries = []
+    before every entry (`word` is what a ScanBounded names, default `path`), and every entry the listing yields counts
+    against LIST_ENTRIES (0025 R-4). The entries are read first and checked in name order (code point order), so the
+    secret named is the first by name, not the first the filesystem lists (`os.scandir` order differs between
+    filesystems: 0023, PR #45 CI)."""
+    entries, left = [], LIST_ENTRIES
     try:
         with os.scandir(path) as it:
             for e in it:
                 _check_time(deadline, path if word is None else word)
+                left -= 1
+                if left < 0:
+                    raise errors.ScanBounded(path if word is None else word, _list_limit())
                 try:
                     if files or e.is_dir(follow_symlinks=False):
                         entries.append(e)
