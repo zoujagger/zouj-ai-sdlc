@@ -209,6 +209,38 @@ class Lists(unittest.TestCase):
         (self.plugin / "defaults" / "secret-paths").write_text("a now-a-secret\n")
         self.assertIsNone(s.match("secret-paths", "a"))  # the first read is kept for the whole call
 
+    def test_secret_and_protected_fold(self):
+        """0026 S5 (R-4, AC-4, ADR 0005): secret-paths and protected-paths match a name literally or, failing that,
+        casefolded on both sides, so folding only adds a match; every other list stays literal."""
+        d = self.plugin / "defaults"
+        (d / "protected-paths").write_text(".claude/settings.json guardrails\n.aiops/config* guardrails\n")
+        (d / "test-paths").write_text("tests/* tests\n")
+        (d / "toolchain-paths").write_text("bin/* toolchain\n")
+        self.project("Docs/* project docs\n[[:upper:]]* capitals\n" + "ΐ" * 100 + " greek\n")
+        s = self.lset()
+        self.assertEqual(s.match("secret-paths", ".ENV"), (".env", "dotenv file"))
+        self.assertEqual(s.match("secret-paths", "A.PEM"), ("*.pem", "key file"))
+        self.assertEqual(s.match("secret-paths", "keys/X.Pem"), ("*.pem", "key file"))
+        self.assertEqual(s.match("protected-paths", ".Claude/settings.json"), (".claude/settings.json", "guardrails"))
+        self.assertEqual(s.match("protected-paths", ".AIOPS/config.json"), (".aiops/config*", "guardrails"))
+        self.assertEqual(s.match("secret-paths", "docs/x"), ("Docs/*", "project docs"))  # a project glob folds too
+        self.assertEqual(s.match("secret-paths", "DOCS/x"), ("Docs/*", "project docs"))
+        # literal first: a POSIX class that folding would break still matches as written
+        self.assertEqual(s.match("secret-paths", "A"), ("[[:upper:]]*", "capitals"))
+        # a folded pattern may outgrow the 256-byte cap (U+0390: 2 bytes, folds to 6): compiled, cached, matched
+        self.assertEqual(len(("ΐ" * 100).casefold().encode()), 600)
+        decomposed = "ΐ" * 100  # no literal match; equal once both sides fold
+        self.assertEqual(s.match("secret-paths", decomposed), ("ΐ" * 100, "greek"))
+        self.assertIsNone(s.match("secret-paths", "src/App.py"))
+        # other lists stay literal
+        self.assertEqual(s.match("test-paths", "tests/x"), ("tests/*", "tests"))
+        self.assertIsNone(s.match("test-paths", "Tests/x"))
+        self.assertIsNone(s.match("toolchain-paths", "BIN/x"))
+        # the deadline still comes before every entry, the folded compile included
+        late = self.lists.ListSet(str(self.plugin), str(self.repo), deadline=0)
+        with self.assertRaises(self.lists.errors.ListUnusable):
+            late.match("secret-paths", ".ENV")
+
     def test_matcher_agrees_with_bash(self):
         """Differential: generated patterns and strings, judged by bash `[[ $s == $g ]]` (C.UTF-8) and the matcher."""
         import os
@@ -540,6 +572,25 @@ class Rules(unittest.TestCase):
             self.assertRule(self.write(allowed), None)
         self.assertRule(self.write(None), None)  # NotebookEdit has no file_path: only the content is scanned
         self.assertRule(self.write(None, content=f"{self.AWS}"), "G-SEC-05")
+
+    def test_case_variants(self):
+        """0026 S5 (R-4, AC-4, ADR 0005): guard-read and guard-files fold secret-paths and protected-paths through
+        ListSet.match; the template names stay literal, so `.ENV.EXAMPLE` is not a template."""
+        self.assertRule(self.read(".ENV"), "G-SEC-06")
+        self.assertIn("'.ENV' is secret material (secrets/env files)", self.read(".ENV").message())
+        self.assertRule(self.read(".ENV.EXAMPLE"), "G-SEC-06")
+        self.assertRule(self.read(f"{self.home}/.SSH/config"), "G-SEC-06")
+        self.assertRule(self.write(".ENV"), "G-SEC-04")
+        self.init()
+        d = self.write(".Claude/settings.json")
+        self.assertRule(d, "G-FILE-04")
+        self.assertIn("'.Claude/settings.json' is protected (guardrails are human-owned", d.message())
+        self.assertRule(self.write(".AIOPS/config.json"), "G-FILE-04")
+        self.assertRule(self.write("LEGACY/old.py"), "G-FILE-04")  # the project's own list folds too
+        for allowed in ("README.md", ".env.example"):
+            self.assertRule(self.read(allowed), None)
+        for allowed in ("src/App.py", "src/app.py", ".env.example"):
+            self.assertRule(self.write(allowed), None)
 
     def test_tilde_user_roots_reach_the_scan(self):
         """0022 S12 (review round 1 MAJOR): a `~someone` search root reaches the secret scan as `expanduser` reads it
@@ -1947,6 +1998,20 @@ class BashRule(helpers.LockWork, unittest.TestCase):
             with self.subTest(cmd):
                 self.assertRule(self.decide(fi, cmd), init)
                 self.assertRule(self.decide(fp, cmd), plain)
+
+    def test_scan_folds_case(self):
+        """0026 S5 (R-4, AC-4, ADR 0005): the shell scan matches secret-paths through ListSet.match, so a case variant
+        of a secret name reads as secret in every repo; the template names stay literal."""
+        fi, fp = self.fx("init"), self.fx("plain")
+        for cmd in ("cat .ENV", "cat ~/.SSH/id_ed25519", "cat ~/.SSH/config", "cat ~/.AWS/credentials",
+                    "cat .ENV.EXAMPLE", "cat SECRETS/x"):  # fmt: skip
+            for setup, fx in (("init", fi), ("plain", fp)):
+                with self.subTest(cmd=cmd, setup=setup):
+                    self.assertRule(self.decide(fx, cmd), "G-SEC-03")
+        for cmd in ("cat .env.example", "cat README.md", "cat src/App.py"):
+            for setup, fx in (("init", fi), ("plain", fp)):
+                with self.subTest(cmd=cmd, setup=setup):
+                    self.assertRule(self.decide(fx, cmd), None)
 
     def test_first_match_order(self):
         cases = (  # every command matches two rules; the script's earlier one reports (guard-bash.sh:86-102)
