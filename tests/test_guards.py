@@ -2922,6 +2922,107 @@ class PatchBound(RepoCase):
         self.assertIsNotNone(got, "pre-bash still ran after 30 s")
         self.assertRegex(got[0], r"\[G-(FAIL-03|ART-06)\]")
 
+    # 0025 S13 (review round 2, HIGH): a doubled variable makes each 4-byte `-d$b` a 32 KB path, whose resolution
+    # took seconds (quadratic in its components); about a dozen held pre-bash past the hook timeout.
+    B = "b=a/" + "; b=$b$b" * 14  # 32,768 bytes: under the substituted-word cap
+
+    def test_amplified_option_values_block(self):
+        (self.root / "x.patch").write_text("--- a/src/app.py\n+++ b/src/app.py\n")
+        many = 60
+        for opts in (
+            "git apply " + " ".join(["-d$b"] * many) + " x.patch",
+            "git apply " + " ".join(["--directory=$b"] * many) + " x.patch",
+            "git apply " + " ".join(["-i$b"] * many),
+            "git apply " + " ".join(["--input=$b"] * many),
+            "patch -p1 " + " ".join(["-d$b"] * many) + " -i x.patch",
+        ):
+            with self.subTest(opts=opts[:40]):
+                got = ExpansionBound.decide_child(self, f"{self.B}; {opts}; rm -rf .aiops")
+                self.assertIsNotNone(got, "pre-bash still ran after 30 s")
+                self.assertIn("[G-FAIL-03]", got[0])
+                self.assertIn("4,096 bytes per path", got[0])
+
+    def test_option_values_read_the_deadline(self):
+        from unittest import mock
+
+        from helpers import LockWork
+        from sdlc_engine import guards
+
+        (self.root / "one.patch").write_text("--- app.py\n+++ app.py\n")  # one strip level
+        real = guards._rel
+
+        def slow(*a, **kw):  # each resolution costs a second on the fake clock
+            now[0] += 1.0
+            return real(*a, **kw)
+
+        now, stack = LockWork.fake_clock()
+        with stack, mock.patch.object(guards, "_rel", slow):
+            said = self.decide("git apply " + " ".join(f"-dd{i}" for i in range(50)) + " one.patch")
+        self.assertIn("[G-FAIL-03]", said)
+        self.assertIn("after 5 s", said)
+
+    def test_option_values_cap(self):
+        (self.root / "x.patch").write_text("--- a/src/app.py\n+++ b/src/app.py\n")
+        values = " ".join(f"-dd{i}" for i in range(1025))
+        said = self.decide(f"git apply {values} x.patch")
+        self.assertIn("[G-FAIL-03]", said)
+        self.assertIn("1,024 patch option values", said)
+        self.assertEqual(self.decide("git apply " + " ".join(["-dd0"] * 1025) + " x.patch"), "")  # duplicates once
+
+
+class PathCap(RepoCase):
+    """0025 S13 (review round 2, HIGH): the gate guard refuses a path over 4,096 bytes (PATH_MAX: the OS refuses it
+    with ENAMETOOLONG) before it resolves it, in every resolution of `guards.py`, so no path's resolution can hold
+    pre-bash past the hook timeout; a path at the cap is decided as before."""
+
+    LONG = PatchBound.B
+    FORMS = ("rm -rf $b", "echo x > $b/f", "cp f $b", "mkdir -p $b", "find $b -name x -delete")
+
+    def decide_guarded(self, cmd):
+        """check_bash with realpath and resolve failing the test if they ever see a path over 4,096 bytes."""
+        from pathlib import Path
+        from unittest import mock
+
+        from sdlc_engine import guards
+
+        real_rp, real_res = os.path.realpath, Path.resolve
+
+        def rp(p, *a, **kw):
+            assert len(os.fsencode(p)) <= 4096, "realpath on a path over 4,096 bytes"
+            return real_rp(p, *a, **kw)
+
+        def res(self_, *a, **kw):
+            assert len(os.fsencode(str(self_))) <= 4096, "resolve on a path over 4,096 bytes"
+            return real_res(self_, *a, **kw)
+
+        os.environ["CLAUDE_PROJECT_DIR"] = str(self.root)
+        with mock.patch("os.path.realpath", rp), mock.patch.object(Path, "resolve", res):
+            return guards.check_bash(self.hook_input("Bash", command=cmd)) or ""
+
+    def test_long_path_blocks_before_resolving_initialized(self):
+        self.to_execution()
+        for form in self.FORMS:
+            with self.subTest(form=form):
+                said = self.decide_guarded(f"{self.LONG}; {form}")
+                self.assertIn("[G-FAIL-03]", said)
+                self.assertIn("4,096 bytes per path", said)
+
+    def test_long_path_never_resolved_uninitialized(self):
+        import shutil
+
+        shutil.rmtree(self.root / ".aiops")
+        for form in self.FORMS:  # the safety checks resolve some of these: a block, never a long resolution
+            with self.subTest(form=form):
+                said = self.decide_guarded(f"{self.LONG}; {form}")
+                self.assertNotRegex(said, r"\[G-(?!FAIL-03)")
+
+    def test_paths_at_the_cap_unchanged(self):
+        self.to_execution()
+        at = "x/" * 2047 + "xx"  # 4,096 bytes
+        self.assertEqual(len(at), 4096)
+        self.assertEqual(self.decide_guarded(f"rm -rf {at}"), "")
+        self.assertIn("[G-FAIL-03]", self.decide_guarded(f"rm -rf {at}x"))
+
 
 class _ClockedScandir:
     """os.scandir that moves a fake clock `step` seconds per entry it yields (0025 S3)."""

@@ -2738,6 +2738,26 @@ class Hygiene(unittest.TestCase):
     that can't run the case (no /proc, running as root, no make, not a git checkout with main), and no growth test
     asserts an absolute time."""
 
+    def test_guards_resolve_through_the_cap(self):
+        """0025 S13 (review round 2, HIGH): every path resolution in guards.py goes through `_realpath` or
+        `_resolved`, which refuse a path over 4,096 bytes before resolving it."""
+        import ast
+
+        tree = ast.parse((ROOT / "lib" / "sdlc_engine" / "guards.py").read_text())
+        bare = []
+
+        def visit(node, inside):
+            for child in ast.iter_child_nodes(node):
+                name = child.name if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) else None
+                ok = inside or name in ("_realpath", "_resolved")
+                if isinstance(child, ast.Call) and isinstance(child.func, ast.Attribute) and not ok:
+                    if child.func.attr in ("resolve", "realpath"):
+                        bare.append(child.lineno)
+                visit(child, ok)
+
+        visit(tree, False)
+        self.assertEqual(bare, [])
+
     ALLOWED_SKIPS = {  # the reason a skip gives: each names a host condition
         "no /proc",
         "needs /proc",
