@@ -5,6 +5,67 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-07
+
+A patch that closes five of the shell-parser gaps carried from the 0006 draft (`.aiops/0026-shell-parser-gaps/`):
+git plumbing, the git commands that move HEAD, environment dumps, case variants of guarded names, and the human-only
+checks in repos without `.aiops/`. It makes no interface change: no CLI command, hook, config key or artifact format
+changed. Every change is a stricter decision, named below with its rule id; what stays open (`update-ref -d`,
+`read-tree` without `-u` then `git commit`, aliases in your git config, dynamic command words, filesystem folding
+beyond `casefold()`) is listed in the Known gaps of `docs/architecture.md`, for 0027.
+
+### Changed
+- **Git plumbing is judged like the porcelain it bypasses** (`G-ART-08`, `G-FILE-03`, `G-LOCK-03`): `git update-index`
+  (`--add`, `--cacheinfo` in both forms, `--remove`), `git checkout-index` (paths and `--prefix`), `git read-tree -u`
+  and `git hash-object -w` that write an artifact, an engine file or a protected path are refused like `git add` or
+  `git checkout -- <path>`. Forms that write paths the guard can't name (`update-index --stdin`/`--index-info`/
+  `--again`, `checkout-index --stdin`/`-a`, `read-tree -u`, `hash-object -w --stdin-paths`) are refused as a whole
+  (`G-ART-08`). A `-c alias.NAME=VALUE` run as NAME is judged as `git VALUE`. In states 1-3 their code paths get
+  `G-LOCK-03`. Read-only forms (`hash-object` without `-w`, `update-index --refresh`, `read-tree` without `-u`) pass.
+- **`git switch`, `git checkout <branch>`, `git reset <ref>` and `git revert` are inspected like a merge**
+  (`G-FILE-06`): one that brings in a change to `.aiops/config*`, install-state, `.claude/settings.json` or a
+  protected path is refused unless its target is a main ref (`<main>`, `origin/<main>`). Only the main refs are
+  trusted, not a commit merely reachable from main, so switching between two feature branches cut from different
+  main commits is refused when those files differ: merge main into the branch, or let the human switch. The
+  protected lockfiles count, as they do for merges. `reset` counts in every mode (`--soft`, `--mixed`, `--keep`,
+  `--merge`, `--hard`), `switch --orphan` as the empty tree, `checkout -` as `@{-1}`, a remote-tracking DWIM name as
+  its remote ref; a new branch with a start point (`checkout -b x <ref>`, `switch -c y <ref>`) is judged by that
+  point. A ref the guard can't resolve is refused ("unknown ref: fetch it first"); a git lookup that fails or times
+  out blocks (`G-FAIL-03`). `git revert` is judged commit by commit against its parent (`-m` honoured), with no main
+  trust. `git symbolic-ref HEAD <ref>` and `git update-ref` of HEAD or of its branch count as a switch
+  (`G-FILE-06`), `update-ref --stdin` is refused, and both forms join the read-only lock (`G-LOCK-03`) in states
+  1-3. The path forms (`git checkout -- <path>`, `git checkout <path>`, `git reset -- <path>`) are judged as before.
+- **Environment dumps are refused by guard-bash in every repo** (`G-ENV-03`): `export` and `export -p`, `declare`/
+  `typeset` bare or with `-x`/`-p`, a bare `set`, and `ps e` (the BSD `e` letter, as in `ps eww`, `ps aeux`) or
+  `ps -E`, in any command position (after `;`, `|`, `&&`, `then`, `do`, inside `bash -c`, behind `builtin`,
+  `command`, `eval` or an assignment). No allowance in `.aiops/config/allowed-commands` lifts these forms (the other
+  `G-ENV-03` forms keep theirs). `export FOO=1`, `declare -a arr`, `set -euo pipefail`, `set -o`, `ps aux`, `ps -ef`
+  and the `set`/`export` subcommands of other tools (`npm config set`, `poetry export`, `docker export`) pass. The
+  scan is one linear token walk.
+- **Guarded names compare case-insensitively on every filesystem** (ADR 0005): the gate guard (`engine.sh pre-bash`
+  and `pre-edit`, the agent's `upgrade`/`repair`) and the core's `secret-paths` and `protected-paths` lists match
+  literally first, then with `casefold()` on both sides, so `rm -rf .AIOPS` is `G-ART-05`,
+  `echo x > .GitHub/workflows/aiops-gates.yml` and `.Claude/settings.json` are `G-FILE-01`, `Write .AIOPS/config.json`
+  is `G-ART-01`, `Read .ENV` is `G-SEC-06`, `Write .Claude/settings.json` is `G-FILE-04` and `cat ~/.SSH/config` is
+  `G-SEC-03`. Folding only adds a block: allowances (`readonly-exempt`, the `.aiops/` lock exemption, template names,
+  `test-paths`, `toolchain-paths`) stay literal. **Two consequences on Linux**, where the filesystem is
+  case-sensitive: a literal `.AIOPS`, `.GitHub`, `Secrets/` or `X.KEY` is now refused there too, and a project
+  `protected-paths` glob such as `Docs/*` also protects `docs/x`.
+- **The human-only checks run in every repo** (ADR 0004): `G-GATE-06` (an `AIOps-Approval:` trailer), `G-ENV-02`
+  (changing `CLAUDECODE`/`CLAUDE_CODE_CHILD_SESSION`, `env -i`) and `G-GATE-07` (`sdlc approve`,
+  `sdlc close`, `sdlc unlock`, `sdlc uninstall`, `sdlc hook`) now refuse in a repo without `.aiops/` as they do in an
+  initialized one, since what they protect may be another repo's gate. The text forms now refused there that 0.4.1
+  allowed: **any command naming `sdlc close`, `sdlc approve` or `sdlc unlock`**, a commit message included
+  (`git commit -m "docs: the sdlc close step"`), a search piped to the engine (`git ls-files | xargs grep -l sdlc`),
+  and **an agent-run `env -i` build** (`env -i PATH=/usr/bin make`). `sdlc status`, `sdlc where`,
+  `sdlc uninstall --dry-run` and `unset FOO` still pass.
+- Docs: `docs/architecture.md` (the threat model and Known gaps), CLAUDE.md rule 3, `defaults/rules` and
+  `defaults/rules.md` (G-GATE-06 and G-ENV-02 are staged `every-repo`), `docs/install.md`, and ADRs 0004 and 0005
+  (Accepted) say what changed and what stays open.
+- Tests: `Coverage.test_only_heuristic_rules_consult_allowances` exempts exactly one direct `G-ENV-03` block (the
+  environment dump, never allowable) and still checks every other heuristic id; the 911-entry guard corpus replays
+  unchanged.
+
 ## [0.4.1] - 2026-12-07
 
 A security and DoS hardening patch (`.aiops/0025-guard-bounds-hardening/`): the Bash hooks' command, parsing, brace
@@ -895,7 +956,8 @@ First release as a Claude Code plugin. Earlier history is the `ai-native-sdlc-te
 - `scripts/bootstrap.sh`, `new-intent.sh`, `doctor.sh`, `validate-template.sh` and `run-evals.py` (replaced by `sdlc init`,
   `sdlc new`, `sdlc doctor`, `make check` and `claude plugin eval`). The template-only workflows have moved to the scaffold.
 
-[Unreleased]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.4.2...HEAD
+[0.4.2]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.2.1...v0.3.0
