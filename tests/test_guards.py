@@ -3018,8 +3018,9 @@ class PathCap(RepoCase):
 
     def test_paths_at_the_cap_unchanged(self):
         self.to_execution()
-        at = "x/" * 2047 + "xx"  # 4,096 bytes
-        self.assertEqual(len(at), 4096)
+        n = 4096 - len(os.fsencode(str(self.root))) - 1  # the cap applies to the path joined to the cwd
+        at = ("x/" * n)[: n - 1] + "y"
+        self.assertEqual(len(os.fsencode(str(self.root / at))), 4096)
         self.assertEqual(self.decide_guarded(f"rm -rf {at}"), "")
         self.assertIn("[G-FAIL-03]", self.decide_guarded(f"rm -rf {at}x"))
 

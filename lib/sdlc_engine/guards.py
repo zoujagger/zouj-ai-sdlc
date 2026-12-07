@@ -68,11 +68,34 @@ def lock_procedure(st):
     return "this intent is finished. Start a new one with /zouj-ai-sdlc:intent."
 
 
+PATH_BYTES = 4096  # PATH_MAX: the OS refuses a longer path (ENAMETOOLONG), so no real command needs one (0025 S13)
+PATH_LIMIT = f"{PATH_BYTES:,} bytes per path"
+
+
+def _path_capped(p, word):
+    """Refuse a path over PATH_BYTES before resolving it (0025 S13): resolution walks a path component by component,
+    so a 32 KB path cost seconds, and a dozen held pre-bash past the hook timeout."""
+    if len(os.fsencode(str(p))) > PATH_BYTES:
+        raise errors.ScanBounded(str(word if word is not None else p)[:80], PATH_LIMIT)
+
+
+def _realpath(p, word=None):
+    """os.path.realpath, after the path cap."""
+    _path_capped(p, word)
+    return os.path.realpath(p)
+
+
+def _resolved(p, word=None):
+    """Path(p).resolve(), after the path cap."""
+    _path_capped(p, word)
+    return Path(p).resolve()
+
+
 def _rel(root, path, cwd):
     p = Path(path).expanduser()
     p = (Path(cwd) / p) if not p.is_absolute() else p
     try:
-        return p.resolve().relative_to(root).as_posix()
+        return _resolved(p).relative_to(root).as_posix()
     except ValueError:
         return None  # outside the project: not this repo's application code
 
@@ -355,7 +378,7 @@ def _plugin_engine_sh(plain, cwd):
     plugin's nor byte-equal to it. A bare name with no `/` before an event is a PATH command (`make prompt`). The
     plugin's directory, a variable, a glob, `popd`, `cd -`, a bare `cd`, `CDPATH`, `env -C` or an unknown home counts
     as the plugin's; so does any name that could expand to engine.sh (`engine.s?`)."""
-    ours_path = (PLUGIN_ROOT / "hooks" / "engine.sh").resolve()
+    ours_path = _resolved(PLUGIN_ROOT / "hooks" / "engine.sh")
     try:
         ours = ours_path.read_bytes()
     except OSError:
@@ -376,7 +399,7 @@ def _plugin_engine_sh(plain, cwd):
                 if UNREADABLE_PATH_RE.search(d):
                     return True
                 base = base / Path(d).expanduser()
-            target = (base / Path(path).expanduser()).resolve()
+            target = _resolved(base / Path(path).expanduser())
             return target == ours_path or not target.is_file() or same_as_ours(target)
         except (OSError, RuntimeError):  # an unknown ~user, an unreadable file: refuse as the plugin's
             return True
@@ -410,7 +433,7 @@ def _plugin_engine_sh(plain, cwd):
                     return True
                 continue
             try:  # a literal path, or a bare name read from the cwd first (`bash run prompt`, run -> ours)
-                target = (Path(cwd) / Path(word).expanduser()).resolve()
+                target = _resolved(Path(cwd) / Path(word).expanduser())
                 if target.is_file() and (target == ours_path or same_as_ours(target)):
                     return True
             except (OSError, RuntimeError):
@@ -742,11 +765,11 @@ def _git_config_outside(rest, cwd, root, env_file):
 def _holds_toolchain(p, root=None):
     """True if the directory p is the home directory, or holds a toolchain, secret or plugin directory: a copy or an
     extraction into it can overwrite what runs when the human approves."""
-    real = os.path.realpath(str(p))
-    home = os.path.realpath(str(Path.home()))
+    real = _realpath(str(p))
+    home = _realpath(str(Path.home()))
     inside = [os.path.join(home, d) for d in (".ssh", ".config", ".claude", ".aws", "bin", ".local/bin", ".gnupg")]
-    real_root = os.path.realpath(str(root)) if root is not None else None
-    inside += [os.path.realpath(str(PLUGIN_ROOT))] + [  # an activated in-repo venv isn't the human's toolchain
+    real_root = _realpath(str(root)) if root is not None else None
+    inside += [_realpath(str(PLUGIN_ROOT))] + [  # an activated in-repo venv isn't the human's toolchain
         d for d in _writable_path_dirs() if not (real_root and (d == real_root or d.startswith(real_root + "/")))
     ]
     return real == home or home.startswith(real + "/") or any(c == real or c.startswith(real + "/") for c in inside)
@@ -1177,7 +1200,7 @@ def _find_hits_aiops(args, cwd, root):
             continue
         if _aiops_protected(rel):
             return True
-        base = (root / rel).resolve() if rel != "." else root
+        base = _resolved(root / rel) if rel != "." else root
         if not (aiops == base or base in aiops.parents):
             continue
         if not names and not paths:
@@ -1222,6 +1245,8 @@ AM_CONTROL = {"--continue", "--abort", "--skip", "--quit", "--show-current-patch
 PATCH_BYTES = 1 << 20  # a patch file the gate guard reads (0025 S12)
 PATCH_LIMIT = "1 MiB of patch"
 PATCH_PATH_LIMIT = "4,096 bytes or 256 components per patch path"
+PATCH_VALUES = 1024  # distinct -d/--directory and -i/--input values (0025 S13)
+PATCH_VALUES_LIMIT = f"{PATCH_VALUES:,} patch option values"
 
 
 def _patch_check(args, cwd, root, git_am=False):
@@ -1246,7 +1271,14 @@ def _patch_check(args, cwd, root, git_am=False):
         elif not a.startswith("-"):
             files.append(a)
         i += 1
+    dirs, files = list(dict.fromkeys(dirs)), list(dict.fromkeys(files))  # each value once (0025 S13)
+    if len(dirs) + len(files) > PATCH_VALUES + 1:  # "" is the default directory
+        raise errors.ScanBounded(" ".join(args)[:80], PATCH_VALUES_LIMIT)
+    for v in dirs + files:
+        if len(os.fsencode(v)) > PATH_BYTES or v.count("/") >= 256:
+            raise errors.ScanBounded(v[:80], PATH_LIMIT)
     for f in files:
+        secret_scan._check_time(_deadline(), f)
         rel = _rel(root, f, cwd)
         if rel and _aiops_protected(rel):
             return "aiops"  # `patch .aiops/…/plan.md < x`: the file patched in place
@@ -1268,6 +1300,7 @@ def _patch_check(args, cwd, root, git_am=False):
                 for k in range(len(parts)):  # every -pN strip level
                     secret_scan._check_time(_deadline(), g)
                     for d in dirs:
+                        secret_scan._check_time(_deadline(), g)  # per value too (0025 S13)
                         rel = _rel(root, "/".join(filter(None, [d] + parts[k:])), cwd)
                         if rel and _aiops_protected(rel):
                             return "aiops"
@@ -1466,14 +1499,14 @@ def _incoming_archive(name, args, cwd, root, links=None, written=(), opaque=Fals
             if _dest_guarded(root, _rel(root, d, cwd)):
                 return f"`{name}` reads an archive that can't be inspected ({archive or 'no archive named'})"
         return None
-    real_root = os.path.realpath(str(root))
+    real_root = _realpath(str(root))
     for d in dests:
         base = _rel(root, d, cwd)
         landed = []
         for m in members:
             rel = posixpath.join(base, m)
             landed.append(rel)
-            real = os.path.realpath(os.path.join(real_root, rel))  # through symlinks already in the repo
+            real = _realpath(os.path.join(real_root, rel))  # through symlinks already in the repo
             if real.startswith(real_root + "/"):
                 landed.append(os.path.relpath(real, real_root))
         hit = _incoming_problem(root, landed)
@@ -1770,7 +1803,7 @@ def _writable_path_dirs():
     out = []
     for d in path.split(os.pathsep):
         if d and os.path.isabs(d) and os.access(d, os.W_OK):
-            out.append(os.path.realpath(d))
+            out.append(_realpath(d))
     if cache is not None:
         cache[path] = tuple(out)
     return out
@@ -1780,9 +1813,9 @@ def _toolchain_path(p, root):
     """Shell startup files, git's global config, installed plugins (defaults/toolchain-paths), ~/bin and every
     user-writable PATH directory: an agent's write there runs inside the human's next approval. The target is
     resolved (symlinks, `..`) and also probed as a directory (`cp x ~/.local/bin/`, `cp x ~/.config/fish`)."""
-    real = os.path.realpath(str(p))
+    real = _realpath(str(p))
     probes = [real, real + "/x"]  # a directory target, existing or not, counts as inside
-    homebin = os.path.realpath(str(Path.home() / "bin"))
+    homebin = _realpath(str(Path.home() / "bin"))
     dirs = _writable_path_dirs() + [homebin]
     return any(
         glob_hit(q, globs(root, "toolchain-paths")) or any(q == d or q.startswith(d + "/") for d in dirs)
@@ -1812,12 +1845,12 @@ def _rewrites_tree_from_rev(sub, rest):
 
 def _in_plugin(target, cwd, root):
     """True for a write into the installed plugin (not when the project *is* the plugin checkout)."""
-    if PLUGIN_ROOT.resolve() == root.resolve():
+    if _resolved(PLUGIN_ROOT) == _resolved(root):
         return False
     p = Path(target).expanduser()
     p = (Path(cwd) / p) if not p.is_absolute() else p
     try:
-        p.resolve().relative_to(PLUGIN_ROOT.resolve())
+        _resolved(p).relative_to(_resolved(PLUGIN_ROOT))
         return True
     except ValueError:
         return False
@@ -2121,11 +2154,11 @@ def _dir_rel(root, target, cwd):
     raw = raw if raw.is_absolute() else Path(cwd) / raw
     if not str(target).endswith("/") and raw.is_symlink():
         return None, None  # `rm link` removes the link, not what it points to
-    p = Path(os.path.realpath(str(raw)))
-    real_root = Path(os.path.realpath(str(root)))
+    p = Path(_realpath(str(raw)))
+    real_root = Path(_realpath(str(root)))
     if p == real_root or p in real_root.parents:
         return f"'{target}' is the repository itself or a directory above it", None
-    home = Path(os.path.realpath(str(Path.home())))
+    home = Path(_realpath(str(Path.home())))
     if p == home or p in home.parents:  # ~/.ssh, the global git config, the installed plugin
         return f"'{target}' is your home directory or a directory above it", None
     try:
