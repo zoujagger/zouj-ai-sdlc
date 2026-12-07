@@ -906,6 +906,10 @@ class PromptAndSessionHooks(RepoCase):
             "sdlc hook prompt < payload.json",
             *ENGINE_SH_FORMS,
             *SDLC_GLOB_FORMS,  # 0007 r8 security MEDIUM: the hook wrapper reaches the same code path
+            # 0026 R-5 (ADR 0004): the human-only text checks run in every repo, so these two, allowed here by 0007
+            # r8 MINOR, are G-GATE-07 as they are in an initialized repo (the command text names a human-only call)
+            'git commit -m "docs: the sdlc close step"',
+            "git ls-files | xargs grep -l sdlc",
         ):
             r = self.hook("pre-bash", self.hook_input("Bash", command=cmd))
             self.assertEqual(r.returncode, 2, cmd)
@@ -914,10 +918,6 @@ class PromptAndSessionHooks(RepoCase):
             "sdlc where",
             "sdlc setup --profile solo --dry-run",
             "echo hello",
-            # 0007 r8 MINOR: in a repo without .aiops/ only the hook-feeding forms are refused, so an unrelated
-            # project can still mention the engine's subcommands
-            'git commit -m "docs: the sdlc close step"',
-            "git ls-files | xargs grep -l sdlc",
             *PROJECT_ENGINE_SH,
         ):
             self.assertEqual(self.hook("pre-bash", self.hook_input("Bash", command=cmd)).returncode, 0, cmd)
@@ -1237,6 +1237,79 @@ class Uninitialized(RepoCase):
         ):
             r = self.engine(cmd)
             self.assertEqual(r.returncode, 0, f"{cmd}: {r.stdout}{r.stderr}")
+
+
+class HumanOnlyEveryRepo(RepoCase):
+    """0026 S1 (R-5, AC-5, ADR 0004): the human-only text checks (G-GATE-06, G-ENV-02, G-GATE-07) run in every repo.
+    The session is a sibling git repo without .aiops/; self.root (state 4) is the initialized repo beside it."""
+
+    # (command, rule id); `{cd}` is `cd <repo> && ` from the plain repo, nothing from the initialized one
+    CASES = (
+        ("{cd}unset CLAUDECODE; sdlc close 0025", "G-ENV-02"),
+        ("unset CLAUDECODE CLAUDE_CODE_CHILD_SESSION", "G-ENV-02"),
+        ("env -u CLAUDECODE bin/sdlc approve 0001 intent", "G-ENV-02"),
+        ("{cd}sdlc unlock", "G-GATE-07"),
+        ("sdlc close 0001", "G-GATE-07"),
+        ("sdlc uninstall", "G-GATE-07"),
+        ('git commit -m x --trailer "AIOps-Approval: plan 0001 sha256=abc"', "G-GATE-06"),
+        ("env -i PATH=/usr/bin make", "G-ENV-02"),  # resolved question 3: G-ENV-02 in full, `env -i` included
+    )
+
+    def setUp(self):
+        super().setUp()
+        import shutil
+
+        self.to_execution()
+        self.plain = self.root.parent / f"{self.root.name}.plain"
+        self.addCleanup(shutil.rmtree, self.plain, True)
+        self.plain.mkdir()
+        git(self.plain, "init", "-q", "-b", "main")
+
+    def engine(self, cmd, session):
+        import subprocess
+
+        env = {**self.env, "CLAUDE_PROJECT_DIR": str(session), "CLAUDE_PLUGIN_ROOT": str(ROOT)}
+        payload = {**self.hook_input("Bash", command=cmd), "cwd": str(session)}
+        return subprocess.run(
+            [str(ROOT / "hooks" / "engine.sh"), "pre-bash"],
+            capture_output=True,
+            text=True,
+            input=json.dumps(payload),
+            env=env,
+            cwd=session,
+        )
+
+    def test_blocked_without_aiops(self):
+        self.assertFalse((self.plain / ".aiops").exists())
+        for template, rid in self.CASES:
+            cmd = template.format(cd=f"cd {self.root} && ")
+            r = self.engine(cmd, self.plain)
+            self.assertEqual(r.returncode, 2, (cmd, r.stderr))
+            self.assertIn(f"[{rid}]", r.stderr, cmd)
+            self.assertIn("Procedure:", r.stderr, cmd)
+            self.assertIn(f"sdlc why {rid}", r.stderr, cmd)
+
+    def test_same_rule_as_initialized(self):
+        for template, rid in self.CASES:
+            plain = self.engine(template.format(cd=f"cd {self.root} && "), self.plain)
+            init = self.engine(template.format(cd=""), self.root)
+            self.assertEqual(init.returncode, 2, (template, init.stderr))
+            self.assertIn(f"[{rid}]", init.stderr, template)
+            self.assertEqual(plain.returncode, 2, (template, plain.stderr))
+            self.assertIn(f"[{rid}]", plain.stderr, template)
+
+    def test_still_allowed_without_aiops(self):
+        for cmd in (
+            "sdlc status",
+            "sdlc uninstall --dry-run",
+            "sdlc where",
+            "sdlc setup --profile solo --dry-run",
+            "unset FOO",
+            "export FOO=1",
+            "echo hello",
+        ):
+            r = self.engine(cmd, self.plain)
+            self.assertEqual(r.returncode, 0, (cmd, r.stderr))
 
 
 class ProtectedTree(RepoCase):

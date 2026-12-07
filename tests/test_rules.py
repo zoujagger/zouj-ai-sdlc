@@ -386,5 +386,14 @@ class Stages0005(unittest.TestCase):
         self.assertIn("class: secret", why("G-ENV-05").stdout)
 
 
+class Stages0026(unittest.TestCase):
+    def test_human_only_text_checks_every_repo(self):
+        # 0026 R-5, ADR 0004: the human-only text checks run in every repo and stay gate rules (no allowance)
+        for rid in ("G-GATE-06", "G-ENV-02"):
+            out = why(rid).stdout
+            self.assertIn("in every repo", out, rid)
+            self.assertIn("class: gate", out, rid)
+
+
 if __name__ == "__main__":
     unittest.main()
