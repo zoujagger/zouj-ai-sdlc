@@ -2963,8 +2963,13 @@ class PatchBound(RepoCase):
             with self.subTest(opts=opts[:40]):
                 got = ExpansionBound.decide_child(self, f"{self.B}; {opts}; rm -rf .aiops")
                 self.assertIsNotNone(got, "pre-bash still ran after 30 s")
-                self.assertIn("[G-FAIL-03]", got[0])
-                self.assertIn("4,096 bytes per path", got[0])
+                self.assertIn("[G-FAIL-03]", got[0])  # S14's per-segment substituted total may stop it first
+                self.assertRegex(got[0], "4,096 bytes per path|65,536 bytes of substituted variables")
+        for one in ("git apply -d$b x.patch", "git apply --input=$b", "patch -p1 -d$b -i x.patch"):
+            with self.subTest(one=one):
+                said = self.decide(f"{self.B}; {one}")
+                self.assertIn("[G-FAIL-03]", said)
+                self.assertIn("4,096 bytes per path", said)
 
     def test_option_values_read_the_deadline(self):
         from unittest import mock
@@ -3042,9 +3047,9 @@ class PathCap(RepoCase):
 
     def test_paths_at_the_cap_unchanged(self):
         self.to_execution()
-        n = 4096 - len(os.fsencode(str(self.root))) - 1  # the cap applies to the path joined to the cwd
+        n = 4095 - len(os.fsencode(str(self.root))) - 1  # the path joined to the cwd; PATH_MAX counts the NUL
         at = ("x/" * n)[: n - 1] + "y"
-        self.assertEqual(len(os.fsencode(str(self.root / at))), 4096)
+        self.assertEqual(len(os.fsencode(str(self.root / at))), 4095)
         self.assertEqual(self.decide_guarded(f"rm -rf {at}"), "")
         self.assertIn("[G-FAIL-03]", self.decide_guarded(f"rm -rf {at}x"))
 

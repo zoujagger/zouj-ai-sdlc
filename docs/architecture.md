@@ -89,7 +89,12 @@ flowchart LR
   65,536 bytes of pathspecs per call. Its brace expansion stops after 1,024 brace alternatives per word, and a word
   past 65,536 bytes once its variables are substituted blocks; every expanded target reads the deadline. A patch file
   (`git apply`/`am`, `patch`) is read within 1 MiB, a header path over 4,096 bytes or 256 components blocks, and each
-  strip level reads the deadline. One 5 s deadline covers each pre-bash call, nested readings (`bash -c`, `eval`)
+  strip level and each `-d`/`-i` value (at most 1,024) reads the deadline. No path of 4,096 bytes or more is resolved
+  ("4,096 bytes per path": every `realpath`/`resolve` in `guards.py` goes through the check), a filtered `find` takes
+  at most 1,024 name and path tests ("1,024 find tests") and reads the deadline per `.aiops` entry, and a command
+  segment's substituted variables total at most 65,536 bytes. Two of these refusals are stricter than 0.4.0 on real
+  trees: a project `**/x` protected glob walks the whole work tree, `node_modules` included, and blocks past 65,536
+  entries; a patch file over 1 MiB is refused. One 5 s deadline covers each pre-bash call, nested readings (`bash -c`, `eval`)
   included; past any of these bounds it blocks with `G-FAIL-03` naming the word, glob or path, and a git lookup that
   times out or fails in a git work tree blocks instead of reading "nothing tracked" (0025).
 - **Same decisions.** `tests/fixtures/guard-corpus.json`, recorded from the bash guards before each move (0022's 217

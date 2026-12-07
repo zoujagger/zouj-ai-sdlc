@@ -119,7 +119,7 @@ SCAN_FAIL_PROCEDURE = (
     "be used: the plugin's missing, or one that isn't a regular file)."
 )
 MAX_WORD = 4096
-MAX_BYTES = 65536  # the raw command, before any parsing (0025 R-2), and the folded one, as guard-deploy's (0023 S16)
+MAX_BYTES = 65536  # the raw command before any parsing (0025 R-2; folding only shrinks it), as guard-deploy's
 _SPACE = re.compile("[ \t\n\v\f\r]+")  # tr's [:space:], byte-based: ASCII only
 _UNQUOTE = str.maketrans("", "", "\"'\\")
 _WORD_BREAKS = str.maketrans("<>|&;()", "       ")

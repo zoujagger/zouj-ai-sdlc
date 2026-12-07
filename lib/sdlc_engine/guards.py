@@ -75,7 +75,7 @@ PATH_LIMIT = f"{PATH_BYTES:,} bytes per path"
 def _path_capped(p, word):
     """Refuse a path over PATH_BYTES before resolving it (0025 S13): resolution walks a path component by component,
     so a 32 KB path cost seconds, and a dozen held pre-bash past the hook timeout."""
-    if len(os.fsencode(str(p))) > PATH_BYTES:
+    if len(os.fsencode(str(p))) >= PATH_BYTES:  # PATH_MAX counts the terminating NUL: 4,095 bytes is the longest
         raise errors.ScanBounded(str(word if word is not None else p)[:80], PATH_LIMIT)
 
 
@@ -1149,6 +1149,8 @@ def _braces(word, budget=None, deadline=None, name=None):
                 raise errors.ScanBounded(name, BRACE_LIMIT)
             out.setdefault(w)  # the first occurrence keeps its place
             continue
+        if leaves + len(stack) + m.group(1).count(",") + 1 > budget:  # each pending word yields a leaf at least:
+            raise errors.ScanBounded(name, BRACE_LIMIT)  # counted before any is built (0025 S14)
         stack += [w[: m.start()] + alt + w[m.end() :] for alt in reversed(m.group(1).split(","))]
     return list(out)
 
@@ -1193,6 +1195,10 @@ def _find_hits_aiops(args, cwd, root):
         for i, a in enumerate(args[:-1])
         if a in ("-path", "-ipath", "-wholename", "-iwholename")
     ]
+    if len(names) + len(paths) > FIND_TESTS:  # every test meets every .aiops entry (0025 S14)
+        raise errors.ScanBounded(" ".join(args)[:80], FIND_TESTS_LIMIT)
+    names = [(n.lower() if ci else n, ci) for n, ci in names]  # each -i* pattern lowered once
+    paths = [(q.lower() if ci else q, ci) for q, ci in paths]
     aiops = root / ".aiops"
     for start in starts:
         rel = _rel(root, start, cwd)
@@ -1208,15 +1214,20 @@ def _find_hits_aiops(args, cwd, root):
         # the .aiops tree, bounded (0025 R-1): rglob's view (no symlinked directory entered), 65,536 entries, the deadline
         entries = [aiops] + [aiops / r for r, _d in secret_scan._tree(aiops, None, _deadline(), word=".aiops")]
         for e in entries:
+            secret_scan._check_time(_deadline(), ".aiops")  # per entry (0025 S14)
             shown = f"{start.rstrip('/')}/{e.relative_to(base).as_posix()}"
             if any(_fnmatch(e.name, n, ci) for n, ci in names) or any(_fnmatch(shown, q, ci) for q, ci in paths):
                 return True
     return False
 
 
+FIND_TESTS = 1024  # -name/-iname/-path/… tests of one find (0025 S14)
+FIND_TESTS_LIMIT = f"{FIND_TESTS:,} find tests"
+
+
 def _fnmatch(name, pattern, ci):
-    """find's matching: -name/-path are case-sensitive, their -i* forms are not."""
-    return fnmatchcase(name.lower(), pattern.lower()) if ci else fnmatchcase(name, pattern)
+    """find's matching: -name/-path are case-sensitive, their -i* forms are not (the caller lowers the pattern)."""
+    return fnmatchcase(name.lower(), pattern) if ci else fnmatchcase(name, pattern)
 
 
 PATCH_PATH_RE = re.compile(r"^(?:diff --git a/(\S+) b/(\S+)|(?:---|\+\+\+) ([^\t\n ]+)|rename (?:from|to) (\S+))", re.M)
@@ -1275,7 +1286,7 @@ def _patch_check(args, cwd, root, git_am=False):
     if len(dirs) + len(files) > PATCH_VALUES + 1:  # "" is the default directory
         raise errors.ScanBounded(" ".join(args)[:80], PATCH_VALUES_LIMIT)
     for v in dirs + files:
-        if len(os.fsencode(v)) > PATH_BYTES or v.count("/") >= 256:
+        if len(os.fsencode(v)) >= PATH_BYTES or v.count("/") >= 256:
             raise errors.ScanBounded(v[:80], PATH_LIMIT)
     for f in files:
         secret_scan._check_time(_deadline(), f)
@@ -2129,6 +2140,7 @@ def _find_hits_protected(args, cwd, root):
         for f in files + sorted(str(d) for d in dirs):
             for t, pat in tests:
                 ci = t.startswith("-i")
+                pat = pat.lower() if ci else pat  # _fnmatch takes the pattern lowered (0025 S14)
                 subject = f.rsplit("/", 1)[-1] if t in ("-name", "-iname") else f"./{f}"
                 if _fnmatch(subject, pat, ci) or (t not in ("-name", "-iname") and _fnmatch(f, pat, ci)):
                     return f
@@ -2241,12 +2253,20 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                 cwd, dirstack, assigned, links = start_cwd, [], {}, {}  # A new reading starts afresh: state that
             continue  # weakens a check is reset, state that only adds blocks persists
         config_env = sticky_config_env or any(GIT_CONFIG_ENV_RE.match(w) for w in words)
-        words, redirs = (
-            [VAR_RE.sub(lambda m: assigned.get(m[1] or m[2], m[0]), w) for w in ws] for ws in (words, redirs)
-        )
-        for w in words + redirs:  # `d=$d$d` doubles a word per segment (0025 S10): no word outgrows the command cap
-            if len(w) > MAX_COMMAND_BYTES:
-                raise errors.ScanBounded(w[:80], SUBSTITUTED_LIMIT)
+        total = 0  # `d=$d$d` doubles a word per segment (0025 S10): a segment's words stay within the command cap,
+
+        def substituted(w):  # counted in bytes as each is built (0025 S14), so `rm $b $b …` stops at the first
+            nonlocal total
+            if "$" not in w:
+                out = w
+            else:
+                out = VAR_RE.sub(lambda m: assigned.get(m[1] or m[2], m[0]), w)
+            total += len(out.encode("utf-8", "surrogatepass"))
+            if total > MAX_COMMAND_BYTES:
+                raise errors.ScanBounded(out[:80], SUBSTITUTED_LIMIT)
+            return out
+
+        words, redirs = ([substituted(w) for w in ws] for ws in (words, redirs))
         extra_targets, prior_written = [], set(written)  # only earlier segments count for time of check
         seg_tar_env = any(w.startswith("TAR_OPTIONS=") for w in words)
         for w in words:  # GIT_EDITOR=… git commit: the variable runs a command
@@ -2392,7 +2412,12 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                 if rel is not None and (_aiops_protected(rel) or rel == ".git" or rel.startswith(".git/")):
                     continue  # the .aiops / .git rules below name it more precisely
                 judged.append(t)
-            dir_rels = [r for r in (_dir_rel(root, t, cwd)[1] for t in judged) if r is not None]
+            dir_rels = []
+            for t in judged:  # the deadline per target here too (0025 S14)
+                secret_scan._check_time(_deadline(), t)
+                r = _dir_rel(root, t, cwd)[1]
+                if r is not None:
+                    dir_rels.append(r)
             tracked = _tracked_under(root, dir_rels) if len(dir_rels) > 1 else None  # one lookup per segment
             for t in judged:
                 secret_scan._check_time(_deadline(), t)

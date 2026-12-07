@@ -38,13 +38,24 @@ change: no CLI command, hook, config key or artifact format changed. Each new re
 - **A protected glob with `**` and no literal prefix** (`**/secrets.yaml` in a project's `protected-paths`) finds
   untracked files at any depth again, as 0.4.0's `glob(recursive=True)` did, in a bounded walk.
 - **A patch file is read within 1 MiB** (`G-FAIL-03`) by the gate guard's `git apply`/`git am`/`patch` check, a header
-  path over 4,096 bytes or 256 components blocks, and each strip level reads the call's deadline.
+  path over 4,096 bytes or 256 components blocks, and each strip level reads the call's deadline. Its `-d`/`--directory`
+  and `-i`/`--input` values are taken once each, at most 1,024 of them, each within the path limit, the deadline read
+  per value.
+- **The gate guard resolves no path of 4,096 bytes or more** (`G-FAIL-03`, "4,096 bytes per path"; PATH_MAX
+  counts the terminating NUL): every resolution checks the length first (a 32 KB path built by a doubled variable
+  cost over a second, quadratic in its components, and a dozen of them held pre-bash past the timeout). A filtered `find` takes at most 1,024 name and path tests
+  ("1,024 find tests"), and matching them against the `.aiops` tree reads the deadline per entry. The substituted
+  variables of one command segment total at most 65,536 bytes, counted as they are built.
+- **Two stricter refusals to know about**: a project `protected-paths` glob with `**` and no literal prefix makes a
+  filtered `find … -delete` walk the whole work tree, `node_modules` included, and it blocks past 65,536 entries
+  (0.4.0 walked it without a bound); and `git apply`/`patch` of a patch file over 1 MiB is refused.
 - **`ancestor_hit` (a recursive read, Grep and Glob outside the repo) stops after 65,536 directory entries**
   (`G-FAIL-03`), and a `G-FILE-05` message names the same protected path whatever order the filesystem lists entries.
 - The new refusals: a raw command over 65,536 bytes; a gate-guard glob past 1,024 entries or a word past 1,024 brace
   alternatives or 65,536 bytes after its variables; a protected-file, `.aiops` or Grep/Glob listing past 65,536
-  entries; a patch file over 1 MiB or a patch path over 4,096 bytes or 256 components; a failed `git ls-files` in a
-  git work tree; any of these past 5 s per call.
+  entries; a patch file over 1 MiB or a patch path over 4,096 bytes or 256 components; more than 1,024 patch option
+  values or find tests; a path of 4,096 bytes or more; a segment's substituted variables past 65,536 bytes; a failed
+  `git ls-files` in a git work tree; any of these past 5 s per call.
 - Tests: no test skips by design or asserts an absolute time in a growth check (`make check` reports no skips).
 
 ## [0.4.0] - 2026-12-07
