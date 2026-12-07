@@ -85,7 +85,9 @@ Profiles change only how a human approval is proven. The workflow and every gate
 
 Without `.aiops/`, the plugin's **SDLC gates are dormant** until you run setup or init. Its safety guards are on in
 every repo:
-- secret reads;
+- secret reads, and environment dumps (`env`, `printenv`, `export -p`, a bare `set`, `ps e`);
+- the human-only engine commands (`sdlc approve|close|unlock|hook|legacy-approvals`, a real `sdlc uninstall`),
+  approval trailers and changes to `CLAUDECODE` (ADR 0004): they may name another repo's gate;
 - force-push and history rewrites;
 - production deploys;
 - writes (Edit/Write and shell) to secrets outside the repo, your shell startup files, PATH, global git config and

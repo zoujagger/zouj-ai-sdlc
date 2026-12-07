@@ -1,6 +1,6 @@
 # ADR 0005: Guarded names compare case-insensitively, on every filesystem
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-07
 - Deciders: zoujagger (intent 0026 intent and spec gates)
 

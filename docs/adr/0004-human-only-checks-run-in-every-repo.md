@@ -1,6 +1,6 @@
 # ADR 0004: The human-only text checks run in every repo
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-07
 - Deciders: zoujagger (intent 0026 spec gate)
 
