@@ -2,8 +2,9 @@
 ## Bounded guard expansion and parsing, canonical order, test hygiene (0.4.1)
 
 **Intent:** `.aiops/0025-guard-bounds-hardening/` ([intent](intent.md) · [spec](spec.md) · [plan](plan.md) · [review](review.md))
-**Review:** PASS, 94/100 at `72f1cc5` (round 4; three fresh-context reviewers: verifier, code-reviewer,
-security-reviewer). Earlier rounds: 80, 89, 84, all CHANGES_REQUESTED, each answered by new plan Steps.
+**Review:** PASS, 95/100 at `db97c9c` (round 5, of S17: a verifier and a code-and-security reviewer, in fresh
+contexts; round 4: PASS, 94/100 at `72f1cc5`, three reviewers). Rounds 1-3: 80, 89, 84, all CHANGES_REQUESTED, each
+answered by new plan Steps. CI passes at `db97c9c`.
 
 ### What and why
 In 0.4.0, the gate guard (`engine.sh pre-bash`) and guard-bash could still run past Claude Code's 60 s hook timeout,
@@ -62,11 +63,15 @@ The [Deviation log](plan.md) has 17 rows. The ones a reviewer should know:
   the GIL, and it cost about 3 ms per call. The backstop exits 1, which `engine.sh` blocks as `G-FAIL-04`.
 - **The per-call substitution cap is 1 MiB of added bytes, not 65,536.** Doubling a variable to 32 KB already
   substitutes about 65.5 KB.
-- **The first segment doesn't read the deadline.** The quadratic regex pass before it costs about 5 s at the cap.
-- **Accepted by the human:**
-  - on musl Python 3.12 (the Bash 3.2 image), the 65,536-byte at-cap command spends over 10 s in the quadratic-regex
-    residual, and the watchdog blocks it; it is listed in Known gaps for 0026;
-  - pre-bash takes 2-3 ms more per hook process than on `main`; in-process, the median is the same.
+- **The first segment doesn't read the deadline.** When S16 chose this, the regex pass before it cost about 5 s at the
+  cap; since S17 it costs 0.2 s, and the watchdog bounds the call either way.
+- **S17, after the first CI run:** CI's Python 3.12 took over 10 s on the 65,536-byte at-cap command, so the watchdog
+  blocked it. One regex, `FORMAT_TRAILER_RE`, cost 4.9 s of the host's 5.2 s. Both of its alternatives need the
+  literal `AIOps-`, so that literal is now checked first: no decision changes, and the command takes 0.2 s. This
+  replaces the human's earlier acceptance of the at-cap block on musl Python 3.12; the command is now allowed on
+  every host measured.
+- **Accepted by the human:** pre-bash takes 2-3 ms more per hook process than on `main`; in-process, the median is
+  the same.
 
 ### Risks and rollback
 - **Release 0.4.1:** the manifests' version and the CHANGELOG entry. After the merge, an annotated tag `v0.4.1`.
@@ -77,7 +82,9 @@ The [Deviation log](plan.md) has 17 rows. The ones a reviewer should know:
   - false `G-FAIL-03`/`G-FAIL-05` blocks on everyday commands;
   - the corpus and `make evals` on CI;
   - pre-bash latency;
-  - a 30-64 KB command of brace runs, which can reach the 10 s watchdog on any host (review LOW, for 0026).
+  - a 30-64 KB command of brace runs, which can reach the 10 s watchdog on any host (review LOW, for 0026);
+  - a command carrying `AIOps-`, `Approval` and `git` plus one long word still meets the trailer regex's quadratic
+    cost (5 s on the host at the cap; a watchdog block on slower hosts; review round 5 LOW).
 - **Follow-ups (review, not blocking):**
   - `_disarm_watchdog`'s restore order;
   - a linear pre-check before `ENGINE_EVENT_RE`;

@@ -1,41 +1,68 @@
 ---
 id: 0025
 verdict: PASS
-commit: 72f1cc52beb559ca2122534fd0846e6ab2c2c6d2
-score: 94/100
+commit: db97c9caaf3546fbd5c54c48dca30848bc8216a9
+score: 95/100
 reviewers: verifier, code-reviewer, security-reviewer
 created: 2026-12-07
 ---
 
-# Review: Bounded guard expansion and parsing, canonical order, test hygiene (round 4)
+# Review: Bounded guard expansion and parsing, canonical order, test hygiene (round 5)
 
-<!-- State 5 PRE-REVIEW, round 4 (after S15-S16, the round 3 fixes). Written from the reports of fresh-context reviewer
-     personas that did not write the code (verifier, code-reviewer, security-reviewer), each given only the intent
-     folder and the base branch. Round 1 (3a40e4b): CHANGES_REQUESTED, 80/100. Round 2 (a413f06): CHANGES_REQUESTED,
-     89/100. Round 3 (c4b93c1): CHANGES_REQUESTED, 84/100. -->
+<!-- State 5 PRE-REVIEW, round 5: S17 only (72f1cc5..db97c9c), after CI on PR #47 failed. Written from the reports of
+     fresh-context reviewer personas that did not write the code: a verifier, and the code-reviewer and
+     security-reviewer combined. Round 4 (72f1cc5): PASS, 94/100, three reviewers; its findings below still apply.
+     Rounds 1-3 (3a40e4b, a413f06, c4b93c1): CHANGES_REQUESTED, 80, 89 and 84/100. -->
 
 ## Summary
-All three reviewers pass. Every round 3 fix is in the code, and each has a test that fails without it: the verifier
-re-ran the red commits' tests against the red code. The fixes:
-- a 10 s wall-clock watchdog over every pre-bash call, plus a 12 s faulthandler backstop in the hook process;
-- `_find_hits_protected` shares the 1,024-test cap and reads the deadline per file;
-- the `cd` chain is bounded in length, in time and in substituted bytes per call;
-- `_plugin_engine_sh` reads the `cd`s once, reads the deadline per mention and caps mentions.
+CI on PR #47 failed `CommandBound.test_raw_cap_initialized`. On CI's Python 3.12, the 65,536-byte at-cap command took
+past the 10 s watchdog, which blocked it. One regex, `FORMAT_TRAILER_RE`, cost 4.9 s of the host's 5.2 s. S17 checks
+its literal `AIOps-`, and the cheap `Approval` and `git` conditions, before running it.
 
-`make check` passes (853 tests, no skips), as do `make validate` and `sdlc validate 0025`. The security reviewer found
-no pre-bash call it could run past the 60 s hook timeout or make allow where `main` blocks. Two differential fuzzes of
-the `_plugin_engine_sh` rewrite against round 3's code found 0 differences: 40,000 commands (security) and 60,000
-(code-reviewer).
+Both reviewers pass:
+- **No decision changes.**
+  - `FORMAT_TRAILER_RE` has no flags, and both of its alternatives contain the literal `AIOps-`, so any match implies
+    `"AIOps-" in plain`.
+  - The condition is the same conjunction in a new order, on the same `plain`, with no side effects.
+  - A differential fuzz of the old and new condition over 300,000 strings (case and Unicode look-alikes, NBSP, `%`,
+    `$`, `:` and `=`) found 0 differences, 191 of them positive under both.
+  - `printf 'AIOps-%s:' Approval | git commit -F -` still blocks with G-GATE-06, and only through
+    `FORMAT_TRAILER_RE`.
+- **Test-first.** Red 5251e30 changes tests only; the fix 3d0e8e4 carries `Red:` and `Green:` lines. The verifier
+  extracted 5251e30 and saw `CommandBound.test_format_trailer_scan_needs_its_literal` fail 6 subtests, all at the
+  stub; at HEAD it passes.
+- **AC-2:** the at-cap command is allowed in 0.28 s at HEAD, against 6.69 s at the red copy; one byte over blocks
+  with G-FAIL-05.
+- **AC-4:** the corpus replay is green.
+- **Commands:**
+  - `make check`: 854 tests OK, no skips;
+  - `sdlc validate 0025`: clean;
+  - CI on PR #47 at `db97c9c`: `check` and `aiops-gates` pass;
+  - the author's Bash 3.2 image run (`CommandBound`, `Watchdog`, `EngineBounds`) passes, which the verifier did not
+    re-run.
+- **Supersedes round 4's accepted musl block:** the at-cap command is now allowed on every host measured.
 
-Before this round, the human accepted two items, which are not counted against the score:
-- on musl Python 3.12, the watchdog blocks the 65,536-byte at-cap command;
-- pre-bash takes 2-3 ms more than on `main` per process (Deviation log).
+Round 5 LOW findings:
+- **[LOW] tests/test_guards.py:2920: `assertNotIn("[G-FAIL-01]", ...)` can never fail.** In-process `check_bash`
+  lets the stub's `AssertionError` propagate, and that is what makes the red fail.
+- **[LOW] tests/test_guards.py:2912-2914: the "uninitialized" half still runs initialized.** The tracked `.aiops/`
+  counts as initialized (logged). The test also calls `self.setUp()` by hand.
+- **[LOW] docs/architecture.md:226-230: a command carrying `AIOps-`, `Approval` and `git` plus one long word still
+  meets the quadratic cost.** It took 5.0-5.5 s on the host at the cap and is blocked by the watchdog on slower
+  hosts, so it fails closed. Known gaps doesn't name this shape.
+- **Minor, docs:**
+  - `pr.md` was out of date on the musl block and the first-segment reason (fixed with this review);
+  - CHANGELOG 0.4.1 doesn't mention S17 (optional: no decision changes);
+  - S16's reason for not reading the deadline in the first segment (the 4.9 s pass) no longer applies, but the
+    choice stays safe under the watchdog.
+
+# Round 4 (72f1cc5), still applicable
 
 ## Spec conformance
 | AC | Verdict | Evidence (test, path:line) |
 |---|---|---|
 | AC-1 | ✅ met | `tests/test_guards.py` `Watchdog` (:3075; `test_hung_loop_blocks` :3126, `test_timer_and_handler_restored` :3159, `test_cli_backstop` :3204), `ListingBound` (`test_find_protected_tests_cap` :1406, `test_find_protected_reads_the_deadline` :1419), `ExpansionBound` (`test_find_filters_read_the_deadline` :3494, `test_cd_chain_is_bounded` :3529), `CommandBound.test_engine_sh_mentions_are_linear` :2900, `PatchBound` :2960, `PathCap` :3228; `tests/test_shell_hooks.py:1241` `EngineBounds`; `tests/test_core.py:2741` `Hygiene.test_no_broad_base_exception_handlers` |
-| AC-2 | ✅ met | `tests/test_core.py:2468` `test_command_bound`, `:2550` `Prescan`; `tests/test_guards.py:2862` `CommandBound` (`test_raw_cap_initialized` :2890, `_uninitialized` :2894). On musl Python 3.12 the at-cap command hits the watchdog (accepted by the human; Known gaps, for 0026) |
+| AC-2 | ✅ met | `tests/test_core.py:2468` `test_command_bound`, `:2550` `Prescan`; `tests/test_guards.py:2862` `CommandBound` (`test_raw_cap_initialized` :2890, `_uninitialized` :2894, `test_format_trailer_scan_needs_its_literal`). Since S17 the at-cap command takes 0.2-0.3 s, on CI and musl too |
 | AC-3 | ✅ met | `tests/test_core.py:837` `test_listing_entry_cap`, `:879` `test_walk_names_its_budget`, `:2362` `test_listing_order_is_canonical` |
 | AC-4 | ✅ met | `tests/test_core_parity.py:63` `Parity.test_corpus_matches`, `tests/test_core.py:903`/`:1440`/`:2506` (911 corpus entries); `tests/test_guards.py:1598` `EverydayCommands`, `:1573` `test_delete_inside_a_submodule`. The two `_plugin_engine_sh` fuzzes found 0 differences |
 | AC-5 | ✅ met | `tests/test_core.py:2736` `Hygiene`; `tests/test_cli.py:1418` `test_docs_describe_0025`, `:1458` `test_changelog_has_the_release`; no skips. `docs/architecture.md:108` and `CHANGELOG.md:57` describe the faulthandler backstop |
@@ -119,17 +146,17 @@ MINOR findings:
 ## Score
 | Dimension | Weight | Score | Notes |
 |---|---|---|---|
-| Spec conformance | 40 | 38 | Every AC met; musl at-cap block accepted; MINOR cd-cap strictness |
+| Spec conformance | 40 | 39 | Every AC met, the at-cap command decided as before on every host measured (S17); MINOR cd-cap strictness |
 | Security | 25 | 24 | No HIGH or MEDIUM; brace runs in `ENGINE_EVENT_RE` bounded only by the watchdog |
 | Test quality & test-first | 20 | 18 | Red before green throughout; three watchdog restore cases untested |
 | Plan conformance | 10 | 10 | Everything done and logged |
 | Maintainability | 5 | 4 | `_disarm_watchdog` ordering; two mention-bound styles |
-| **Total** | 100 | **94** | **PASS**: no BLOCKER or HIGH findings, every AC met |
+| **Total** | 100 | **95** | **PASS**: no BLOCKER or HIGH findings, every AC met (round 4's 94, +1 for S17) |
 
 ## Follow-ups (not blocking)
 1. `_disarm_watchdog`: set `done` after the restore, and test the restore after a fired watchdog and with a timer
    interval.
 2. `ENGINE_EVENT_RE`: a linear pre-check for event words, or a Known gaps entry for the brace-run case (0026, with the
-   quadratic regexes).
+   quadratic regexes); and name the trailer regex's remaining shape (`AIOps-`, `Approval`, `git` and one long word).
 3. The `cd` cap: measure an absolute destination alone, and normalize `..`.
 4. The backstop path: kill a running git child (minor).
