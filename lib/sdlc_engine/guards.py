@@ -38,6 +38,7 @@ from .machine import (
     gate,
     git,
     glob_hit,
+    glob_hit_ci,
     globs,
     initialized,
     lock,
@@ -51,8 +52,15 @@ INTENT_TREE_RE = re.compile(r"^\.aiops(/\d{4}-[a-z0-9-]+(/.*)?)?$")
 
 
 def _aiops_protected(rel):
-    """`.aiops` itself, an intent folder or anything in it, or engine state/config: never a shell target."""
-    return bool(INTENT_TREE_RE.match(rel) or GUARDED_RE.match(rel))
+    """`.aiops` itself, an intent folder or anything in it, or engine state/config: never a shell target. Compared
+    literally and casefolded (0026 R-4, ADR 0005): `.AIOPS` is `.aiops` on a case-insensitive filesystem."""
+    return any(bool(INTENT_TREE_RE.match(r) or GUARDED_RE.match(r)) for r in (rel, rel.casefold()))
+
+
+def _in_git_dir(rel):
+    """`.git` or a path in it, compared casefolded (0026 R-4): `.GIT/config` is `.git/config` on macOS/Windows."""
+    folded = rel.casefold()
+    return folded == ".git" or folded.startswith(".git/")
 
 
 def _block(rule_id, reason, procedure):
@@ -139,11 +147,19 @@ def check_edit(data):
     rel = _rel(root, path, cwd)
     if rel is None:
         return None
-    if GUARDED_RE.match(rel):
+    folded = rel.casefold()
+    if GUARDED_RE.match(rel) or GUARDED_RE.match(folded):
         return _block(
             "G-ART-01",
             f"'{rel}' is engine state or human-owned configuration.",
             "propose the change in chat; a human edits .aiops/config. State changes go through `sdlc`.",
+        )
+    if INTENT_TREE_RE.match(folded) and not rel.startswith(".aiops/"):  # 0026 R-4: the literal exemption below
+        return _block(
+            "G-ART-01",
+            f"'{rel}' is a case variant of .aiops/ (an intent folder or its artifacts): on a case-insensitive "
+            "filesystem it is the same file, outside the artifact checks.",
+            "edit the lower-case path (.aiops/…), so the artifact checks see the change.",
         )
     m = ARTIFACT_RE.match(rel)
     if m:
@@ -1459,7 +1475,7 @@ def _incoming_problem(root, rels):
         rel = posixpath.normpath(rel.lstrip("/"))
         if rel.startswith("../") or rel == "..":
             continue  # lands outside the repo
-        if INCOMING_GUARDED_RE.match(rel) or glob_hit(rel, pglobs):
+        if INCOMING_GUARDED_RE.match(rel) or INCOMING_GUARDED_RE.match(rel.casefold()) or glob_hit_ci(rel, pglobs):
             return rel
     return None
 
@@ -1568,11 +1584,11 @@ def _strip_count(args):
 
 def _dest_guarded(root, base):
     """True if extracting into repo-relative dir `base` could reach the repo root, .aiops/, .claude/ or a protected path."""
-    prefix = "" if base in ("", ".") else base.rstrip("/") + "/"
+    prefix = "" if base in ("", ".") else base.rstrip("/").casefold() + "/"  # folded (0026 R-4)
     return (
         not prefix
         or any(g.startswith(prefix) for g in (".aiops/", ".claude/"))
-        or any(g.startswith(prefix) for g, _ in globs(root, "protected-paths"))
+        or any(g.casefold().startswith(prefix) for g, _ in globs(root, "protected-paths"))
         or prefix.startswith((".aiops/", ".claude/"))
     )
 
@@ -2041,7 +2057,7 @@ def _git_config_writes_signing(rest, cwd, root):
     if not write and any(o in GIT_CONFIG_READS for o in opts):
         return False
     write = write or len(words) >= 2  # `git config key value`
-    in_git_dir = any((r := _rel(root, f, cwd)) is not None and (r == ".git" or r.startswith(".git/")) for f in files)
+    in_git_dir = any((r := _rel(root, f, cwd)) is not None and _in_git_dir(r) for f in files)
     if write and (in_git_dir or (not words and not files)):  # `git config -e` / `git config edit` opens .git/config
         return True
     return write and bool(words) and bool(SIGNING_CONFIG_RE.match(words[0]))
@@ -2343,11 +2359,11 @@ def _protected_files_under(root, rel):
     """Existing protected files (protected-paths globs) and git-tracked protected or secret files under rel. Every
     listing is bounded (0025 R-1): a glob by the walker, its literal prefix by one tree walk (65,536 entries, no
     2,000-directory cut), git by the call's deadline."""
-    prefix = "" if rel in ("", ".") else rel.rstrip("/") + "/"
+    prefix = "" if rel in ("", ".") else rel.rstrip("/").casefold() + "/"  # folded (0026 R-4)
     pglobs, sglobs = globs(root, "protected-paths"), globs(root, "secret-paths")
     found = set()
     for g, why in pglobs:
-        if not (g.startswith(prefix) or not prefix):
+        if not (g.casefold().startswith(prefix) or not prefix):
             continue
         full = str(Path(root) / g)
         if not GLOB_CHARS.search(g):
@@ -2364,16 +2380,19 @@ def _protected_files_under(root, rel):
         if lit and base.is_dir():  # a bash-style * crosses /: walk the literal prefix
             for r, is_dir in secret_scan._tree(base, None, _deadline(), word=g):
                 rel_f = f"{lit}/{r}"
-                if glob_hit(rel_f, flat) and (not is_dir or "**" in g):
+                if glob_hit_ci(rel_f, flat) and (not is_dir or "**" in g):
                     found.add(rel_f)
         elif not lit and "**" in g:  # `**/x`: glob's `**` at any depth, from the root (0025 S11), as glob(recursive)
             for r, _is_dir in secret_scan._tree(Path(root), None, _deadline(), word=g, globbing=True):
-                if glob_hit(r, flat):
+                if glob_hit_ci(r, flat):
                     found.add(r)
     for f in filter(
-        None, (_git_bounded(root, "ls-files", "-z", "--", rel or ".", word=rel or ".", strict=True) or "").split("\0")
+        None,
+        (
+            _git_bounded(root, "ls-files", "-z", "--", ICASE + (rel or "."), word=rel or ".", strict=True) or ""
+        ).split("\0"),
     ):
-        if glob_hit(f, pglobs) or (not _secret_template(f) and glob_hit(f, sglobs)):
+        if glob_hit_ci(f, pglobs) or (not _secret_template(f) and glob_hit_ci(f, sglobs)):
             found.add(f)
     return sorted(found)
 
@@ -2439,33 +2458,33 @@ def _dir_rel(root, target, cwd):
 SUBSTITUTED_LIMIT = f"{MAX_COMMAND_BYTES:,} bytes of substituted variables"
 PATHSPEC_MAGIC_RE = re.compile(r"[*?\[]|^:")
 LS_FILES_CHUNK = secret_scan.SCAN_ENTRIES  # one glob's expansion fits in one lookup (0025 S4)
+ICASE = ":(icase)"  # git's case-insensitive pathspec magic, before every tracked-file lookup's path (0026 R-4)
 LS_FILES_BYTES = 65536  # and its pathspecs in 64 KB, far under ARG_MAX (0025 S11: E2BIG was read as nothing tracked)
 
 
 def _tracked_under(root, rels):
-    """{rel: the tracked files under it, in git's order} for directory rels, from one `git ls-files` per 1,024 of them
-    under the call's deadline (0025 R-1). A rel with pathspec magic is looked up alone, as before."""
+    """{rel: the tracked files under it, in casefolded order} for directory rels, from one `git ls-files` per 1,024 of
+    them under the call's deadline (0025 R-1). A rel with pathspec magic is looked up alone, as before. Each rel is an
+    `:(icase)` pathspec and owns the files whose folded name is under its folded name (0026 R-4)."""
     import bisect
 
     plain = sorted({r for r in rels if not PATHSPEC_MAGIC_RE.search(r)})
     out, chunks = {}, []
     for r in plain:  # at most 1,024 rels and 65,536 bytes of them per call, far under ARG_MAX (0025 S11)
-        size = len(r.encode("utf-8", "surrogateescape")) + 1
+        size = len(ICASE) + len(r.encode("utf-8", "surrogateescape")) + 1
         if not chunks or len(chunks[-1][0]) >= LS_FILES_CHUNK or chunks[-1][1] + size > LS_FILES_BYTES:
             chunks.append(([], 0))
         chunks[-1] = (chunks[-1][0] + [r], chunks[-1][1] + size)
-    for chunk, _size in chunks:
-        files = [
-            f
-            for f in (_git_bounded(root, "ls-files", "-z", "--", *chunk, word=chunk[0], strict=True) or "").split("\0")
-            if f
-        ]
-        files.sort()  # code point order is UTF-8 byte order, git's
+    for chunk, _size in chunks:  # `:(icase)` (0026 R-4): `.GITHUB` holds the tracked `.github/…` files
+        listing = _git_bounded(root, "ls-files", "-z", "--", *(ICASE + r for r in chunk), word=chunk[0], strict=True)
+        files = sorted((f.casefold(), f) for f in (listing or "").split("\0") if f)  # attributed by the folded name
+        keys = [k for k, _f in files]
         for r in chunk:
-            lo, hi = bisect.bisect_left(files, r + "/"), bisect.bisect_left(files, r + "0")  # "0" follows "/"
-            out[r] = files[lo:hi]
+            folded = r.casefold()
+            lo, hi = bisect.bisect_left(keys, folded + "/"), bisect.bisect_left(keys, folded + "0")  # "0" follows "/"
+            out[r] = [f for _k, f in files[lo:hi]]
     for r in set(rels) - set(plain):
-        found = _git_bounded(root, "ls-files", "-z", "--", r, word=r, strict=True) or ""
+        found = _git_bounded(root, "ls-files", "-z", "--", ICASE + r, word=r, strict=True) or ""
         out[r] = [f for f in found.split("\0") if f]
     return out
 
@@ -2478,19 +2497,19 @@ def _contains_protected(root, target, cwd, tracked=None):
     why, rel = _dir_rel(root, target, cwd)
     if why or rel is None:
         return why
-    prefix = rel.rstrip("/") + "/"
+    prefix = rel.rstrip("/").casefold() + "/"  # folded (0026 R-4): `.GitHub/` holds `.github/workflows/…`
     pglobs, sglobs = globs(root, "protected-paths"), globs(root, "secret-paths")
-    hit = next((g for g, _ in pglobs if g.startswith(prefix)), None)
+    hit = next((g for g, _ in pglobs if g.casefold().startswith(prefix)), None)
     if hit:
         return f"'{rel}' contains a protected path ({hit})"
     if tracked is not None and rel in tracked:
         files = tracked[rel]
     else:
-        files = (_git_bounded(root, "ls-files", "-z", "--", rel, word=rel, strict=True) or "").split("\0")
+        files = (_git_bounded(root, "ls-files", "-z", "--", ICASE + rel, word=rel, strict=True) or "").split("\0")
     for f in filter(None, files):
-        if glob_hit(f, pglobs):
+        if glob_hit_ci(f, pglobs):
             return f"'{rel}' contains the protected file '{f}'"
-        if not _secret_template(f) and glob_hit(f, sglobs):
+        if not _secret_template(f) and glob_hit_ci(f, sglobs):
             return f"'{rel}' contains the tracked secret '{f}'"
     return None
 
@@ -2678,7 +2697,7 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
             for t in (e for t in delete_targets(words) for e in _expand(_via_links(t, cwd, links), cwd)):
                 secret_scan._check_time(_deadline(), t)  # per target, after its walk (0025 S10)
                 rel = _rel(root, t, cwd)
-                if rel is not None and (_aiops_protected(rel) or rel == ".git" or rel.startswith(".git/")):
+                if rel is not None and (_aiops_protected(rel) or _in_git_dir(rel)):
                     continue  # the .aiops / .git rules below name it more precisely
                 judged.append(t)
             dir_rels = []
@@ -2732,7 +2751,7 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
             if not gates and rel is not None:  # an uninitialized repo: no gates, but the safety checks still apply
                 p = Path(t).expanduser()
                 p = p if p.is_absolute() else Path(cwd) / p
-                if glob_hit(str(p), globs(root, "secret-paths")) and not _secret_template(p.name):
+                if glob_hit_ci(str(p), globs(root, "secret-paths")) and not _secret_template(p.name):
                     return _block(
                         "G-SEC-01",
                         f"'{p}' is secret material; shell writes count too.",
@@ -2746,7 +2765,7 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                         "ask the human to change it themselves.",
                     )
                 continue
-            if rel is not None and (rel == ".git" or rel.startswith(".git/")):
+            if rel is not None and _in_git_dir(rel):
                 return _block(
                     "G-TOOL-03",
                     f"shell writes to '{rel}' (git config, hooks) can hijack signing.",
@@ -2755,7 +2774,7 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
             if rel is None:  # outside the repo: never secret material, nor what runs inside the human's approval
                 p = Path(t).expanduser()
                 p = p if p.is_absolute() else Path(cwd) / p
-                if glob_hit(str(p), globs(root, "secret-paths")) and not _secret_template(p.name):
+                if glob_hit_ci(str(p), globs(root, "secret-paths")) and not _secret_template(p.name):
                     return _block(
                         "G-SEC-01",
                         f"'{p}' is secret material; shell writes count too.",
@@ -2775,8 +2794,8 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                     f"shell writes to '{rel}' bypass the gate guard.",
                     "edit artifacts with the Edit/Write tools; engine state changes go through `sdlc`.",
                 )
-            prot_hit = glob_hit(rel, globs(root, "protected-paths"))
-            hit = prot_hit or (not _secret_template(rel) and glob_hit(rel, globs(root, "secret-paths")))
+            prot_hit = glob_hit_ci(rel, globs(root, "protected-paths"))
+            hit = prot_hit or (not _secret_template(rel) and glob_hit_ci(rel, globs(root, "secret-paths")))
             if prot_hit:
                 return _block(
                     "G-FILE-01",
@@ -2892,7 +2911,8 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                     (
                         r
                         for r in rels
-                        if glob_hit(r, pglobs) or any(g.startswith(r.rstrip("/") + "/") for g, _ in pglobs)
+                        if glob_hit_ci(r, pglobs)
+                        or any(g.casefold().startswith(r.rstrip("/").casefold() + "/") for g, _ in pglobs)
                     ),
                     None,
                 )  # a directory
