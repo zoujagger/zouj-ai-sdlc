@@ -1286,6 +1286,20 @@ class EngineBounds(GlobBound):
         shutil.rmtree(self.root / ".aiops")
         self.forms_block()
 
+    def test_brace_explosion_blocks(self):  # 0025 S10: no glob, only braces (review round 1, HIGH)
+        import shutil
+
+        self.to_execution()
+        for kind in ("initialized", "uninitialized"):
+            if kind == "uninitialized":
+                shutil.rmtree(self.root / ".aiops")
+            with self.subTest(kind=kind):
+                r = self.engine("echo x > " + "{a,b}" * 20 + "; rm -rf .aiops")
+                self.assertIsNotNone(r, "engine.sh pre-bash still ran after 30 s")
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn("[G-FAIL-03]", r.stderr)
+                self.assertIn("1,024 brace alternatives", r.stderr)
+
 
 class GuardFailClosed(PluginCopyCase):
     """0020 S1 (F8): an unexpected exit of a PreToolUse bash guard (anything but 0 or 2, which Claude Code would treat as

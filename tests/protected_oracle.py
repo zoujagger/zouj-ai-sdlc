@@ -72,3 +72,17 @@ def old_contains_protected(root, target, cwd):
     return None
 
 
+
+
+BRACE_RE = re.compile(r"(?<!\$)\{([^{}]*,[^{}]*)\}")
+
+
+def old_braces(word):
+    """0.4.0's `guards._braces` (0025 S10): the bounded expansion must give its list, in its order, under the cap."""
+    m = BRACE_RE.search(word)
+    if not m:
+        return [word]
+    out = []
+    for alt in m.group(1).split(","):
+        out += [w for w in old_braces(word[: m.start()] + alt + word[m.end() :]) if w not in out]
+    return out

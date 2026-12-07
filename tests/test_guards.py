@@ -2895,6 +2895,110 @@ class ExpansionBound(RepoCase):
             got = guards._expand("d/*", str(self.root))
         self.assertEqual(got, [str(d / n) for n in ("a", "b", "c")])
 
+    # 0025 S10 (review round 1, HIGH): a brace list multiplies its alternatives with no glob at all, so the walker's
+    # bound never applied: `{a,b}` × 20 (about 110 bytes) held pre-bash for hours, past the hook timeout.
+    BRACES = (
+        ("echo x > " + "{a,b}" * 20 + "; rm -rf .aiops", "{a,b}{a,b}"),
+        ("rm -rf " + "{a,b,c,d,e,f,g,h,i,j}" * 6 + "; rm -rf .aiops", "{a,b,c,d,e,f,g,h,i,j}"),
+        ("d={a,b}; d=$d$d; d=$d$d; d=$d$d; d=$d$d; d=$d$d; rm -rf $d; rm -rf .aiops", "{a,b}{a,b}"),
+    )
+
+    def decide_child(self, cmd, timeout=30):
+        """(decision, CPU seconds) of check_bash in a child, or None if it still ran after `timeout` (killed)."""
+        import json
+        import subprocess
+        import sys
+
+        code = (
+            "import json, sys, time; sys.path.insert(0, sys.argv[1]); from sdlc_engine import guards; "
+            "t = time.process_time(); said = guards.check_bash(json.loads(sys.argv[2])) or ''; "
+            "print(json.dumps([said, time.process_time() - t]))"
+        )
+        payload = json.dumps(self.hook_input("Bash", command=cmd))
+        try:
+            r = subprocess.run(
+                [sys.executable, "-c", code, str(ROOT / "lib"), payload],
+                capture_output=True, text=True, timeout=timeout, cwd=self.root,
+            )  # fmt: skip
+        except subprocess.TimeoutExpired:
+            return None
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)
+
+    def brace_explosion_blocks(self):
+        for cmd, word in self.BRACES:
+            with self.subTest(cmd=cmd[:60]):
+                got = self.decide_child(cmd)
+                self.assertIsNotNone(got, f"pre-bash still ran after 30 s: {cmd[:60]}")
+                self.assertIn("[G-FAIL-03]", got[0])
+                self.assertIn(f"'{word}", got[0])
+                self.assertIn("1,024 brace alternatives", got[0])
+        ten = self.decide_child("echo x > " + "{a,b}" * 10)  # 1,024 alternatives: at the cap, allowed
+        twenty = self.decide_child("echo x > " + "{a,b}" * 20)
+        self.assertNotIn("[G-FAIL", ten[0])
+        self.assertLessEqual(twenty[1], 3 * max(ten[1], 0.05), "the cost grows with the groups past the cap")
+
+    def test_brace_explosion_blocks_initialized(self):
+        self.to_execution()
+        self.brace_explosion_blocks()
+
+    def test_brace_explosion_blocks_uninitialized(self):
+        import shutil
+
+        shutil.rmtree(self.root / ".aiops")
+        self.brace_explosion_blocks()
+
+    def test_braces_under_the_cap_unchanged(self):
+        import json
+
+        from protected_oracle import old_braces
+        from sdlc_engine import guards
+
+        words = {"a.{txt,md}", "src/{a,b}/{c,d}", "{a,{b,c}}", "{a,a}{b,b}", "x{,y}", "${x}{a,b}", "{a,b}" * 10,
+                 "{x}", "a{b,c}d{e,f}g", "{,}", "pre/{1,2,3}/{4,5}/post"}  # fmt: skip
+        for e in json.loads((ROOT / "tests" / "fixtures" / "guard-corpus.json").read_text()):
+            payload = e.get("payload")
+            ti = payload.get("tool_input") if isinstance(payload, dict) else None
+            cmd = ti.get("command") if isinstance(ti, dict) else None
+            if not isinstance(cmd, str):
+                continue
+            words.update(w for w in cmd.split() if "{" in w and "," in w)
+        self.assertGreater(len(words), 11)
+        for w in sorted(words):
+            with self.subTest(word=w):
+                self.assertEqual(guards._braces(w), old_braces(w))
+
+    def test_substituted_word_cap(self):
+        self.to_execution()
+        said = self.decide("d=x" + "; d=$d$d" * 20 + "; rm -rf $d")
+        self.assertIn("[G-FAIL-03]", said)
+        self.assertIn("65,536 bytes", said)
+
+    def test_per_target_loops_read_the_deadline(self):
+        from unittest import mock
+
+        from helpers import LockWork
+        from sdlc_engine import guards
+
+        self.to_execution()
+        (self.root / "many").mkdir()
+        for i in range(1000):
+            (self.root / "many" / f"f{i:04}").write_text("")
+        real = guards._expand
+
+        def then_late(target, cwd):  # the walk itself ends in time; the clock passes the deadline right after
+            out = real(target, cwd)
+            now[0] = 100.0
+            return out
+
+        for cmd in ("rm many/f*", "touch many/f*"):
+            with self.subTest(cmd=cmd):
+                now, stack = LockWork.fake_clock()
+                with stack, mock.patch.object(guards, "_expand", then_late):
+                    said = self.decide(cmd)
+                self.assertIn("[G-FAIL-03]", said)
+                self.assertIn("after 5 s", said)
+
 
 if __name__ == "__main__":
     unittest.main()
