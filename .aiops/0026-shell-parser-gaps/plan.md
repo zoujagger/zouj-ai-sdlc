@@ -1,9 +1,13 @@
 ---
 id: 0026
 title: Close the shell-parser gaps carried from the 0006 draft
-status: Draft          # Draft → Approved (human types `Plan Approved 0026`: unlocks code)
+status: Approved
 spec: ./spec.md
 created: 2026-12-07
+approved-by: zoujagger <ulrichjagger@gmail.com>
+approved-at: 2026-12-07T19:11:47Z
+approved-via: cli
+approved-sha256: 48909f12f83739ddcc52dc0a963e5a1e765dbde773c6621c3070958658fe5e30
 ---
 
 # Plan: Close the shell-parser gaps carried from the 0006 draft
