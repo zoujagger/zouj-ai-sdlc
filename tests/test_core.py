@@ -2411,7 +2411,8 @@ class BashRule(helpers.LockWork, unittest.TestCase):
 
     def test_command_bound(self):
         """0023 S16 (R-11, stricter): a whitespace-folded command over 65,536 bytes is G-FAIL-05 before any pattern or
-        the secret scan runs (as guard-deploy's bound); one of 65,536 bytes is decided as before."""
+        the secret scan runs (as guard-deploy's bound); one of 65,536 bytes is decided as before. 0025 R-2 (stricter):
+        the raw command, as received, has the same cap, so a long run of whitespace no longer folds under it."""
         from unittest import mock
 
         from sdlc_engine import secret_scan
@@ -2424,12 +2425,14 @@ class BashRule(helpers.LockWork, unittest.TestCase):
             "rm -rf / ; echo " + "a" * 65536,  # the first pattern matches: the bound still comes first
             "echo " + "é" * 32766,  # 65,537 bytes in 32,771 characters
             "echo " + "a \t" * 32766,  # 98,303 bytes, folded to 65,537
+            "echo" + " \t" * 40000 + "x",  # 80,005 bytes raw, 6 once folded (0025 R-2)
+            "echo " + "a" * 65531 + "\n" * 9,  # 65,545 bytes raw (0025 R-2)
+            "echo x" + "\n" * 70000 + "y",  # a long run of newlines, 7 bytes folded (0025 R-2)
+            "cat <<E" + "\n" * 70000 + "E",  # the same with a heredoc marker (0025 R-2)
         )
         at = (
             ("echo " + "a" * 65531, None),
             ("rm -rf / ; echo " + "a" * 65520, "G-BASH-02"),
-            ("echo" + " \t" * 40000 + "x", None),  # 80,005 bytes, 6 once folded
-            ("echo " + "a" * 65531 + "\n" * 9, None),  # bash's `$(…)` drops the trailing newlines
         )
         for setup in ("plain", "init"):
             fx = self.fx(setup)

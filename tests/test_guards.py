@@ -2536,5 +2536,44 @@ class IncomingRound6(Incoming):
             self.assertBlocked(cmd)
 
 
+class CommandBound(RepoCase):
+    """0025 S1 (R-2, AC-2): `engine.sh pre-bash` caps the raw command at 65,536 bytes, as received, before any
+    tokenizing, in every repo; a command at the bound is decided as before."""
+
+    NEWLINES = "echo x" + "\n" * 70000 + "y"  # 70,007 bytes raw, 7 once folded
+    WIDE = "echo " + "é" * 32766  # 65,537 bytes in 32,771 characters
+    AT = "echo " + "a" * 65531  # 65,536 bytes
+
+    def run_cases(self):
+        from unittest import mock
+
+        from sdlc_engine import guards
+
+        env = {"CLAUDE_PROJECT_DIR": str(self.root)}
+        for cmd in (self.NEWLINES, self.WIDE):
+            with self.subTest(size=len(cmd.encode())):
+                r = self.hook("pre-bash", self.hook_input("Bash", command=cmd), env=env)
+                self.assertEqual(r.returncode, 2, r.stderr[:300])
+                self.assertIn("[G-FAIL-05]", r.stderr)
+                self.assertIn("65536 bytes", r.stderr)
+        r = self.hook("pre-bash", self.hook_input("Bash", command=self.AT), env=env)
+        self.assertEqual(r.returncode, 0, r.stderr[:300])
+        self.assertEqual(guards.MAX_COMMAND_BYTES, 65536)
+        with mock.patch.object(guards, "tokenize", side_effect=AssertionError("tokenized")):
+            for cmd in (self.NEWLINES, self.WIDE):
+                said = guards.check_bash(self.hook_input("Bash", command=cmd))
+                self.assertIn("[G-FAIL-05]", said or "")
+
+    def test_raw_cap_initialized(self):
+        self.to_execution()
+        self.run_cases()
+
+    def test_raw_cap_uninitialized(self):
+        import shutil
+
+        shutil.rmtree(self.root / ".aiops")
+        self.run_cases()
+
+
 if __name__ == "__main__":
     unittest.main()
