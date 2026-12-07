@@ -1545,17 +1545,22 @@ class Docs(unittest.TestCase):
         import re
 
         version = json.loads(self.text(".claude-plugin/plugin.json"))["version"]
-        self.assertEqual(version, "0.4.1")  # 0025: bounds hardening, a patch release
+        self.assertEqual(version, "0.4.2")  # 0026: the 0006 parser gaps, a patch release
         manifest = json.loads(self.text(".claude-plugin/plugin.json"))
         self.assertEqual(manifest["license"], "AGPL-3.0-or-later")  # the LICENSE file since PR #36
         self.assertIn(version, json.loads(self.text("defaults/scaffold-history.json")))
         log = self.text("CHANGELOG.md")
         section = " ".join(log.split(f"## [{version}]", 1)[1].split("\n## [", 1)[0].split())
+        for piece in (".aiops/0026-shell-parser-gaps/", "G-FILE-06", "G-ART-08", "G-ENV-03", "G-ENV-02", "G-GATE-07",
+                      "G-GATE-06", "update-index", "switch", "revert", "export", "ps e", ".AIOPS", "Linux",
+                      "casefold", "ADR 0004", "ADR 0005", "sdlc close", "no interface change"):  # fmt: skip (0026 S9)
+            self.assertIn(piece, section, piece)
+        v041 = " ".join(log.split("## [0.4.1]", 1)[1].split("\n## [", 1)[0].split())  # 0025's release keeps its checks
         for piece in (".aiops/0025-guard-bounds-hardening/", "G-FAIL-03", "G-FAIL-05", "65,536", "1,024", "5 s",
                       "folded", "no interface change", "brace", "1 MiB", "failed git lookup", "Known gaps",
                       "4,096 bytes per path", "1,024 find tests", "node_modules"):  # fmt: skip (0025 S13, S14)
-            self.assertIn(piece, section, piece)
-        self.assertNotIn("no command can", section)  # 0025 S12: the lead claimed more than the Known gaps allow
+            self.assertIn(piece, v041, piece)
+        self.assertNotIn("no command can", v041)  # 0025 S12: the lead claimed more than the Known gaps allow
         v040 = log.split("## [0.4.0]", 1)[1].split("\n## [", 1)[0]  # 0024's release keeps its checks
         for piece in (".aiops/0022-hook-governance-core/", ".aiops/0023-remaining-guards-onto-core/",
                       ".aiops/0024-governance-engine-release-0-4-0/", "### Upgrading from 0.3.0", "jq",
@@ -1612,6 +1617,7 @@ class Docs(unittest.TestCase):
         self.assertIn("stable within 0.4.x", readme)
         self.assertNotIn("v0.3.0", readme)
         self.assertNotIn("v0.4.0", readme)
+        self.assertNotIn("v0.4.1", readme)
         license_ = readme.split("\n## License", 1)[1].split("\n## ", 1)[0]
         for piece in ("AGPL-3.0-or-later", "MIT", "LICENSE"):
             self.assertIn(piece, license_, piece)
