@@ -35,7 +35,7 @@ G-ART-04 gate artifacts find deleting or rewriting part of the .aiops tree
 G-ART-05 gate artifacts shell writes to .aiops bypass the gate guard
 G-ART-06 gate artifacts patch touching .aiops, or a piped patch
 G-ART-07 gate artifacts git apply/am with a patch touching .aiops, or from stdin
-G-ART-08 gate artifacts a git command deleting or rewriting an artifact
+G-ART-08 gate artifacts a git command (porcelain or plumbing) deleting, rewriting, staging or writing an artifact or engine file
 G-ART-09 gate artifacts an artifact that doesn't validate against its schema
 
 # Protected paths

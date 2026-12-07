@@ -2514,6 +2514,119 @@ def _contains_protected(root, target, cwd, tracked=None):
     return None
 
 
+PLUMBING = {"update-index", "checkout-index", "read-tree", "hash-object"}  # 0026 R-1
+
+
+def _short_flags(a, letter):
+    """`a` is a short-option cluster (`-fa`, not `--all`) that holds `letter`."""
+    return a.startswith("-") and not a.startswith("--") and letter in a[1:]
+
+
+def _plumbing_targets(sub, rest):
+    """(paths, whole, opaque) a plumbing command stages or writes (0026 R-1): the path words it names (relative to
+    git's directory), `whole` when it writes any path of the index or tree (`checkout-index -a`, `read-tree -u`,
+    `update-index -g`), `opaque` when it reads its paths from input (`--stdin`, `--index-info`, `--stdin-paths`).
+    A read-only form (`--refresh`, `hash-object` without `-w`, `read-tree` without `-u`) names nothing."""
+    paths, whole, opaque = [], False, False
+    if sub == "read-tree":
+        return [], any(a == "-u" or _short_flags(a, "u") for a in rest if a != "--"), False
+    if sub == "hash-object":
+        write, i = False, 0
+        while i < len(rest):
+            a = rest[i]
+            if a in ("-t", "--path"):
+                i += 2
+                continue
+            if a in ("--stdin", "--stdin-paths"):
+                opaque = True
+            elif a == "--":
+                paths.extend(rest[i + 1 :])
+                break
+            elif a.startswith("-") and not a.startswith("--") and not a.startswith("-t"):
+                write |= "w" in a[1:]
+            elif not a.startswith("-"):
+                paths.append(a)
+            i += 1
+        return (paths, False, opaque) if write else ([], False, False)
+    if sub == "checkout-index":
+        prefix, names, i = "", [], 0
+        while i < len(rest):
+            a = rest[i]
+            if a == "--":
+                names.extend(rest[i + 1 :])
+                break
+            if a in ("--prefix", "--stage") and i + 1 < len(rest):
+                prefix = rest[i + 1] if a == "--prefix" else prefix
+                i += 2
+                continue
+            if a.startswith("--prefix="):
+                prefix = a.split("=", 1)[1]
+            elif a == "--stdin":
+                opaque = True
+            elif a == "--all" or _short_flags(a, "a"):
+                whole = True
+            elif not a.startswith("-"):
+                names.append(a)
+            i += 1
+        return [prefix + n for n in names], whole, opaque
+    i = 0  # update-index
+    while i < len(rest):
+        a = rest[i]
+        if a == "--":
+            paths.extend(rest[i + 1 :])
+            break
+        if a == "--index-version":
+            i += 2
+            continue
+        if a in ("--stdin", "--index-info"):
+            opaque = True
+        elif a in ("-g", "--again"):
+            whole = True
+        elif a == "--cacheinfo" or a.startswith("--cacheinfo="):
+            value = a.split("=", 1)[1] if "=" in a else (rest[i + 1] if i + 1 < len(rest) else "")
+            if value.count(",") >= 2:  # <mode>,<sha>,<path>
+                paths.append(value.split(",", 2)[2])
+                i += 1 if "=" in a else 2
+            else:  # the old form: <mode> <sha> <path>
+                paths.extend(rest[i + 3 : i + 4])
+                i += 4
+            continue
+        elif not a.startswith("-"):
+            paths.append(a)
+        i += 1
+    return paths, whole, opaque
+
+
+def _tree_write_problem(sub, rels, root, verb=None):
+    """The block for a git command that writes or stages `rels` (repo-relative), else None: an artifact or engine
+    file → G-ART-08, a protected path or a directory above one → G-FILE-03. The porcelain (`GIT_TREE_WRITERS`) keeps
+    its messages (verb None); plumbing passes its own verb (0026 R-1)."""
+    hit = next((r for r in rels if _aiops_protected(r)), None)
+    if hit:
+        return _block(
+            "G-ART-08",
+            f"`git {sub}` on '{hit}' would {verb or 'delete or rewrite'} an artifact outside the gate guard.",
+            "edit artifacts with the Edit/Write tools; ask the human to remove one.",
+        )
+    pglobs = globs(root, "protected-paths")
+    prot = next(
+        (
+            r
+            for r in rels
+            if glob_hit_ci(r, pglobs)
+            or any(g.casefold().startswith(r.rstrip("/").casefold() + "/") for g, _ in pglobs)
+        ),
+        None,
+    )  # a directory
+    if prot:
+        return _block(
+            "G-FILE-03",
+            f"`git {sub}` would {verb or 'rewrite'} '{prot}', a protected path.",
+            "propose the change in chat; a human edits protected files.",
+        )
+    return None
+
+
 def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=True):
     """The first block for cmd, else None. gates=False (a repo without .aiops/) runs only the safety checks: writes
     into the installed plugin, writes outside the repo to secrets or the approval toolchain, `git config --global`
@@ -2650,6 +2763,13 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                 if a == "-c" and re.match(r"^alias\.[^=]+=!", words[i + 1]):
                     msg = _check_command(
                         words[i + 1].split("=!", 1)[1], cwd, root, locked, reason, st, on_main, depth + 1, gates
+                    )
+                    if msg:
+                        return msg
+                m = re.match(r"^alias\.([^=]+)=(.+)$", words[i + 1]) if a == "-c" else None
+                if m and m[1].lower() == gsub.lower() and not m[2].startswith("!"):  # -c alias.x=update-index x …:
+                    msg = _check_command(  # judged as the git command it expands to, one level down (0026 R-1)
+                        f"git {m[2]} {shlex.join(grest)}", _g, root, locked, reason, st, on_main, depth + 1, gates
                     )
                     if msg:
                         return msg
@@ -2899,29 +3019,25 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                         "name the paths you need (outside protected paths and .aiops/).",
                     )
                 rels = [r for r in (_rel(root, a, gcwd) for a in rest if not a.startswith("-")) if r]
-                hit = next((r for r in rels if _aiops_protected(r)), None)
-                if hit:
+                msg = _tree_write_problem(sub, rels, root)
+                if msg:
+                    return msg
+            plumbing_rels = []
+            if sub in PLUMBING:  # judged like the porcelain it bypasses (0026 R-1)
+                ppaths, whole, popaque = _plumbing_targets(sub, rest)
+                if whole or popaque:
                     return _block(
                         "G-ART-08",
-                        f"`git {sub}` on '{hit}' would delete or rewrite an artifact outside the gate guard.",
-                        "edit artifacts with the Edit/Write tools; ask the human to remove one.",
+                        f"`git {sub}` "
+                        + ("reads the paths it writes from input" if popaque else "writes the whole index or tree")
+                        + ", so it writes paths it can't name (`.aiops/` included).",
+                        "name the paths through porcelain: `git restore <path>` for files, `git switch <branch>` "
+                        "for a tree.",
                     )
-                pglobs = globs(root, "protected-paths")
-                prot = next(
-                    (
-                        r
-                        for r in rels
-                        if glob_hit_ci(r, pglobs)
-                        or any(g.casefold().startswith(r.rstrip("/").casefold() + "/") for g, _ in pglobs)
-                    ),
-                    None,
-                )  # a directory
-                if prot:
-                    return _block(
-                        "G-FILE-03",
-                        f"`git {sub}` would rewrite '{prot}', a protected path.",
-                        "propose the change in chat; a human edits protected files.",
-                    )
+                plumbing_rels = [r for r in (_rel(root, p, gcwd) for p in ppaths) if r]
+                msg = _tree_write_problem(sub, plumbing_rels, root, "stage or write")
+                if msg:
+                    return msg
             if on_main and sub in GIT_MAIN_FORBIDDEN:
                 return _block(
                     "G-MERGE-02",
@@ -2946,6 +3062,12 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                         )
             if not locked:
                 continue
+            if bad := _code_paths(root, plumbing_rels):
+                return _block(
+                    "G-LOCK-03",
+                    f"`git {sub}` would stage or write code ({', '.join(bad[:3])}): {reason}.",
+                    lock_procedure(st),
+                )
             checkout_paths = sub == "checkout" and _code_paths(
                 root,
                 [r for r in (_rel(root, a, gcwd) for a in rest if not a.startswith("-") and (gcwd / a).is_file()) if r],
