@@ -46,16 +46,19 @@ reads config from the base branch. The local guards are the deterrent this inten
 - **Git plumbing can't write what a shell write can't.** `update-index`, `checkout-index`, `read-tree -u` and
   `hash-object -w` are refused when they would write `.aiops/`, human-owned config, a protected path or code under the
   read-only lock.
-- **`git switch`/`git checkout <branch>`, `git reset <ref>` and `git revert` are inspected like merges (G-FILE-06):**
+- **`git switch`/`git checkout <branch>`, `git reset <ref>` (`--hard`, `--soft` and `--mixed`, the default) and
+  `git revert` are inspected like merges (G-FILE-06):**
   refused when what they bring in changes `.aiops/config*`, install-state, `.claude/settings.json` or a protected
   path, unless it comes from main. Everyday switches that bring in no such change still pass.
-- **Environment dumps by `export`, `declare`, `typeset`, a bare `set` and `ps e`/`ps -E` are refused** like
-  `env`/`printenv`, while setting a variable or a shell option still passes.
+- **Environment dumps by `export`, `declare`, `typeset`, a bare `set` and `ps e`/`ps -E` are refused by guard-bash**
+  like `env`/`printenv`, in every repo with `.aiops/` or without, while setting a variable or a shell option still
+  passes (`export FOO=1`, `set -e`, `set -o`, `set +o`).
 - **Guarded names are compared case-insensitively on every filesystem:** `.AIOPS`, `.Aiops`, `.GitHub`, `.Claude`, and
   the protected and secret path globs, with no filesystem probe.
-- **The human-only checks (G-ENV-02, G-GATE-06/07's `close`/`unlock`/`approve` and env-marker forms) run in every
-  repo**, so a session started in a repo without `.aiops/` can't reach them in another repo; the Known gaps entries this
-  intent closes leave `docs/architecture.md`.
+- **The human-only checks run in every repo:** G-ENV-02 (the env-marker forms) and G-GATE-07 (`close`, `unlock`,
+  `approve`), the two rules the probe saw block in an initialized repo; the spec confirms whether any other human-only
+  rule id belongs here. A session started in a repo without `.aiops/` can then no longer reach them in another repo, and
+  the Known gaps entries this intent closes leave `docs/architecture.md`.
 
 ## Users & systems affected
 - **Users:** every team relying on the local guards; macOS and Windows users (case-insensitive filesystems); anyone
@@ -73,7 +76,7 @@ reads config from the base branch. The local guards are the deterrent this inten
   widened to name them.
 - Every block names a registered rule id and states the reason and the procedure.
 - **No new false positives on everyday commands:** `git switch -c x`, `git checkout -- <file>`, `git checkout -b x`,
-  `git stash`, `set -e`, `set -euo pipefail`, `export FOO=1`, `declare -a arr`, `ps aux`.
+  `git stash`, `set -e`, `set -euo pipefail`, `set -o`, `set +o`, `export FOO=1`, `declare -a arr`, `ps aux`.
 - **Same decisions** on the 911-entry guard corpus, or stricter ones logged in the plan.
 - No new allowable rules (ADR 0002).
 - Accepted consequence of the case decision: on Linux, a literal `.AIOPS` (a different directory there) is refused too.
@@ -98,7 +101,9 @@ reads config from the base branch. The local guards are the deterrent this inten
   2026-12-07).
 - [x] Scope and release: **the five 0006 gaps only, in v0.4.2**; the 0025 bounds follow-ups are intent 0027
   (zoujagger, 2026-12-07).
-- [ ] Do `git reset --soft` and `git reset --mixed`, which change the index and HEAD but not the work tree, count as
-  bringing in a change? (zoujagger)
-- [ ] Are `ps e`/`ps -E` forms judged by guard-bash (always on, like `env`/`printenv`) or by the gate guard? (zoujagger)
-- [ ] Do `set -o` and `set +o` (option listings, no variables) count as environment dumps? (zoujagger)
+- [x] `git reset --soft` and `--mixed` (the default) **count**, checked with `--hard`: moving HEAD or staging
+  protected paths into the index brings in unapproved state, so they are checked fail-closed (zoujagger, 2026-12-07).
+- [x] `ps e`/`ps -E` are judged by **guard-bash**, alongside `env`/`printenv`, so the leak protection applies in every
+  repo, with `.aiops/` or without (zoujagger, 2026-12-07).
+- [x] `set -o` and `set +o` are **allowed** (option toggles and listings, like `set -e`); only a bare `set` (no
+  arguments) and the `export`/`declare`/`typeset` dump forms are refused (zoujagger, 2026-12-07).
