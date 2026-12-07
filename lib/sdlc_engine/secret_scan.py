@@ -144,7 +144,7 @@ def _walk(pattern, budget=SCAN_ENTRIES, deadline=None, word=None):
                     _check_time(deadline, word)
                     left[0] -= 1
                     if left[0] < 0:
-                        raise errors.ScanBounded(word, ENTRY_LIMIT)
+                        raise errors.ScanBounded(word, f"{budget:,} directory entries")  # its own budget (0025 S12)
                     try:
                         if not dironly or entry.is_dir():
                             out.append(entry.name)
@@ -192,6 +192,7 @@ def _tree(base, budget=None, deadline=None, word=None, globbing=False):
     symlinked one too, unless it leads back to a directory above it (a loop)."""
     word = base if word is None else word
     left = LIST_ENTRIES if budget is None else budget
+    limit = f"{left:,} directory entries"
     stack = [("", str(base), (os.path.realpath(str(base)),) if globbing else ())]
     while stack:
         rel, path, above = stack.pop()
@@ -202,7 +203,7 @@ def _tree(base, budget=None, deadline=None, word=None, globbing=False):
                     _check_time(deadline, word)
                     left -= 1
                     if left < 0:
-                        raise errors.ScanBounded(word, _list_limit())
+                        raise errors.ScanBounded(word, limit)
                     entries.append(e)
         except OSError:
             continue

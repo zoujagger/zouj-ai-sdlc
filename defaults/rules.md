@@ -269,7 +269,10 @@ even if few of them match (`cat src/*.py`), and so does a deep glob that matches
 A glob as a redirect target (`echo x > build/*`) is expanded the same way, whatever the command. The gate guard
 (`engine.sh pre-bash`, in every repo) is bounded the same way since 0025: its glob expansion uses the same walk (1,024
 entries per glob), its protected-file and `.aiops` walks and the listings of a recursive read, Grep or Glob stop after
-65,536 directory entries, and one 5 s covers each pre-bash call, its git lookups included: a git timeout blocks.
+65,536 directory entries, and one 5 s covers each pre-bash call, its git lookups included: a git timeout blocks, and
+so does a failed git lookup in a git work tree. Its brace expansion stops after 1,024 brace alternatives per word (or
+65,536 bytes once a word's variables are substituted), and a patch file it reads for `git apply`/`am` or `patch` stops
+at 1 MiB, or at a path over 4,096 bytes or 256 components.
 Instead: narrow the glob or the search path, or name the files; for a list, tell the human so they fix or restore it.
 
 ## G-FAIL-04

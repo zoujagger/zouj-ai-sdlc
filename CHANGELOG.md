@@ -7,10 +7,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 ## [0.4.1] - 2026-12-07
 
-A security and DoS hardening patch (`.aiops/0025-guard-bounds-hardening/`): every input, glob, listing and git lookup
-the Bash hooks act on is now bounded, so no command can hold a hook past Claude Code's 60 s timeout, which lets the
-call through. It makes no interface change: no CLI command, hook, config key or artifact format changed. Each new
-refusal is past a bound and named below.
+A security and DoS hardening patch (`.aiops/0025-guard-bounds-hardening/`): the Bash hooks' command, parsing, brace
+and glob expansion, listings, git lookups and patch reading are now bounded, so none of the forms named below can hold
+a hook past Claude Code's 60 s timeout, which lets the call through. What stays open (archive members, incoming git,
+the quadratic regexes within the cap) is listed in the Known gaps of `docs/architecture.md`. It makes no interface
+change: no CLI command, hook, config key or artifact format changed. Each new refusal is past a bound and named below.
 
 ### Changed
 - **The raw command is capped at 65,536 bytes in `guard-bash` and in `engine.sh pre-bash`** (`G-FAIL-05`), as received,
@@ -26,12 +27,24 @@ refusal is past a bound and named below.
   pre-bash call, nested readings (`bash -c`, `eval`) included. This closes 0023's Known gap: a glob in a brace list,
   behind a variable, inside `bash -c` or `eval`, attached to `cp -t`, or an argument of `mkdir` held the hook past its
   timeout and let a delete behind it run.
-- **A git lookup that times out blocks** (`G-FAIL-03`) instead of reading "nothing tracked" (a fail-open), and a
-  delete's directory targets share one `git ls-files` per command segment.
+- **The gate guard's brace expansion is bounded** (`G-FAIL-03`): a word stops after 1,024 brace alternatives or the
+  call's 5 s (`{a,b}` repeated 20 times, about 110 bytes, held pre-bash for hours with no glob at all), and a word
+  that grows past 65,536 bytes once its variables are substituted (`d=$d$d`) blocks. Every target after its walk
+  reads the deadline, and the writable PATH directories are resolved once per call instead of once per target.
+- **A git lookup that times out or fails blocks** (`G-FAIL-03`, "a failed git lookup") instead of reading "nothing
+  tracked" (a fail-open); only a directory that isn't a git work tree still means nothing tracked. A delete's
+  directory targets share `git ls-files` calls of at most 1,024 paths and 65,536 bytes of pathspecs, far under the
+  system's argument limit (a longer argument list failed with E2BIG and read as nothing tracked).
+- **A protected glob with `**` and no literal prefix** (`**/secrets.yaml` in a project's `protected-paths`) finds
+  untracked files at any depth again, as 0.4.0's `glob(recursive=True)` did, in a bounded walk.
+- **A patch file is read within 1 MiB** (`G-FAIL-03`) by the gate guard's `git apply`/`git am`/`patch` check, a header
+  path over 4,096 bytes or 256 components blocks, and each strip level reads the call's deadline.
 - **`ancestor_hit` (a recursive read, Grep and Glob outside the repo) stops after 65,536 directory entries**
   (`G-FAIL-03`), and a `G-FILE-05` message names the same protected path whatever order the filesystem lists entries.
-- The new refusals: a raw command over 65,536 bytes; a gate-guard glob past 1,024 entries; a protected-file, `.aiops`
-  or Grep/Glob listing past 65,536 entries; any of these or a git lookup past 5 s per call.
+- The new refusals: a raw command over 65,536 bytes; a gate-guard glob past 1,024 entries or a word past 1,024 brace
+  alternatives or 65,536 bytes after its variables; a protected-file, `.aiops` or Grep/Glob listing past 65,536
+  entries; a patch file over 1 MiB or a patch path over 4,096 bytes or 256 components; a failed `git ls-files` in a
+  git work tree; any of these past 5 s per call.
 - Tests: no test skips by design or asserts an absolute time in a growth check (`make check` reports no skips).
 
 ## [0.4.0] - 2026-12-07

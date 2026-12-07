@@ -225,12 +225,7 @@ def decide(call):
             "G-FAIL-05", f"the command is too long to check (over {MAX_BYTES} bytes), so it fails closed.",
             "split the command, or write long content to a file with the Write tool first.",
         )  # fmt: skip
-    cmd, c, u = forms(call.content)
-    if _blen(c) > MAX_BYTES:  # before any pattern or the scan (0023 S16): past it no decision is bounded in time
-        return _block(
-            "G-FAIL-05", f"the command is too long to check (over {MAX_BYTES} bytes), so it fails closed.",
-            "split the command, or write long content to a file with the Write tool first.",
-        )  # fmt: skip
+    cmd, c, u = forms(call.content)  # folding only shrinks the command: the raw cap above bounds `c` too (0025 S12)
     enabled = aiops_enabled(root)
 
     def heuristic(rule, reason, procedure=DEFAULT_PROCEDURE):

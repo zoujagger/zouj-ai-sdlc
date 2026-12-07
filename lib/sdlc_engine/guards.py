@@ -1028,8 +1028,8 @@ def check_bash(data):
     except errors.ScanBounded as e:
         return _block(
             "G-FAIL-03",
-            f"the gate guard stopped at '{_short(e.word)}' after {e.limit} (its glob expansion, protected-file "
-            "listings and git lookups are bounded), so it fails closed.",
+            f"the gate guard stopped at '{_short(e.word)}' after {e.limit} (its brace and glob expansion, "
+            "protected-file listings, git lookups and patch reading are bounded), so it fails closed.",
             secret_scan.BOUNDED_PROCEDURE,
         )
     finally:
@@ -1219,6 +1219,11 @@ PATCH_VALUE_OPTS = {
 AM_CONTROL = {"--continue", "--abort", "--skip", "--quit", "--show-current-patch", "--resolved", "-r"}
 
 
+PATCH_BYTES = 1 << 20  # a patch file the gate guard reads (0025 S12)
+PATCH_LIMIT = "1 MiB of patch"
+PATCH_PATH_LIMIT = "4,096 bytes or 256 components per patch path"
+
+
 def _patch_check(args, cwd, root, git_am=False):
     """Why applying this patch is refused: "aiops" if it could write into the .aiops tree (any `-pN` strip level,
     under any `--directory`/`-d`), "stdin" if the patch can't be read, else None."""
@@ -1245,16 +1250,23 @@ def _patch_check(args, cwd, root, git_am=False):
         rel = _rel(root, f, cwd)
         if rel and _aiops_protected(rel):
             return "aiops"  # `patch .aiops/…/plan.md < x`: the file patched in place
-    readable = [Path(cwd) / f for f in files if (Path(cwd) / f).is_file()]
+    readable = [(f, Path(cwd) / f) for f in files if (Path(cwd) / f).is_file()]
     if stdin or not readable:
         return "stdin"
-    for f in readable:
-        for m in PATCH_PATH_RE.finditer(f.read_text(errors="replace")):
+    for name, f in readable:
+        with open(f, "rb") as fh:  # bounded (0025 S12): the file, each path and the strip levels, under the deadline
+            data = fh.read(PATCH_BYTES + 1)
+        if len(data) > PATCH_BYTES:
+            raise errors.ScanBounded(name, PATCH_LIMIT)
+        for m in PATCH_PATH_RE.finditer(data.decode("utf-8", errors="replace")):
             for g in filter(None, m.groups()):
                 if g.startswith('"') and g.endswith('"'):  # git's C-quoted names: "a/.aio\160s/…"
                     g = g[1:-1].encode("latin-1", "backslashreplace").decode("unicode_escape")
+                if len(g.encode("utf-8", "surrogatepass")) > 4096 or g.count("/") >= 256:
+                    raise errors.ScanBounded(g, PATCH_PATH_LIMIT)
                 parts = g.split("/")
                 for k in range(len(parts)):  # every -pN strip level
+                    secret_scan._check_time(_deadline(), g)
                     for d in dirs:
                         rel = _rel(root, "/".join(filter(None, [d] + parts[k:])), cwd)
                         if rel and _aiops_protected(rel):
