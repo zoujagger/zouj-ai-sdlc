@@ -1,10 +1,14 @@
 ---
 id: 0025
 title: Bounded guard expansion and parsing, canonical order, test hygiene
-status: Draft          # Draft → Approved (human types `Spec Approved 0025`)
+status: Approved
 risk: medium           # low | medium | high (high: involve the tech lead before approving)
 intent: ./intent.md
 created: 2026-12-07
+approved-by: zoujagger <ulrichjagger@gmail.com>
+approved-at: 2026-12-07T09:27:01Z
+approved-via: cli
+approved-sha256: eeaf1c3adb2ddb367597f67caec00fd0566486889062ce254224e5751829bd9f
 ---
 
 # Spec: Bounded guard expansion and parsing, canonical order, test hygiene
