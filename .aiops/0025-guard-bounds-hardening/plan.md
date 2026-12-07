@@ -1,0 +1,420 @@
+---
+id: 0025
+title: Bounded guard expansion and parsing, canonical order, test hygiene
+status: Draft          # Draft → Approved (human types `Plan Approved 0025`: unlocks code)
+spec: ./spec.md
+created: 2026-12-07
+---
+
+# Plan: Bounded guard expansion and parsing, canonical order, test hygiene
+
+<!-- State 3 PLAN, produced read-only: no source or test file was edited to write it.
+     Steps are chronological and file-by-file. Each step is one TDD cycle: proof test first (red), then code (green).
+     Ticking boxes and appending to the Deviation log keep the approval valid; any other change needs re-approval. -->
+
+## Approach
+The two input bounds come first: they're the smallest change, and they bound everything later steps measure. Then the
+riskiest step, the gate guard's expansion and its single deadline, which every later bound reuses. Then the listings
+and the git lookup, the guard-read cap, test hygiene, docs, the release and the verification:
+1. **S1 (R-2): the raw cap.** One constant and one check in each hook: guard-bash (`core/rules/bash.py:219-228`,
+   before `forms`) and `engine.sh pre-bash` (`guards.check_bash`, `guards.py:989`, first line). Two of
+   `test_command_bound`'s "at the bound" cases are over the raw cap, so their decisions change. They're logged as
+   stricter.
+2. **S2 (R-3, R-6): the linear `_prescan`.** The 0.4.0 function is copied into the tests and serves as the oracle.
+   The new pass must give exactly the same output on the corpus and on generated heredoc shapes, and its growth tests
+   (tokenize and `check_bash`, 16/32/64 KB) compare time ratios per doubling, never absolute times. It comes before
+   S3 so the growth test of `check_bash` measures the parse alone, before any walk changes.
+3. **S3 (R-1): one deadline and a bounded `_expand`.** A context variable holds the deadline
+   (`secret_scan._now() + SCAN_SECONDS`), set at `check_bash`'s entry and reset in `finally`. `ScanBounded` is caught
+   there and rendered as `G-FAIL-03`. `guards._expand`'s `glob.glob` (`:1088`) is replaced by `secret_scan._walk`
+   (`secret_scan.py:125`), already proven equal to `glob.glob` by `ScanBounds.test_walker_equals_glob`
+   (`tests/test_core.py:663`). This one change covers the six Known-gaps forms (spec, Architecture). The step also
+   checks them end to end through `hooks/engine.sh pre-bash`.
+4. **S4 (R-1, the flag): the protected listings and the git lookup.** `_protected_files_under` (`:1927`) and
+   `_find_hits_aiops`'s `rglob` (`:1118`) move onto one bounded tree walk (`LIST_ENTRIES` = 65,536, the deadline per
+   entry). Running out blocks; today the walk stops silently after 2,000 directories. `_contains_protected`'s
+   `git ls-files` (`:2018`) runs once per segment for all its targets, with the time left as its timeout, and a timeout
+   blocks. The 0.4.0 `_protected_files_under` is copied into the tests and serves as the oracle.
+5. **S5 (R-4, R-5): `ancestor_hit`'s entry cap** and the listing-order cases (Grep, Glob, the gate guard's
+   `G-FILE-05`).
+6. **S6 (R-7): test hygiene.** Delete the always-skipped test and its helpers, drop the 0.5 s ceiling, and make
+   Playbook's "run once" test exist only where it runs. A `Hygiene` test makes each of these red first.
+7. **S7 (R-8, R-9 docs):** everyday commands through all three Bash hooks, the corpus replay, and the docs
+   (architecture, enforcement, `defaults/rules`, `rules.md`) with their docs test.
+8. **S8 (R-9): release 0.4.1.**
+9. **S9:** verification: `make check` three times, `make validate`, latency against `main`, the Known-gaps forms
+   through the hooks with timings, and the Bash 3.2 image if docker is available.
+
+Each TDD step is two commits, as in 0023 and 0024: a tests-only red commit (`test(guards): … (0025 Sn, red)`), then
+the change, whose body carries `Red: <sha> (<the failure>)` and `Green: make check OK (<n> tests)`.
+
+**Code reused, not changed:** `secret_scan._walk` (`:125-170`, returns `glob.glob`'s result in name order, budget
+and deadline per entry), `secret_scan._check_time` (`:95`), `errors.ScanBounded` (`core/errors.py:29`),
+`core.model.short` (`core/model.py:81`), `guards._block` (`guards.py:49`), `core/rules/bash.py` `_blen` (`:186`),
+`tests/helpers.py` `LockWork.fake_clock` (`:256`, patches `secret_scan._now`), `tests/test_core.py` `_CountingScandir`
+(`:603`), the `Listing` reversal helper of `test_listing_order_is_canonical` (`:2354`), `PluginCopyCase.run_bounded`
+(`tests/test_shell_hooks.py:1141`), `scripts/scaffold-history.py`.
+
+**Facts checked while planning:**
+- `strip_heredocs` (`shell.py:121`) has the same M×L loop but no caller. It's left alone, outside R-3.
+- `machine.git` (`machine.py:52`) returns `None` on a timeout. It's used by about 20 callers, so S4 doesn't change it
+  and adds a bounded lookup in `guards` instead.
+- `.claude-plugin/marketplace.json` has no `version` field. Only `plugin.json` holds one.
+- `sdlc init` writes the scaffold's `ZOUJ_SDLC_REF` from `plugin.json`, so no template changes.
+- `git log v0.4.0..HEAD -- templates/scaffold templates/stacks` is empty, so the `0.4.1` history entry equals 0.4.0's.
+- No corpus entry holds a `G-FAIL-03` bound message or a command over 19,903 bytes, so neither the procedure change
+  nor the raw cap touches the corpus.
+- The gate guard has no corpus entries (the corpus covers the five guard scripts). Its decisions are pinned by
+  `tests/test_guards.py` (127 tests) and S7's everyday-commands test.
+
+**Fixture lesson (CLAUDE.md Lessons):** the payloads that name `rm -rf .aiops`, `.git` or lock paths live in test files
+written with the Edit and Write tools, never in a heredoc or `echo … |` on the command line. The S9 probes read their
+payloads from files in the scratchpad.
+
+## Steps
+- [ ] **S1**: Cap the raw command at 65,536 bytes in guard-bash and in `engine.sh pre-bash`, before any tokenizing.
+  - Files:
+    - `lib/sdlc_engine/core/rules/bash.py` (modify): in `decide` (`:219`), before `forms` (`:223`), check
+      `_blen(call.content) > MAX_BYTES` and return the existing G-FAIL-05 message (`:225-228`), unchanged. The
+      folded check (`:224`) stays. A comment on `MAX_BYTES` (`:122`) says it applies to the raw command and to the
+      folded one.
+    - `lib/sdlc_engine/guards.py` (modify): a module constant `MAX_COMMAND_BYTES = 65536` (the same bound) and, as
+      `check_bash`'s first statement after reading `cmd` (`:990`), the cap, rendered with `_block`. It runs before
+      `_scaffold_elsewhere`, the regexes and `tokenize`, in every repo:
+      ```python
+      if isinstance(cmd, str) and len(cmd.encode("utf-8", "surrogatepass")) > MAX_COMMAND_BYTES:
+          return _block("G-FAIL-05", f"the command is too long to check (over {MAX_COMMAND_BYTES} bytes), so it "
+                        "fails closed.", "split the command, or write long content to a file with the Write tool first.")
+      ```
+    - `tests/test_core.py` (modify) `BashRule.test_command_bound` (`:2412`): two `at` cases move to `over`:
+      `"echo" + " \t" * 40000 + "x"` (80,005 bytes raw) and `"echo " + "a" * 65531 + "\n" * 9` (65,545 bytes raw).
+      Two new `over` cases: `"echo x" + "\n" * 70000 + "y"` (a long run of newlines, 7 bytes folded) and the same
+      with `<<E` markers. `"rm -rf / ; echo " + "a" * 65520` (65,536 bytes) stays at the bound. The docstring names
+      0025 R-2.
+    - `tests/test_guards.py` (modify) new class `CommandBound(RepoCase)`: `test_raw_cap_initialized` and
+      `test_raw_cap_uninitialized` (`.aiops/` removed). Each sends the newline run, a 65,537-byte `é` command and a
+      65,536-byte command through `self.hook("pre-bash", …)`. The first two get exit 2 with the G-FAIL-05 line
+      naming `65536 bytes`. The third is decided as before. A `mock.patch` on `guards.tokenize` raising proves the cap
+      comes first (in-process `guards.check_bash`).
+  - Test first: all of them fail on today's code. The newline run and the raw-only cases are allowed by guard-bash
+    (`None != 'G-FAIL-05'`) and by pre-bash (exit 0), and pre-bash tokenizes them.
+  - Covers: AC-2
+- [ ] **S2**: Make the heredoc pre-pass linear.
+  - Files:
+    - `tests/prescan_oracle.py` (create): 0.4.0's `shell._prescan` copied verbatim (`shell.py:147-226`, with
+      `_heredoc_marks` imported from `sdlc_engine.shell`), named `old_prescan`, with a docstring saying it's the oracle
+      for 0025 R-6 and must not change.
+    - `tests/test_core.py` (modify) new class `Prescan(unittest.TestCase)`:
+      - `test_equals_the_old_prescan`: `shell._prescan(c, comments)` equals `old_prescan(c, comments)` for both
+        `comments` values on:
+        - every `command` string in the corpus;
+        - every command literal in `tests/test_guards.py`'s tokenizer classes (`TokenizerKeywords`,
+          `TokenizerRound5`, `TokenizerRecheck`, `ReviewRound6`, `CommentsWhenLocked`), collected by `ast` from the
+          file, not by running it;
+        - 5,000 generated shapes (`random.Random(25025)`). They combine 1 to 4 markers (`<<E`, `<<-E`, `<<'E'`,
+          `<<"E"`, `<<\E`, two on one line, a marker inside `'…'`, `"…"`, `$'…'` or after `#`) with bodies whose
+          lines include the delimiter (exact, indented, with a trailing space, missing), a lone `\`, a line ending in
+          `\`, `\\` or `\\\`, quotes and `#`.
+      - `test_tokenize_growth_is_linear`: three shapes at 16, 32 and 64 KB (marker count = line count = n):
+        `"cat " + " ".join(f"<<E{i}" for i in range(n)) + "\n" + "x\n" * n` (many markers, then many lines),
+        `"cat <<E\n" * n` (one unmatched marker per line) and `"echo a" + "\n" * n + "b"` (a long run of newlines).
+        It runs `shell.tokenize` in a child (`sys.executable -I -c`), best of three CPU times (`time.process_time`)
+        per size, with a 60 s hang guard and two retries. Each doubling must cost under 3× (linear ≈2×,
+        quadratic ≈4×). No absolute time is asserted.
+      - `test_check_bash_growth_is_linear`: the same shapes and sizes (64 KB = 65,000 bytes, under S1's cap) through
+        `guards.check_bash` in the child, in a throwaway initialized repo and in an uninitialized one. The same ratio
+        rule and the same decision at every size.
+    - `lib/sdlc_engine/shell.py` (modify) `_prescan` (`:147`): the body skip (`:212-223`) finds a delimiter through
+      an index built lazily once per call, not by rescanning the remaining lines for each marker. Sketch:
+      ```python
+      class _Bodies:
+          """Where each heredoc body ends, found in O(log n) per marker. Quoted bodies compare each line's
+          stripped text. Unquoted ones compare continuation-joined chains: the joins follow the old loop's rule
+          (`endswith('\\') and not endswith('\\\\')` on the joined text). Chains are cut once from line 0, and a
+          start inside a chain is joined from there and memoized."""
+          def __init__(self, lines): ...
+          def end(self, start, delim, quoted):
+              """The index after the delimiter line or chain at or after `start`, else None (read on: fail closed)."""
+      ```
+      Each logical line's markers then do `i = bodies.end(i, delim, quoted) or i`. The comment pass, quotes and
+      `_heredoc_marks` are unchanged, and `tokenize` (`:327`) still runs it twice.
+  - Test first: `test_tokenize_growth_is_linear` fails on the two marker shapes (≈4× per doubling, or the 60 s hang
+    guard at 64 KB: 7.0 s at 45 KB today). `test_check_bash_growth_is_linear` fails the same way.
+    `test_equals_the_old_prescan` passes at red (oracle against itself), which shows the generator and the harvest
+    work.
+  - Covers: AC-2
+- [ ] **S3**: Give `engine.sh pre-bash` one deadline and expand its globs on the bounded walker, in name order.
+  - Files:
+    - `lib/sdlc_engine/secret_scan.py` (modify): new constants `LIST_ENTRIES = 65536` and
+      `LIST_LIMIT = "65,536 directory entries"` next to `SCAN_ENTRIES` (`:52`), used from S4 on. `BOUNDED_PROCEDURE`
+      (`:329`) becomes: "narrow the glob or the search path (a glob is walked for at most 1,024 directory entries
+      and a listing for at most 65,536, within 5 s per call), or name the files." It keeps "narrow the glob", which
+      `GlobBound` and `Docs` check.
+    - `lib/sdlc_engine/guards.py` (modify):
+      - a module context variable `_DEADLINE = contextvars.ContextVar("zouj_sdlc_deadline", default=None)` and a
+        helper `_deadline()` that returns it;
+      - in `check_bash` (`:989`), after S1's cap, the body is wrapped:
+        ```python
+        token = _DEADLINE.set(secret_scan._now() + secret_scan.SCAN_SECONDS)  # pre-bash's own 5 s (R-1)
+        try:
+            return _check_bash(data, cmd)  # today's body, unchanged
+        except errors.ScanBounded as e:
+            return _block("G-FAIL-03", f"the gate guard stopped at '{short(e.word)}' after {e.limit} (its glob "
+                          "expansion, protected-file listings and git lookups are bounded), so it fails closed.",
+                          secret_scan.BOUNDED_PROCEDURE)
+        finally:
+            _DEADLINE.reset(token)
+        ```
+        `secret_scan._now` is looked up at call time, so `LockWork.fake_clock` moves it.
+      - `_expand` (`:1071`): `glob.glob(pattern) or [t]` (`:1088`) becomes
+        `secret_scan._walk(pattern, secret_scan.SCAN_ENTRIES, _deadline(), word=target) or [t]`. `target` is the
+        word as the engine read it, after variable substitution and before braces. Each brace alternative is its
+        own walk with its own 1,024 entries, as `glob.glob` was called once per alternative. The `glob` import goes
+        if nothing else uses it.
+    - `tests/test_guards.py` (modify) new class `ExpansionBound(RepoCase)`, in-process `guards.check_bash`:
+      - `test_huge_glob_blocks`, in an initialized repo (state 4) and an uninitialized one. `big/` holds 1,100
+        directories, and `rm -rf big/*/x; rm -rf .aiops`, `d=big; rm $d/*/x`, `rm {big,x}/*/x`,
+        `bash -c 'rm big/*/x'`, `eval 'rm big/*/x'`, `cp -tbig/*/x f`, `mkdir big/*/x` and `echo x > big/*/x` each
+        get G-FAIL-03 naming the glob and `1,024 directory entries`, with the procedure.
+      - `test_deadline_is_shared`: with `LockWork.fake_clock` advancing 0.01 s per `os.scandir` entry on a
+        600-entry tree, `rm a/*/x; bash -c 'rm b/*/x'` passes 5 s inside the nested reading and blocks with
+        `after 5 s`.
+      - `test_deadline_is_reset`: `guards._DEADLINE.get()` is `None` after a call that blocked and after one that
+        allowed.
+      - `test_expansion_in_name_order`: `_expand("d/*", root)` on a tree created in reverse order, with `os.scandir`
+        reversed, returns name order.
+    - `tests/test_shell_hooks.py` (modify) new class `EngineBounds(GlobBound)`: the six Known-gaps forms of AC-1
+      (`rm /{*,x}/*/*/*`, `d=/; rm $d*/*/*`, `bash -c 'rm /*/*/*'`, `cp -t/*/*/* f`, `mkdir /*/*/*/x`,
+      `echo x > /*/*/*`, each followed by `; rm -rf .aiops`) run through `hooks/engine.sh pre-bash` via
+      `run_bounded` (timeout 30 s, half the 60 s hook timeout: the AC's margin, not a speed ceiling), in an
+      initialized and an uninitialized repo. Each must return, exit 2 and name `G-FAIL-03` and the glob.
+      `GlobBound`'s own tests are set to `None` there, as `BashBounds` does (`:1231`).
+  - Test first: in-process, every form is decided today with no G-FAIL-03 (`rm -rf .aiops` gives G-ART-05 in the
+    initialized repo; the uninitialized repo allows), and `_DEADLINE` doesn't exist. Through `engine.sh`, the `/`
+    forms are still running at 30 s (`run_bounded` returns `None`).
+  - Covers: AC-1
+- [ ] **S4**: Bound the protected-file listings and run `git ls-files` under the deadline, once per segment.
+  - Files:
+    - `tests/protected_oracle.py` (create): 0.4.0's `guards._protected_files_under` (`guards.py:1927-1952`) copied
+      verbatim as `old_protected_files_under`, the oracle.
+    - `lib/sdlc_engine/secret_scan.py` (modify): `_tree(base, budget, deadline, word)`, a bounded top-down walk that
+      yields `(relpath, is_dir)` the way `os.walk(base)` sees entries: symlinked directories are listed but not
+      entered, unreadable directories are skipped, and each directory is listed in name order. Every entry counts
+      against `budget` after the deadline is read, and past either limit it raises `ScanBounded(word, LIST_LIMIT)`
+      or `ScanBounded(word, TIME_LIMIT)`.
+    - `lib/sdlc_engine/guards.py` (modify):
+      - `_protected_files_under` (`:1927`). Per protected glob under `rel`:
+        - a literal glob: `os.path.lexists`, as `glob` does;
+        - a glob with magic: `_walk(root/g, LIST_ENTRIES, _deadline(), word=g)` (`glob`'s per-segment semantics),
+          plus, when its literal prefix is a directory, one `_tree` walk of that prefix that adds every file
+          matching `glob_hit` (today's `os.walk` part, with no 2,000-directory cut);
+        - a glob holding `**` is also matched on that walk with each `**/` removed, so `a/**/b` still names `a/b`
+          as `glob(recursive=True)` did.
+
+        The result is unchanged: `sorted(found)`.
+      - `_find_hits_aiops`: `[aiops] + list(aiops.rglob("*"))` (`:1118`) becomes `[aiops]` plus the `_tree` walk of
+        `.aiops` (65,536 entries, the deadline). `rglob` follows no symlinked directory, and neither does `_tree`.
+      - `_git_bounded(root, *args)`: `subprocess.run([machine.GIT, …], timeout=left)`, where `left` is the time to
+        the deadline (10 s with no deadline, as `machine.git`). It raises `ScanBounded(word, TIME_LIMIT)` on
+        `TimeoutExpired` or if the deadline has already passed, and returns `None` on any other failure (not a git
+        repo: today's meaning). `_protected_files_under`'s `ls-files` (`:1949`) uses it.
+      - `_contains_protected(root, target, cwd, tracked=None)` (`:1992`): the target is resolved as today. With
+        `tracked` given, it reads the files under `rel` from that map, else it does one `_git_bounded` lookup. The
+        delete loop (`:2182`) first expands the segment's targets, then `_tracked_under(root, rels)` runs
+        `git ls-files -z --` over every directory target's `rel` in chunks of 256 pathspecs (one call for an
+        everyday command). The files are attributed to each `rel` by prefix with `bisect` on git's sorted output, so
+        each target sees the same files, in the same order, as its own call gave. A `rel` holding pathspec magic
+        (`*?[`, a leading `:`) is looked up alone, as today. The messages don't change.
+    - `tests/test_guards.py` (modify) new class `ListingBound(ProtectedTree)`:
+      - `test_equals_the_old_listing`: `_protected_files_under` equals `old_protected_files_under` for `rel` in
+        `("", ".", ".github", "docs", "zz")`. The fixture tree has a `.git` of 3,000 entries, a project list holding
+        `governance/*`, `a/**/b`, `x/*/y*` and `*.lock`, with matching hidden and nested files, a symlinked
+        directory and an unreadable one.
+      - `test_listing_cap`: with `secret_scan.LIST_ENTRIES` patched to 500 and a 600-entry `.git/objects`,
+        `find . -name '*.pyc' -delete` blocks with G-FAIL-03 naming `.git/*` and the limit. With the real 65,536 it
+        is allowed. The same for a find filtered on `.aiops`.
+      - `test_one_git_lookup_per_segment`: `rm -rf build/*` over 300 tracked build directories starts one
+        `git ls-files` (counted by wrapping `subprocess.run`) and gives the message of today's per-target loop. The
+        expected message is computed with `old_protected_files_under`'s sibling, the 0.4.0 `_contains_protected`
+        loop, copied into `tests/protected_oracle.py`.
+      - `test_git_timeout_blocks`: `subprocess.run` raising `TimeoutExpired` for `ls-files` turns
+        `rm -rf docs` (a tracked protected file inside) into G-FAIL-03 naming `docs` and `5 s`. Today it's allowed.
+        A non-zero exit (outside any git repo) is still "nothing tracked".
+    - `tests/test_guards.py` (unchanged, must stay green): `ProtectedTree.test_allows_ordinary_deletes`
+      (`:1300-1309`) and `Round2Timing` (`:1785`).
+  - Test first: `test_listing_cap` and `test_git_timeout_blocks` are allowed today. `test_one_git_lookup_per_segment`
+    counts 300 calls. `test_equals_the_old_listing` passes at red (oracle against itself).
+  - Covers: AC-1, AC-4
+- [ ] **S5**: Cap `ancestor_hit`'s listing by entries, and pin listing order for Grep, Glob and `G-FILE-05`.
+  - Files:
+    - `lib/sdlc_engine/secret_scan.py` (modify) `ancestor_hit` (`:100`): a counter over every entry the listing
+      yields (before the `is_dir` filter). Past `LIST_ENTRIES` it raises `ScanBounded(word or path, LIST_LIMIT)`.
+      The limit text is built from the constant at raise time, so a patched constant names itself. The deadline
+      still applies per entry, and the name-order check is unchanged. The docstring says "code point order" (no
+      "bytes"), and so does the module docstring (`:6-11`), which also names the new cap.
+    - `tests/test_core.py` (modify):
+      - `ScanBounds.test_listing_entry_cap`: with `LIST_ENTRIES` patched to 100 and a directory outside the repo
+        holding 101 entries, a Grep and a Glob on it through `port.decide` (guard-read) block with G-FAIL-03 naming
+        the path and `100 directory entries`. With 100 entries they're allowed. A 65,537-entry fake listing (a
+        `scandir` stub yielding fake entries, no files created) with the real constant gives `65,536 directory
+        entries`.
+      - `BashRule.test_listing_order_is_canonical` (`:2342`): the docstring says code point order (not "bytes").
+        New cases:
+        - a guard-read Grep and a Glob on a directory outside the repo holding `.aws/` and `.ssh/` name `.aws/` in
+          both orders;
+        - the gate guard: `rm -rf b*` in a state-4 repo whose project protected-paths list `b1/p` and `b2/p` gives
+          the same G-FILE-05 message (`'b1' contains a protected path (b1/p)`) in both orders. `os.scandir` is
+          patched globally there, since `glob` and `_walk` both call it.
+  - Test first: `test_listing_entry_cap` is allowed today. The Grep and Glob order cases pass already (PR #45 sorts),
+    and the G-FILE-05 case passes since S3. Both are regression pins, listed so AC-3 and R-5 have their tests.
+  - Covers: AC-3, AC-1
+- [ ] **S6**: Make every test run and check something on every host.
+  - Files:
+    - `tests/test_core.py` (modify):
+      - delete `BashRule.test_constants_are_the_scripts_values` (`:1842-1848`), `_script_definitions` (`:1782`),
+        `_script_text` (`:1767`) and `BASH_SH` (`:1659`). Nothing else uses them (checked: `grep -n` in `tests/`).
+        `BASH_NAMES`' order stays checked by `test_regexes_equal_bash`, which iterates it.
+      - `test_regex_growth_is_bounded` (`:2244`): drop the 0.5 s ceiling. The retry condition becomes
+        `5 * max(d4, 0.001) < d8` (`:2281`), and the failure condition `d8 > 5 * max(d4, 0.001)` (`:2285`). The
+        docstring drops "and under 0.5 s".
+      - new class `Hygiene(unittest.TestCase)`:
+        - `test_no_unconditional_skip`: every `skipTest(`, `skipIf(` and `skipUnless(` in `tests/*.py` (found by
+          `ast`) has a condition from an allow-list: no `/proc`, root, `make` missing, not a git checkout with main.
+          The test lists the ones it accepts.
+        - `test_no_absolute_ceiling_in_growth_tests`: the source of `test_regex_growth_is_bounded` (by `inspect`)
+          holds no `0.5`.
+    - `tests/test_playbook.py` (modify): `Playbook.test_detection_changes_only_the_makefile` (`:123`) loses its
+      `skipTest("run once, on the full scaffold")` (`:127-128`). `CoreWalk` (`:383`), `CommandWalk` (`:389`) and
+      `Mutation` (`:434`) set `test_detection_changes_only_the_makefile = None`, as `Mutation` already does for its
+      walks (`:438`), so the test is collected once, where it runs.
+  - Test first: `Hygiene.test_no_unconditional_skip` fails on the `"no guard-bash.sh …"` skip and on Playbook's
+    `"run once …"` skip. `test_no_absolute_ceiling_in_growth_tests` fails on `0.5`.
+  - Covers: AC-5
+- [ ] **S7**: Pin the everyday commands and the corpus, and say in the docs what the bounds now cover.
+  - Files:
+    - `tests/test_guards.py` (modify) new class `EverydayCommands(RepoCase)`: `rm -rf build/*` (build holds 200
+      entries), `ls src/**/*.py`, `mkdir -p a/b`, `cat <<EOF > notes.txt` / `hello` / `EOF` and `git add -A`. They
+      run through `self.hook("pre-bash", …)` in a state-4 repo and in an uninitialized one, and through
+      `port.decide` for guard-bash and guard-deploy. Each exits 0 with empty stderr.
+    - `tests/test_cli.py` (modify):
+      - `Docs.test_docs_describe_0023` (`:1342`): drop the assertions on the two Known gaps this intent closes
+        (`guards._expand`, `_protected_files_under` and the glob-expansion gap's `fail-open`/`brace`/`bash -c`
+        pieces, `:1355` and `:1412-1414`). Keep the rest.
+      - new `Docs.test_docs_describe_0025`:
+        - the architecture "Bounded." bullet names `raw`, `65,536`, `linear`, `_walk`, `65,536 directory entries`,
+          `git ls-files` and `ancestor_hit`;
+        - Known gaps no longer holds `**The engine's own glob expansion**` or `guards._expand`, and its parsing
+          entry (if kept) names only the regexes' residual, with no `tokenizer` and no `_prescan`;
+        - `rules.md` G-FAIL-03 names `gate guard`, `65,536` and `git`, and G-FAIL-05 names `engine.sh pre-bash`
+          and `raw`;
+        - the `defaults/rules` G-FAIL-03 line names `glob` and `listing`;
+        - `docs/enforcement.md` no longer lists the engine's expansion or the tokenizer as "Not covered".
+    - `docs/architecture.md` (modify):
+      - the "Bounded." bullet (`:63-83`): the raw cap in both Bash hooks, before any tokenizing; the linear heredoc
+        pre-pass; the gate guard's expansion on `_walk` (1,024 entries per glob, name order); the protected-file
+        walks, `.aiops` walk and `ancestor_hit` at 65,536 entries; one 5 s deadline per pre-bash call, git lookups
+        included (a timeout blocks). "The shell tokenizer reads the raw command, which the cap doesn't bound" goes.
+      - Known gaps intro (`:148-151`): the 0023 count.
+      - Delete "The engine's own glob expansion" (`:197-205`).
+      - Reduce "guard-bash's quadratic parsing" (`:206-…`) to what stays open: the regexes are quadratic within the
+        65,536-byte cap, and so are `engine.sh pre-bash`'s own regexes.
+      - The threat-model row "The engine can't start" and the "Fail closed" line are unchanged.
+    - `docs/enforcement.md` (modify) (`:29-37`): the bounds as above. The "Not covered" list drops the tokenizer
+      and the engine's expansion, and keeps the regexes' residual.
+    - `defaults/rules` (modify) `:94`: `G-FAIL-03 safety every-repo the secret-read scan failed, or a glob or listing the engine bounds hit its limit (redirect targets too), so it fails closed`.
+    - `defaults/rules.md` (modify):
+      - G-FAIL-03 (`:261-270`) adds the gate guard: its glob expansion (1,024 entries per glob, the same walk), the
+        protected-file and `.aiops` walks and the listings of a recursive read, Grep or Glob (65,536 entries), one
+        5 s per `engine.sh pre-bash` call with git lookups included. A timeout blocks.
+      - G-FAIL-05 (`:285`) adds `a command over 65536 bytes as received, before any parsing, in guard-bash and engine.sh pre-bash`.
+  - Test first: `test_docs_describe_0025` fails on the current docs. `EverydayCommands` passes at red and is the
+    regression pin.
+  - Covers: AC-4, AC-5
+- [ ] **S8**: Release 0.4.1.
+  - Files:
+    - `tests/test_shell_hooks.py` (modify) `ShellHooks.test_version_matches_changelog` (`:609`): `"0.4.1"` (comment:
+      0025, bounds hardening, a patch release).
+    - `tests/test_cli.py` (modify) `Docs.test_changelog_has_the_release` (`:1421`):
+      - `version == "0.4.1"`;
+      - the newest section names `.aiops/0025-guard-bounds-hardening/`, `G-FAIL-03`, `G-FAIL-05`, `65,536`,
+        `1,024`, `5 s`, `folded` (the 0.4.0 cap's scope) and `no interface change`;
+      - the 0.4.0 checks (0022, 0023, 0024, `### Upgrading from 0.3.0`, `jq`, `python3 >= 3.9`, `G-FAIL-04`,
+        `name order`) move to an explicit `## [0.4.0]` slice;
+      - `assertNotIn("v0.4.0", readme)`;
+      - `stable within 0.4.x` unchanged.
+    - `.claude-plugin/plugin.json` (modify): `version` `0.4.1`.
+    - `CHANGELOG.md` (modify): `## [0.4.1] - <merge date>` above `[0.4.0]`. Its lead says it's a security and DoS
+      hardening patch with no CLI, hook or config interface change. `### Changed` holds the raw cap (G-FAIL-05,
+      both hooks; the 0.4.0 cap at `:24`, `:53`, `:89` bounded the folded command only), the linear pre-pass, the
+      gate guard's bounded expansion and listings (G-FAIL-03, in every repo), the git lookup timeout (a fail-open
+      fixed), `ancestor_hit`'s cap, name order for G-FILE-05, and the new refusals (each named with its bound). The
+      test hygiene goes in a short line. The links become `[Unreleased]: …/compare/v0.4.1...HEAD` and
+      `[0.4.1]: …/compare/v0.4.0...v0.4.1`.
+    - `README.md` (modify): the status line `**Status: 0.4.1.**` (`:3`) and the four pins (`:96`, `:104`, `:113`,
+      `:185`).
+    - `defaults/scaffold-history.json` (regenerate with `python3 scripts/scaffold-history.py`): a `0.4.1` entry
+      equal to 0.4.0's.
+  - Test first: both version tests fail (`'0.4.0' != '0.4.1'`). The section test errors (no `## [0.4.1]`).
+  - Covers: AC-5
+- [ ] **S9**: Prove the change.
+  - Commands, with results in the Deviation log and review.md:
+    - `make check` three times in a row: all OK, with **no** `skipped=` in the summary (R-7). One run goes alongside a
+      second `make check` (load).
+    - `make validate` (the existing warnings are expected) and `python3 scripts/scaffold-history.py --check`.
+    - The corpus through the scripts and the adapter (`Parity.test_corpus_matches`,
+      `Adapter.test_corpus_through_the_adapter`, `BashRule.test_corpus_through_the_rule`): 911 entries, every
+      stricter entry logged (none expected).
+    - Latency, as 0023 S15: medians of 20 Bash payloads × 5 rounds through `hooks/guard-bash.sh` and
+      `hooks/engine.sh pre-bash`, branch against a `main` worktree in the scratchpad, interleaved, two passes, in an
+      initialized and an uninitialized repo. The target is no higher than `main` (spec non-functional).
+    - End to end through the three Bash hooks, payloads from scratchpad files, 90 s cap: the six AC-1 forms,
+      `find / -name x -delete`, the S2 marker shapes at 64 KB, and a 70,000-newline command. Each is timed on the
+      branch and on `main` (expected: `main` past 12 s on the AC-1 forms, the branch under 6 s with G-FAIL-03 or
+      G-FAIL-05).
+    - If docker is available: the S15 image (`bash:3.2` + `python3 git make openssh-keygen`, uid 65534, a read-only
+      clone) runs `test_core`, `test_core_parity`, `GlobBound`, `EngineBounds`, `ExpansionBound`, `ListingBound`
+      and `Prescan`. The growth tests must hold on the musl Python too. If docker isn't available, that's logged.
+    - `git diff --name-only main...HEAD`: only the files named in the Steps and `.aiops/0025-*`.
+  - Files: none.
+  - Test first: none; this step is the verification.
+  - Covers: AC-1, AC-2, AC-3, AC-4, AC-5
+
+### After the merge (spec Rollout; not plan steps)
+An annotated tag `v0.4.1` (`zouj-ai-sdlc 0.4.1`) on the merge commit, pushed, checked with
+`git rev-parse v0.4.1^{commit}`. A GitHub release `0.4.1` marked latest, whose notes are the CHANGELOG section. At
+zoujagger's request, as 0024 did.
+
+## Risks
+| Risk | Likelihood | Impact | Mitigation |
+|---|---|---|---|
+| **New false positives**: a glob the gate guard expands that passes 1,024 entries, or a repo whose `.git` passes 65,536 entries on a filtered `find -delete` | medium | medium: a refused everyday command in every repo | 1,024 is the scan's own bound on the same word (guard-bash already refuses it, so pre-bash adds nothing new there); 65,536 is about 10× this repo's `.git`; `EverydayCommands` pins the R-8 list; the message names the bound and says to narrow the glob; each new refusal is logged; rollback is a 0.4.2 revert |
+| A large monorepo's `.git` (packs, many loose objects) passes 65,536 entries | low | medium: `find . -name … -delete` refused | only a *filtered* find walks (`rm -rf x` uses `git ls-files`); the walk of `.git` is for the default `.git/*` glob. Raising `LIST_ENTRIES` is a constant change in a patch release; reported through `sdlc feedback` |
+| The 5 s deadline under a slow CI or the Bash 3.2 musl Python (about 2.5× slower) blocks a legitimate command | low | medium | only a walk or a git lookup counts against it (the parse is linear after S2); the tests use a fake clock or the entry count, never the host's clock; S9 runs the image |
+| The linear `_prescan` differs from the old one on a shape the generator misses (a fail-open in the parser) | medium | high: a body read as commands or the reverse | the old function stays in the tests as the oracle, on the corpus, every tokenizer test literal and 5,000 generated shapes, both `comments` modes; the lone-`\` and `\\\` joins are generated on purpose; a difference is fixed toward the old output |
+| The new `_protected_files_under` misses a file the old one found (a looser G-FILE-05) | low | high | the 0.4.0 function is the oracle on a fixture with hidden, nested, `**`, symlinked and unreadable entries; the `**` collapse is explicit |
+| The batched `git ls-files` attributes a file to the wrong target, changing a G-FILE-05 message | low | medium | prefix ranges by `bisect` on git's byte-sorted output; magic pathspecs looked up alone; `test_one_git_lookup_per_segment` compares with the per-target oracle; the existing ProtectedTree classes stay green |
+| A corpus or test message changes (the procedure text, the raw cap) | low | low | no corpus entry carries a bound message or a command over 19,903 bytes; the two `test_command_bound` cases that change are logged as stricter |
+| Growth-ratio tests flake on a loaded host | medium | low: a red CI run | CPU time (`process_time`) in a child, best of three, two retries, threshold 3× (linear 2×, quadratic 4×); 0023's `test_cred_print_gcloud_is_linear` uses the same pattern and held on the host and the Bash 3.2 image |
+| **WSL vs CI listing order** (memory: local green can fail on CI when output depends on scandir/glob order) | medium | medium | every walk sorts per directory; the order tests force reversed and native `os.scandir` instead of trusting the host's order; `_tree` lists in name order; CI runs on ext4 |
+| Bash 3.2 behaviour | low | low | no `hooks/*.sh` file changes; S9 reruns the hook classes in the `bash:3.2` image when docker is there |
+| The context variable leaks a deadline between in-process calls (tests, evals) | low | medium: spurious G-FAIL-03 | `reset(token)` in `finally`; `test_deadline_is_reset` |
+| Anaconda's `ruff` on PATH reformats the repo if the hooks load (memory) | high if the hooks load | high | `git status` after each edit; restore anything outside the step |
+| A rebase drops the signed approval commits' signatures (memory) | medium | high | merge `main`, never rebase, if the branch needs updating |
+
+## Test definitions
+| AC | Test (file::name) | Type | Proves |
+|---|---|---|---|
+| AC-1 | `tests/test_guards.py::ExpansionBound::test_huge_glob_blocks`, `::test_deadline_is_shared`, `::test_deadline_is_reset`, `::test_expansion_in_name_order` | unit | the gate guard's expansion stops at 1,024 entries or the call's 5 s on every Known-gaps form, nested readings included, with or without `.aiops/`, in name order, and the deadline never leaks |
+| AC-1 | `tests/test_shell_hooks.py::EngineBounds` (the six `/` forms through `hooks/engine.sh pre-bash`) | integration | the forms block with G-FAIL-03 naming the glob, well before the 60 s hook timeout, in both repo kinds |
+| AC-1 | `tests/test_guards.py::ListingBound::test_listing_cap`, `::test_git_timeout_blocks`, `::test_one_git_lookup_per_segment`, `::test_equals_the_old_listing` | unit | protected and `.aiops` walks block past 65,536 entries; a git timeout blocks instead of reading "nothing tracked"; one lookup per segment with the same messages; the bounded listing equals 0.4.0's |
+| AC-1 | `tests/test_core.py::BashRule::test_listing_order_is_canonical` (the G-FILE-05 case) | unit | a G-FILE-05 message is the same in either listing order |
+| AC-2 | `tests/test_core.py::BashRule::test_command_bound`; `tests/test_guards.py::CommandBound::test_raw_cap_initialized`, `::test_raw_cap_uninitialized` | unit, integration | a raw command over 65,536 bytes (a newline run included) is G-FAIL-05 in guard-bash and pre-bash, before tokenizing |
+| AC-2 | `tests/test_core.py::Prescan::test_tokenize_growth_is_linear`, `::test_check_bash_growth_is_linear`, `::test_equals_the_old_prescan` | unit | many markers then many lines, one marker per line and a newline run are parsed in time linear in size (ratio per doubling, no absolute time), with the old pre-pass's exact output |
+| AC-3 | `tests/test_core.py::ScanBounds::test_listing_entry_cap`; `BashRule::test_listing_order_is_canonical` (Grep and Glob cases) | unit | Grep and Glob on a root with more entries than the limit block with G-FAIL-03 naming the path and the limit; the secret named is the first by code point in either order |
+| AC-4 | `tests/test_core_parity.py::Parity::test_corpus_matches`; `tests/test_core.py::Adapter::test_corpus_through_the_adapter`, `BashRule::test_corpus_through_the_rule`; `tests/test_guards.py::EverydayCommands` | integration | the 911 corpus entries keep exit status, rule and message; `rm -rf build/*`, `ls src/**/*.py`, `mkdir -p a/b`, a heredoc and `git add -A` pass all three Bash hooks |
+| AC-5 | `tests/test_core.py::Hygiene::test_no_unconditional_skip`, `::test_no_absolute_ceiling_in_growth_tests`; S9's `make check` with no `skipped=` | unit, repo | no test skips for a removed script or by design, and no growth test has an absolute ceiling |
+| AC-5 | `tests/test_cli.py::Docs::test_docs_describe_0025`, `::test_changelog_has_the_release`; `tests/test_shell_hooks.py::ShellHooks::test_version_matches_changelog` | unit | architecture, enforcement, `rules`/`rules.md` and the 0.4.1 CHANGELOG entry describe the new bounds; the two closed Known gaps are gone; version 0.4.1 everywhere |
+
+## Deviation log
+| Date | Step | Deviation from plan | Reason | Commit |
+|---|---|---|---|---|
