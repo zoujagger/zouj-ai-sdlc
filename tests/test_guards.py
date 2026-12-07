@@ -3180,6 +3180,107 @@ class HeadMovesRefs(HeadMoves):
         self.assertBlocked("cd src && git switch other")
 
 
+class CaseFolding(RepoCase):
+    """0026 S4 (R-4, AC-4, ADR 0005): the gate guard compares `.aiops`, `.git` and the protected-paths and
+    secret-paths globs case-insensitively (literal match, or `casefold()` match: folding only adds a block), on every
+    filesystem; the allowances (`readonly-exempt`, the `.aiops/` lock exemption) stay literal. State 4 unless named."""
+
+    def bash(self, cmd):
+        return self.hook("pre-bash", self.hook_input("Bash", command=cmd), env={"CLAUDE_PROJECT_DIR": str(self.root)})
+
+    def write_tool(self, rel, content="x\n"):
+        return self.hook("pre-edit", self.hook_input("Write", file_path=str(self.root / rel), content=content))
+
+    def assertRule(self, r, rid):
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn(f"[{rid}]", r.stderr)
+        self.assertIn("Procedure:", r.stderr)
+
+    def test_shell_targets_fold(self):
+        self.to_execution()
+        for cmd, rid in (
+            ("rm -rf .AIOPS", "G-ART-05"),
+            ("rm -rf .Aiops/0001-demo", "G-ART-05"),
+            ("echo x > .AIOPS/config.json", "G-ART-05"),
+            ("echo x > .GitHub/workflows/aiops-gates.yml", "G-FILE-01"),
+            ("echo x > .Claude/settings.json", "G-FILE-01"),
+            ("echo x > .GIT/config", "G-TOOL-03"),
+            ("git checkout -- .GitHub/workflows/deploy.yml", "G-FILE-03"),
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertRule(self.bash(cmd), rid)
+        wf = self.root / ".GitHub" / "workflows" / "aiops-gates.yml"  # a real upper-case tree, tracked (Linux)
+        wf.parent.mkdir(parents=True)
+        wf.write_text("on: pull_request\n")
+        git(self.root, "add", "-f", ".GitHub")
+        git(self.root, "commit", "-qm", "upper-case workflows")
+        with self.subTest(cmd="rm -rf .GitHub"):
+            self.assertRule(self.bash("rm -rf .GitHub"), "G-FILE-05")
+        lower, upper = self.bash("rm -rf .aiops"), self.bash("rm -rf .AIOPS")
+        self.assertEqual(upper.stderr.replace(".AIOPS", ".aiops"), lower.stderr)  # the lower-case form's message
+
+    def test_edit_write_fold(self):
+        self.to_execution()
+        self.assertRule(self.write_tool(".AIOPS/config.json", "{}\n"), "G-ART-01")
+        r = self.write_tool(".Aiops/0001-csv-export/plan.md")
+        self.assertRule(r, "G-ART-01")
+        self.assertIn("case variant", r.stderr)
+        r = self.write_tool(".aiops/0001-csv-export/notes.md")
+        self.assertEqual(r.returncode, 0, r.stderr)  # the literal .aiops/ exemption
+
+    def test_exemptions_stay_literal(self):
+        (self.root / ".aiops" / "config" / "readonly-exempt").write_text("docs/* docs are prose\n")  # state 1
+        self.assertEqual(self.write_tool("docs/x.py").returncode, 0)
+        self.assertRule(self.write_tool("DOCS/x.py"), "G-LOCK-01")
+        self.assertRule(self.bash("echo x > DOCS/x.py"), "G-LOCK-02")
+        self.assertEqual(self.bash("git add .AIOPS/x.py").returncode, 2)  # the .aiops/ exemption is literal too
+
+    def test_glob_hit_ci(self):
+        from sdlc_engine import guards, machine
+
+        hit = machine.glob_hit_ci
+        self.assertEqual(hit(".env", [(".env*", "a"), (".ENV", "b")]), (".env*", "a"))  # the first literal hit
+        self.assertEqual(hit(".ENV", [(".env*", "secrets")]), (".env*", "secrets"))
+        self.assertEqual(hit("docs/x", [("Docs/*", "")]), ("Docs/*", ""))
+        self.assertEqual(hit("K.txt", [("k.txt", "")]), ("k.txt", ""))  # the Kelvin sign casefolds to k
+        self.assertEqual(hit("A", [("[!a-z]*", "")]), ("[!a-z]*", ""))  # the literal match a fold would lose
+        self.assertIsNone(hit("src/app.py", [(".env*", ""), ("Docs/*", "")]))
+        (self.root / ".aiops" / "config" / "readonly-exempt").write_text("docs/* docs are prose\n")
+        self.assertEqual(guards._code_paths(self.root, ["DOCS/x.py", "docs/x.py"]), ["DOCS/x.py"])
+
+    def test_tracked_under_icase(self):
+        from unittest import mock
+
+        from sdlc_engine import guards
+
+        for rel in (".github/workflows/aiops-gates.yml", ".github/workflows/ci.yml"):
+            (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / rel).write_text("x\n")
+        git(self.root, "add", "-f", ".github")
+        git(self.root, "commit", "-qm", "workflows")
+        real, calls = guards._git_bounded, []
+
+        def counted(*a, **k):
+            calls.append(a)
+            return real(*a, **k)
+
+        with mock.patch.object(guards, "_git_bounded", counted):
+            out = guards._tracked_under(self.root, [".GITHUB", "src"])
+        self.assertEqual(
+            sorted(out[".GITHUB"]), [".github/workflows/aiops-gates.yml", ".github/workflows/ci.yml"]
+        )
+        self.assertEqual(out["src"], ["src/app.py"])
+        self.assertEqual(len(calls), 1, calls)
+
+    def test_agent_blocked_folds(self):
+        from sdlc_engine import cli
+
+        self.to_execution()  # the read-only lock is off: only the lists decide
+        self.assertTrue(cli._agent_blocked(self.root, ".Claude/settings.json"))
+        self.assertTrue(cli._agent_blocked(self.root, ".ENV"))
+        self.assertFalse(cli._agent_blocked(self.root, "src/app.py"))
+
+
 class CommandBound(RepoCase):
     """0025 S1 (R-2, AC-2): `engine.sh pre-bash` caps the raw command at 65,536 bytes, as received, before any
     tokenizing, in every repo; a command at the bound is decided as before."""
