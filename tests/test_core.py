@@ -1698,7 +1698,6 @@ class TestsRule(unittest.TestCase):
         self.assertGreater(n, 40)
 
 
-BASH_SH = ROOT / "hooks" / "guard-bash.sh"
 BASH_NAMES = (
     "re_rm_root", "re_force_push", "re_push_main", "re_history", "re_bypass", "re_pipe_sh", "re_cred_print",
     "re_dump_env", "re_dump_env_cmd", "re_environ", "re_environ_word", "re_environ_path", "re_proc_ctx", "re_env_glob",
@@ -1806,39 +1805,6 @@ def _growth_forms(a, b, size):
     return ((a + b) * (size // len(a + b)), a * (size // 2 // len(a)) + b * (size // 2 // len(b)))
 
 
-def _script_text(path, marker):
-    """The text of the bash guard at `path` from the work tree while it still has `marker` (its definitions), else
-    from main or origin/main (0023 S8 replaced the scripts with adapters); None if none of them has it."""
-    import subprocess
-
-    src = path.read_text() if path.exists() else ""
-    if marker in src:
-        return src
-    for ref in ("main", "origin/main"):
-        r = subprocess.run(["git", "-C", str(ROOT), "show", f"{ref}:{path.relative_to(ROOT).as_posix()}"], capture_output=True, text=True, check=False)
-        if r.returncode == 0 and marker in r.stdout:
-            return r.stdout
-    return None
-
-
-def _script_definitions():
-    """The regex variables as bash itself sets them from guard-bash.sh's definitions (the work tree's while it has
-    them, else main's: S8 replaces the script with an adapter), in the script's order; None if neither is there."""
-    import subprocess
-
-    src = _script_text(BASH_SH, "\nre_rm_root=")
-    if src is None:
-        return None
-    lines = src.splitlines()
-    start = next(i for i, line in enumerate(lines) if line.startswith("S='"))
-    end = next(i for i, line in enumerate(lines) if line.startswith("re_write_op="))
-    defs = "\n".join(lines[start : end + 1])
-    names = [line.split("=", 1)[0] for line in lines[start : end + 1] if line.startswith("re_")]
-    script = defs + '\nfor v in "$@"; do printf "%s\\0" "${!v}"; done'
-    r = subprocess.run(["bash", "-c", script, "_", *names], capture_output=True, check=True)
-    return dict(zip(names, r.stdout.decode().split("\0")))
-
-
 class BashRule(helpers.LockWork, unittest.TestCase):
     """0023 S6 (AC-1, AC-3, R-2): guard-bash's rule in the core: the same normalisations, the 21 patterns in the script's
     order (each proven equal to bash's `[[ =~ ]]`), the secret scan in-process with the call's lists, home and clock,
@@ -1880,14 +1846,6 @@ class BashRule(helpers.LockWork, unittest.TestCase):
 
     def test_port_has_the_key(self):
         self.assertEqual(port.RULES[("guard-bash", "shell")], "bash")
-
-    def test_constants_are_the_scripts_values(self):
-        defs = _script_definitions()
-        if defs is None:
-            self.skipTest("no guard-bash.sh with its definitions (work tree, main or origin/main)")
-        self.assertEqual(tuple(defs), BASH_NAMES)  # the script's order
-        self.assertEqual(self.bash.REGEXES, defs)
-        self.assertEqual(tuple(self.bash.REGEXES), BASH_NAMES)
 
     def corpus_lines(self):
         import json
@@ -2287,7 +2245,8 @@ class BashRule(helpers.LockWork, unittest.TestCase):
         """0023 S16 (review HIGH 1): every constant, on two-unit repeats of its literal tokens and its gap classes'
         characters (and the review's `gcloud auth `×k + `print-`×2k), at 4 KB; its three slowest take at 8 KB at most
         5× their 4 KB time (a quadratic pattern gives 4×, a cubic one 8×; up to three retries, best of three, past a
-        loaded host's noise) and under 0.5 s. What is fast at 4 KB (under 1 ms) can't outgrow the 64 KB bound."""
+        loaded host's noise). What is fast at 4 KB (under 1 ms) can't outgrow the 64 KB bound. 0025 S6 (R-7): no
+        absolute ceiling, only the ratio."""
         import time
 
         def took(fn, s, k=1):
@@ -2320,11 +2279,11 @@ class BashRule(helpers.LockWork, unittest.TestCase):
                 measured += 1
                 s4, s8 = _growth_forms(a, b, 4096)[i], _growth_forms(a, b, 8192)[i]
                 d8 = took(fn, s8)
-                for _ in range(3 if 5 * max(d4, 0.001) < d8 < 0.5 else 0):
+                for _ in range(3 if 5 * max(d4, 0.001) < d8 else 0):
                     d8, d4 = took(fn, s8, 3), took(fn, s4, 3)
                     if d8 <= 5 * max(d4, 0.001):
                         break
-                if d8 >= 0.5 or d8 > 5 * max(d4, 0.001):
+                if d8 > 5 * max(d4, 0.001):
                     slow.append(f"{name} {a!r}+{b!r} form {i}: 4 KB {d4:.3f} s, 8 KB {d8:.3f} s")
         self.assertGreater(n, 1000)
         self.assertGreater(measured, 15)  # the quadratic ones (git push, curl, /proc/, tar, …) reach the 8 KB check

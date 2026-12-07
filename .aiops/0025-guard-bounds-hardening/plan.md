@@ -284,7 +284,7 @@ payloads from files in the scratchpad.
   - Test first: `test_listing_entry_cap` is allowed today. The Grep and Glob order cases pass already (PR #45 sorts),
     and the G-FILE-05 case passes since S3. Both are regression pins, listed so AC-3 and R-5 have their tests.
   - Covers: AC-3, AC-1
-- [ ] **S6**: Make every test run and check something on every host.
+- [x] **S6**: Make every test run and check something on every host.
   - Files:
     - `tests/test_core.py` (modify):
       - delete `BashRule.test_constants_are_the_scripts_values` (`:1842-1848`), `_script_definitions` (`:1782`),
