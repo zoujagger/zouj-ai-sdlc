@@ -1648,6 +1648,9 @@ GIT_VALUE_OPTS = {  # options whose value is the next word (0005 review round 1:
     },
     "rebase": {"-s", "-X", "--strategy", "--strategy-option", "-x", "--exec", "-C", "--onto"},
     "cherry-pick": {"-m", "--mainline", "-X", "--strategy", "--strategy-option"},
+    "switch": {"-c", "-C", "--create", "--force-create", "--orphan", "--conflict"},  # 0026 S2
+    "checkout": {"-b", "-B", "--orphan", "--conflict", "--pathspec-from-file"},
+    "reset": {"--pathspec-from-file"},
 }
 
 
@@ -1774,12 +1777,80 @@ GIT_READONLY_SUBS = {
 }
 
 
-def _incoming_git(sub, rest, root, on_main, args=(), refs_moved=False):
+HEAD_MOVERS = {"switch", "checkout", "reset", "revert", "symbolic-ref", "update-ref"}  # 0026 R-2
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+NEW_BRANCH_OPTS = ("-b", "-B", "-c", "-C", "--create", "--force-create", "--orphan")
+
+
+def _main_refs(root):
+    """The refs trusted as main (0026 resolved question 1: the main refs only, no ancestry)."""
+    main = config(root)["main_branch"]
+    return {main, f"origin/{main}", f"refs/heads/{main}", f"refs/remotes/origin/{main}"}
+
+
+def _is_path(root, op, cwd):
+    """True if op names an existing path, or a tracked one (a file deleted on disk), from where git runs."""
+    if os.path.lexists(Path(cwd) / Path(op).expanduser()):
+        return True
+    rel = _rel(root, op, cwd)
+    if rel is None:
+        return False
+    return bool(_git_bounded(root, "ls-files", "-z", "--", rel or ".", word=op, strict=True))
+
+
+def _head_target(sub, rest, root, cwd):
+    """(target, why) for a switch/checkout/reset that moves HEAD, the index or the tree to another commit;
+    (None, None) for its path forms (judged as today) and for no move. A target the guard can't resolve is `why`."""
+    if "--" in rest or any(a.startswith("--pathspec-from-file") or a in ("-p", "--patch") for a in rest):
+        return None, None  # the path form
+    ops, vals = _git_operands(sub, ["@{-1}" if a == "-" else a for a in rest])
+    new = next((k for k in NEW_BRANCH_OPTS if k in vals), None)
+    if new and not ops:  # a new branch at HEAD; `switch --orphan` empties the tree, `checkout --orphan` keeps it
+        return (EMPTY_TREE, None) if sub == "switch" and new == "--orphan" else (None, None)
+    if not ops:
+        return None, None  # `git reset`, `git checkout`: HEAD
+    if not new and len(ops) > 1 and sub != "switch":
+        return None, None  # `checkout <rev> <paths>`, `reset <rev> <paths>`
+    op = ops[0]
+    if _git_bounded(root, "rev-parse", "-q", "--verify", f"{op}^{{commit}}", word=op) is not None:
+        return op, None  # non-strict: a miss is None, a timeout raises
+    if not new and sub != "switch" and _is_path(root, op, cwd):
+        return None, None  # an existing or tracked path
+    if not new and sub != "reset":  # git's DWIM: `checkout x` with only `<remote>/x`
+        out = _git_bounded(root, "for-each-ref", "--format=%(refname)", f"refs/remotes/*/{op}", word=op, strict=True)
+        refs = (out or "").split()
+        if len(refs) == 1:
+            return refs[0], None
+    return None, f"`git {sub} {op}` can't be inspected (unknown ref: fetch it first)"
+
+
+def _incoming_head(sub, rest, root, refs_moved, cwd=None):
+    """Why a switch, checkout <branch> or reset <ref> is refused (G-FILE-06, 0026 R-2): the commit it moves HEAD, the
+    index or the tree to changes human-owned config or a protected path (lockfiles included, as for merges), and it
+    isn't a main ref. `--soft`, `--mixed`, `--keep`, `--merge` and `--hard` all count. A failed or timed-out lookup is
+    G-FAIL-03 (`_git_bounded`). revert, symbolic-ref and update-ref are 0026 S3's. None if fine."""
+    if sub not in ("switch", "checkout", "reset"):
+        return None
+    target, why = _head_target(sub, rest, root, cwd or root)
+    if refs_moved and (target or why):
+        return f"an earlier part of this command moves a ref, so `git {sub}` can't be inspected before it runs"
+    if why or target is None or target in _main_refs(root):
+        return why
+    out = _git_bounded(root, "diff", "-z", "--name-only", "--no-renames", "HEAD", target, "--", word=target, strict=True)
+    hit = _incoming_problem(root, [p for p in (out or "").split("\0") if p])
+    shown = "--orphan" if target == EMPTY_TREE else target
+    return f"`git {sub} {shown}` would bring in '{hit}', which is human-owned or protected" if hit else None
+
+
+def _incoming_git(sub, rest, root, on_main, args=(), refs_moved=False, cwd=None):
     """Why a stash pop/apply, merge, rebase, cherry-pick or pull is refused (G-FILE-06): it would bring in
     human-owned config or a protected path from somewhere a human didn't merge. The main branch (and origin/<main>)
-    is trusted; intent folders (approval commits) always pass. Every operand is inspected. None if fine."""
+    is trusted; intent folders (approval commits) always pass. Every operand is inspected. None if fine. A HEAD
+    mover (switch, checkout, reset, …) is judged by `_incoming_head` (0026 R-2)."""
+    if sub in HEAD_MOVERS:
+        return _incoming_head(sub, rest, root, refs_moved, cwd)
     main = config(root)["main_branch"]
-    trusted = {main, f"origin/{main}", f"refs/heads/{main}", f"refs/remotes/origin/{main}"}
+    trusted = _main_refs(root)
     if any(a in ("--abort", "--continue", "--skip", "--quit") for a in rest):
         return None
     if sub not in ("pull", "stash", "merge", "rebase", "cherry-pick"):
@@ -2358,9 +2429,10 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
     of signing keys, and nesting."""
     assigned = {}
     dirstack, links, written, refs_moved, sticky_config_env, opaque = [], {}, set(), False, False, False
-    tar_env, seen_segment = False, False
+    tar_env, seen_segment, head_moved = False, False, False
     start_cwd = cwd
     for words, redirs in scoped_segments(tokenize(PWD_RE.sub(lambda _m: shlex.quote(str(cwd)), cmd))):
+        refs_moved |= head_moved  # a switch, checkout or reset in an earlier segment moved HEAD (0026 S2)
         if redirs is None:  # subshell scopes are not applied: cd and assignments persist, as on main (a `)`
             if words == RESET:  # bash keeps inside a word fooled every scoped reading; 0005 review round 9).
                 cwd, dirstack, assigned, links = start_cwd, [], {}, {}  # A new reading starts afresh: state that
@@ -2443,6 +2515,8 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
             inspected = gsub in ("merge", "rebase", "cherry-pick", "pull") or (
                 gsub == "stash" and grest[:1] in (["pop"], ["apply"], ["branch"])
             )
+            inspected |= gsub in HEAD_MOVERS  # judged on their own, then a moved ref for later segments (0026 S2)
+            head_moved |= gsub in HEAD_MOVERS
             if not inspected:  # any git command outside the read-only set may move a ref a later merge relies on
                 refs_moved |= (
                     gsub not in GIT_READONLY_SUBS
@@ -2700,7 +2774,7 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
             )
         if name == "git":
             sub, rest, gcwd = _git_sub(args, cwd)
-            why = _incoming_git(sub, rest, root, on_main, args, refs_moved or opaque)
+            why = _incoming_git(sub, rest, root, on_main, args, refs_moved or opaque, gcwd)
             rest = _norm_git_config(rest) if sub == "config" else rest
             if why:
                 return _block(

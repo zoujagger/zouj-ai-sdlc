@@ -152,7 +152,7 @@ command line; S10's end-to-end probes read their payloads from files in the scra
     `test_same_rule_as_initialized`, the moved 0007 cases and `Stages0026`. `test_still_allowed_without_aiops` passes
     at red (the regression pin); so does `SafetyPassFuzz.test_common_commands` (`:2134`).
   - Covers: AC-5
-- [ ] **S2**: Inspect `git switch`, `git checkout <branch>` and `git reset <ref>` like a merge (R-2).
+- [x] **S2**: Inspect `git switch`, `git checkout <branch>` and `git reset <ref>` like a merge (R-2).
   - Files:
     - `lib/sdlc_engine/guards.py` (modify):
       - `GIT_VALUE_OPTS` (`:1633`) gains `switch` (`-c`, `-C`, `--create`, `--force-create`, `--orphan`,
@@ -560,3 +560,4 @@ command line; S10's end-to-end probes read their payloads from files in the scra
 | Date | Step | Deviation from plan | Reason | Commit |
 |---|---|---|---|---|
 | 2026-12-07 | S1 | `HOOK_WORD_RE` (`guards.py:357`) removed with the uninitialized hook-only block, its only user; without `.aiops/`, G-GATE-07's reason is now the initialized text (it names the plugin's `hooks/engine.sh`), only the procedure keeps the setup hint; `_human_only` keeps the plan's signature, `cmd` and `hook_sh` unused (`human_only` already holds `hook_sh`) | dead code once the block went; one reason text per rule id in every repo, as R-5 asks | this commit |
+| 2026-12-07 | S2 | `_incoming_git` and `_incoming_head` take `cwd` (git's directory after `-C`, `gcwd`), so `_is_path` resolves a relative operand from where git runs (`cd src && git checkout app.py`), not `root / op`; a new branch's start point is resolved with `rev-parse` like any target (unknown → "unknown ref", not the strict diff's G-FAIL-03); a bare `-` becomes `@{-1}` before `_git_operands` (which skips dash words); the diff ends with `--`; the main refs are one helper, `_main_refs`, shared with `_incoming_git` (same set); the next-segment flag is named `head_moved`; `revert`, `symbolic-ref` and `update-ref` are in `HEAD_MOVERS` (so in `inspected`, and they set the flag, today's `refs_moved` effect) but `_incoming_head` returns None for them until S3; `switch --orphan`'s reason names `--orphan`, not the empty tree's sha | the plan's `(root / op).exists()` refused a relative path from a subdirectory as an unknown ref; a sketch detail each, behaviour as R-2 asks | this commit |
