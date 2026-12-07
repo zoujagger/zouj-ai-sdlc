@@ -174,6 +174,46 @@ def _walk(pattern, budget=SCAN_ENTRIES, deadline=None, word=None):
     return walk(pattern, False)
 
 
+def _list_limit():
+    """The listing limit's text, from the constant at raise time (a patched constant names itself)."""
+    return f"{LIST_ENTRIES:,} directory entries"
+
+
+def _tree(base, budget=None, deadline=None, word=None):
+    """`(relpath, is_dir)` for everything below directory `base`, as `os.walk(base)` sees it (0025 R-1): a symlinked
+    directory is listed but not entered, an unreadable directory is skipped, each directory in name order. Every entry
+    counts against `budget` (default LIST_ENTRIES) after the deadline is read; past either, ScanBounded names `word`
+    (default `base`)."""
+    word = base if word is None else word
+    left = LIST_ENTRIES if budget is None else budget
+    stack = [("", str(base))]
+    while stack:
+        rel, path = stack.pop()
+        entries = []
+        try:
+            with os.scandir(path) as it:
+                for e in it:
+                    _check_time(deadline, word)
+                    left -= 1
+                    if left < 0:
+                        raise errors.ScanBounded(word, _list_limit())
+                    entries.append(e)
+        except OSError:
+            continue
+        below = []
+        for e in sorted(entries, key=lambda e: e.name):
+            try:
+                is_dir = e.is_dir()
+                enter = is_dir and not e.is_symlink()
+            except OSError:
+                is_dir = enter = False
+            name = f"{rel}/{e.name}" if rel else e.name
+            yield name, is_dir
+            if enter:
+                below.append((name, e.path))
+        stack += reversed(below)
+
+
 def _home(text, home):
     """`$HOME`/`${HOME}` and a leading `~` or `~/` expanded with `home` (the core's `call.home`; None: the process
     HOME); `~user` from the user database."""

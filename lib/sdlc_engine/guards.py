@@ -14,6 +14,7 @@ import os
 import posixpath
 import re
 import shlex
+import subprocess
 from fnmatch import fnmatchcase
 from pathlib import Path
 
@@ -23,6 +24,7 @@ from .core import errors
 from .core.model import short as _short
 from .shell import RESET, scoped_segments, segments, tokenize
 from .machine import (
+    GIT,
     PLUGIN_ROOT,
     SCHEMAS,
     active_dir,
@@ -1165,7 +1167,8 @@ def _find_hits_aiops(args, cwd, root):
             continue
         if not names and not paths:
             return True  # everything below the start, .aiops included
-        entries = [aiops] + list(aiops.rglob("*"))
+        # the .aiops tree, bounded (0025 R-1): rglob's view (no symlinked directory entered), 65,536 entries, the deadline
+        entries = [aiops] + [aiops / r for r, _d in secret_scan._tree(aiops, None, _deadline(), word=".aiops")]
         for e in entries:
             shown = f"{start.rstrip('/')}/{e.relative_to(base).as_posix()}"
             if any(_fnmatch(e.name, n, ci) for n, ci in names) or any(_fnmatch(shown, q, ci) for q, ci in paths):
@@ -1974,29 +1977,51 @@ def _find_name_filters(args):
     ]
 
 
-def _protected_files_under(root, rel):
-    """Existing protected files (protected-paths globs) and git-tracked protected or secret files under rel."""
-    from glob import glob as _glob
+def _git_bounded(root, *args, word="git"):
+    """stdout of `git args` in root under the call's deadline (0025 R-1): the time left is git's timeout (10 s outside a
+    call, as machine.git), and running out raises ScanBounded naming `word`. Any other failure (not a git repo) is
+    None, machine.git's meaning."""
+    dl = _deadline()
+    left = 10 if dl is None else dl - secret_scan._now()
+    if left <= 0:
+        raise errors.ScanBounded(word, secret_scan.TIME_LIMIT)
+    try:
+        r = subprocess.run([GIT, *args], cwd=root, capture_output=True, text=True, timeout=left)
+    except subprocess.TimeoutExpired:
+        raise errors.ScanBounded(word, secret_scan.TIME_LIMIT) from None
+    except OSError:
+        return None
+    return r.stdout.strip() if r.returncode == 0 else None
 
+
+def _protected_files_under(root, rel):
+    """Existing protected files (protected-paths globs) and git-tracked protected or secret files under rel. Every
+    listing is bounded (0025 R-1): a glob by the walker, its literal prefix by one tree walk (65,536 entries, no
+    2,000-directory cut), git by the call's deadline."""
     prefix = "" if rel in ("", ".") else rel.rstrip("/") + "/"
     pglobs, sglobs = globs(root, "protected-paths"), globs(root, "secret-paths")
     found = set()
     for g, why in pglobs:
         if not (g.startswith(prefix) or not prefix):
             continue
-        for f in _glob(str(Path(root) / g), recursive=True):
+        full = str(Path(root) / g)
+        if not GLOB_CHARS.search(g):
+            hits = [full] if os.path.lexists(full) else []
+        else:
+            hits = secret_scan._walk(full, secret_scan.LIST_ENTRIES, _deadline(), word=g)
+            if "**" in g:  # glob(recursive=True): `**` also matches zero or more directories
+                hits += secret_scan._walk(full.replace("**/", ""), secret_scan.LIST_ENTRIES, _deadline(), word=g)
+        for f in hits:
             found.add(Path(f).relative_to(root).as_posix())
-        lit = re.split(r"[*?\[]", g, 1)[0].rsplit("/", 1)[0] if re.search(r"[*?\[]", g) else ""
+        lit = re.split(r"[*?\[]", g, 1)[0].rsplit("/", 1)[0] if GLOB_CHARS.search(g) else ""
         base = Path(root) / lit
         if lit and base.is_dir():  # a bash-style * crosses /: walk the literal prefix
-            for n, (dirpath, _dirs, fnames) in enumerate(os.walk(base)):
-                if n > 2000:
-                    break
-                for fn in fnames:
-                    rel_f = (Path(dirpath) / fn).relative_to(root).as_posix()
-                    if glob_hit(rel_f, [(g, why)]):
-                        found.add(rel_f)
-    for f in filter(None, (git(root, "ls-files", "-z", "--", rel or ".") or "").split("\0")):
+            flat = [(g, why), (g.replace("**/", ""), why)] if "**" in g else [(g, why)]
+            for r, is_dir in secret_scan._tree(base, None, _deadline(), word=g):
+                rel_f = f"{lit}/{r}"
+                if glob_hit(rel_f, flat) and (not is_dir or "**" in g):
+                    found.add(rel_f)
+    for f in filter(None, (_git_bounded(root, "ls-files", "-z", "--", rel or ".", word=rel or ".") or "").split("\0")):
         if glob_hit(f, pglobs) or (not _secret_template(f) and glob_hit(f, sglobs)):
             found.add(f)
     return sorted(found)
@@ -2039,34 +2064,68 @@ def _via_links(target, cwd, links):
     return target
 
 
-def _contains_protected(root, target, cwd):
-    """Why deleting the directory `target` is refused (G-FILE-05), else None: it is the repo, a directory above it or
-    above home, or a directory with a protected-paths glob or a git-tracked protected or secret file under it.
-    Untracked trees (node_modules, build output) are never walked; `rm link` (no trailing slash) is fine."""
+def _dir_rel(root, target, cwd):
+    """(why, rel) for deleting `target`: `why` when it is the repo, a directory above it or above home; else `rel`,
+    its path in the repo when it is a directory there (the only case `_contains_protected` lists), else None."""
     raw = Path(os.path.expanduser(str(target)))
     raw = raw if raw.is_absolute() else Path(cwd) / raw
     if not str(target).endswith("/") and raw.is_symlink():
-        return None  # `rm link` removes the link, not what it points to
+        return None, None  # `rm link` removes the link, not what it points to
     p = Path(os.path.realpath(str(raw)))
     real_root = Path(os.path.realpath(str(root)))
     if p == real_root or p in real_root.parents:
-        return f"'{target}' is the repository itself or a directory above it"
+        return f"'{target}' is the repository itself or a directory above it", None
     home = Path(os.path.realpath(str(Path.home())))
     if p == home or p in home.parents:  # ~/.ssh, the global git config, the installed plugin
-        return f"'{target}' is your home directory or a directory above it"
+        return f"'{target}' is your home directory or a directory above it", None
     try:
         rel = p.relative_to(real_root).as_posix()
     except ValueError:
-        return None
-    if not p.is_dir():
-        return None
+        return None, None
+    return None, (rel if p.is_dir() else None)
+
+
+PATHSPEC_MAGIC_RE = re.compile(r"[*?\[]|^:")
+LS_FILES_CHUNK = secret_scan.SCAN_ENTRIES  # one glob's expansion fits in one lookup (0025 S4)
+
+
+def _tracked_under(root, rels):
+    """{rel: the tracked files under it, in git's order} for directory rels, from one `git ls-files` per 1,024 of them
+    under the call's deadline (0025 R-1). A rel with pathspec magic is looked up alone, as before."""
+    import bisect
+
+    plain = sorted({r for r in rels if not PATHSPEC_MAGIC_RE.search(r)})
+    out = {}
+    for k in range(0, len(plain), LS_FILES_CHUNK):
+        chunk = plain[k : k + LS_FILES_CHUNK]
+        files = [f for f in (_git_bounded(root, "ls-files", "-z", "--", *chunk, word=chunk[0]) or "").split("\0") if f]
+        files.sort()  # code point order is UTF-8 byte order, git's
+        for r in chunk:
+            lo, hi = bisect.bisect_left(files, r + "/"), bisect.bisect_left(files, r + "0")  # "0" follows "/"
+            out[r] = files[lo:hi]
+    for r in set(rels) - set(plain):
+        out[r] = [f for f in (_git_bounded(root, "ls-files", "-z", "--", r, word=r) or "").split("\0") if f]
+    return out
+
+
+def _contains_protected(root, target, cwd, tracked=None):
+    """Why deleting the directory `target` is refused (G-FILE-05), else None: it is the repo, a directory above it or
+    above home, or a directory with a protected-paths glob or a git-tracked protected or secret file under it.
+    Untracked trees (node_modules, build output) are never walked; `rm link` (no trailing slash) is fine. `tracked`
+    ({rel: files}, `_tracked_under`) holds the segment's one git lookup; a rel missing from it is looked up alone."""
+    why, rel = _dir_rel(root, target, cwd)
+    if why or rel is None:
+        return why
     prefix = rel.rstrip("/") + "/"
     pglobs, sglobs = globs(root, "protected-paths"), globs(root, "secret-paths")
     hit = next((g for g, _ in pglobs if g.startswith(prefix)), None)
     if hit:
         return f"'{rel}' contains a protected path ({hit})"
-    tracked = (git(root, "ls-files", "-z", "--", rel) or "").split("\0")
-    for f in filter(None, tracked):
+    if tracked is not None and rel in tracked:
+        files = tracked[rel]
+    else:
+        files = (_git_bounded(root, "ls-files", "-z", "--", rel, word=rel) or "").split("\0")
+    for f in filter(None, files):
         if glob_hit(f, pglobs):
             return f"'{rel}' contains the protected file '{f}'"
         if not _secret_template(f) and glob_hit(f, sglobs):
@@ -2229,11 +2288,16 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                     "narrow the find so it skips protected paths; a human removes protected files.",
                 )
         if gates:
+            judged = []
             for t in (e for t in delete_targets(words) for e in _expand(_via_links(t, cwd, links), cwd)):
                 rel = _rel(root, t, cwd)
                 if rel is not None and (_aiops_protected(rel) or rel == ".git" or rel.startswith(".git/")):
                     continue  # the .aiops / .git rules below name it more precisely
-                hit = _contains_protected(root, t, cwd)
+                judged.append(t)
+            dir_rels = [r for r in (_dir_rel(root, t, cwd)[1] for t in judged) if r is not None]
+            tracked = _tracked_under(root, dir_rels) if len(dir_rels) > 1 else None  # one lookup per segment
+            for t in judged:
+                hit = _contains_protected(root, t, cwd, tracked)
                 if hit and words[0] == "find" and _find_negated(words[1:]):
                     return _block(
                         "G-FILE-05",
