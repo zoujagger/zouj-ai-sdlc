@@ -1,9 +1,13 @@
 ---
 id: 0025
 title: Bounded guard expansion and parsing, canonical order, test hygiene
-status: Draft          # Draft → Approved (human types `Plan Approved 0025`: unlocks code)
+status: Approved
 spec: ./spec.md
 created: 2026-12-07
+approved-by: zoujagger <ulrichjagger@gmail.com>
+approved-at: 2026-12-07T09:40:46Z
+approved-via: cli
+approved-sha256: 370ffe28c9d1509881b7b9c1c9a6baf29dabeb828a745119989be6b804829022
 ---
 
 # Plan: Bounded guard expansion and parsing, canonical order, test hygiene
