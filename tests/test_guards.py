@@ -3068,6 +3068,118 @@ class HeadMoves(Incoming):
         self.assertIn("a failed git lookup", out)
 
 
+class HeadMovesRefs(HeadMoves):
+    """0026 S3 (R-2, AC-2): `git revert` (never trusted as "from main"), `git symbolic-ref HEAD <ref>` and
+    `git update-ref` of HEAD or the branch HEAD names are inspected like a switch (G-FILE-06); `update-ref --stdin` and
+    an unresolvable target are refused; the `-d` forms and `update-ref` of another branch pass. In states 1-3 their
+    HEAD-moving forms get G-LOCK-03 (plan spec correction 1)."""
+
+    test_blocked = test_allowed = test_bypass_forms = test_unknown_ref_blocked = None
+    test_deleted_tracked_file_is_a_path = test_lookup_failure_fails_closed = None
+
+    def commit_here(self, rel, text):
+        (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (self.root / rel).write_text(text)
+        git(self.root, "add", "-f", rel)
+        git(self.root, "commit", "-qm", f"change {rel}")
+
+    def test_revert(self):
+        start = git(self.root, "rev-parse", "HEAD")
+        git(self.root, "merge", "-q", "--no-ff", "--no-edit", "wf")  # M^1 = start, M^2 = wf
+        self.assertBlocked("git revert --no-edit -m 1 HEAD")  # first parent: the workflow change
+        self.assertAllowed("git revert --no-edit -m 2 HEAD")  # second parent: no change
+        git(self.root, "reset", "-q", "--hard", start)
+        self.commit_here(".github/workflows/aiops-gates.yml", "on: pull_request\n")
+        for cmd in ("git revert --no-edit HEAD", "git revert --no-commit HEAD", "git revert main"):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(cmd)  # `main`: a revert is never "from main"
+        self.assertIn("`git revert ", self.bash("git revert --no-edit HEAD").stderr)
+        self.assertIn("aiops-gates.yml", self.bash("git revert --no-edit HEAD").stderr)
+        self.commit_here("src/app.py", "x = 5\n")
+        self.assertAllowed("git revert --no-edit HEAD")
+        self.assertBlocked("git revert --no-edit HEAD~2..HEAD")  # the range holds the workflow commit
+        self.assertAllowed("git revert --abort")
+        self.assertBlocked("git revert nosuch")
+        self.assertIn("unknown commit", self.bash("git revert nosuch").stderr)
+        self.assertBlocked("git revert --stdin")
+
+    def test_revert_lookup_fails_closed(self):
+        import subprocess
+        from unittest import mock
+
+        from sdlc_engine import guards
+
+        self.commit_here("src/app.py", "x = 5\n")
+        real = subprocess.run
+
+        def timing_out(args, *a, **kw):
+            if "--no-renames" in list(args):
+                raise subprocess.TimeoutExpired(args, kw.get("timeout") or 0)
+            return real(args, *a, **kw)
+
+        os.environ["CLAUDE_PROJECT_DIR"] = str(self.root)
+        with mock.patch("subprocess.run", timing_out):
+            out = guards.check_bash(self.hook_input("Bash", command="git revert --no-edit HEAD")) or ""
+        self.assertIn("[G-FAIL-03]", out)
+
+    def test_ref_plumbing(self):
+        for cmd in (
+            "git symbolic-ref HEAD refs/heads/other",
+            "git symbolic-ref -m why HEAD refs/heads/wf",
+            "git symbolic-ref refs/heads/feat/0001-csv-export refs/heads/other",  # the branch HEAD names
+            "git update-ref HEAD other",
+            "git update-ref --no-deref HEAD dep",
+            "git update-ref -m why HEAD lock",
+            "git update-ref refs/heads/feat/0001-csv-export other",
+            "echo x | git update-ref --stdin",
+            "git symbolic-ref HEAD refs/heads/nosuch",
+            "git update-ref HEAD nosuch",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(cmd)
+        self.assertIn("would bring in '.aiops/config.json'", self.bash("git update-ref HEAD other").stderr)
+        self.assertIn("unknown ref", self.bash("git update-ref HEAD nosuch").stderr)
+        for cmd in (
+            "git symbolic-ref HEAD",
+            "git symbolic-ref --short HEAD",
+            "git symbolic-ref -q HEAD",
+            "git symbolic-ref HEAD refs/heads/clean",
+            "git symbolic-ref HEAD refs/heads/main",
+            "git update-ref HEAD main",
+            "git update-ref refs/heads/scratch other",
+            "git update-ref refs/heads/feat/0001-csv-export origin/main",
+            "git update-ref -d refs/heads/clean",  # deletes a ref: a Known gap (0027), brings nothing in
+            "git symbolic-ref -d HEAD",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertAllowed(cmd)
+        git(self.root, "switch", "-q", "--detach")
+        self.assertAllowed("git update-ref refs/heads/feat/0001-csv-export other")  # detached: only HEAD counts
+        self.assertBlocked("git update-ref HEAD other")
+
+    def test_locked_states(self):
+        with (self.d / "intent.md").open("a") as f:
+            f.write("\nEdited after approval.\n")  # the intent gate closes: state 1, code read-only
+        for cmd in (
+            "git reset --soft HEAD~1",
+            "git revert HEAD",
+            "git symbolic-ref HEAD refs/heads/main",
+            "git update-ref HEAD main",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(cmd, "G-LOCK-03")
+        for cmd in ("git update-ref refs/heads/scratch main", "git symbolic-ref HEAD"):
+            with self.subTest(cmd=cmd):
+                self.assertAllowed(cmd)
+
+    def test_relative_paths_from_git_cwd(self):
+        """Pins S2's `_is_path` deviation: a tracked file relative to git's directory is a path, not a ref."""
+        for cmd in ("cd src && git checkout app.py", "git -C src checkout app.py"):
+            with self.subTest(cmd=cmd):
+                self.assertAllowed(cmd)
+        self.assertBlocked("cd src && git switch other")
+
+
 class CommandBound(RepoCase):
     """0025 S1 (R-2, AC-2): `engine.sh pre-bash` caps the raw command at 65,536 bytes, as received, before any
     tokenizing, in every repo; a command at the bound is decided as before."""
