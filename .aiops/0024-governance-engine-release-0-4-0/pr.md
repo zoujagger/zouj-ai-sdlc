@@ -22,7 +22,7 @@ The claims stay accurate: "fails closed", never "guarantees"; "stdlib only, no t
 
 The release:
 - `plugin.json` `version` `0.4.0`;
-- CHANGELOG `## [0.4.0] - 2026-12-05` with a lead, an **Upgrading from 0.3.0** list (no hook uses jq; python3 >= 3.9
+- CHANGELOG `## [0.4.0] - 2026-12-07` with a lead, an **Upgrading from 0.3.0** list (no hook uses jq; python3 >= 3.9
   for Read/Grep/Glob/Edit/Write, MCP deploy tools and the inner-loop hooks; the secret scan's name-ordered listing;
   0023's hardening), the positioning entry, and 0023's and 0022's entries moved; `[Unreleased]` empty; compare links;
 - the README status line (`0.4.0`, stable within 0.4.x) and four pins;
@@ -49,7 +49,7 @@ No engine, hook, skill, template, schema or config change.
 ### Risks and rollback
 - **The README pins and the scaffold's `ZOUJ_SDLC_REF` name `v0.4.0`**, which exists only once the merge commit is
   tagged; until then an install from the README, and the CI audit of a repo scaffolded from main, fail closed.
-- **The CHANGELOG date** is 2026-12-05; if the merge lands later, it's corrected in this PR first.
+- **The CHANGELOG date** is 2026-12-07 (moved from 2026-12-05 when the PR opened); if the merge lands later, it's corrected in this PR first.
 - **Review follow-ups:** the security LOW (the gates bullet now matches the threat model, with the `solo` gap linked)
   and the repeated sentence are fixed; two wording MINORs remain for a later pass (see review.md).
 - **After the merge** (at your request, once you've read the rendered README): an annotated tag `v0.4.0` on the merge

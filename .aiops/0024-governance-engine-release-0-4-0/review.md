@@ -1,7 +1,7 @@
 ---
 id: 0024
 verdict: PASS   # PASS | CHANGES_REQUESTED (the human still decides the merge)
-commit: 56c339fb0502e1c7cece9f817d4daa9244f737e4
+commit: ac5c9a03ec9f41f39e9fe973476e5f6deb50ef16
 score: 96/100
 reviewers: verifier, code-reviewer, security-reviewer
 created: 2026-12-05
@@ -35,6 +35,10 @@ stronger than the threat model allows. The release date (2026-12-05) is correcte
 The commit changes only `README.md` and the plan's Deviation log. `make check` passes (797 OK, 4 skipped), and the
 README checks hold: 34 links resolve, and the setup part is byte-equal to main's apart from the pin. `commit:` is
 re-pinned to 56c339f. The scores stay as the reviewers gave them.
+
+**Release date, at zoujagger's request (ac5c9a0, after PR #46 opened):** the CHANGELOG's `[0.4.0]` date moves
+from 2026-12-05 to 2026-12-07; nothing else changed outside `.aiops/` (deviation logged). `tests/test_cli.py::Docs` and
+`test_version_matches_changelog` pass. `commit:` is re-pinned to ac5c9a0.
 
 ## Spec conformance
 | AC | Verdict | Evidence (test, path:line) |
