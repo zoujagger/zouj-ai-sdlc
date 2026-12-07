@@ -354,7 +354,6 @@ SHELL_RUN_RE = re.compile(  # 0007 r13: a shell or source and the rest of its si
 )
 PLUGIN_DIR_RE = re.compile(r"CLAUDE_PLUGIN_ROOT|\.claude/plugins/")
 UNREADABLE_PATH_RE = re.compile(r"CLAUDE_PLUGIN_ROOT|\.claude/plugins/|[$`*?\[{]")  # the plugin's, or unreadable
-HOOK_WORD_RE = re.compile(r"\bhook\b")
 TRAILER_RE = re.compile(r"AIOps-Approval\s*:")
 FORMAT_TRAILER_RE = re.compile(r"AIOps-\S*[%$]\S*:|\w+=\S*AIOps-")  # printf 'AIOps-%s:', AIOps-$x:, m=AIOps-…
 MARKERS = r"(CLAUDECODE|CLAUDE_CODE_CHILD_SESSION)"
@@ -1174,17 +1173,20 @@ def _check_bash(data, cmd):
         return None
     hook_sh = _plugin_engine_sh(plain, cwd)
     human_only = hook_sh or any(r.search(plain) for r in ENGINE_RES) or _dynamic_engine_call(cmd, plain)
-    if not initialized(root):  # SDLC gates dormant; the safety checks run in every repo (0005, gap 2)
-        # 0007 r7/r8: the prompt hook acts here on the setup command, so a fed payload must not reach it. Only the
-        # hook-feeding forms are refused, so an unrelated project can still name the other subcommands.
-        if hook_sh or (human_only and HOOK_WORD_RE.search(plain)):
-            return _block(
-                "G-GATE-07",
-                "`sdlc approve|close|unlock|hook|legacy-approvals` are human-only (or hook-only).",
-                "stop and ask the human: they type the command or phrase in the prompt themselves "
-                "(`/zouj-ai-sdlc:setup solo|team|strict` sets up this repo), or run it in their own terminal.",
-            )
+    initialized_ = initialized(root)
+    blocked = _human_only(cmd, plain, hook_sh, human_only, initialized_)
+    if blocked:
+        return blocked
+    if not initialized_:  # SDLC gates dormant; the safety checks run in every repo (0005, gap 2)
         return _check_command(cmd, Path(cwd), root, False, "", None, False, depth=0, gates=False)
+    locked, reason, st = lock(root)
+    on_main = current_branch(root) == config(root)["main_branch"]
+    return _check_command(cmd, Path(cwd), root, locked, reason, st, on_main, depth=0)
+
+
+def _human_only(cmd, plain, hook_sh, human_only, initialized_):
+    """G-GATE-06, G-ENV-02, G-GATE-07 on the command text, in every repo (0026 R-5, ADR 0004): what they protect
+    may be another repo's gate, so where the session started says nothing about the risk."""
     if TRAILER_RE.search(plain) or (
         "AIOps-" in plain  # both alternatives need it; the scan is quadratic on one long word (0025 S17)
         and "Approval" in plain
@@ -1216,11 +1218,12 @@ def _check_bash(data, cmd):
             "`sdlc approve|close|unlock|hook|legacy-approvals` and the plugin's `hooks/engine.sh` are human-only "
             "(or hook-only).",
             "stop and ask the human: they type `Intent|Spec|Plan Approved NNNN` in the prompt, "
-            "or run the command in their own terminal.",
+            "or run the command in their own terminal."
+            if initialized_
+            else "stop and ask the human: they type the command or phrase in the prompt themselves "
+            "(`/zouj-ai-sdlc:setup solo|team|strict` sets up this repo), or run it in their own terminal.",
         )
-    locked, reason, st = lock(root)
-    on_main = current_branch(root) == config(root)["main_branch"]
-    return _check_command(cmd, Path(cwd), root, locked, reason, st, on_main, depth=0)
+    return None
 
 
 PWD_RE = re.compile(r"\$\{PWD\}|\$PWD\b|\$\(\s*pwd\s*\)|`\s*pwd\s*`|(?<![\w/])~\+")

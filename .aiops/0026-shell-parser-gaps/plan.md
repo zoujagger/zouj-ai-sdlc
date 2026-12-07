@@ -114,7 +114,7 @@ merges: resolved question 6), `_git_operands` (`:1651`), `_git_bounded` (`:2174`
 command line; S10's end-to-end probes read their payloads from files in the scratchpad.
 
 ## Steps
-- [ ] **S1**: Run the human-only text checks in every repo (R-5, ADR 0004).
+- [x] **S1**: Run the human-only text checks in every repo (R-5, ADR 0004).
   - Files:
     - `lib/sdlc_engine/guards.py` (modify) `_check_bash` (`:1164`): a helper holding today's four blocks in today's
       order, with today's texts, called after `_scaffold_elsewhere` and before the initialized check:
@@ -559,3 +559,4 @@ command line; S10's end-to-end probes read their payloads from files in the scra
 ## Deviation log
 | Date | Step | Deviation from plan | Reason | Commit |
 |---|---|---|---|---|
+| 2026-12-07 | S1 | `HOOK_WORD_RE` (`guards.py:357`) removed with the uninitialized hook-only block, its only user; without `.aiops/`, G-GATE-07's reason is now the initialized text (it names the plugin's `hooks/engine.sh`), only the procedure keeps the setup hint; `_human_only` keeps the plan's signature, `cmd` and `hook_sh` unused (`human_only` already holds `hook_sh`) | dead code once the block went; one reason text per rule id in every repo, as R-5 asks | this commit |
