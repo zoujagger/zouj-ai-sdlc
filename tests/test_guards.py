@@ -1345,11 +1345,13 @@ class ListingBound(ProtectedTree):
                 (junk / f"d{i:02}" / f"f{j:02}").write_text("")
         (self.root / ".aiops" / "config" / "protected-paths").write_text(
             "docs/CODEOWNERS ownership is human-owned\ngovernance/* org policy\na/**/b deep\nx/*/y* nested\n"
-            "*.lock lockfiles\n"
-        )
+            "*.lock lockfiles\n**/b any depth\n**/secrets.yaml secrets at any depth\n"
+        )  # 0025 S11: `**/` with no literal prefix (review round 1)
         for rel in (
             "governance/p.md", "governance/.hidden", "governance/sub/q.md", "a/b", "a/c/b", "a/c/d/b", "x/m/y1",
             "x/m/n/y2", "x/.h/y3", "z.lock", "sub/q.lock", "docs/.env", "docs/k.pem", "docs/.env.example",
+            "secrets.yaml", "deploy/secrets.yaml", "deploy/prod/secrets.yaml", "deploy/prod/eu/secrets.yaml",
+            ".hid/secrets.yaml",
         ):  # fmt: skip
             (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
             (self.root / rel).write_text("x\n")
@@ -1456,8 +1458,79 @@ class ListingBound(ProtectedTree):
                 return subprocess.CompletedProcess(args, 128, "", "fatal: not a git repository")
             return real(args, *a, **kw)
 
-        with mock.patch("subprocess.run", failing):
-            self.assertEqual(self.bash_said("rm -rf conf"), "")  # no answer from git: nothing tracked, as before
+        with mock.patch("subprocess.run", failing):  # 0025 S11: a failed lookup in a git repo blocks
+            said = self.bash_said("rm -rf conf")
+        self.assertIn("[G-FAIL-03]", said)
+        self.assertIn("'conf'", said)
+
+    def test_lookup_error_blocks(self):  # 0025 S11 (review round 1): E2BIG read as "nothing tracked" was a fail-open
+        import errno
+        import subprocess
+        import tempfile
+        from unittest import mock
+
+        from sdlc_engine import guards
+
+        (self.root / "conf").mkdir()
+        (self.root / "conf" / ".env").write_text("S=1\n")
+        (self.root / "build").mkdir(exist_ok=True)
+        git(self.root, "add", "-f", "conf/.env")
+        git(self.root, "commit", "-qm", "conf")
+        real = subprocess.run
+
+        def too_long(args, *a, **kw):
+            if "ls-files" in list(args):
+                raise OSError(errno.E2BIG, "Argument list too long")
+            return real(args, *a, **kw)
+
+        for cmd, word in (("rm -rf conf", "'conf'"), ("rm -rf build conf", "'build'")):
+            with self.subTest(cmd=cmd), mock.patch("subprocess.run", too_long):
+                said = self.bash_said(cmd)
+                self.assertIn("[G-FAIL-03]", said)
+                self.assertIn(word, said)
+                self.assertIn("a failed git lookup", said)
+        with tempfile.TemporaryDirectory() as plain:  # not a git repo: nothing tracked, 0.4.0's meaning
+            self.assertIsNone(guards._git_bounded(plain, "ls-files", "-z", "--", ".", word=".", strict=True))
+
+    def test_lookup_chunks_by_bytes(self):
+        import subprocess
+        from unittest import mock
+
+        from protected_oracle import old_contains_protected
+        from sdlc_engine import guards
+
+        base = self.root / "build" / ("p" * 250) / ("q" * 250) / ("r" * 250)
+        for i in range(300):
+            (base / f"{'s' * 200}{i:03}").mkdir(parents=True)
+            (base / f"{'s' * 200}{i:03}" / "o.txt").write_text("x\n")
+        (base / f"{'s' * 200}150" / ".env").write_text("S=1\n")
+        git(self.root, "add", "-f", "build")
+        git(self.root, "commit", "-qm", "build")
+        real, calls = subprocess.run, []
+
+        def counted(args, *a, **kw):
+            if "ls-files" in list(args):
+                calls.append(args)
+            return real(args, *a, **kw)
+
+        rel = base.relative_to(self.root)
+        with mock.patch("subprocess.run", counted):
+            said = self.bash_said(f"rm -rf {rel}/s*")
+        self.assertGreater(len(calls), 1)
+        for c in calls:
+            self.assertLessEqual(sum(len(a.encode()) + 1 for a in c), guards.LS_FILES_BYTES + 200, c[:4])
+        targets = sorted(str(p.relative_to(self.root)) for p in base.iterdir())
+        want = next(r for r in (old_contains_protected(self.root, t, self.root) for t in targets) if r)
+        self.assertIn("[G-FILE-05]", said)
+        self.assertIn(want, said)
+
+    def test_prefixless_double_star_untracked(self):
+        (self.root / ".aiops" / "config" / "protected-paths").write_text("**/secrets.yaml secrets at any depth\n")
+        (self.root / "deploy" / "prod").mkdir(parents=True)
+        (self.root / "deploy" / "prod" / "secrets.yaml").write_text("k: v\n")
+        said = self.bash_said("find . -name secrets.yaml -delete")
+        self.assertIn("[G-FILE-05]", said)
+        self.assertIn("deploy/prod/secrets.yaml", said)
 
 
 class EverydayCommands(RepoCase):
