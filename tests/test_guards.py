@@ -2935,7 +2935,7 @@ class ExpansionBound(RepoCase):
                 self.assertIn("1,024 brace alternatives", got[0])
         ten = self.decide_child("echo x > " + "{a,b}" * 10)  # 1,024 alternatives: at the cap, allowed
         twenty = self.decide_child("echo x > " + "{a,b}" * 20)
-        self.assertNotIn("[G-FAIL", ten[0])
+        self.assertNotIn("brace alternatives", ten[0])  # at the cap; its 1,024 targets may still meet the deadline
         self.assertLessEqual(twenty[1], 3 * max(ten[1], 0.05), "the cost grows with the groups past the cap")
 
     def test_brace_explosion_blocks_initialized(self):

@@ -995,7 +995,7 @@ SPACE_RUN_RE = re.compile(r"\s+")  # greedy from each start, no backtracking: li
 
 
 def _fold_newline_run(m):
-    """A whitespace run with three or more newlines keeps what comes before its first and after its last, with two
+    r"""A whitespace run with three or more newlines keeps what comes before its first and after its last, with two
     newlines between: a single `\s` crosses neither, `\s+` crosses both, so no pattern reads them differently."""
     run = m.group()
     first, last = run.find("\n"), run.rfind("\n")
@@ -1022,6 +1022,7 @@ def check_bash(data):
             "split the command, or write long content to a file with the Write tool first.",
         )  # fmt: skip
     token = _DEADLINE.set(secret_scan._now() + secret_scan.SCAN_SECONDS)  # pre-bash's own 5 s (0025 R-1)
+    dirs_token = _PATH_DIRS.set({})
     try:
         return _check_bash(data, cmd)
     except errors.ScanBounded as e:
@@ -1032,6 +1033,7 @@ def check_bash(data):
             secret_scan.BOUNDED_PROCEDURE,
         )
     finally:
+        _PATH_DIRS.reset(dirs_token)
         _DEADLINE.reset(token)
 
 
@@ -1104,15 +1106,28 @@ VAR_RE = re.compile(r"\$\{(\w+)\}|\$(\w+)")
 DECLARERS = {"export", "declare", "typeset", "local", "readonly"}
 
 
-def _braces(word):
-    """Bash brace expansion of `{a,b}` lists, innermost first (a superset is fine here; `${…}` is left alone)."""
-    m = BRACE_RE.search(word)
-    if not m:
-        return [word]
-    out = []
-    for alt in m.group(1).split(","):
-        out += [w for w in _braces(word[: m.start()] + alt + word[m.end() :]) if w not in out]
-    return out
+BRACE_LIMIT = f"{secret_scan.SCAN_ENTRIES:,} brace alternatives"
+
+
+def _braces(word, budget=None, deadline=None, name=None):
+    """Bash brace expansion of `{a,b}` lists, innermost first (a superset is fine here; `${…}` is left alone), in
+    0.4.0's order. Bounded (0025 S10): past `budget` alternatives (1,024, duplicates counted) or the deadline, read
+    per alternative, ScanBounded names `name` (default `word`): the alternatives multiply with the groups."""
+    budget = secret_scan.SCAN_ENTRIES if budget is None else budget
+    name = word if name is None else name
+    out, stack, leaves = {}, [word], 0
+    while stack:  # depth first, first alternative first: the recursive version's order, without its recursion
+        secret_scan._check_time(deadline, name)
+        w = stack.pop()
+        m = BRACE_RE.search(w)
+        if not m:
+            leaves += 1
+            if leaves > budget:
+                raise errors.ScanBounded(name, BRACE_LIMIT)
+            out.setdefault(w)  # the first occurrence keeps its place
+            continue
+        stack += [w[: m.start()] + alt + w[m.end() :] for alt in reversed(m.group(1).split(","))]
+    return list(out)
 
 
 HOME_VAR_RE = re.compile(r"\$\{(HOME|XDG_CONFIG_HOME)\}|\$(HOME|XDG_CONFIG_HOME)\b")
@@ -1131,7 +1146,7 @@ def _expand(target, cwd):
     )
     target = os.path.expanduser(target) if target.startswith("~") and not target.startswith("~+") else target
     word = target  # what a G-FAIL-03 names: the word after its variables, before its braces
-    for t in _braces(PWD_RE.sub(lambda _m: str(cwd), target)):
+    for t in _braces(PWD_RE.sub(lambda _m: str(cwd), target), deadline=_deadline(), name=word):
         if not GLOB_CHARS.search(t):
             out.append(t)
             continue
@@ -1732,11 +1747,20 @@ def _secret_template(rel):
     return name in (".env.example", ".env.sample", ".env.template") or name.endswith(".pub")
 
 
+_PATH_DIRS = contextvars.ContextVar("_PATH_DIRS", default=None)  # {PATH: dirs}, one per pre-bash call (0025 S10)
+
+
 def _writable_path_dirs():
+    cache = _PATH_DIRS.get()
+    path = os.environ.get("PATH", "")
+    if cache is not None and path in cache:  # an access() and a realpath per PATH entry: once per call, not per target
+        return list(cache[path])
     out = []
-    for d in os.environ.get("PATH", "").split(os.pathsep):
+    for d in path.split(os.pathsep):
         if d and os.path.isabs(d) and os.access(d, os.W_OK):
             out.append(os.path.realpath(d))
+    if cache is not None:
+        cache[path] = tuple(out)
     return out
 
 
@@ -2085,6 +2109,7 @@ def _dir_rel(root, target, cwd):
     return None, (rel if p.is_dir() else None)
 
 
+SUBSTITUTED_LIMIT = f"{MAX_COMMAND_BYTES:,} bytes of substituted variables"
 PATHSPEC_MAGIC_RE = re.compile(r"[*?\[]|^:")
 LS_FILES_CHUNK = secret_scan.SCAN_ENTRIES  # one glob's expansion fits in one lookup (0025 S4)
 
@@ -2150,6 +2175,9 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
         words, redirs = (
             [VAR_RE.sub(lambda m: assigned.get(m[1] or m[2], m[0]), w) for w in ws] for ws in (words, redirs)
         )
+        for w in words + redirs:  # `d=$d$d` doubles a word per segment (0025 S10): no word outgrows the command cap
+            if len(w) > MAX_COMMAND_BYTES:
+                raise errors.ScanBounded(w[:80], SUBSTITUTED_LIMIT)
         extra_targets, prior_written = [], set(written)  # only earlier segments count for time of check
         seg_tar_env = any(w.startswith("TAR_OPTIONS=") for w in words)
         for w in words:  # GIT_EDITOR=… git commit: the variable runs a command
@@ -2290,6 +2318,7 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
         if gates:
             judged = []
             for t in (e for t in delete_targets(words) for e in _expand(_via_links(t, cwd, links), cwd)):
+                secret_scan._check_time(_deadline(), t)  # per target, after its walk (0025 S10)
                 rel = _rel(root, t, cwd)
                 if rel is not None and (_aiops_protected(rel) or rel == ".git" or rel.startswith(".git/")):
                     continue  # the .aiops / .git rules below name it more precisely
@@ -2297,6 +2326,7 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
             dir_rels = [r for r in (_dir_rel(root, t, cwd)[1] for t in judged) if r is not None]
             tracked = _tracked_under(root, dir_rels) if len(dir_rels) > 1 else None  # one lookup per segment
             for t in judged:
+                secret_scan._check_time(_deadline(), t)
                 hit = _contains_protected(root, t, cwd, tracked)
                 if hit and words[0] == "find" and _find_negated(words[1:]):
                     return _block(
@@ -2326,6 +2356,7 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
         if words:
             targets += [_via_links(d, cwd, links) for d in _extract_dirs(Path(words[0]).name, words[1:])]
         for t in targets:
+            secret_scan._check_time(_deadline(), t)  # per target, after its walk (0025 S10)
             if t.startswith("/dev/"):
                 continue
             if _in_plugin(t, cwd, root):
