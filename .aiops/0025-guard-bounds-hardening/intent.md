@@ -48,8 +48,8 @@ lets the call through, with every rule of that hook.
 - **No command can make guard-bash or `engine.sh pre-bash` parse for longer than the hook timeout.** The raw command
   is capped at 65,536 bytes before any tokenizing, in both, and the heredoc pre-pass is linear, with a growth test.
 - **`ancestor_hit` is bounded by entries as well as time**, with a listing-order test for Grep and Glob.
-- **Every test in the suite runs and checks something on every host:** no permanently skipped test, no absolute
-  timing ceiling a slow host fails.
+- **Every test in the suite runs and checks something on every host:** `test_constants_are_the_scripts_values` is
+  deleted (its script is gone), and `test_regex_growth_is_bounded` loses its absolute 0.5 s ceiling.
 - `docs/architecture.md` (Known gaps, the cap's description) and the CHANGELOG say what the bounds now cover, and
   the entries this intent closes leave Known gaps.
 
@@ -67,6 +67,8 @@ lets the call through, with every rule of that hook.
   commands (`rm -rf build/*`, `ls src/**/*.py`, a normal heredoc).
 - The bounds stay inside Claude Code's hook timeout with margin, on top of the existing 10 s list deadline.
 - Growth tests compare sizes (a ratio per doubling), never an absolute time.
+- Released as **0.4.1**: no runtime requirement and no CLI, hook or config interface changes. Only commands past the
+  new bounds are refused, and each refusal names the bound.
 
 ## Out of scope
 - **The 0006 parser gaps** (branch `feat/0006-parser-gaps`, all still open on main after 0023): git plumbing
@@ -76,10 +78,14 @@ lets the call through, with every rule of that hook.
   repos without `.aiops/`. They're coverage gaps, not bounds: **next parser intent**, starting from that draft.
 - The shell scan's template and link handling, and the two pattern matchers (Known gaps, 0023): later intents.
 - The wording pass of 0024's follow-up 3.
+- The `null` `command` allowance (0023 follow-up 3): kept, by the human's decision.
 - Interpreter forms (`python -c`) and anything static parsing can't see.
 
 ## Open questions
-- [ ] 0023 follow-up 3: keep the `null` `command` allowance, or make it `G-FAIL-02` here? (zoujagger)
-- [ ] `test_constants_are_the_scripts_values`: delete it, or re-point it at the recorded guard corpus? (zoujagger)
-- [ ] Release: 0.4.1 (bounds only) or 0.5.0 (the guards refuse calls they used to let through, as 0.3.0's reason)?
-  (zoujagger)
+- [x] 0023 follow-up 3, the `null` `command`: **kept as is**, an empty no-op that's allowed (zoujagger, 2026-12-07,
+  confirming the 0023 decision). Out of scope here.
+- [x] `test_constants_are_the_scripts_values`: **deleted**, since its target, the bash `guard-bash.sh`, is gone. The
+  recorded guard corpus and `test_regexes_equal_bash` already cover what it checked, so nothing moves to the corpus
+  (zoujagger, 2026-12-07).
+- [x] Release: **0.4.1**, a security and DoS hardening patch with no runtime or API breaking change (zoujagger,
+  2026-12-07).
