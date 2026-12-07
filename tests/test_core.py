@@ -2755,6 +2755,53 @@ class Prescan(unittest.TestCase):
                     self.assertEqual(len({out[s][k][1] for s in range(len(self.SIZES))}), 1, [r[k] for r in out])
 
 
+class Hygiene(unittest.TestCase):
+    """0025 S6 (R-7, AC-5): every test runs and checks something on every host. A skip is allowed only for a host
+    that can't run the case (no /proc, running as root, no make, not a git checkout with main), and no growth test
+    asserts an absolute time."""
+
+    ALLOWED_SKIPS = {  # the reason a skip gives: each names a host condition
+        "no /proc",
+        "needs /proc",
+        "ROOT_SKIP",  # running as root: mode-000 files are readable
+        "make not installed",
+        "not a git checkout with main",
+    }
+
+    @staticmethod
+    def skips():
+        """(file, line, reason) for every skipTest, skipIf and skipUnless call in tests/*.py, found by ast."""
+        import warnings
+
+        out = []
+        for f in sorted((ROOT / "tests").glob("*.py")):
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", SyntaxWarning)
+                tree = ast.parse(f.read_text())
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call):
+                    continue
+                fn = node.func
+                name = fn.attr if isinstance(fn, ast.Attribute) else fn.id if isinstance(fn, ast.Name) else ""
+                if name not in ("skipTest", "skipIf", "skipUnless"):
+                    continue
+                arg = node.args[0 if name == "skipTest" else 1] if len(node.args) > (0 if name == "skipTest" else 1) else None
+                reason = arg.value if isinstance(arg, ast.Constant) else arg.id if isinstance(arg, ast.Name) else ast.dump(arg)
+                out.append((f.name, node.lineno, reason))
+        return out
+
+    def test_no_unconditional_skip(self):
+        found = self.skips()
+        self.assertGreater(len(found), 5)  # the scan sees the host skips
+        self.assertEqual([s for s in found if s[2] not in self.ALLOWED_SKIPS], [])
+
+    def test_no_absolute_ceiling_in_growth_tests(self):
+        import inspect
+
+        src = inspect.getsource(BashRule.test_regex_growth_is_bounded)
+        self.assertNotIn("0.5", src)
+
+
 import test_shell_hooks as tsh  # noqa: E402 - the InnerLoop fixture and today's messages, not its tests
 
 
