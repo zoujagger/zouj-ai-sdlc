@@ -1186,7 +1186,10 @@ def _check_bash(data, cmd):
             )
         return _check_command(cmd, Path(cwd), root, False, "", None, False, depth=0, gates=False)
     if TRAILER_RE.search(plain) or (
-        FORMAT_TRAILER_RE.search(plain) and "Approval" in plain and re.search(r"\bgit\b", plain)
+        "AIOps-" in plain  # both alternatives need it; the scan is quadratic on one long word (0025 S17)
+        and "Approval" in plain
+        and re.search(r"\bgit\b", plain)
+        and FORMAT_TRAILER_RE.search(plain)
     ):  # also printf- or variable-built
         return _block(
             "G-GATE-06",
