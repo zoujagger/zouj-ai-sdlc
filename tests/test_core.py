@@ -876,6 +876,25 @@ class ScanBounds(unittest.TestCase):
         self.assertRule(d, "G-FAIL-03")
         self.assertIn("65,536 directory entries", d.reason)
 
+    def test_walk_names_its_budget(self):
+        """0025 S12 (review round 1): `_walk` names the limit it was given, the listing's 65,536 entries when the gate
+        guard walks a protected glob with LIST_ENTRIES, not always the glob's 1,024."""
+        from unittest import mock
+
+        from sdlc_engine.core import errors
+
+        ss = self.scan()
+        root = self.home / "wide"
+        root.mkdir()
+        for i in range(1100):
+            (root / f"f{i:04}").write_text("")
+        with self.assertRaises(errors.ScanBounded) as e:
+            ss._walk(str(root / "*"), ss.SCAN_ENTRIES)
+        self.assertEqual(e.exception.limit, "1,024 directory entries")
+        with mock.patch.object(ss, "LIST_ENTRIES", 1000), self.assertRaises(errors.ScanBounded) as e:
+            ss._walk(str(root / "*"), ss.LIST_ENTRIES)
+        self.assertEqual(e.exception.limit, "1,000 directory entries")
+
 
 class Adapter(unittest.TestCase):
     """S7 (AC-2, AC-3): the Claude Code adapter: hook JSON → ToolCall → decide() → exit status and stderr. 0023 S7

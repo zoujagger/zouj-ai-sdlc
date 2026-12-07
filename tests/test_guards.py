@@ -2835,6 +2835,93 @@ class CommandBound(RepoCase):
         shutil.rmtree(self.root / ".aiops")
         self.run_cases()
 
+    def test_newline_fold_keeps_decisions(self):
+        """0025 S12 (review round 1): S2's fold of a newline run to two changes no decision of the gate guard; the
+        same commands with the run kept (the fold patched out) are decided the same way."""
+        from unittest import mock
+
+        from sdlc_engine import guards
+
+        self.to_execution()
+        os.environ["CLAUDE_PROJECT_DIR"] = str(self.root)
+        cmds = (
+            "unset\n\n\nCLAUDECODE", "bash\n\n\n\n./hooks/engine.sh prompt", "cat <<EOF\n\n\n\nx\nEOF",
+            "cd src\n\n\n\nrm -rf .aiops", "echo a\n\n\n\n\nsdlc approve 0001 plan", "ls\n \n\t\n\nls",
+            "env -i\n\n\nls", "x\n\n\n\nsdlc hook prompt",
+        )  # fmt: skip
+        blocked = 0
+        for cmd in cmds:
+            with self.subTest(cmd=cmd):
+                folded = guards.check_bash(self.hook_input("Bash", command=cmd)) or ""
+                with mock.patch.object(guards, "_fold_newline_run", lambda m: m.group()):
+                    kept = guards.check_bash(self.hook_input("Bash", command=cmd)) or ""
+                self.assertEqual(folded, kept)
+                blocked += bool(folded)
+        self.assertGreaterEqual(blocked, 3)  # the pin compares blocks, not only allows
+
+
+class PatchBound(RepoCase):
+    """0025 S12 (review round 1, MEDIUM): the gate guard reads a patch file within 1 MiB, refuses a header path over
+    4,096 bytes or 256 components, and reads the call's deadline per strip level: a slow patch can no longer hold
+    pre-bash past the hook timeout and let a second `git apply` into `.aiops/` through."""
+
+    def setUp(self):
+        super().setUp()
+        self.to_execution()
+        os.environ["CLAUDE_PROJECT_DIR"] = str(self.root)
+
+    def decide(self, cmd):
+        from sdlc_engine import guards
+
+        return guards.check_bash(self.hook_input("Bash", command=cmd)) or ""
+
+    def test_patch_file_cap(self):
+        (self.root / "big.patch").write_text("--- a/src/app.py\n+++ b/src/app.py\n" + "+x\n" * 400000)
+        (self.root / "ok.patch").write_text("--- a/src/app.py\n+++ b/src/app.py\n+x\n")
+        for cmd in ("git apply big.patch", "patch -p1 -i big.patch", "git am big.patch"):
+            with self.subTest(cmd=cmd):
+                said = self.decide(cmd)
+                self.assertIn("[G-FAIL-03]", said)
+                self.assertIn("'big.patch'", said)
+                self.assertIn("1 MiB", said)
+        self.assertEqual(self.decide("git apply ok.patch"), "")
+
+    def test_patch_header_path_cap(self):
+        from unittest import mock
+
+        from helpers import LockWork
+        from sdlc_engine import guards
+
+        (self.root / "long.patch").write_text(f"--- a/{'x' * 250}/{'y' * 4000}\n+++ b/src/app.py\n")
+        (self.root / "deep.patch").write_text(f"--- a/{'d/' * 300}f\n+++ b/src/app.py\n")
+        for cmd in ("git apply long.patch", "git apply deep.patch"):
+            with self.subTest(cmd=cmd):
+                said = self.decide(cmd)
+                self.assertIn("[G-FAIL-03]", said)
+                self.assertIn("4,096 bytes or 256 components", said)
+        (self.root / "many.patch").write_text("".join(f"--- a/src/f{i}.py\n+++ b/src/f{i}.py\n" for i in range(50)))
+        real = guards._rel
+
+        def slow(*a, **kw):  # each resolution costs a second on the fake clock
+            now[0] += 1.0
+            return real(*a, **kw)
+
+        now, stack = LockWork.fake_clock()
+        with stack, mock.patch.object(guards, "_rel", slow):
+            said = self.decide("git apply many.patch")
+        self.assertIn("[G-FAIL-03]", said)
+        self.assertIn("after 5 s", said)
+
+    def test_patch_then_aiops(self):
+        slow = "".join(f"--- a/{'/'.join(['x'] * 2000)}{i}\n+++ b/src/app.py\n" for i in range(30))
+        (self.root / "slow.patch").write_text(slow)
+        (self.root / "aiops.patch").write_text(
+            "--- a/.aiops/0001-csv-export/plan.md\n+++ b/.aiops/0001-csv-export/plan.md\n"
+        )
+        got = ExpansionBound.decide_child(self, "git apply slow.patch; git apply aiops.patch")
+        self.assertIsNotNone(got, "pre-bash still ran after 30 s")
+        self.assertRegex(got[0], r"\[G-(FAIL-03|ART-06)\]")
+
 
 class _ClockedScandir:
     """os.scandir that moves a fake clock `step` seconds per entry it yields (0025 S3)."""
