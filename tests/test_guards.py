@@ -3202,10 +3202,12 @@ print(json.dumps([said, time.monotonic() - t]))
         self.assertEqual(got, [main])
 
     def test_cli_backstop(self):
+        """The backstop ends the process during one C call that holds the GIL (a catastrophic regex), which neither
+        SIGALRM nor a Python thread can interrupt; exit 1, which engine.sh reads as G-FAIL-04 (0025 S16)."""
         code = (
-            "import sys, threading, time; sys.path.insert(0, sys.argv[1]); from sdlc_engine import cli\n"
+            "import re, sys; sys.path.insert(0, sys.argv[1]); from sdlc_engine import cli\n"
             "cli._arm_backstop(0.5)\n"
-            "while True:\n    time.sleep(0.01)\n"
+            "re.match(r'(a|a)*b', 'a' * 60)\n"
         )
         import time
 
@@ -3213,8 +3215,14 @@ print(json.dumps([said, time.monotonic() - t]))
         r = self.child("backstop", code=code)
         self.assertIsNotNone(r, "the backstop never fired")
         self.assertLess(time.monotonic() - t, 10)
-        self.assertEqual(r.returncode, 2, r.stderr[-500:])
-        self.assertIn("[G-FAIL-03]", r.stderr)
+        self.assertEqual(r.returncode, 1, r.stderr[-500:])
+        self.assertIn("Timeout", r.stderr)
+        code = (
+            "import sys, time; sys.path.insert(0, sys.argv[1]); from sdlc_engine import cli\n"
+            "b = cli._arm_backstop(0.5); b.cancel(); time.sleep(1.5); print('alive')\n"
+        )
+        r = self.child("cancelled", code=code)
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "alive"), r.stderr[-500:])
 
 
 class PathCap(RepoCase):

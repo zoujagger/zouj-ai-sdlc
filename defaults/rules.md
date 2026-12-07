@@ -274,8 +274,9 @@ so does a failed git lookup in a git work tree. Its brace expansion stops after 
 65,536 bytes once a word's variables are substituted), and a patch file it reads for `git apply`/`am` or `patch` stops
 at 1 MiB, or at a path over 4,096 bytes or 256 components, or past 1,024 `-d`/`-i` values. It resolves no path of
 4,096 bytes or more ("4,096 bytes per path"), and a filtered `find` takes at most 1,024 name and path tests ("1,024 find
-tests"). Over all of it, a wall-clock watchdog ends every pre-bash call at 10 s ("10 s per call"), and the hook process
-ends itself at 12 s if the watchdog can't fire.
+tests", both its checks). A call's substituted variables stop at 1 MiB, a `cd` whose cwd would reach 4,096 bytes
+blocks, and more than 1,024 `engine.sh` mentions block ("1,024 engine.sh mentions"). Over all of it, a wall-clock watchdog ends every pre-bash call at 10 s ("10 s per call"), and the hook process
+ends itself at 12 s if the watchdog can't fire (one long C call): exit 1, which `engine.sh` blocks as `G-FAIL-04`.
 Instead: narrow the glob or the search path, or name the files; for a list, tell the human so they fix or restore it.
 
 ## G-FAIL-04

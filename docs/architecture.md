@@ -91,8 +91,12 @@ flowchart LR
   (`git apply`/`am`, `patch`) is read within 1 MiB, a header path over 4,096 bytes or 256 components blocks, and each
   strip level and each `-d`/`-i` value (at most 1,024) reads the deadline. No path of 4,096 bytes or more is resolved
   ("4,096 bytes per path": every `realpath`/`resolve` in `guards.py` goes through the check), a filtered `find` takes
-  at most 1,024 name and path tests ("1,024 find tests") and reads the deadline per `.aiops` entry, and a command
-  segment's substituted variables total at most 65,536 bytes. Two of these refusals are stricter than 0.4.0 on real
+  at most 1,024 name and path tests ("1,024 find tests", in both its checks) and reads the deadline per protected
+  file and per `.aiops` entry, a command segment's substituted variables total at most 65,536 bytes and a call's
+  1 MiB ("1 MiB of substituted variables per call", nested readings included), every segment after the first
+  reads the deadline, a `cd`/`pushd` whose cwd would reach 4,096 bytes blocks before the join, and the hook-feeding
+  check reads every `cd` once (a forward pass each mention bisects), the deadline per mention, and at most 1,024
+  `engine.sh` mentions ("1,024 engine.sh mentions", in every repo). Two of these refusals are stricter than 0.4.0 on real
   trees: a project `**/x` protected glob walks the whole work tree, `node_modules` included, and blocks past 65,536
   entries; a patch file over 1 MiB is refused. One 5 s deadline covers each pre-bash call, nested readings (`bash -c`, `eval`)
   included; past any of these bounds it blocks with `G-FAIL-03` naming the word, glob or path, and a git lookup that
@@ -101,8 +105,8 @@ flowchart LR
   thread, raising a `BaseException` that no `except Exception` swallows, a child process killed with it; the timer and
   handler it found are restored) and blocks with `G-FAIL-03` "10 s per call", whatever loop was running. Its limit:
   one C call (a regex within the quadratic residual) delays it until that call returns, so `sdlc hook pre-bash` also
-  arms a 12 s backstop (a daemon timer that writes the block and exits 2), which also covers a call off the main
-  thread.
+  arms a 12 s backstop: `faulthandler.dump_traceback_later`, a C thread that needs no GIL, so it fires during that
+  call too, writes "Timeout" and the stack and exits 1, which `engine.sh` blocks as `G-FAIL-04`.
 - **Same decisions.** `tests/fixtures/guard-corpus.json`, recorded from the bash guards before each move (0022's 217
   calls, then guard-bash, guard-deploy and guard-tests: 911 in all), replays through the adapters with the same exit
   status, rule id and message, or a stricter one logged in the intent's plan (`CHANGELOG.md`).

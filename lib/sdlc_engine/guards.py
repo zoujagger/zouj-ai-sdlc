@@ -8,6 +8,7 @@ Rules (only in repos initialized with `.aiops/`):
   * Always: no shell writes to artifacts or `.aiops/config|state`, no forged approvals, no merging into main.
 """
 
+import bisect
 import contextvars
 import fnmatch
 import os
@@ -374,6 +375,10 @@ ENV_RES = (
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "fish", "ash", "mksh", "yash", "csh", "tcsh"}
 
 
+ENGINE_MENTIONS = 1024
+ENGINE_MENTIONS_LIMIT = f"{ENGINE_MENTIONS:,} engine.sh mentions"
+
+
 def _plugin_engine_sh(plain, cwd):
     """True when the command may run the plugin's hooks/engine.sh (0007 r8-r12). It fails closed. A script run with
     an engine event as its first argument (`prompt`, `pre-bash`, …), or named engine.sh, runs only when its path is
@@ -387,21 +392,56 @@ def _plugin_engine_sh(plain, cwd):
     except OSError:
         ours = None
     home = str(Path.home())
+    if plain.count("engine.sh") > ENGINE_MENTIONS:  # 0025 S16: each mention resolves a path
+        raise errors.ScanBounded("engine.sh", ENGINE_MENTIONS_LIMIT)
+    cds, ends, bases, elsewhere = [], [], [Path(cwd)], []  # read on the first mention, once (0025 S16): one forward
+    # pass over the cds, bases[k] the directory after the first k (None once one is unknown), extended on demand
+
+    def step(base, c):
+        """The directory after cd/pushd/popd `c` from `base`; None when the parser can't know it."""
+        if base is None:
+            return None
+        args = [w for w in c.group("args").split() if w != "--" and not CD_OPTION_RE.match(w)]
+        args = [w for w in args if not re.match(r"^[0-9]*[<>]", w) and w not in ("/dev/null",)]
+        if c.group("cmd") == "popd" or not args or args[0].startswith(("-", "+")):
+            return None  # back to a directory the parser didn't see
+        d = re.sub(r"^\$(HOME\b|\{HOME\})", lambda _: home, args[0])
+        if UNREADABLE_PATH_RE.search(d):
+            return None
+        try:
+            d = Path(d).expanduser()
+        except RuntimeError:  # an unknown ~user
+            return None
+        if len(os.fsencode(str(base))) + 1 + len(os.fsencode(str(d))) >= PATH_BYTES:
+            raise errors.ScanBounded(args[0][:80], PATH_LIMIT)
+        return base / d
+
+    def base_at(start):
+        """The directory a mention at `start` runs in: every cd that ends before it, as `plain[:start]` reads them."""
+        if not elsewhere:
+            cds.extend(DIR_CMD_RE.finditer(plain))
+            ends.extend(c.end() for c in cds)
+            elsewhere.append(bool(DIR_ELSEWHERE_RE.search(plain)))
+        k = bisect.bisect_right(ends, start)
+        while len(bases) <= k:
+            bases.append(step(bases[-1], cds[len(bases) - 1]))
+        base = bases[k]
+        if k < len(cds) and cds[k].start() < start:  # a cd cut by the mention: read as plain[:start] reads it
+            cut = DIR_CMD_RE.match(plain, cds[k].start(), start)
+            if cut:
+                base = step(base, cut)
+        return base
 
     def ours_or_unreadable(path, start):
-        if DIR_ELSEWHERE_RE.search(plain) or UNREADABLE_PATH_RE.search(path):
+        secret_scan._check_time(_deadline(), path)  # per mention (0025 S16)
+        if UNREADABLE_PATH_RE.search(path):
             return True
-        base = Path(cwd)
         try:
-            for c in DIR_CMD_RE.finditer(plain[:start]):
-                args = [w for w in c.group("args").split() if w != "--" and not CD_OPTION_RE.match(w)]
-                args = [w for w in args if not re.match(r"^[0-9]*[<>]", w) and w not in ("/dev/null",)]
-                if c.group("cmd") == "popd" or not args or args[0].startswith(("-", "+")):
-                    return True  # back to a directory the parser didn't see
-                d = re.sub(r"^\$(HOME\b|\{HOME\})", lambda _: home, args[0])
-                if UNREADABLE_PATH_RE.search(d):
-                    return True
-                base = base / Path(d).expanduser()
+            base = base_at(start)
+            if elsewhere[0]:  # CDPATH, env -C: a directory the parser can't follow
+                return True
+            if base is None:
+                return True
             target = _resolved(base / Path(path).expanduser())
             return target == ours_path or not target.is_file() or same_as_ours(target)
         except (OSError, RuntimeError):  # an unknown ~user, an unreadable file: refuse as the plugin's
@@ -1105,6 +1145,7 @@ def _check_bash_bounded(data):
         )  # fmt: skip
     token = _DEADLINE.set(secret_scan._now() + secret_scan.SCAN_SECONDS)  # pre-bash's own 5 s (0025 R-1)
     dirs_token = _PATH_DIRS.set({})
+    subst_token = _SUBSTITUTED.set([0])
     try:
         return _check_bash(data, cmd)
     except errors.ScanBounded as e:
@@ -1115,6 +1156,7 @@ def _check_bash_bounded(data):
             secret_scan.BOUNDED_PROCEDURE,
         )
     finally:
+        _SUBSTITUTED.reset(subst_token)
         _PATH_DIRS.reset(dirs_token)
         _DEADLINE.reset(token)
 
@@ -1862,6 +1904,9 @@ def _secret_template(rel):
     return name in (".env.example", ".env.sample", ".env.template") or name.endswith(".pub")
 
 
+_SUBSTITUTED = contextvars.ContextVar("_SUBSTITUTED", default=None)  # [bytes added], one per pre-bash call (0025 S16)
+SUBSTITUTED_CALL_BYTES = 1 << 20
+SUBSTITUTED_CALL_LIMIT = "1 MiB of substituted variables per call"
 _PATH_DIRS = contextvars.ContextVar("_PATH_DIRS", default=None)  # {PATH: dirs}, one per pre-bash call (0025 S10)
 
 
@@ -2108,12 +2153,16 @@ def _find_only_empty_dirs(args):
 
 
 def _find_name_filters(args):
-    """[(test, pattern)] for -name/-iname/-path/-ipath/-wholename tests."""
-    return [
+    """[(test, pattern)] for -name/-iname/-path/-ipath/-wholename tests; more than FIND_TESTS block (0025 S16: both
+    find checks match every test against every entry)."""
+    tests = [
         (a, args[i + 1])
         for i, a in enumerate(args[:-1])
         if a in ("-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename")
     ]
+    if len(tests) > FIND_TESTS:
+        raise errors.ScanBounded(" ".join(args)[:80], FIND_TESTS_LIMIT)
+    return tests
 
 
 GIT_FAILED = "a failed git lookup"
@@ -2184,8 +2233,8 @@ def _find_hits_protected(args, cwd, root):
     """A filtered find that deletes: the first protected file under its roots that a name/path test would reach."""
     if not _find_deletes(args) or _find_negated(args):  # negated tests: delete_targets judges the tree
         return None
-    tests = _find_name_filters(args)
-    for r in _find_roots(args):
+    tests = [(t, pat.lower() if t.startswith("-i") else pat, t.startswith("-i")) for t, pat in _find_name_filters(args)]
+    for r in _find_roots(args):  # each -i* pattern lowered once, outside the file loop (0025 S16)
         rel = _rel(root, r, cwd)
         if rel is None:
             continue
@@ -2197,9 +2246,8 @@ def _find_hits_protected(args, cwd, root):
             if str(p) != "." and str(p).startswith(rel.rstrip("/")) or (rel in ("", ".") and str(p) != ".")
         }  # `-name .github -exec rm -rf`: the directories too
         for f in files + sorted(str(d) for d in dirs):
-            for t, pat in tests:
-                ci = t.startswith("-i")
-                pat = pat.lower() if ci else pat  # _fnmatch takes the pattern lowered (0025 S14)
+            secret_scan._check_time(_deadline(), f)  # per file (0025 S16)
+            for t, pat, ci in tests:
                 subject = f.rsplit("/", 1)[-1] if t in ("-name", "-iname") else f"./{f}"
                 if _fnmatch(subject, pat, ci) or (t not in ("-name", "-iname") and _fnmatch(f, pat, ci)):
                     return f
@@ -2304,13 +2352,16 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
     of signing keys, and nesting."""
     assigned = {}
     dirstack, links, written, refs_moved, sticky_config_env, opaque = [], {}, set(), False, False, False
-    tar_env = False
+    tar_env, seen_segment = False, False
     start_cwd = cwd
     for words, redirs in scoped_segments(tokenize(PWD_RE.sub(lambda _m: shlex.quote(str(cwd)), cmd))):
         if redirs is None:  # subshell scopes are not applied: cd and assignments persist, as on main (a `)`
             if words == RESET:  # bash keeps inside a word fooled every scoped reading; 0005 review round 9).
                 cwd, dirstack, assigned, links = start_cwd, [], {}, {}  # A new reading starts afresh: state that
             continue  # weakens a check is reset, state that only adds blocks persists
+        if seen_segment:  # every later segment (0025 S16); the first comes straight after the regex pass, whose
+            secret_scan._check_time(_deadline(), " ".join(words)[:80] or "cd")  # residual cost isn't a chain's
+        seen_segment = True
         config_env = sticky_config_env or any(GIT_CONFIG_ENV_RE.match(w) for w in words)
         total = 0  # `d=$d$d` doubles a word per segment (0025 S10): a segment's words stay within the command cap,
 
@@ -2320,6 +2371,11 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                 out = w
             else:
                 out = VAR_RE.sub(lambda m: assigned.get(m[1] or m[2], m[0]), w)
+                call = _SUBSTITUTED.get()  # across segments and nested readings too (0025 S16)
+                if call is not None and len(out) > len(w):
+                    call[0] += len(out.encode("utf-8", "surrogatepass")) - len(w.encode("utf-8", "surrogatepass"))
+                    if call[0] > SUBSTITUTED_CALL_BYTES:
+                        raise errors.ScanBounded(out[:80], SUBSTITUTED_CALL_LIMIT)
             total += len(out.encode("utf-8", "surrogatepass"))
             if total > MAX_COMMAND_BYTES:
                 raise errors.ScanBounded(out[:80], SUBSTITUTED_LIMIT)
@@ -2349,6 +2405,8 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
         words = _strip_prefix(words)
         if words and words[0] in ("cd", "pushd"):
             dest = next((a for a in words[1:] if not a.startswith("-")), "~")
+            if len(os.fsencode(str(cwd))) + 1 + len(os.fsencode(dest)) >= PATH_BYTES:  # before the join (0025 S16)
+                raise errors.ScanBounded(dest[:80], PATH_LIMIT)
             if words[0] == "pushd":
                 dirstack.append(cwd)
             cwd = Path(dest).expanduser() if Path(dest).expanduser().is_absolute() else cwd / dest

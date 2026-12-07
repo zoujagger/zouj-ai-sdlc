@@ -1059,29 +1059,19 @@ def hook(event):
 
 
 def _arm_backstop(seconds):
-    """A daemon timer that ends the hook process with exit 2 and a G-FAIL-03 block after `seconds` (0025 S15): it
-    catches what check_bash's SIGALRM watchdog can't reach (a call off the main thread, one long C call)."""
-    import threading
+    """Ends the hook process after `seconds` (0025 S15, S16): faulthandler's watchdog is a C thread that needs no GIL,
+    so it fires even while one long C call (a regex within the quadratic residual) holds it, which neither
+    check_bash's SIGALRM nor a Python timer thread can interrupt. It writes "Timeout" and the stack to stderr and exits
+    1, which engine.sh turns into a G-FAIL-04 block. Returns an object whose cancel() disarms it."""
+    import faulthandler
 
-    def fire():
-        try:
-            sys.stderr.write(
-                guards._block(
-                    "G-FAIL-03",
-                    f"the gate guard was still running after {seconds:g} s (the hook process's backstop), so it "
-                    "fails closed.",
-                    guards.secret_scan.BOUNDED_PROCEDURE,
-                )
-                + "\n"
-            )
-            sys.stderr.flush()
-        finally:
-            os._exit(2)
+    class Backstop:
+        @staticmethod
+        def cancel():
+            faulthandler.cancel_dump_traceback_later()
 
-    timer = threading.Timer(seconds, fire)
-    timer.daemon = True
-    timer.start()
-    return timer
+    faulthandler.dump_traceback_later(seconds, exit=True, file=sys.stderr)
+    return Backstop()
 
 
 def _pre(check):

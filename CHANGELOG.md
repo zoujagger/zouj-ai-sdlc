@@ -44,21 +44,25 @@ change: no CLI command, hook, config key or artifact format changed. Each new re
 - **The gate guard resolves no path of 4,096 bytes or more** (`G-FAIL-03`, "4,096 bytes per path"; PATH_MAX
   counts the terminating NUL): every resolution checks the length first (a 32 KB path built by a doubled variable
   cost over a second, quadratic in its components, and a dozen of them held pre-bash past the timeout). A filtered `find` takes at most 1,024 name and path tests
-  ("1,024 find tests"), and matching them against the `.aiops` tree reads the deadline per entry. The substituted
-  variables of one command segment total at most 65,536 bytes, counted as they are built.
+  ("1,024 find tests"), in both its checks (the protected files and the `.aiops` tree), and matching them reads
+  the deadline per file and per entry. The substituted variables of one command segment total at most 65,536 bytes,
+  counted as they are built, and those of one call 1 MiB; every segment after the first reads the deadline; a `cd`
+  whose cwd would reach 4,096 bytes blocks; and the hook-feeding check reads each `cd` once instead of once per
+  `engine.sh` mention, at most 1,024 mentions.
 - **Two stricter refusals to know about**: a project `protected-paths` glob with `**` and no literal prefix makes a
   filtered `find … -delete` walk the whole work tree, `node_modules` included, and it blocks past 65,536 entries
   (0.4.0 walked it without a bound); and `git apply`/`patch` of a patch file over 1 MiB is refused.
 - **A 10 s wall-clock watchdog over every `engine.sh pre-bash` call** (`G-FAIL-03`, "10 s per call"): whatever loop
   runs, it ends the call and blocks, a child process killed with it, so the archive-member and incoming-git checks
-  left in the Known gaps no longer outlast the hook timeout either. A 12 s backstop in the hook process covers what
-  the signal can't reach (one long C call, a call off the main thread).
+  left in the Known gaps no longer outlast the hook timeout either. A 12 s backstop in the hook process (faulthandler's
+  C watchdog, which needs no GIL) ends what the signal can't reach, one long regex call, as `G-FAIL-04`.
 - **`ancestor_hit` (a recursive read, Grep and Glob outside the repo) stops after 65,536 directory entries**
   (`G-FAIL-03`), and a `G-FILE-05` message names the same protected path whatever order the filesystem lists entries.
 - The new refusals: a raw command over 65,536 bytes; a gate-guard glob past 1,024 entries or a word past 1,024 brace
   alternatives or 65,536 bytes after its variables; a protected-file, `.aiops` or Grep/Glob listing past 65,536
   entries; a patch file over 1 MiB or a patch path over 4,096 bytes or 256 components; more than 1,024 patch option
-  values or find tests; a path of 4,096 bytes or more; a segment's substituted variables past 65,536 bytes; a failed
+  values or find tests; a path of 4,096 bytes or more; a segment's substituted variables past 65,536 bytes or a call's past 1 MiB; a cwd of 4,096 bytes or more;
+  more than 1,024 `engine.sh` mentions; a failed
   `git ls-files` in a git work tree; any of these past 5 s per call; any pre-bash call past 10 s.
 - Tests: no test skips by design or asserts an absolute time in a growth check (`make check` reports no skips).
 
