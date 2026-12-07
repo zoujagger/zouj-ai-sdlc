@@ -2738,6 +2738,21 @@ class Hygiene(unittest.TestCase):
     that can't run the case (no /proc, running as root, no make, not a git checkout with main), and no growth test
     asserts an absolute time."""
 
+    def test_no_broad_base_exception_handlers(self):
+        """0025 S15: the watchdog raises a BaseException; no bare `except:` or `except BaseException` between it and
+        check_bash may swallow it."""
+        import ast
+
+        broad = []
+        for name in ("guards.py", "shell.py", "secret_scan.py"):
+            for node in ast.walk(ast.parse((ROOT / "lib" / "sdlc_engine" / name).read_text())):
+                if isinstance(node, ast.ExceptHandler):
+                    t = node.type
+                    names = [t] if not isinstance(t, ast.Tuple) else t.elts
+                    if t is None or any(isinstance(n, ast.Name) and n.id == "BaseException" for n in names):
+                        broad.append(f"{name}:{node.lineno}")
+        self.assertEqual(broad, [])
+
     def test_guards_resolve_through_the_cap(self):
         """0025 S13 (review round 2, HIGH): every path resolution in guards.py goes through `_realpath` or
         `_resolved`, which refuse a path over 4,096 bytes before resolving it."""

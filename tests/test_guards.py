@@ -2999,6 +2999,151 @@ class PatchBound(RepoCase):
         self.assertEqual(self.decide("git apply " + " ".join(["-dd0"] * 1025) + " x.patch"), "")  # duplicates once
 
 
+class Watchdog(RepoCase):
+    """0025 S15 (review round 3): a wall-clock watchdog over every pre-bash call (`WATCHDOG_SECONDS`, 10 s) blocks
+    with G-FAIL-03 whatever loop runs, a handler that swallows `Exception` or a child process included, and restores
+    the timer and handler it found; in the hook process a 12 s backstop ends what the signal can't reach. The cases
+    patch the limit to 0.5 s and run in a child (30 s cap), so a missing watchdog can't hang the suite."""
+
+    CHILD = r"""
+import json, os, signal, subprocess, sys, time
+sys.path.insert(0, sys.argv[1])
+from sdlc_engine import guards
+guards.WATCHDOG_SECONDS = 0.5
+mode = sys.argv[2]
+
+def hung(data, cmd):
+    if mode == "loop":
+        while True:
+            pass
+    if mode == "swallow":
+        while True:
+            try:
+                while True:
+                    pass
+            except Exception:
+                pass
+    if mode == "subprocess":
+        subprocess.run(["sleep", "30.4173"])
+    return None
+
+guards._check_bash = hung
+t = time.monotonic()
+said = guards.check_bash({"tool_input": {"command": "ls"}, "cwd": sys.argv[3]}) or ""
+print(json.dumps([said, time.monotonic() - t]))
+"""
+
+    def child(self, mode, code=None):
+        import json
+        import subprocess
+        import sys
+
+        try:
+            r = subprocess.run(
+                [sys.executable, "-c", code or self.CHILD, str(ROOT / "lib"), mode, str(self.root)],
+                capture_output=True, text=True, timeout=30,
+            )  # fmt: skip
+        except subprocess.TimeoutExpired:
+            return None
+        if code:
+            return r
+        self.assertEqual(r.returncode, 0, r.stderr[-2000:])
+        return json.loads(r.stdout)
+
+    def test_hung_loop_blocks(self):
+        import shutil
+
+        for kind in ("initialized", "uninitialized"):
+            if kind == "uninitialized":
+                shutil.rmtree(self.root / ".aiops")
+            with self.subTest(kind=kind):
+                got = self.child("loop")
+                self.assertIsNotNone(got, "check_bash still ran after 30 s")
+                self.assertIn("[G-FAIL-03]", got[0])
+                self.assertIn("0.5 s per call", got[0])
+                self.assertLess(got[1], 3)
+
+    def test_not_swallowed(self):
+        got = self.child("swallow")
+        self.assertIsNotNone(got, "an `except Exception` swallowed the watchdog")
+        self.assertIn("[G-FAIL-03]", got[0])
+
+    def test_subprocess_interrupted(self):
+        got = self.child("subprocess")
+        self.assertIsNotNone(got, "check_bash waited for its child")
+        self.assertIn("[G-FAIL-03]", got[0])
+        self.assertLess(got[1], 3)
+        alive = []
+        for pid in os.listdir("/proc") if os.path.isdir("/proc") else []:
+            try:
+                with open(f"/proc/{pid}/cmdline", "rb") as f:
+                    if b"30.4173" in f.read():
+                        alive.append(pid)
+            except OSError:
+                continue
+        self.assertEqual(alive, [], "the child outlived the watchdog")
+
+    def test_timer_and_handler_restored(self):
+        import signal
+
+        from sdlc_engine import guards
+
+        self.assertEqual(guards.WATCHDOG_SECONDS, 10.0)
+        self.to_execution()
+        os.environ["CLAUDE_PROJECT_DIR"] = str(self.root)
+        fired = []
+
+        def mine(*_a):
+            fired.append(1)
+
+        before = signal.signal(signal.SIGALRM, mine)
+        try:
+            for cmd in ("ls", "rm -rf .aiops"):
+                with self.subTest(cmd=cmd):
+                    guards.check_bash(self.hook_input("Bash", command=cmd))
+                    self.assertEqual(signal.getitimer(signal.ITIMER_REAL), (0.0, 0.0))
+                    self.assertIs(signal.getsignal(signal.SIGALRM), mine)
+            signal.setitimer(signal.ITIMER_REAL, 50.0)  # a caller's own timer keeps its remaining time
+            guards.check_bash(self.hook_input("Bash", command="ls"))
+            left = signal.getitimer(signal.ITIMER_REAL)[0]
+            self.assertTrue(40.0 < left <= 50.0, left)
+            self.assertIs(signal.getsignal(signal.SIGALRM), mine)
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, before)
+        self.assertEqual(fired, [])
+
+    def test_off_the_main_thread(self):
+        import threading
+
+        from sdlc_engine import guards
+
+        self.to_execution()
+        os.environ["CLAUDE_PROJECT_DIR"] = str(self.root)
+        main = guards.check_bash(self.hook_input("Bash", command="rm -rf .aiops"))
+        got = []
+        payload = self.hook_input("Bash", command="rm -rf .aiops")
+        t = threading.Thread(target=lambda: got.append(guards.check_bash(payload)))
+        t.start()
+        t.join(30)
+        self.assertEqual(got, [main])
+
+    def test_cli_backstop(self):
+        code = (
+            "import sys, threading, time; sys.path.insert(0, sys.argv[1]); from sdlc_engine import cli\n"
+            "cli._arm_backstop(0.5)\n"
+            "while True:\n    time.sleep(0.01)\n"
+        )
+        import time
+
+        t = time.monotonic()
+        r = self.child("backstop", code=code)
+        self.assertIsNotNone(r, "the backstop never fired")
+        self.assertLess(time.monotonic() - t, 10)
+        self.assertEqual(r.returncode, 2, r.stderr[-500:])
+        self.assertIn("[G-FAIL-03]", r.stderr)
+
+
 class PathCap(RepoCase):
     """0025 S13 (review round 2, HIGH): the gate guard refuses a path over 4,096 bytes (PATH_MAX: the OS refuses it
     with ENAMETOOLONG) before it resolves it, in every resolution of `guards.py`, so no path's resolution can hold
