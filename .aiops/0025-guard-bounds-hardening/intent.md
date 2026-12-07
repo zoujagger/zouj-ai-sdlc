@@ -1,11 +1,15 @@
 ---
 id: 0025
 title: Bounded guard expansion and parsing, canonical order, test hygiene
-status: Draft
+status: Approved
 owner: zoujagger
 initiator: zoujagger
 source: request to draft 0025 with four hardening items, 2026-12-07; .aiops/0023-remaining-guards-onto-core/review.md (Follow-ups 1, 2, 4 and 5); .aiops/0024-governance-engine-release-0-4-0/review.md (Follow-up 4); docs/architecture.md (Known gaps, "The engine's own glob expansion" and "guard-bash's quadratic parsing")
 created: 2026-12-07
+approved-by: zoujagger <ulrichjagger@gmail.com>
+approved-at: 2026-12-07T09:13:47Z
+approved-via: cli
+approved-sha256: 6b0ab48aac3a3e09015409a990543bf37e63b8edd04b7456aa153201bdd4d44e
 ---
 
 # Intent: Bounded guard expansion and parsing, canonical order, test hygiene
