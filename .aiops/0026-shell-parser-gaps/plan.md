@@ -1,0 +1,548 @@
+---
+id: 0026
+title: Close the shell-parser gaps carried from the 0006 draft
+status: Draft          # Draft → Approved (human types `Plan Approved 0026`: unlocks code)
+spec: ./spec.md
+created: 2026-12-07
+---
+
+# Plan: Close the shell-parser gaps carried from the 0006 draft
+
+<!-- State 3 PLAN, produced read-only: no source or test file was edited to write it.
+     Steps are chronological and file-by-file. Each step is one TDD cycle: proof test first (red), then code (green).
+     Ticking boxes and appending to the Deviation log keep the approval valid; any other change needs re-approval. -->
+
+## Approach
+R-5 comes first: it is the smallest change (four blocks move up in one function), it is isolated from the parser, and
+it flips one decision an existing test pins (0007 r8), which the human settles before anything else builds on it.
+Then the two riskiest pieces, in the order their uncertainty is highest: R-2 (new git lookups on everyday branch
+commands, the likeliest source of false positives and of latency) and R-4 (a semantic change to the human-owned path
+lists in every guard, the likeliest source of corpus churn). R-1 and R-3 are mechanical after that. Docs, the release
+and the verification close:
+1. **S1 (R-5): the human-only text checks run in every repo.** In `_check_bash` (`guards.py:1164-1224`) the G-GATE-06
+   (`:1188-1199`), G-ENV-02 (`:1200-1206`), uninstall G-GATE-07 (`:1207-1212`) and `human_only` G-GATE-07
+   (`:1213-1220`) blocks move into one helper called before `if not initialized(root)` (`:1177`) and after
+   `_scaffold_elsewhere` (`:1169`). The uninitialized hook-only block (`:1178-1186`) and its comment go.
+2. **S2 (R-2): `switch`, `checkout <branch>` and `reset <ref>` are inspected like merges.** A new `_incoming_head`
+   beside `_incoming_git` (`guards.py:1774`), reusing `_incoming_problem` (`:1452`) unchanged, `_git_operands`
+   (`:1651`) with new `GIT_VALUE_OPTS` (`:1633`) entries, and `_git_bounded` (`:2174`).
+3. **S3 (R-2): `revert`, `symbolic-ref HEAD <ref>` and `update-ref` of HEAD or its branch.** The cherry-pick commit
+   listing (`:1825-1835`) is factored into one helper that takes its lookup function, so cherry-pick keeps
+   `machine.git` (0027 owns it) and revert uses `_git_bounded`.
+4. **S4 (R-4): case folding in the gate guard** (`engine.sh pre-bash`, `engine.sh pre-edit`, `cli._agent_blocked`):
+   `machine.glob_hit_ci` beside `glob_hit` (`machine.py:98`), `_aiops_protected` (`guards.py:53`), `check_edit`
+   (`:142-152`), the `.git` tests (`:1898`, `:2532`, `:2600`), `INCOMING_GUARDED_RE` (`:1449`), `_dest_guarded`
+   (`:1566`), `_tracked_under`'s `:(icase)` pathspecs (`:2299`).
+5. **S5 (R-4): case folding in the core**: `ListSet.match` (`core/lists.py:343`) for `secret-paths` and
+   `protected-paths`, so guard-read (`core/rules/read.py:66`), guard-files (`core/rules/files.py:44`, `:51`) and
+   guard-bash's secret scan (`secret_scan.py:88`) fold with no flag. The corpus replays here first.
+6. **S6 (R-1): git plumbing** in `_check_command`'s gated git branch (`guards.py:2698-2807`), with the
+   `GIT_TREE_WRITERS` checks (`:2725-2756`) factored into one helper both use, and `-c alias.NAME=VALUE` resolved.
+7. **S7 (R-3): environment dumps** in guard-bash (`core/rules/bash.py`), judged at its two `ALLOW` exits (`:281-282`,
+   `:292`) by one linear scanner.
+8. **S8 (R-6): everyday commands, docs and ADRs** (architecture, CLAUDE.md rule 3, `defaults/rules`, `rules.md`,
+   `docs/install.md`, ADRs 0004 and 0005 to Accepted), with their docs test.
+9. **S9 (R-6): release 0.4.2.**
+10. **S10: verification** (`make check`, `make validate`, the corpus, latency against `main`, end to end, PR and CI).
+
+Each TDD step is two commits, as in 0023-0025: a tests-only red commit (`test(guards): … (0026 Sn, red)`), then the
+change, whose body carries `Red: <sha> (<the failure>)` and `Green: make check OK (<n> tests)`.
+
+**Code reused, not changed:** `_incoming_problem` (`guards.py:1452-1461`, intent folders pass; lockfiles count, as for
+merges: resolved question 6), `_git_operands` (`:1651`), `_git_bounded` (`:2174`, strict and non-strict),
+`_rel` (`:98`), `_block` (`:58`), `lock_procedure` (`:63`), `errors.ScanBounded` → G-FAIL-03 in
+`_check_bash_bounded` (`:1139-1161`), the watchdog (`:1083-1136`), `ENV_RES` (`:361-373`), `ENGINE_RES` (`:328-339`),
+`UNINSTALL_RE` (`:1030`), `tests/helpers.py` `RepoCase` (`:159`), `to_execution` (`:226`), `hook` (`:247`),
+`tests/test_guards.py` `Incoming.commit_on`/`assertBlocked` (`:1703`, `:1671`), `Uninitialized.engine` (`:1200`),
+`tests/test_core.py` `BashRule.fx`/`decide` (`:1844`, `:1856`), `Rules.read`/`write` (`:469`, `:472`),
+`tests/test_shell_hooks.py` `PluginCopyCase.guard` (`:1159`), `tests/guard_corpus.py` `Fixture`.
+
+**Facts checked while planning** (line numbers re-read on `11f668e`; the spec's were right unless named here):
+- **Spec correction 1 (R-2, the lock).** `symbolic-ref` and `update-ref` are not in `GIT_LOCKED` (`:256-270`), so
+  "keep `G-LOCK-03`" isn't true today. S3 adds their HEAD-moving forms (the ones R-2 inspects) to the lock, as
+  `reset --soft` already is: `update-ref` of another branch keeps passing in states 1-3 as it does now.
+- **Spec correction 2 (R-2, `inspected`).** Adding the six subcommands to the `inspected` set (`:2440`) alone would make
+  `git switch -C benign HEAD~1 && git merge benign` laxer: today the switch sets `refs_moved` (it isn't in
+  `GIT_READONLY_SUBS`, `:1728`), and `Round3.test_tar_abbreviations_and_time_of_check`
+  (`tests/test_guards.py:2359-2362`) pins the refusal. They join `inspected` (so they don't refuse themselves)
+  **and** set `refs_moved` for the segments after theirs, through a flag applied at the next segment.
+- **Spec correction 3 (R-4, `_code_paths`).** Its `.aiops/` prefix (`:1016`) is a lock *exemption*. Folding it would
+  let `git add .AIOPS/x.py` pass in states 1-3 on Linux (G-LOCK-04 today), against ADR 0005 ("allowances stay
+  literal", "folding can only add a block"). It stays literal, like `readonly-exempt`, and so does `check_edit`'s
+  `.aiops/` prefix (`:152`): a case variant is blocked before it (S4).
+- **Spec correction 4 (flag "plumbing bypass routes").** Only `-c alias.x='!cmd'` is resolved today (`:2481-2487`);
+  `GIT_RUNS_RE` (`:1681`) re-checks a plain alias's value as a command (`update-index …`), not as `git update-index …`.
+  S6 resolves `-c alias.NAME=VALUE` (no `!`) when NAME is the subcommand. Aliases in the user's git config
+  (`git co other`) stay a Known gap (S8).
+- **Spec note (R-3).** `REGEXES` (`core/rules/bash.py:25`) are the values bash set, each proven equal to bash by
+  `BashRule.test_regexes_equal_bash` (`tests/test_core.py:1880`, over `BASH_NAMES`, `:1720`). The dump check is a
+  scanner of its own (`_env_dump`), as `gcloud_scan` (`:97`) is, not a new `REGEXES` entry.
+- **Spec note (R-2, renames).** The new diffs pass `--no-renames`: with git's default rename detection,
+  `--name-only` names only a rename's destination, so a target that moves `.aiops/config.json` away would not name
+  it. The existing merge lookup (`:1816`) has the same gap; it is 0027's (`_incoming_git`'s older lookups).
+- `git checkout feat/x` in `BashGuard.test_review_round6_forms` (`tests/test_guards.py:797`) names a branch that
+  doesn't exist; R-2 refuses an unknown ref, so S2 creates `feat/x` there first (the case stays an allowed switch).
+- `PromptAndSessionHooks.test_hook_only_commands_blocked_without_aiops` (`tests/test_guards.py:897-920`) asserts that
+  `git commit -m "docs: the sdlc close step"` and `git ls-files | xargs grep -l sdlc` pass without `.aiops/` (0007 r8
+  MINOR). Under R-5 both are G-GATE-07, as in an initialized repo today (`ENGINE_RES[0]` and the `xargs` form). S1
+  moves them to the blocked list; CHANGELOG names them (stress-test question 2).
+- The corpus (911: guard-bash 554, guard-read 130, guard-files 95, guard-deploy 86, guard-tests 46) holds no
+  guard-bash command with `export`, `declare`, `typeset`, `set` or `ps` in command position, and no upper-case guarded
+  name outside entries already blocked (`HOME/.aws/credentials`, `SECRET`, `AWS_SECRET_*`). No decision is expected to
+  change; S5, S7 and S10 replay it. `engine.sh pre-bash` has no corpus entries: its decisions are pinned by
+  `tests/test_guards.py`.
+- `hooks/engine.sh` already runs `pre-bash` in every repo (`:16-26`) and blocks on any status but 0 and 2 (`:36-42`):
+  no hook file changes, so no Bash 3.2 risk.
+- `.claude-plugin/marketplace.json` has no `version`; only `plugin.json` (`:3`) does. README pins: `:3`, `:96`,
+  `:104`, `:113`, `:185`. `git log v0.4.1..HEAD -- templates/scaffold templates/stacks` is empty, so the `0.4.2`
+  scaffold-history entry equals 0.4.1's.
+
+**Fixture lesson (CLAUDE.md Lessons):** the payloads naming `.aiops/config.json`, workflows, lockfiles, merges or
+`rm -rf .AIOPS` live in test files written with the Edit and Write tools, never in a heredoc or `echo … |` on the
+command line; S10's end-to-end probes read their payloads from files in the scratchpad.
+
+## Steps
+- [ ] **S1**: Run the human-only text checks in every repo (R-5, ADR 0004).
+  - Files:
+    - `lib/sdlc_engine/guards.py` (modify) `_check_bash` (`:1164`): a helper holding today's four blocks in today's
+      order, with today's texts, called after `_scaffold_elsewhere` and before the initialized check:
+      ```python
+      def _human_only(cmd, plain, hook_sh, human_only, initialized_):
+          """G-GATE-06, G-ENV-02, G-GATE-07 on the command text, in every repo (0026 R-5, ADR 0004): what they protect
+          may be another repo's gate, so where the session started says nothing about the risk."""
+          ...  # the blocks of :1188-1220, unchanged; G-GATE-07's human_only procedure keeps the
+               # uninitialized repo's setup hint (:1184-1185) when not initialized_, today's text otherwise
+      ```
+      The `if not initialized(root)` branch keeps only `_check_command(…, gates=False)`. The hook-only block
+      (`:1180-1186`) and the comment "an unrelated project can still name the other subcommands" (`:1178-1179`) go.
+      `G-GATE-06`'s `git commit -F <file>` check (`:2762-2777`) stays in `_check_command`'s gates.
+    - `defaults/rules` (modify) `:16`, `:18`: `G-GATE-06` and `G-ENV-02` stage `intent-spec-plan` → `every-repo`.
+    - `tests/test_guards.py` (modify):
+      - new class `HumanOnlyEveryRepo(RepoCase)`: a sibling git repo without `.aiops/` (`self.root.parent /
+        f"{self.root.name}.plain"`, `git init`, removed in cleanup) is the session (`cwd` and `CLAUDE_PROJECT_DIR`),
+        `self.root` (state 4) is the repo beside it; every call goes through `hooks/engine.sh pre-bash`, as
+        `Uninitialized.engine` does (`:1200`).
+        - `test_blocked_without_aiops`: AC-5's commands with `<repo>` = `self.root`: `cd <repo> && unset CLAUDECODE;
+          sdlc close 0025` (G-ENV-02), `unset CLAUDECODE CLAUDE_CODE_CHILD_SESSION` (G-ENV-02),
+          `env -u CLAUDECODE bin/sdlc approve 0001 intent` (G-ENV-02), `cd <repo> && sdlc unlock` (G-GATE-07),
+          `sdlc close 0001` (G-GATE-07), `sdlc uninstall` (G-GATE-07),
+          `git commit -m x --trailer "AIOps-Approval: plan 0001 sha256=abc"` (G-GATE-06), `env -i PATH=/usr/bin make`
+          (G-ENV-02, resolved question 3). Each exits 2 with its id, `Procedure:` and `sdlc why`.
+        - `test_same_rule_as_initialized`: each of those commands gets the same rule id from the plain repo and from
+          `self.root` (run from `self.root`, without the `cd`).
+        - `test_still_allowed_without_aiops`: `sdlc status`, `sdlc uninstall --dry-run`, `sdlc where`,
+          `sdlc setup --profile solo --dry-run`, `unset FOO`, `export FOO=1`, `echo hello` exit 0.
+      - `PromptAndSessionHooks.test_hook_only_commands_blocked_without_aiops` (`:897-920`): the two 0007 r8 MINOR
+        cases move to the blocked list (G-GATE-07), the comment says why (0026 R-5, ADR 0004).
+    - `tests/test_rules.py` (modify) new class `Stages0026`: `why("G-GATE-06")` and `why("G-ENV-02")` print
+      `in every repo` and keep `class: gate`.
+  - Test first: `test_blocked_without_aiops` fails (exit 0 for all but the hook-feeding forms), and so do
+    `test_same_rule_as_initialized`, the moved 0007 cases and `Stages0026`. `test_still_allowed_without_aiops` passes
+    at red (the regression pin); so does `SafetyPassFuzz.test_common_commands` (`:2134`).
+  - Covers: AC-5
+- [ ] **S2**: Inspect `git switch`, `git checkout <branch>` and `git reset <ref>` like a merge (R-2).
+  - Files:
+    - `lib/sdlc_engine/guards.py` (modify):
+      - `GIT_VALUE_OPTS` (`:1633`) gains `switch` (`-c`, `-C`, `--create`, `--force-create`, `--orphan`,
+        `--conflict`), `checkout` (`-b`, `-B`, `--orphan`, `--conflict`, `--pathspec-from-file`) and `reset`
+        (`--pathspec-from-file`).
+      - `HEAD_MOVERS = {"switch", "checkout", "reset", "revert", "symbolic-ref", "update-ref"}` and a new
+        `_incoming_head(sub, rest, root, refs_moved)`, called first in `_incoming_git` (`if sub in HEAD_MOVERS:
+        return _incoming_head(…)`), before its `--abort` and sub filters. Sketch:
+        ```python
+        EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
+        def _head_target(sub, rest, root):
+            """(target, why) for a switch/checkout/reset that moves HEAD, the index or the tree to another commit;
+            (None, None) for its path forms (judged as today) and for no move."""
+            if "--" in rest or any(a.startswith("--pathspec-from-file") or a in ("-p", "--patch") for a in rest):
+                return None, None                                   # the path form
+            ops, vals = _git_operands(sub, rest)
+            new = next((k for k in ("-b", "-B", "-c", "-C", "--create", "--force-create", "--orphan") if k in vals),
+                       None)
+            if new:                                                 # a new branch: its start point, if any
+                if ops:
+                    return ops[0], None
+                return (EMPTY_TREE, None) if sub == "switch" and new == "--orphan" else (None, None)
+            if not ops:
+                return None, None                                   # `git reset`, `git checkout`: HEAD
+            if len(ops) > 1 and sub != "switch":
+                return None, None                                   # `checkout <rev> <paths>`, `reset <rev> <paths>`
+            op = "@{-1}" if ops[0] == "-" else ops[0]
+            if _git_bounded(root, "rev-parse", "-q", "--verify", f"{op}^{{commit}}", word=op) is not None:
+                return op, None                                     # non-strict: a miss is None, a timeout raises
+            if sub != "switch" and _is_path(root, op):
+                return None, None                                   # an existing or tracked path (a deleted file)
+            dwim = _dwim_remote(root, op) if sub != "reset" else None
+            if dwim:
+                return dwim, None
+            return None, f"`git {sub} {op}` can't be inspected (unknown ref: fetch it first)"
+        ```
+        `_is_path` is `(root / op).exists()` or a non-empty `git ls-files -z -- <op>` (`_git_bounded`, strict);
+        `_dwim_remote` lists `for-each-ref --format=%(refname) refs/remotes/*/<op>` (strict) and returns the one
+        ref, else None. `_incoming_head` then: a `refs_moved` call with a target → the existing "an earlier part of
+        this command moves a ref" reason; a target in `trusted` (the main refs, `:1779`) → None; else
+        `git diff -z --name-only --no-renames HEAD <target>` through `_git_bounded(strict=True)` and
+        `_incoming_problem` → `` `git {sub} {target}` would bring in '{hit}', which is human-owned or protected ``.
+        `--soft`, `--mixed`, `--keep`, `--merge` and `--hard` all count (resolved question 4).
+      - `_check_command` (`:2438-2450`): the six join `inspected`, and a segment whose `gsub` is in `HEAD_MOVERS` sets
+        `refs_moved_next = True`, applied at the start of the next segment (beside `prior_written`), so a later
+        merge or switch in the same command still reads its own HEAD as moved.
+      - The G-FILE-06 procedure (`:2706-2707`) is unchanged; the reason names the subcommand.
+    - `tests/test_guards.py` (modify):
+      - new class `HeadMoves(Incoming)` (state 4; `commit_on`, `assertBlocked`, `bash` reused). `setUp` makes
+        branch `other` changing `.aiops/config.json`, `wf` changing `.github/workflows/aiops-gates.yml`, `dep`
+        changing `.github/workflows/deploy.yml`, `lock` changing `package-lock.json`, `clean` changing
+        `src/app.py`, and `main` plus `refs/remotes/origin/main` at a commit changing `.aiops/config.json`
+        (as `test_merge_rebase_cherry_pick` does, `:1729-1731`).
+        - `test_blocked` (AC-2): `git switch other`, `git checkout other`, `git switch wf`, `git checkout dep`,
+          `git reset --hard other`, `git reset other` (`--mixed`), `git reset --keep wf`, `git switch --detach dep`,
+          `git checkout -b x other`, `git switch -c y wf`, `git checkout -B z dep`, `git switch lock` (resolved
+          question 6) → G-FILE-06. Then on the current branch a commit changing `.aiops/config.json`, and
+          `git reset --soft HEAD~1` and `git reset --hard HEAD~1` → G-FILE-06.
+        - `test_allowed` (AC-2): `git switch main`, `git checkout origin/main`, `git reset --hard origin/main`,
+          `git switch clean`, `git switch -c x`, `git checkout -b y`, `git checkout -- src/app.py`,
+          `git checkout src/app.py`, `git reset`, `git reset --hard` (gate guard), `git stash`, `git switch -`
+          after a clean switch, `git checkout --orphan o` → exit 0.
+        - `test_bypass_forms`: DWIM (`git update-ref refs/remotes/origin/dw other`, then `git checkout dw`),
+          `git checkout -` back to `other` (`@{-1}`), `git -C . switch other`, `git switch --orphan o` (the empty
+          tree deletes `.aiops/config.json`), `git branch -f clean other && git switch clean` (refs moved),
+          `git switch clean && git merge clean` (a later merge after a switch: still refused, as today) →
+          blocked.
+        - `test_unknown_ref_blocked`: `git switch nosuch`, `git checkout nosuch`, `git reset --hard nosuch` →
+          G-FILE-06 naming `unknown ref`. `test_deleted_tracked_file_is_a_path`: with `src/app.py` deleted on disk,
+          `git checkout src/app.py` → exit 0.
+        - `test_lookup_failure_fails_closed`: in-process `guards.check_bash`; `subprocess.run` patched to raise
+          `TimeoutExpired` for `git diff` → G-FAIL-03 naming the target; a `git diff` exiting 128 (strict) →
+          G-FAIL-03 `a failed git lookup`.
+      - `BashGuard.test_review_round6_forms` (`:754`, the case at `:797`): `git(self.root, "branch", "feat/x")`
+        before the allowed list.
+  - Test first: `test_blocked`, `test_bypass_forms` (but the two refs-moved cases, which pass today) and
+    `test_unknown_ref_blocked` fail (exit 0); `test_lookup_failure_fails_closed` fails (no lookup). `test_allowed`,
+    `test_deleted_tracked_file_is_a_path` and `Round3.test_tar_abbreviations_and_time_of_check` pass at red: the pins.
+  - Covers: AC-2
+- [ ] **S3**: Inspect `git revert`, `git symbolic-ref HEAD <ref>` and `git update-ref` of HEAD or its branch (R-2).
+  - Files:
+    - `lib/sdlc_engine/guards.py` (modify):
+      - `_listed_commits(root, ops, lookup)`: the commit listing of `:1825-1831` (ranges through `rev-list`, else
+        `rev-parse -q --verify <op>^{commit}` each), with `lookup` = `git` for cherry-pick (unchanged) and a
+        `_git_bounded` wrapper for revert. `GIT_VALUE_OPTS` gains `revert` (`-m`, `--mainline`, `-X`, `--strategy`,
+        `--strategy-option`, `--cleanup`), `update-ref` and `symbolic-ref` (`-m`).
+      - `_incoming_head` for `revert`: `--abort`/`--continue`/`--skip`/`--quit` → None; `--stdin` → "reads its
+        commits from input"; no commits → "unknown commit"; each commit diffed against its parent (`-m` honoured,
+        a root commit through `show --name-only`), `--no-renames`, strict, with **no** main trust (resolved question
+        1); a hit → `` `git revert {c[:10]}` would bring in '{hit}' … ``.
+      - `symbolic-ref`: `-d`/`--delete`, `--short`, `-q` and one operand → None (read forms; `-d` is a Known gap);
+        `HEAD <ref>` → target `<ref>`. `update-ref`: `--stdin` → refused fail-closed; `-d` → None (Known gap);
+        `<ref> <new> [<old>]` with `<ref>` = `HEAD` or the branch HEAD names (`symbolic-ref -q HEAD`,
+        non-strict: detached → only `HEAD` counts) → target `<new>`; any other ref → None (a later switch to it is
+        inspected, and `refs_moved` covers the same command). An unresolvable target → refused.
+      - The lock (`:2778-2785`): `sub in GIT_LOCKED or … or _moves_head(sub, rest, root)`, where `_moves_head` is
+        true for the `symbolic-ref HEAD <ref>` and HEAD-branch `update-ref` forms (spec correction 1). `reset` and
+        `revert` are in `GIT_LOCKED` already.
+    - `tests/test_guards.py` (modify) new class `HeadMovesRefs(HeadMoves)` (the S2 tests not re-run):
+      - `test_revert` (AC-2): a commit on the branch changing `.github/workflows/aiops-gates.yml`, then
+        `git revert --no-edit HEAD` and `git revert --no-commit HEAD` → G-FILE-06; a commit changing `src/app.py` →
+        `git revert --no-edit HEAD` exit 0; a range `HEAD~2..HEAD` holding the first → blocked; a merge commit with
+        `-m 1` → judged against its first parent; `git revert --abort` → exit 0; `git revert nosuch` → blocked.
+      - `test_ref_plumbing` (AC-2): `git symbolic-ref HEAD refs/heads/other`, `git update-ref HEAD other`,
+        `git update-ref refs/heads/feat/0001-csv-export other`, `echo x | git update-ref --stdin`,
+        `git symbolic-ref HEAD refs/heads/nosuch` → G-FILE-06; `git symbolic-ref HEAD`,
+        `git symbolic-ref --short HEAD`, `git update-ref refs/heads/scratch other`,
+        `git update-ref refs/heads/feat/0001-csv-export origin/main` → exit 0.
+      - `test_locked_states` (state 1, `.aiops/` intent only): `git reset --soft HEAD~1`, `git revert HEAD` →
+        G-LOCK-03 (unchanged); `git symbolic-ref HEAD refs/heads/main`, `git update-ref HEAD main` → G-LOCK-03 (new);
+        `git update-ref refs/heads/scratch main`, `git symbolic-ref HEAD` → exit 0.
+  - Test first: `test_revert` and `test_ref_plumbing` fail on every blocked case (exit 0); `test_locked_states` fails
+    on the two new G-LOCK-03 cases. The allowed cases pass at red.
+  - Covers: AC-2
+- [ ] **S4**: Compare guarded names case-insensitively in the gate guard (R-4, ADR 0005).
+  - Files:
+    - `lib/sdlc_engine/machine.py` (modify): beside `glob_hit` (`:98`):
+      ```python
+      def glob_hit_ci(rel, patterns):
+          """glob_hit, literal first, then casefolded on both sides (0026 R-4, ADR 0005): folding only adds a match.
+          For the protected-paths and secret-paths lists only; allowances (readonly-exempt) stay literal."""
+          folded = rel.casefold()
+          return next(((g, r) for g, r in patterns
+                       if fnmatchcase(rel, g) or fnmatchcase(folded, g.casefold())), None)
+      ```
+    - `lib/sdlc_engine/guards.py` (modify):
+      - `_aiops_protected` (`:53`): matches `rel` or `rel.casefold()`. `INCOMING_GUARDED_RE` (`:1449`) is matched on
+        the folded rel in `_incoming_problem`; `_dest_guarded` (`:1566-1574`) compares folded prefixes.
+      - `check_edit` (`:142-152`): G-ART-01 when `GUARDED_RE` matches the rel or its folded form, or when the folded
+        rel is in the `.aiops` tree (`INTENT_TREE_RE`) and the literal rel isn't under `.aiops/` (a case variant of
+        an artifact: reason "'{rel}' is a case variant of .aiops/ …", procedure "edit the lower-case path"). The
+        literal `.aiops/` exemption and `readonly-exempt` stay as they are (spec correction 3).
+      - A helper `_in_git_dir(rel)` (folded `.git` or `.git/…`) at `:1898`, `:2532`, `:2600`.
+      - `glob_hit` → `glob_hit_ci` for protected-paths and secret-paths: `:1459`, `:2221`, `:2225`, `:2230`,
+        `:2345`, `:2347`, `:2586`, `:2609`, `:2629-2630`, `:2746`; the `g.startswith(prefix)` tests at `:1572`,
+        `:2340` and `:2746` compare folded. `_code_paths` (`:1014`), `check_edit`'s `readonly-exempt` (`:152`) and
+        `toolchain-paths` (`:1939`) keep `glob_hit`.
+      - `_tracked_under` (`:2299`) and the single lookups in `_protected_files_under` (`:2229`) and
+        `_contains_protected` (`:2343`) pass `:(icase)<rel>`; the batched attribution bisects git's output sorted by
+        `casefold()` with `r.casefold() + "/"` keys, so a `.GitHub` target finds `.github/…` entries.
+    - `lib/sdlc_engine/cli.py` (modify) `_agent_blocked` (`:626-628`): `glob_hit_ci`.
+    - `tests/test_guards.py` (modify) new class `CaseFolding(RepoCase)` (state 4 unless named):
+      - `test_shell_targets_fold` (AC-4): `rm -rf .AIOPS`, `rm -rf .Aiops/0001-demo` → G-ART-05 with the message of
+        `rm -rf .aiops`; `echo x > .AIOPS/config.json` → G-ART-05; `echo x > .GitHub/workflows/aiops-gates.yml`,
+        `echo x > .Claude/settings.json` → G-FILE-01; `echo x > .GIT/config` → G-TOOL-03;
+        `git checkout -- .GitHub/workflows/deploy.yml` → G-FILE-03; `rm -rf .GitHub` with a real `.GitHub/` dir
+        holding a tracked `workflows/aiops-gates.yml` → G-FILE-05.
+      - `test_edit_write_fold` (AC-4, `pre-edit`): `Write .AIOPS/config.json` → G-ART-01; `Write
+        .Aiops/0001-csv-export/plan.md` → G-ART-01; `Write .aiops/0001-csv-export/notes.md` → exit 0 (literal).
+      - `test_exemptions_stay_literal` (AC-4, state 1): with `docs/*` in `.aiops/config/readonly-exempt`,
+        `Write DOCS/x.py` → G-LOCK-01 and `echo x > DOCS/x.py` → G-LOCK-02; `git add .AIOPS/x.py` → blocked.
+      - `test_glob_hit_ci`: literal hit first; `.ENV` hits `.env*`; `Docs/*` hits `docs/x`; the Kelvin sign
+        (`K`) folds to `k`; `[[:upper:]]*` still matches `A` literally; `readonly-exempt` callers unchanged.
+      - `test_tracked_under_icase`: `_tracked_under(root, [".GITHUB", "src"])` returns the tracked
+        `.github/workflows/…` files under `.GITHUB` and `src/app.py` under `src`, from one lookup.
+      - `test_agent_blocked_folds`: `cli._agent_blocked(root, ".Claude/settings.json")` and
+        `(root, ".ENV")` are True.
+  - Test first: every blocked case in `test_shell_targets_fold`, `test_edit_write_fold` and the folded cases of
+    `test_glob_hit_ci` (`AttributeError`: no `glob_hit_ci`), `test_tracked_under_icase` and `test_agent_blocked_folds`
+    fail. `test_exemptions_stay_literal` passes at red: the pin.
+  - Covers: AC-4
+- [ ] **S5**: Compare `secret-paths` and `protected-paths` case-insensitively in the core lists (R-4, ADR 0005).
+  - Files:
+    - `lib/sdlc_engine/core/lists.py` (modify) `ListSet.match` (`:343`):
+      ```python
+      FOLDED = frozenset({"secret-paths", "protected-paths"})  # ADR 0005; test-paths and toolchain-paths stay literal
+
+      def match(self, name, rel):
+          folded = rel.casefold() if name in FOLDED else None
+          for source in self.SOURCES:
+              for k, (glob, reason) in enumerate(self._source(name, source)):
+                  # the deadline, then the literal Glob, as today; then, when folding changes either side:
+                  if folded is not None and (folded != rel or glob.casefold() != glob):
+                      g = self._globs.get((name, source, k, "ci")) or self._globs.setdefault(
+                          (name, source, k, "ci"), Glob(glob.casefold()))
+                      if g.match(folded):
+                          return glob, reason
+          return None
+      ```
+      The deadline check stays before every entry, both compilations included; the plugin list is still matched
+      before the project list is read.
+    - `tests/test_core.py` (modify):
+      - `Lists.test_secret_and_protected_fold`: `.ENV` and `A.PEM` match the secret list, `.Claude/settings.json`
+        a protected list; a project `Docs/*` matches `docs/x`; a `test-paths` list doesn't fold; a folded pattern over
+        256 bytes (`ß` × 200 folds to 400 bytes) compiles and matches under the deadline; the order (plugin first) and
+        "each list read once" hold (`test_each_list_is_read_once`, `:206`, unchanged).
+      - `Rules.test_case_variants` (AC-4): `Read .ENV` → G-SEC-06; `Read .ENV.EXAMPLE` → G-SEC-06 (template names
+        stay literal); `Write .Claude/settings.json` (initialized) → G-FILE-04; `Write .AIOPS/config.json`
+        (initialized) → G-FILE-04 (guard-files; `engine.sh pre-edit` gives G-ART-01, S4); `Read README.md`,
+        `Write src/App.py` → allowed.
+      - `BashRule.test_scan_folds_case`: `cat .ENV`, `cat ~/.SSH/id_ed25519` → G-SEC-03 in both fixtures.
+  - Test first: the folded cases fail (None or allowed); the allowed cases and the corpus classes pass at red.
+    After green, `Parity.test_corpus_matches`, `Adapter.test_corpus_through_the_adapter` and
+    `BashRule.test_corpus_through_the_rule` must still pass; a changed entry is logged here as stricter.
+  - Covers: AC-4
+- [ ] **S6**: Judge git plumbing like the porcelain it bypasses (R-1).
+  - Files:
+    - `lib/sdlc_engine/guards.py` (modify):
+      - `PLUMBING = {"update-index", "checkout-index", "read-tree", "hash-object"}` and
+        `_plumbing_targets(sub, rest) -> (paths, whole, opaque)`:
+        - `update-index`: `--stdin`, `--index-info` → opaque; `-g`/`--again` → whole; `--cacheinfo <mode>,<sha>,<path>`
+          (and `--cacheinfo=…`) → its path field, the old three-word form → its third word; `--index-version`
+          skips its value; every other operand (after `--` too) is a path; `--refresh`, `--really-refresh` and the
+          other option-only forms → no targets.
+        - `checkout-index`: `--stdin` → opaque; `-a`/`--all` (also in a cluster: `-fa`) → whole; operands joined to
+          `--prefix=<p>` (`<p>` + path, so `--prefix=.git/hooks/ x` targets `.git/hooks/x`).
+        - `read-tree`: `-u` (also with `-m`, `--reset`, any tree-ish) → whole; without `-u` → nothing.
+        - `hash-object`: without `-w` → nothing; with it, `--stdin`/`--stdin-paths` → opaque, operands → paths
+          (`-t` skips its value).
+      - `_tree_write_problem(sub, rels, root, verb)`: the `GIT_TREE_WRITERS` checks (`:2734-2756`) as one helper →
+        G-ART-08 (`_aiops_protected`) or G-FILE-03 (protected glob, or a directory above one); the porcelain calls it
+        with its verb, unchanged messages. In the gated git branch, after `_patch_check` (`:2715-2724`): for
+        `sub in PLUMBING`, `whole` or `opaque` → G-ART-08 ("`git {sub}` … writes paths it can't name (`.aiops/`
+        included)"; procedure: name the paths through porcelain, `git restore <path>`, `git switch <branch>`), else
+        `_tree_write_problem(…, "stage or write")`. After `if not locked: continue` (`:2778`): `sub in PLUMBING` with
+        a code path (`_code_paths`) → G-LOCK-03.
+      - In the git block (`:2438`): a `-c alias.NAME=VALUE` with no `!` whose NAME is `gsub` is re-checked as
+        `git VALUE <rest>` one level down (`_check_command`, `depth + 1`), as the `!` form is (`:2481-2487`).
+    - `defaults/rules` (modify) `:38`: `G-ART-08 gate artifacts a git command (porcelain or plumbing) deleting,
+      rewriting, staging or writing an artifact or engine file`.
+    - `tests/test_guards.py` (modify) new class `Plumbing(RepoCase)`, the blob sha from `git hash-object` in setUp:
+      - `test_blocked_state_4` (AC-1): `git update-index --add --cacheinfo 100644,<sha>,.aiops/config/readonly-exempt`
+        → G-ART-08; `… 100644,<sha>,.github/workflows/aiops-gates.yml` → G-FILE-03; `git checkout-index -f --
+        .aiops/config/readonly-exempt` → G-ART-08; `git checkout-index -a -f` → G-ART-08; `git read-tree -u -m HEAD~1`
+        → G-ART-08; `git hash-object -w .aiops/config.json` → G-ART-08. Each message has `Procedure:` and `sdlc why`.
+      - `test_read_only_forms_pass` (AC-1): `git hash-object src/app.py`, `git update-index --refresh`,
+        `git update-index --really-refresh`, `git read-tree HEAD`, `git ls-files`, `git cat-file -p HEAD`,
+        `git update-index --add src/app.py` (state 4) → exit 0.
+      - `test_opaque_and_bypass_forms`: `git update-index --index-info < f`, `git ls-files | git update-index
+        --stdin`, `git checkout-index --stdin < f`, `git hash-object -w --stdin-paths < f` → G-ART-08;
+        `git update-index --cacheinfo 100644 <sha> .aiops/config.json` (old form) → G-ART-08;
+        `git checkout-index -f --prefix=.git/hooks/ pre-commit` → G-FILE-03; `git -c alias.ui=update-index ui --add
+        --cacheinfo 100644,<sha>,.claude/settings.json` → G-FILE-03; `git -c alias.sw=switch sw other` (S2's
+        fixture branch) → G-FILE-06.
+      - `test_lock` (AC-1, state 1): `git update-index --add src/app.py`, `git checkout-index -f -- src/app.py`,
+        `git hash-object -w src/app.py` → G-LOCK-03; `git update-index --refresh` → exit 0.
+  - Test first: every blocked case fails (exit 0); `test_read_only_forms_pass` passes at red (the pin).
+  - Covers: AC-1
+- [ ] **S7**: Refuse the environment dumps by `export`, `declare`, `typeset`, `set` and `ps e` in guard-bash (R-3).
+  - Files:
+    - `lib/sdlc_engine/core/rules/bash.py` (modify): a scanner beside `gcloud_scan` (`:97`), run on `u`:
+      ```python
+      # a command word's position (0026 R-3): the start, after ;&|(`{, a keyword, `!`, a shell's -c, and the
+      # builtin/command/eval/exec prefixes and assignments; `u` is folded to single spaces, so each piece is literal
+      _DUMP_POS = re.compile(
+          r"(^|[;&|(`{] ?|\b(then|do|else|if|elif|while|until) |! |\s-\w*c )"
+          r"((builtin|command|eval|exec) |\w+=\S* )*(?P<w>export|declare|typeset|set|ps)(?= |$|[;&|)}`])"
+      )
+      _SIMPLE_END = re.compile(r"[;&|)}`]")
+      PS_VALUE = {"-o", "-O", "-p", "-q", "-u", "-U", "-g", "-G", "-t", "-C", "-s", "--format", "--sort", "--pid",
+                  "--ppid", "--user", "--group", "--tty", "--sid", "--cols", "--rows", "--quick-pid"}
+      PS_BSD_VALUE = set("oOpqtU")  # BSD letters taking the next word (`ps o user`); BSD `u` takes none
+
+      def _env_dump(u):
+          """True for a command that prints the whole environment: `export`/`export -p` (options only),
+          `declare`/`typeset` bare or with only options holding p or x, a bare `set`, `ps` with the BSD `e` letter
+          or `-E`. Linear: one finditer, then one token pass per match up to the simple command's end."""
+      ```
+      In `decide`: `if not enabled: return _dump_block(u) or ALLOW` (`:281-282`) and `return _dump_block(u) or ALLOW`
+      (`:292`), `_dump_block` returning `_block("G-ENV-03", "dumping the environment can print secrets",
+      ENV_PROCEDURE)` directly (never `heuristic`: no allowance lifts it, ADR 0002).
+    - `defaults/rules` (modify) `:101`: `G-ENV-03 heuristic every-repo dumping the environment (env or printenv as a
+      word; export, declare, typeset, set or ps e with no name, never allowable)`.
+    - `tests/test_core.py` (modify) in `BashRule`:
+      - `test_env_dumps` (AC-3): in `fx("init")` and `fx("plain")`, `export`, `export -p`, `declare -x`,
+        `declare -p`, `declare`, `typeset -x`, `typeset -p`, `set`, `ps eww $$`, `ps aeux`, `ps e`, `ps -E`,
+        `export -p | grep TOKEN` → G-ENV-03 with `ENV_PROCEDURE`; `export FOO=1`, `export FOO`, `declare -a arr`,
+        `declare -p FOO`, `set -e`, `set -euo pipefail`, `set -o`, `set +o`, `set -- a b`, `ps aux`, `ps -ef`,
+        `ps -e`, `ps -C chrome`, `ps -o user,etime`, `ps o user`, `ps -p 1 -o comm=`, `npm config set x y`,
+        `gcloud config set project p`, `poetry export -f requirements.txt`, `docker export c`, `echo set`,
+        `git commit -m export` → allowed.
+      - `test_env_dump_positions`: `builtin export -p`, `command declare -x`, `eval set`, `bash -c 'export -p'`,
+        `x; set`, `if true; then set; fi`, `(set -o posix; set)`, `FOO=1 export`, `{ export; }` → G-ENV-03.
+      - `test_env_dump_not_allowable`: an `allowed-commands` holding `G-ENV-03 export -p` and `G-ENV-03 set` leaves
+        both blocked (`fx("init", files=…)`), while `G-ENV-03 ls env` still lifts `ls env`.
+      - `test_env_dump_scan_is_linear`: `"export" + " -p" * n + " x"` and `"ps " + "a" * n` at 16, 32 and 64 KB
+        (under the cap), CPU time in a child, best of three, each doubling under 3×, as `Prescan` does (0025 S2).
+    - `tests/test_shell_hooks.py` (modify) new class `EnvDumps(PluginCopyCase)`: `test_guard_bash_blocks_dumps`
+      (AC-3) sends `export -p`, `set` and `ps -E` through `hooks/guard-bash.sh` with and without `.aiops/` (exit 2,
+      `[G-ENV-03]`), and `set -euo pipefail` (exit 0).
+  - Test first: the blocked cases fail (allowed today); the allowed cases pass at red; the growth test passes at
+    red (no scanner yet) and pins the scanner after green. The corpus classes are re-run after green.
+  - Covers: AC-3
+- [ ] **S8**: Pin the everyday commands, and say in the docs what is closed and what stays open (R-6).
+  - Files:
+    - `tests/test_guards.py` (modify) `EverydayCommands.COMMANDS` (`:1603`) gains `git switch -c x`,
+      `git checkout -b y`, `git stash`, `set -euo pipefail`, `set -o`, `set +o`, `export FOO=1`, `declare -a arr`
+      and `ps aux` (all three Bash hooks, state 4 and uninitialized).
+    - `tests/test_cli.py` (modify) new `Docs.test_docs_describe_0026`:
+      - Known gaps: "Git commands" no longer names `update-index`, `checkout-index`, `read-tree`,
+        `` `switch` `` or `revert`, and names `update-ref -d`, `read-tree` without `-u` and aliases from git config;
+        "File forms" no longer names `.AIOPS`; "Environment dumps" no longer names `` `export` `` or `ps e` and names
+        dynamic command words; a line names filesystem folding beyond `casefold()`;
+      - the threat-model rows: "The agent runs a human-only engine command" names `every repo` and `ADR 0004`;
+        "The agent removes or rewrites `.aiops/`" names `.AIOPS` and `ADR 0005`; "The agent deletes a protected
+        tree" names `switch`, `reset`, `revert`, `update-ref` and `update-index`;
+      - "Gates dormant by default" names `G-GATE-06`, `G-ENV-02` and `G-GATE-07`;
+      - CLAUDE.md rule 3 names `G-GATE-06`, `G-ENV-02` and `G-GATE-07`;
+      - `docs/adr/0004-*.md` and `0005-*.md` read `Status: Accepted`;
+      - `rules.md`: G-GATE-07 no longer holds "only the hook-feeding forms are refused"; G-ENV-03 names `export`,
+        `set` and `ps e`; G-FILE-06 names `switch`, `reset`, `revert`; G-ART-08 names `plumbing`; G-LOCK-03 names
+        `update-ref`; G-ART-05, G-FILE-01 and G-SEC-06 name `case`;
+      - `docs/install.md`'s always-on list names environment dumps and the human-only engine commands.
+    - `docs/architecture.md` (modify): "Gates dormant by default" (`:119-127`); the threat-model rows `:143`
+      (in every repo, ADR 0004), `:149` (case-insensitive names, ADR 0005), `:150` (G-FILE-06 adds switch,
+      checkout <branch>, reset, revert, `symbolic-ref`/`update-ref` of HEAD; plumbing through G-ART-08/G-FILE-03),
+      `:154` (adds the dumps and the human-only text checks), and "Secrets read into the session" (the dumps);
+      Known gaps (`:174-247`): the intro count; "Git commands" keeps clone's default directory and gains
+      `update-ref -d`/`symbolic-ref -d`, `read-tree <tree>` without `-u` then `git commit`, and aliases in the
+      user's git config (`git co other`); "File forms" drops `.AIOPS` and gains APFS/NTFS folding beyond
+      `casefold()`; "Environment dumps" keeps dynamic command words (`x=export; $x -p`) and the G-ENV-05 false
+      positives; "Archive members and incoming git" adds that `_incoming_git`'s merge lookups are non-strict and
+      rename-blind (0027).
+    - `CLAUDE.md` (modify) rule 3 (`:16-20`): the always-on list adds "the human-only text checks (G-GATE-06,
+      G-ENV-02, G-GATE-07)".
+    - `defaults/rules.md` (modify): G-GATE-06 (`:26-28`), G-GATE-07 (`:30-35`), G-ENV-02 (`:37-40`), G-LOCK-03
+      (`:50-52`), G-ART-05 (`:90-92`), G-ART-08 (`:102-104`), G-FILE-01 (`:110-113`), G-FILE-06 (`:133-138`),
+      G-SEC-06 (`:201-203`), G-ENV-03 (`:338-342`).
+    - `defaults/rules` (modify) `:46`: G-FILE-06's summary adds switch, reset, revert and ref plumbing.
+    - `docs/adr/0004-human-only-checks-run-in-every-repo.md` and
+      `docs/adr/0005-guarded-names-compare-case-insensitively.md` (modify): `Status: Accepted`.
+    - `docs/install.md` (modify) `:86-92`: the always-on list adds environment dumps and the human-only engine
+      commands.
+  - Test first: `test_docs_describe_0026` fails on the current docs; the extended `EverydayCommands` passes at red and
+    stays green (the pin).
+  - Covers: AC-1, AC-2, AC-3, AC-4, AC-5
+- [ ] **S9**: Release 0.4.2.
+  - Files:
+    - `tests/test_shell_hooks.py` (modify) `ShellHooks.test_version_matches_changelog` (`:605-609`): `"0.4.2"`
+      (0026, the 0006 parser gaps, a patch release).
+    - `tests/test_cli.py` (modify) `Docs.test_changelog_has_the_release` (`:1458`): `version == "0.4.2"`; the newest
+      section names `.aiops/0026-shell-parser-gaps/`, `G-FILE-06`, `G-ART-08`, `G-ENV-03`, `G-ENV-02`, `G-GATE-07`,
+      `G-GATE-06`, `update-index`, `switch`, `revert`, `export`, `ps e`, `.AIOPS`, `Linux`, `casefold`, `ADR 0004`,
+      `ADR 0005`, `sdlc close` and `no interface change`; the 0.4.1 checks move to an explicit `## [0.4.1]` slice;
+      `assertNotIn("v0.4.1", readme)`.
+    - `.claude-plugin/plugin.json` (modify): `version` `0.4.2`.
+    - `CHANGELOG.md` (modify): `## [0.4.2] - <merge date>` above `[0.4.1]`: a lead (the five 0006 gaps closed, no
+      CLI, hook, config or artifact change); `### Changed` lists each newly refused form with its id, the Linux
+      `.AIOPS` and widened project-glob consequences (ADR 0005), the human-only checks in every repo with the two
+      text forms now refused there (ADR 0004), the lockfile-on-switch decision; links
+      `[Unreleased]: …/compare/v0.4.2...HEAD`, `[0.4.2]: …/compare/v0.4.1...v0.4.2`.
+    - `README.md` (modify): `**Status: 0.4.2.**` (`:3`) and the pins (`:96`, `:104`, `:113`, `:185`).
+    - `defaults/scaffold-history.json` (regenerate, `python3 scripts/scaffold-history.py`): `0.4.2` equal to 0.4.1.
+  - Test first: both version tests fail (`'0.4.1' != '0.4.2'`); the section test errors (no `## [0.4.2]`).
+  - Covers: AC-1, AC-2, AC-3, AC-4, AC-5
+- [ ] **S10**: Prove the change.
+  - Commands, with results in the Deviation log and review.md:
+    - `make check` twice: OK, no `skipped=`; `make validate` (the known warnings) and
+      `python3 scripts/scaffold-history.py --check`.
+    - The corpus: `Parity.test_corpus_matches`, `Adapter.test_corpus_through_the_adapter`,
+      `BashRule.test_corpus_through_the_rule`: 911 entries, every changed one logged as stricter (none expected).
+    - Latency, as 0025 S9: medians of 20 Bash payloads × 5 rounds through `hooks/guard-bash.sh` and
+      `hooks/engine.sh pre-bash` (with `git switch clean`, `git reset --hard origin/main`, `git checkout -b x`
+      among them), branch against a `main` worktree in the scratchpad, interleaved, two passes, initialized and not.
+      Target: no command over `main` by more than the new git lookups (≈ 2-4 git calls, each under 50 ms).
+    - End to end through `hooks/engine.sh pre-bash` and `hooks/guard-bash.sh`, payloads from scratchpad files, in a
+      scratchpad state-4 repo and a plain one beside it: every AC-1, AC-2, AC-3 and AC-5 form, and AC-4's shell
+      forms plus `Read .ENV`, `Write .Claude/settings.json` through `guard-read.sh`/`guard-files.sh`.
+    - If docker is available: the 0025 S15 image (`bash:3.2` + musl `python3 git`) runs `HeadMoves`,
+      `HeadMovesRefs`, `Plumbing`, `CaseFolding`, `HumanOnlyEveryRepo` and `test_core_parity`, for the git lookups'
+      time on the slower Python; otherwise logged.
+    - `git diff --name-only main...HEAD`: only the files named in the Steps and `.aiops/0026-*`.
+    - Push, open the PR (`/zouj-ai-sdlc:pr`), and wait for CI green (`aiops-gates`, `make check` on 3.9 and 3.12).
+  - Files: none.
+  - Test first: none; this step is the verification.
+  - Covers: AC-1, AC-2, AC-3, AC-4, AC-5
+
+## Risks
+| Risk | Likelihood | Impact | Mitigation |
+|---|---|---|---|
+| **False positives on branch work** (R-2): `git switch` between two feature branches cut from different `main` commits, whose lockfile, workflow or `.aiops/config*` differ, is refused; so is the switch back after the human merged a config change into one | medium-high | medium: the agent stops and asks; a parallel-intent workflow slows | main refs trusted; the message names "merge main into the branch" / "the human switches"; `HeadMoves.test_allowed` pins the everyday forms; CHANGELOG and the "Watch" list in the spec; stress-test question 1 offers a content-equals-main exemption |
+| **R-5 refuses text in unrelated repos**: `git commit -m "… sdlc close …"`, `xargs grep sdlc`, an agent-run `env -i` build, a project's own `sdlc close` | low (needs the word `sdlc`) | low-medium: G-GATE-07/G-ENV-02, no allowance (gate rules) | accepted in the spec (resolved question 3, ADR 0004); the 0007 r8 test flips visibly in S1; CHANGELOG names the forms; stress-test question 2 |
+| **R-3 false positives** on everyday words (`set`, `export`, `ps`) | low | medium: G-ENV-03 on a routine command | command position **and** no operand; `ps` by a token scan that skips option values (dash and BSD); `test_env_dumps` lists `npm config set`, `poetry export`, `docker export`, `ps -C`, `ps o user`; `EverydayCommands` and `SafetyPassFuzz` (`set -euo pipefail`, `export FOO=1`) |
+| **Corpus churn** (R-3, R-4 change guard-bash, guard-read, guard-files) | low | medium: a parity class fails, or a laxer decision slips in | the corpus scan found no dump form and no allowed upper-case guarded name; literal match first, folding only adds; corpus classes re-run in S5, S7, S10; any change logged as stricter |
+| **Laxer `refs_moved`** if the six subcommands only joined `inspected` | medium (the spec's text) | high: `git switch -C b HEAD~1 && git merge b` passes | spec correction 2: they still set `refs_moved` for later segments; `Round3.test_tar_abbreviations_and_time_of_check` (`:2359-2362`) and `HeadMoves.test_bypass_forms` pin it |
+| **Latency of the new git lookups** under the 5 s pre-bash deadline and the 10 s watchdog | low | medium: G-FAIL-03 on a slow host | 2-4 `_git_bounded` calls only for the six subcommands, none for a new branch without a start point or `git reset` with no ref; a timeout raises `ScanBounded` (G-FAIL-03), never an allow; S10 measures against `main` and, with docker, on musl |
+| **A strict lookup refuses a legitimate miss** (`rev-parse --verify` of an unknown ref exits 1, `symbolic-ref -q HEAD` exits 1 when detached) | medium if done naively | medium: G-FAIL-03 on everyday commands | the probes run non-strict (a miss is None, a timeout still raises); only the diffs, `ls-files` and `for-each-ref` are strict; `test_lookup_failure_fails_closed` and `test_allowed` cover both |
+| **Linux `.AIOPS` consequence**: a literal `.AIOPS`, `.GitHub`, `Secrets/` or `X.KEY` is refused on Linux; a project glob `Docs/*` also protects `docs/x` | low | low | the intent's accepted consequence; ADR 0005; CHANGELOG 0.4.2 names it |
+| **A folded pattern grows** (`casefold` of `ß` is `ss`: a 256-byte pattern can fold to more) | low | low: slower match | compiled once per entry, cached, under the same per-entry deadline (G-FAIL-06 past it); `Lists.test_secret_and_protected_fold` holds a 400-byte folded pattern |
+| **WSL listing order vs CI** (memory) | low | medium: green locally, red on CI | no new code depends on directory order: git output is sorted by git; `_tracked_under`'s folded attribution sorts by `casefold()` itself; tests assert rule ids, and a first-hit name only where one path can hit |
+| `casefold()` misses what a filesystem folds (APFS NFD, NTFS upcase) | low | low: the guarded names are ASCII | Known gaps entry (S8) |
+| Bash 3.2 behaviour | low | low | no `hooks/*.sh` file changes; S10 reruns the new classes in the `bash:3.2` image when docker is there |
+| Anaconda's `ruff` on PATH reformats the repo if the hooks load (memory) | high if the hooks load | high | `git status` after each edit; restore anything outside the step |
+| A rebase drops the signed approval commits' signatures (memory) | medium | high | merge `main`, never rebase, if the branch needs updating |
+
+## Test definitions
+| AC | Test (file::name) | Type | Proves |
+|---|---|---|---|
+| AC-1 | `tests/test_guards.py::Plumbing::test_blocked_state_4` | integration | the six plumbing forms are blocked by `engine.sh pre-bash` with G-ART-08 or G-FILE-03, each with its reason and procedure |
+| AC-1 | `tests/test_guards.py::Plumbing::test_read_only_forms_pass`, `::test_opaque_and_bypass_forms`, `::test_lock` | integration | `hash-object` without `-w` and `update-index --refresh` pass; stdin, old `--cacheinfo`, `--prefix` and `-c alias` forms are refused; code paths get G-LOCK-03 in states 1-3 |
+| AC-2 | `tests/test_guards.py::HeadMoves::test_blocked`, `::test_allowed`, `::test_bypass_forms`, `::test_unknown_ref_blocked`, `::test_deleted_tracked_file_is_a_path`, `::test_lookup_failure_fails_closed` | integration | switch, checkout `<branch>` and reset `<ref>` (`--soft`/`--mixed`/`--hard`) that bring in config, workflows or lockfiles get G-FILE-06; main refs, clean targets and the everyday forms pass; a failed lookup is G-FAIL-03 |
+| AC-2 | `tests/test_guards.py::HeadMovesRefs::test_revert`, `::test_ref_plumbing`, `::test_locked_states`; `Round3::test_tar_abbreviations_and_time_of_check` | integration | revert of a commit touching those paths, `symbolic-ref HEAD <ref>` and `update-ref` of HEAD or its branch get G-FILE-06; the lock keeps G-LOCK-03; a later merge after a ref move stays refused |
+| AC-3 | `tests/test_core.py::BashRule::test_env_dumps`, `::test_env_dump_positions`, `::test_env_dump_not_allowable`, `::test_env_dump_scan_is_linear` | unit | the dump forms get G-ENV-03 with and without `.aiops/`, in every command position, with no allowance; the everyday forms pass; the scan is linear |
+| AC-3 | `tests/test_shell_hooks.py::EnvDumps::test_guard_bash_blocks_dumps`; `tests/test_guards.py::EverydayCommands` | integration | through `hooks/guard-bash.sh` in both repos; `set -euo pipefail`, `export FOO=1`, `ps aux`, `declare -a arr` pass all three Bash hooks |
+| AC-4 | `tests/test_guards.py::CaseFolding::test_shell_targets_fold`, `::test_edit_write_fold`, `::test_exemptions_stay_literal`, `::test_glob_hit_ci`, `::test_tracked_under_icase`, `::test_agent_blocked_folds` | integration, unit | `.AIOPS`, `.Aiops/…`, `.GitHub/…`, `.Claude/…` get the lower-case form's id (G-ART-05, G-FILE-01, G-ART-01); `readonly-exempt` stays literal |
+| AC-4 | `tests/test_core.py::Lists::test_secret_and_protected_fold`, `Rules::test_case_variants`, `BashRule::test_scan_folds_case` | unit | `Read .ENV` → G-SEC-06, `Write .Claude/settings.json` → G-FILE-04 in the core guards; other lists stay literal |
+| AC-5 | `tests/test_guards.py::HumanOnlyEveryRepo::test_blocked_without_aiops`, `::test_same_rule_as_initialized`, `::test_still_allowed_without_aiops`; `PromptAndSessionHooks::test_hook_only_commands_blocked_without_aiops`; `tests/test_rules.py::Stages0026` | integration | from a repo without `.aiops/`, the AC-5 forms get G-ENV-02, G-GATE-07 or G-GATE-06 as in the initialized repo; `sdlc status` and `uninstall --dry-run` pass |
+| AC-5 | `tests/test_shell_hooks.py::ShellHooks::test_prompt_hook_dormant_except_the_setup_command` | integration | the typed `/zouj-ai-sdlc:setup solo` still works without `.aiops/` (unchanged) |
+| AC-1, AC-2, AC-3, AC-4, AC-5 | `tests/test_core_parity.py::Parity::test_corpus_matches`; `tests/test_core.py::Adapter::test_corpus_through_the_adapter`, `BashRule::test_corpus_through_the_rule` | integration | the 911-entry corpus replays with the same status, id and message |
+| AC-1, AC-2, AC-3, AC-4, AC-5 | `tests/test_cli.py::Docs::test_docs_describe_0026`, `::test_changelog_has_the_release`; `tests/test_shell_hooks.py::ShellHooks::test_version_matches_changelog` | unit | the docs, ADRs, rules and CHANGELOG 0.4.2 say what is closed and what stays open |
+
+## Deviation log
+| Date | Step | Deviation from plan | Reason | Commit |
+|---|---|---|---|---|
