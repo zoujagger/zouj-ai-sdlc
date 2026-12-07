@@ -834,6 +834,48 @@ class ScanBounds(unittest.TestCase):
         # a small search outside the repo is still allowed in time
         self.assertRule(self.call("search", [(str(far), "search-root")]), None)
 
+    def test_listing_entry_cap(self):
+        """0025 S5 (R-4, AC-3): `ancestor_hit` counts every entry a listing yields; past LIST_ENTRIES a Grep or a Glob
+        on that root blocks with G-FAIL-03 naming the path and the limit, which names itself from the constant."""
+        import os
+        from types import SimpleNamespace
+        from unittest import mock
+
+        ss = self.scan()
+        root = self.home / "wide"
+        root.mkdir()
+        for i in range(100):
+            (root / f"f{i:03}").write_text("")
+        searches = ([(str(root), "search-root")], [(str(root), "search-root"), ("*", "glob")])  # Grep, Glob
+        with mock.patch.object(ss, "LIST_ENTRIES", 100):
+            for tool_paths in searches:
+                self.assertRule(self.call("search", tool_paths), None)  # 100 entries: allowed
+            (root / "one-more").write_text("")
+            for tool_paths in searches:
+                with self.subTest(paths=tool_paths):
+                    d = self.call("search", tool_paths)
+                    self.assertRule(d, "G-FAIL-03")
+                    self.assertIn(str(root), d.reason)
+                    self.assertIn("100 directory entries", d.reason)
+        real = os.scandir
+        fake = [SimpleNamespace(name=f"n{i}", path=f"/x/n{i}", is_dir=lambda follow_symlinks=True: False)
+                for i in range(65537)]  # fmt: skip
+
+        class Stub:
+            def __init__(self, path="."):
+                self.it = iter(fake) if str(path) == str(root) else real(path)
+
+            def __enter__(self):
+                return self.it
+
+            def __exit__(self, *a):
+                return False
+
+        with mock.patch.object(ss.os, "scandir", Stub):
+            d = self.call("search", searches[0])
+        self.assertRule(d, "G-FAIL-03")
+        self.assertIn("65,536 directory entries", d.reason)
+
 
 class Adapter(unittest.TestCase):
     """S7 (AC-2, AC-3): the Claude Code adapter: hook JSON → ToolCall → decide() → exit status and stderr. 0023 S7
@@ -2342,8 +2384,9 @@ class BashRule(helpers.LockWork, unittest.TestCase):
     def test_listing_order_is_canonical(self):
         """0023 (PR #45 CI): the secret a block names doesn't depend on the order the filesystem lists a directory.
         `os.scandir` order is the filesystem's (WSL named `id.pem`, CI's ext4 `.env/` for bash-113/114/136), so the
-        scan sorts each listing by name (bytes, as bash's glob under `LC_ALL=C`) and the first secret in that order is
-        named: `ancestor_hit` (rg's hidden-file forms, a recursive read) and the glob walk (`cat *`)."""
+        scan sorts each listing by name (code point order, as bash's glob under `LC_ALL=C`) and the first secret in
+        that order is named: `ancestor_hit` (rg's hidden-file forms, a recursive read) and the glob walk (`cat *`).
+        0025 S5 (R-5): also guard-read's Grep and Glob, and the gate guard's G-FILE-05 (`rm -rf b*`)."""
         import os
         from unittest import mock
 
@@ -2384,6 +2427,41 @@ class BashRule(helpers.LockWork, unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertEqual(got[False], got[True])
                 self.assertIn(named, got[False])
+        # 0025 S5 (R-5): guard-read's Grep and Glob outside the repo (ancestor_hit) and the gate guard's G-FILE-05
+        far = fx.home / "o"
+        (far / ".aws").mkdir(parents=True)
+        (far / ".ssh").mkdir()
+        for tool, tool_paths in (("Grep", [(str(far), "search-root")]), ("Glob", [(str(far), "search-root"), ("*", "glob")])):
+            got = {}
+            for backwards in (False, True):
+                c = model.ToolCall(
+                    action="search", paths=tuple(model.PathArg(v, r) for v, r in tool_paths), content="",
+                    cwd=str(fx.root), project_root=str(fx.root), plugin_root=str(ROOT), home=str(fx.home),
+                    path_dirs=(), hook="guard-read", tool=tool,
+                )  # fmt: skip
+                with mock.patch.object(secret_scan.os, "scandir", lambda p=".", b=backwards: Listing(p, b)):
+                    got[backwards] = port.decide(c).message()
+            with self.subTest(tool=tool):
+                self.assertEqual(got[False], got[True])
+                self.assertIn(".aws/", got[False])
+        repo = helpers.RepoCase()  # a state-4 repo for the gate guard (engine.sh pre-bash, in-process)
+        repo.setUp()
+        try:
+            from sdlc_engine import guards
+
+            repo.to_execution()
+            (repo.root / ".aiops" / "config" / "protected-paths").write_text("b1/p one\nb2/p two\n")
+            for d in ("b1", "b2"):
+                (repo.root / d).mkdir()
+            os.environ["CLAUDE_PROJECT_DIR"] = str(repo.root)
+            got = {}
+            for backwards in (False, True):  # glob and _walk both call os.scandir
+                with mock.patch("os.scandir", lambda p=".", b=backwards: Listing(p, b)):
+                    got[backwards] = guards.check_bash(repo.hook_input("Bash", command="rm -rf b*")) or ""
+            self.assertEqual(got[False], got[True])
+            self.assertIn("'b1' contains a protected path (b1/p)", got[False])
+        finally:
+            repo.tearDown()
 
     def test_gcloud_equals_bash(self):
         """0023 S16: the gcloud alternative's linear scanner, and the whole re_cred_print as decide evaluates it, equal
