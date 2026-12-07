@@ -1238,6 +1238,55 @@ class BashBounds(GlobBound):
         self.assertId(r, "guard-bash", "G-ENV-01")
 
 
+class EngineBounds(GlobBound):
+    """0025 S3 (R-1, AC-1): the Known-gaps forms through `hooks/engine.sh pre-bash` return and block with G-FAIL-03
+    naming the glob, in an initialized and an uninitialized repo. Before 0025 the engine's own expansion
+    (`guards._expand`'s `glob.glob`) held the hook past Claude Code's 60 s timeout, which let the delete behind it
+    run. The 30 s limit is half that timeout: the AC's margin, not a speed ceiling."""
+
+    test_huge_and_deep_globs_block_fast = test_a_normal_glob_is_allowed = None  # GlobBound's own tests run there
+
+    FORMS = (
+        ("rm /{*,x}/*/*/*; rm -rf .aiops", "/{*,x}/*/*/*"),
+        ("d=/; rm $d*/*/*; rm -rf .aiops", "/*/*/*"),
+        ("bash -c 'rm /*/*/*'; rm -rf .aiops", "/*/*/*"),
+        ("cp -t/*/*/* f; rm -rf .aiops", "/*/*/*"),
+        ("mkdir /*/*/*/x; rm -rf .aiops", "/*/*/*/x"),
+        ("echo x > /*/*/*; rm -rf .aiops", "/*/*/*"),
+    )
+
+    def engine(self, command):
+        env = {
+            **self.env,
+            "HOME": str(self.home),
+            "CLAUDE_PROJECT_DIR": str(self.root),
+            "CLAUDE_PLUGIN_ROOT": str(ROOT),
+        }
+        payload = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(self.root)}
+        return self.run_bounded(
+            ["bash", str(ROOT / "hooks" / "engine.sh"), "pre-bash"], json.dumps(payload), env, self.root, 30
+        )
+
+    def forms_block(self):
+        for command, word in self.FORMS:
+            with self.subTest(command=command):
+                r = self.engine(command)
+                self.assertIsNotNone(r, f"engine.sh pre-bash still ran after 30 s: {command}")
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn("[G-FAIL-03]", r.stderr)
+                self.assertIn(f"'{word}'", r.stderr)
+
+    def test_forms_block_initialized(self):
+        self.to_execution()  # state 4: no read-only lock decides first
+        self.forms_block()
+
+    def test_forms_block_uninitialized(self):
+        import shutil
+
+        shutil.rmtree(self.root / ".aiops")
+        self.forms_block()
+
+
 class GuardFailClosed(PluginCopyCase):
     """0020 S1 (F8): an unexpected exit of a PreToolUse bash guard (anything but 0 or 2, which Claude Code would treat as
     a non-blocking error and let the call through) becomes exit 2 with G-FAIL-05."""

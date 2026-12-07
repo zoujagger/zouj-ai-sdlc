@@ -1,6 +1,7 @@
 """Gate guards and hooks, driven through `bin/sdlc hook <event>` exactly as Claude Code calls them."""
 
 import json
+import os
 import unittest
 
 from helpers import INTENT, PLAN, ROOT, SPEC, RepoCase, git
@@ -2573,6 +2574,136 @@ class CommandBound(RepoCase):
 
         shutil.rmtree(self.root / ".aiops")
         self.run_cases()
+
+
+class _ClockedScandir:
+    """os.scandir that moves a fake clock `step` seconds per entry it yields (0025 S3)."""
+
+    def __init__(self, real, now, step):
+        self.real, self.now, self.step = real, now, step
+
+    def __call__(self, path="."):
+        clock = self
+
+        class It:
+            def __init__(self):
+                self.it = clock.real(path)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                self.it.close()
+
+            def __iter__(self):
+                for e in self.it:
+                    clock.now[0] += clock.step
+                    yield e
+
+            def close(self):
+                self.it.close()
+
+        return It()
+
+
+class ExpansionBound(RepoCase):
+    """0025 S3 (R-1, AC-1): `engine.sh pre-bash` expands a write or delete target on the bounded walker (1,024
+    directory entries per glob), under one 5 s deadline per call shared by its nested readings (`bash -c`, `eval`),
+    in name order, with or without `.aiops/`: past a bound it blocks with G-FAIL-03 naming the glob."""
+
+    FORMS = (
+        ("rm -rf big/*/x; rm -rf .aiops", "big/*/x"),
+        ("d=big; rm $d/*/x", "big/*/x"),
+        ("rm {big,x}/*/x", "{big,x}/*/x"),
+        ("bash -c 'rm big/*/x'", "big/*/x"),
+        ("eval 'rm big/*/x'", "big/*/x"),
+        ("cp -tbig/*/x f", "big/*/x"),
+        ("mkdir big/*/x", "big/*/x"),
+        ("echo x > big/*/x", "big/*/x"),
+    )
+
+    def setUp(self):
+        super().setUp()
+        for i in range(1100):
+            (self.root / "big" / f"d{i:04}").mkdir(parents=True)
+        os.environ["CLAUDE_PROJECT_DIR"] = str(self.root)
+
+    def decide(self, cmd):
+        from sdlc_engine import guards
+
+        return guards.check_bash(self.hook_input("Bash", command=cmd)) or ""
+
+    def huge_glob_blocks(self):
+        for cmd, word in self.FORMS:
+            with self.subTest(cmd=cmd):
+                said = self.decide(cmd)
+                self.assertIn("[G-FAIL-03]", said)
+                self.assertIn(f"'{word}'", said)
+                self.assertIn("1,024 directory entries", said)
+                self.assertIn("narrow the glob", said)
+
+    def test_huge_glob_blocks_initialized(self):
+        self.to_execution()
+        self.huge_glob_blocks()
+
+    def test_huge_glob_blocks_uninitialized(self):
+        import shutil
+
+        shutil.rmtree(self.root / ".aiops")
+        self.huge_glob_blocks()
+
+    def test_deadline_is_shared(self):
+        from unittest import mock
+
+        from helpers import LockWork
+
+        self.to_execution()
+        for top in ("a", "b"):
+            for i in range(300):
+                (self.root / top / f"d{i:03}").mkdir(parents=True)
+        now, stack = LockWork.fake_clock()
+        with stack, mock.patch("os.scandir", _ClockedScandir(os.scandir, now, 0.01)):
+            said = self.decide("rm a/*/x; bash -c 'rm b/*/x'")
+        self.assertIn("[G-FAIL-03]", said)
+        self.assertIn("'b/*/x'", said)
+        self.assertIn("after 5 s", said)
+
+    def test_deadline_is_reset(self):
+        from sdlc_engine import guards
+
+        self.to_execution()
+        self.assertIn("[G-FAIL-03]", self.decide("rm big/*/x"))
+        self.assertIsNone(guards._DEADLINE.get())
+        self.assertEqual(self.decide("ls"), "")
+        self.assertIsNone(guards._DEADLINE.get())
+
+    def test_expansion_in_name_order(self):
+        from unittest import mock
+
+        from sdlc_engine import guards
+
+        d = self.root / "d"
+        for name in ("c", "b", "a"):
+            (d / name).mkdir(parents=True)
+        real = os.scandir
+
+        class Reversed:
+            def __init__(self, path="."):
+                with real(path) as it:
+                    self.entries = sorted(it, key=lambda e: e.name, reverse=True)
+
+            def __enter__(self):
+                return iter(self.entries)
+
+            def __exit__(self, *a):
+                return False
+
+            def __iter__(self):
+                return iter(self.entries)
+
+        with mock.patch("os.scandir", Reversed):
+            got = guards._expand("d/*", str(self.root))
+        self.assertEqual(got, [str(d / n) for n in ("a", "b", "c")])
 
 
 if __name__ == "__main__":
