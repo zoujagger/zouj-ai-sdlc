@@ -2897,6 +2897,40 @@ class CommandBound(RepoCase):
         shutil.rmtree(self.root / ".aiops")
         self.run_cases()
 
+    def test_format_trailer_scan_needs_its_literal(self):
+        """0025 S17 (CI on PR #47): FORMAT_TRAILER_RE cost 4.9 s of the at-cap command's 5 s (quadratic on one long
+        word). Both its alternatives need the literal `AIOps-`, so a command without it never reaches the scan and is
+        decided as before; one with it still blocks as G-GATE-06."""
+        import shutil
+        from unittest import mock
+
+        from sdlc_engine import guards
+
+        class Stub:
+            def search(self, _s):
+                raise AssertionError("FORMAT_TRAILER_RE searched without `AIOps-`")
+
+        os.environ["CLAUDE_PROJECT_DIR"] = str(self.root)
+        self.to_execution()
+        for kind in ("initialized", "uninitialized"):
+            if kind == "uninitialized":
+                shutil.rmtree(self.root / ".aiops")
+            for cmd in (self.AT, 'git commit -m "Approval x"', "ls"):
+                with self.subTest(kind=kind, cmd=cmd[:30]):
+                    before = guards.check_bash(self.hook_input("Bash", command=cmd)) if len(cmd) < 100 else None
+                    with mock.patch.object(guards, "FORMAT_TRAILER_RE", Stub()):
+                        said = guards.check_bash(self.hook_input("Bash", command=cmd))
+                    self.assertNotIn("[G-FAIL-01]", said or "")
+                    if before is not None:
+                        self.assertEqual(said, before)
+                    else:
+                        self.assertIsNone(said)  # the at-cap command is allowed
+        self.setUp()
+        self.to_execution()
+        os.environ["CLAUDE_PROJECT_DIR"] = str(self.root)
+        said = guards.check_bash(self.hook_input("Bash", command="printf 'AIOps-%s:' Approval | git commit -F -"))
+        self.assertIn("[G-GATE-06]", said or "")
+
     def test_engine_sh_mentions_are_linear(self):
         """0025 S16 (review round 3, MEDIUM): each engine.sh mention no longer re-walks every earlier `cd`; the
         hook-feeding check grows linearly (a ratio, no absolute time), and more than 1,024 mentions block."""
