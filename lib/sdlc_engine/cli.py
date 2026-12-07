@@ -1039,6 +1039,7 @@ def hook(event):
         data = json.loads(raw) if raw.strip() else {}
     except ValueError:
         data = {}
+    backstop = _arm_backstop(guards.WATCHDOG_SECONDS + 2) if event == "pre-bash" else None
     try:
         return HOOKS[event](data)
     except Exception as exc:  # noqa: BLE001: a guard that crashes must not silently allow
@@ -1052,6 +1053,35 @@ def hook(event):
             return 2
         out(f"zouj-ai-sdlc {event} hook error: {exc}", sys.stderr)
         return 0
+    finally:
+        if backstop is not None:
+            backstop.cancel()
+
+
+def _arm_backstop(seconds):
+    """A daemon timer that ends the hook process with exit 2 and a G-FAIL-03 block after `seconds` (0025 S15): it
+    catches what check_bash's SIGALRM watchdog can't reach (a call off the main thread, one long C call)."""
+    import threading
+
+    def fire():
+        try:
+            sys.stderr.write(
+                guards._block(
+                    "G-FAIL-03",
+                    f"the gate guard was still running after {seconds:g} s (the hook process's backstop), so it "
+                    "fails closed.",
+                    guards.secret_scan.BOUNDED_PROCEDURE,
+                )
+                + "\n"
+            )
+            sys.stderr.flush()
+        finally:
+            os._exit(2)
+
+    timer = threading.Timer(seconds, fire)
+    timer.daemon = True
+    timer.start()
+    return timer
 
 
 def _pre(check):

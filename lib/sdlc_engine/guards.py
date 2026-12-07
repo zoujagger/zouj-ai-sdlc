@@ -14,7 +14,10 @@ import os
 import posixpath
 import re
 import shlex
+import signal
 import subprocess
+import threading
+import time
 from fnmatch import fnmatchcase
 from pathlib import Path
 
@@ -1037,7 +1040,63 @@ def _deadline():
     return _DEADLINE.get()
 
 
+WATCHDOG_SECONDS = 10.0  # a hard wall-clock limit per pre-bash call (0025 S15): twice its own 5 s, a sixth of 60 s
+
+
+class WatchdogExpired(BaseException):
+    """Raised by the SIGALRM handler when a pre-bash call passes WATCHDOG_SECONDS. A BaseException, so no
+    `except Exception` between the loop it interrupts and check_bash can swallow it."""
+
+
+def _watchdog_message():
+    return _block(
+        "G-FAIL-03",
+        f"the gate guard stopped after {WATCHDOG_SECONDS:g} s per call (a wall-clock watchdog over every pre-bash "
+        "call), so it fails closed.",
+        secret_scan.BOUNDED_PROCEDURE,
+    )
+
+
+def _arm_watchdog():
+    """On the main thread of a platform with SIGALRM: the handler and timer found, and a WATCHDOG_SECONDS timer whose
+    handler raises WatchdogExpired. Elsewhere None (the hook process's backstop in cli.py still applies)."""
+    if not hasattr(signal, "SIGALRM") or threading.current_thread() is not threading.main_thread():
+        return None
+
+    def expired(_signum, _frame):
+        raise WatchdogExpired()
+
+    state = {"handler": signal.signal(signal.SIGALRM, expired), "start": time.monotonic()}
+    state["timer"] = signal.setitimer(signal.ITIMER_REAL, WATCHDOG_SECONDS)
+    return state
+
+
+def _disarm_watchdog(state):
+    """Stop the timer and put back the handler and any timer the caller had armed, with its remaining time."""
+    if not state or state.get("done"):
+        return
+    signal.setitimer(signal.ITIMER_REAL, 0)
+    state["done"] = True
+    signal.signal(signal.SIGALRM, state["handler"])
+    delay, interval = state["timer"]
+    if delay > 0:
+        signal.setitimer(signal.ITIMER_REAL, max(delay - (time.monotonic() - state["start"]), 0.001), interval)
+
+
 def check_bash(data):
+    state = None
+    try:
+        state = _arm_watchdog()
+        try:
+            return _check_bash_bounded(data)
+        finally:
+            _disarm_watchdog(state)
+    except WatchdogExpired:  # also when it fires between the return and the disarm
+        _disarm_watchdog(state)
+        return _watchdog_message()
+
+
+def _check_bash_bounded(data):
     cmd = (data.get("tool_input") or {}).get("command", "")
     if isinstance(cmd, str) and len(cmd.encode("utf-8", "surrogatepass")) > MAX_COMMAND_BYTES:  # before any parse
         return _block(

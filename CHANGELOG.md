@@ -49,13 +49,17 @@ change: no CLI command, hook, config key or artifact format changed. Each new re
 - **Two stricter refusals to know about**: a project `protected-paths` glob with `**` and no literal prefix makes a
   filtered `find … -delete` walk the whole work tree, `node_modules` included, and it blocks past 65,536 entries
   (0.4.0 walked it without a bound); and `git apply`/`patch` of a patch file over 1 MiB is refused.
+- **A 10 s wall-clock watchdog over every `engine.sh pre-bash` call** (`G-FAIL-03`, "10 s per call"): whatever loop
+  runs, it ends the call and blocks, a child process killed with it, so the archive-member and incoming-git checks
+  left in the Known gaps no longer outlast the hook timeout either. A 12 s backstop in the hook process covers what
+  the signal can't reach (one long C call, a call off the main thread).
 - **`ancestor_hit` (a recursive read, Grep and Glob outside the repo) stops after 65,536 directory entries**
   (`G-FAIL-03`), and a `G-FILE-05` message names the same protected path whatever order the filesystem lists entries.
 - The new refusals: a raw command over 65,536 bytes; a gate-guard glob past 1,024 entries or a word past 1,024 brace
   alternatives or 65,536 bytes after its variables; a protected-file, `.aiops` or Grep/Glob listing past 65,536
   entries; a patch file over 1 MiB or a patch path over 4,096 bytes or 256 components; more than 1,024 patch option
   values or find tests; a path of 4,096 bytes or more; a segment's substituted variables past 65,536 bytes; a failed
-  `git ls-files` in a git work tree; any of these past 5 s per call.
+  `git ls-files` in a git work tree; any of these past 5 s per call; any pre-bash call past 10 s.
 - Tests: no test skips by design or asserts an absolute time in a growth check (`make check` reports no skips).
 
 ## [0.4.0] - 2026-12-07

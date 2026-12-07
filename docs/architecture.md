@@ -96,7 +96,13 @@ flowchart LR
   trees: a project `**/x` protected glob walks the whole work tree, `node_modules` included, and blocks past 65,536
   entries; a patch file over 1 MiB is refused. One 5 s deadline covers each pre-bash call, nested readings (`bash -c`, `eval`)
   included; past any of these bounds it blocks with `G-FAIL-03` naming the word, glob or path, and a git lookup that
-  times out or fails in a git work tree blocks instead of reading "nothing tracked" (0025).
+  times out or fails in a git work tree blocks instead of reading "nothing tracked" (0025). Over all of it, a
+  wall-clock watchdog ends every pre-bash call at 10 s (`WATCHDOG_SECONDS`: `setitimer` and SIGALRM on the main
+  thread, raising a `BaseException` that no `except Exception` swallows, a child process killed with it; the timer and
+  handler it found are restored) and blocks with `G-FAIL-03` "10 s per call", whatever loop was running. Its limit:
+  one C call (a regex within the quadratic residual) delays it until that call returns, so `sdlc hook pre-bash` also
+  arms a 12 s backstop (a daemon timer that writes the block and exits 2), which also covers a call off the main
+  thread.
 - **Same decisions.** `tests/fixtures/guard-corpus.json`, recorded from the bash guards before each move (0022's 217
   calls, then guard-bash, guard-deploy and guard-tests: 911 in all), replays through the adapters with the same exit
   status, rule id and message, or a stricter one logged in the intent's plan (`CHANGELOG.md`).
@@ -227,7 +233,10 @@ for a later intent.
 - **Archive members and incoming git** (0025, stress-test decision 1). `tarfile.getmembers` on a `tar -x` archive
   (G-FILE-06's member names, `guards.py`) reads the whole archive with no bound, and `_incoming_git`'s git calls
   (stash, merge, rebase, cherry-pick sources) wait 10 s each through `machine.git` and read a timeout as no answer,
-  outside the pre-bash deadline. Either can still outlast the hook timeout. For the next hardening intent.
+  outside the pre-bash deadline. Since S15 both are bounded in time by the 10 s call watchdog (a `G-FAIL-03` block,
+  the git child killed), so neither can outlast the hook timeout any more. What stays open: their work isn't bounded
+  in size (a large archive is read whole until the watchdog fires), and an `_incoming_git` call that times out inside
+  the 10 s still reads as no answer. For the next hardening intent.
 
 ## Approval isolation
 An approval is only as strong as the human-only step behind its signature. From strongest to weakest:
