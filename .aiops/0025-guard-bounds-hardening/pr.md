@@ -42,7 +42,7 @@ Measured before and after, through `hooks/engine.sh pre-bash`:
 - [x] AC-1: a huge glob, in every Known-gaps form, blocks with a `G-FAIL` message naming the glob and the limit, well
   before the hook timeout, and the message doesn't depend on listing order (`tests/test_guards.py::ExpansionBound`,
   `::ListingBound`, `::PatchBound`, `::PathCap`, `::Watchdog`, `tests/test_shell_hooks.py::EngineBounds`,
-  `tests/test_core.py::ListingOrder`)
+  `tests/test_core.py::BashRule::test_listing_order_is_canonical`)
 - [x] AC-2: a raw command over 65,536 bytes blocks with `G-FAIL-05` before tokenizing, and the tokenizer grows
   linearly (`tests/test_core.py::test_command_bound`, `::Prescan`, `tests/test_guards.py::CommandBound`)
 - [x] AC-3: Grep or Glob past the listing limit blocks, and names the same secret whatever the listing order
