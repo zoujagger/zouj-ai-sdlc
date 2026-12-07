@@ -398,6 +398,98 @@ payloads from files in the scratchpad.
   - Files: none.
   - Test first: none; this step is the verification.
   - Covers: AC-1, AC-2, AC-3, AC-4, AC-5
+- [ ] **S10**: Bound brace expansion and read the deadline in the per-target loops (review round 1: HIGH, LOW).
+  - Files:
+    - `tests/test_guards.py` (modify) `ExpansionBound`:
+      - `test_brace_explosion_blocks`: `echo x > {a,b}{a,b}…` (20 groups), `rm -rf {a,b,c,d,e,f,g,h,i,j}` × 6, and the
+        same groups after `d={a,b}; d=$d$d; …` (variable doubling), each followed by `; rm -rf .aiops`, in a repo
+        with `.aiops/` (state 4) and without. Each blocks with G-FAIL-03 naming the word and `1,024 brace
+        alternatives`, with a CPU-time bound by ratio (20 groups no more than 3× 10 groups' `process_time`), never
+        an absolute time.
+      - `test_braces_under_the_cap_unchanged`: `cp a.{txt,md} b/`, `mkdir -p src/{a,b}/{c,d}` and the corpus's brace
+        words expand to the same list, in the same order, as 0.4.0's `_braces` (a copy in `tests/protected_oracle.py`).
+      - `test_substituted_word_cap`: `d=x; d=$d$d` repeated 20 times, then `rm -rf $d`: G-FAIL-03 once a substituted
+        word passes 65,536 bytes (the command cap), before any expansion.
+      - `test_per_target_loops_read_the_deadline`: a fake clock past the deadline after the walk returns, with
+        1,000 expanded targets: G-FAIL-03 from the delete loop and from the write-target loop.
+    - `tests/test_shell_hooks.py` (modify) `EngineBounds`: the 20-group redirect through `hooks/engine.sh pre-bash`
+      in both repo kinds, 30 s cap, exit 2 with G-FAIL-03.
+    - `lib/sdlc_engine/guards.py` (modify):
+      - `_braces(word, budget, deadline)`: builds alternatives iteratively, dedupes with a dict (insertion order, so
+        the output order is 0.4.0's), reads `secret_scan._check_time(deadline, word)` per alternative, and raises
+        `errors.ScanBounded(word, BRACE_LIMIT)` past `secret_scan.SCAN_ENTRIES` (1,024) alternatives.
+        `BRACE_LIMIT = "1,024 brace alternatives"`.
+      - `_expand` passes the call's deadline; a word's brace alternatives and its glob walk share the deadline.
+      - `_check_command`: after `VAR_RE` substitution, a word over `MAX_COMMAND_BYTES` raises
+        `ScanBounded(word[:80], "65,536 bytes after its variables")`.
+      - The delete-target, `judged` and write-target loops call `secret_scan._check_time(_deadline(), t)` per target;
+        `_rel`/`_dir_rel` take root and home resolved once per call (no behaviour change, checked by the oracle).
+  - Test first: `test_brace_explosion_blocks` and the `EngineBounds` case run past the 30 s cap on the current code
+    (recorded as the red, the child killed); `test_substituted_word_cap` and the per-target test allow.
+  - Covers: AC-1, AC-4
+- [ ] **S11**: Keep the batched `git ls-files` under ARG_MAX, fail closed on its errors, and restore `**/` parity
+  (review round 1: MEDIUM, LOW).
+  - Files:
+    - `tests/test_guards.py` (modify) `ListingBound`:
+      - `test_lookup_chunks_by_bytes`: 300 directory rels of about 1,000 bytes each: `git ls-files` is called more
+        than once, no call's argv passes `LS_FILES_BYTES` (65,536), and the messages equal the per-target oracle.
+      - `test_lookup_error_blocks`: `subprocess.run` raising `OSError(errno.E2BIG)`, and a non-zero exit in a git repo,
+        each give G-FAIL-03 naming the word, not "nothing tracked". `rev-parse` first tells "not a git repo" (still
+        nothing tracked, 0.4.0's meaning) from a failed lookup.
+      - `test_equals_the_old_listing`: the fixture gains `**/b`, `**/secrets.yaml` (a file two and three levels
+        deep, untracked) and `**` alone; the bounded listing equals 0.4.0's.
+      - `test_prefixless_double_star_untracked`: `.aiops/config/protected-paths` holds `**/secrets.yaml`, an untracked
+        `deploy/prod/secrets.yaml`, state 4: `find . -name secrets.yaml -delete` is G-FILE-05, as on 0.4.0.
+    - `lib/sdlc_engine/guards.py` (modify):
+      - `_tracked_under`: a chunk closes at 1,024 rels **or** `LS_FILES_BYTES` (65,536) bytes of pathspecs, whichever
+        comes first; a single rel over the limit is looked up alone.
+      - `_git_bounded(..., strict=False)`: with `strict=True` (the `ls-files` callers), an `OSError` or a non-zero
+        exit raises `ScanBounded(word, "a failed git lookup")` unless `rev-parse --is-inside-work-tree` says the root
+        isn't a git repo (then None, as before). Other callers keep None.
+      - `_protected_files_under`: a glob holding `**` with no literal prefix walks the root with the bounded
+        `_tree` and matches with `glob_hit`, as a glob with a prefix does.
+      - `re.split(r"[*?\[]", g, maxsplit=1)` (the DeprecationWarning).
+  - Test first: `test_lookup_chunks_by_bytes` fails (one call over 65,536 bytes); `test_lookup_error_blocks` and
+    `test_prefixless_double_star_untracked` allow; the oracle test differs on `**/secrets.yaml`.
+  - Covers: AC-1, AC-4
+- [ ] **S12**: Bound the patch-file reading, and the minor review items (review round 1: MEDIUM, minor).
+  - Files:
+    - `tests/test_guards.py` (modify) new `PatchBound`:
+      - `test_patch_file_cap`: a patch file over `PATCH_BYTES` (1 MiB) named to `git apply` or `patch`: G-FAIL-03
+        naming the file and `1 MiB`, in state 4; under the cap the 0.4.0 decisions hold (the existing patch tests).
+      - `test_patch_header_path_cap`: a header path over 4,096 bytes or 256 components: G-FAIL-03; a fake clock past
+        the deadline inside the strip-level loop: G-FAIL-03.
+      - `test_patch_then_aiops`: a slow patch (the review's 2,000-component headers) followed by
+        `git apply` of a patch touching `.aiops/`: blocks (G-FAIL-03 or G-ART-06), never allows.
+    - `tests/test_core.py` (modify):
+      - `ScanBounds.test_walk_names_its_budget`: `_walk` called with `LIST_ENTRIES` names `65,536 directory entries`,
+        with `SCAN_ENTRIES` `1,024 directory entries`.
+    - `tests/test_guards.py` (modify) `CommandBound.test_newline_fold_keeps_decisions`: `unset\n\n\nCLAUDECODE`,
+        `bash\n\n\n\n./hooks/engine.sh prompt`, a heredoc body of blank lines and a `cd` across a newline run give
+        the same exit and rule as the same command with the run kept (the fold patched out).
+    - `tests/test_cli.py` (modify) `Docs.test_changelog_has_the_release`: the 0.4.1 lead doesn't say `no command can`
+      and names `Known gaps`; `test_docs_describe_0025`: architecture.md names the patch cap, the brace cap and the
+      `**/` walk, and its Known gaps keep only what stays open.
+    - `lib/sdlc_engine/guards.py` (modify) `_patch_check`: reads at most `PATCH_BYTES` + 1 bytes (over it,
+      ScanBounded), skips no header but refuses a path over 4,096 bytes or 256 components (ScanBounded), and reads
+      the deadline per strip level. The file read and the resolutions count against the call's 5 s.
+    - `lib/sdlc_engine/secret_scan.py` (modify): `_walk` names `_list_limit()` or `ENTRY_LIMIT` by its budget.
+    - `lib/sdlc_engine/core/rules/bash.py` (modify): remove the folded-length check, now dead (the raw check comes
+      first and folding only shrinks the command); its test cases stay in `test_command_bound`.
+    - `CHANGELOG.md` (modify) 0.4.1: the lead says the bounds 0025 adds keep the forms it names under the hook
+      timeout and points to the Known gaps for what stays open; `### Changed` gains the brace cap, the substituted-word
+      cap, the byte-chunked lookup and its fail-closed errors, the `**/` walk and the patch cap.
+    - `docs/architecture.md` (modify): the Bounded bullet names the brace cap, the patch cap and the lookup's byte
+      chunks; the threat-model `.aiops` row no longer says "none" for patches; Known gaps keep the archive members
+      and incoming git, and any residual of the patch reading.
+    - `defaults/rules.md` (modify) G-FAIL-03: brace alternatives, a failed git lookup and a patch file join the list.
+  - Test first: the patch tests allow or run long, `test_walk_names_its_budget` fails on the 65,536 case, the docs and
+    changelog tests fail on the wording. `test_newline_fold_keeps_decisions` is a regression pin (green at red, as S7's).
+  - Then the round-1 verification, results in the Deviation log and the next review.md: `make check` twice (no
+    `skipped=`), the corpus classes (911 entries, every change logged), the S9 probes plus the review's brace, patch
+    and E2BIG inputs through the three Bash hooks (90 s cap), latency against `main` as S9, and `test_core`,
+    `ExpansionBound`, `ListingBound`, `PatchBound` and `EngineBounds` in the Bash 3.2 image.
+  - Covers: AC-1, AC-4, AC-5
 
 ### After the merge (spec Rollout; not plan steps)
 An annotated tag `v0.4.1` (`zouj-ai-sdlc 0.4.1`) on the merge commit, pushed, checked with
@@ -434,6 +526,9 @@ zoujagger's request, as 0024 did.
 | AC-4 | `tests/test_core_parity.py::Parity::test_corpus_matches`; `tests/test_core.py::Adapter::test_corpus_through_the_adapter`, `BashRule::test_corpus_through_the_rule`; `tests/test_guards.py::EverydayCommands` | integration | the 911 corpus entries keep exit status, rule and message; `rm -rf build/*`, `ls src/**/*.py`, `mkdir -p a/b`, a heredoc and `git add -A` pass all three Bash hooks |
 | AC-5 | `tests/test_core.py::Hygiene::test_no_unconditional_skip`, `::test_no_absolute_ceiling_in_growth_tests`; S9's `make check` with no `skipped=` | unit, repo | no test skips for a removed script or by design, and no growth test has an absolute ceiling |
 | AC-5 | `tests/test_cli.py::Docs::test_docs_describe_0025`, `::test_changelog_has_the_release`; `tests/test_shell_hooks.py::ShellHooks::test_version_matches_changelog` | unit | architecture, enforcement, `rules`/`rules.md` and the 0.4.1 CHANGELOG entry describe the new bounds; the two closed Known gaps are gone; version 0.4.1 everywhere |
+| AC-1 | `tests/test_guards.py::ExpansionBound::test_brace_explosion_blocks`, `::test_braces_under_the_cap_unchanged`, `::test_substituted_word_cap`, `::test_per_target_loops_read_the_deadline`; `tests/test_shell_hooks.py::EngineBounds` (the brace redirect) | unit, integration | brace lists stop at 1,024 alternatives under the call's deadline, in both repo kinds, with 0.4.0's output below the cap; variable doubling and the per-target loops are bounded (S10) |
+| AC-1, AC-4 | `tests/test_guards.py::ListingBound::test_lookup_chunks_by_bytes`, `::test_lookup_error_blocks`, `::test_equals_the_old_listing` (`**/` cases), `::test_prefixless_double_star_untracked` | unit | the batched lookup stays under 65,536 bytes of pathspecs, a failed lookup blocks instead of reading "nothing tracked", and a prefix-less `**/` glob finds what 0.4.0 found (S11) |
+| AC-1, AC-4 | `tests/test_guards.py::PatchBound`, `CommandBound::test_newline_fold_keeps_decisions`; `tests/test_core.py::ScanBounds::test_walk_names_its_budget` | unit | a patch file is read within 1 MiB, 4,096-byte paths and the deadline; the newline fold changes no decision; a walk names its own budget (S12) |
 
 ## Deviation log
 | Date | Step | Deviation from plan | Reason | Commit |
