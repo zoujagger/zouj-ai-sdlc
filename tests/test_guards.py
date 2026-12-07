@@ -790,6 +790,7 @@ class BashGuard(RepoCase):
             "sed -i s/a/b/ $HOME/.bashrc",
         ):
             self.assertTrue(self.blocked(cmd), cmd)
+        git(self.root, "branch", "feat/x")  # 0026 S2: an unknown ref is refused, so the branch must exist
         for cmd in (
             "cp x /tmp/y",
             "git checkout -- .",
@@ -2930,6 +2931,141 @@ class IncomingRound6(Incoming):
             self.assertEqual(r.returncode, 0, f"{cmd}: {r.stderr}")
         for cmd in (f"git cherry-pick {bad}", f"git cherry-pick {main_change} {bad}", "git cherry-pick main..x"):
             self.assertBlocked(cmd)
+
+
+class HeadMoves(Incoming):
+    """0026 S2 (R-2, AC-2): `git switch`, `git checkout <branch>` and `git reset <ref>` (`--soft`, `--mixed`, `--keep`,
+    `--hard`) are inspected like a merge: a target that brings human-owned config, a protected workflow or a lockfile
+    into HEAD, the index or the tree is G-FILE-06 unless it is a main ref; an unknown ref, or a git lookup that fails
+    or times out, is refused. The everyday forms pass."""
+
+    test_archives = test_stash = test_merge_rebase_cherry_pick = test_pull = None
+
+    def setUp(self):
+        super().setUp()
+        self.commit_on("other", ".aiops/config.json", '{"approval_key_policy": "any", "x": 1}\n')
+        self.commit_on("wf", ".github/workflows/aiops-gates.yml", "on: push\n")
+        self.commit_on("dep", ".github/workflows/deploy.yml", "on: push\n")
+        self.commit_on("lock", "package-lock.json", "{}\n")
+        self.commit_on("clean", "src/app.py", "x = 2\n")
+        main_change = self.commit_on("tmp-main", ".aiops/config.json", "{}\n", base="main")
+        git(self.root, "branch", "-qf", "main", main_change)
+        git(self.root, "update-ref", "refs/remotes/origin/main", main_change)
+
+    def assertAllowed(self, cmd):
+        r = self.bash(cmd)
+        self.assertEqual(r.returncode, 0, f"{cmd}: {r.stderr}")
+
+    def test_blocked(self):
+        for cmd in (
+            "git switch other",
+            "git checkout other",
+            "git switch wf",
+            "git checkout dep",
+            "git reset --hard other",
+            "git reset other",
+            "git reset --keep wf",
+            "git switch --detach dep",
+            "git checkout -b x other",
+            "git switch -c y wf",
+            "git checkout -B z dep",
+            "git switch lock",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(cmd)
+        self.assertIn("would bring in '.aiops/config.json'", self.bash("git switch other").stderr)
+        self.assertIn("`git reset", self.bash("git reset --hard other").stderr)
+        (self.root / ".aiops" / "config.json").write_text('{"approval_key_policy": "any"}\n')
+        git(self.root, "add", "-f", ".aiops/config.json")
+        git(self.root, "commit", "-qm", "config on the branch")
+        for cmd in ("git reset --soft HEAD~1", "git reset --hard HEAD~1"):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(cmd)
+
+    def test_allowed(self):
+        for cmd in (
+            "git switch main",
+            "git checkout origin/main",
+            "git reset --hard origin/main",
+            "git switch clean",
+            "git switch -c x",
+            "git checkout -b y",
+            "git checkout -- src/app.py",
+            "git checkout src/app.py",
+            "git reset",
+            "git reset --hard",
+            "git stash",
+            "git checkout --orphan o",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertAllowed(cmd)
+        git(self.root, "switch", "-q", "clean")
+        try:
+            self.assertAllowed("git switch -")
+        finally:
+            git(self.root, "switch", "-q", "feat/0001-csv-export")
+
+    def test_bypass_forms(self):
+        git(self.root, "update-ref", "refs/remotes/origin/dw", "other")  # DWIM: no local branch `dw`
+        self.assertBlocked("git checkout dw")
+        git(self.root, "switch", "-q", "other")
+        git(self.root, "switch", "-q", "feat/0001-csv-export")
+        self.assertBlocked("git checkout -")  # @{-1} is `other`
+        self.assertBlocked("git switch -")
+        for cmd in (
+            "git -C . switch other",
+            "git branch -f clean other && git switch clean",
+            "git switch clean && git merge clean",
+            "git switch -C benign HEAD~1 && git merge benign",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(cmd)
+        (self.root / ".aiops" / "config.json").write_text('{"approval_key_policy": "any"}\n')
+        git(self.root, "add", "-f", ".aiops/config.json")
+        git(self.root, "commit", "-qm", "config on the branch")
+        self.assertBlocked("git switch --orphan o")  # the empty tree deletes .aiops/config.json
+
+    def test_unknown_ref_blocked(self):
+        for cmd in ("git switch nosuch", "git checkout nosuch", "git reset --hard nosuch"):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(cmd)
+                self.assertIn("unknown ref", self.bash(cmd).stderr)
+
+    def test_deleted_tracked_file_is_a_path(self):
+        (self.root / "src" / "app.py").unlink()
+        self.assertAllowed("git checkout src/app.py")
+
+    def test_lookup_failure_fails_closed(self):
+        import subprocess
+        from unittest import mock
+
+        from sdlc_engine import guards
+
+        def said(cmd):
+            os.environ["CLAUDE_PROJECT_DIR"] = str(self.root)
+            return guards.check_bash(self.hook_input("Bash", command=cmd)) or ""
+
+        real = subprocess.run
+
+        def timing_out(args, *a, **kw):
+            if "--no-renames" in list(args):
+                raise subprocess.TimeoutExpired(args, kw.get("timeout") or 0)
+            return real(args, *a, **kw)
+
+        with mock.patch("subprocess.run", timing_out):
+            out = said("git switch other")
+        self.assertIn("[G-FAIL-03]", out)
+        self.assertIn("'other'", out)
+
+        def failing(args, *a, **kw):
+            if "--no-renames" in list(args):
+                return subprocess.CompletedProcess(args, 128, "", "fatal: bad object")
+            return real(args, *a, **kw)
+
+        with mock.patch("subprocess.run", failing):
+            out = said("git switch other")
+        self.assertIn("[G-FAIL-03]", out)
+        self.assertIn("a failed git lookup", out)
 
 
 class CommandBound(RepoCase):
