@@ -565,6 +565,89 @@ payloads from files in the scratchpad.
     list) through the three Bash hooks on the branch and on `main` (90 s cap), latency against `main` as S9, and
     `test_core`, `ExpansionBound`, `ListingBound`, `PatchBound`, `PathCap` and `EngineBounds` in the Bash 3.2 image.
   - Covers: AC-1, AC-4, AC-5
+- [ ] **S15**: A 10 s wall-clock watchdog over every `engine.sh pre-bash` call (review round 3: closes the class).
+  - Files:
+    - `tests/test_guards.py` (modify) new `Watchdog` (each case patches `guards.WATCHDOG_SECONDS` to 0.5 s and asserts
+      the call returns within 3 s of wall time, never an absolute ceiling on the guard's own work):
+      - `test_hung_loop_blocks`: `guards._check_bash` replaced by an endless pure-Python loop: `check_bash` returns
+        G-FAIL-03 naming `0.5 s per call` (the limit text comes from the constant: `10 s per call` unpatched), in a
+        repo with `.aiops/` and in one without.
+      - `test_not_swallowed`: the loop sits inside `try: … except Exception: pass`: still G-FAIL-03 (the watchdog's
+        exception derives from `BaseException`).
+      - `test_subprocess_interrupted`: a patched `_git_bounded` runs `sleep 30` through `subprocess.run`: G-FAIL-03,
+        and the child is gone afterwards (`subprocess.run` kills it on the exception).
+      - `test_timer_and_handler_restored`: after a normal call, a blocked call and a watchdog block,
+        `signal.getitimer(signal.ITIMER_REAL)` is `(0.0, 0.0)` and the SIGALRM handler is the one set before the
+        call; a timer armed by the caller beforehand is restored with its remaining time.
+      - `test_off_the_main_thread`: `check_bash` called from a worker thread decides as on the main thread (no
+        signal there; the CLI backstop below covers the hook process).
+      - `test_cli_backstop`: in a child process, `cli._arm_backstop(0.5)` followed by an endless loop on a worker
+        thread's behalf exits 2 within 3 s with the G-FAIL-03 block on stderr (`os._exit(2)` from a
+        `threading.Timer`, for a call the signal can't reach).
+    - `tests/test_core.py` (modify) `Hygiene.test_no_broad_base_exception_handlers`: no bare `except:` or
+      `except BaseException` in `lib/sdlc_engine/guards.py`, `shell.py` or `secret_scan.py` (AST), so nothing between
+      the watchdog and `check_bash` can swallow it.
+    - `lib/sdlc_engine/guards.py` (modify):
+      - `WATCHDOG_SECONDS = 10.0` (twice pre-bash's own 5 s deadline, a sixth of Claude Code's 60 s hook timeout),
+        `class WatchdogExpired(BaseException)`.
+      - `check_bash`: on the main thread of a platform with `SIGALRM`, saves the current handler and
+        `getitimer(ITIMER_REAL)`, installs a handler raising `WatchdogExpired`, arms `setitimer(ITIMER_REAL,
+        WATCHDOG_SECONDS)`; catches `WatchdogExpired` as G-FAIL-03 ("the gate guard stopped after 10 s per call");
+        in `finally` disarms the timer and restores the handler and any earlier timer. Elsewhere it runs as before.
+    - `lib/sdlc_engine/cli.py` (modify) `hook()`: for `pre-bash`, `_arm_backstop(WATCHDOG_SECONDS + 2)` first: a
+      daemon `threading.Timer` that writes the G-FAIL-03 block and calls `os._exit(2)`, cancelled when the hook
+      returns. It catches what the signal can't: a call not on the main thread, a C call that ignores signals.
+    - `docs/architecture.md` (modify): the Bounded bullet names the 10 s watchdog and the 12 s backstop; Known gaps:
+      "Archive members and incoming git" says `tarfile.getmembers` and `_incoming_git` are now bounded in time by the
+      watchdog (a G-FAIL-03 block at 10 s), keeping what stays open (their work isn't bounded in size, `_incoming_git`
+      still reads a git timeout under 10 s as no answer); the watchdog's limit: one C call (a regex within the
+      quadratic residual) delays it until it returns, the backstop then ends the process at 12 s.
+    - `defaults/rules.md` G-FAIL-03, `CHANGELOG.md` 0.4.1: the watchdog and its limit.
+  - Test first: the hung-loop, swallowed and subprocess cases never return within the 3 s (each run in a child with a
+    30 s cap, recorded as the red, the child killed); the restore test errors (no watchdog); the backstop test errors
+    (`_arm_backstop` missing); the hygiene test passes if no such handler exists (a pin).
+  - Covers: AC-1, AC-4
+- [ ] **S16**: Bound the three loops round 3 found, and the round 3 minor items.
+  - Files:
+    - `tests/test_guards.py` (modify):
+      - `ListingBound.test_find_protected_tests_cap`: `find . -path a … (1,025 tests) -delete` in a state-4 repo:
+        G-FAIL-03 `1,024 find tests` before any listing (`_protected_files_under` patched to fail if called).
+      - `ListingBound.test_find_protected_reads_the_deadline`: 60 tests, `_fnmatch` moving the fake clock 0.1 s per
+        call, `_find_hits_aiops` patched to fail if reached: G-FAIL-03 `after 5 s` from `_find_hits_protected`.
+      - `ExpansionBound.test_find_filters_read_the_deadline`: `_find_hits_protected` patched to return None, so the
+        block comes from `_find_hits_aiops`'s per-entry read (it names `.aiops`); removing that read turns it red.
+      - `ExpansionBound.test_cd_chain_is_bounded`: `b=a/;b=$b$b` ×9 (1,024 bytes), then `cd $b;` ×5 and `rm -rf .aiops`:
+        G-FAIL-03 `4,096 bytes per path` once the cwd reaches 4,096 bytes; a fake clock past the deadline at segment
+        10 of a 50-segment `cd x;` chain: G-FAIL-03 `after 5 s`; the substituted total over two segments of 40,000
+        bytes each: G-FAIL-03 `65,536 bytes of substituted variables` (per call now, not per segment).
+      - `CommandBound.test_engine_sh_mentions_are_linear`: `cd /tmp;` ×N then `. ./engine.sh;` ×N against a harmless
+        `/tmp/<scratch>/engine.sh`, N = 250, 500, 1,000: CPU time per doubling under 3× (ratio, no absolute time), the
+        same decision at every size, in a repo without `.aiops/`; more than 1,024 mentions: G-FAIL-03 naming
+        `1,024 engine.sh mentions`.
+    - `lib/sdlc_engine/guards.py` (modify):
+      - `_find_name_filters` (shared by `_find_hits_protected` and `_find_hits_aiops`): more than `FIND_TESTS`
+        tests raise `ScanBounded(…, FIND_TESTS_LIMIT)`, each `-i*` pattern lowered once; `_find_hits_protected` reads
+        the deadline per file.
+      - `_check_command`: the substituted-bytes total runs per call (nested readings included, kept in a context
+        variable set by `check_bash`), the deadline is read at the top of every segment, and a `cd`/`pushd` whose
+        new cwd reaches `PATH_BYTES` raises `ScanBounded(…, PATH_LIMIT)` before it is joined.
+      - `_plugin_engine_sh`: one forward pass builds the cwd at each `cd` offset; each mention bisects it instead of
+        re-walking the earlier text; the deadline is read per mention; more than 1,024 mentions raise
+        `ScanBounded(…, "1,024 engine.sh mentions")` (fail closed, as the plugin's).
+    - `.aiops/0025-guard-bounds-hardening/plan.md` (modify): the Deviation log's S14 (3) line is corrected with an
+      S16 row (`_find_hits_protected` lowered the pattern per file × test until S16); the Test definitions row for
+      S14 names `test_dir_rels_pass_reads_the_deadline`.
+    - `docs/architecture.md`, `CHANGELOG.md`, `defaults/rules.md` (modify): the find cap covers both `find` checks,
+      the per-call substituted total, the cwd cap, the `engine.sh` mention cap.
+  - Test first: the protected-find cap and deadline tests allow; the strengthened `_find_hits_aiops` test fails with
+    the per-entry read removed (checked once by hand, logged); the `cd` chain tests allow; the mentions test grows
+    about 4× per doubling and allows 1,025 mentions.
+  - Then the round-3 verification, results in the Deviation log and the next review.md: `make check` twice (no
+    `skipped=`), the corpus classes (911 entries), round 3's three inputs through the three Bash hooks on the branch
+    and on `main` (90 s cap) under `/usr/bin/python3` and, if docker is there, the Bash 3.2 image's Python, latency
+    against `main` as S9, and `test_core`, `ExpansionBound`, `ListingBound`, `PatchBound`, `PathCap`, `Watchdog`,
+    `CommandBound` and `EngineBounds` in the image.
+  - Covers: AC-1, AC-4, AC-5
 
 ### After the merge (spec Rollout; not plan steps)
 An annotated tag `v0.4.1` (`zouj-ai-sdlc 0.4.1`) on the merge commit, pushed, checked with
@@ -605,7 +688,9 @@ zoujagger's request, as 0024 did.
 | AC-1, AC-4 | `tests/test_guards.py::ListingBound::test_lookup_chunks_by_bytes`, `::test_lookup_error_blocks`, `::test_equals_the_old_listing` (`**/` cases), `::test_prefixless_double_star_untracked` | unit | the batched lookup stays under 65,536 bytes of pathspecs, a failed lookup blocks instead of reading "nothing tracked", and a prefix-less `**/` glob finds what 0.4.0 found (S11) |
 | AC-1, AC-4 | `tests/test_guards.py::PatchBound`, `CommandBound::test_newline_fold_keeps_decisions`; `tests/test_core.py::ScanBounds::test_walk_names_its_budget` | unit | a patch file is read within 1 MiB, 4,096-byte paths and the deadline; the newline fold changes no decision; a walk names its own budget (S12) |
 | AC-1, AC-4 | `tests/test_guards.py::PatchBound::test_amplified_option_values_block`, `::test_option_values_read_the_deadline`, `::test_option_values_cap`; `::PathCap`; `tests/test_core.py::Hygiene::test_guards_resolve_through_the_cap` | unit | no path over 4,096 bytes is resolved, every resolution goes through the cap, and patch option values are deduplicated, capped and read the deadline (S13) |
-| AC-1, AC-4 | `tests/test_guards.py::ExpansionBound::test_find_filters_read_the_deadline`, `::test_substituted_total_cap`, `::test_per_target_loops_read_the_deadline` (the `dir_rels` case), `::test_brace_group_counted_first`; `ListingBound::test_delete_inside_a_submodule` | unit | the `find` filter loop, the substituted bytes per segment, the `dir_rels` pass and a brace group are bounded; a delete inside a submodule is decided as recorded (S14) |
+| AC-1, AC-4 | `tests/test_guards.py::ExpansionBound::test_find_filters_read_the_deadline`, `::test_substituted_total_cap`, `::test_dir_rels_pass_reads_the_deadline`, `::test_brace_group_counted_first`; `ListingBound::test_delete_inside_a_submodule` | unit | the `find` filter loop, the substituted bytes per segment, the `dir_rels` pass and a brace group are bounded; a delete inside a submodule is decided as recorded (S14) |
+| AC-1, AC-4 | `tests/test_guards.py::Watchdog`; `tests/test_core.py::Hygiene::test_no_broad_base_exception_handlers` | unit | every pre-bash call ends within its 10 s watchdog (12 s backstop in the hook process), a hung loop, a swallowing handler or a child process included, and the timer and handler are restored (S15) |
+| AC-1, AC-4 | `tests/test_guards.py::ListingBound::test_find_protected_tests_cap`, `::test_find_protected_reads_the_deadline`; `ExpansionBound::test_find_filters_read_the_deadline`, `::test_cd_chain_is_bounded`; `CommandBound::test_engine_sh_mentions_are_linear` | unit | both `find` checks cap their tests and read the deadline, a `cd` chain is bounded in length, time and substituted bytes, and the `engine.sh` mention check is linear and capped (S16) |
 
 ## Deviation log
 | Date | Step | Deviation from plan | Reason | Commit |
