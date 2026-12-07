@@ -490,6 +490,81 @@ payloads from files in the scratchpad.
     and E2BIG inputs through the three Bash hooks (90 s cap), latency against `main` as S9, and `test_core`,
     `ExpansionBound`, `ListingBound`, `PatchBound` and `EngineBounds` in the Bash 3.2 image.
   - Covers: AC-1, AC-4, AC-5
+- [ ] **S13**: Refuse a path over 4,096 bytes before resolving it, and read the deadline per patch option value (review
+  round 2: HIGH).
+  - Files:
+    - `tests/test_guards.py` (modify) `PatchBound`:
+      - `test_amplified_option_values_block`: `b=a/; b=$b$b` × 15 (65,536 bytes, under the per-word cap), then
+        `git apply -d$b -d$b … x.patch; rm -rf .aiops`, and the same with `--directory=$b`, `-i$b`, `--input=$b` and
+        `patch -d$b -i$b`, in a state-4 repo: each blocks with G-FAIL-03 naming `4,096 bytes per path`, in a child
+        process within 30 s (`ExpansionBound.decide_child`), never allows.
+      - `test_option_values_read_the_deadline`: 50 distinct short `-d` values with `_rel` moving the fake clock one
+        second per call: G-FAIL-03 `after 5 s` (the deadline is read per value, not only per strip level).
+      - `test_option_values_cap`: 1,025 distinct `-d` values: G-FAIL-03 naming `1,024 patch option values`;
+        duplicates count once.
+    - `tests/test_guards.py` (modify) new `PathCap`:
+      - `test_long_path_blocks_before_resolving`: `rm -rf $b`, `echo x > $b/f`, `cp f $b`, `mkdir -p $b` and
+        `find $b -name x -delete` with the 65,536-byte `$b`, in a state-4 repo and in one without `.aiops/`: G-FAIL-03
+        naming `4,096 bytes per path`, with `os.path.realpath` and `Path.resolve` patched to fail if called on it.
+      - `test_paths_at_the_cap_unchanged`: a 4,096-byte path and the existing ProtectedTree and patch cases decide
+        as before.
+    - `tests/test_core.py` (modify) `Hygiene.test_guards_resolve_through_the_cap`: no `os.path.realpath(` or
+      `.resolve(` in `lib/sdlc_engine/guards.py` outside the two wrappers (an AST walk of the calls).
+    - `lib/sdlc_engine/guards.py` (modify):
+      - `PATH_BYTES = 4096` (PATH_MAX: the OS refuses a longer path with ENAMETOOLONG, so no real command needs
+        one), `PATH_LIMIT = "4,096 bytes per path"`.
+      - `_realpath(p, word=None)` and `_resolved(p, word=None)`: raise `errors.ScanBounded(word or p, PATH_LIMIT)`
+        when the path passes `PATH_BYTES`, else `os.path.realpath` / `Path.resolve()`. The 19 resolution sites
+        (`_rel`, `_dir_rel`, `_toolchain_path`, `_find_hits_aiops`, `_writable_path_dirs`, …) call them.
+      - `_patch_check`: the `-d`/`--directory` and `-i`/`--input` values are deduplicated (order kept), more than
+        1,024 of them raise `ScanBounded(…, "1,024 patch option values")`, each value is checked against
+        `PATCH_PATH_LIMIT`, and the deadline is read per value in the `files` loop and inside the `dirs` loop.
+  - Test first: the amplified forms run past 30 s in the child; the deadline and count tests allow; the long-path
+    forms call `realpath`/`resolve` on the 64 KB path; the hygiene test lists the 19 sites.
+  - Covers: AC-1, AC-4
+- [ ] **S14**: Bound the `find` filter loop, the substituted bytes, the `dir_rels` pass and the brace groups, and the
+  round 2 minor items (review round 2: MEDIUM, LOW, minor).
+  - Files:
+    - `tests/test_guards.py` (modify):
+      - `ExpansionBound.test_find_filters_read_the_deadline`: `find . -iname x1 … -iname x60 -delete` with the
+        `.aiops` tree's entries and `_fnmatch` moving the fake clock: G-FAIL-03 `after 5 s`; more than 1,024 name and
+        path tests: G-FAIL-03 naming `1,024 find tests`.
+      - `ExpansionBound.test_substituted_total_cap`: `b` doubled to 32,768 bytes, then `rm $b $b $b`: G-FAIL-03 naming
+        `65,536 bytes of substituted variables` per segment, counted in bytes (a 2-byte character counts 2).
+      - `ExpansionBound.test_per_target_loops_read_the_deadline`: a third case, the `dir_rels` pass (`_dir_rel`
+        moving the clock).
+      - `ExpansionBound.test_brace_group_counted_first`: `echo x > {` + `,` × 32,000 + `}`: G-FAIL-03 naming
+        `1,024 brace alternatives`, with `str.split` on the group not producing more than the budget (a counting
+        stub around `_braces`'s builder).
+      - `ListingBound.test_delete_inside_a_submodule`: a repo with a submodule `vendor/sub` (a local bare repo,
+        `protocol.file.allow=always` for the test's own git only); `rm -rf vendor/sub/build` and `rm -rf vendor/sub`
+        give 0.4.0's decision (`protected_oracle.old_contains_protected`) or, if git rejects the pathspec, the
+        G-FAIL-03 "a failed git lookup" refusal, whichever the run shows, recorded in the Deviation log as allowed or
+        a stricter refusal.
+    - `tests/test_cli.py` (modify) `Docs.test_changelog_has_the_release` and `test_docs_describe_0025`: the 0.4.1
+      section and architecture.md name `4,096 bytes per path`, the `find` test cap, and the two stricter refusals
+      (`node_modules` under a project `**/x` glob past 65,536 entries; a patch over 1 MiB).
+    - `lib/sdlc_engine/guards.py` (modify):
+      - `_find_hits_aiops`: each pattern lowered once, more than 1,024 name and path tests raise
+        `ScanBounded(…, "1,024 find tests")`, and the deadline is read per entry.
+      - `_check_command`: a running total of substituted bytes per segment (UTF-8 bytes, after each word's
+        substitution) past `MAX_COMMAND_BYTES` raises `ScanBounded(…, SUBSTITUTED_LIMIT)`; the per-word check
+        counts bytes too.
+      - The `dir_rels` comprehension becomes a loop that reads the deadline per target.
+      - `_braces`: a group's alternatives are counted (`group.count(",") + 1`) and checked against the remaining
+        budget before any string is built.
+      - If the submodule test shows a rejected pathspec, the outcome chosen there (see the test) and nothing else.
+    - `lib/sdlc_engine/core/rules/bash.py` (modify): the `MAX_BYTES` comment no longer says "and the folded one".
+    - `CHANGELOG.md`, `docs/architecture.md` (modify): the path cap, the `find` test cap, the per-segment substituted
+      total, and the two stricter refusals with their bounds; `defaults/rules.md` G-FAIL-03 names the path cap and
+      the `find` test cap.
+  - Test first: the `find`, substituted-total, `dir_rels` and brace-group tests allow or exceed the budget; the docs
+    tests fail on the wording; the submodule test is a pin (green or red at red, as the run shows: logged).
+  - Then the round-2 verification, results in the Deviation log and the next review.md: `make check` twice (no
+    `skipped=`), the corpus classes (911 entries), the round 2 inputs (the amplified patch options, the `find` filter
+    list) through the three Bash hooks on the branch and on `main` (90 s cap), latency against `main` as S9, and
+    `test_core`, `ExpansionBound`, `ListingBound`, `PatchBound`, `PathCap` and `EngineBounds` in the Bash 3.2 image.
+  - Covers: AC-1, AC-4, AC-5
 
 ### After the merge (spec Rollout; not plan steps)
 An annotated tag `v0.4.1` (`zouj-ai-sdlc 0.4.1`) on the merge commit, pushed, checked with
@@ -529,6 +604,8 @@ zoujagger's request, as 0024 did.
 | AC-1 | `tests/test_guards.py::ExpansionBound::test_brace_explosion_blocks`, `::test_braces_under_the_cap_unchanged`, `::test_substituted_word_cap`, `::test_per_target_loops_read_the_deadline`; `tests/test_shell_hooks.py::EngineBounds` (the brace redirect) | unit, integration | brace lists stop at 1,024 alternatives under the call's deadline, in both repo kinds, with 0.4.0's output below the cap; variable doubling and the per-target loops are bounded (S10) |
 | AC-1, AC-4 | `tests/test_guards.py::ListingBound::test_lookup_chunks_by_bytes`, `::test_lookup_error_blocks`, `::test_equals_the_old_listing` (`**/` cases), `::test_prefixless_double_star_untracked` | unit | the batched lookup stays under 65,536 bytes of pathspecs, a failed lookup blocks instead of reading "nothing tracked", and a prefix-less `**/` glob finds what 0.4.0 found (S11) |
 | AC-1, AC-4 | `tests/test_guards.py::PatchBound`, `CommandBound::test_newline_fold_keeps_decisions`; `tests/test_core.py::ScanBounds::test_walk_names_its_budget` | unit | a patch file is read within 1 MiB, 4,096-byte paths and the deadline; the newline fold changes no decision; a walk names its own budget (S12) |
+| AC-1, AC-4 | `tests/test_guards.py::PatchBound::test_amplified_option_values_block`, `::test_option_values_read_the_deadline`, `::test_option_values_cap`; `::PathCap`; `tests/test_core.py::Hygiene::test_guards_resolve_through_the_cap` | unit | no path over 4,096 bytes is resolved, every resolution goes through the cap, and patch option values are deduplicated, capped and read the deadline (S13) |
+| AC-1, AC-4 | `tests/test_guards.py::ExpansionBound::test_find_filters_read_the_deadline`, `::test_substituted_total_cap`, `::test_per_target_loops_read_the_deadline` (the `dir_rels` case), `::test_brace_group_counted_first`; `ListingBound::test_delete_inside_a_submodule` | unit | the `find` filter loop, the substituted bytes per segment, the `dir_rels` pass and a brace group are bounded; a delete inside a submodule is decided as recorded (S14) |
 
 ## Deviation log
 | Date | Step | Deviation from plan | Reason | Commit |
