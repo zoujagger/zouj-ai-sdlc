@@ -5,13 +5,37 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-07
+
+Every guard decides in a harness-neutral Python core (`.aiops/0022-hook-governance-core/`,
+`.aiops/0023-remaining-guards-onto-core/`), and the project is restated as a deterministic AI SDLC governance engine
+with Claude Code as its first native adapter (`.aiops/0024-governance-engine-release-0-4-0/`). A minor release because
+what the hooks require and refuse changed: python3 is needed by more hooks, jq by none, and 0023's bounds can surface
+new blocks. Every intentional allow and block is otherwise unchanged.
+
+### Upgrading from 0.3.0
+- **No hook uses jq** (`hooks/lib.sh` is gone); the opt-in `maintain` workflow still uses jq on the CI runner.
+- **python3 >= 3.9 is now required** for Read, Grep, Glob, Edit and Write calls (0022), MCP deploy tools and, in
+  initialized repos, the inner-loop hooks `post-edit-format` and `stop-verify` (0023); Bash calls already needed it.
+  Without it these block with `G-FAIL-04`.
+- **The secret scan lists directories in name order** (1ee52e7), so a block names the first secret by name (`.env/`
+  before `id.pem/`) on every filesystem.
+- **0023's hardening can surface new blocks:** the bounded secret-scan glob walk (1,024 entries, 5 s, `G-FAIL-03`),
+  redirect targets included; the 65,536-byte `guard-bash` command bound (`G-FAIL-05`); the linear checks
+  (`guard-deploy`, the gcloud token check); and the stricter decisions listed in its entry.
+
 ### Changed
+- **Positioning: a deterministic AI SDLC governance engine, with Claude Code as its first native adapter (the only one
+  today)** (`.aiops/0024-governance-engine-release-0-4-0/`). The README intro, its Category and Current
+  implementation bullets and a new Main features list (the governance core, the gates, the test lock, fail closed),
+  the `plugin.json` and `marketplace.json` descriptions and `CLAUDE.md`'s first sentence. Wording only: the local
+  hooks stay a deterrent, and the signed-approval CI audit stays the hard guarantee.
 - **Every guard decides in the Python core; `hooks/lib.sh` and jq are gone** (`.aiops/0023-remaining-guards-onto-core/`).
   The rules of `guard-bash`, `guard-deploy` and `guard-tests` moved from bash into `lib/sdlc_engine/core/rules/`
   (`bash.py`, `deploy.py`, `tests.py`), behind 0022's port, and `post-edit-format` and `stop-verify` now run in
   `lib/sdlc_engine/inner_loop.py`. All seven hook scripts are thin fail-closed adapters; `hooks/lib.sh` is deleted, and
   no hook uses jq any more.
-  - **python3 >= 3.9 is now required for Bash calls, MCP deploy tools and, in initialized repos, the inner-loop hooks**
+  - **python3 >= 3.9 is now required for MCP deploy tools and, in initialized repos, the inner-loop hooks**
     (`post-edit-format`, `stop-verify`). Without it, or with a python3 that fails, they block with `G-FAIL-04`; a repo
     without `.aiops/` still needs no python3 for the two inner-loop hooks, which stay dormant there.
   - **Same decisions:** the corpus grew to 911 calls recorded from the bash scripts on `main`, and each replays with the
@@ -810,7 +834,8 @@ First release as a Claude Code plugin. Earlier history is the `ai-native-sdlc-te
 - `scripts/bootstrap.sh`, `new-intent.sh`, `doctor.sh`, `validate-template.sh` and `run-evals.py` (replaced by `sdlc init`,
   `sdlc new`, `sdlc doctor`, `make check` and `claude plugin eval`). The template-only workflows have moved to the scaffold.
 
-[Unreleased]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.2.0-beta.4...v0.2.0

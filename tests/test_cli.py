@@ -1260,17 +1260,37 @@ class Docs(unittest.TestCase):
         ]
         self.assertEqual(found, [], found)
 
-    def test_framework_positioning(self):
-        """0019 AC-1/AC-2: the project is stated as an AI-native software engineering framework implemented as a Claude
-        Code plugin, with no overclaiming, and the README's engineering practices have a reference section."""
-        phrase = "AI-native software engineering framework"
+    def test_governance_engine_positioning(self):
+        """0024 AC-1/AC-2 (replacing 0019's check of the old identity): the project is stated as a deterministic AI SDLC
+        governance engine with Claude Code as its first native adapter, the only one today, in both manifests,
+        CLAUDE.md and the README, with no overclaiming; the README presents the four main features, each linked,
+        before the setup routes; the engineering practices keep their reference section (0019)."""
+        phrase, first, only = "deterministic ai sdlc governance engine", "first native adapter", "the only one today"
         manifest = json.loads(self.text(".claude-plugin/plugin.json"))["description"]
         market = json.loads(self.text(".claude-plugin/marketplace.json"))["plugins"][0]["description"]
+        readme, claude = self.text("README.md"), self.text("CLAUDE.md")
+        for name, text in (("plugin.json", manifest), ("marketplace.json", market), ("CLAUDE.md", claude),
+                           ("README.md", readme)):  # fmt: skip
+            for piece in (phrase, first, only):
+                self.assertIn(piece, " ".join(text.lower().split()), f"{name}: {piece}")
         for text in (manifest, market):
-            self.assertIn(phrase, text)
-            for word in ("orchestration", "guarantee", "sandbox"):
+            for word in ("orchestration", "guarantee", "sandbox", "zero-dependency"):
                 self.assertNotIn(word, text.lower(), word)
-        self.assertIn("an AI-native software engineering framework implemented as a Claude Code plugin", self.text("CLAUDE.md"))
+        low = readme.lower()
+        self.assertNotIn("zero-dependency", low)
+        self.assertNotIn("zero dependency", low)
+        self.assertEqual(low.count("guarantee"), low.count("the hard guarantee"))  # only the CI audit's
+        top = readme.split("\n## Start using", 1)[0]  # the features come before the setup routes (AC-2)
+        self.assertIn("\n**Main features**\n", top)  # a lead line, not a heading: `## Start using` stays first
+        features = top.split("\n**Main features**\n", 1)[1].split("\n\n", 1)[0]  # the bullet list
+        bullets = ("\n" + features).split("\n- ")[1:]  # top-level bullets only (sub-bullets are indented)
+        self.assertEqual(len(bullets), 4, "four main features")
+        for b in bullets:
+            self.assertRegex(b, r"\]\([^)]+\)", f"each feature links its reference: {b[:60]}")
+        for piece in ("core.decide", "ToolCall", "Decision", "adapters/claude_code.py", "G-TEST-02", "G-FAIL-",
+                      "docs/architecture.md#the-governance-core-ports-and-adapters", "docs/state-machine.md",
+                      "docs/enforcement.md", "intent → spec → plan → implement → review"):  # fmt: skip
+            self.assertIn(piece, top, piece)
         practices = self.text("docs/sdlc.md").split("\n## Engineering practices\n", 1)[1].split("\n## ", 1)[0]
         for piece in (
             "Specification-driven development",
@@ -1293,7 +1313,7 @@ class Docs(unittest.TestCase):
         fail04 = self.text("defaults/rules.md").split("## G-FAIL-04", 1)[1].split("\n## ", 1)[0]
         for piece in ("guard-read", "guard-files", "python3 >= 3.9"):
             self.assertIn(piece, fail04, piece)
-        unreleased = self.text("CHANGELOG.md").split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
+        unreleased = self.text("CHANGELOG.md").split("## [0.4.0]", 1)[1].split("\n## [", 1)[0]  # released (0024)
         for piece in (".aiops/0022-hook-governance-core/", "python3", "3.9", "Read", "Grep", "Glob", "Edit", "Write"):
             self.assertIn(piece, unreleased, piece)
         # 0022 S14 (review round 1): the toolchain and "Safety off" rows name the core; the new limits and causes
@@ -1354,7 +1374,8 @@ class Docs(unittest.TestCase):
         self.assertNotIn("_guard_allow", enforcement)
         for piece in ("1,024", "tokenizer", "symlink"):
             self.assertIn(piece, enforcement, piece)
-        unreleased = self.text("CHANGELOG.md").split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
+        unreleased = self.text("CHANGELOG.md").split("## [0.4.0]", 1)[1].split("\n## [", 1)[0]  # released (0024)
+        unreleased = unreleased.split("\n### Changed\n", 1)[1]  # the entry, not the section's lead line
         entry = unreleased.split(".aiops/0023-remaining-guards-onto-core/", 1)[1].split("\n- **", 1)[0]
         for piece in (
             "jq", "python3 >= 3.9", "MCP", "post-edit-format", "stop-verify",  # what the upgrade needs
@@ -1402,14 +1423,19 @@ class Docs(unittest.TestCase):
         import re
 
         version = json.loads(self.text(".claude-plugin/plugin.json"))["version"]
-        self.assertEqual(version, "0.3.0")  # 0021: the guards fail closed (0020), a minor release
+        self.assertEqual(version, "0.4.0")  # 0024: every guard on the core (0022, 0023), a minor release
         manifest = json.loads(self.text(".claude-plugin/plugin.json"))
         self.assertEqual(manifest["license"], "AGPL-3.0-or-later")  # the LICENSE file since PR #36
         self.assertIn(version, json.loads(self.text("defaults/scaffold-history.json")))
         log = self.text("CHANGELOG.md")
         section = log.split(f"## [{version}]", 1)[1].split("\n## [", 1)[0]
-        for piece in (".aiops/0020-guard-fail-closed/", "G-FAIL-03", "G-FAIL-05", "G-FAIL-06"):
+        for piece in (".aiops/0022-hook-governance-core/", ".aiops/0023-remaining-guards-onto-core/",
+                      ".aiops/0024-governance-engine-release-0-4-0/", "### Upgrading from 0.3.0", "jq",
+                      "python3 >= 3.9", "G-FAIL-04", "name order"):  # fmt: skip
             self.assertIn(piece, section, piece)
+        v030 = log.split("## [0.3.0]", 1)[1].split("\n## [", 1)[0]  # 0021's release keeps its checks
+        for piece in (".aiops/0020-guard-fail-closed/", "G-FAIL-03", "G-FAIL-05", "G-FAIL-06"):
+            self.assertIn(piece, v030, piece)
         v021 = log.split("## [0.2.1]", 1)[1].split("\n## [", 1)[0]  # 0019's release keeps its checks
         for piece in ("AI-native software engineering framework", "Copyright", "CLA"):
             self.assertIn(piece, v021, piece)
@@ -1444,6 +1470,7 @@ class Docs(unittest.TestCase):
             self.assertIn(piece, beta1, piece)
         unreleased = log.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
         self.assertNotIn("Planned as", unreleased)  # nothing is left waiting there
+        self.assertNotIn("\n### ", unreleased)  # 0024: empty at this release commit (R-6)
         # 0010 also asserted no `### ` here, which held only at its release commit: between releases `[Unreleased]`
         # collects the next entries (0011), and the section checks above prove what moved into the release.
         self.assertIn(f"[Unreleased]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v{version}...HEAD", log)
@@ -1454,8 +1481,8 @@ class Docs(unittest.TestCase):
         self.assertIn(f"checkout v{version}\n", readme)
         self.assertIn(f'"ref": "v{version}"', readme)
         self.assertIn(f"**Status: {version}.**", readme)  # 0021: the status line and its stability promise
-        self.assertIn("stable within 0.3.x", readme)
-        self.assertNotIn("v0.2.1", readme)
+        self.assertIn("stable within 0.4.x", readme)
+        self.assertNotIn("v0.3.0", readme)
         license_ = readme.split("\n## License", 1)[1].split("\n## ", 1)[0]
         for piece in ("AGPL-3.0-or-later", "MIT", "LICENSE"):
             self.assertIn(piece, license_, piece)
