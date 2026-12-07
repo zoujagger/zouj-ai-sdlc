@@ -113,10 +113,11 @@ Desired outcome).
   `cp -t/*/*/* f`, `mkdir /*/*/*/x`, each followed by `; rm -rf .aiops`), when `engine.sh pre-bash` checks it, then
   it blocks with a `G-FAIL` message naming the glob and the limit reached, well before the hook timeout, and a
   `G-FILE-05` or `G-FAIL` message is the same whatever order the filesystem lists directories in.
-- **AC-2**: Given a command whose raw text is over the cap only before whitespace folding (a long run of newlines), or
-  one with many unmatched `<<` markers followed by many lines, when guard-bash and `engine.sh pre-bash` check it, then
-  each blocks with a `G-FAIL` message naming the byte bound before tokenizing, and under the cap the tokenizer's time
-  grows linearly with the command's size.
+- **AC-2**: Given a command whose raw text is over 65,536 bytes, including one under the cap only after whitespace
+  folding (a long run of newlines), when guard-bash and `engine.sh pre-bash` check it, then each blocks it with
+  `G-FAIL-05` naming the byte bound, before tokenizing. Given a command under the cap with many unmatched `<<` markers
+  followed by many lines, then neither blocks it for its size: it is parsed and decided as today, and the tokenizer's
+  time grows linearly with the command's size.
 - **AC-3**: Given a Grep or Glob whose root directly holds more entries than the listing's entry limit, or holds two
   secret directories, when guard-read checks it, then it blocks with a `G-FAIL` message naming the path and the limit
   in the first case, and names the same secret (the first by code point) whatever the filesystem's listing order in
@@ -145,13 +146,13 @@ None (no changes)
   returns `None` on `TimeoutExpired`, and `_contains_protected` (`guards.py:2018`) then finds no tracked protected
   file, so a delete it should refuse (G-FILE-05) is allowed: a fail-open route next to the ones the intent names →
   R-1 runs the lookup under the call's deadline and blocks on a timeout (G-FAIL-03); a non-zero exit (not a git
-  repo) keeps today's meaning → zoujagger (in scope as R-1 here, or a follow-up).
+  repo) keeps today's meaning → **in scope as R-1** (zoujagger, 2026-12-07: a fail-open bug on G-FILE-05 belongs in this hardening patch).
 - ⚠️ **New refusals in every repo** (architect): each bound refuses commands that run today, in repos without `.aiops/`
   too → the limits are chosen so nothing the 0.4.0 scan allows for the same word is newly refused (the same
   1,024-entry `_walk` per glob), listings and protected-file walks get 65,536 entries, everyday commands are pinned
   (R-8), and every new refusal is logged in the plan as stricter → zoujagger, at the plan.
 - ⚠️ **Margin rests on an unconfirmed timeout** (architect): the 60 s PreToolUse timeout is an assumption written in
-  `core/lists.py:23`, not set in `hooks/hooks.json` → open question 4 → zoujagger.
+  `core/lists.py:23`, not set in `hooks/hooks.json` → **confirmed 60 s** (zoujagger, 2026-12-07); `hooks.json` unchanged.
 - **Risk: medium** (architect). The change is in the always-on safety guards of every repo with the plugin, and closes
   fail-open routes (a hook past its timeout lets the call through, every rule of that hook included). It touches no
   auth, signing, approval, CI audit or stored data, and only adds refusals, so a defect shows as a false block, not as
@@ -257,8 +258,7 @@ documented interface (exit codes, rule ids, config).
   protected globs' literal prefixes, `.git` for the default `.git/*` (6,833 entries in this repo), so it gets its own
   **65,536 entries per walk**, as do `_find_hits_aiops`'s walk and `ancestor_hit`'s listing; the git lookups run once
   per segment, inside the deadline.
-- [ ] **Claude Code's hook timeout:** the repo assumes 60 s for the PreToolUse hooks (`core/lists.py:23`, the comment
-  "well under the hook's 60 s timeout"); `hooks/hooks.json` sets no timeout on them (only stop-verify, `"timeout":
-  600`), so Claude Code's default applies, and the repo can't confirm its value. The bounds end by about 10 s
-  (guard-bash) and 5 s (pre-bash). Confirm 60 s, or decide to set `"timeout": 60` explicitly on the PreToolUse hooks
-  (a hooks.json change, so out of this patch unless you want it). (zoujagger)
+- [x] **Claude Code's hook timeout:** **60 s, confirmed** (zoujagger, 2026-12-07): Claude Code's default, which
+  applies because `hooks/hooks.json` sets no timeout on the PreToolUse hooks (only stop-verify, `"timeout": 600`).
+  `hooks.json` stays untouched in 0025 (no interface change). The bounds end by about 10 s (guard-bash) and 5 s
+  (pre-bash), a margin of about 6×
