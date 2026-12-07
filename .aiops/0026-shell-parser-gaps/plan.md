@@ -97,6 +97,14 @@ merges: resolved question 6), `_git_operands` (`:1651`), `_git_bounded` (`:2174`
   `:104`, `:113`, `:185`. `git log v0.4.1..HEAD -- templates/scaffold templates/stacks` is empty, so the `0.4.2`
   scaffold-history entry equals 0.4.1's.
 
+**Stress-test decisions (zoujagger, 2026-12-07).** The spec is not reopened:
+1. Feature-branch switches: the strict rule stands, only the main refs are trusted (spec R-2, resolved question 1);
+   no content-equals-main exemption.
+2. The text refusals in repos without `.aiops/` (`sdlc close|approve|unlock` in any command text, `env -i` builds)
+   are accepted, as ADR 0004 says; S9's CHANGELOG 0.4.2 names the forms.
+3. The residual routes, `git read-tree <tree>` without `-u` then `git commit`, aliases in the user's git config
+   (`git co other`), and `update-ref -d`/`symbolic-ref -d`, go into `docs/architecture.md` Known gaps in S8, for 0027.
+
 **Fixture lesson (CLAUDE.md Lessons):** the payloads naming `.aiops/config.json`, workflows, lockfiles, merges or
 `rm -rf .AIOPS` live in test files written with the Edit and Write tools, never in a heredoc or `echo … |` on the
 command line; S10's end-to-end probes read their payloads from files in the scratchpad.
@@ -451,7 +459,8 @@ command line; S10's end-to-end probes read their payloads from files in the scra
       `:154` (adds the dumps and the human-only text checks), and "Secrets read into the session" (the dumps);
       Known gaps (`:174-247`): the intro count; "Git commands" keeps clone's default directory and gains
       `update-ref -d`/`symbolic-ref -d`, `read-tree <tree>` without `-u` then `git commit`, and aliases in the
-      user's git config (`git co other`); "File forms" drops `.AIOPS` and gains APFS/NTFS folding beyond
+      user's git config (`git co other`),
+      each marked for 0027 (stress-test decision 3); "File forms" drops `.AIOPS` and gains APFS/NTFS folding beyond
       `casefold()`; "Environment dumps" keeps dynamic command words (`x=export; $x -p`) and the G-ENV-05 false
       positives; "Archive members and incoming git" adds that `_incoming_git`'s merge lookups are non-strict and
       rename-blind (0027).
