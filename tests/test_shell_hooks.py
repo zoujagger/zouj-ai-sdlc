@@ -3202,10 +3202,11 @@ class EnvDumps(PluginCopyCase):
         for initialized in (True, False):
             if not initialized:
                 shutil.rmtree(self.root / ".aiops")
-            for cmd in ("export -p", "set", "ps -E"):
+            for cmd in ("export -p", "set", "ps -E", "true\nset"):  # 0026 S17: a newline separates commands
                 with self.subTest(cmd, initialized=initialized):
                     self.assertId(bash(cmd), "guard-bash", "G-ENV-03")
-            for cmd in ("set -euo pipefail", 'git commit -m "fix: handle the (set) case"'):  # 0026 S14: quoted text
+            commit = "git commit -m \"$(cat <<'EOF'\nfix(core): refuse a bare `set`, `export -p` and `ps e`\nEOF\n)\""
+            for cmd in ("set -euo pipefail", 'git commit -m "fix: handle the (set) case"', commit):  # S14, S17: text
                 with self.subTest(cmd, initialized=initialized):
                     r = bash(cmd)
                     self.assertEqual(r.returncode, 0, r.stderr)

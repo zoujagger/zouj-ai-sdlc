@@ -2129,6 +2129,15 @@ class BashRule(helpers.LockWork, unittest.TestCase):
         "set>/tmp/f", "export>f", "ps e>f", "time set", "time export -p", "coproc set", "case x in x) set;; esac",
         "command -p set", "sh -c -- set", "bash -c 'set'", "eval \"export -p\"", "nohup export -p", "nice ps e",
         "timeout 5 ps e", "stdbuf -oL ps e", "xargs ps e", "watch ps e",
+        # 0026 S17 (review N-2, M-6): the raw command, so a newline separates commands; `\t` read as bash does
+        "true\nset", "echo hi\nexport -p", "cd /tmp\nps eww 1", "true\n  declare -x", "se\\t | grep KEY",
+        "expor\\t -p", "\\typeset -x", "cat <<EOF\n$(set)\nEOF", "cat <<EOF\nrun `set` now\nEOF",
+        # a quoted heredoc body ends at its delimiter line, or (none found) reads on as commands, fail closed; a
+        # backslash-newline joins; a comment ends at the newline, an apostrophe in it included; a `<<` in a comment,
+        # in arithmetic or in an unquoted heredoc's body never hides the lines after it
+        "cat <<'EOF'\nx\nEOF\nset", "cat <<'EOF'\nset", "se\\\nt", "echo hi # don't\nset",
+        "echo hi # <<'E'\nset\nE", "echo $((1<<'E'))\nset\nE", "cat <<A\n$(cat <<'B'\nA\nset\nB\n)\nA",
+        "cat <<A <<'B'\nA\nset\nB", "bash -c \"cat <<'E'\nx\nE\nset\"",
     )  # fmt: skip
     ENV_EVERYDAY = (
         "export FOO=1", "export FOO", "declare -a arr", "declare -p FOO", "set -e", "set -euo pipefail", "set -o",
@@ -2138,6 +2147,12 @@ class BashRule(helpers.LockWork, unittest.TestCase):
         # 0026 S14 (review H-5): quoted text is one word, never a command position; a function definition isn't a dump
         "echo 'step one; set'", "git commit -m \"fix: handle the (set) case\"", "python3 -c \"print(set([1, 2]))\"",
         "python3 -c 'import sys; print(len(set(sys.argv)))'", "wc -c set", "echo \"a (export) b\"", "set() { :; }",
+        # 0026 S17 (review N-3): a quoted heredoc's body is text, never a command
+        "git commit -m \"$(cat <<'EOF'\nfix(core): refuse a bare `set` and `export -p`\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\nfix: handle the (set) case\nEOF\n)\"",
+        "gh pr create --body \"$(cat <<'EOF'\n- refuse `ps e` dumps\nEOF\n)\"", "cat > notes.md <<'EOF'\nRun `set`\nEOF",
+        "cat <<\"EOF\"\n(set)\nEOF", "cat <<-'EOF'\n\tset\n\tEOF", "cat <<\\EOF\nexport\nEOF",
+        "cat <<'A' <<'B'\nset\nA\nexport -p\nB\necho done", "echo hi\n# then set\ntrue", "echo $#\nls",
     )  # fmt: skip
 
     def assertEnvDump(self, d):
@@ -2222,6 +2237,12 @@ class BashRule(helpers.LockWork, unittest.TestCase):
             lambda n: "'\"" * (n // 2) + " set",
             lambda n: "\\" * n + " set",
             lambda n: "set " + "$'\\'" * (n // 4),
+            # 0026 S17: many lines, many quoted heredocs (closed, and each with a delimiter never found), comments
+            lambda n: "true\n" * (n // 5) + "set",
+            lambda n: "cat <<'E'\nx\nE\n" * (n // 14) + "set",
+            lambda n: "".join(f"cat <<'E{k}'\n" for k in range(n // 14)) + "set",
+            lambda n: "# don't\n" * (n // 8) + "set",
+            lambda n: "cat <<A\n" + "$(cat <<'B'\n" * (n // 12) + "A\nset",
         )
         sizes = (16000, 32000, 64000)
         cmds = [[fit(m, s) for m in makers] for s in sizes]
@@ -2236,7 +2257,7 @@ class BashRule(helpers.LockWork, unittest.TestCase):
             "for cmds in a['cmds']:\n"
             "    row = []\n"
             "    for cmd in cmds:\n"
-            "        c = bash.forms(cmd)[1]\n"  # the folded command, quotes kept (0026 S14)
+            "        c = bash.forms(cmd)[0]\n"  # the raw command, newlines kept (0026 S17; S14 passed the folded one)
             "        best, said = None, None\n"
             "        for _ in range(3):\n"
             "            t = time.process_time()\n"
