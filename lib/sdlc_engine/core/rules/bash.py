@@ -10,9 +10,11 @@ one cubic in `re` (re_cred_print's gcloud alternative) is scanned in linear time
 bytes is G-FAIL-05 before any pattern (0023 S16; the script had no bound).
 """
 
+import bisect
 import os
 import re
 
+from ... import shell
 from .. import errors, paths
 from ..lists import ListSet
 from ..model import ALLOW, Decision, short
@@ -111,14 +113,15 @@ def gcloud_scan(s):
 
 
 # Environment dumps (0026 R-3, S14): `export`, `declare`, `typeset`, `set` and `ps e` that print the whole environment.
-# A scanner of its own, not a REGEXES entry (those are bash's proven values). It reads `c` (folded, quotes kept): a
-# lexer cuts it into words (quotes removed and escapes read, so a quoted run is one word whatever it holds),
+# A scanner of its own, not a REGEXES entry (those are bash's proven values). It reads the raw command (0026 S17: not
+# the folded one, so a newline separates commands; S14 read that): a lexer cuts it into words (quotes removed and escapes read, so a quoted run is one word whatever it holds),
 # redirections and operators, and a walk finds the command positions. Quoted text is a command only as the argument of
 # a shell's -c or of eval: that text is walked again as a command of its own, and all such text together may be at most
 # NEST_FACTOR times the command (plus NEST_SLACK), or the scan stops (NESTED). Linear: the lexer reads each character
 # once, the walk each token once (a dump word's operands are skipped after it reads them), and the nested text is
 # bounded by the budget.
 _DUMP_HINT = re.compile(r"\b(export|declare|typeset|set|ps)\b")
+_ARITH = re.compile(r"\(\(|\$\[")  # arithmetic, where `<<` is a shift (0026 S17)
 _PLAIN = re.compile(r"[^ \t\n;|&()<>`'\"\\$]+")
 _DQ_PLAIN = re.compile(r'[^"\\$`]+')
 _ANSI_PLAIN = re.compile(r"[^'\\]+")
@@ -157,11 +160,14 @@ def _lex(s):
     """[(kind, text, quoted)]: "w" a word (quotes removed, escapes read), "r" a redirection operator, "o" an operator
     (`;`, `|`, `&`, `(`, `)`, a backtick, `;;`, `;&`, `;;&`; a newline is `;`). A `$(…)` or backtick inside double
     quotes is lexed as a command between its operators, the quoted text around it as words of its own. An unterminated
-    quote runs to the end as one word: bash runs nothing after it."""
+    quote runs to the end as one word: bash runs nothing after it. 0026 S17: a backslash-newline joins; an unquoted `#`
+    at the start of a word is a comment to the end of the line; the body of a heredoc with a quoted delimiter is
+    dropped, through its delimiter line (`_skip_bodies`)."""
     out, word = [], []
     quoted = inword = dq = False
     frames = []  # each `$(` (with its open-paren depth) or backtick entered from a double quote
     i, n = 0, len(s)
+    docs = _Docs(s)  # the heredocs whose bodies start after the next unquoted newline
 
     def flush():
         nonlocal word, quoted, inword
@@ -177,7 +183,7 @@ def _lex(s):
                 i += 1
             elif ch == "\\":
                 nxt = s[i + 1 : i + 2]
-                word.append(nxt if nxt and nxt in '"\\$`' else "\\" + nxt)
+                word.append("" if nxt == "\n" else nxt if nxt and nxt in '"\\$`' else "\\" + nxt)
                 i += 2
             elif ch == "$" and s.startswith("$(", i) or ch == "`":
                 flush()
@@ -195,7 +201,10 @@ def _lex(s):
         elif ch == "\n":
             flush()
             out.append(("o", ";", False))
-            i += 1
+            i = docs.skip(i)
+        elif ch == "#" and not inword and (i == 0 or s[i - 1] in " \t\n;&|("):
+            j = s.find("\n", i)  # a comment: bash reads nothing up to the newline, an apostrophe included
+            i = n if j < 0 else j
         elif ch == "'":
             j = s.find("'", i + 1)
             j = n if j < 0 else j
@@ -206,6 +215,9 @@ def _lex(s):
             dq = quoted = inword = True
             i += 1
         elif ch == "\\":
+            if s.startswith("\\\n", i):  # a line continuation: nothing, the word goes on
+                i += 2
+                continue
             word.append(s[i + 1 : i + 2])
             quoted = inword = True
             i += 2
@@ -242,6 +254,8 @@ def _lex(s):
             flush()
             m = _REDIR.match(s, i)
             out.append(("r", m.group(), False))
+            if m.group(1) in ("<<", "<<-"):
+                docs.mark(m.start(1))
             i = m.end()
         elif ch in ";|&":
             flush()
@@ -260,6 +274,50 @@ def _lex(s):
             i = m.end()
     flush()
     return out
+
+
+class _Docs:
+    """The heredocs of one text (0026 S17, review N-3). `mark` records each `<<WORD` the lexer meets, `skip` drops the
+    bodies of the quoted ones at the next unquoted newline. Linear: each body's end is found in O(log n) through
+    `shell._Bodies` (0025's index of the lines, built once per text, on first use), never by rescanning the lines.
+    Fail closed, so a body is dropped only when it is surely text: its delimiter quoted, with no `$` or backtick in it;
+    its end found (none: the rest is read as commands); and no `((` or `$[` (where `<<` is a shift) before its marker,
+    nor an unquoted heredoc (whose body is read as commands, as bash runs its `$(…)` and backticks) before it in the
+    text. `_Bodies` compares stripped lines, so a body never ends after bash's end."""
+
+    def __init__(self, s):
+        self.s, self.pending, self.bodies, self.nls = s, [], None, None
+        m = _ARITH.search(s)
+        self.keep_from = m.start() if m else len(s)  # quoted bodies after this point are read as commands
+
+    def mark(self, at):
+        m = shell.HEREDOC_MARK_RE.match(self.s, at)
+        if m is None:
+            return
+        raw = m.group(2)
+        delim, quoted = shell._delimiter(raw)
+        drop = quoted and at < self.keep_from and "$" not in raw and "`" not in raw
+        if not quoted:
+            self.keep_from = min(self.keep_from, at)
+        self.pending.append((delim, drop))
+
+    def skip(self, i):
+        """The index to lex on from, after the unquoted newline at `i`: past the quoted bodies that start there."""
+        pending, self.pending = self.pending, []
+        if not pending:
+            return i + 1
+        if self.nls is None:
+            self.nls = [m.start() for m in re.finditer("\n", self.s)]
+            self.bodies = shell._Bodies(self.s.split("\n"))
+        line = bisect.bisect_right(self.nls, i)  # the line after this newline
+        for delim, drop in pending:
+            if not drop:
+                break  # an unquoted body: read on as commands
+            end = self.bodies.end(line, delim, True)
+            if end is None:
+                break  # no delimiter line: read on (fail closed)
+            line = end
+        return self.nls[line - 1] + 1 if line <= len(self.nls) else len(self.s)
 
 
 def _operands(toks):
@@ -424,7 +482,11 @@ def _env_dump(c):
     bare or with only options holding p or x, a bare `set`, `ps` with the BSD `e` letter or `-E`, each in a command
     word's position (`_walk`), in `c` or in the text a shell's -c or eval runs; NESTED when that text passes the budget;
     else False. Linear: one lexer and walk pass per text, the texts bounded by the budget."""
-    if not _DUMP_HINT.search(c.replace("\\n", " ").replace("\\t", " ").translate(_UNQUOTE)):  # `$'a\nset'` too
+    h = c.replace("\\\n", "")  # the hint only: a line continuation joins (the lexer reads it itself, 0026 S17)
+    if not (
+        _DUMP_HINT.search(h.translate(_UNQUOTE))  # `se\t`, `\typeset`, as bash reads them (0026 S17, review M-6)
+        or _DUMP_HINT.search(h.replace("\\n", " ").replace("\\t", " ").translate(_UNQUOTE))  # `$'a\nset'`
+    ):
         return False
     budget = NEST_FACTOR * len(c) + NEST_SLACK
     work = [c]
@@ -474,7 +536,8 @@ def _block(rule, reason, procedure=DEFAULT_PROCEDURE):
 
 def _dump_block(c):
     """G-ENV-03 for an environment dump (0026 R-3), never `heuristic`: no allowance lifts it (ADR 0002). G-FAIL-05 when
-    a shell's -c or eval text nests past the scan's budget (0026 S14)."""
+    a shell's -c or eval text nests past the scan's budget (0026 S14). `c` is the raw command, after the 65,536-byte cap
+    (0026 S17)."""
     found = _env_dump(c)
     if found == NESTED:
         return _block(
@@ -624,7 +687,7 @@ def decide(call):
             "a CODEOWNER approves and merges the PR (state 5 is the human's decision); the agent never approves its own work.",
         )  # fmt: skip
     if not enabled:
-        return _dump_block(c) or ALLOW
+        return _dump_block(cmd) or ALLOW
     # the test lock: released only by the Stop hook (make check green) or a human
     if _m("re_lock", c) and _m("re_write_op", c):
         return _block("G-TEST-01", "modifying the test lock", "fix the code until make check passes; the Stop hook releases the lock.")
@@ -634,4 +697,4 @@ def decide(call):
         d = _lock_words(root, ListSet(call.plugin_root, root), u)
         if d is not None:
             return d
-    return _dump_block(c) or ALLOW
+    return _dump_block(cmd) or ALLOW
