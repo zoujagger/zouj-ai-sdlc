@@ -3438,6 +3438,81 @@ class HeadMoves(Incoming):
             with self.subTest(cmd=cmd):
                 self.assertAllowed(cmd)
 
+    def test_pathspec_from_file(self):
+        """0026 S22 (review round 3 R3-2): `--pathspec-from-file` names its paths in a file (or on stdin) the guard
+        doesn't read, so `git checkout other --pathspec-from-file=f` would write other's config and `git rm` an
+        artifact. While the gates are on it is G-ART-08 on checkout, restore, reset, rm, add, stash and commit, in any
+        spelling git reads (the two-word form, `=-`, a unique prefix). A repo without `.aiops/` is left alone."""
+        (self.root / "ps.txt").write_text(".aiops/config.json\n")
+        for cmd in (
+            "git checkout other --pathspec-from-file=ps.txt",
+            "git checkout --pathspec-from-file ps.txt other",
+            "git restore --source=other --pathspec-from-file=ps.txt",
+            "git reset other --pathspec-from-file=ps.txt",
+            "git stash push --pathspec-from-file=ps.txt",
+            "git stash push --pathspec-from-file ps.txt",
+            "git stash --pathspec-from-file=ps.txt",  # git's implicit `push`
+            "git stash -m why --pathspec-from=ps.txt",
+            "git rm --pathspec-from-file=ps.txt",
+            "git rm --cached --pathspec-from-file ps.txt",
+            "git add --pathspec-from-file=ps.txt",
+            "git commit --pathspec-from-file=ps.txt",
+            "git commit -m why --pathspec-from-file ps.txt",
+            "git checkout other --pathspec-from-file=-",
+            "git rm --pathspec-from-file=- < ps.txt",
+            "git checkout other --pathspec-from-f=ps.txt",
+            "git rm --pathspec-from-f=ps.txt",
+            "git add --pathspec-fr ps.txt",
+            "git commit --pathspec-from=ps.txt",
+            "git -c alias.co=checkout co other --pathspec-from-file=ps.txt",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(cmd, "G-ART-08")
+        said = self.bash("git rm --pathspec-from-file=ps.txt").stderr
+        self.assertIn("can't tell which paths `ps.txt` names", said)
+        self.assertIn("name the paths on the command line", said)
+        self.assertIn("can't tell which paths `-`", self.bash("git add --pathspec-from-file=-").stderr)
+        # an ambiguous prefix (`--pathspec-from-file` or `--pathspec-file-nul`) is refused as S19 refuses one
+        self.assertBlocked("git rm --pathspec-f=ps.txt")
+        for cmd in (
+            "git add src/app.py",
+            "git add --no-pathspec-from-file src/app.py",
+            "git rm --cached src/app.py",
+            "git commit -m 'msg'",
+            "git commit -m --pathspec-from-file=ps.txt",  # a message, not the option
+            "git stash list",
+            "git stash show --stat",
+            "git stash push -m --pathspec-from-file=ps.txt src/app.py",
+            "git checkout -- src/app.py",
+            "git restore src/app.py",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertAllowed(cmd)
+        import shutil
+        import subprocess
+
+        plain = self.root.parent / f"{self.root.name}.plain"  # a git repo that never had .aiops/
+        self.addCleanup(shutil.rmtree, plain, True)
+        (plain / "src").mkdir(parents=True)
+        (plain / "src" / "app.py").write_text("x = 1\n")
+        (plain / "ps.txt").write_text("src/app.py\n")
+        git(plain, "init", "-q", "-b", "main")
+        git(plain, "add", "-A")
+        self.assertFalse((plain / ".aiops").exists())
+        env = {**self.env, "CLAUDE_PROJECT_DIR": str(plain), "CLAUDE_PLUGIN_ROOT": str(ROOT)}
+        for cmd in ("git checkout other --pathspec-from-file=ps.txt", "git rm --pathspec-from-file=ps.txt"):
+            with self.subTest(cmd=cmd, aiops=False):
+                payload = {**self.hook_input("Bash", command=cmd), "cwd": str(plain)}
+                r = subprocess.run(
+                    [str(ROOT / "hooks" / "engine.sh"), "pre-bash"],
+                    capture_output=True,
+                    text=True,
+                    input=json.dumps(payload),
+                    env=env,
+                    cwd=plain,
+                )
+                self.assertEqual(r.returncode, 0, f"{cmd}: {r.stderr}")
+
     def test_replace_objects_ignored(self):
         """0026 S20 (review round 2 M-8, LOW): the guard reads objects as they are, not through replace refs
         (`GIT_NO_REPLACE_OBJECTS=1`), and its git doesn't inherit the pathspec-reading variables. With main's commit
@@ -3490,6 +3565,7 @@ class HeadMovesRefs(HeadMoves):
     test_patch_and_pathspec_from_a_revision = test_compound_commands_ending_on_main = None
     test_main_trusted_by_its_commit = test_abbreviated_options = None
     test_main_refs_are_read_only = test_replace_objects_ignored = test_main_moved_without_a_refspec = None
+    test_pathspec_from_file = None
 
     def commit_here(self, rel, text):
         (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
