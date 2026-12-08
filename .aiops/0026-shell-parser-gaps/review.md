@@ -1,19 +1,156 @@
 ---
 id: 0026
 verdict: CHANGES_REQUESTED
-commit: e3d9e5ec86567b8fc805249398335d9832e83c04
+commit: 44a4a58a64f97d8efff4da12872fb0f81cc047db
 score: 77/100
 reviewers: verifier, code-reviewer, security-reviewer
 created: 2026-12-08
 ---
 
-# Review: Close the shell-parser gaps carried from the 0006 draft
+# Review: Close the shell-parser gaps carried from the 0006 draft (round 2)
 
-<!-- State 5 PRE-REVIEW, round 1 (e3d9e5e). Written from the reports of three fresh-context reviewer personas that
-     did not write the code (verifier, code-reviewer, security-reviewer), each given only the intent folder and main.
-     The orchestrator re-ran two single-reviewer findings (H-5's quoted forms) before writing this. -->
+<!-- State 5 PRE-REVIEW, round 2 (44a4a58: S11-S15 on top of S1-S10). Written from the reports of three fresh-context
+     reviewer personas that did not write the code (verifier, code-reviewer, security-reviewer), each given only the
+     intent folder and main. The orchestrator re-ran the newline and heredoc findings through hooks/guard-bash.sh
+     before writing this (both confirmed). Round 1 (e3d9e5e) is kept below. -->
 
 ## Summary
+S11-S15 fix round 1's findings, and each fix holds under probing: `<ref> --` (H-1), `-p` and `reset <rev> .` (M-2),
+case-variant artifacts (H-2), quoted `set` (H-5), the missed dump positions (M-4), compound commands ending on main
+(M-1) and main trusted by its commit (M-3). `make check` is green (893 tests, no skips), the 911-entry corpus replays
+unchanged, test-first holds for S11-S15 (three red commits re-run against their red code), and nothing is laxer than
+main. The verifier found every AC met. The code-reviewer and security-reviewer found new routes and one new false
+positive:
+- **N-1 (code-reviewer):** S15 is laxer than round 1: `git switch -C side && git revert --no-edit side` and
+  `git checkout -B side && git reset --soft side~1` (an existing `side`) pass, because a force-create at HEAD counts
+  as moving nothing, yet it moves `side`, which later segments read.
+- **N-2 (code-reviewer, confirmed):** dumps on their own line pass guard-bash in every repo (`true⏎set`,
+  `echo hi⏎export -p`): the scan reads the whitespace-folded command, so newlines are gone (since S7).
+- **N-3 (code-reviewer, confirmed):** quoted heredoc bodies are scanned as commands: Claude Code's usual
+  `git commit -m "$(cat <<'EOF' … EOF)"` and `gh pr create --body "$(cat <<'EOF' …)"` are blocked with G-ENV-03 when the
+  text holds `` `set` `` or `(set)`, in every repo, with no allowance.
+- **N-4 (security-reviewer):** plumbing paths are resolved from git's cwd, but git reads `--cacheinfo` paths and
+  `checkout-index` prefixes from the work-tree top: `cd src && git checkout-index -f --prefix=.aiops/ ../config.json`,
+  `git -C src update-index --add --cacheinfo …,.github/workflows/aiops-gates.yml`, and
+  `git -C src checkout-index -f --prefix=$HOME/bin/ ../README.md` pass.
+- **N-5 (security-reviewer):** git accepts any unique prefix of a long option; the new parsers test exact spellings:
+  `--cachei=…`, `--index-i`, `--stdi`, `--al`, `--pre=$HOME/.ssh/`, `update-ref --std`, `switch --force-c`,
+  `checkout --orph`, `revert --mainl=2` pass while the full spellings are blocked.
+- **N-6 (both):** H-3 is fixed for named paths only: `checkout-index -a`/`--stdin` with an outside `--prefix` pass in a
+  repo without `.aiops/`.
+
+**CHANGES_REQUESTED**, 77/100: five HIGH findings (N-1 to N-5; N-6 rated HIGH by one reviewer, MEDIUM by the other),
+AC-1, AC-2 and AC-3 partial.
+
+## Spec conformance
+| AC | Verdict | Evidence (test, path:line) |
+|---|---|---|
+| AC-1 | ⚠️ partial | `tests/test_guards.py` `Plumbing` (`test_blocked_state_4` :3461, `test_read_only_forms_pass` :3479, `test_opaque_and_bypass_forms` :3492, `test_prefix_without_aiops` :3550, `test_lock` :3581): every AC form blocked with its id, `Procedure:` and `sdlc why`. Open: subdirectory path bases (N-4), abbreviated options (N-5), `-a`/`--stdin` with an outside prefix (N-6) |
+| AC-2 | ⚠️ partial | `HeadMoves` (`test_blocked` :2963, `test_allowed` :2989, `test_bypass_forms` :3012, `test_patch_and_pathspec_from_a_revision` :3042, `test_compound_commands_ending_on_main` :3083, `test_main_trusted_by_its_commit` :3113, `test_unknown_ref_blocked` :3159, `test_lookup_failure_fails_closed` :3169), `HeadMovesRefs` (`test_revert` :3219, `test_ref_plumbing` :3258, `test_locked_states` :3293). Open: a force-create of an existing branch before revert/reset (N-1), `--force-c`, `--orph`, `--mainl=` (N-5) |
+| AC-3 | ⚠️ partial | `tests/test_core.py` `BashRule.test_env_dumps` :2147, `test_env_dump_positions` :2157, `test_env_dump_not_allowable` :2168, `test_env_dump_nesting_is_bounded` :2175, `test_env_dump_scan_is_linear` :2197; `tests/test_shell_hooks.py` `EnvDumps` :3196. Open: newline-separated dumps pass (N-2), quoted heredoc bodies blocked (N-3), `se\t` (M-6) |
+| AC-4 | ✅ met | `CaseFolding` (`test_shell_targets_fold` :3332, `test_edit_write_fold` :3355 with S12's case variants, `test_exemptions_stay_literal` :3391); `tests/test_core.py` `Rules.test_case_variants` :576, `Lists.test_secret_and_protected_fold` :212, `BashRule.test_scan_folds_case` :2002 |
+| AC-5 | ✅ met | `HumanOnlyEveryRepo` (:1284, :1294, :1303) through `hooks/engine.sh` from a plain repo; `PromptAndSessionHooks.test_hook_only_commands_blocked_without_aiops` :899; `tests/test_rules.py` `Stages0026` :395 |
+
+## Security
+Score 16/25. No decision is laxer than main (the security-reviewer ran every probe batch against `git archive main`
+too); N-1 is laxer than round 1's code, not than main.
+
+HIGH:
+- **[HIGH] N-1 `lib/sdlc_engine/guards.py` `_head_target`/`_incoming_head` (S15):** `-C`/`-B`/`--force-create` with no
+  start point counts as moving nothing, so `git switch -C side && git revert --no-edit side`,
+  `git checkout -B side && git reset --soft side~1`, `git checkout -B side; git reset --hard side~1` pass (blocked at
+  round 1). → mark refs moved for a force-create of an existing branch; pin the forms as blocked.
+- **[HIGH] N-2 `lib/sdlc_engine/core/rules/bash.py` `_env_dump`/`_dump_block(c)`:** `c` folds newlines, so the lexer's
+  `\n` → `;` never runs: `true⏎set`, `echo hi⏎export -p`, `cd /tmp⏎ps eww 1` exit 0 through `guard-bash.sh`.
+  → lex the raw command (the 65,536-byte cap still first); add newline cases to `test_env_dumps` and the growth test.
+- **[HIGH] N-3 same scanner (a false positive):** heredoc bodies are lexed as commands, so
+  ``git commit -m "$(cat <<'EOF'⏎fix(core): refuse a bare `set`⏎EOF⏎)"``, `… (set) case …`, and
+  ``gh pr create --body "$(cat <<'EOF'⏎- refuse `ps e` dumps⏎EOF⏎)"`` get G-ENV-03 in every repo, no allowance.
+  → skip quoted-delimiter heredoc bodies (the gate guard's heredoc pre-pass is linear, 0025); pin them as allowed.
+- **[HIGH] N-4 `guards.py:2716`, `:2726`, `:2739-2745`, `:3078-3083`, `:3172`:** `--cacheinfo` paths and
+  `checkout-index` names are resolved from git's cwd; git reads `--cacheinfo` from the top, and `checkout-index`
+  writes `<top>/<prefix><index path>`. Allowed: `cd src && git checkout-index -f --prefix=.aiops/ ../config.json`,
+  `cd src && git update-index --add --cacheinfo 100644,<sha>,.aiops/config.json` (then `git checkout -- .`),
+  `git -C src update-index --add --cacheinfo …,.github/workflows/aiops-gates.yml`,
+  `git -C src checkout-index -f --prefix=$HOME/bin/ ../README.md`. → resolve against the work-tree top; add
+  `cd src &&` and `git -C src` cases.
+- **[HIGH] N-5 `guards.py:2700-2750`, `:1688`, `:1861`, `:1929`, `:1953`:** unique prefixes of long options
+  (gitcli(7)) pass the exact-string parsers: `update-index --cachei=…,.aiops/config.json`, `--index-i < f`,
+  `--stdi < f`, `--ag`; `checkout-index --al -f`, `--pre=$HOME/.ssh/ src/app.py` (both repos), `--stdi < f`;
+  `update-ref --std < f`; `switch --force-c clean other`; `checkout --orph zz other`; `revert --mainl=2 <merge>`
+  (diffed against parent 1). → expand a `--xyz` word to the long option it uniquely prefixes (a per-subcommand
+  table) before parsing; refuse an ambiguous prefix of a value-taking or input-reading option.
+- **[HIGH/MEDIUM] N-6 `guards.py:3078-3083` (S13):** `whole`/`opaque` forms have no named targets:
+  `git checkout-index -a -f --prefix=$HOME/.ssh/`, `-fa --prefix=$HOME/bin/`, `--all --prefix=<plugin root>/`,
+  `git ls-files | git checkout-index --stdin --prefix=$HOME/bin/` pass in a repo without `.aiops/`. → judge the prefix
+  directory itself through `_write_safety_problem` in every repo.
+
+MEDIUM:
+- **[MEDIUM] M-6 `core/rules/bash.py:427`:** the hint replaces a literal `\t`/`\n` everywhere (for `$'…'`), so
+  `se\t | grep KEY`, `expor\t -p`, `\typeset -x` pass (`s\et` is blocked). → OR the hint over both forms, or replace
+  only inside `$'…'`.
+- **[MEDIUM] M-7 `guards.py:2210` (`WHOLE_TREE_RE`), on main too:** `git checkout other -- .//`, `-- ./.`,
+  `-- "$PWD"`, `-- <repo root>`, `git restore -s other -- .//` bring another branch's config in (Known gaps names only
+  `..`). → the pathspec-limited diff S11 gave `reset`, or normalise the pathspec.
+- **[MEDIUM] M-8 `guards.py:1826` (`_main_commits`), `_git_bounded`:** two calls defeat main trust:
+  `git update-ref refs/heads/main other`, `git branch -f main other`, `git fetch . other:refs/remotes/origin/main` or
+  `git replace main other`, then `git reset --keep main`; and `git replace HEAD other`, then
+  `git reset && git checkout -- .`. "Trusted by its local refs" is documented for merges; `replace` isn't. → refuse
+  writes to the main refs and `refs/replace/*` and set `GIT_NO_REPLACE_OBJECTS=1`, or name them in Known gaps.
+
+LOW:
+- `Write .aiops/0001-csv-export/plan.md.` / `plan.md ` (Win32 strips trailing dots and spaces), 8.3 names
+  (`AIOPS~1`), NTFS `::$DATA`.
+- Dump wrappers `setsid`, `ionice`, `taskset 1`, `chrt -o 0`, `exec -a x`, `find … -exec ps e \;`,
+  `script -qc 'ps e' /dev/null`; `declare -g`, `typeset -g`, `{set,}`; `f() { set; }; f`; `readonly -p`.
+- Git writers with an output path, on main too: `git diff --output=`, `git log --output=`, `git archive -o`,
+  `git format-patch -o .aiops/`, `git bundle create .aiops/x`, `git merge-file .aiops/config.json a b`.
+- `git reset HEAD~0 .` gets G-FILE-02 (stricter, harmless); chained `-c alias` (listed in Known gaps);
+  `_human_only`'s unused parameters; `guards.py` at 3,249 lines.
+
+Fail-closed and bounds hold: the diffs, `ls-files`, `for-each-ref`, `_main_commits` and revert's lookups are strict
+(G-FAIL-03), the `rev-parse` probes end in "unknown ref", every lookup takes the 5 s deadline's remainder and the 10 s
+watchdog applies; `_env_dump` is one linear pass per text with nested text capped (G-FAIL-05); folded globs compile
+once per entry under the per-entry deadline. No unbounded new loop.
+
+## Plan conformance
+S1-S15 are ticked, each with a Deviation-log row (17 rows), and S15's "Then" ran on 298e296 (results row 44a4a58:
+`make check` 893 twice, corpus unchanged, 295 end-to-end calls with 0 mismatches, latency within about 1.3% of main,
+the Bash 3.2 image 65 tests OK). The diff is 25 files, each named in the Steps or under `.aiops/0026-*`. S10's push,
+PR and CI wait for the human (logged). Not logged as a risk: S15's reasoning that a force-create at HEAD moves nothing
+(N-1). LOW: S7's green commit narrows `Coverage.test_only_heuristic_rules_consult_allowances` (logged, exactly one
+exemption, asserted).
+
+## Test-first evidence
+Every step S1-S9 and S11-S15 has a red commit that touches only `tests/*` (S11 17cfa92, S12 e76d466, S13 cb6e9b6,
+S14 2bbcbc0, S15 e41360d, and round 1's nine), followed by a green commit carrying `Red:` and `Green:` lines. The
+verifier re-ran S13, S14 and S15's red commits against their red code in scratch worktrees: 6, about 40 and 12
+failures, as expected. `make check` at 44a4a58: 893 tests OK, no skips; `make build` passes with the known warnings.
+Missing negatives: force-create then use, newline-separated dumps, quoted heredoc bodies, subdirectory plumbing
+paths, abbreviated options, `-a`/`--stdin` with an outside prefix.
+
+## Score
+| Dimension | Weight | Score | Notes |
+|---|---|---|---|
+| Spec conformance | 40 | 31 | AC-4 and AC-5 met; AC-1 (N-4, N-5, N-6), AC-2 (N-1, N-5) and AC-3 (N-2, N-3) partial |
+| Security | 25 | 16 | Five HIGH routes; nothing laxer than main; fail-closed and bounds hold |
+| Test quality & test-first | 20 | 17 | Strict red then green, re-verified; the new routes have no negatives |
+| Plan conformance | 10 | 9 | Everything done and logged, but N-1's rationale isn't a logged risk |
+| Maintainability | 5 | 4 | `_human_only`'s unused parameters; `guards.py` and `_check_command` growth |
+| **Total** | 100 | **77** | **CHANGES_REQUESTED**: five HIGH findings, three ACs partial |
+
+## Fixes requested
+For the human to decide (new Steps void the plan approval):
+1. **N-1:** a force-create of an existing branch marks refs moved.
+2. **N-2, N-3, M-6:** the dump scan lexes the raw command (newlines kept), skips quoted heredoc bodies, and reads the
+   `\t`/`\n` hint over both forms.
+3. **N-4, N-6:** plumbing paths resolved from the work-tree top; `-a`/`--stdin` judge the prefix directory itself.
+4. **N-5:** long-option prefixes expanded before parsing, ambiguous ones refused.
+5. **M-7, M-8 and the LOW items:** fix, or name in Known gaps for 0027.
+
+# Round 1 (e3d9e5e): CHANGES_REQUESTED, 77/100, answered by S11-S15
+
+### Summary
 S1-S10 add the five 0006 gaps' checks, test-first, and `make check` is green (888 tests, no skips; the 911-entry
 corpus replays unchanged; no decision is laxer than main). The reviewers found ways around three requirements and one
 new false positive that every user of the plugin would meet:
@@ -30,7 +167,7 @@ new false positive that every user of the plugin would meet:
 
 **CHANGES_REQUESTED**, 77/100: four HIGH findings, AC-2, AC-3 and AC-4 partial.
 
-## Spec conformance
+### Spec conformance
 | AC | Verdict | Evidence (test, path:line) |
 |---|---|---|
 | AC-1 | ✅ met | `tests/test_guards.py` `Plumbing` (:3287; `test_blocked_state_4` :3304, `test_read_only_forms_pass` :3322, `test_opaque_and_bypass_forms` :3335, `test_lock` :3357). The six AC forms get G-ART-08/G-FILE-03 with `Procedure:` and `sdlc why`; probes also block `--chmod`, `--assume-unchanged`, `--skip-worktree`, `.AIOPS/…`, `--cacheinfo=…`. The `--prefix` route outside the repo (H-3) is beyond the AC's forms |
@@ -39,7 +176,7 @@ new false positive that every user of the plugin would meet:
 | AC-4 | ⚠️ partial | `CaseFolding` (:3186; `test_shell_targets_fold` :3202, `test_edit_write_fold` :3225, `test_exemptions_stay_literal` :3234); `tests/test_core.py` `Lists.test_secret_and_protected_fold` :212, `Rules.test_case_variants` :576, `BashRule.test_scan_folds_case` :2002. A case variant under a lower-case `.aiops/` is open (H-2) |
 | AC-5 | ✅ met | `HumanOnlyEveryRepo` (:1243; through `hooks/engine.sh` from a sibling plain repo), `PromptAndSessionHooks.test_hook_only_commands_blocked_without_aiops` :898, `tests/test_rules.py` `Stages0026` :395; the typed setup command unchanged (`test_shell_hooks.py:705`). The security probes also block the AC-5 forms outside any git repo |
 
-## Security
+### Security
 Score 16/25. No decision is laxer than main (every bypass below also passes on main; corpus parity green).
 
 HIGH:
@@ -98,14 +235,14 @@ Fail-closed and bounds hold: the diffs, `ls-files`, `for-each-ref` and `rev-list
 every timeout raises under the 5 s deadline and 10 s watchdog, an unresolved ref is refused, `_env_dump` takes
 0.002-0.025 s on 60 KB adversarial inputs, and folded globs compile under the per-entry deadline.
 
-## Plan conformance
+### Plan conformance
 S1-S10 are ticked; the 24 changed files match the Steps plus the two ADRs drafted with the spec. The Deviation log
 has 11 rows and covers the S2 `_is_path` cwd change, S7's token walk and the `Coverage` test exemption (LOW,
 acceptable: exactly one direct `_block("G-ENV-03"` inside `_dump_block`, asserted), S5's byte-count fix, and S10's
 push/PR/CI after the review. Not logged: M-1's compound-command false positives. `_human_only`'s unused `cmd` and
 `hook_sh` parameters (logged in S1) remain.
 
-## Test-first evidence
+### Test-first evidence
 Every step S1-S9 has a red commit that touches only `tests/*` (17a4cf9, 077e8f4, 7710728, 690c36a, 8e5095e,
 eb91556, 5461874, 865121b, bd6f0b1), followed by a green commit carrying `Red: <sha>` and `Green: make check OK (n)`.
 The verifier re-ran three red commits in scratch worktrees against their red code: S2 077e8f4 (18 failures), S6
@@ -113,7 +250,7 @@ eb91556 (23 failing subtests), S7 5461874 (52 failing subtests); the pins passed
 e3d9e5e: 888 tests OK, no skips (verifier and code-reviewer); `make build` passes with the known warnings. Missing
 negative cases: `<ref> --`, case-variant artifact paths, quoted `set`.
 
-## Score
+### Score
 | Dimension | Weight | Score | Notes |
 |---|---|---|---|
 | Spec conformance | 40 | 31 | AC-1 and AC-5 met; AC-2 (H-1, M-1, M-2), AC-3 (H-5) and AC-4 (H-2) partial |
@@ -123,7 +260,7 @@ negative cases: `<ref> --`, case-variant artifact paths, quoted `set`.
 | Maintainability | 5 | 4 | `_human_only`'s unused parameters; `_check_command` keeps growing |
 | **Total** | 100 | **77** | **CHANGES_REQUESTED**: four HIGH findings, three ACs partial |
 
-## Fixes requested
+### Fixes requested
 New plan Steps (they void the plan approval, so the human re-approves), each test-first:
 1. **H-1:** `<ref> --` with no path is the ref form (switch, checkout, reset, alias forms).
 2. **H-2:** case variants of `.aiops/<id>/*.md` in `check_edit` → G-ART-01; `docs/architecture.md:148` corrected.
