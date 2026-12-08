@@ -3218,6 +3218,46 @@ class HeadMoves(Incoming):
         self.assertIn("[G-FAIL-03]", out)
         self.assertIn("a failed git lookup", out)
 
+    def test_abbreviated_options(self):
+        """0026 S19 (review round 2 N-5): git accepts any unique prefix of a long option (gitcli(7)), so an
+        abbreviation is judged as its full spelling; an ambiguous prefix of a value-taking option is refused."""
+        for cmd, rid in (
+            ("git switch --force-c clean other", "G-FILE-06"),
+            ("git switch --force-c=clean other", "G-FILE-06"),
+            ("git switch --cr y wf", "G-FILE-06"),
+            ("git checkout --orph zz other", "G-FILE-06"),
+            ("git restore --so=other .", "G-FILE-02"),
+            ("git switch --c y wf", "G-FILE-06"),  # --create or --conflict: ambiguous
+            ("git revert --no-edit --str=ort HEAD", "G-FILE-06"),  # --strategy or --strategy-option
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(cmd, rid)
+        self.assertIn("can't tell which option `--c`", self.bash("git switch --c y wf").stderr)
+        self.assertIn("Procedure:", self.bash("git switch --c y wf").stderr)
+        for cmd in (
+            "git switch --det main",
+            "git checkout --qu -- src/app.py",
+            "git switch --no-g main",
+            "git switch --xyz main",  # prefixes no option: left as it is, git rejects it
+            "git switch --d main",  # --detach or --discard-changes: ambiguous, neither takes a value
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertAllowed(cmd)
+        wf = self.root / ".github" / "workflows" / "aiops-gates.yml"
+        wf.parent.mkdir(parents=True, exist_ok=True)
+        wf.write_text("on: pull_request\n")
+        git(self.root, "add", "-f", ".github/workflows/aiops-gates.yml")
+        git(self.root, "commit", "-qm", "a workflow change on the branch")
+        git(self.root, "merge", "-q", "--no-ff", "--no-edit", "clean")  # M^1: the workflow change, M^2: clean
+        self.assertAllowed("git revert --no-edit -m 1 HEAD")  # first parent: clean's src/app.py only
+        for cmd in (
+            "git revert --no-edit --mainline=2 HEAD",
+            "git revert --no-edit --mainl=2 HEAD",
+            "git revert --no-edit --mainl 2 HEAD",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(cmd)
+
 
 class HeadMovesRefs(HeadMoves):
     """0026 S3 (R-2, AC-2): `git revert` (never trusted as "from main"), `git symbolic-ref HEAD <ref>` and
@@ -3228,7 +3268,7 @@ class HeadMovesRefs(HeadMoves):
     test_blocked = test_allowed = test_bypass_forms = test_unknown_ref_blocked = None
     test_deleted_tracked_file_is_a_path = test_lookup_failure_fails_closed = None
     test_patch_and_pathspec_from_a_revision = test_compound_commands_ending_on_main = None
-    test_main_trusted_by_its_commit = None
+    test_main_trusted_by_its_commit = test_abbreviated_options = None
 
     def commit_here(self, rel, text):
         (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -3562,7 +3602,47 @@ class Plumbing(Incoming):
         ("git checkout-index -fa --prefix=$HOME/bin/", "G-TOOL-04"),
         ("git checkout-index --all --prefix={plugin}/", "G-TOOL-02"),
         ("git ls-files | git checkout-index --stdin --prefix=$HOME/bin/", "G-TOOL-04"),
+        # 0026 S19 (N-5): an abbreviated --prefix is read as the full spelling
+        ("git checkout-index -f --pre=$HOME/.ssh/ src/app.py", "G-SEC-01"),
+        ("git checkout-index -f --pre $HOME/bin/ src/app.py", "G-TOOL-04"),
+        ("git checkout-index --al --pref=$HOME/.ssh/", "G-SEC-01"),
     )
+
+    def test_abbreviated_options(self):
+        """0026 S19 (review round 2 N-5): git accepts any unique prefix of a long option (gitcli(7)), so an
+        abbreviation is judged as its full spelling; an ambiguous prefix of a value-taking or input-reading option
+        is refused (`--pre=$HOME/...` is in PREFIX_OUTSIDE, run in both repos)."""
+        (self.root / "f").write_text("src/app.py\n")
+        for cmd, rid in (
+            (f"git update-index --add --cachei=100644,{self.sha},.aiops/config.json", "G-ART-08"),
+            (f"git update-index --add --cachei 100644,{self.sha},.aiops/config.json", "G-ART-08"),
+            (f"git update-index --ad --cacheinf 100644 {self.sha} .aiops/config.json", "G-ART-08"),
+            ("git update-index --index-i < f", "G-ART-08"),
+            ("git update-index --stdi < f", "G-ART-08"),
+            ("git update-index --ag", "G-ART-08"),
+            ("git checkout-index --al -f", "G-ART-08"),
+            ("git checkout-index -f --stdi < f", "G-ART-08"),
+            ("git checkout-index -f --pre=.aiops/ src/app.py", "G-ART-08"),
+            ("git hash-object -w --stdin-p < f", "G-ART-08"),
+            ("git update-ref --std < f", "G-FILE-06"),
+            ("git update-index --in < f", "G-ART-08"),  # --index-info or --index-version: ambiguous
+            ("git hash-object -w --std < f", "G-ART-08"),  # --stdin or --stdin-paths: ambiguous
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(cmd, rid)
+        r = self.bash("git update-index --in < f")
+        self.assertIn("can't tell which option `--in`", r.stderr)
+        self.assertIn("Procedure:", r.stderr)
+        for cmd in (
+            "git update-index --refr",
+            "git update-index --really-r",
+            "git hash-object --stdin-p < f",  # no -w: reads only
+            "git update-index --xyz",  # prefixes no option: left as it is, git rejects it
+            "git update-index --index-v 4 --add src/app.py",
+            "git update-ref -m --std refs/heads/scratch other",  # a value, not an option
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertAllowed(cmd)
 
     def test_paths_from_a_subdirectory(self):
         """0026 S18 (N-4): git reads `--cacheinfo` paths from the work-tree top, and `checkout-index` writes
