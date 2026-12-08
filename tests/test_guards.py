@@ -3109,6 +3109,26 @@ class HeadMoves(Incoming):
                 self.assertBlocked(cmd)
         moved = self.bash("git switch clean && git merge clean").stderr
         self.assertIn("an earlier part of this command moves a ref", moved)
+        # 0026 S16 (review round 2 N-1): a force-create of an existing branch resets it to HEAD, so the segments
+        # after it can't trust what it resolved to. HEAD's own last commit changes .aiops/config.json, and `side` is
+        # HEAD plus a code-only commit: read before the command, reverting `side` or moving to `side~1` looks clean.
+        (self.root / ".aiops" / "config.json").write_text('{"x": 2}\n')
+        git(self.root, "add", "-f", ".aiops/config.json")
+        git(self.root, "commit", "-qm", "change .aiops/config.json")
+        self.commit_on("side", "src/app.py", "x = 3\n")
+        for cmd in (
+            "git switch -C side && git revert --no-edit side",
+            "git checkout -B side && git revert --no-edit side",
+            "git switch -C side && git reset --hard side~1",
+            "git checkout -B side && git reset --soft side~1",
+            "git checkout -B side; git reset --hard side~1",
+            "git switch --force-create side && git reset --soft side~1",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(cmd)
+        for cmd in ("git switch -c fresh && git reset --hard origin/main", "git checkout -b fresh2"):
+            with self.subTest(cmd=cmd):
+                self.assertAllowed(cmd)
 
     def test_main_trusted_by_its_commit(self):
         """0026 S15 (review round 1 M-3): main is trusted by the commit a target resolves to, not by its name. After
