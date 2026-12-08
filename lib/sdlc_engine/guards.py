@@ -1106,6 +1106,27 @@ GIT_LONG_OPTS = {
         "porcelain progress prune push-option= quiet receive-pack= recurse-submodules= repo= set-upstream signed tags "
         "thin verbose verify",
         "replace": "convert-graft-file delete edit force format= graft list no-force no-format no-raw raw",
+        "rm": "cached dry-run force ignore-unmatch no-cached no-dry-run no-force no-ignore-unmatch "
+        "no-pathspec-file-nul no-pathspec-from-file no-quiet no-sparse pathspec-file-nul pathspec-from-file= quiet "
+        "sparse",  # 0026 S22
+        "add": "all chmod= dry-run edit force ignore-errors ignore-missing ignore-removal intent-to-add "
+        "inter-hunk-context= interactive no-all no-chmod no-dry-run no-edit no-force no-ignore-errors "
+        "no-ignore-missing no-ignore-removal no-intent-to-add no-interactive no-patch no-pathspec-file-nul "
+        "no-pathspec-from-file no-refresh no-renormalize no-sparse no-update no-verbose no-warn-embedded-repo patch "
+        "pathspec-file-nul pathspec-from-file= refresh renormalize sparse unified= update verbose warn-embedded-repo",
+        "commit": "ahead-behind all allow-empty allow-empty-message amend author= branch cleanup= date= dry-run edit "
+        "file= fixup= gpg-sign include inter-hunk-context= interactive long message= no-ahead-behind no-all "
+        "no-allow-empty no-allow-empty-message no-amend no-author no-branch no-cleanup no-date no-dry-run no-edit "
+        "no-file no-fixup no-gpg-sign no-include no-interactive no-long no-message no-null no-only no-patch "
+        "no-pathspec-file-nul no-pathspec-from-file no-porcelain no-post-rewrite no-quiet no-reedit-message "
+        "no-reset-author no-reuse-message no-short no-signoff no-squash no-status no-template no-untracked-files "
+        "no-verbose no-verify null only patch pathspec-file-nul pathspec-from-file= porcelain post-rewrite quiet "
+        "reedit-message= reset-author reuse-message= short signoff squash= status template= trailer= unified= "
+        "untracked-files verbose verify",
+        # `git stash push`'s, read only for `push` and git's implicit push (`_long_opts`)
+        "stash": "all include-untracked inter-hunk-context= keep-index message= no-all no-include-untracked "
+        "no-keep-index no-message no-pathspec-file-nul no-pathspec-from-file no-patch no-quiet no-staged patch "
+        "pathspec-file-nul pathspec-from-file= quiet staged unified=",
     }.items()
 }
 GIT_INPUT_OPTS = {"stdin", "stdin-paths", "index-info", "pathspec-from-file"}  # they read paths or refs from input
@@ -1121,6 +1142,8 @@ GIT_SHORT_VALUES = {  # short options whose value may be the next word, so it is
     "branch": "u",  # 0026 S20
     "fetch": "jo",
     "push": "o",
+    "commit": "mFCct",  # 0026 S22
+    "stash": "mU",
 }
 
 
@@ -1132,8 +1155,8 @@ def _long_opts(sub, rest):
     which option it is, so it refuses it too: `_ambiguous_option`); an ambiguous or unknown word is kept as written.
     One pass, a bounded table per word (0026 S19)."""
     names = GIT_LONG_OPTS.get(sub)
-    if not names:
-        return rest, None
+    if not names or sub == "stash" and rest and not rest[0].startswith("-") and rest[0] != "push":
+        return rest, None  # `git stash show|apply|…` take other options
     shorts, out, ambiguous, i = GIT_SHORT_VALUES.get(sub, ""), [], None, 0
     while i < len(rest):
         a = rest[i]
@@ -1176,6 +1199,41 @@ def _ambiguous_option(sub, rest):
         + "), so its paths or refs can't be inspected.",
         "spell the option out in full.",
     )
+
+
+PATHSPEC_FILE_SUBS = {"checkout", "restore", "reset", "rm", "add", "stash", "commit"}
+
+
+def _pathspec_file(sub, rest):
+    """The block for `--pathspec-from-file` on a subcommand that writes the paths it names (0026 S22, review round 3
+    R3-2), else None. `rest` has its long options spelled out (`_git_sub`); an option's value word (`-m <msg>`) and
+    the words after `--` are skipped, so a message that spells the option isn't read as it."""
+    if sub not in PATHSPEC_FILE_SUBS or sub == "stash" and rest and not rest[0].startswith("-") and rest[0] != "push":
+        return None
+    names, shorts, i = GIT_LONG_OPTS.get(sub, {}), GIT_SHORT_VALUES.get(sub, ""), 0
+    while i < len(rest):
+        a = rest[i]
+        i += 1
+        if a in ("--", "--end-of-options"):
+            return None
+        if a.startswith("--"):
+            name, eq, value = a[2:].partition("=")
+            if names.get(name) and not eq and i < len(rest):
+                value = rest[i]
+                i += 1
+            if name == "pathspec-from-file":
+                return _block(
+                    "G-ART-08",
+                    f"`git {sub} --pathspec-from-file` reads its paths from "
+                    + ("standard input" if value == "-" else "a file")
+                    + f": can't tell which paths `{value}` names (`.aiops/` and protected paths included).",
+                    "name the paths on the command line.",
+                )
+        elif a.startswith("-") and len(a) > 1:
+            k = next((k for k, ch in enumerate(a[1:], 1) if ch in shorts), None)
+            if k == len(a) - 1 and i < len(rest):
+                i += 1
+    return None
 
 
 def _code_paths(root, rels):
@@ -3519,7 +3577,7 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
             )
         if name == "git":
             sub, rest, gcwd = _git_sub(args, cwd)
-            msg = _ambiguous_option(sub, rest)  # before any parser reads its options (0026 S19)
+            msg = _ambiguous_option(sub, rest) or _pathspec_file(sub, rest)  # before any parser reads them (S19, S22)
             if msg:
                 return msg
             if replace_env:  # git would read other refs as replacements (0026 S20, review round 2 M-8)
