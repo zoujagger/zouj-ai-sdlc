@@ -3360,6 +3360,84 @@ class HeadMoves(Incoming):
         self.assertEqual(pull.returncode, 2, pull.stderr)
         self.assertIn("`git pull` brings in changes", pull.stderr)
 
+    def test_main_moved_without_a_refspec(self):
+        """0026 S21 (review round 3 R3-1): main's refs move without a refspec on the command line through a worktree's
+        new branch, a remote's configured refspecs (`git config remote.*.fetch|push|mirror`, `remote add --mirror`),
+        `send-pack`, `receive-pack` and `fast-import`; and deleting main lets a later command create it. Each is
+        G-FILE-06 while the gates are on. Other branches, worktrees and remotes, and config reads, pass."""
+        head = git(self.root, "rev-parse", "HEAD")
+        git(self.root, "branch", "old")
+        for cmd in (
+            "git worktree add -B main ../wt other",
+            "git worktree add -b main ../wt other",
+            "git worktree add -fB main ../wt other",
+            "git worktree add --orphan -b main ../wt",
+            "git worktree add ../main",  # git names the new branch after the directory
+            "git worktree add --orphan ../main",
+            "git branch -D main",
+            "git branch -d main",
+            "git branch --delete main",
+            "git branch -D MAIN",
+            "git branch -dr origin/main",
+            "git branch -D old main",
+            "git config remote.self.fetch +refs/heads/other:refs/heads/main",
+            "git config remote.self.FETCH +refs/heads/other:refs/heads/main",
+            f"git config --add remote.origin.fetch +refs/heads/x:refs/replace/{head}",
+            "git config --replace-all remote.origin.fetch +refs/heads/other:refs/remotes/origin/main",
+            "git config set remote.self.fetch +refs/heads/other:refs/heads/main",
+            "git config --file=cfg remote.self.fetch +refs/heads/other:refs/heads/main",
+            "git config remote.self.push other:refs/heads/main",
+            "git config remote.self.mirror true",
+            "git config --type=bool remote.self.mirror true",
+            "git remote add --mirror=fetch ev ../bare",
+            "git remote add --mirror=push ev ../bare",
+            "git remote add --mirror ev ../bare",
+            "git remote add --mir=fetch ev ../bare",  # an abbreviation is read as git reads it
+            "git -c remote.self.push=other:refs/heads/main push self",
+            "git -c remote.self.fetch=+refs/heads/other:refs/heads/main remote update self",
+            "git -c remote.self.mirror=true push self",
+            "git send-pack --force . other:refs/heads/main",
+            "git send-pack ../bare other",
+            "git receive-pack .",
+            "git fast-import --force < f",
+            "git fast-import < f",
+            "git remote add self . && git config remote.self.fetch +refs/heads/other:refs/heads/main && git fetch self",
+            "git worktree add -B main ../wt other && git worktree remove --force ../wt && git reset --keep main",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(cmd)
+        said = self.bash("git config remote.self.fetch +refs/heads/other:refs/heads/main").stderr
+        self.assertIn("remote.self.fetch", said)
+        self.assertIn("ask the human", said)
+        said = self.bash("git branch -D main").stderr
+        self.assertIn("deletes", said)
+        self.assertIn("ask the human to move main", said)
+        self.assertIn("send-pack", self.bash("git send-pack ../bare other").stderr)
+        self.assertIn("fast-import", self.bash("git fast-import < f").stderr)
+        self.assertIn("worktree", self.bash("git worktree add -B main ../wt other").stderr)
+        for cmd in (
+            "git worktree add ../wt other",
+            "git worktree add -b scratch ../wt other",
+            "git worktree add -B scratch ../wt",
+            "git worktree add --detach ../wt other",
+            "git worktree add ../main main",  # an existing branch checked out, none created
+            "git worktree add ../wt",
+            "git worktree remove ../wt",
+            "git worktree list",
+            "git remote add up ../bare",
+            "git remote -v",
+            "git config --get remote.origin.fetch",
+            "git config remote.origin.fetch",
+            "git config --get-regexp remote",
+            "git config get remote.origin.push",
+            "git config remote.origin.url",
+            "git branch -D old",
+            "git branch -d -r origin/other",
+            "git fast-export --all",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertAllowed(cmd)
+
     def test_replace_objects_ignored(self):
         """0026 S20 (review round 2 M-8, LOW): the guard reads objects as they are, not through replace refs
         (`GIT_NO_REPLACE_OBJECTS=1`), and its git doesn't inherit the pathspec-reading variables. With main's commit
@@ -3411,7 +3489,7 @@ class HeadMovesRefs(HeadMoves):
     test_deleted_tracked_file_is_a_path = test_lookup_failure_fails_closed = None
     test_patch_and_pathspec_from_a_revision = test_compound_commands_ending_on_main = None
     test_main_trusted_by_its_commit = test_abbreviated_options = None
-    test_main_refs_are_read_only = test_replace_objects_ignored = None
+    test_main_refs_are_read_only = test_replace_objects_ignored = test_main_moved_without_a_refspec = None
 
     def commit_here(self, rel, text):
         (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
