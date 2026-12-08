@@ -3205,9 +3205,10 @@ class EnvDumps(PluginCopyCase):
             for cmd in ("export -p", "set", "ps -E"):
                 with self.subTest(cmd, initialized=initialized):
                     self.assertId(bash(cmd), "guard-bash", "G-ENV-03")
-            with self.subTest("set -euo pipefail", initialized=initialized):
-                r = bash("set -euo pipefail")
-                self.assertEqual(r.returncode, 0, r.stderr)
+            for cmd in ("set -euo pipefail", 'git commit -m "fix: handle the (set) case"'):  # 0026 S14: quoted text
+                with self.subTest(cmd, initialized=initialized):
+                    r = bash(cmd)
+                    self.assertEqual(r.returncode, 0, r.stderr)
 
 
 if __name__ == "__main__":

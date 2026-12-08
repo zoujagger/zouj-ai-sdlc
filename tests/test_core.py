@@ -2124,12 +2124,20 @@ class BashRule(helpers.LockWork, unittest.TestCase):
     ENV_DUMPS = (
         "export", "export -p", "declare -x", "declare -p", "declare", "typeset -x", "typeset -p", "set", "ps eww $$",
         "ps aeux", "ps e", "ps -E", "export -p | grep TOKEN",
+        # 0026 S14 (review M-4): stuck redirections, keywords, wrappers, a case arm, a shell's -c after `--`, and the
+        # quoted argument of a shell's -c or of eval
+        "set>/tmp/f", "export>f", "ps e>f", "time set", "time export -p", "coproc set", "case x in x) set;; esac",
+        "command -p set", "sh -c -- set", "bash -c 'set'", "eval \"export -p\"", "nohup export -p", "nice ps e",
+        "timeout 5 ps e", "stdbuf -oL ps e", "xargs ps e", "watch ps e",
     )  # fmt: skip
     ENV_EVERYDAY = (
         "export FOO=1", "export FOO", "declare -a arr", "declare -p FOO", "set -e", "set -euo pipefail", "set -o",
         "set +o", "set -- a b", "ps aux", "ps -ef", "ps -e", "ps -C chrome", "ps -o user,etime", "ps o user",
         "ps -p 1 -o comm=", "npm config set x y", "gcloud config set project p", "poetry export -f requirements.txt",
         "docker export c", "echo set", "git commit -m export",
+        # 0026 S14 (review H-5): quoted text is one word, never a command position; a function definition isn't a dump
+        "echo 'step one; set'", "git commit -m \"fix: handle the (set) case\"", "python3 -c \"print(set([1, 2]))\"",
+        "python3 -c 'import sys; print(len(set(sys.argv)))'", "wc -c set", "echo \"a (export) b\"", "set() { :; }",
     )  # fmt: skip
 
     def assertEnvDump(self, d):
@@ -2164,6 +2172,28 @@ class BashRule(helpers.LockWork, unittest.TestCase):
                 self.assertEnvDump(self.decide(fx, cmd))
         self.assertRule(self.decide(fx, "ls env"), None)  # the allowance itself still works
 
+    def test_env_dump_nesting_is_bounded(self):
+        """0026 S14: a shell's -c or eval argument is scanned as a command, level by level; past 4 times the command's
+        length (plus 4 KB) of nested text the scan stops and blocks with G-FAIL-05 rather than read on. Shallow
+        nesting is read to the end."""
+        import shlex
+
+        for setup in ("init", "plain"):
+            fx = self.fx(setup)
+            for cmd in ("bash -c \"sh -c 'export -p'\"", "nohup bash -c 'eval \"set\"'", "eval 'bash -c set'"):
+                with self.subTest(cmd, setup=setup):
+                    self.assertEnvDump(self.decide(fx, cmd))
+            deep = "echo " + "x" * 12000 + "; set"
+            for _ in range(6):  # each level carries the payload: the levels below the top read 72 KB, past 4 x 13.5 + 4
+                deep = "bash -c " + shlex.quote(deep)
+            self.assertLess(len(deep), self.bash.MAX_BYTES)
+            with self.subTest("deep", setup=setup):
+                d = self.decide(fx, deep)
+                self.assertRule(d, "G-FAIL-05")
+                self.assertIn("nests", d.message())
+            with self.subTest("unterminated quote", setup=setup):
+                self.assertRule(self.decide(fx, "echo 'step one; set"), None)  # bash runs nothing after it
+
     def test_env_dump_scan_is_linear(self):
         """The scanner's CPU time per doubling (16, 32 and 64 KB, under the cap), best of three in a child: each doubling
         under 3x, as Prescan's growth tests. Before the scanner exists this times nothing (it pins the scanner)."""
@@ -2183,6 +2213,15 @@ class BashRule(helpers.LockWork, unittest.TestCase):
             lambda n: "set -e; " * (n // 8) + "set",
             lambda n: "bash -c " * (n // 8) + "set",
             lambda n: "x=;" * (n // 3) + " export",
+            # 0026 S14: quoted text, a shell's -c and eval arguments, and unbalanced quotes
+            lambda n: "echo '" + "a; set " * (n // 7) + "'",
+            lambda n: "bash -c '" + "x; " * (n // 3) + "set'",
+            lambda n: "eval \"eval " * (n // 11) + "set",
+            lambda n: "echo 'step; set " + "x " * (n // 2),
+            lambda n: "echo \"" + "$(" * (n // 2) + "set",
+            lambda n: "'\"" * (n // 2) + " set",
+            lambda n: "\\" * n + " set",
+            lambda n: "set " + "$'\\'" * (n // 4),
         )
         sizes = (16000, 32000, 64000)
         cmds = [[fit(m, s) for m in makers] for s in sizes]
@@ -2197,11 +2236,11 @@ class BashRule(helpers.LockWork, unittest.TestCase):
             "for cmds in a['cmds']:\n"
             "    row = []\n"
             "    for cmd in cmds:\n"
-            "        u = bash.forms(cmd)[2]\n"
+            "        c = bash.forms(cmd)[1]\n"  # the folded command, quotes kept (0026 S14)
             "        best, said = None, None\n"
             "        for _ in range(3):\n"
             "            t = time.process_time()\n"
-            "            said = scan(u)\n"
+            "            said = scan(c)\n"
             "            took = time.process_time() - t\n"
             "            best = took if best is None else min(best, took)\n"
             "        row.append([best, said])\n"
