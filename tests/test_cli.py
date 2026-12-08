@@ -1485,6 +1485,11 @@ class Docs(unittest.TestCase):
             self.assertIn(piece, incoming, piece)
         quadratic = entry("The guards' quadratic regexes")
         self.assertIn("every repo", quadratic)  # R-5: the human-only text checks run there now
+        flat = " ".join(known.split())  # 0026 S15: review round 1's leftovers, for 0027
+        for piece in ("bisect", "GIT_LITERAL_PATHSPECS", "another repo's .aiops/", "--prefix=.aiops/", "FEAT/",
+                      "one alias level", "symbolic-ref -q HEAD", "declare -fx", "git restore -s other ..",
+                      "watch 'ps e'", "case arm"):  # fmt: skip
+            self.assertIn(piece, flat, piece)
 
         def row(start):
             return next(x for x in arch.splitlines() if x.startswith(f"| {start}"))
@@ -1557,6 +1562,8 @@ class Docs(unittest.TestCase):
                       "G-GATE-06", "update-index", "switch", "revert", "export", "ps e", ".AIOPS", "Linux",
                       "casefold", "ADR 0004", "ADR 0005", "sdlc close", "no interface change"):  # fmt: skip (0026 S9)
             self.assertIn(piece, section, piece)
+        for piece in ("<ref> --", "case variant", "--prefix=$HOME", "quoted", "resolved commit", "bisect"):
+            self.assertIn(piece, section, piece)  # 0026 S15: the review round 1 fixes (S11-S15) and the new gaps
         v041 = " ".join(log.split("## [0.4.1]", 1)[1].split("\n## [", 1)[0].split())  # 0025's release keeps its checks
         for piece in (".aiops/0025-guard-bounds-hardening/", "G-FAIL-03", "G-FAIL-05", "65,536", "1,024", "5 s",
                       "folded", "no interface change", "brace", "1 MiB", "failed git lookup", "Known gaps",

@@ -3080,6 +3080,82 @@ class HeadMoves(Incoming):
         self.assertIn("would bring in '.aiops/config.json'", self.bash("git checkout -p other").stderr)
         self.assertIn("would bring in '.aiops/config.json'", self.bash("git reset other -- .").stderr)
 
+    def test_compound_commands_ending_on_main(self):
+        """0026 S15 (review round 1 M-1): only a segment that moves HEAD, the index or the tree to another commit marks
+        refs moved for the segments after it. A path form, a bare `reset`/`checkout`, a new branch at HEAD and the
+        deletion of a branch other than main don't, so a command that ends on main passes; after a deletion only a
+        main ref that resolves to main's commit does. A ref moved earlier still refuses a later inspection."""
+        git(self.root, "branch", "old")
+        for cmd in (
+            "git reset --hard && git switch main",
+            "git checkout -- src/app.py && git checkout main",
+            "git reset && git checkout clean",
+            "git switch -c y && git reset --hard origin/main",
+            "git branch -D old && git switch main",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertAllowed(cmd)
+        for cmd in (
+            "git switch -C b HEAD~1 && git merge b",
+            "git branch -f clean other && git switch clean",
+            "git switch other && git merge other",
+            "git switch clean && git switch main && git merge clean",
+            "git update-ref refs/heads/clean other && git switch clean",
+            "git branch -D main && git switch main",  # main itself deleted: git may then read another ref
+            "git branch -D old && git switch clean",  # after a deletion, only a main ref
+            "git branch -D old && git merge clean",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(cmd)
+        moved = self.bash("git switch clean && git merge clean").stderr
+        self.assertIn("an earlier part of this command moves a ref", moved)
+
+    def test_main_trusted_by_its_commit(self):
+        """0026 S15 (review round 1 M-3): main is trusted by the commit a target resolves to, not by its name. After
+        `git tag main other`, `main` names the tag (git reads refs/tags before refs/heads), so `reset main`,
+        `update-ref HEAD main` and `merge main` bring `other` in. `switch` and `checkout` read a branch first, as git
+        does, so a tag can't stand in for a branch either. The main commits are one strict lookup (G-FAIL-03)."""
+        import subprocess
+        from unittest import mock
+
+        from sdlc_engine import guards
+
+        git(self.root, "tag", "main", "other")
+        git(self.root, "tag", "wf", "clean")  # a clean tag named like the workflow branch
+        for cmd in (
+            "git reset --keep main",
+            "git reset --soft main",
+            "git update-ref HEAD main",
+            "git merge main",
+            "git switch wf",
+            "git checkout wf",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(cmd)
+        self.assertIn("would bring in '.aiops/config.json'", self.bash("git reset --soft main").stderr)
+        self.assertIn("aiops-gates.yml", self.bash("git switch wf").stderr)
+        for cmd in (
+            "git reset --hard origin/main",
+            "git switch main",
+            "git checkout main",
+            "git update-ref HEAD refs/heads/main",
+            "git merge origin/main",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertAllowed(cmd)
+        real = subprocess.run
+
+        def failing(args, *a, **kw):
+            if "for-each-ref" in list(args) and "refs/heads/main" in list(args):
+                return subprocess.CompletedProcess(args, 128, "", "fatal: broken")
+            return real(args, *a, **kw)
+
+        os.environ["CLAUDE_PROJECT_DIR"] = str(self.root)
+        with mock.patch("subprocess.run", failing):
+            out = guards.check_bash(self.hook_input("Bash", command="git switch main")) or ""
+        self.assertIn("[G-FAIL-03]", out)
+        self.assertIn("a failed git lookup", out)
+
     def test_unknown_ref_blocked(self):
         for cmd in ("git switch nosuch", "git checkout nosuch", "git reset --hard nosuch"):
             with self.subTest(cmd=cmd):
@@ -3131,7 +3207,8 @@ class HeadMovesRefs(HeadMoves):
 
     test_blocked = test_allowed = test_bypass_forms = test_unknown_ref_blocked = None
     test_deleted_tracked_file_is_a_path = test_lookup_failure_fails_closed = None
-    test_patch_and_pathspec_from_a_revision = None
+    test_patch_and_pathspec_from_a_revision = test_compound_commands_ending_on_main = None
+    test_main_trusted_by_its_commit = None
 
     def commit_here(self, rel, text):
         (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
