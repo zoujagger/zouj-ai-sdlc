@@ -2181,6 +2181,47 @@ def _in_plugin(target, cwd, root):
         return False
 
 
+def _write_safety_problem(t, words, cwd, root, gates):
+    """The checks a write target gets in every repo, before the gated ones: the installed plugin (G-TOOL-02) and,
+    outside the repo or in a repo without gates, secret material (G-SEC-01) and what runs when the human approves
+    (G-TOOL-04). Shared by the shell write targets and `checkout-index --prefix` (0026 S13). Returns (the block
+    message or None, the target's repo-relative path or None)."""
+    if _in_plugin(t, cwd, root):
+        return (
+            _block(
+                "G-TOOL-02",
+                f"`{' '.join(words)[:80]}` writes into the installed plugin ({t}).",
+                "the plugin's code is what the human runs to approve; change it through its own repo.",
+            ),
+            None,
+        )
+    rel = _rel(root, t, cwd)
+    if rel is not None and gates:  # inside an initialized repo: the gated checks name it
+        return None, rel
+    p = Path(t).expanduser()  # outside the repo: never secret material, nor what runs inside the human's approval
+    p = p if p.is_absolute() else Path(cwd) / p
+    if glob_hit_ci(str(p), globs(root, "secret-paths")) and not _secret_template(p.name):
+        return (
+            _block(
+                "G-SEC-01",
+                f"'{p}' is secret material; shell writes count too.",
+                "ask the human to change credentials themselves.",
+            ),
+            rel,
+        )
+    if _toolchain_path(p, root) or _holds_toolchain(p, root):
+        return (
+            _block(
+                "G-TOOL-04",
+                f"'{p}' is part of what runs when the human approves (PATH, shell "
+                "startup, git config, installed plugins).",
+                "ask the human to change it themselves.",
+            ),
+            rel,
+        )
+    return None, rel
+
+
 DELETERS = {"rm", "rmdir", "unlink", "shred"}
 FIND_FILTERS = {
     "-name",
@@ -2906,53 +2947,17 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
             secret_scan._check_time(_deadline(), t)  # per target, after its walk (0025 S10)
             if t.startswith("/dev/"):
                 continue
-            if _in_plugin(t, cwd, root):
-                return _block(
-                    "G-TOOL-02",
-                    f"`{' '.join(words)[:80]}` writes into the installed plugin ({t}).",
-                    "the plugin's code is what the human runs to approve; change it through its own repo.",
-                )
-            rel = _rel(root, t, cwd)
-            if not gates and rel is not None:  # an uninitialized repo: no gates, but the safety checks still apply
-                p = Path(t).expanduser()
-                p = p if p.is_absolute() else Path(cwd) / p
-                if glob_hit_ci(str(p), globs(root, "secret-paths")) and not _secret_template(p.name):
-                    return _block(
-                        "G-SEC-01",
-                        f"'{p}' is secret material; shell writes count too.",
-                        "ask the human to change credentials themselves.",
-                    )
-                if _toolchain_path(p, root) or _holds_toolchain(p, root):
-                    return _block(
-                        "G-TOOL-04",
-                        f"'{p}' is part of what runs when the human approves (PATH, shell "
-                        "startup, git config, installed plugins).",
-                        "ask the human to change it themselves.",
-                    )
+            msg, rel = _write_safety_problem(t, words, cwd, root, gates)
+            if msg:
+                return msg
+            if rel is None or not gates:  # outside the repo, or an uninitialized repo: the safety checks are all
                 continue
-            if rel is not None and _in_git_dir(rel):
+            if _in_git_dir(rel):
                 return _block(
                     "G-TOOL-03",
                     f"shell writes to '{rel}' (git config, hooks) can hijack signing.",
                     "use git commands; ask the human for config or hook changes.",
                 )
-            if rel is None:  # outside the repo: never secret material, nor what runs inside the human's approval
-                p = Path(t).expanduser()
-                p = p if p.is_absolute() else Path(cwd) / p
-                if glob_hit_ci(str(p), globs(root, "secret-paths")) and not _secret_template(p.name):
-                    return _block(
-                        "G-SEC-01",
-                        f"'{p}' is secret material; shell writes count too.",
-                        "ask the human to change credentials themselves.",
-                    )
-                if _toolchain_path(p, root) or _holds_toolchain(p, root):
-                    return _block(
-                        "G-TOOL-04",
-                        f"'{p}' is part of what runs when the human approves (PATH, shell "
-                        "startup, git config, installed plugins).",
-                        "ask the human to change it themselves.",
-                    )
-                continue
             if _aiops_protected(rel):
                 return _block(
                     "G-ART-05",
@@ -2997,6 +3002,16 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                     f"{why}.",
                     "extract outside the repo and copy what you need, or ask the human to change human-owned config.",
                 )
+        if name == "git":  # `checkout-index --prefix` writes where its prefix says, in every repo (0026 S13, H-3)
+            sub, rest, gcwd = _git_sub(args, cwd)
+            if sub == "checkout-index":
+                for t in (
+                    e for w in _plumbing_targets(sub, rest)[0] for e in _expand(_via_links(w, gcwd, links), gcwd)
+                ):
+                    secret_scan._check_time(_deadline(), t)  # per target, after its walk, as the shell targets
+                    msg = _write_safety_problem(t, words, gcwd, root, gates)[0]
+                    if msg:
+                        return msg
         if not gates:
             if name == "git":
                 sub, rest, gcwd = _git_sub(args, cwd)
