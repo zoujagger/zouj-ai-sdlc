@@ -521,6 +521,106 @@ command line; S10's end-to-end probes read their payloads from files in the scra
   - Files: none.
   - Test first: none; this step is the verification.
   - Covers: AC-1, AC-2, AC-3, AC-4, AC-5
+- [ ] **S11**: Take `<ref> --` as the ref form, and inspect `-p` and `reset <ref> <pathspec>` from another revision
+  (review round 1: H-1, M-2).
+  - Files:
+    - `tests/test_guards.py` (modify) `HeadMoves.test_bypass_forms` (`:3011`) gains, each G-FILE-06:
+      `git checkout other --`, `git checkout -f other --`, `git switch other --`, `git checkout -b x other --`,
+      `git checkout --detach other --`, `git reset other --`, `git reset --soft other --`, `git reset --keep wf --`,
+      `git -c alias.sw=checkout sw other --`; new `HeadMoves.test_patch_and_pathspec_from_a_revision`:
+      `yes | git checkout -p other`, `yes | git reset -p other`, `git restore -p -s other`, `git reset other .`,
+      `git reset other -- .`, `git reset other -- .aiops/config.json` → blocked (G-FILE-06 or G-FILE-02, as the
+      matching `checkout <rev> -- <pathspec>` form is today); `git checkout -- src/app.py`, `git checkout HEAD --
+      src/app.py`, `git reset -- src/app.py`, `git reset HEAD src/app.py`, `git checkout -p`, `git reset -p`,
+      `git checkout -p -- src/app.py` (no revision, or a clean path) → exit 0.
+    - `lib/sdlc_engine/guards.py` (modify) `_head_target` (`:1820`): the path form only when a word follows `--`
+      (a bare trailing `--` is dropped and the command judged as the ref form); with `-p`/`--patch` and a revision
+      operand, that revision is the target (the diff limited to the pathspec when one is given); `reset <rev>
+      <pathspec>` gets the same pathspec-limited `git diff -z --name-only --no-renames HEAD <rev> -- <pathspec>`
+      (strict) judged by `_incoming_problem`, or G-FILE-02 for a whole-tree pathspec, as `checkout`/`restore` get.
+  - Test first: the new `test_bypass_forms` cases and `test_patch_and_pathspec_from_a_revision`'s blocked cases fail
+    (exit 0); its allowed cases pass at red (pins).
+  - Covers: AC-2
+- [ ] **S12**: Refuse case variants of an artifact under a lower-case `.aiops/` in `check_edit` (H-2).
+  - Files:
+    - `tests/test_guards.py` (modify) `CaseFolding.test_edit_write_fold` (`:3225`) gains, in state 4 and state 1:
+      `Write .aiops/0001-csv-export/PLAN.md`, `Write .aiops/0001-csv-export/Spec.md`,
+      `Write .aiops/0001-CSV-EXPORT/plan.md`, `Edit .aiops/0001-Csv-Export/intent.md` → G-ART-01 naming "case
+      variant"; `Write .aiops/0001-csv-export/plan.md` with a changed `approved-by` keeps its G-GATE-04 (pin);
+      `Write .aiops/0001-csv-export/notes.md` keeps today's decision (pin).
+    - `lib/sdlc_engine/guards.py` (modify) `check_edit` (`:155-168`): when `ARTIFACT_RE` or `INTENT_TREE_RE` matches
+      the folded path but `ARTIFACT_RE` doesn't match `rel` literally, or the folded intent folder differs from the
+      literal one, block G-ART-01 "case variant" before the `.aiops/` exemption.
+    - `docs/architecture.md` (modify) the threat-model row "The agent edits `status:`/`approved-*`/`id`": its
+      residual names case variants refused since 0026 (`none for Edit/Write` stays true).
+    - `tests/test_cli.py` (modify) `Docs.test_docs_describe_0026`: that row names `case variant`.
+  - Test first: the new case-variant cases fail (exit 0, no G-ART-01); the pins pass at red.
+  - Covers: AC-4
+- [ ] **S13**: Judge `checkout-index --prefix` targets outside the repo like shell write targets, in every repo (H-3).
+  - Files:
+    - `tests/test_guards.py` (modify) `Plumbing.test_opaque_and_bypass_forms` (`:3335`) gains, in state 4:
+      `git checkout-index -f --prefix=$HOME/.ssh/ src/app.py` → G-SEC-01, `--prefix=$HOME/bin/` → G-TOOL-04,
+      `--prefix=<the plugin's dir>/` → G-TOOL-02, `--prefix=../elsewhere/` (outside the repo, no secret or
+      toolchain) → exit 0 as `cp src/app.py ../elsewhere/` is; new `Plumbing.test_prefix_without_aiops`: the same
+      three blocked forms from a git repo without `.aiops/` → the same ids.
+    - `lib/sdlc_engine/guards.py` (modify): the `checkout-index` prefix-joined targets (`:3025-3038`) are also run,
+      before the `if not gates` branch, through the same outside-repo checks the shell write targets use
+      (`_in_plugin` → G-TOOL-02, secret-paths → G-SEC-01, `_toolchain_path`/`_holds_toolchain` → G-TOOL-04,
+      `:2864-2910`), factored into one helper both call; targets inside the repo keep the gated checks.
+  - Test first: the new blocked cases fail (exit 0) in both repos; the `../elsewhere/` pin passes at red.
+  - Covers: AC-1
+- [ ] **S14**: Scan for environment dumps outside quotes, and add the missed command positions (H-5, M-4).
+  - Files:
+    - `tests/test_core.py` (modify) `BashRule.test_env_dumps` (`:2139`) gains allowed, in both fixtures:
+      `echo 'step one; set'`, `git commit -m "fix: handle the (set) case"`, `python3 -c "print(set([1, 2]))"`,
+      `python3 -c 'import sys; print(len(set(sys.argv)))'`, `wc -c set`, `echo "a (export) b"`, `set() { :; }`;
+      blocked (G-ENV-03): `set>/tmp/f`, `export>f`, `ps e>f`, `time set`, `time export -p`, `coproc set`,
+      `case x in x) set;; esac`, `command -p set`, `sh -c -- set`, `bash -c 'set'`, `eval "export -p"`,
+      `nohup export -p`, `nice ps e`, `timeout 5 ps e`, `stdbuf -oL ps e`, `xargs ps e`, `watch ps e`.
+      `tests/test_shell_hooks.py` `EnvDumps` gains `git commit -m "fix: handle the (set) case"` → exit 0 through
+      `hooks/guard-bash.sh`.
+    - `lib/sdlc_engine/core/rules/bash.py` (modify) `_env_dump` (`:186`), `_TOKEN` (`:119`), `_PREFIXES` (`:124`):
+      tokenize the quoted form, so quoted text is one word and never a command position, except the argument of a
+      shell's `-c` (after an optional `--`) or of `eval`, which is scanned as a command; `<`/`>` redirections split
+      from a stuck word; `time`, `coproc`, `nohup`, `nice`, `stdbuf`, `xargs`, `watch` and `timeout <n>` (with their
+      options) and `command -p` start a command position; a `case` arm's `)` is a command position; a word directly
+      followed by `(` (a function definition) is not a dump. Still linear: `test_env_dump_scan_is_linear` gains a
+      quoted shape.
+  - Test first: the quoted allowed cases fail (G-ENV-03), and the new blocked forms fail (None); the existing cases
+    pass at red.
+  - Covers: AC-3
+- [ ] **S15**: Mark refs moved only by a segment that moves one, trust main by its resolved commit, and record the
+  rest for 0027 (M-1, M-3, H-4, M-5, the LOW items).
+  - Files:
+    - `tests/test_guards.py` (modify) `HeadMoves`: new `test_compound_commands_ending_on_main` → exit 0:
+      `git reset --hard && git switch main`, `git checkout -- src/app.py && git checkout main`,
+      `git reset && git checkout clean`, `git switch -c y && git reset --hard origin/main`,
+      `git branch -D old && git switch main` (with `old` created first); still blocked:
+      `git switch -C b HEAD~1 && git merge b`, `git branch -f clean other && git switch clean`,
+      `git switch other && git merge other`. New `test_main_trusted_by_its_commit`: after `git tag main other`
+      (made in the fixture), `git reset --keep main`, `git reset --soft main`, `git update-ref HEAD main` →
+      G-FILE-06; `git reset --hard origin/main` with no such tag → exit 0.
+    - `lib/sdlc_engine/guards.py` (modify): `head_moved` (`:2723`) is set only when `_head_target`/`_ref_move` found
+      a target (or `revert` a commit), not for path forms, a bare `reset`/`checkout` or a new branch at HEAD;
+      `_main_refs` (`:1804`) and the trust in `_incoming_head` (`:1909`) compare the target's resolved commit
+      (`rev-parse -q --verify <target>^{commit}`, already read) with the commits of `refs/heads/<main>` and
+      `refs/remotes/origin/<main>` (one `rev-parse` each, strict), not the ref's name.
+    - `docs/architecture.md` (modify) Known gaps, for 0027: M-5 (Edit/Write into another initialized repo's
+      `.aiops/` from a session repo without one; the `git commit -F` trailer check runs only with the gates),
+      `git bisect`, case-variant branch refs (`update-ref refs/heads/FEAT/…`), `GIT_*_PATHSPECS` in the hook's
+      environment, chained `-c alias` (one level), `_ref_move`'s `symbolic-ref -q HEAD` failure read as "not HEAD's
+      branch"; `declare -fx`/`declare --` refused (stricter); `read-tree <tree>` without `-u` (already listed: H-4,
+      the human's stress-test decision 3) also names `--prefix=.aiops/…`.
+    - `tests/test_cli.py` (modify) `Docs.test_docs_describe_0026`: Known gaps names `bisect`, `GIT_LITERAL_PATHSPECS`
+      and `another repo's .aiops/`.
+    - `CHANGELOG.md` (modify) `## [0.4.2]`: the review round 1 fixes (S11-S15) and the new Known gaps;
+      `Docs.test_changelog_has_the_release` names `<ref> --` and `case variant`.
+  - Test first: `test_compound_commands_ending_on_main`'s allowed cases fail (G-FILE-06), `test_main_trusted_by_its_
+    commit`'s blocked cases fail (exit 0), the docs and changelog tests fail on the missing words; the still-blocked
+    compound cases pass at red (pins).
+  - Then: S10's checks again (`make check` twice, `make validate`, corpus, latency, end to end with the review's
+    forms, the Bash 3.2 image), results in the Deviation log; review round 2.
+  - Covers: AC-2, AC-1, AC-3, AC-4, AC-5
 
 ## Risks
 | Risk | Likelihood | Impact | Mitigation |
@@ -555,6 +655,10 @@ command line; S10's end-to-end probes read their payloads from files in the scra
 | AC-5 | `tests/test_shell_hooks.py::ShellHooks::test_prompt_hook_dormant_except_the_setup_command` | integration | the typed `/zouj-ai-sdlc:setup solo` still works without `.aiops/` (unchanged) |
 | AC-1, AC-2, AC-3, AC-4, AC-5 | `tests/test_core_parity.py::Parity::test_corpus_matches`; `tests/test_core.py::Adapter::test_corpus_through_the_adapter`, `BashRule::test_corpus_through_the_rule` | integration | the 911-entry corpus replays with the same status, id and message |
 | AC-1, AC-2, AC-3, AC-4, AC-5 | `tests/test_cli.py::Docs::test_docs_describe_0026`, `::test_changelog_has_the_release`; `tests/test_shell_hooks.py::ShellHooks::test_version_matches_changelog` | unit | the docs, ADRs, rules and CHANGELOG 0.4.2 say what is closed and what stays open |
+| AC-1 | `tests/test_guards.py::Plumbing::test_opaque_and_bypass_forms`, `::test_prefix_without_aiops` (S13) | integration | `checkout-index --prefix` outside the repo gets G-SEC-01, G-TOOL-04 or G-TOOL-02, with and without `.aiops/` |
+| AC-2 | `tests/test_guards.py::HeadMoves::test_bypass_forms`, `::test_patch_and_pathspec_from_a_revision`, `::test_compound_commands_ending_on_main`, `::test_main_trusted_by_its_commit` (S11, S15) | integration | `<ref> --`, `-p` and `reset <rev> <pathspec>` are inspected; compound commands ending on main pass; main is trusted by its commit |
+| AC-3 | `tests/test_core.py::BashRule::test_env_dumps` (S14) | unit | quoted text is never a dump; stuck redirections, `time`, `coproc`, case arms and wrappers are |
+| AC-4 | `tests/test_guards.py::CaseFolding::test_edit_write_fold` (S12) | integration | case variants of an artifact under `.aiops/` get G-ART-01 |
 
 ## Deviation log
 | Date | Step | Deviation from plan | Reason | Commit |
