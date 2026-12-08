@@ -1492,6 +1492,8 @@ class Docs(unittest.TestCase):
         human = row("The agent runs a human-only engine command")
         for piece in ("every repo", "ADR 0004"):
             self.assertIn(piece, human, piece)
+        edits = row("The agent edits `status:`/`approved-*`/`id`")
+        self.assertIn("case variant", edits)  # 0026 S12 (H-2)
         aiops = row("The agent removes or rewrites `.aiops/`")
         for piece in (".AIOPS", "ADR 0005", "casefold"):
             self.assertIn(piece, aiops, piece)

@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import unittest
 
 from helpers import INTENT, PLAN, ROOT, SPEC, RepoCase, git
@@ -3282,6 +3283,33 @@ class CaseFolding(RepoCase):
         self.assertIn("case variant", r.stderr)
         r = self.write_tool(".aiops/0001-csv-export/notes.md")
         self.assertEqual(r.returncode, 0, r.stderr)  # the literal .aiops/ exemption
+        self.assert_case_variants()  # state 4
+        plan = (self.d / "plan.md").read_text()
+        forged = re.sub(r"(?m)^approved-by: .*$", "approved-by: Someone Else <x@example.com>", plan)
+        self.assertNotEqual(forged, plan)
+        r = self.write_tool(".aiops/0001-csv-export/plan.md", forged)
+        self.assertRule(r, "G-GATE-04")  # pin: the lower-case path keeps the artifact checks
+        with (self.d / "intent.md").open("a") as f:
+            f.write("\nEdited after approval.\n")  # the intent gate closes: state 1
+        self.assert_case_variants()
+
+    def edit_tool(self, rel, old="a", new="b"):
+        return self.hook("pre-edit", self.hook_input("Edit", file_path=str(self.root / rel), old_string=old,
+                                                      new_string=new))  # fmt: skip
+
+    def assert_case_variants(self):
+        """0026 S12 (H-2): a case variant of an artifact or intent folder under a lower-case `.aiops/` is G-ART-01."""
+        for r, what in (
+            (self.write_tool(".aiops/0001-csv-export/PLAN.md"), "PLAN.md"),
+            (self.write_tool(".aiops/0001-csv-export/Spec.md"), "Spec.md"),
+            (self.write_tool(".aiops/0001-CSV-EXPORT/plan.md"), "0001-CSV-EXPORT"),
+            (self.edit_tool(".aiops/0001-Csv-Export/intent.md"), "0001-Csv-Export"),
+        ):
+            with self.subTest(path=what):
+                self.assertRule(r, "G-ART-01")
+                self.assertIn("case variant", r.stderr)
+        r = self.write_tool(".aiops/0001-csv-export/notes.md")
+        self.assertEqual(r.returncode, 0, r.stderr)  # pin: a non-artifact file keeps today's decision
 
     def test_exemptions_stay_literal(self):
         (self.root / ".aiops" / "config" / "readonly-exempt").write_text("docs/* docs are prose\n")  # state 1
