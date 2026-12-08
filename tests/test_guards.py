@@ -3020,6 +3020,16 @@ class HeadMoves(Incoming):
             "git branch -f clean other && git switch clean",
             "git switch clean && git merge clean",
             "git switch -C benign HEAD~1 && git merge benign",
+            # a bare trailing `--` is git's ref form, not a path form (0026 S11, review round 1 H-1)
+            "git checkout other --",
+            "git checkout -f other --",
+            "git switch other --",
+            "git checkout -b x other --",
+            "git checkout --detach other --",
+            "git reset other --",
+            "git reset --soft other --",
+            "git reset --keep wf --",
+            "git -c alias.sw=checkout sw other --",
         ):
             with self.subTest(cmd=cmd):
                 self.assertBlocked(cmd)
@@ -3027,6 +3037,47 @@ class HeadMoves(Incoming):
         git(self.root, "add", "-f", ".aiops/config.json")
         git(self.root, "commit", "-qm", "config on the branch")
         self.assertBlocked("git switch --orphan o")  # the empty tree deletes .aiops/config.json
+
+    def test_patch_and_pathspec_from_a_revision(self):
+        """0026 S11 (review round 1 M-2): `-p` with a revision, and `reset <rev> <pathspec>`, bring that revision's
+        content in: inspected like the ref form (the diff limited to the pathspec), and a whole-tree pathspec from
+        another revision is G-FILE-02, as `checkout <rev> -- .` is. Without a revision, or on a clean path, they
+        pass."""
+        for cmd, rid in (
+            ("yes | git checkout -p other", "G-FILE-06"),
+            ("yes | git reset -p other", "G-FILE-06"),
+            ("git checkout -p other", "G-FILE-06"),
+            ("git reset --patch other", "G-FILE-06"),
+            ("git restore -p -s other", "G-FILE-02"),
+            ("git reset other .", "G-FILE-06"),
+            ("git reset other -- .", "G-FILE-06"),
+            ("git reset other -- .aiops/config.json", "G-FILE-06"),
+            ("yes | git checkout -p other -- .aiops/config.json", "G-FILE-06"),
+            ("git reset clean .", "G-FILE-02"),
+            ("git reset clean -- .", "G-FILE-02"),
+            ("cd .aiops && git reset other config.json", "G-FILE-06"),  # the pathspec is read from git's cwd
+            ("cd src && git reset other ..", "G-FILE-06"),
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(cmd, rid)
+        for cmd in (
+            "git checkout -- src/app.py",
+            "git checkout HEAD -- src/app.py",
+            "git reset -- src/app.py",
+            "git reset HEAD src/app.py",
+            "git reset HEAD .",
+            "git reset -- .",
+            "git checkout -p",
+            "git reset -p",
+            "git checkout -p -- src/app.py",
+            "git checkout -p other -- src/app.py",
+            "git reset other -- src/app.py",
+            "git reset clean -- src/app.py",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertAllowed(cmd)
+        self.assertIn("would bring in '.aiops/config.json'", self.bash("git checkout -p other").stderr)
+        self.assertIn("would bring in '.aiops/config.json'", self.bash("git reset other -- .").stderr)
 
     def test_unknown_ref_blocked(self):
         for cmd in ("git switch nosuch", "git checkout nosuch", "git reset --hard nosuch"):
@@ -3079,6 +3130,7 @@ class HeadMovesRefs(HeadMoves):
 
     test_blocked = test_allowed = test_bypass_forms = test_unknown_ref_blocked = None
     test_deleted_tracked_file_is_a_path = test_lookup_failure_fails_closed = None
+    test_patch_and_pathspec_from_a_revision = None
 
     def commit_here(self, rel, text):
         (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
