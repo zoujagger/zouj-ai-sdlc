@@ -110,18 +110,42 @@ def gcloud_scan(s):
     return False
 
 
-# Environment dumps (0026 R-3): `export`, `declare`, `typeset`, `set` and `ps e` that print the whole environment. A
-# scanner of its own, not a REGEXES entry (those are bash's proven values). `u` is folded to single spaces and has no
-# quotes, so one token pass reads it: a word, or one of `;|&()` or a backtick; an `&` next to `<`/`>` stays in its
-# redirection word (`2>&1`, `&>f`). Linear: each token is looked at once, and each word's own checks are bounded by the
-# word.
+# Environment dumps (0026 R-3, S14): `export`, `declare`, `typeset`, `set` and `ps e` that print the whole environment.
+# A scanner of its own, not a REGEXES entry (those are bash's proven values). It reads `c` (folded, quotes kept): a
+# lexer cuts it into words (quotes removed and escapes read, so a quoted run is one word whatever it holds),
+# redirections and operators, and a walk finds the command positions. Quoted text is a command only as the argument of
+# a shell's -c or of eval: that text is walked again as a command of its own, and all such text together may be at most
+# NEST_FACTOR times the command (plus NEST_SLACK), or the scan stops (NESTED). Linear: the lexer reads each character
+# once, the walk each token once (a dump word's operands are skipped after it reads them), and the nested text is
+# bounded by the budget.
 _DUMP_HINT = re.compile(r"\b(export|declare|typeset|set|ps)\b")
-_TOKEN = re.compile(r"(?:[^ ;|()`&]|(?<=[<>])&|&(?=>))+|[;|()`&]")
-_ASSIGN = re.compile(r"[A-Za-z_]\w*(\[[^]]*\])?\+?=")
-_SHELL_C = re.compile(r"-\w*c")  # a shell's -c (`bash -c`, `sh -lc`): the next word is a command word
+_PLAIN = re.compile(r"[^ \t\n;|&()<>`'\"\\$]+")
+_DQ_PLAIN = re.compile(r'[^"\\$`]+')
+_ANSI_PLAIN = re.compile(r"[^'\\]+")
 _REDIR = re.compile(r"\d*(&>>|&>|>>|>&|>\||<>|<<<|<<-|<<|<&|>|<)")
-_SEPS = frozenset(";|&(`{")  # a command word follows; `{` only as a word of its own
-_PREFIXES = frozenset(("then", "do", "else", "if", "elif", "while", "until", "!", "builtin", "command", "eval", "exec"))
+_CASE_END = re.compile(r";;&|;;|;&")
+_ASSIGN = re.compile(r"[A-Za-z_]\w*(\[[^]]*\])?\+?=")
+_SHELL_C = re.compile(r"-\w*c")  # a shell's -c (`bash -c`, `sh -lc`): the next word is a command
+_SHELLS = frozenset(("sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "yash", "fish", "busybox", "su", "runuser", "flock"))
+_PREFIXES = frozenset(("then", "do", "else", "if", "elif", "while", "until", "!", "builtin", "eval", "exec"))
+# words whose command follows their options: (options taking the next word, operands before the command, the only
+# options allowed or None for any); `command -v set` looks a name up, so `command` allows `-p` only
+_WRAPPERS = {
+    "time": (frozenset(("-f", "-o", "--format", "--output")), 0, None),
+    "coproc": (frozenset(), 0, None),
+    "nohup": (frozenset(), 0, None),
+    "nice": (frozenset(("-n", "--adjustment")), 0, None),
+    "stdbuf": (frozenset(("-i", "-o", "-e", "--input", "--output", "--error")), 0, None),
+    "xargs": (frozenset((
+        "-a", "-d", "-E", "-I", "-L", "-n", "-P", "-s", "--arg-file", "--delimiter", "--max-args", "--max-procs",
+        "--max-chars", "--max-lines", "--process-slot-var",
+    )), 0, None),  # fmt: skip
+    "watch": (frozenset(("-n", "--interval")), 0, None),
+    "timeout": (frozenset(("-s", "-k", "--signal", "--kill-after")), 1, None),
+    "command": (frozenset(), 0, frozenset(("-p",))),
+}
+NEST_FACTOR, NEST_SLACK = 4, 4096
+NESTED = "nested"  # _env_dump's answer when the -c and eval text passes the budget
 PS_VALUE = frozenset((
     "-o", "-O", "-p", "-q", "-u", "-U", "-g", "-G", "-t", "-C", "-s", "--format", "--sort", "--pid", "--ppid", "--user",
     "--group", "--tty", "--sid", "--cols", "--rows", "--quick-pid",
@@ -129,18 +153,125 @@ PS_VALUE = frozenset((
 PS_BSD_VALUE = frozenset("oOpqtU")  # BSD letters taking the next word (`ps o user`); BSD `u` takes none
 
 
-def _operands(args):
-    """The words after the command word, without redirections (`>f`, `2>&1`, and `>`'s next word)."""
+def _lex(s):
+    """[(kind, text, quoted)]: "w" a word (quotes removed, escapes read), "r" a redirection operator, "o" an operator
+    (`;`, `|`, `&`, `(`, `)`, a backtick, `;;`, `;&`, `;;&`; a newline is `;`). A `$(…)` or backtick inside double
+    quotes is lexed as a command between its operators, the quoted text around it as words of its own. An unterminated
+    quote runs to the end as one word: bash runs nothing after it."""
+    out, word = [], []
+    quoted = inword = dq = False
+    frames = []  # each `$(` (with its open-paren depth) or backtick entered from a double quote
+    i, n = 0, len(s)
+
+    def flush():
+        nonlocal word, quoted, inword
+        if inword:
+            out.append(("w", "".join(word), quoted))
+        word, quoted, inword = [], False, False
+
+    while i < n:
+        ch = s[i]
+        if dq:
+            if ch == '"':
+                dq = False
+                i += 1
+            elif ch == "\\":
+                nxt = s[i + 1 : i + 2]
+                word.append(nxt if nxt and nxt in '"\\$`' else "\\" + nxt)
+                i += 2
+            elif ch == "$" and s.startswith("$(", i) or ch == "`":
+                flush()
+                out.append(("o", "(" if ch == "$" else "`", False))
+                frames.append([ch, 0])
+                dq = False
+                i += 2 if ch == "$" else 1
+            else:
+                m = _DQ_PLAIN.match(s, i)
+                word.append(m.group() if m else ch)
+                i = m.end() if m else i + 1
+        elif ch in " \t":
+            flush()
+            i += 1
+        elif ch == "\n":
+            flush()
+            out.append(("o", ";", False))
+            i += 1
+        elif ch == "'":
+            j = s.find("'", i + 1)
+            j = n if j < 0 else j
+            word.append(s[i + 1 : j])
+            quoted = inword = True
+            i = j + 1
+        elif ch == '"':
+            dq = quoted = inword = True
+            i += 1
+        elif ch == "\\":
+            word.append(s[i + 1 : i + 2])
+            quoted = inword = True
+            i += 2
+        elif ch == "$" and s.startswith("$'", i):
+            i += 2
+            while i < n and s[i] != "'":
+                if s[i] == "\\":
+                    nxt = s[i + 1 : i + 2]
+                    word.append({"n": "\n", "t": "\t"}.get(nxt, nxt))
+                    i += 2
+                else:
+                    m = _ANSI_PLAIN.match(s, i)
+                    word.append(m.group())
+                    i = m.end()
+            quoted = inword = True
+            i += 1
+        elif ch in "()`":
+            flush()
+            out.append(("o", ch, False))
+            i += 1
+            top = frames[-1] if frames else None
+            if top is not None and top[0] == "$" and ch in "()":
+                if ch == "(":
+                    top[1] += 1
+                elif top[1]:
+                    top[1] -= 1
+                else:
+                    frames.pop()
+                    dq = quoted = inword = True  # back in the double quote the `$(` was in
+            elif top is not None and ch == "`" and top[0] == "`":
+                frames.pop()
+                dq = quoted = inword = True
+        elif ch in "<>" or ch == "&" and s.startswith("&>", i) or not inword and ch in "0123456789" and _REDIR.match(s, i):
+            flush()
+            m = _REDIR.match(s, i)
+            out.append(("r", m.group(), False))
+            i = m.end()
+        elif ch in ";|&":
+            flush()
+            m = _CASE_END.match(s, i) if ch == ";" else None
+            tok = m.group() if m else ch
+            out.append(("o", tok, False))
+            i += len(tok)
+        elif ch == "$":
+            word.append(ch)
+            inword = True
+            i += 1
+        else:
+            m = _PLAIN.match(s, i)
+            word.append(m.group())
+            inword = True
+            i = m.end()
+    flush()
+    return out
+
+
+def _operands(toks):
+    """The words after the command word, without redirections and their targets (`> f`, `2>&1`)."""
     out, skip = [], False
-    for a in args:
-        if skip:
+    for kind, t, _q in toks:
+        if kind == "r":
+            skip = True
+        elif skip:
             skip = False
-            continue
-        m = _REDIR.match(a)
-        if m:
-            skip = m.end() == len(a)
-            continue
-        out.append(a)
+        else:
+            out.append(t)
     return out
 
 
@@ -169,8 +300,7 @@ def _ps_dumps(ops):
     return False
 
 
-def _dumps(word, args):
-    ops = _operands(args)
+def _dumps(word, ops):
     if word == "set":
         return not ops
     if word == "export":
@@ -183,41 +313,129 @@ def _dumps(word, args):
     return _ps_dumps(ops)
 
 
-def _env_dump(u):
-    """True for a command that prints the whole environment: `export`/`export -p` (options only), `declare`/`typeset`
-    bare or with only options holding p or x, a bare `set`, `ps` with the BSD `e` letter or `-E`, each in a command
-    word's position (the start, after `;&|(`, an opening backtick, a `{`, a keyword, `!`, `builtin`, `command`,
-    `eval`, `exec`, an assignment, or a `-c` word such as a shell's). Linear: one token pass."""
-    if not _DUMP_HINT.search(u):
-        return False
-    toks = [m.group() for m in _TOKEN.finditer(u)]
+def _walk(toks, nested):
+    """True for a dump in a command word's position: the start; after `;&|(`, an opening backtick, a `{`, a case arm's
+    `)`, a keyword, `!`, `builtin`, `eval`, `exec` or an assignment; after a wrapper (`_WRAPPERS`) and its options; or
+    an unquoted word after a shell's -c (and an optional `--`). Appends to `nested` the quoted text a shell's -c or eval
+    runs. A word directly followed by `(` defines a function: never a dump."""
     n, i = len(toks), 0
     pos, backtick = True, False
+    wrap = None  # [options taking a value, operands left, the only options, skip the next word, options ended]
+    shell = pending = False  # a shell in this simple command; its -c seen
+    ev = None  # eval's argument words, and whether one was quoted
+    cases, head, arm = 0, False, False  # open `case`s; between `case` and `in`; reading an arm's patterns
     while i < n:
-        t = toks[i]
-        if t == ")":
-            pos = False  # the words after `$(…)` belong to the outer command
-        elif t == "`":
-            backtick = not backtick
-            pos = backtick  # an opening backtick starts a command, a closing one doesn't
-        elif t in _SEPS:
-            pos = True
-        elif pos and (t in _PREFIXES or _ASSIGN.match(t)):
-            pass
-        elif pos:
-            pos = False
-            base = t.rsplit("/", 1)[-1]
-            if t in ("export", "declare", "typeset", "set") or base == "ps":
-                j = i + 1
-                while j < n and toks[j] not in _SEPS and toks[j] not in ")`":
-                    j += 1
-                if _dumps("ps" if base == "ps" else t, toks[i + 1 : j]):
-                    return True
-                i = j
-                continue
-        elif _SHELL_C.fullmatch(t):
-            pos = True
+        kind, t, q = toks[i]
         i += 1
+        if kind == "r":  # a redirection and its target word
+            if i < n and toks[i][0] == "w":
+                i += 1
+            continue
+        if kind == "o":
+            if ev is not None and ev[1]:
+                nested.append(" ".join(ev[0]))
+            ev, wrap, shell, pending = None, None, False, False
+            if arm:
+                if t == ")":
+                    arm, pos = False, True
+            elif t in (";;", ";&", ";;&"):
+                arm, pos = cases > 0, cases == 0
+            elif t == ")":
+                pos = False  # the words after `$(…)` belong to the outer command
+            elif t == "`":
+                backtick = not backtick
+                pos = backtick  # an opening backtick starts a command, a closing one doesn't
+            else:
+                pos = True
+            continue
+        if arm:
+            if t == "esac" and not q:
+                cases, arm, pos = cases - 1, False, False
+            continue
+        if head:
+            if t == "in" and not q:
+                head, arm = False, True
+            continue
+        if ev is not None:
+            ev[0].append(t)
+            ev[1] = ev[1] or q
+        if pending:
+            if t == "--" and not q:
+                continue
+            pending = False
+            if q:
+                nested.append(t)
+                continue
+            pos = True
+        if t.rsplit("/", 1)[-1] in _SHELLS:
+            shell = True
+        if not pos:
+            if shell and not q and _SHELL_C.fullmatch(t):
+                pending = True
+            continue
+        if wrap is not None:
+            if wrap[3]:
+                wrap[3] = False
+                continue
+            if not wrap[4] and t.startswith("-") and t != "-":
+                if t == "--":
+                    wrap[4] = True
+                elif wrap[2] is not None and t not in wrap[2]:
+                    wrap, pos = None, False
+                elif t in wrap[0]:
+                    wrap[3] = True
+                continue
+            if wrap[1]:
+                wrap[1] -= 1
+                continue
+            wrap = None
+        if t == "{" and not q:
+            continue
+        if t in _PREFIXES or _ASSIGN.match(t):
+            if t == "eval":
+                ev = [[], False]
+            continue
+        if t in _WRAPPERS:
+            vals, operands, only = _WRAPPERS[t]
+            wrap = [vals, operands, only, False, False]
+            continue
+        if t == "case" and not q:
+            cases, head, pos = cases + 1, True, False
+            continue
+        pos = False
+        base = t.rsplit("/", 1)[-1]
+        if t in ("export", "declare", "typeset", "set") or base == "ps":
+            j = i
+            while j < n and toks[j][0] != "o" and toks[j][1:] != ("{", False):
+                j += 1
+            if not (i < n and toks[i] == ("o", "(", False)) and _dumps("ps" if base == "ps" else t, _operands(toks[i:j])):
+                return True
+            if ev is not None:
+                ev[0].extend(w for k, w, _q in toks[i:j] if k == "w")
+                ev[1] = ev[1] or any(k == "w" and wq for k, _w, wq in toks[i:j])
+            i = j
+    if ev is not None and ev[1]:
+        nested.append(" ".join(ev[0]))
+    return False
+
+
+def _env_dump(c):
+    """True for a command that prints the whole environment: `export`/`export -p` (options only), `declare`/`typeset`
+    bare or with only options holding p or x, a bare `set`, `ps` with the BSD `e` letter or `-E`, each in a command
+    word's position (`_walk`), in `c` or in the text a shell's -c or eval runs; NESTED when that text passes the budget;
+    else False. Linear: one lexer and walk pass per text, the texts bounded by the budget."""
+    if not _DUMP_HINT.search(c.replace("\\n", " ").replace("\\t", " ").translate(_UNQUOTE)):  # `$'a\nset'` too
+        return False
+    budget = NEST_FACTOR * len(c) + NEST_SLACK
+    work = [c]
+    while work:
+        nested = []
+        if _walk(_lex(work.pop()), nested):
+            return True
+        budget -= sum(len(s) + 1 for s in nested)
+        if budget < 0:
+            return NESTED
+        work.extend(nested)
     return False
 
 DEFAULT_PROCEDURE = "explain why this is needed and ask the human to run it themselves."
@@ -254,9 +472,18 @@ def _block(rule, reason, procedure=DEFAULT_PROCEDURE):
     return Decision.block(rule, HOOK, reason, procedure)
 
 
-def _dump_block(u):
-    """G-ENV-03 for an environment dump (0026 R-3), never `heuristic`: no allowance lifts it (ADR 0002)."""
-    if _env_dump(u):
+def _dump_block(c):
+    """G-ENV-03 for an environment dump (0026 R-3), never `heuristic`: no allowance lifts it (ADR 0002). G-FAIL-05 when
+    a shell's -c or eval text nests past the scan's budget (0026 S14)."""
+    found = _env_dump(c)
+    if found == NESTED:
+        return _block(
+            "G-FAIL-05",
+            f"the command nests shell -c or eval text over {NEST_FACTOR} times its length, too deep to check for an "
+            "environment dump, so it fails closed.",
+            "run the inner command directly, or write it to a script with the Write tool first.",
+        )  # fmt: skip
+    if found:
         return _block("G-ENV-03", "dumping the environment can print secrets", ENV_PROCEDURE)
     return None
 
@@ -397,7 +624,7 @@ def decide(call):
             "a CODEOWNER approves and merges the PR (state 5 is the human's decision); the agent never approves its own work.",
         )  # fmt: skip
     if not enabled:
-        return _dump_block(u) or ALLOW
+        return _dump_block(c) or ALLOW
     # the test lock: released only by the Stop hook (make check green) or a human
     if _m("re_lock", c) and _m("re_write_op", c):
         return _block("G-TEST-01", "modifying the test lock", "fix the code until make check passes; the Stop hook releases the lock.")
@@ -407,4 +634,4 @@ def decide(call):
         d = _lock_words(root, ListSet(call.plugin_root, root), u)
         if d is not None:
             return d
-    return _dump_block(u) or ALLOW
+    return _dump_block(c) or ALLOW
