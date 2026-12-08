@@ -1,20 +1,154 @@
 ---
 id: 0026
 verdict: CHANGES_REQUESTED
-commit: 44a4a58a64f97d8efff4da12872fb0f81cc047db
-score: 77/100
+commit: a49ea3b5ef4b04d91ff3a3e10d8741804ff905ba
+score: 80/100
 reviewers: verifier, code-reviewer, security-reviewer
 created: 2026-12-08
 ---
 
-# Review: Close the shell-parser gaps carried from the 0006 draft (round 2)
+# Review: Close the shell-parser gaps carried from the 0006 draft (round 3)
 
-<!-- State 5 PRE-REVIEW, round 2 (44a4a58: S11-S15 on top of S1-S10). Written from the reports of three fresh-context
+<!-- State 5 PRE-REVIEW, round 3 (a49ea3b: S16-S20 on top of S1-S15). Written from the reports of three fresh-context
      reviewer personas that did not write the code (verifier, code-reviewer, security-reviewer), each given only the
-     intent folder and main. The orchestrator re-ran the newline and heredoc findings through hooks/guard-bash.sh
-     before writing this (both confirmed). Round 1 (e3d9e5e) is kept below. -->
+     intent folder and main. The orchestrator read `_holds_toolchain` and `_head_target`'s `--pathspec-from-file`
+     branch before writing this (R3-3 and R3-2 confirmed in the code). Rounds 2 (44a4a58) and 1 (e3d9e5e) are kept
+     below. -->
 
 ## Summary
+S16-S20 fix round 2's findings, and each fix holds under probing by all three reviewers: force-create then use (N-1),
+newline-separated dumps (N-2), quoted heredoc bodies (N-3), plumbing paths from a subdirectory (N-4), abbreviated
+options (N-5, 45 forms), `-a`/`--stdin` prefixes (N-6), `se\t` (M-6) and the listed writes to main's refs and replace
+refs (M-8, 50+ forms). The S20 re-verification ran on 57c6ac7 (`make check` 898 twice, corpus unchanged, 575
+end-to-end calls with 0 mismatches, the Bash 3.2 image 70 tests OK). Test-first holds for S16-S20 (red trees re-run).
+Nothing on the branch is laxer than main. The reviewers found new routes, and one regression against round 2:
+- **R3-1 (all three):** main's refs still move without a refspec on the command line: `git worktree add -B main <dir>
+  other`, a configured `remote.<r>.fetch` refspec (`git remote add self .`, `git config remote.self.fetch …`, then
+  `git fetch self`), `git remote add --mirror=fetch`, `git send-pack --force . other:refs/heads/main`,
+  `git fast-import --force`; the configured route also writes `refs/replace/<main sha>`. A following
+  `git reset --keep main` then brings another branch's `.aiops/config.json` in, run for real.
+- **R3-2 (all three):** `--pathspec-from-file` path forms are never judged (also on main): `git checkout other
+  --pathspec-from-file=f` writes other's config, `git rm --pathspec-from-file=f` deletes `plan.md`.
+- **R3-3 (security-reviewer, confirmed):** `_holds_toolchain("/")` is false, so `cp -r stage/. /`, `tar -C /`,
+  `rsync … /` and S18's `checkout-index -a --prefix=/t` reach `$HOME/bin`, `~/.ssh` and the plugin (also on main).
+- **R3-4 (code-reviewer):** `--cacheinfo 100644,$(git hash-object -w …),.aiops/config.json` passes (since S6).
+- **R3-5 (all three, regression against round 2):** S17's comment rule reads `#` as a comment where bash doesn't, or
+  misses where bash does: `$(set)` after `#` in an unquoted heredoc body, `(true)#<<'E'⏎set⏎E`,
+  `: ${x/ #/}; set`, `[[ a =~ ( #) ]]; set` pass guard-bash.
+
+**CHANGES_REQUESTED**, 80/100: one BLOCKER (R3-1) and four HIGH findings (R3-2 to R3-5); AC-1, AC-2 and AC-3 partial.
+
+## Spec conformance
+| AC | Verdict | Evidence (test, path:line) |
+|---|---|---|
+| AC-1 | ⚠️ partial | `tests/test_guards.py` `Plumbing` :3664, :3682, :3695, :3754 (`test_paths_from_a_subdirectory`), :3790, :3821 (`test_abbreviated_options`), :3852. Open: `$(…)` inside a `--cacheinfo` word (R3-4), a root prefix (R3-3) |
+| AC-2 | ⚠️ partial | `HeadMoves` :2963, :2989, :3083 (S16 cases :3112-3131), :3221, :3261 (`test_main_refs_are_read_only`), :3363 (`test_replace_objects_ignored`); `HeadMovesRefs` :3422, :3461. Open: main moved by `worktree add -B` or configured refspecs (R3-1), `--pathspec-from-file` (R3-2) |
+| AC-3 | ⚠️ partial | `tests/test_core.py` `BashRule` :2162, :2172, :2183, :2212; `tests/test_shell_hooks.py` `EnvDumps` :3196. N-2, N-3 and M-6 met. Open: the comment-rule forms (R3-5), an apostrophe in an unquoted heredoc body (R3-6) |
+| AC-4 | ✅ met | `CaseFolding` :3535, :3558, :3594; `tests/test_core.py` :212, :576, :2002 |
+| AC-5 | ✅ met | `HumanOnlyEveryRepo` :1284, :1294, :1303; `PromptAndSessionHooks` :899; `tests/test_rules.py` `Stages0026` :395 |
+
+## Security
+Score 17/25. No decision is laxer than main; R3-5 is laxer than round 2's code. Every probe ran through the real hooks
+in a state-4 repo and a plain repo, and each chain was also run for real with a fake `HOME`.
+
+BLOCKER:
+- **[BLOCKER] R3-1 `lib/sdlc_engine/guards.py:2023` `_ref_destinations` (S20):** refs written without a refspec on
+  the command line aren't destinations: `git worktree add -B main <dir> other` (then `worktree remove --force`), a
+  configured `remote.<r>.fetch|push` (`git config remote.self.fetch +refs/heads/other:refs/heads/main`, or
+  `…:refs/replace/<main sha>`) followed by a plain `git fetch self`, `git remote add --mirror=fetch`, `git send-pack
+  --force . other:refs/heads/main`, `git fast-import --force` with `reset refs/heads/main`. Each is allowed, and
+  `git reset --keep main` / `git merge main` then pass with `approval_key_policy: any` in HEAD (S15 trusts main by its
+  commit). `git branch -D main` passes alone, so `-b main` works after it. The docs say main's refs are "read-only to
+  the agent" (`docs/architecture.md` threat model, `CHANGELOG.md:95`), which overstates it. → Refuse `worktree add
+  -b|-B <main>`, `git config` writes of `remote.*.fetch|push|mirror`, `remote add --mirror`, `send-pack` and
+  `fast-import` with a main or replace destination (or any, fail-closed), and the deletion of main; or judge a
+  refspec-less fetch by the remote's configured refspecs.
+
+HIGH:
+- **[HIGH] R3-2 `guards.py:2113` `_head_target` (also on main):** `--pathspec-from-file` returns "the path form" and
+  nothing reads the file: `git checkout other --pathspec-from-file=f`, `git restore --source=other …`,
+  `git reset other …`, `git stash push …`, and `git rm --pathspec-from-file=f` (deletes `plan.md`, where a plain
+  `git rm` of it is G-ART-08). With `hash-object -w`, `mktree`, `commit-tree` and `branch`, no donor branch is needed.
+  The abbreviated `--pathspec-f=` is refused (S19), so the full spelling is laxer than its abbreviation. → When gated,
+  refuse `--pathspec-from-file` (any spelling, `=-` included) for checkout, restore, reset, rm, add, stash and commit,
+  or read the file within a bound and judge its paths as named ones.
+- **[HIGH] R3-3 `guards.py:835` `_holds_toolchain` (also on main):** `home.startswith(real + "/")` compares with `"//"`
+  when `real` is `/`, so the root never holds the home directory: `cp -r stage/. /` wrote `$HOME/bin/ssh-keygen`,
+  `tar -xf x.tar -C /`, `unzip -o x.zip -d /`, `rsync -a stage/ /`, and S18's `git checkout-index -a -f --prefix=/t`
+  (`_prefix_dir` returns `/`) wrote `$HOME/bin/git`. The same route reaches `~/.ssh`, `~/.claude` and the installed
+  plugin's hooks. → Compare with `real.rstrip("/") + "/"` and pin the forms.
+- **[HIGH] R3-4 `guards.py:3009` `_plumbing_targets` with `shell.tokenize` (since S6):** `git update-index --add
+  --cacheinfo 100644,$(git hash-object -w src/app.py),.aiops/config.json` exits 0 in state 4 (the three-word form
+  too): the tokenizer cuts the word at `$(`, so the path is a separate word. `$s`, backticks and a literal sha are
+  blocked. → Refuse a gated git word split at `$(`, or judge the word's literal tail.
+- **[HIGH] R3-5 `lib/sdlc_engine/core/rules/bash.py:205` the comment rule (S17, regression against round 2):** in an
+  unquoted heredoc body, `# $(set)` and ``x #`export -p` `` pass (bash runs the substitution); `(true)#<<'E'⏎set⏎E`
+  and `true&&(:)#<<'E'⏎ps eww 1⏎E` pass because bash reads `#` after a subshell's `)` as a comment while the lexer
+  drops the next lines as a body; `: ${x/ #/}; set`, `echo ${x:-a #}; export -p` and `[[ a =~ ( #) ]]; set` pass
+  because the lexer reads a comment inside `${…}` and `[[ … ]]`. → No comment rule inside a heredoc body, inside
+  `${…}` or `[[ … ]]`; `#` after a subshell's `)` is a comment (not after `$(…)`, `$((…))`, `<(…)`, `a=(…)`).
+
+MEDIUM:
+- **[MEDIUM] R3-6 (since S14):** an unquoted heredoc body is lexed as commands, so an apostrophe hides what follows
+  (`cat <<EOF⏎it's $(set)⏎EOF` passes) and a body line that is just `set` or `export` is blocked though bash runs
+  nothing. → Scan an unquoted body for `$(…)` and backticks only.
+
+LOW:
+- G-GATE-06's commit-message file (also on main): `git commit -Fmsg.txt`, `-aF msg.txt`, `--fil=msg.txt`,
+  `-F - < msg.txt` with an approval trailer pass. → `_long_opts` for commit, split short clusters, refuse `-F -`.
+- Quoted heredoc bodies a shell runs (`bash <<'E'⏎set⏎E`, `sh -s`, `source /dev/stdin`, `cat <<'E' | sh`): the
+  documented `bash < file` class, not yet named for dumps. → Known gaps.
+- `git switch -C Side && git reset --soft side~1`: harmless on Linux, N-1 on APFS/NTFS (S16's probe is literal).
+- `tests/test_guards.py:3391` sets `os.environ` without restoring it (the file's existing pattern).
+- Two CPU-timing growth tests (`test_env_dump_scan_is_linear`, `test_engine_sh_mentions_are_linear`) failed once on
+  a host loaded by three reviewers (609 s); both passed alone twice. Re-run `make check` on a quiet host before the PR.
+
+Fail-closed and bounds hold: `_git_bounded` runs with `GIT_NO_REPLACE_OBJECTS=1` and without the hook's
+`GIT_*_PATHSPECS`, the new probes are deadline-bound, S17's heredoc index is linear (five growth shapes), and S19's
+expansion is one pass with a fixed table per word.
+
+## Plan conformance
+S1-S20 are ticked, each with a Deviation-log row (22 rows plus the S20 (Then) results, a49ea3b). The diff since round 2
+is 10 files, all in scope; the whole diff is 25 files, each named in the Steps or under `.aiops/0026-*`. The S19 and
+S20 green commits change tests (a replaced case, a narrowed env assertion), both logged. Not logged as a risk: S20's
+"closed for the forms git offers" (R3-1 shows otherwise). S10's push, PR and CI wait for the human (logged).
+
+## Test-first evidence
+Every step has a red commit that touches only `tests/*` (S16 5457f15, S17 5266ad8, S18 33732aa, S19 b3e4597, S20
+c2746a2), followed by a green commit carrying `Red:` and `Green:` lines (bdf490f, d6c02c4, 946d970, ec5bd52, 57c6ac7).
+The verifier and the code-reviewer re-ran the red trees: S16 6 failures, S17 42, S18 9, S20 55, each red for the
+intended reason (S18's and S20's counts differ from the commit messages' 13 and 53; each test was red). `make check`
+at a49ea3b: 898 tests OK, no skips (verifier); `make build` passes with the known warnings. Missing negatives:
+`worktree -B main`, configured refspecs, `--pathspec-from-file`, a root prefix, `$(…)` in `--cacheinfo`, the
+comment-rule forms.
+
+## Score
+| Dimension | Weight | Score | Notes |
+|---|---|---|---|
+| Spec conformance | 40 | 32 | AC-4 and AC-5 met; AC-1 (R3-3, R3-4), AC-2 (R3-1, R3-2) and AC-3 (R3-5, R3-6) partial |
+| Security | 25 | 17 | One BLOCKER, four HIGH; nothing laxer than main; R3-5 laxer than round 2; fail-closed and bounds hold |
+| Test quality & test-first | 20 | 18 | Strict red then green, re-verified; the new routes have no negatives |
+| Plan conformance | 10 | 9 | Everything done and logged; S20's closure claim overstated |
+| Maintainability | 5 | 4 | `guards.py` and `_check_command` growth; a test that leaks `os.environ` |
+| **Total** | 100 | **80** | **CHANGES_REQUESTED**: one BLOCKER, four HIGH, three ACs partial |
+
+## Fixes requested
+For the human to decide (new Steps void the plan approval):
+1. **R3-1:** refuse `worktree add -b|-B <main>`, `git config` writes of `remote.*.fetch|push|mirror`,
+   `remote add --mirror`, `send-pack`/`fast-import` writing main or replace refs, and deleting main; or judge a
+   refspec-less fetch by its configured refspecs. Correct the docs' "read-only to the agent".
+2. **R3-2:** refuse `--pathspec-from-file` when gated (checkout, restore, reset, rm, add, stash, commit), or read and
+   judge it within a bound.
+3. **R3-3:** `_holds_toolchain` treats `/` as holding everything; pin `cp`/`tar`/`unzip`/`rsync`/`checkout-index` into
+   `/`.
+4. **R3-4:** refuse a gated plumbing word split at `$(`.
+5. **R3-5, R3-6:** the comment rule off inside heredoc bodies, `${…}` and `[[ … ]]`, on after a subshell's `)`; an
+   unquoted body scanned for substitutions only.
+6. **LOW:** fix, or name in Known gaps for 0027 (G-GATE-06's `-F` forms, shell-fed heredocs, the case-variant branch).
+
+# Round 2 (44a4a58): CHANGES_REQUESTED, 77/100, answered by S16-S20
+
+### Summary
 S11-S15 fix round 1's findings, and each fix holds under probing: `<ref> --` (H-1), `-p` and `reset <rev> .` (M-2),
 case-variant artifacts (H-2), quoted `set` (H-5), the missed dump positions (M-4), compound commands ending on main
 (M-1) and main trusted by its commit (M-3). `make check` is green (893 tests, no skips), the 911-entry corpus replays
@@ -42,7 +176,7 @@ positive:
 **CHANGES_REQUESTED**, 77/100: five HIGH findings (N-1 to N-5; N-6 rated HIGH by one reviewer, MEDIUM by the other),
 AC-1, AC-2 and AC-3 partial.
 
-## Spec conformance
+### Spec conformance
 | AC | Verdict | Evidence (test, path:line) |
 |---|---|---|
 | AC-1 | ⚠️ partial | `tests/test_guards.py` `Plumbing` (`test_blocked_state_4` :3461, `test_read_only_forms_pass` :3479, `test_opaque_and_bypass_forms` :3492, `test_prefix_without_aiops` :3550, `test_lock` :3581): every AC form blocked with its id, `Procedure:` and `sdlc why`. Open: subdirectory path bases (N-4), abbreviated options (N-5), `-a`/`--stdin` with an outside prefix (N-6) |
@@ -51,7 +185,7 @@ AC-1, AC-2 and AC-3 partial.
 | AC-4 | ✅ met | `CaseFolding` (`test_shell_targets_fold` :3332, `test_edit_write_fold` :3355 with S12's case variants, `test_exemptions_stay_literal` :3391); `tests/test_core.py` `Rules.test_case_variants` :576, `Lists.test_secret_and_protected_fold` :212, `BashRule.test_scan_folds_case` :2002 |
 | AC-5 | ✅ met | `HumanOnlyEveryRepo` (:1284, :1294, :1303) through `hooks/engine.sh` from a plain repo; `PromptAndSessionHooks.test_hook_only_commands_blocked_without_aiops` :899; `tests/test_rules.py` `Stages0026` :395 |
 
-## Security
+### Security
 Score 16/25. No decision is laxer than main (the security-reviewer ran every probe batch against `git archive main`
 too); N-1 is laxer than round 1's code, not than main.
 
@@ -113,7 +247,7 @@ Fail-closed and bounds hold: the diffs, `ls-files`, `for-each-ref`, `_main_commi
 watchdog applies; `_env_dump` is one linear pass per text with nested text capped (G-FAIL-05); folded globs compile
 once per entry under the per-entry deadline. No unbounded new loop.
 
-## Plan conformance
+### Plan conformance
 S1-S15 are ticked, each with a Deviation-log row (17 rows), and S15's "Then" ran on 298e296 (results row 44a4a58:
 `make check` 893 twice, corpus unchanged, 295 end-to-end calls with 0 mismatches, latency within about 1.3% of main,
 the Bash 3.2 image 65 tests OK). The diff is 25 files, each named in the Steps or under `.aiops/0026-*`. S10's push,
@@ -121,7 +255,7 @@ PR and CI wait for the human (logged). Not logged as a risk: S15's reasoning tha
 (N-1). LOW: S7's green commit narrows `Coverage.test_only_heuristic_rules_consult_allowances` (logged, exactly one
 exemption, asserted).
 
-## Test-first evidence
+### Test-first evidence
 Every step S1-S9 and S11-S15 has a red commit that touches only `tests/*` (S11 17cfa92, S12 e76d466, S13 cb6e9b6,
 S14 2bbcbc0, S15 e41360d, and round 1's nine), followed by a green commit carrying `Red:` and `Green:` lines. The
 verifier re-ran S13, S14 and S15's red commits against their red code in scratch worktrees: 6, about 40 and 12
@@ -129,7 +263,7 @@ failures, as expected. `make check` at 44a4a58: 893 tests OK, no skips; `make bu
 Missing negatives: force-create then use, newline-separated dumps, quoted heredoc bodies, subdirectory plumbing
 paths, abbreviated options, `-a`/`--stdin` with an outside prefix.
 
-## Score
+### Score
 | Dimension | Weight | Score | Notes |
 |---|---|---|---|
 | Spec conformance | 40 | 31 | AC-4 and AC-5 met; AC-1 (N-4, N-5, N-6), AC-2 (N-1, N-5) and AC-3 (N-2, N-3) partial |
@@ -139,7 +273,7 @@ paths, abbreviated options, `-a`/`--stdin` with an outside prefix.
 | Maintainability | 5 | 4 | `_human_only`'s unused parameters; `guards.py` and `_check_command` growth |
 | **Total** | 100 | **77** | **CHANGES_REQUESTED**: five HIGH findings, three ACs partial |
 
-## Fixes requested
+### Fixes requested
 For the human to decide (new Steps void the plan approval):
 1. **N-1:** a force-create of an existing branch marks refs moved.
 2. **N-2, N-3, M-6:** the dump scan lexes the raw command (newlines kept), skips quoted heredoc bodies, and reads the
