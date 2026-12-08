@@ -3552,12 +3552,40 @@ class Plumbing(Incoming):
                 )
                 self.assertEqual(r.returncode, 0, f"{cmd}: {r.stderr}")
 
-    # 0026 S13 (H-3): `checkout-index --prefix` outside the repo; `{plugin}` is the installed plugin's directory
+    # 0026 S13 (H-3): `checkout-index --prefix` outside the repo; `{plugin}` is the installed plugin's directory.
+    # 0026 S18 (N-6): with `-a`/`--all`/`--stdin` nothing is named, so the prefix directory itself is judged.
     PREFIX_OUTSIDE = (
         ("git checkout-index -f --prefix=$HOME/.ssh/ src/app.py", "G-SEC-01"),
         ("git checkout-index -f --prefix=$HOME/bin/ src/app.py", "G-TOOL-04"),
         ("git checkout-index -f --prefix={plugin}/ src/app.py", "G-TOOL-02"),
+        ("git checkout-index -a -f --prefix=$HOME/.ssh/", "G-SEC-01"),
+        ("git checkout-index -fa --prefix=$HOME/bin/", "G-TOOL-04"),
+        ("git checkout-index --all --prefix={plugin}/", "G-TOOL-02"),
+        ("git ls-files | git checkout-index --stdin --prefix=$HOME/bin/", "G-TOOL-04"),
     )
+
+    def test_paths_from_a_subdirectory(self):
+        """0026 S18 (N-4): git reads `--cacheinfo` paths from the work-tree top, and `checkout-index` writes
+        `<top>/<prefix><index path>` (its names read from git's directory), whatever directory git runs in."""
+        (self.root / "config.json").write_text('{"approval_key_policy": "any"}\n')
+        git(self.root, "add", "config.json")
+        git(self.root, "commit", "-qm", "a top-level config")
+        for cmd, rid in (
+            ("cd src && git checkout-index -f --prefix=.aiops/ ../config.json", "G-ART-08"),
+            (f"cd src && git update-index --add --cacheinfo 100644,{self.sha},.aiops/config.json", "G-ART-08"),
+            (f"cd src && git update-index --add --cacheinfo 100644 {self.sha} .aiops/config.json", "G-ART-08"),
+            (f"git -C src update-index --add --cacheinfo 100644,{self.sha},.github/workflows/aiops-gates.yml", "G-FILE-03"),
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(cmd, rid)
+        home = self.fake_home()
+        env = {"CLAUDE_PROJECT_DIR": str(self.root), "HOME": str(home)}
+        cmd = "git -C src checkout-index -f --prefix=$HOME/bin/ ../README.md"
+        r = self.hook("pre-bash", self.hook_input("Bash", command=cmd), env=env)
+        self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
+        self.assertIn("[G-TOOL-04]", r.stderr)
+        self.assertIn("Procedure:", r.stderr)
+        self.assertAllowed("git -C src checkout-index -f --prefix=yy/ app.py")  # writes yy/src/app.py
 
     def fake_home(self):
         import shutil
