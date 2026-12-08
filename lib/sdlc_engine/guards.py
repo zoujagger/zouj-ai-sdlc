@@ -1818,29 +1818,41 @@ def _is_path(root, op, cwd):
 
 
 def _head_target(sub, rest, root, cwd):
-    """(target, why) for a switch/checkout/reset that moves HEAD, the index or the tree to another commit;
-    (None, None) for its path forms (judged as today) and for no move. A target the guard can't resolve is `why`."""
-    if "--" in rest or any(a.startswith("--pathspec-from-file") or a in ("-p", "--patch") for a in rest):
-        return None, None  # the path form
+    """(target, why, paths) for a switch/checkout/reset that moves HEAD, the index or the tree to another commit;
+    (None, None, None) for its path forms (judged as today) and for no move. A target the guard can't resolve is
+    `why`. `paths` limits the move to a pathspec (read from git's cwd): `-p` with a revision, `reset <rev> <paths>`
+    (0026 S11). A bare trailing `--` is git's ref form, not a path form (review round 1 H-1)."""
+    if any(a.startswith("--pathspec-from-file") for a in rest):
+        return None, None, None  # the path form
+    patch = sub != "switch" and any(a in ("-p", "--patch") for a in rest)
+    paths, dashdash = None, "--" in rest
+    if dashdash:
+        rest, paths = rest[: rest.index("--")], rest[rest.index("--") + 1 :] or None
+        if paths and not (sub == "reset" or patch):
+            return None, None, None  # `checkout [<rev>] -- <paths>`: judged by the tree checks
     ops, vals = _git_operands(sub, ["@{-1}" if a == "-" else a for a in rest])
     new = next((k for k in NEW_BRANCH_OPTS if k in vals), None)
     if new and not ops:  # a new branch at HEAD; `switch --orphan` empties the tree, `checkout --orphan` keeps it
-        return (EMPTY_TREE, None) if sub == "switch" and new == "--orphan" else (None, None)
+        return (EMPTY_TREE, None, None) if sub == "switch" and new == "--orphan" else (None, None, None)
     if not ops:
-        return None, None  # `git reset`, `git checkout`: HEAD
-    if not new and len(ops) > 1 and sub != "switch":
-        return None, None  # `checkout <rev> <paths>`, `reset <rev> <paths>`
+        return None, None, None  # `git reset`, `git checkout`, `git reset -- <paths>`: HEAD
+    if not paths and not new and len(ops) > 1 and sub != "switch":
+        if sub != "reset" and not patch:
+            return None, None, None  # `checkout <rev> <paths>`
+        paths = ops[1:]  # `reset <rev> <paths>`, `checkout -p <rev> <paths>` (or a path list: not a commit below)
     op = ops[0]
+    if paths and op in ("HEAD", "@"):
+        return None, None, None  # from HEAD: no other revision
     if _git_bounded(root, "rev-parse", "-q", "--verify", f"{op}^{{commit}}", word=op) is not None:
-        return op, None  # non-strict: a miss is None, a timeout raises
-    if not new and sub != "switch" and _is_path(root, op, cwd):
-        return None, None  # an existing or tracked path
+        return op, None, paths  # non-strict: a miss is None, a timeout raises
+    if not new and sub != "switch" and (paths and not dashdash or not paths and _is_path(root, op, cwd)):
+        return None, None, None  # a path list, or an existing or tracked path
     if not new and sub != "reset":  # git's DWIM: `checkout x` with only `<remote>/x`
         out = _git_bounded(root, "for-each-ref", "--format=%(refname)", f"refs/remotes/*/{op}", word=op, strict=True)
         refs = (out or "").split()
         if len(refs) == 1:
-            return refs[0], None
-    return None, f"`git {sub} {op}` can't be inspected (unknown ref: fetch it first)"
+            return refs[0], None, paths
+    return None, f"`git {sub} {op}` can't be inspected (unknown ref: fetch it first)", None
 
 
 def _listed_commits(ops, lookup):
@@ -1918,18 +1930,30 @@ def _incoming_head(sub, rest, root, refs_moved, cwd=None):
         moves, new, why = _ref_move(sub, rest, root)
         if why or not moves:
             return why
-        target = new
+        target, paths = new, None
         if _git_bounded(root, "rev-parse", "-q", "--verify", f"{new}^{{commit}}", word=new) is None:
             target, why = None, f"`git {sub} {new}` can't be inspected (unknown ref: fetch it first)"
     elif sub in ("switch", "checkout", "reset"):
-        target, why = _head_target(sub, rest, root, cwd or root)
+        target, why, paths = _head_target(sub, rest, root, cwd or root)
     else:
         return None
     if refs_moved and (target or why):
         return f"an earlier part of this command moves a ref, so `git {sub}` can't be inspected before it runs"
     if why or target is None or target in _main_refs(root):
         return why
-    out = _git_bounded(root, "diff", "-z", "--name-only", "--no-renames", "HEAD", target, "--", word=target, strict=True)
+    out = _git_bounded(  # a pathspec is read from git's cwd; the names come back relative to the top
+        cwd or root if paths else root,
+        "diff",
+        "-z",
+        "--name-only",
+        "--no-renames",
+        "HEAD",
+        target,
+        "--",
+        *(paths or ()),
+        word=target,
+        strict=True,
+    )
     hit = _incoming_problem(root, [p for p in (out or "").split("\0") if p])
     shown = "--orphan" if target == EMPTY_TREE else target
     return f"`git {sub} {shown}` would bring in '{hit}', which is human-owned or protected" if hit else None
@@ -2107,15 +2131,24 @@ WHOLE_TREE_RE = re.compile(r"^(\.|\./|:/.*|:\(.*|.*[*?\[].*)$")
 
 
 def _rewrites_tree_from_rev(sub, rest):
-    """`git checkout <rev> -- .` / `git restore -s <rev> ':/'`: older versions of everything, protected files included."""
+    """`git checkout <rev> -- .` / `git restore -s <rev> ':/'` / `git reset <rev> .`: older versions of everything,
+    protected files included. `git restore -p -s <rev>` with no path is the whole tree; `reset` from HEAD (`git reset
+    HEAD .`, unstaging) isn't another revision (0026 S11)."""
     if sub == "restore":
         rev = any(
             a in ("-s", "--source") or a.startswith("--source=") or (a.startswith("-s") and len(a) > 2) for a in rest
         )
-    elif sub == "checkout" and "--" in rest:
-        rev = any(not a.startswith("-") for a in rest[: rest.index("--")])
-    elif sub == "checkout":  # `git checkout HEAD~1 .`: a rev, then paths
+        if rev and any(a in ("-p", "--patch") for a in rest):
+            values = {i + 1 for i, a in enumerate(rest) if a in ("-s", "--source")}
+            if all(a.startswith("-") or i in values for i, a in enumerate(rest)):
+                return True
+    elif sub in ("checkout", "reset") and "--" in rest:
+        before = [a for a in rest[: rest.index("--")] if not a.startswith("-")]
+        rev = bool(before) and (sub == "checkout" or before[0] not in ("HEAD", "@"))
+    elif sub in ("checkout", "reset"):  # `git checkout HEAD~1 .`: a rev, then paths
         operands = [a for a in rest if not a.startswith("-")]
+        if sub == "reset" and operands[:1] in (["HEAD"], ["@"]):
+            return False
         return len(operands) >= 2 and any(WHOLE_TREE_RE.match(p) for p in operands[1:])
     else:
         return False
