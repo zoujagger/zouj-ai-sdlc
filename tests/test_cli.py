@@ -1490,6 +1490,8 @@ class Docs(unittest.TestCase):
                       "one alias level", "symbolic-ref -q HEAD", "declare -fx", "git restore -s other ..",
                       "watch 'ps e'", "case arm"):  # fmt: skip
             self.assertIn(piece, flat, piece)
+        for piece in ("merge-file", "setsid", ".//", "8.3", "readonly -p", "--output"):
+            self.assertIn(piece, flat, piece)  # 0026 S20: review round 2's M-7 and LOW items, for 0027
 
         def row(start):
             return next(x for x in arch.splitlines() if x.startswith(f"| {start}"))
@@ -1504,8 +1506,8 @@ class Docs(unittest.TestCase):
             self.assertIn(piece, aiops, piece)
         tree = row("The agent deletes a protected tree")
         for piece in ("switch", "reset", "revert", "update-ref", "symbolic-ref", "update-index", "checkout-index",
-                      "read-tree -u", "G-ART-08"):  # fmt: skip
-            self.assertIn(piece, tree, piece)
+                      "read-tree -u", "G-ART-08", "refs/replace", "GIT_NO_REPLACE_OBJECTS"):  # fmt: skip
+            self.assertIn(piece, tree, piece)  # 0026 S20 (M-8): main's refs and replace refs are read-only
         secrets = row("Secrets read into the session")
         for piece in ("G-ENV-03", "ps e", ".ENV"):
             self.assertIn(piece, secrets, piece)
@@ -1564,6 +1566,8 @@ class Docs(unittest.TestCase):
             self.assertIn(piece, section, piece)
         for piece in ("<ref> --", "case variant", "--prefix=$HOME", "quoted", "resolved commit", "bisect"):
             self.assertIn(piece, section, piece)  # 0026 S15: the review round 1 fixes (S11-S15) and the new gaps
+        for piece in ("refs/replace", "GIT_NO_REPLACE_OBJECTS", "refs/heads/main", "--force-c", "merge-file"):
+            self.assertIn(piece, section, piece)  # 0026 S20: the review round 2 fixes (S16-S20) and the new gaps
         v041 = " ".join(log.split("## [0.4.1]", 1)[1].split("\n## [", 1)[0].split())  # 0025's release keeps its checks
         for piece in (".aiops/0025-guard-bounds-hardening/", "G-FAIL-03", "G-FAIL-05", "65,536", "1,024", "5 s",
                       "folded", "no interface change", "brace", "1 MiB", "failed git lookup", "Known gaps",

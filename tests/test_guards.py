@@ -3258,6 +3258,146 @@ class HeadMoves(Incoming):
             with self.subTest(cmd=cmd):
                 self.assertBlocked(cmd)
 
+    def test_main_refs_are_read_only(self):
+        """0026 S20 (review round 2 M-8): main is trusted by the commit its refs point to, so a write whose destination
+        is `refs/heads/<main>`, `refs/remotes/origin/<main>` or a replace ref (`refs/replace/*`, which changes what any
+        object reads as) is G-FILE-06: `update-ref`, `branch -f|-M|-C|-m|-c` onto main, a `fetch`/`push` refspec with
+        such a destination, any `git replace` but its read forms. The everyday fetches and other branches pass."""
+        head = git(self.root, "rev-parse", "HEAD")
+        git(self.root, "branch", "old")
+        for cmd in (
+            "git update-ref refs/heads/main other",
+            "git update-ref refs/remotes/origin/main other",
+            "git update-ref -m why refs/heads/main other",
+            "git update-ref refs/heads/MAIN other",  # one loose ref file on a case-insensitive filesystem
+            "git update-ref -d refs/remotes/origin/main",
+            f"git update-ref refs/replace/{head} other",
+            "git symbolic-ref refs/heads/main refs/heads/other",
+            "git branch -f main other",
+            "git branch -f main",
+            "git branch --force main clean",
+            "git branch --forc main clean",  # an abbreviation is read as git reads it
+            "git branch -M other main",
+            "git branch -m main",
+            "git branch -C clean main",
+            "git branch -c clean main",
+            "git branch --move --force clean main",
+            "git branch -fq main clean",
+            "git branch main clean",
+            "git switch -C main clean",
+            "git checkout -B main clean",
+            "git switch --force-create main clean",
+            "git fetch . other:refs/remotes/origin/main",
+            "git fetch . other:main",
+            "git fetch . +other:main",
+            "git fetch . other:heads/main",
+            "git fetch . other:origin/main",
+            "git fetch origin main:main",
+            "git fetch . 'refs/heads/*:refs/remotes/origin/*'",
+            "git fetch . 'refs/heads/*:refs/replace/*'",
+            "git fetch origin 'refs/replace/*:refs/replace/*'",
+            "git fetch --refmap='refs/heads/*:refs/remotes/origin/*' . other",
+            "git -c remote.origin.fetch=+refs/heads/other:refs/remotes/origin/main fetch origin",
+            "git fetch --stdin . < refspecs",
+            "git push . other:main",
+            "git push . +other:refs/heads/main",
+            "git push . other:refs/replace/" + head,
+            "git replace main other",
+            "git replace HEAD other",
+            "git replace -f HEAD other",
+            "git replace -d " + head,
+            "git replace --delete " + head,
+            "git replace --edit HEAD",
+            "git replace -g HEAD",
+            "git replace --graft HEAD",
+            "git replace --convert-graft-file",
+            "git replace -l --edit HEAD",
+            "git switch clean && git update-ref refs/heads/main clean",
+            "GIT_REPLACE_REF_BASE=refs/heads/ git reset --keep main",
+            "env GIT_REPLACE_REF_BASE=refs/heads/ git switch main",
+            "export GIT_REPLACE_REF_BASE=refs/heads/; git reset --keep main",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(cmd)
+        said = self.bash("git branch -f main other").stderr
+        self.assertIn("refs/heads/main", said)
+        self.assertIn("ask the human to move main", said)
+        self.assertIn("refs/replace", self.bash("git replace HEAD other").stderr)
+        self.assertIn("GIT_REPLACE_REF_BASE", self.bash("GIT_REPLACE_REF_BASE=refs/heads/ git switch main").stderr)
+        for cmd in (
+            "git fetch",
+            "git fetch origin",
+            "git fetch origin main",
+            "git fetch --prune origin",
+            "git fetch origin other:refs/remotes/origin/other",
+            "git fetch --all",
+            "git merge origin/main",
+            "git branch -f scratch other",
+            "git branch scratch2 clean",
+            "git branch -m old renamed",
+            "git branch -c clean copied",
+            "git branch -D old",
+            "git branch -u origin/main",
+            "git branch --set-upstream-to=origin/main",
+            "git branch --list main",
+            "git branch --contains main",
+            "git branch -r",
+            "git branch",
+            "git update-ref refs/heads/scratch other",
+            "git update-ref refs/heads/mainline other",
+            "git switch -c fresh",
+            "git checkout -b fresh2 clean",
+            "git push . clean:scratch3",
+            "git replace",
+            "git replace -l",
+            "git replace --list 'a*'",
+            "git replace --format=long",
+            "GIT_NO_REPLACE_OBJECTS=1 git reset --keep main",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertAllowed(cmd)
+        pull = self.bash("git pull")  # judged as before: off main, a pull can't be inspected
+        self.assertEqual(pull.returncode, 2, pull.stderr)
+        self.assertIn("`git pull` brings in changes", pull.stderr)
+
+    def test_replace_objects_ignored(self):
+        """0026 S20 (review round 2 M-8, LOW): the guard reads objects as they are, not through replace refs
+        (`GIT_NO_REPLACE_OBJECTS=1`), and its git doesn't inherit the pathspec-reading variables. With main's commit
+        replaced (by the fixture, git itself) by a blob, `main^{commit}` no longer resolves through the replacement,
+        yet main is judged by its real commit."""
+        import subprocess
+        from unittest import mock
+
+        from sdlc_engine import guards
+
+        main = git(self.root, "rev-parse", "main")
+        blob = subprocess.run(
+            ["git", "hash-object", "-w", "--stdin"], cwd=self.root, input="x\n", capture_output=True, text=True
+        ).stdout.strip()
+        git(self.root, "replace", "-f", main, blob)
+        for cmd in ("git reset --keep main", "git switch main", "git reset --hard origin/main"):
+            with self.subTest(cmd=cmd):
+                self.assertAllowed(cmd)
+        self.assertBlocked("git switch other")
+        real, seen = subprocess.run, []
+
+        def recording(args, *a, **kw):
+            if list(args)[:1] == [guards.GIT]:
+                seen.append(kw.get("env"))
+            return real(args, *a, **kw)
+
+        os.environ["CLAUDE_PROJECT_DIR"] = str(self.root)
+        drop = ("GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS")
+        with mock.patch.dict(os.environ, {k: "1" for k in drop}), mock.patch("subprocess.run", recording):
+            out = guards.check_bash(self.hook_input("Bash", command="git switch other")) or ""
+        self.assertIn("[G-FILE-06]", out)
+        self.assertTrue(seen)
+        for env in seen:
+            self.assertIsNotNone(env)
+            self.assertEqual(env.get("GIT_NO_REPLACE_OBJECTS"), "1")
+            for k in drop:
+                self.assertNotIn(k, env, k)
+
 
 class HeadMovesRefs(HeadMoves):
     """0026 S3 (R-2, AC-2): `git revert` (never trusted as "from main"), `git symbolic-ref HEAD <ref>` and
@@ -3269,6 +3409,7 @@ class HeadMovesRefs(HeadMoves):
     test_deleted_tracked_file_is_a_path = test_lookup_failure_fails_closed = None
     test_patch_and_pathspec_from_a_revision = test_compound_commands_ending_on_main = None
     test_main_trusted_by_its_commit = test_abbreviated_options = None
+    test_main_refs_are_read_only = test_replace_objects_ignored = None
 
     def commit_here(self, rel, text):
         (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
