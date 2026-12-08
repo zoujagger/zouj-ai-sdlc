@@ -3622,7 +3622,7 @@ class Plumbing(Incoming):
             ("git update-index --ag", "G-ART-08"),
             ("git checkout-index --al -f", "G-ART-08"),
             ("git checkout-index -f --stdi < f", "G-ART-08"),
-            ("git checkout-index -f --pre=.aiops/ src/app.py", "G-ART-08"),
+            ("git checkout-index -f --pre=.git/hooks/ pre-commit", "G-FILE-03"),
             ("git hash-object -w --stdin-p < f", "G-ART-08"),
             ("git update-ref --std < f", "G-FILE-06"),
             ("git update-index --in < f", "G-ART-08"),  # --index-info or --index-version: ambiguous

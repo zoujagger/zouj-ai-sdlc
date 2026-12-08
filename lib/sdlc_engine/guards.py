@@ -1034,8 +1034,122 @@ def _git_sub(args, cwd):
         elif args[i].startswith("-"):
             i += 1
         else:
-            return args[i], args[i + 1 :], cwd
+            return args[i], _long_opts(args[i], args[i + 1 :])[0], cwd
     return "", [], cwd
+
+
+# The long options of the subcommands the guard parses, as git 2.53 spells them (`git <sub>
+# --git-completion-helper-all`, negations included); `=` marks an option that takes a value (`--cacheinfo` reads one
+# to three words). git accepts any unique prefix of a long option (gitcli(7)), so `_git_sub` rewrites one to its full
+# spelling before any parser reads it (0026 S19, review round 2 N-5).
+GIT_LONG_OPTS = {
+    sub: {o.rstrip("="): o.endswith("=") for o in spellings.split()}
+    for sub, spellings in {
+        "update-index": "add again assume-unchanged cacheinfo= chmod= clear-resolve-undo force-remove "
+        "force-untracked-cache force-write-index fsmonitor fsmonitor-valid ignore-missing ignore-skip-worktree-entries "
+        "ignore-submodules index-info index-version= info-only no-add no-assume-unchanged no-force-remove "
+        "no-force-untracked-cache no-force-write-index no-fsmonitor no-fsmonitor-valid no-ignore-missing "
+        "no-ignore-skip-worktree-entries no-ignore-submodules no-index-version no-info-only no-remove no-replace "
+        "no-show-index-version no-skip-worktree no-split-index no-test-untracked-cache no-unmerged no-untracked-cache "
+        "no-verbose really-refresh refresh remove replace show-index-version skip-worktree split-index stdin "
+        "test-untracked-cache unmerged unresolve untracked-cache verbose",
+        "checkout-index": "all create force ignore-skip-worktree-bits index no-all no-create no-force "
+        "no-ignore-skip-worktree-bits no-index no-prefix no-quiet no-stdin no-temp prefix= quiet stage= stdin temp",
+        "read-tree": "aggressive debug-unpack dry-run empty exclude-per-directory= index-output= no-aggressive "
+        "no-debug-unpack no-dry-run no-empty no-quiet no-recurse-submodules no-reset no-sparse-checkout "
+        "no-super-prefix no-trivial no-verbose prefix= quiet recurse-submodules reset sparse-checkout super-prefix= "
+        "trivial verbose",
+        "hash-object": "filters literally no-filters no-literally no-path no-stdin no-stdin-paths path= stdin "
+        "stdin-paths",
+        "update-ref": "batch-updates create-reflog deref no-batch-updates no-create-reflog no-deref no-stdin stdin",
+        "symbolic-ref": "delete no-delete no-quiet no-recurse no-short quiet recurse short",
+        "switch": "conflict= create= detach discard-changes force force-create= guess ignore-other-worktrees merge "
+        "no-conflict no-create no-detach no-discard-changes no-force no-force-create no-guess "
+        "no-ignore-other-worktrees no-merge no-orphan no-overwrite-ignore no-progress no-quiet no-recurse-submodules "
+        "no-track orphan= overwrite-ignore progress quiet recurse-submodules track",
+        "checkout": "conflict= detach force guess ignore-other-worktrees ignore-skip-worktree-bits inter-hunk-context= "
+        "merge no-conflict no-detach no-force no-guess no-ignore-other-worktrees no-ignore-skip-worktree-bits "
+        "no-merge no-orphan no-overlay no-overwrite-ignore no-patch no-pathspec-file-nul no-pathspec-from-file "
+        "no-progress no-quiet no-recurse-submodules no-track orphan= ours overlay overwrite-ignore patch "
+        "pathspec-file-nul pathspec-from-file= progress quiet recurse-submodules theirs track unified=",
+        "reset": "hard intent-to-add inter-hunk-context= keep merge mixed no-intent-to-add no-patch "
+        "no-pathspec-file-nul no-pathspec-from-file no-quiet no-recurse-submodules no-refresh patch pathspec-file-nul "
+        "pathspec-from-file= quiet recurse-submodules refresh soft unified=",
+        "revert": "abort cleanup= commit continue edit gpg-sign mainline= no-cleanup no-commit no-edit no-gpg-sign "
+        "no-mainline no-reference no-rerere-autoupdate no-signoff no-strategy no-strategy-option quit reference "
+        "rerere-autoupdate signoff skip strategy-option= strategy=",
+        "restore": "conflict= ignore-skip-worktree-bits ignore-unmerged inter-hunk-context= merge no-conflict "
+        "no-ignore-skip-worktree-bits no-ignore-unmerged no-merge no-overlay no-patch no-pathspec-file-nul "
+        "no-pathspec-from-file no-progress no-quiet no-recurse-submodules no-source no-staged no-worktree ours "
+        "overlay patch pathspec-file-nul pathspec-from-file= progress quiet recurse-submodules source= staged theirs "
+        "unified= worktree",
+    }.items()
+}
+GIT_INPUT_OPTS = {"stdin", "stdin-paths", "index-info", "pathspec-from-file"}  # they read paths or refs from input
+GIT_SHORT_VALUES = {  # short options whose value may be the next word, so it isn't read as an option
+    "hash-object": "t",
+    "update-ref": "m",
+    "symbolic-ref": "m",
+    "switch": "cC",
+    "checkout": "bBU",
+    "reset": "U",
+    "revert": "mX",
+    "restore": "sU",
+}
+
+
+def _long_opts(sub, rest):
+    """(rest, ambiguous) for a git subcommand in `GIT_LONG_OPTS`: each `--xyz[=v]` that uniquely prefixes one long
+    option (an exact spelling wins) is rewritten to it, as git's parse-options reads it; the words after `--` or
+    `--end-of-options`, and an option's value word, are kept. `ambiguous` is `(word, candidates)` for the first word
+    that prefixes several options of which one takes a value or reads input (git refuses it; the guard can't tell
+    which option it is, so it refuses it too: `_ambiguous_option`); an ambiguous or unknown word is kept as written.
+    One pass, a bounded table per word (0026 S19)."""
+    names = GIT_LONG_OPTS.get(sub)
+    if not names:
+        return rest, None
+    shorts, out, ambiguous, i = GIT_SHORT_VALUES.get(sub, ""), [], None, 0
+    while i < len(rest):
+        a = rest[i]
+        out.append(a)
+        i += 1
+        if a in ("--", "--end-of-options"):
+            out.extend(rest[i:])
+            break
+        if a.startswith("--"):
+            name, eq, value = a[2:].partition("=")
+            if name not in names:
+                hits = [n for n in names if n.startswith(name)] if name else []
+                if len(hits) != 1:
+                    if ambiguous is None and any(names[n] or n in GIT_INPUT_OPTS for n in hits):
+                        ambiguous = (a, sorted(hits))
+                    continue
+                name = hits[0]
+                out[-1] = f"--{name}{eq}{value}"
+            if names[name] and not eq and i < len(rest):  # `--prefix <value>`: the next word is its value
+                out.append(rest[i])
+                i += 1
+        elif a.startswith("-") and len(a) > 1:  # a short cluster ending in a value option: `-m <msg>`, `-fb <name>`
+            k = next((k for k, ch in enumerate(a[1:], 1) if ch in shorts), None)
+            if k == len(a) - 1 and i < len(rest):
+                out.append(rest[i])
+                i += 1
+    return out, ambiguous
+
+
+def _ambiguous_option(sub, rest):
+    """The block for an ambiguous prefix of a value-taking or input-reading long option (0026 S19), else None."""
+    hit = _long_opts(sub, rest)[1]
+    if not hit:
+        return None
+    word, names = hit
+    return _block(
+        "G-ART-08" if sub in PLUMBING else "G-FILE-06",
+        f"can't tell which option `{word.split('=', 1)[0]}` is (`git {sub}` reads it as a prefix of "
+        + ", ".join(f"--{n}" for n in names[:4])
+        + "), so its paths or refs can't be inspected.",
+        "spell the option out in full.",
+    )
 
 
 def _code_paths(root, rels):
@@ -3180,6 +3294,9 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
             )
         if name == "git":
             sub, rest, gcwd = _git_sub(args, cwd)
+            msg = _ambiguous_option(sub, rest)  # before any parser reads its options (0026 S19)
+            if msg:
+                return msg
             seg_moved = []
             earlier = refs_moved or opaque or (REFS_DELETED if refs_deleted else False)
             why = _incoming_git(sub, rest, root, on_main, args, earlier, gcwd, seg_moved)
