@@ -621,6 +621,104 @@ command line; S10's end-to-end probes read their payloads from files in the scra
   - Then: S10's checks again (`make check` twice, `make validate`, corpus, latency, end to end with the review's
     forms, the Bash 3.2 image), results in the Deviation log; review round 2.
   - Covers: AC-2, AC-1, AC-3, AC-4, AC-5
+- [ ] **S16**: Count a force-create of an existing branch as a ref move (review round 2: N-1).
+  - Files:
+    - `tests/test_guards.py` (modify) `HeadMoves.test_compound_commands_ending_on_main` gains still-blocked cases
+      (a branch `side` = HEAD plus a code-only commit, HEAD's own last commit changing `.aiops/config.json`):
+      `git switch -C side && git revert --no-edit side`, `git checkout -B side && git revert --no-edit side`,
+      `git switch -C side && git reset --hard side~1`, `git checkout -B side && git reset --soft side~1`,
+      `git checkout -B side; git reset --hard side~1`, `git switch --force-create side && git reset --soft side~1`
+      → G-FILE-06; `git switch -c fresh && git reset --hard origin/main` and `git checkout -b fresh2` stay allowed.
+    - `lib/sdlc_engine/guards.py` (modify) `_head_target`/`_incoming_head` and `_check_command`'s `head_moved`:
+      `-C`/`-B`/`--force-create` with no start point marks refs moved when the branch already exists
+      (`rev-parse -q --verify refs/heads/<name>`, non-strict; a timeout raises); `-c`/`-b` don't (git refuses an
+      existing branch).
+  - Test first: the new blocked cases fail (exit 0); the allowed ones pass at red.
+  - Covers: AC-2
+- [ ] **S17**: Scan the raw command for environment dumps, skip quoted heredoc bodies, and read `\t` as bash does
+  (N-2, N-3, M-6).
+  - Files:
+    - `tests/test_core.py` (modify) `BashRule.test_env_dumps` gains, in both fixtures, blocked (G-ENV-03):
+      `true⏎set`, `echo hi⏎export -p`, `cd /tmp⏎ps eww 1`, `true⏎  declare -x`, `se\t | grep KEY`, `expor\t -p`,
+      `\typeset -x`, an unquoted heredoc whose body has `$(set)`; allowed:
+      ``git commit -m "$(cat <<'EOF'⏎fix(core): refuse a bare `set` and `export -p`⏎EOF⏎)"``,
+      `git commit -m "$(cat <<'EOF'⏎fix: handle the (set) case⏎EOF⏎)"`,
+      ``gh pr create --body "$(cat <<'EOF'⏎- refuse `ps e` dumps⏎EOF⏎)"``, ``cat > notes.md <<'EOF'⏎Run `set`⏎EOF``,
+      `cat <<"EOF"⏎(set)⏎EOF`. These newline cases are built in the test file (Write/Edit), never on a command line.
+      `test_env_dump_scan_is_linear` gains a many-lines shape and a many-heredocs shape. `tests/test_shell_hooks.py`
+      `EnvDumps` gains the heredoc commit form → exit 0 and `true⏎set` → exit 2, through `hooks/guard-bash.sh`.
+    - `lib/sdlc_engine/core/rules/bash.py` (modify) `_env_dump`/`_dump_block`: lex the raw command (after the
+      65,536-byte cap), so newlines separate commands; drop the bodies of quoted-delimiter heredocs before lexing (an
+      unquoted body keeps its `$(…)` and backticks, which bash runs), with a linear marker scan as `shell.py`'s
+      0025 pre-pass (reused if `core/` may import it, else mirrored); the `\t`/`\n` hint is computed over both the
+      replaced and the unreplaced text (or the replacement applied inside `$'…'` only).
+  - Test first: the newline and `\t` dumps fail (None), the heredoc forms fail (G-ENV-03); the existing cases pass.
+  - Covers: AC-3
+- [ ] **S18**: Resolve plumbing paths from the work-tree top, and judge an `-a`/`--stdin` prefix itself (N-4, N-6).
+  - Files:
+    - `tests/test_guards.py` (modify) `Plumbing` gains `test_paths_from_a_subdirectory` (state 4; a tracked top-level
+      `config.json` committed in the fixture): `cd src && git checkout-index -f --prefix=.aiops/ ../config.json`
+      → G-ART-08, `cd src && git update-index --add --cacheinfo 100644,<sha>,.aiops/config.json` → G-ART-08,
+      `git -C src update-index --add --cacheinfo 100644,<sha>,.github/workflows/aiops-gates.yml` → G-FILE-03,
+      `git -C src checkout-index -f --prefix=$HOME/bin/ ../README.md` (fake home) → G-TOOL-04,
+      `git -C src checkout-index -f --prefix=yy/ app.py` → exit 0 (writes `yy/src/app.py`);
+      `test_prefix_without_aiops` gains `git checkout-index -a -f --prefix=$HOME/.ssh/` → G-SEC-01,
+      `-fa --prefix=$HOME/bin/` → G-TOOL-04, `--all --prefix=<plugin root>/` → G-TOOL-02, and
+      `git ls-files | git checkout-index --stdin --prefix=$HOME/bin/` → G-TOOL-04, in both repos.
+    - `lib/sdlc_engine/guards.py` (modify) `_plumbing_targets` and the plumbing branch: a `--cacheinfo` path (both
+      forms) is an index path, resolved from the work-tree top; a `checkout-index` name is resolved from git's cwd to
+      its index path, and the written path is `<top>/<prefix><index path>`; with `whole` or `opaque`, the prefix
+      directory itself goes through `_write_safety_problem` in every repo.
+  - Test first: the new blocked cases fail (exit 0); the `yy/` case passes at red.
+  - Covers: AC-1
+- [ ] **S19**: Expand abbreviated long options before parsing, and refuse ambiguous ones (N-5).
+  - Files:
+    - `tests/test_guards.py` (modify) new `Plumbing.test_abbreviated_options` and `HeadMoves.test_abbreviated_options`:
+      blocked, each with the id its full spelling gets:
+      `git update-index --add --cachei=100644,<sha>,.aiops/config.json`,
+      `--cachei 100644,<sha>,.aiops/config.json`, `git update-index --index-i < f`, `--stdi < f`,
+      `git checkout-index --al -f`, `git checkout-index -f --pre=$HOME/.ssh/ src/app.py` (both repos),
+      `git checkout-index -f --stdi < f`, `git update-ref --std < f`, `git switch --force-c clean other`,
+      `git checkout --orph zz other`, `git revert --mainl=2 <merge>` (judged against parent 2); allowed:
+      `git update-index --refr`, `git switch --det main`, `git checkout --qu -- src/app.py`.
+    - `lib/sdlc_engine/guards.py` (modify): a per-subcommand table of long options for `update-index`,
+      `checkout-index`, `read-tree`, `hash-object`, `update-ref`, `symbolic-ref`, `switch`, `checkout`, `reset`,
+      `revert` and `restore` (git's own spellings); before `_plumbing_targets`, `_git_operands`, `_head_target` and
+      revert's parsing, a `--xyz[=v]` word that uniquely prefixes one long option is rewritten to it; an ambiguous
+      prefix of a value-taking or input-reading option is refused fail-closed ("can't tell which option `--xyz` is").
+  - Test first: the blocked cases fail (exit 0, or revert diffed against parent 1); the allowed ones pass at red.
+  - Covers: AC-1, AC-2
+- [ ] **S20**: Refuse writes to main's refs and to replace refs (M-8), record M-7 and the LOW items for 0027, and
+  update the CHANGELOG.
+  - Files:
+    - `tests/test_guards.py` (modify) new `HeadMoves.test_main_refs_are_read_only` (state 4): blocked (G-FILE-06):
+      `git update-ref refs/heads/main other`, `git update-ref refs/remotes/origin/main other`,
+      `git branch -f main other`, `git branch -M other main`, `git fetch . other:refs/remotes/origin/main`,
+      `git fetch . other:main`, `git replace main other`, `git replace HEAD other`,
+      `git update-ref refs/replace/<sha> other`; allowed: `git fetch`, `git fetch origin`, `git fetch origin main`,
+      `git branch -f scratch other`, `git update-ref refs/heads/scratch other`, `git branch -D old`,
+      `git replace -l`. New `test_replace_objects_ignored`: with a replace ref planted by the fixture (git itself,
+      not the guard), `git reset --keep main` is still judged by main's real commit.
+    - `lib/sdlc_engine/guards.py` (modify): a write whose destination is `refs/heads/<main>`,
+      `refs/remotes/origin/<main>` or `refs/replace/*` (`update-ref`, `branch -f|-M|-C|-m|-c` onto main, a `fetch`
+      or `push .` refspec with such a destination, any `git replace` but its read forms) → G-FILE-06, with the
+      procedure "ask the human to move main; merge or fetch from the remote instead"; `_git_bounded` runs git with
+      `GIT_NO_REPLACE_OBJECTS=1`, and drops `GIT_LITERAL_PATHSPECS`/`GIT_GLOB_PATHSPECS`/`GIT_NOGLOB_PATHSPECS`/
+      `GIT_ICASE_PATHSPECS` from its environment.
+    - `docs/architecture.md` (modify) Known gaps, for 0027: M-7 (`.//`, `./.`, `"$PWD"`, the repo root as whole-tree
+      pathspecs, beside `..`); Windows trailing dots and spaces, 8.3 names and `::$DATA` in artifact names; the dump
+      wrappers `setsid`, `ionice`, `taskset`, `chrt`, `exec -a`, `find -exec`, `script -c`, `declare -g`,
+      `typeset -g`, `{set,}`, `f() { set; }; f`, `readonly -p`; git writers with an output path (`diff --output`,
+      `log --output`, `archive -o`, `format-patch -o`, `bundle create`, `merge-file`). The threat-model row "The agent
+      deletes a protected tree" says main's refs and replace refs are read-only to the agent.
+    - `tests/test_cli.py` (modify) `Docs.test_docs_describe_0026` names `merge-file`, `setsid` and `.//`;
+      `Docs.test_changelog_has_the_release` names `refs/replace` and `GIT_NO_REPLACE_OBJECTS`.
+    - `CHANGELOG.md` (modify) `## [0.4.2]`: the review round 2 fixes (S16-S20) and the new Known gaps.
+  - Test first: `test_main_refs_are_read_only`'s blocked cases fail (exit 0), `test_replace_objects_ignored` fails,
+    the docs and changelog tests fail on the missing words; the allowed cases pass at red.
+  - Then: S10's checks again (`make check` twice, `make validate`, corpus, latency, end to end with round 1's and
+    round 2's forms, the Bash 3.2 image), results in the Deviation log; review round 3.
+  - Covers: AC-1, AC-2, AC-3, AC-4, AC-5
 
 ## Risks
 | Risk | Likelihood | Impact | Mitigation |
@@ -659,6 +757,9 @@ command line; S10's end-to-end probes read their payloads from files in the scra
 | AC-2 | `tests/test_guards.py::HeadMoves::test_bypass_forms`, `::test_patch_and_pathspec_from_a_revision`, `::test_compound_commands_ending_on_main`, `::test_main_trusted_by_its_commit` (S11, S15) | integration | `<ref> --`, `-p` and `reset <rev> <pathspec>` are inspected; compound commands ending on main pass; main is trusted by its commit |
 | AC-3 | `tests/test_core.py::BashRule::test_env_dumps` (S14) | unit | quoted text is never a dump; stuck redirections, `time`, `coproc`, case arms and wrappers are |
 | AC-4 | `tests/test_guards.py::CaseFolding::test_edit_write_fold` (S12) | integration | case variants of an artifact under `.aiops/` get G-ART-01 |
+| AC-1 | `tests/test_guards.py::Plumbing::test_paths_from_a_subdirectory`, `::test_prefix_without_aiops`, `::test_abbreviated_options` (S18, S19) | integration | plumbing paths read from the top; `-a`/`--stdin` prefixes judged; abbreviated options get their full spelling's id |
+| AC-2 | `tests/test_guards.py::HeadMoves::test_compound_commands_ending_on_main`, `::test_abbreviated_options`, `::test_main_refs_are_read_only`, `::test_replace_objects_ignored` (S16, S19, S20) | integration | a force-create of an existing branch moves a ref; main's refs and replace refs are read-only to the agent |
+| AC-3 | `tests/test_core.py::BashRule::test_env_dumps`; `tests/test_shell_hooks.py::EnvDumps` (S17) | unit, integration | newline-separated dumps and `se\t` are blocked; quoted heredoc bodies are never commands |
 
 ## Deviation log
 | Date | Step | Deviation from plan | Reason | Commit |
