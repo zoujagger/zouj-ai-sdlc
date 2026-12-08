@@ -719,6 +719,90 @@ command line; S10's end-to-end probes read their payloads from files in the scra
   - Then: S10's checks again (`make check` twice, `make validate`, corpus, latency, end to end with round 1's and
     round 2's forms, the Bash 3.2 image), results in the Deviation log; review round 3.
   - Covers: AC-1, AC-2, AC-3, AC-4, AC-5
+- [ ] **S21**: Refuse the routes that move main's refs without a refspec on the command line (review round 3: R3-1).
+  - Files:
+    - `tests/test_guards.py` (modify) new `HeadMoves.test_main_moved_without_a_refspec` (state 4): blocked
+      (G-FILE-06): `git worktree add -B main ../wt other`, `git worktree add -b main ../wt other`,
+      `git branch -D main`, `git branch -d main`, `git config remote.self.fetch +refs/heads/other:refs/heads/main`,
+      `git config --add remote.origin.fetch +refs/heads/x:refs/replace/<sha>`, `git config remote.self.push …`,
+      `git config remote.self.mirror true`, `git remote add --mirror=fetch ev ../bare`,
+      `git send-pack --force . other:refs/heads/main`, `git fast-import --force < f`, and the chains the reviewers ran
+      (`git remote add self . && git config remote.self.fetch … && git fetch self`); allowed: `git worktree add ../wt
+      other`, `git worktree add -b scratch ../wt other`, `git worktree remove ../wt`, `git remote add up ../bare`,
+      `git remote -v`, `git config --get remote.origin.fetch`, `git branch -D old`.
+    - `lib/sdlc_engine/guards.py` (modify) `_ref_destinations`/`_main_ref_write`: `worktree add -b|-B <main>` is a
+      main destination; `git config` writes (any spelling: set, `--add`, `--replace-all`, `set`, `-f`) of
+      `remote.*.fetch`, `remote.*.push` and `remote.*.mirror`, `remote add --mirror[=…]`, `send-pack` and
+      `fast-import` are refused when gated (fail-closed: their refs can't be read from the command line); deleting
+      main (`branch -d|-D|--delete`) is refused like `update-ref -d` of it.
+    - `docs/architecture.md`, `CHANGELOG.md` (modify): "read-only to the agent" names the routes now refused and what
+      remains (a remote's refspecs set before the session, by the human).
+  - Test first: the blocked cases fail (exit 0); the allowed ones pass at red.
+  - Covers: AC-2
+- [ ] **S22**: Refuse `--pathspec-from-file` while the gates are on (R3-2).
+  - Files:
+    - `tests/test_guards.py` (modify) new `HeadMoves.test_pathspec_from_file` (state 4, a file `ps.txt` naming
+      `.aiops/config.json` written by the fixture): blocked (G-ART-08):
+      `git checkout other --pathspec-from-file=ps.txt`,
+      `git checkout --pathspec-from-file ps.txt other`, `git restore --source=other --pathspec-from-file=ps.txt`,
+      `git reset other --pathspec-from-file=ps.txt`, `git stash push --pathspec-from-file=ps.txt`,
+      `git rm --pathspec-from-file=ps.txt`, `git add --pathspec-from-file=ps.txt`,
+      `git commit --pathspec-from-file=ps.txt`, `--pathspec-from-file=-`, `--pathspec-from-f=ps.txt`; allowed in a repo
+      without `.aiops/`: `git checkout other --pathspec-from-file=ps.txt`.
+    - `lib/sdlc_engine/guards.py` (modify): in the gated git branch, `--pathspec-from-file` (any spelling, after
+      S19's expansion) on checkout, restore, reset, rm, add, stash and commit → G-ART-08, "can't tell which paths
+      `<file>` names" / "name the paths on the command line".
+  - Test first: the blocked cases fail (exit 0); the plain-repo case passes at red.
+  - Covers: AC-2
+- [ ] **S23**: Treat the root directory as holding the home directory and the toolchain (R3-3).
+  - Files:
+    - `tests/test_guards.py` (modify) new `HumanOnlyEveryRepo.test_root_holds_everything` (or a new class
+      beside it; fake home, both repos): blocked (G-TOOL-04): `cp -r stage/. /`, `cp -r stage/ /`,
+      `tar -xf x.tar -C /`, `unzip -o x.zip -d /`,
+      `rsync -a stage/ /`, `git checkout-index -a -f --prefix=/t`, `git checkout-index -a -f --prefix=/`; allowed:
+      `cp -r stage/. ./out/`, `tar -xf x.tar -C ./out`.
+    - `lib/sdlc_engine/guards.py` (modify) `_holds_toolchain`: compare with `real.rstrip("/") + "/"`, so `/` holds
+      everything (the same check for every `startswith(real + "/")` in the file).
+  - Test first: the blocked cases fail (exit 0).
+  - Covers: AC-1
+- [ ] **S24**: Refuse a gated plumbing word split at `$(` (R3-4).
+  - Files:
+    - `tests/test_guards.py` (modify) `Plumbing.test_substitution_in_a_path_word` (state 4): blocked (G-ART-08):
+      `git update-index --add --cacheinfo 100644,$(git hash-object -w src/app.py),.aiops/config.json`, the three-word
+      form `--cacheinfo 100644 $(…) .aiops/config.json`, `git checkout-index -f --prefix=$(echo .aiops)/ src/app.py`,
+      `git hash-object -w $(echo .aiops/config.json)`; still blocked as today: `$s` and backtick forms; allowed:
+      `git update-index --refresh`, `git hash-object src/app.py`.
+    - `lib/sdlc_engine/guards.py` (modify) `_plumbing_targets` and the plumbing branch: a plumbing segment whose
+      words were split at `$(` or hold a substitution is opaque → G-ART-08, "a path built by a substitution can't be
+      inspected" / "name the path literally".
+  - Test first: the `$(…)` cases fail (exit 0).
+  - Covers: AC-1
+- [ ] **S25**: Read `#` as bash does in the dump scan, scan an unquoted heredoc body for substitutions only (R3-5,
+  R3-6), and record the LOW items for 0027.
+  - Files:
+    - `tests/test_core.py` (modify) `BashRule.test_env_dumps` gains, in both fixtures, blocked (G-ENV-03):
+      `cat <<EOF⏎# $(set)⏎EOF`, ``cat <<EOF⏎x #`export -p`⏎EOF``, `cat <<EOF⏎it's $(set)⏎EOF`,
+      `(true)#<<'E'⏎set⏎E`, `true&&(:)#<<'E'⏎ps eww 1⏎E`, `: ${x/ #/}; set`, `echo ${x:-a #}; export -p`,
+      `[[ a =~ ( #) ]]; set`; allowed: `cat <<EOF⏎set⏎EOF`, `cat <<EOF⏎export⏎EOF`, `cat <<EOF⏎it's fine⏎EOF`,
+      `echo $(( 1 )) # set`, `x=(a) # set`, every S17 allowed form. Built in the test file, never on a command line.
+      `test_env_dump_scan_is_linear` keeps its shapes. `tests/test_shell_hooks.py` `EnvDumps` gains `(true)#<<'E'⏎set⏎E`
+      → exit 2 through `hooks/guard-bash.sh`.
+    - `lib/sdlc_engine/core/rules/bash.py` (modify) `_lex`/`_Docs`: no comment inside an unquoted heredoc body, a
+      `${…}` or a `[[ … ]]`; `#` after a subshell's `)` starts a comment (not after `$(…)`, `$((…))`, `<(…)`,
+      `>(…)` or `a=(…)`); an unquoted body is scanned for `$(…)` and backticks only (their contents lexed as
+      commands), with quotes and apostrophes in the body read as text.
+    - `docs/architecture.md` (modify) Known gaps, for 0027: G-GATE-06's commit-message file forms (`-Fmsg.txt`,
+      `-aF`, `--fil=`, `-F -`); quoted heredoc bodies a shell runs (`bash <<'E'`, `sh -s`, `source /dev/stdin`,
+      `cat <<'E' | sh`) for dumps; a case variant of an existing branch before `-C`/`-B` (`switch -C Side`); a test
+      that sets `os.environ` without restoring it.
+    - `tests/test_cli.py` (modify) `Docs.test_docs_describe_0026` names `-Fmsg.txt` and `sh -s`;
+      `Docs.test_changelog_has_the_release` names `pathspec-from-file` and `worktree add`.
+    - `CHANGELOG.md` (modify) `## [0.4.2]`: the review round 3 fixes (S21-S25) and the new Known gaps.
+  - Test first: the blocked forms fail (None), the allowed `set`/`export` body lines fail (G-ENV-03), the docs and
+    changelog tests fail on the missing words; the other allowed forms pass at red.
+  - Then: S10's checks again (`make check` twice on a quiet host, `make validate`, corpus, latency, end to end with
+    rounds 1-3's forms, the Bash 3.2 image), results in the Deviation log; review round 4.
+  - Covers: AC-1, AC-2, AC-3
 
 ## Risks
 | Risk | Likelihood | Impact | Mitigation |
@@ -760,6 +844,9 @@ command line; S10's end-to-end probes read their payloads from files in the scra
 | AC-1 | `tests/test_guards.py::Plumbing::test_paths_from_a_subdirectory`, `::test_prefix_without_aiops`, `::test_abbreviated_options` (S18, S19) | integration | plumbing paths read from the top; `-a`/`--stdin` prefixes judged; abbreviated options get their full spelling's id |
 | AC-2 | `tests/test_guards.py::HeadMoves::test_compound_commands_ending_on_main`, `::test_abbreviated_options`, `::test_main_refs_are_read_only`, `::test_replace_objects_ignored` (S16, S19, S20) | integration | a force-create of an existing branch moves a ref; main's refs and replace refs are read-only to the agent |
 | AC-3 | `tests/test_core.py::BashRule::test_env_dumps`; `tests/test_shell_hooks.py::EnvDumps` (S17) | unit, integration | newline-separated dumps and `se\t` are blocked; quoted heredoc bodies are never commands |
+| AC-1 | `tests/test_guards.py::HumanOnlyEveryRepo::test_root_holds_everything`, `::Plumbing::test_substitution_in_a_path_word` (S23, S24) | integration | writes into `/` reach the home directory; a plumbing path built by `$(…)` is opaque |
+| AC-2 | `tests/test_guards.py::HeadMoves::test_main_moved_without_a_refspec`, `::test_pathspec_from_file` (S21, S22) | integration | main's refs can't move through worktree, configured refspecs, send-pack or fast-import; `--pathspec-from-file` refused when gated |
+| AC-3 | `tests/test_core.py::BashRule::test_env_dumps`; `tests/test_shell_hooks.py::EnvDumps` (S25) | unit, integration | `#` read as bash reads it; an unquoted heredoc body scanned for substitutions only |
 
 ## Deviation log
 | Date | Step | Deviation from plan | Reason | Commit |
