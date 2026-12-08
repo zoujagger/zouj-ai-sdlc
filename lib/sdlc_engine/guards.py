@@ -49,6 +49,7 @@ from .machine import (
 ARTIFACT_RE = re.compile(r"^\.aiops/(\d{4}-[a-z0-9-]+)/(intent|spec|plan|review)\.md$")
 GUARDED_RE = re.compile(r"^\.aiops/(config(/|\.json$)|state(/|$)|install-state\.json$)")
 INTENT_TREE_RE = re.compile(r"^\.aiops(/\d{4}-[a-z0-9-]+(/.*)?)?$")
+INTENT_DIR_RE = re.compile(r"^\.aiops/(\d{4}-[a-z0-9-]+)(/|$)")  # an intent folder, by name
 
 
 def _aiops_protected(rel):
@@ -160,6 +161,17 @@ def check_edit(data):
             f"'{rel}' is a case variant of .aiops/ (an intent folder or its artifacts): on a case-insensitive "
             "filesystem it is the same file, outside the artifact checks.",
             "edit the lower-case path (.aiops/…), so the artifact checks see the change.",
+        )
+    folded_dir, literal_dir = INTENT_DIR_RE.match(folded), INTENT_DIR_RE.match(rel)
+    if (ARTIFACT_RE.match(folded) and not ARTIFACT_RE.match(rel)) or (  # 0026 S12 (H-2): PLAN.md, 0001-CSV-EXPORT/
+        folded_dir and (not literal_dir or literal_dir.group(1) != folded_dir.group(1))
+    ):
+        return _block(
+            "G-ART-01",
+            f"'{rel}' is a case variant of an intent folder or artifact under .aiops/: on a case-insensitive "
+            "filesystem it is the same file, outside the artifact checks.",
+            "edit the lower-case path (.aiops/NNNN-slug/intent.md, spec.md, plan.md, review.md), so the artifact "
+            "checks see the change.",
         )
     m = ARTIFACT_RE.match(rel)
     if m:
