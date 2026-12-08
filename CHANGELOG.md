@@ -11,8 +11,8 @@ A patch that closes five of the shell-parser gaps carried from the 0006 draft (`
 git plumbing, the git commands that move HEAD, environment dumps, case variants of guarded names, and the human-only
 checks in repos without `.aiops/`. It makes no interface change: no CLI command, hook, config key or artifact format
 changed. Every change is a stricter decision, named below with its rule id; what stays open (`update-ref -d`,
-`read-tree` without `-u` then `git commit`, aliases in your git config, dynamic command words, filesystem folding
-beyond `casefold()`) is listed in the Known gaps of `docs/architecture.md`, for 0027.
+`read-tree` without `-u` then `git commit`, aliases in your git config, `git bisect`, dynamic command words,
+filesystem folding beyond `casefold()`) is listed in the Known gaps of `docs/architecture.md`, for 0027.
 
 ### Changed
 - **Git plumbing is judged like the porcelain it bypasses** (`G-ART-08`, `G-FILE-03`, `G-LOCK-03`): `git update-index`
@@ -24,7 +24,7 @@ beyond `casefold()`) is listed in the Known gaps of `docs/architecture.md`, for 
   `G-LOCK-03`. Read-only forms (`hash-object` without `-w`, `update-index --refresh`, `read-tree` without `-u`) pass.
 - **`git switch`, `git checkout <branch>`, `git reset <ref>` and `git revert` are inspected like a merge**
   (`G-FILE-06`): one that brings in a change to `.aiops/config*`, install-state, `.claude/settings.json` or a
-  protected path is refused unless its target is a main ref (`<main>`, `origin/<main>`). Only the main refs are
+  protected path is refused unless its target resolves to a main ref's commit (`<main>`, `origin/<main>`). Only the main refs are
   trusted, not a commit merely reachable from main, so switching between two feature branches cut from different
   main commits is refused when those files differ: merge main into the branch, or let the human switch. The
   protected lockfiles count, as they do for merges. `reset` counts in every mode (`--soft`, `--mixed`, `--keep`,
@@ -59,6 +59,27 @@ beyond `casefold()`) is listed in the Known gaps of `docs/architecture.md`, for 
   (`git commit -m "docs: the sdlc close step"`), a search piped to the engine (`git ls-files | xargs grep -l sdlc`),
   and **an agent-run `env -i` build** (`env -i PATH=/usr/bin make`). `sdlc status`, `sdlc where`,
   `sdlc uninstall --dry-run` and `unset FOO` still pass.
+- **Review round 1 fixes** (S11-S15), each stricter than the first cut but one false positive removed:
+  - a bare trailing `--` is git's ref form, so `git checkout other --`, `git switch other --` and
+    `git reset --soft other --` (`<ref> --`) are inspected like the ref form (`G-FILE-06`); `-p`/`--patch` with a
+    revision and `git reset <rev> <pathspec>` are inspected by the diff limited to that pathspec, and a whole-tree
+    pathspec from another revision (`git reset clean .`, `git restore -p -s other`) is `G-FILE-02`;
+  - a case variant of an artifact under a lower-case `.aiops/` (`Write .aiops/0001-csv-export/PLAN.md`,
+    `.aiops/0001-CSV-EXPORT/plan.md`) is `G-ART-01`;
+  - `git checkout-index --prefix=$HOME/.ssh/ …` (or `~/bin`, the installed plugin) is judged like a shell write
+    outside the repo (`G-SEC-01`, `G-TOOL-04`, `G-TOOL-02`), with and without `.aiops/`;
+  - the dump scan reads command positions outside quotes only, so quoted text (`echo 'step one; set'`,
+    `git commit -m "fix: handle the (set) case"`, `python3 -c "print(set([1, 2]))"`) passes, while a stuck
+    redirection (`set>/tmp/f`), `time set`, `coproc set`, a case arm, `command -p set`, `sh -c -- set` and wrappers
+    (`nohup`, `nice -n 5`, `timeout 5`, `xargs`) before a dump are `G-ENV-03`;
+  - only a segment that moves HEAD or writes a ref marks refs moved for the rest of the command, so
+    `git reset --hard && git switch main`, `git checkout -- src/app.py && git checkout main` and
+    `git branch -D old && git switch main` pass again (`git switch -C b HEAD~1 && git merge b` stays refused);
+  - main is trusted by the resolved commit of `refs/heads/<main>` or `refs/remotes/origin/<main>`, not by the name,
+    so after `git tag main other`, `git reset --keep main`, `git update-ref HEAD main` and `git merge main` are
+    `G-FILE-06`; `git switch <name>` and `git checkout <name>` read the branch before a tag of that name, as git
+    does. The leftovers (`git bisect`, a case-variant branch ref, `GIT_LITERAL_PATHSPECS`, chained aliases, a `..`
+    pathspec from a subdirectory, Edit/Write into another repo's `.aiops/`, `watch 'ps e'`) are Known gaps for 0027.
 - Docs: `docs/architecture.md` (the threat model and Known gaps), CLAUDE.md rule 3, `defaults/rules` and
   `defaults/rules.md` (G-GATE-06 and G-ENV-02 are staged `every-repo`), `docs/install.md`, and ADRs 0004 and 0005
   (Accepted) say what changed and what stays open.

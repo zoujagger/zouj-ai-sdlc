@@ -1813,10 +1813,39 @@ EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 NEW_BRANCH_OPTS = ("-b", "-B", "-c", "-C", "--create", "--force-create", "--orphan")
 
 
+REFS_DELETED = "deleted"  # an earlier segment only deleted branches other than main (0026 S15)
+
+
 def _main_refs(root):
-    """The refs trusted as main (0026 resolved question 1: the main refs only, no ancestry)."""
+    """The names of the main refs (0026 resolved question 1: the main refs only, no ancestry). A name alone is not
+    trusted: `_main_commits` is (0026 S15, review round 1 M-3)."""
     main = config(root)["main_branch"]
     return {main, f"origin/{main}", f"refs/heads/{main}", f"refs/remotes/origin/{main}"}
+
+
+def _main_commits(root, word):
+    """The commits of `refs/heads/<main>` and `refs/remotes/origin/<main>`: a target is trusted as main when it resolves
+    to one of them, not by its name (0026 S15, review round 1 M-3: after `git tag main other`, `main` names the tag).
+    One strict lookup: a failure or a timeout is G-FAIL-03; a missing ref is simply absent."""
+    main = config(root)["main_branch"]
+    want = (f"refs/heads/{main}", f"refs/remotes/origin/{main}")
+    out = _git_bounded(root, "for-each-ref", "--format=%(refname) %(objectname)", *want, word=word, strict=True)
+    pairs = (line.partition(" ") for line in (out or "").splitlines())
+    return {sha for name, _sep, sha in pairs if name in want}  # exact names: a pattern also matches below a slash
+
+
+def _deletes_branches(sub, rest, root):
+    """True for a `git branch -d|-D|--delete <names>` that deletes local branches other than main and does nothing
+    else (0026 S15, review round 1 M-1): it moves no ref a later main target resolves to, so after it a target spelled
+    as a main ref that resolves to main's commit is still trusted. Anything else in it counts as a moved ref."""
+    if sub != "branch" or not any(a in ("-d", "-D", "--delete") or re.match(r"^-[dDfq]*[dD][dDfq]*$", a) for a in rest):
+        return False
+    names = [a for a in rest if not a.startswith("-")]
+    opts = [a for a in rest if a.startswith("-")]
+    if not names or not all(a in ("--delete", "--force", "--quiet") or re.match(r"^-[dDfq]+$", a) for a in opts):
+        return False
+    main = config(root)["main_branch"].casefold()
+    return not any(n.casefold() in (main, f"refs/heads/{main}") for n in names)
 
 
 def _is_path(root, op, cwd):
@@ -1830,41 +1859,51 @@ def _is_path(root, op, cwd):
 
 
 def _head_target(sub, rest, root, cwd):
-    """(target, why, paths) for a switch/checkout/reset that moves HEAD, the index or the tree to another commit;
-    (None, None, None) for its path forms (judged as today) and for no move. A target the guard can't resolve is
-    `why`. `paths` limits the move to a pathspec (read from git's cwd): `-p` with a revision, `reset <rev> <paths>`
-    (0026 S11). A bare trailing `--` is git's ref form, not a path form (review round 1 H-1)."""
+    """(target, why, paths, sha) for a switch/checkout/reset that moves HEAD, the index or the tree to another commit;
+    all None for its path forms (judged as today) and for no move. A target the guard can't resolve is `why`. `paths`
+    limits the move to a pathspec (read from git's cwd): `-p` with a revision, `reset <rev> <paths>` (0026 S11). A bare
+    trailing `--` is git's ref form, not a path form (review round 1 H-1). `sha` is the commit git moves to: `switch`
+    and `checkout <branch>` read `refs/heads/<name>` first, as git does, so a tag can't stand in for a branch (S15)."""
+    none = None, None, None, None
     if any(a.startswith("--pathspec-from-file") for a in rest):
-        return None, None, None  # the path form
+        return none  # the path form
     patch = sub != "switch" and any(a in ("-p", "--patch") for a in rest)
     paths, dashdash = None, "--" in rest
     if dashdash:
         rest, paths = rest[: rest.index("--")], rest[rest.index("--") + 1 :] or None
         if paths and not (sub == "reset" or patch):
-            return None, None, None  # `checkout [<rev>] -- <paths>`: judged by the tree checks
+            return none  # `checkout [<rev>] -- <paths>`: judged by the tree checks
     ops, vals = _git_operands(sub, ["@{-1}" if a == "-" else a for a in rest])
     new = next((k for k in NEW_BRANCH_OPTS if k in vals), None)
     if new and not ops:  # a new branch at HEAD; `switch --orphan` empties the tree, `checkout --orphan` keeps it
-        return (EMPTY_TREE, None, None) if sub == "switch" and new == "--orphan" else (None, None, None)
+        return (EMPTY_TREE, None, None, EMPTY_TREE) if sub == "switch" and new == "--orphan" else none
     if not ops:
-        return None, None, None  # `git reset`, `git checkout`, `git reset -- <paths>`: HEAD
+        return none  # `git reset`, `git checkout`, `git reset -- <paths>`: HEAD
     if not paths and not new and len(ops) > 1 and sub != "switch":
         if sub != "reset" and not patch:
-            return None, None, None  # `checkout <rev> <paths>`
+            return none  # `checkout <rev> <paths>`
         paths = ops[1:]  # `reset <rev> <paths>`, `checkout -p <rev> <paths>` (or a path list: not a commit below)
     op = ops[0]
     if paths and op in ("HEAD", "@"):
-        return None, None, None  # from HEAD: no other revision
-    if _git_bounded(root, "rev-parse", "-q", "--verify", f"{op}^{{commit}}", word=op) is not None:
-        return op, None, paths  # non-strict: a miss is None, a timeout raises
+        return none  # from HEAD: no other revision
+    sha = None
+    if sub != "reset" and not new and not paths and "@{" not in op:  # `switch x`, `checkout x`: the branch first
+        sha = _git_bounded(root, "rev-parse", "-q", "--verify", f"refs/heads/{op}^{{commit}}", word=op)
+    if sha is None:
+        sha = _git_bounded(root, "rev-parse", "-q", "--verify", f"{op}^{{commit}}", word=op)
+    if sha is not None:
+        return op, None, paths, sha  # non-strict: a miss is None, a timeout raises
     if not new and sub != "switch" and (paths and not dashdash or not paths and _is_path(root, op, cwd)):
-        return None, None, None  # a path list, or an existing or tracked path
+        return none  # a path list, or an existing or tracked path
     if not new and sub != "reset":  # git's DWIM: `checkout x` with only `<remote>/x`
-        out = _git_bounded(root, "for-each-ref", "--format=%(refname)", f"refs/remotes/*/{op}", word=op, strict=True)
-        refs = (out or "").split()
+        out = _git_bounded(
+            root, "for-each-ref", "--format=%(refname) %(objectname)", f"refs/remotes/*/{op}", word=op, strict=True
+        )
+        refs = (out or "").splitlines()
         if len(refs) == 1:
-            return refs[0], None, paths
-    return None, f"`git {sub} {op}` can't be inspected (unknown ref: fetch it first)", None
+            ref, _sep, sha = refs[0].partition(" ")
+            return ref, None, paths, sha
+    return None, f"`git {sub} {op}` can't be inspected (unknown ref: fetch it first)", None, None
 
 
 def _listed_commits(ops, lookup):
@@ -1925,33 +1964,57 @@ def _ref_move(sub, rest, root):
     return True, ops[1], None
 
 
+def _ref_writes(sub, rest):
+    """True for a `symbolic-ref`/`update-ref` that writes or deletes some ref (not a read form): the segments after
+    it can't trust what a ref resolved to before the command ran (0026 S15)."""
+    if "--stdin" in rest or any(a in ("-d", "--delete") for a in rest):
+        return True
+    return len(_git_operands(sub, rest)[0]) >= 2
+
+
 def _moves_head(sub, rest, root):
     """True for the HEAD-moving `symbolic-ref` and `update-ref` forms: locked in states 1-3 (0026 spec correction 1)."""
     return _ref_move(sub, rest, root)[0]
 
 
-def _incoming_head(sub, rest, root, refs_moved, cwd=None):
+def _incoming_head(sub, rest, root, refs_moved, cwd=None, moved=None):
     """Why a switch, checkout <branch>, reset <ref>, revert, `symbolic-ref HEAD <ref>` or `update-ref` of HEAD is
     refused (G-FILE-06, 0026 R-2): the commit it moves HEAD, the index or the tree to (or the reverted change) changes
-    human-owned config or a protected path (lockfiles included, as for merges), and it isn't a main ref (a revert
-    never is). `--soft`, `--mixed`, `--keep`, `--merge` and `--hard` all count. An unresolvable target is refused; a
-    failed or timed-out lookup is G-FAIL-03 (`_git_bounded`). None if fine."""
+    human-owned config or a protected path (lockfiles included, as for merges), and it doesn't resolve to main's commit
+    (a revert never counts as main). `--soft`, `--mixed`, `--keep`, `--merge` and `--hard` all count. An unresolvable
+    target is refused; a failed or timed-out lookup is G-FAIL-03 (`_git_bounded`). None if fine. `moved` (a list)
+    gets True when this segment moves HEAD or writes a ref, so the segments after it can't be inspected (0026 S15:
+    not for a path form, a bare reset or checkout, or a new branch at HEAD)."""
+    mark = moved.append if moved is not None else (lambda _x: None)
     if sub == "revert":
+        mark(True)
         return _incoming_revert(rest, root, refs_moved)
     if sub in ("symbolic-ref", "update-ref"):
+        if _ref_writes(sub, rest):
+            mark(True)
         moves, new, why = _ref_move(sub, rest, root)
         if why or not moves:
             return why
         target, paths = new, None
-        if _git_bounded(root, "rev-parse", "-q", "--verify", f"{new}^{{commit}}", word=new) is None:
+        sha = _git_bounded(root, "rev-parse", "-q", "--verify", f"{new}^{{commit}}", word=new)
+        if sha is None:
             target, why = None, f"`git {sub} {new}` can't be inspected (unknown ref: fetch it first)"
     elif sub in ("switch", "checkout", "reset"):
-        target, why, paths = _head_target(sub, rest, root, cwd or root)
+        target, why, paths, sha = _head_target(sub, rest, root, cwd or root)
+        if target is not None or why:
+            mark(True)
     else:
         return None
     if refs_moved and (target or why):
+        if (  # only branches other than main were deleted: a main ref still resolves as it did (0026 S15, M-1)
+            refs_moved == REFS_DELETED
+            and not why
+            and target in _main_refs(root)
+            and sha in _main_commits(root, target)
+        ):
+            return None
         return f"an earlier part of this command moves a ref, so `git {sub}` can't be inspected before it runs"
-    if why or target is None or target in _main_refs(root):
+    if why or target is None:
         return why
     out = _git_bounded(  # a pathspec is read from git's cwd; the names come back relative to the top
         cwd or root if paths else root,
@@ -1960,24 +2023,27 @@ def _incoming_head(sub, rest, root, refs_moved, cwd=None):
         "--name-only",
         "--no-renames",
         "HEAD",
-        target,
+        sha,  # the commit git moves to, not the name: a tag `main` resolves before the branch (0026 S15)
         "--",
         *(paths or ()),
         word=target,
         strict=True,
     )
     hit = _incoming_problem(root, [p for p in (out or "").split("\0") if p])
+    if not hit or sha in _main_commits(root, target):  # main, by its commit (0026 S15, review round 1 M-3)
+        return None
     shown = "--orphan" if target == EMPTY_TREE else target
-    return f"`git {sub} {shown}` would bring in '{hit}', which is human-owned or protected" if hit else None
+    return f"`git {sub} {shown}` would bring in '{hit}', which is human-owned or protected"
 
 
-def _incoming_git(sub, rest, root, on_main, args=(), refs_moved=False, cwd=None):
+def _incoming_git(sub, rest, root, on_main, args=(), refs_moved=False, cwd=None, moved=None):
     """Why a stash pop/apply, merge, rebase, cherry-pick or pull is refused (G-FILE-06): it would bring in
     human-owned config or a protected path from somewhere a human didn't merge. The main branch (and origin/<main>)
-    is trusted; intent folders (approval commits) always pass. Every operand is inspected. None if fine. A HEAD
-    mover (switch, checkout, reset, …) is judged by `_incoming_head` (0026 R-2)."""
+    is trusted when the name resolves to its commit (0026 S15); intent folders (approval commits) always pass. Every
+    operand is inspected. None if fine. A HEAD mover (switch, checkout, reset, …) is judged by `_incoming_head`
+    (0026 R-2), which reports into `moved`."""
     if sub in HEAD_MOVERS:
-        return _incoming_head(sub, rest, root, refs_moved, cwd)
+        return _incoming_head(sub, rest, root, refs_moved, cwd, moved)
     main = config(root)["main_branch"]
     trusted = _main_refs(root)
     if any(a in ("--abort", "--continue", "--skip", "--quit") for a in rest):
@@ -2014,8 +2080,10 @@ def _incoming_git(sub, rest, root, on_main, args=(), refs_moved=False, cwd=None)
                 return None  # no upstream: git refuses on its own
             refs = ["@{u}"]
         for n, ref in enumerate(refs):
-            if ref in trusted:
-                continue
+            if ref in trusted:  # by the commit it resolves to, not the name: a tag `main` comes first (0026 S15)
+                sha = _git_bounded(root, "rev-parse", "-q", "--verify", f"{ref}^{{commit}}", word=ref)
+                if sha is not None and sha in _main_commits(root, ref):
+                    continue
             paths = _git_paths(root, "diff", "-z", "--name-only", f"HEAD...{ref}")
             if paths is not None and sub == "rebase" and n == 1:  # `rebase <upstream> <branch>` checks out <branch>
                 more = _git_paths(root, "diff", "-z", "--name-only", "HEAD", ref)
@@ -2719,10 +2787,11 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
     of signing keys, and nesting."""
     assigned = {}
     dirstack, links, written, refs_moved, sticky_config_env, opaque = [], {}, set(), False, False, False
-    tar_env, seen_segment, head_moved = False, False, False
+    tar_env, seen_segment, head_moved, refs_deleted = False, False, False, False
     start_cwd = cwd
     for words, redirs in scoped_segments(tokenize(PWD_RE.sub(lambda _m: shlex.quote(str(cwd)), cmd))):
         refs_moved |= head_moved  # a switch, checkout or reset in an earlier segment moved HEAD (0026 S2)
+        head_moved = False  # set again only by a segment that moves one (0026 S15)
         if redirs is None:  # subshell scopes are not applied: cd and assignments persist, as on main (a `)`
             if words == RESET:  # bash keeps inside a word fooled every scoped reading; 0005 review round 9).
                 cwd, dirstack, assigned, links = start_cwd, [], {}, {}  # A new reading starts afresh: state that
@@ -2806,8 +2875,10 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                 gsub == "stash" and grest[:1] in (["pop"], ["apply"], ["branch"])
             )
             inspected |= gsub in HEAD_MOVERS  # judged on their own, then a moved ref for later segments (0026 S2)
-            head_moved |= gsub in HEAD_MOVERS
-            if not inspected:  # any git command outside the read-only set may move a ref a later merge relies on
+            head_moved = gsub in HEAD_MOVERS  # until the inspection below finds no move (0026 S15)
+            if not inspected and _deletes_branches(gsub, grest, root):
+                refs_deleted = True  # `git branch -D old`: a main ref still resolves as it did (0026 S15)
+            elif not inspected:  # any git command outside the read-only set may move a ref a later merge relies on
                 refs_moved |= (
                     gsub not in GIT_READONLY_SUBS
                     or (gsub == "fetch" and any(":" in a for a in grest))
@@ -3045,7 +3116,11 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
             )
         if name == "git":
             sub, rest, gcwd = _git_sub(args, cwd)
-            why = _incoming_git(sub, rest, root, on_main, args, refs_moved or opaque, gcwd)
+            seg_moved = []
+            earlier = refs_moved or opaque or (REFS_DELETED if refs_deleted else False)
+            why = _incoming_git(sub, rest, root, on_main, args, earlier, gcwd, seg_moved)
+            if sub in HEAD_MOVERS:
+                head_moved = bool(seg_moved)  # a path form, a bare reset or a new branch at HEAD moves nothing
             rest = _norm_git_config(rest) if sub == "config" else rest
             if why:
                 return _block(
