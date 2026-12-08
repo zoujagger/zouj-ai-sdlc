@@ -2694,11 +2694,69 @@ def _short_flags(a, letter):
     return a.startswith("-") and not a.startswith("--") and letter in a[1:]
 
 
-def _plumbing_targets(sub, rest):
-    """(paths, whole, opaque) a plumbing command stages or writes (0026 R-1): the path words it names (relative to
-    git's directory), `whole` when it writes any path of the index or tree (`checkout-index -a`, `read-tree -u`,
-    `update-index -g`), `opaque` when it reads its paths from input (`--stdin`, `--index-info`, `--stdin-paths`).
-    A read-only form (`--refresh`, `hash-object` without `-w`, `read-tree` without `-u`) names nothing."""
+def _git_top(gcwd):
+    """The work-tree top git finds from `gcwd`: the nearest directory, lexically upward, holding `.git` (a directory
+    or a worktree's file); `gcwd` itself when there is none (0026 S18)."""
+    d = Path(os.path.normpath(str(gcwd)))
+    for c in (d, *d.parents):
+        if (c / ".git").exists():
+            return c
+    return d
+
+
+def _index_path(word, gcwd, top):
+    """`word` as git reads a path argument: from git's directory `gcwd`, as a path relative to the work-tree top
+    (lexical, as git's own prefixing is). A word starting with `~` or `$` is left as it is (0026 S18)."""
+    if word.startswith(("~", "$")):
+        return word
+    full = os.path.normpath(os.path.join(str(gcwd), word))
+    return os.path.relpath(full, str(top))
+
+
+def _checkout_index_args(rest):
+    """(prefix, names, whole, opaque) of a `checkout-index` command line."""
+    prefix, names, whole, opaque, i = "", [], False, False, 0
+    while i < len(rest):
+        a = rest[i]
+        if a == "--":
+            names.extend(rest[i + 1 :])
+            break
+        if a in ("--prefix", "--stage") and i + 1 < len(rest):
+            prefix = rest[i + 1] if a == "--prefix" else prefix
+            i += 2
+            continue
+        if a.startswith("--prefix="):
+            prefix = a.split("=", 1)[1]
+        elif a == "--stdin":
+            opaque = True
+        elif a == "--all" or _short_flags(a, "a"):
+            whole = True
+        elif not a.startswith("-"):
+            names.append(a)
+        i += 1
+    return prefix, names, whole, opaque
+
+
+def _prefix_dir(prefix):
+    """The directory an unnamed `checkout-index --prefix` write (`-a`, `--stdin`) lands in, relative to the work-tree
+    top: the prefix up to its last `/` (`.` when it has none, `/` for a root-level one); None for no prefix, which
+    writes inside the work tree. It is judged as `<dir>/*` (anything under it, with no glob expansion: secret
+    material, a toolchain directory) and as the directory itself (home, or a directory above a toolchain one)
+    (0026 S18, N-6)."""
+    if not prefix:
+        return None
+    return (prefix[: prefix.rfind("/")] or "/") if "/" in prefix else "."
+
+
+def _plumbing_targets(sub, rest, gcwd=".", top=None):
+    """(paths, whole, opaque) a plumbing command stages or writes (0026 R-1): the paths it names, relative to the
+    work-tree top `top` (or absolute) as git reads them (0026 S18): `update-index`/`hash-object` path arguments from
+    git's directory `gcwd`, `--cacheinfo` paths from the top, and a `checkout-index` name from `gcwd` to its index
+    path, written to `<prefix><index path>` from the top. `whole` when it writes any path of the index or tree
+    (`checkout-index -a`, `read-tree -u`, `update-index -g`), `opaque` when it reads its paths from input
+    (`--stdin`, `--index-info`, `--stdin-paths`). A read-only form (`--refresh`, `hash-object` without `-w`,
+    `read-tree` without `-u`) names nothing."""
+    top = gcwd if top is None else top
     paths, whole, opaque = [], False, False
     if sub == "read-tree":
         return [], any(a == "-u" or _short_flags(a, "u") for a in rest if a != "--"), False
@@ -2719,33 +2777,16 @@ def _plumbing_targets(sub, rest):
             elif not a.startswith("-"):
                 paths.append(a)
             i += 1
+        paths = [_index_path(w, gcwd, top) for w in paths]
         return (paths, False, opaque) if write else ([], False, False)
     if sub == "checkout-index":
-        prefix, names, i = "", [], 0
-        while i < len(rest):
-            a = rest[i]
-            if a == "--":
-                names.extend(rest[i + 1 :])
-                break
-            if a in ("--prefix", "--stage") and i + 1 < len(rest):
-                prefix = rest[i + 1] if a == "--prefix" else prefix
-                i += 2
-                continue
-            if a.startswith("--prefix="):
-                prefix = a.split("=", 1)[1]
-            elif a == "--stdin":
-                opaque = True
-            elif a == "--all" or _short_flags(a, "a"):
-                whole = True
-            elif not a.startswith("-"):
-                names.append(a)
-            i += 1
-        return [prefix + n for n in names], whole, opaque
-    i = 0  # update-index
+        prefix, names, whole, opaque = _checkout_index_args(rest)
+        return [prefix + _index_path(n, gcwd, top) for n in names], whole, opaque
+    i = 0  # update-index: a path argument is read from git's directory, a `--cacheinfo` path from the top
     while i < len(rest):
         a = rest[i]
         if a == "--":
-            paths.extend(rest[i + 1 :])
+            paths.extend(_index_path(w, gcwd, top) for w in rest[i + 1 :])
             break
         if a == "--index-version":
             i += 2
@@ -2764,7 +2805,7 @@ def _plumbing_targets(sub, rest):
                 i += 4
             continue
         elif not a.startswith("-"):
-            paths.append(a)
+            paths.append(_index_path(a, gcwd, top))
         i += 1
     return paths, whole, opaque
 
@@ -3093,12 +3134,17 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                 )
         if name == "git":  # `checkout-index --prefix` writes where its prefix says, in every repo (0026 S13, H-3)
             sub, rest, gcwd = _git_sub(args, cwd)
-            if sub == "checkout-index":
-                for t in (
-                    e for w in _plumbing_targets(sub, rest)[0] for e in _expand(_via_links(w, gcwd, links), gcwd)
-                ):
+            if sub == "checkout-index":  # written as `<top>/<prefix><index path>` (0026 S18, N-4)
+                top = _git_top(gcwd)
+                ppaths, pwhole, popaque = _plumbing_targets(sub, rest, gcwd, top)
+                ci_targets = [e for w in ppaths for e in _expand(_via_links(w, top, links), top)]
+                if pwhole or popaque:  # nothing named: the prefix directory itself is judged (0026 S18, N-6)
+                    pdir = _prefix_dir(_checkout_index_args(rest)[0])
+                    for e in _expand(_via_links(pdir, top, links), top) if pdir else ():
+                        ci_targets += [e.rstrip("/") + "/*", e]  # anything under it, then the directory itself
+                for t in ci_targets:
                     secret_scan._check_time(_deadline(), t)  # per target, after its walk, as the shell targets
-                    msg = _write_safety_problem(t, words, gcwd, root, gates)[0]
+                    msg = _write_safety_problem(t, words, top, root, gates)[0]
                     if msg:
                         return msg
         if not gates:
@@ -3177,7 +3223,8 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                     return msg
             plumbing_rels = []
             if sub in PLUMBING:  # judged like the porcelain it bypasses (0026 R-1)
-                ppaths, whole, popaque = _plumbing_targets(sub, rest)
+                top = _git_top(gcwd)  # paths as git reads them, from the work-tree top (0026 S18, N-4)
+                ppaths, whole, popaque = _plumbing_targets(sub, rest, gcwd, top)
                 if whole or popaque:
                     return _block(
                         "G-ART-08",
@@ -3187,7 +3234,7 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                         "name the paths through porcelain: `git restore <path>` for files, `git switch <branch>` "
                         "for a tree.",
                     )
-                plumbing_rels = [r for r in (_rel(root, p, gcwd) for p in ppaths) if r]
+                plumbing_rels = [r for r in (_rel(root, p, top) for p in ppaths) if r]
                 msg = _tree_write_problem(sub, plumbing_rels, root, "stage or write")
                 if msg:
                     return msg
