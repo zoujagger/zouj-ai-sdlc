@@ -80,6 +80,29 @@ filesystem folding beyond `casefold()`) is listed in the Known gaps of `docs/arc
     `G-FILE-06`; `git switch <name>` and `git checkout <name>` read the branch before a tag of that name, as git
     does. The leftovers (`git bisect`, a case-variant branch ref, `GIT_LITERAL_PATHSPECS`, chained aliases, a `..`
     pathspec from a subdirectory, Edit/Write into another repo's `.aiops/`, `watch 'ps e'`) are Known gaps for 0027.
+- **Review round 2 fixes** (S16-S20), each stricter than the first cut:
+  - a force-create of an existing branch (`git switch -C side`, `git checkout -B side`, `--force-create`) counts as a
+    ref move, so a revert or reset of that branch later in the same command is refused (`G-FILE-06`);
+  - the dump scan reads the raw command, so a dump on its own line (`true` then `set` on the next) is `G-ENV-03`,
+    the bodies of quoted heredocs (`git commit -m "$(cat <<'EOF' …)"`) are skipped, and `se\t`, `expor\t -p` are
+    read as bash reads them;
+  - plumbing paths are resolved from the work-tree top, as git resolves them (`cd src && git checkout-index
+    --prefix=.aiops/ ../config.json` is `G-ART-08`), and the prefix of `checkout-index -a`/`--stdin` is judged
+    itself (`--prefix=$HOME/.ssh/` is `G-SEC-01`, with and without `.aiops/`);
+  - an abbreviated long option is read as its full spelling, as git reads it (`git switch --force-c clean other`,
+    `git checkout-index --pre=$HOME/.ssh/`), and an ambiguous prefix of an option that takes a value or reads input
+    is refused ("can't tell which option");
+  - main's refs and replace refs are read-only to the agent (`G-FILE-06`): a write whose destination is
+    `refs/heads/main`, `refs/remotes/origin/main` (for the configured main branch) or `refs/replace/*`
+    (`git update-ref`, `git symbolic-ref`, `git branch -f|-M|-m|-C|-c` onto main, `git switch -C main`, a `fetch` or
+    `push` refspec, `--refmap` or `-c remote.*.fetch` with such a destination, `git fetch --stdin`), any
+    `git replace` but its read forms, and `GIT_REPLACE_REF_BASE` are refused, with the procedure "ask the human to
+    move main; merge or fetch from the remote instead". `git fetch`, `git fetch origin`, `git fetch origin main` and
+    branch operations on other branches pass as before. The guard's own git reads objects as they are
+    (`GIT_NO_REPLACE_OBJECTS=1`) and drops `GIT_LITERAL_PATHSPECS`, `GIT_GLOB_PATHSPECS`, `GIT_NOGLOB_PATHSPECS` and
+    `GIT_ICASE_PATHSPECS` from its environment. The leftovers (whole-tree pathspecs such as `.//` and `"$PWD"`,
+    Windows trailing dots and 8.3 names, dump wrappers such as `setsid` and `readonly -p`, git writers with an output
+    path such as `git diff --output=` and `git merge-file`, `git remote set-url origin`) are Known gaps for 0027.
 - Docs: `docs/architecture.md` (the threat model and Known gaps), CLAUDE.md rule 3, `defaults/rules` and
   `defaults/rules.md` (G-GATE-06 and G-ENV-02 are staged `every-repo`), `docs/install.md`, and ADRs 0004 and 0005
   (Accepted) say what changed and what stays open.

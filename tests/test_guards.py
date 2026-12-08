@@ -3382,7 +3382,9 @@ class HeadMoves(Incoming):
         real, seen = subprocess.run, []
 
         def recording(args, *a, **kw):
-            if list(args)[:1] == [guards.GIT]:
+            import sys
+
+            if sys._getframe(1).f_code.co_name == "_git_bounded":  # the guard's bounded lookups (machine.git is 0027's)
                 seen.append(kw.get("env"))
             return real(args, *a, **kw)
 

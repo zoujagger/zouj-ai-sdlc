@@ -1083,6 +1083,29 @@ GIT_LONG_OPTS = {
         "no-pathspec-from-file no-progress no-quiet no-recurse-submodules no-source no-staged no-worktree ours "
         "overlay patch pathspec-file-nul pathspec-from-file= progress quiet recurse-submodules source= staged theirs "
         "unified= worktree",
+        "branch": "abbrev all color column contains copy create-reflog delete edit-description force format= "
+        "ignore-case list merged move no-abbrev no-color no-column no-contains no-copy no-create-reflog no-delete "
+        "no-edit-description no-force no-format no-ignore-case no-list no-merged no-move no-omit-empty no-points-at "
+        "no-quiet no-recurse-submodules no-set-upstream no-set-upstream-to no-show-current no-sort no-track "
+        "no-unset-upstream no-verbose omit-empty points-at= quiet recurse-submodules remotes set-upstream "
+        "set-upstream-to= show-current sort= track unset-upstream verbose with without",  # 0026 S20
+        "fetch": "all append atomic auto-gc auto-maintenance deepen= depth= dry-run filter= force ipv4 ipv6 jobs= keep "
+        "multiple negotiate-only negotiation-tip= no-all no-append no-atomic no-auto-gc no-auto-maintenance no-deepen "
+        "no-depth no-dry-run no-filter no-force no-jobs no-keep no-multiple no-negotiate-only no-negotiation-tip "
+        "no-porcelain no-prefetch no-progress no-prune no-prune-tags no-quiet no-recurse-submodules "
+        "no-recurse-submodules-default no-server-option no-set-upstream no-shallow-exclude no-shallow-since "
+        "no-show-forced-updates no-stdin no-submodule-prefix no-tags no-update-head-ok no-update-shallow "
+        "no-upload-pack no-verbose no-write-commit-graph no-write-fetch-head porcelain prefetch progress prune "
+        "prune-tags quiet recurse-submodules recurse-submodules-default= refetch refmap= server-option= set-upstream "
+        "shallow-exclude= shallow-since= show-forced-updates stdin submodule-prefix= tags unshallow update-head-ok "
+        "update-shallow upload-pack= verbose write-commit-graph write-fetch-head",
+        "push": "all atomic branches delete dry-run exec= follow-tags force force-if-includes force-with-lease ipv4 "
+        "ipv6 mirror no-all no-atomic no-branches no-delete no-dry-run no-exec no-follow-tags no-force "
+        "no-force-if-includes no-force-with-lease no-mirror no-porcelain no-progress no-prune no-push-option no-quiet "
+        "no-receive-pack no-recurse-submodules no-repo no-set-upstream no-signed no-tags no-thin no-verbose no-verify "
+        "porcelain progress prune push-option= quiet receive-pack= recurse-submodules= repo= set-upstream signed tags "
+        "thin verbose verify",
+        "replace": "convert-graft-file delete edit force format= graft list no-force no-format no-raw raw",
     }.items()
 }
 GIT_INPUT_OPTS = {"stdin", "stdin-paths", "index-info", "pathspec-from-file"}  # they read paths or refs from input
@@ -1095,6 +1118,9 @@ GIT_SHORT_VALUES = {  # short options whose value may be the next word, so it is
     "reset": "U",
     "revert": "mX",
     "restore": "sU",
+    "branch": "u",  # 0026 S20
+    "fetch": "jo",
+    "push": "o",
 }
 
 
@@ -1796,6 +1822,12 @@ GIT_VALUE_OPTS = {  # options whose value is the next word (0005 review round 1:
     "revert": {"-m", "--mainline", "-X", "--strategy", "--strategy-option", "--cleanup"},  # 0026 S3
     "update-ref": {"-m"},
     "symbolic-ref": {"-m"},
+    "branch": {"-u", "--set-upstream-to", "--format", "--sort", "--points-at"},  # 0026 S20
+    "fetch": {"-j", "--jobs", "-o", "--server-option", "--depth", "--deepen", "--shallow-since", "--shallow-exclude",
+              "--refmap", "--upload-pack", "--negotiation-tip", "--filter", "--recurse-submodules-default",
+              "--submodule-prefix"},  # fmt: skip
+    "push": {"-o", "--push-option", "--repo", "--receive-pack", "--exec", "--recurse-submodules"},
+    "replace": {"--format"},
 }
 
 
@@ -1946,6 +1978,106 @@ def _main_commits(root, word):
     out = _git_bounded(root, "for-each-ref", "--format=%(refname) %(objectname)", *want, word=word, strict=True)
     pairs = (line.partition(" ") for line in (out or "").splitlines())
     return {sha for name, _sep, sha in pairs if name in want}  # exact names: a pattern also matches below a slash
+
+
+REPLACE_REFS = "refs/replace/"
+BRANCH_LIST_OPTS = {"-l", "--list", "--contains", "--no-contains", "--merged", "--no-merged", "--points-at", "--with",
+                    "--without", "--show-current", "--edit-description", "--unset-upstream", "-u",
+                    "--set-upstream-to"}  # fmt: skip
+
+
+def _hits_main_ref(root, ref):
+    """True when writing `ref` (a refspec destination, a branch or a ref name) could write `refs/heads/<main>`,
+    `refs/remotes/origin/<main>` or a replace ref (0026 S20, review round 2 M-8). A short name is read every way git
+    may complete it (`main`, `heads/main`, `origin/main`), case-folded (one loose ref file on a case-insensitive
+    filesystem); a `*` pattern counts when it can match one of them."""
+    main = config(root)["main_branch"]
+    mains = (f"refs/heads/{main}".casefold(), f"refs/remotes/origin/{main}".casefold())
+    r = ref.lstrip("+").casefold()
+    forms = {r} if r.startswith("refs/") else {r, f"refs/{r}", f"refs/heads/{r}", f"refs/remotes/{r}"}
+    for f in forms:
+        if "*" not in f:
+            if f in mains or f.startswith(REPLACE_REFS):
+                return True
+            continue
+        pat = re.compile(".*".join(re.escape(part) for part in f.split("*")), re.S)
+        pre = f.split("*", 1)[0]
+        if any(pat.fullmatch(m) for m in mains) or REPLACE_REFS.startswith(pre) or pre.startswith(REPLACE_REFS):
+            return True
+    return False
+
+
+def _git_flags(rest):
+    """The options of a subcommand's words, a short cluster split into its letters (`-fq` → `-f`, `-q`), up to `--`."""
+    flags = set()
+    for a in rest:
+        if a in ("--", "--end-of-options"):
+            break
+        if a.startswith("--"):
+            flags.add(a.split("=", 1)[0])
+        elif a.startswith("-") and len(a) > 1:
+            flags |= {f"-{ch}" for ch in a[1:]}
+    return flags
+
+
+def _ref_destinations(sub, rest, args=()):
+    """(refs a git command writes, why it can't be inspected) for the commands that can write a main ref or a replace
+    ref (0026 S20): `update-ref`/`symbolic-ref` (their ref), `branch` (create, `-f`, `-m|-M|-c|-C`: the new name),
+    `switch -c|-C`/`checkout -b|-B` (the new branch), and the destinations of `fetch`/`push` refspecs (with
+    `--refmap` and `-c remote.*.fetch`). `fetch --stdin` reads its refspecs from input."""
+    ops, vals = _git_operands(sub, rest)
+    if sub in ("update-ref", "symbolic-ref"):
+        return (ops[:1] if len(ops) >= 2 or any(a in ("-d", "--delete") for a in rest) else []), None
+    if sub in ("switch", "checkout"):
+        return [vals[o] for o in NEW_BRANCH_OPTS if o in vals], None
+    if sub == "branch":
+        flags = _git_flags(rest)
+        if flags & {"-d", "-D", "--delete"} or flags & BRANCH_LIST_OPTS or not ops:
+            return [], None
+        if flags & {"-m", "-M", "-c", "-C", "--move", "--copy"}:
+            return ops[-1:], None
+        return ops[:1], None
+    if sub not in ("fetch", "push"):
+        return [], None
+    if sub == "fetch" and "--stdin" in rest:
+        return [], "`git fetch --stdin` reads its refspecs from input, so their destinations can't be inspected"
+    specs = [] if sub == "fetch" and any(a in ("--all", "--multiple") for a in rest) else ops[1:]
+    specs += [a.split("=", 1)[1] for a in rest if a.startswith("--refmap=")]
+    specs += [rest[i + 1] for i, a in enumerate(rest[:-1]) if a == "--refmap"]
+    if sub == "fetch":
+        specs += [
+            args[i + 1].split("=", 1)[1]
+            for i, a in enumerate(args[:-1])
+            if a == "-c" and re.match(r"^remote\.[^=]+\.fetch=", args[i + 1], re.I)
+        ]
+    return [s.split(":", 1)[1] for s in specs if ":" in s and not s.startswith("^")], None
+
+
+def _main_ref_write(sub, rest, root, args=()):
+    """Why a git command is refused for writing a main ref or a replace ref (G-FILE-06, 0026 S20, review round 2 M-8):
+    main is trusted by the commit `refs/heads/<main>` and `refs/remotes/origin/<main>` point to, and a replace ref
+    changes what any object reads as, so the agent writes neither. `git replace` is refused but for its read forms
+    (bare, `-l`/`--list`, `--format`). None if fine."""
+    if sub == "replace":
+        flags = _git_flags(rest)
+        ops = _git_operands(sub, rest)[0]
+        reads = {"-l", "--list", "--format"}
+        if flags <= reads and (not ops or flags & {"-l", "--list"}):
+            return None
+        return "`git replace` writes a ref under refs/replace/, which changes what an object reads as"
+    dests, why = _ref_destinations(sub, rest, args)
+    if why:
+        return why
+    hit = next((d for d in dests if _hits_main_ref(root, d)), None)
+    if hit is None:
+        return None
+    main = config(root)["main_branch"]
+    if "refs/replace" in hit.casefold() or hit.casefold().startswith("replace/"):
+        return f"`git {sub}` writes '{hit}' under refs/replace/, which changes what an object reads as"
+    return (
+        f"`git {sub}` writes '{hit}' (refs/heads/{main} or refs/remotes/origin/{main}), and main is trusted by the "
+        "commit those refs point to"
+    )
 
 
 def _deletes_branches(sub, rest, root):
@@ -2619,6 +2751,18 @@ def _find_name_filters(args):
 GIT_FAILED = "a failed git lookup"
 
 
+PATHSPEC_ENV = ("GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS")
+
+
+def _git_env():
+    """The environment of the guard's own git (0026 S20, review round 2 M-8 and LOW): objects are read as they are, not
+    through replace refs (`GIT_NO_REPLACE_OBJECTS=1`), and the pathspec-reading variables are dropped, so the guard's
+    `:(icase)` pathspecs are read as magic whatever the hook's environment holds."""
+    env = {k: v for k, v in os.environ.items() if k not in PATHSPEC_ENV}
+    env["GIT_NO_REPLACE_OBJECTS"] = "1"
+    return env
+
+
 def _git_bounded(root, *args, word="git", strict=False):
     """stdout of `git args` in root under the call's deadline (0025 R-1): the time left is git's timeout (10 s outside a
     call, as machine.git), and running out raises ScanBounded naming `word`. Any other failure is None, machine.git's
@@ -2629,7 +2773,7 @@ def _git_bounded(root, *args, word="git", strict=False):
     if left <= 0:
         raise errors.ScanBounded(word, secret_scan.TIME_LIMIT)
     try:
-        r = subprocess.run([GIT, *args], cwd=root, capture_output=True, text=True, timeout=left)
+        r = subprocess.run([GIT, *args], cwd=root, capture_output=True, text=True, timeout=left, env=_git_env())
     except subprocess.TimeoutExpired:
         raise errors.ScanBounded(word, secret_scan.TIME_LIMIT) from None
     except OSError:
@@ -2961,6 +3105,7 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
     assigned = {}
     dirstack, links, written, refs_moved, sticky_config_env, opaque = [], {}, set(), False, False, False
     tar_env, seen_segment, head_moved, refs_deleted = False, False, False, False
+    replace_env = False  # GIT_REPLACE_REF_BASE, in this segment or an earlier one (0026 S20)
     start_cwd = cwd
     for words, redirs in scoped_segments(tokenize(PWD_RE.sub(lambda _m: shlex.quote(str(cwd)), cmd))):
         refs_moved |= head_moved  # a switch, checkout or reset in an earlier segment moved HEAD (0026 S2)
@@ -2994,6 +3139,7 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
         words, redirs = ([substituted(w) for w in ws] for ws in (words, redirs))
         extra_targets, prior_written = [], set(written)  # only earlier segments count for time of check
         seg_tar_env = any(w.startswith("TAR_OPTIONS=") for w in words)
+        replace_env |= any(w.startswith("GIT_REPLACE_REF_BASE=") for w in words)
         for w in words:  # GIT_EDITOR=… git commit: the variable runs a command
             m = re.match(
                 r"^(GIT_EDITOR|GIT_SEQUENCE_EDITOR|GIT_PAGER|GIT_SSH_COMMAND|GIT_EXTERNAL_DIFF|GIT_ASKPASS|"
@@ -3297,6 +3443,20 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
             msg = _ambiguous_option(sub, rest)  # before any parser reads its options (0026 S19)
             if msg:
                 return msg
+            if replace_env:  # git would read other refs as replacements (0026 S20, review round 2 M-8)
+                return _block(
+                    "G-FILE-06",
+                    "GIT_REPLACE_REF_BASE makes git read other refs as object replacements, so what a commit holds "
+                    "can't be inspected.",
+                    "unset GIT_REPLACE_REF_BASE; ask the human to move main; merge or fetch from the remote instead.",
+                )
+            why = _main_ref_write(sub, rest, root, args)
+            if why:
+                return _block(
+                    "G-FILE-06",
+                    f"{why}.",
+                    "ask the human to move main; merge or fetch from the remote instead.",
+                )
             seg_moved = []
             earlier = refs_moved or opaque or (REFS_DELETED if refs_deleted else False)
             why = _incoming_git(sub, rest, root, on_main, args, earlier, gcwd, seg_moved)
