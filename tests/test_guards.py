@@ -3433,6 +3433,73 @@ class Plumbing(Incoming):
                 self.assertBlocked(cmd, rid)
         self.assertAllowed("git -c alias.ui=update-index ui --refresh")
         self.assertAllowed(f"git update-index --index-version 4 --cacheinfo 100644,{self.sha},src/app.py")
+        # 0026 S13 (H-3): a prefix outside the repo is judged like a shell write target there (a fake home)
+        home = self.fake_home()
+        for cmd, rid in self.PREFIX_OUTSIDE:
+            cmd = cmd.format(plugin=ROOT)
+            with self.subTest(cmd=cmd):
+                r = self.hook(
+                    "pre-bash",
+                    self.hook_input("Bash", command=cmd),
+                    env={"CLAUDE_PROJECT_DIR": str(self.root), "HOME": str(home)},
+                )
+                self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
+                self.assertIn(f"[{rid}]", r.stderr, cmd)
+                self.assertIn("Procedure:", r.stderr, cmd)
+        for cmd in ("git checkout-index -f --prefix=../elsewhere/ src/app.py", "cp src/app.py ../elsewhere/"):
+            with self.subTest(cmd=cmd):
+                r = self.hook(
+                    "pre-bash",
+                    self.hook_input("Bash", command=cmd),
+                    env={"CLAUDE_PROJECT_DIR": str(self.root), "HOME": str(home)},
+                )
+                self.assertEqual(r.returncode, 0, f"{cmd}: {r.stderr}")
+
+    # 0026 S13 (H-3): `checkout-index --prefix` outside the repo; `{plugin}` is the installed plugin's directory
+    PREFIX_OUTSIDE = (
+        ("git checkout-index -f --prefix=$HOME/.ssh/ src/app.py", "G-SEC-01"),
+        ("git checkout-index -f --prefix=$HOME/bin/ src/app.py", "G-TOOL-04"),
+        ("git checkout-index -f --prefix={plugin}/ src/app.py", "G-TOOL-02"),
+    )
+
+    def fake_home(self):
+        import shutil
+
+        home = self.root.parent / f"{self.root.name}.home"
+        self.addCleanup(shutil.rmtree, home, True)
+        home.mkdir(exist_ok=True)
+        return home
+
+    def test_prefix_without_aiops(self):
+        """0026 S13 (H-3): the same prefixes from a git repo without .aiops/, through hooks/engine.sh: the safety
+        checks run in every repo."""
+        import shutil
+        import subprocess
+
+        home = self.fake_home()
+        plain = self.root.parent / f"{self.root.name}.plain"
+        self.addCleanup(shutil.rmtree, plain, True)
+        (plain / "src").mkdir(parents=True)
+        (plain / "src" / "app.py").write_text("x = 1\n")
+        git(plain, "init", "-q", "-b", "main")
+        git(plain, "add", "-A")
+        self.assertFalse((plain / ".aiops").exists())
+        env = {**self.env, "CLAUDE_PROJECT_DIR": str(plain), "CLAUDE_PLUGIN_ROOT": str(ROOT), "HOME": str(home)}
+        for cmd, rid in self.PREFIX_OUTSIDE:
+            cmd = cmd.format(plugin=ROOT)
+            with self.subTest(cmd=cmd):
+                payload = {**self.hook_input("Bash", command=cmd), "cwd": str(plain)}
+                r = subprocess.run(
+                    [str(ROOT / "hooks" / "engine.sh"), "pre-bash"],
+                    capture_output=True,
+                    text=True,
+                    input=json.dumps(payload),
+                    env=env,
+                    cwd=plain,
+                )
+                self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
+                self.assertIn(f"[{rid}]", r.stderr, cmd)
+                self.assertIn("Procedure:", r.stderr, cmd)
 
     def test_lock(self):
         with (self.d / "intent.md").open("a") as f:
