@@ -1828,6 +1828,7 @@ GIT_VALUE_OPTS = {  # options whose value is the next word (0005 review round 1:
               "--submodule-prefix"},  # fmt: skip
     "push": {"-o", "--push-option", "--repo", "--receive-pack", "--exec", "--recurse-submodules"},
     "replace": {"--format"},
+    "worktree": {"-b", "-B", "--reason"},  # 0026 S21
 }
 
 
@@ -2020,37 +2021,97 @@ def _git_flags(rest):
     return flags
 
 
+def _long_is(word, full):
+    """True if word spells the long option `full`, or a prefix of it git reads as it (the caller knows it unique)."""
+    name = word.split("=", 1)[0]
+    return name == full or (len(name) > 3 and full.startswith(name))
+
+
+def _worktree_branch(rest):
+    """The branch `git worktree add` creates (0026 S21, review round 3 R3-1): `-b|-B <name>`, or, with neither,
+    no `--detach` and no commit (or `--orphan`), the one git names after the new directory (`add ../main`). None if
+    it creates none. A prefix of `--orphan` or `--detach` is read as git reads it."""
+    ops, vals = _git_operands("worktree", rest)
+    if ops[:1] != ["add"]:
+        return None
+    for o in ("-b", "-B"):
+        if o in vals:
+            return vals[o]
+    words = [a for a in rest if a.startswith("--")]
+    if any(_long_is(a, "--detach") for a in words) or len(ops) < 2:
+        return None
+    if len(ops) == 2 or any(_long_is(a, "--orphan") for a in words):
+        return os.path.basename(ops[1].rstrip("/")) or None
+    return None
+
+
 def _ref_destinations(sub, rest, args=()):
     """(refs a git command writes, why it can't be inspected) for the commands that can write a main ref or a replace
-    ref (0026 S20): `update-ref`/`symbolic-ref` (their ref), `branch` (create, `-f`, `-m|-M|-c|-C`: the new name),
-    `switch -c|-C`/`checkout -b|-B` (the new branch), and the destinations of `fetch`/`push` refspecs (with
-    `--refmap` and `-c remote.*.fetch`). `fetch --stdin` reads its refspecs from input."""
+    ref (0026 S20): `update-ref`/`symbolic-ref` (their ref), `branch` (create, `-f`, `-m|-M|-c|-C`: the new name;
+    since S21 `-d|-D` too: the names it deletes), `switch -c|-C`/`checkout -b|-B` and `worktree add` (the new branch),
+    and the destinations of `fetch`/`push` refspecs (with `--refmap` and `-c remote.*.fetch`; since S21
+    `-c remote.*.push` for a push and `-c remote.*.fetch` for `remote update`). `fetch --stdin` reads its refspecs
+    from input."""
     ops, vals = _git_operands(sub, rest)
     if sub in ("update-ref", "symbolic-ref"):
         return (ops[:1] if len(ops) >= 2 or any(a in ("-d", "--delete") for a in rest) else []), None
     if sub in ("switch", "checkout"):
         return [vals[o] for o in NEW_BRANCH_OPTS if o in vals], None
+    if sub == "worktree":
+        branch = _worktree_branch(rest)
+        return ([branch] if branch else []), None
     if sub == "branch":
         flags = _git_flags(rest)
-        if flags & {"-d", "-D", "--delete"} or flags & BRANCH_LIST_OPTS or not ops:
+        if flags & {"-d", "-D", "--delete"}:
+            return ops, None  # deleting main lets a later command create it anew (0026 S21)
+        if flags & BRANCH_LIST_OPTS or not ops:
             return [], None
         if flags & {"-m", "-M", "-c", "-C", "--move", "--copy"}:
             return ops[-1:], None
         return ops[:1], None
-    if sub not in ("fetch", "push"):
+    configured = {"fetch": "fetch", "push": "push", "remote": "fetch"}
+    if sub not in configured or sub == "remote" and ops[:1] != ["update"]:
         return [], None
     if sub == "fetch" and "--stdin" in rest:
         return [], "`git fetch --stdin` reads its refspecs from input, so their destinations can't be inspected"
-    specs = [] if sub == "fetch" and any(a in ("--all", "--multiple") for a in rest) else ops[1:]
+    multi = sub == "remote" or sub == "fetch" and any(a in ("--all", "--multiple") for a in rest)
+    specs = [] if multi else ops[1:]
     specs += [a.split("=", 1)[1] for a in rest if a.startswith("--refmap=")]
     specs += [rest[i + 1] for i, a in enumerate(rest[:-1]) if a == "--refmap"]
-    if sub == "fetch":
-        specs += [
-            args[i + 1].split("=", 1)[1]
-            for i, a in enumerate(args[:-1])
-            if a == "-c" and re.match(r"^remote\.[^=]+\.fetch=", args[i + 1], re.I)
-        ]
+    key = re.compile(rf"^remote\.[^=]+\.{configured[sub]}=", re.I)
+    specs += [args[i + 1].split("=", 1)[1] for i, a in enumerate(args[:-1]) if a == "-c" and key.match(args[i + 1])]
     return [s.split(":", 1)[1] for s in specs if ":" in s and not s.startswith("^")], None
+
+
+REMOTE_REFSPEC_KEY_RE = re.compile(r"^remote\..+\.(fetch|push|mirror)$", re.I)  # 0026 S21
+REF_WRITERS = {  # write refs they name nowhere on the command line (0026 S21, review round 3 R3-1)
+    "send-pack": "pushes refs into the repository it names, `.` included",
+    "receive-pack": "updates this repository's refs from what it reads on input",
+    "fast-import": "writes the refs its input stream names",
+}
+
+
+def _refspecs_unseen(sub, rest, args):
+    """Why a git command is refused for moving refs through refspecs that aren't on its command line (0026 S21,
+    review round 3 R3-1): a `git config` write of `remote.*.fetch|push|mirror` (a later plain `git fetch`/`git push`
+    follows it into any ref), `git remote add --mirror[=fetch|push]` (it writes `+refs/*:refs/*`), `-c
+    remote.*.mirror` on a push, and the plumbing that writes refs named on its input. None if fine."""
+    if sub in REF_WRITERS:
+        return f"`git {sub}` {REF_WRITERS[sub]}, so their destinations can't be inspected"
+    if sub == "config":
+        write, words, _files = _git_config_write(_norm_git_config(rest))
+        if write and words and REMOTE_REFSPEC_KEY_RE.match(words[0]):
+            return (
+                f"`git config` writes '{words[0]}', a remote's refspecs or mirror setting: a later plain `git fetch` "
+                "or `git push` follows it into any ref, main's and refs/replace/ included, unseen on its command line"
+            )
+    if sub == "remote" and rest[:1] == ["add"] and any(_long_is(a, "--mirror") for a in rest if a.startswith("--")):
+        return "`git remote add --mirror` sets the refspec `+refs/*:refs/*`, so a later fetch can rewrite main's refs"
+    if sub == "push" and any(
+        a == "-c" and re.match(r"^remote\.[^=]+\.mirror(=|$)", args[i + 1], re.I) for i, a in enumerate(args[:-1])
+    ):
+        return "`-c remote.*.mirror` makes a push mirror every ref, so its destinations can't be inspected"
+    return None
 
 
 def _main_ref_write(sub, rest, root, args=()):
@@ -2065,6 +2126,9 @@ def _main_ref_write(sub, rest, root, args=()):
         if flags <= reads and (not ops or flags & {"-l", "--list"}):
             return None
         return "`git replace` writes a ref under refs/replace/, which changes what an object reads as"
+    why = _refspecs_unseen(sub, rest, args)
+    if why:
+        return why
     dests, why = _ref_destinations(sub, rest, args)
     if why:
         return why
@@ -2074,8 +2138,14 @@ def _main_ref_write(sub, rest, root, args=()):
     main = config(root)["main_branch"]
     if "refs/replace" in hit.casefold() or hit.casefold().startswith("replace/"):
         return f"`git {sub}` writes '{hit}' under refs/replace/, which changes what an object reads as"
+    if sub == "branch" and _git_flags(rest) & {"-d", "-D", "--delete"}:  # 0026 S21
+        return (
+            f"`git branch` deletes '{hit}' (refs/heads/{main} or refs/remotes/origin/{main}): main is trusted by the "
+            "commit those refs point to, and without it a later command can create main at another commit"
+        )
+    what = "`git worktree add` creates the branch" if sub == "worktree" else f"`git {sub}` writes"
     return (
-        f"`git {sub}` writes '{hit}' (refs/heads/{main} or refs/remotes/origin/{main}), and main is trusted by the "
+        f"{what} '{hit}' (refs/heads/{main} or refs/remotes/origin/{main}), and main is trusted by the "
         "commit those refs point to"
     )
 
@@ -2402,9 +2472,10 @@ GIT_CONFIG_VALUE_OPTS = {"-f", "--file", "--blob", "--type", "--default", "--com
 GIT_CONFIG_SUB_WRITES = {"set", "unset", "rename-section", "remove-section", "edit"}
 
 
-def _git_config_writes_signing(rest, cwd, root):
-    """`git config …` that sets or removes a key able to run code or change signing, or writes a file under
-    `.git/` (`-f .git/config`). Reads stay allowed. Knows the `git config set|unset|get` subcommand form."""
+def _git_config_write(rest):
+    """(writes, its words, its files) of a `git config …` whose options `_norm_git_config` spelled out: writes is
+    True when it sets or removes a key (`--add`, `--unset`, `set|unset …`, `key value`); words starts at the key.
+    Knows the `git config set|unset|get` subcommand form."""
     opts, words, files, i = [], [], [], 0
     while i < len(rest):
         a = rest[i]
@@ -2421,10 +2492,18 @@ def _git_config_writes_signing(rest, cwd, root):
     if words and words[0] in GIT_CONFIG_SUB_WRITES:
         write, words = True, words[1:]
     elif words and words[0] in ("get", "list"):
-        return False
+        return False, words[1:], files
     if not write and any(o in GIT_CONFIG_READS for o in opts):
+        return False, words, files
+    return write or len(words) >= 2, words, files  # `git config key value`
+
+
+def _git_config_writes_signing(rest, cwd, root):
+    """`git config …` that sets or removes a key able to run code or change signing, or writes a file under
+    `.git/` (`-f .git/config`). Reads stay allowed."""
+    write, words, files = _git_config_write(rest)
+    if not write:
         return False
-    write = write or len(words) >= 2  # `git config key value`
     in_git_dir = any((r := _rel(root, f, cwd)) is not None and _in_git_dir(r) for f in files)
     if write and (in_git_dir or (not words and not files)):  # `git config -e` / `git config edit` opens .git/config
         return True
@@ -3455,7 +3534,7 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                 return _block(
                     "G-FILE-06",
                     f"{why}.",
-                    "ask the human to move main; merge or fetch from the remote instead.",
+                    "ask the human to move main or set a remote's refspecs; merge or fetch from the remote instead.",
                 )
             seg_moved = []
             earlier = refs_moved or opaque or (REFS_DELETED if refs_deleted else False)

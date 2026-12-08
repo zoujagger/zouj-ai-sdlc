@@ -97,8 +97,16 @@ filesystem folding beyond `casefold()`) is listed in the Known gaps of `docs/arc
     (`git update-ref`, `git symbolic-ref`, `git branch -f|-M|-m|-C|-c` onto main, `git switch -C main`, a `fetch` or
     `push` refspec, `--refmap` or `-c remote.*.fetch` with such a destination, `git fetch --stdin`), any
     `git replace` but its read forms, and `GIT_REPLACE_REF_BASE` are refused, with the procedure "ask the human to
-    move main; merge or fetch from the remote instead". `git fetch`, `git fetch origin`, `git fetch origin main` and
-    branch operations on other branches pass as before. The guard's own git reads objects as they are
+    move main or set a remote's refspecs; merge or fetch from the remote instead". So are the routes that move
+    main's refs without a refspec on the command line (review round 3): `git worktree add -b|-B main` (and
+    `git worktree add ../main`, which names its new branch after the directory), deleting main
+    (`git branch -d|-D main`, `-dr origin/main`), a `git config` write of `remote.*.fetch`, `remote.*.push` or
+    `remote.*.mirror` (any spelling: `set`, `--add`, `--replace-all`, `--file`), `git remote add --mirror`,
+    `-c remote.*.push=` on a push and `-c remote.*.mirror`, and `git send-pack`, `git receive-pack` and
+    `git fast-import`, whose refs can't be read from the command line. `git fetch`, `git fetch origin`,
+    `git fetch origin main`, `git remote add up <url>`, `git worktree add <dir> <branch>`, config reads and
+    branch operations on other branches pass as before. What stays open: refspecs a remote already had before the
+    session (the human's configuration) are followed by a plain `git fetch` unread. The guard's own git reads objects as they are
     (`GIT_NO_REPLACE_OBJECTS=1`) and drops `GIT_LITERAL_PATHSPECS`, `GIT_GLOB_PATHSPECS`, `GIT_NOGLOB_PATHSPECS` and
     `GIT_ICASE_PATHSPECS` from its environment. The leftovers (whole-tree pathspecs such as `.//` and `"$PWD"`,
     Windows trailing dots and 8.3 names, dump wrappers such as `setsid` and `readonly -p`, git writers with an output
