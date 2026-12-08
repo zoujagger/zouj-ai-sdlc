@@ -1906,6 +1906,23 @@ def _head_target(sub, rest, root, cwd):
     return None, f"`git {sub} {op}` can't be inspected (unknown ref: fetch it first)", None, None
 
 
+FORCE_CREATE_OPTS = ("-B", "-C", "--force-create")
+
+
+def _force_resets_branch(sub, rest, root):
+    """True for `switch -C|--force-create <name>` or `checkout -B <name>` with no start point when `<name>` already
+    exists: git resets that branch to HEAD, so a later segment can't trust what it resolved to before the command ran
+    (0026 S16, review round 2 N-1). `-c`/`-b` refuse an existing branch, so they move nothing. A non-strict probe of
+    `refs/heads/<name>`: a missing branch is False, a timeout raises (`_git_bounded`)."""
+    if sub not in ("switch", "checkout"):
+        return False
+    ops, vals = _git_operands(sub, rest[: rest.index("--")] if "--" in rest else rest)
+    name = next((vals[k] for k in FORCE_CREATE_OPTS if k in vals), None)
+    if not name or ops:
+        return False  # not a force-create, or one with a start point (`_head_target` inspects it)
+    return _git_bounded(root, "rev-parse", "-q", "--verify", f"refs/heads/{name}", word=name) is not None
+
+
 def _listed_commits(ops, lookup):
     """The commits a cherry-pick or revert lists (ranges through `rev-list`, else each operand), or None if one
     doesn't resolve. `lookup(*args)` runs git: `machine.git` for cherry-pick (0027's), `_git_bounded` for revert."""
@@ -1984,7 +2001,8 @@ def _incoming_head(sub, rest, root, refs_moved, cwd=None, moved=None):
     (a revert never counts as main). `--soft`, `--mixed`, `--keep`, `--merge` and `--hard` all count. An unresolvable
     target is refused; a failed or timed-out lookup is G-FAIL-03 (`_git_bounded`). None if fine. `moved` (a list)
     gets True when this segment moves HEAD or writes a ref, so the segments after it can't be inspected (0026 S15:
-    not for a path form, a bare reset or checkout, or a new branch at HEAD)."""
+    not for a path form, a bare reset or checkout, or a new branch at HEAD; a force-create of an existing branch
+    counts, S16)."""
     mark = moved.append if moved is not None else (lambda _x: None)
     if sub == "revert":
         mark(True)
@@ -2001,7 +2019,7 @@ def _incoming_head(sub, rest, root, refs_moved, cwd=None, moved=None):
             target, why = None, f"`git {sub} {new}` can't be inspected (unknown ref: fetch it first)"
     elif sub in ("switch", "checkout", "reset"):
         target, why, paths, sha = _head_target(sub, rest, root, cwd or root)
-        if target is not None or why:
+        if target is not None or why or _force_resets_branch(sub, rest, root):
             mark(True)
     else:
         return None
