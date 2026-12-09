@@ -92,7 +92,8 @@ filesystem folding beyond `casefold()`) is listed in the Known gaps of `docs/arc
   - an abbreviated long option is read as its full spelling, as git reads it (`git switch --force-c clean other`,
     `git checkout-index --pre=$HOME/.ssh/`), and an ambiguous prefix of an option that takes a value or reads input
     is refused ("can't tell which option");
-  - main's refs and replace refs are read-only to the agent (`G-FILE-06`): a write whose destination is
+  - writes to main's refs and replace refs are refused in the forms the guard reads (`G-FILE-06`): a write whose
+    destination is
     `refs/heads/main`, `refs/remotes/origin/main` (for the configured main branch) or `refs/replace/*`
     (`git update-ref`, `git symbolic-ref`, `git branch -f|-M|-m|-C|-c` onto main, `git switch -C main`, a `fetch` or
     `push` refspec, `--refmap` or `-c remote.*.fetch` with such a destination, `git fetch --stdin`), any
@@ -130,6 +131,31 @@ filesystem folding beyond `casefold()`) is listed in the Known gaps of `docs/arc
     nothing there). The leftovers (G-GATE-06's commit-message file forms such as `git commit -Fmsg.txt` and `-F -`,
     quoted heredoc bodies a shell runs such as `sh -s <<'E'`, a case variant of an existing branch before `-C`/`-B`)
     are Known gaps for 0027.
+- **Review round 4 fixes** (S26-S29), each stricter than the third cut:
+  - the dump scan reads arithmetic as bash does: a `<<` inside `$((1<<2))`, `((x<<1))` or `$[1<<2]` marks no
+    heredoc, `$$` is one word before `${`, and a backslash-newline is joined in an unquoted heredoc body, a double
+    quote and on the command line, so a `set` on the line after any of them is `G-ENV-03` again (round 3's cut let
+    it pass);
+  - more routes that move main's refs are `G-FILE-06` while the gates are on: `--config-env` of a key the guard reads
+    in `-c` (`remote.*`, `branch.*`, `url.*`, `rebase.updateRefs`, aliases, editors, pagers), `GIT_CONFIG`,
+    `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`, `GIT_CONFIG_PARAMETERS` and `GIT_CONFIG_COUNT`/`KEY_*`/`VALUE_*` on a
+    git command, a rename of main (`git branch -m main x`, or `-m|-M|--move` on main), `git stash store` and
+    `git stash branch main`, `git worktree add <dir> main` without `--detach`, and `git rebase --update-refs` or
+    `rebase.updateRefs` set by `-c` or `git config`; `git worktree add --detach <dir> main`,
+    `git rebase --no-update-refs` and `git stash push` pass;
+  - `cp -rt ~/bin x` (a cluster ending in `t`, for `cp`, `mv`, `ln` and `install`) and `tar -P`/`--absolute-names`
+    members are judged where they land, in every repo (`G-TOOL-04` for `~/bin`; an archive the guard can't read is
+    refused);
+  - gated git path words the guard can't expand are refused (`G-ART-08`): `${…}`, substitutions, a `-C`,
+    `--work-tree` or `--git-dir` built by one (`git -C $(…)`), and a glob that could reach `.aiops/` or a protected
+    path (`git rm .aiop?/0001-csv-export/plan.md`, `'*plan.md'`); a brace list is expanded as bash does, and
+    `src/*.py` or `git add '*.md'` pass;
+  - the docs no longer claim the agent can't write main's refs: for them the local guard is a deterrent, and the
+    signed-approval audit, which reads signers and config from the base branch, is the guarantee. The leftovers
+    (a commit on main made in a clone or another worktree and pushed or fetched back, `rebase -i` with a scripted
+    editor such as `GIT_SEQUENCE_EDITOR`, `stash apply --index` and `stash branch` of an existing stash, R4-5's
+    shell forms, `git stage --pathspec-from-file`, `xargs git rm`, `--config-env` in a repo without `.aiops/`) are
+    Known gaps for 0027.
 - Docs: `docs/architecture.md` (the threat model and Known gaps), CLAUDE.md rule 3, `defaults/rules` and
   `defaults/rules.md` (G-GATE-06 and G-ENV-02 are staged `every-repo`), `docs/install.md`, and ADRs 0004 and 0005
   (Accepted) say what changed and what stays open.
