@@ -2138,6 +2138,15 @@ class BashRule(helpers.LockWork, unittest.TestCase):
         "cat <<'EOF'\nx\nEOF\nset", "cat <<'EOF'\nset", "se\\\nt", "echo hi # don't\nset",
         "echo hi # <<'E'\nset\nE", "echo $((1<<'E'))\nset\nE", "cat <<A\n$(cat <<'B'\nA\nset\nB\n)\nA",
         "cat <<A <<'B'\nA\nset\nB", "bash -c \"cat <<'E'\nx\nE\nset\"",
+        # 0026 S25 (review R3-5, R3-6): `#` as bash reads it. No comment inside an unquoted heredoc body (bash runs its
+        # `$(…)` and backticks, an apostrophe there is text), a `${…}` or a `[[ … ]]`; `#` after a subshell's `)` is one
+        "cat <<EOF\n# $(set)\nEOF", "cat <<EOF\nx #`export -p`\nEOF", "cat <<EOF\nit's $(set)\nEOF",
+        "(true)#<<'E'\nset\nE", "true&&(:)#<<'E'\nps eww 1\nE", ": ${x/ #/}; set", "echo ${x:-a #}; export -p",
+        "[[ a =~ ( #) ]]; set",
+        # beyond the plan's list: an arithmetic command's and a case arm's `)` (bash reads a comment after both), a
+        # second unquoted body, a substitution inside `${…}` in a body
+        "((1))#<<'E'\nset\nE", "case x in x)#<<'E'\nset\nE\n;; esac", "cat <<A <<B\nA\n$(set)\nB",
+        "cat <<EOF\n${x:-$(export -p)}\nEOF",
     )  # fmt: skip
     ENV_EVERYDAY = (
         "export FOO=1", "export FOO", "declare -a arr", "declare -p FOO", "set -e", "set -euo pipefail", "set -o",
@@ -2153,6 +2162,12 @@ class BashRule(helpers.LockWork, unittest.TestCase):
         "gh pr create --body \"$(cat <<'EOF'\n- refuse `ps e` dumps\nEOF\n)\"", "cat > notes.md <<'EOF'\nRun `set`\nEOF",
         "cat <<\"EOF\"\n(set)\nEOF", "cat <<-'EOF'\n\tset\n\tEOF", "cat <<\\EOF\nexport\nEOF",
         "cat <<'A' <<'B'\nset\nA\nexport -p\nB\necho done", "echo hi\n# then set\ntrue", "echo $#\nls",
+        # 0026 S25 (review R3-5, R3-6): an unquoted body is text but for its substitutions; `#` after `$((…))` and
+        # `a=(…)` continues the word, after a blank it is a comment
+        "cat <<EOF\nset\nEOF", "cat <<EOF\nexport\nEOF", "cat <<EOF\nit's fine\nEOF", "echo $(( 1 )) # set",
+        "x=(a) # set",
+        # beyond the plan's list: an escaped `$` in a body is text, and a body inside a double-quoted `$(…)`
+        "cat <<EOF\n\\$(set)\nEOF", "echo \"$(cat <<EOF\nset\nEOF\n)\"",
     )  # fmt: skip
 
     def assertEnvDump(self, d):
@@ -2243,6 +2258,13 @@ class BashRule(helpers.LockWork, unittest.TestCase):
             lambda n: "".join(f"cat <<'E{k}'\n" for k in range(n // 14)) + "set",
             lambda n: "# don't\n" * (n // 8) + "set",
             lambda n: "cat <<A\n" + "$(cat <<'B'\n" * (n // 12) + "A\nset",
+            # 0026 S25: nested `${…}` and `[[ … ]]` (no comment inside), subshells closed before a `#`, unquoted
+            # bodies with substitutions, and unquoted bodies nested under an unquoted one (none of them ends)
+            lambda n: ": " + "${x:-" * (n // 6) + " #" + "}" * (n // 6) + "; set",
+            lambda n: "[[ a =~ ( #) ]] && " * (n // 19) + "set",
+            lambda n: "(true)#<<'E'\n" * (n // 14) + "set",
+            lambda n: "cat <<A\n" + "x # $(echo x) `x`\n" * (n // 18) + "A\nset",
+            lambda n: "cat <<A\n" + "$(cat <<B\n" * (n // 10) + "A\nset",
         )
         sizes = (16000, 32000, 64000)
         cmds = [[fit(m, s) for m in makers] for s in sizes]

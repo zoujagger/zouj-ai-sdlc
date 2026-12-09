@@ -1492,6 +1492,8 @@ class Docs(unittest.TestCase):
             self.assertIn(piece, flat, piece)
         for piece in ("merge-file", "setsid", ".//", "8.3", "readonly -p", "--output"):
             self.assertIn(piece, flat, piece)  # 0026 S20: review round 2's M-7 and LOW items, for 0027
+        for piece in ("-Fmsg.txt", "sh -s", "switch -C Side", "os.environ"):
+            self.assertIn(piece, flat, piece)  # 0026 S25: review round 3's LOW items, for 0027
 
         def row(start):
             return next(x for x in arch.splitlines() if x.startswith(f"| {start}"))
@@ -1568,6 +1570,8 @@ class Docs(unittest.TestCase):
             self.assertIn(piece, section, piece)  # 0026 S15: the review round 1 fixes (S11-S15) and the new gaps
         for piece in ("refs/replace", "GIT_NO_REPLACE_OBJECTS", "refs/heads/main", "--force-c", "merge-file"):
             self.assertIn(piece, section, piece)  # 0026 S20: the review round 2 fixes (S16-S20) and the new gaps
+        for piece in ("pathspec-from-file", "worktree add", "Review round 3 fixes", "heredoc", "-Fmsg.txt"):
+            self.assertIn(piece, section, piece)  # 0026 S25: the review round 3 fixes (S21-S25) and the new gaps
         v041 = " ".join(log.split("## [0.4.1]", 1)[1].split("\n## [", 1)[0].split())  # 0025's release keeps its checks
         for piece in (".aiops/0025-guard-bounds-hardening/", "G-FAIL-03", "G-FAIL-05", "65,536", "1,024", "5 s",
                       "folded", "no interface change", "brace", "1 MiB", "failed git lookup", "Known gaps",
