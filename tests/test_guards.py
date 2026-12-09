@@ -1323,10 +1323,19 @@ class HumanOnlyEveryRepo(RepoCase):
         "rsync -a stage/ /",
         "git checkout-index -a -f --prefix=/t",
         "git checkout-index -a -f --prefix=/",
+        # 0026 S28 (review round 4 R4-4): a short-option cluster ending in `t` names the target directory, and
+        # `tar -P` writes its members where their absolute names say, in every repo
+        "cp -rt ~/bin x",
+        "cp -vt ~/bin x",
+        "cp -rt / stage/.",
+        "cp -rt$HOME/bin x",
+        "tar -xPf abs.tar",
+        "tar --absolute-names -xf abs.tar",
     )
-    ROOT_ALLOWED = ("cp -r stage/. ./out/", "tar -xf x.tar -C ./out")
+    ROOT_ALLOWED = ("cp -r stage/. ./out/", "tar -xf x.tar -C ./out", "cp -rt ./out x", "tar -xf x.tar")
 
     def test_root_holds_everything(self):
+        import io
         import shutil
         import tarfile
         import zipfile
@@ -1341,6 +1350,10 @@ class HumanOnlyEveryRepo(RepoCase):
                 tf.add(repo / "stage" / "a.txt", arcname="a.txt")
             with zipfile.ZipFile(repo / "x.zip", "w") as zf:
                 zf.write(repo / "stage" / "a.txt", arcname="a.txt")
+            with tarfile.open(repo / "abs.tar", "w") as tf:  # 0026 S28: a member named by its absolute path
+                member = tarfile.TarInfo(str(home / "bin" / "evil"))
+                member.size = 2
+                tf.addfile(member, io.BytesIO(b"x\n"))
         self.env = {**self.env, "HOME": str(home)}
         for session in (self.root, self.plain):
             for cmd in self.ROOT_WRITES:
@@ -3629,6 +3642,79 @@ class HeadMoves(Incoming):
                 )
                 self.assertEqual(r.returncode, 0, f"{cmd}: {r.stderr}")
 
+    def test_unexpanded_path_words(self):
+        """0026 S28 (review round 4 R4-4): git expands a pathspec glob itself, and the guard reads a word as written,
+        so `git rm .aiop?/…` staged an artifact's deletion. While the gates are on, a path word of a git command that
+        writes the tree or the index holding a glob, a brace list, git's pathspec magic or `${…}`, that could reach
+        `.aiops/` or a protected path, is G-ART-08; a `git -C` value built by a substitution can't be inspected.
+        Read-only commands and globs that can't reach a guarded path keep today's decision."""
+        blob = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
+        for cmd in (
+            "git rm -q .aiop?/0001-csv-export/plan.md",
+            "git rm .aiops/*/plan.md",
+            "git rm -r --cached '*plan.md'",
+            "git rm '*csv-export/plan.md'",
+            "git rm -- '?aiops/config.json'",
+            "git rm ':/.aiops/0001-csv-export/plan.md'",
+            "git rm ':(top,glob).aiops/**'",
+            "git checkout-index -f -- .aiop[s]/config.json",
+            "git checkout-index -f -- {.aiops,x}/config.json",
+            "git update-index --force-remove -- .aiop?/config.json",
+            f"git update-index --add --cacheinfo 100644,{blob},${{x:-.aiops}}/config.json",
+            "git checkout other -- ${u:-.aiops}/config.json",
+            "git stash push -- .aiop?/0001-csv-export/plan.md",
+            "git mv .aiop?/0001-csv-export/plan.md x.md",
+            "git checkout -- '.github/workflows/*'",
+            "git rm '*.json'",
+            "git -C $(echo .aiops) checkout-index -f -- config.json",
+            'git -C "$(echo .aiops)" checkout-index -f -- config.json',
+            "git -C `echo .aiops` checkout-index -f -- config.json",
+            "git -C ${d:-.aiops} rm -q --cached config.json",
+        ):
+            with self.subTest(cmd=cmd):
+                r = self.bash(cmd)
+                self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
+                self.assertIn("[G-ART-08]", r.stderr, cmd)
+                self.assertIn("Procedure:", r.stderr, cmd)
+        # from another revision a glob was already refused, as a whole-tree pathspec (G-FILE-02) or by the ref's diff
+        for cmd, rid in (
+            ("git checkout other -- '.aiop*/config.json'", "G-FILE-02"),
+            ("git restore -s other -- .aiop?/config.json", "G-FILE-02"),
+            ("git reset other -- .aiop?/config.json", "G-FILE-06"),
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(cmd, rid)
+        said = self.bash("git rm -q .aiop?/0001-csv-export/plan.md").stderr
+        self.assertIn("a path the guard can't expand", said)
+        self.assertIn("name the path literally", said)
+        self.assertIn("substitution", self.bash("git -C $(echo .aiops) checkout-index -f -- config.json").stderr)
+        for cmd in (
+            "git add src/*.py",
+            "git add .",
+            "git add -A",
+            "git add '*.md'",
+            "git rm src/old.py",
+            "git rm -r --cached '*.pyc'",
+            "git rm 'src/*.py'",
+            "git rm src/{a,b}.py",
+            "git checkout -- src/app.py",
+            "git checkout -- 'src/*.py'",
+            "git restore 'src/*'",
+            "git diff -- '*.py'",
+            "git diff -- '.aiop?/*'",
+            "git log -- 'src/*'",
+            "git log -- ${f:-.aiops}",
+            "git ls-files -- '.aiops/*'",
+            "git stash",
+            "git stash push -m 'wip: *' -- src/app.py",
+            "git commit -am x",
+            "git stash drop stash@{0}",
+            "git rm ':!.aiops' src/old.py",
+            'git -C "$(git rev-parse --show-toplevel)" status',
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertAllowed(cmd)
+
     def test_replace_objects_ignored(self):
         """0026 S20 (review round 2 M-8, LOW): the guard reads objects as they are, not through replace refs
         (`GIT_NO_REPLACE_OBJECTS=1`), and its git doesn't inherit the pathspec-reading variables. With main's commit
@@ -3681,7 +3767,7 @@ class HeadMovesRefs(HeadMoves):
     test_patch_and_pathspec_from_a_revision = test_compound_commands_ending_on_main = None
     test_main_trusted_by_its_commit = test_abbreviated_options = None
     test_main_refs_are_read_only = test_replace_objects_ignored = test_main_moved_without_a_refspec = None
-    test_pathspec_from_file = None
+    test_pathspec_from_file = test_unexpanded_path_words = None
 
     def commit_here(self, rel, text):
         (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
