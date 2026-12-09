@@ -111,6 +111,25 @@ filesystem folding beyond `casefold()`) is listed in the Known gaps of `docs/arc
     `GIT_ICASE_PATHSPECS` from its environment. The leftovers (whole-tree pathspecs such as `.//` and `"$PWD"`,
     Windows trailing dots and 8.3 names, dump wrappers such as `setsid` and `readonly -p`, git writers with an output
     path such as `git diff --output=` and `git merge-file`, `git remote set-url origin`) are Known gaps for 0027.
+- **Review round 3 fixes** (S21-S25), each stricter than the second cut but one false positive removed:
+  - the routes that move main's refs without a refspec on the command line (`git worktree add -b main`,
+    `git worktree add ../main`, deleting main, a `git config` write of `remote.*.fetch`, `git send-pack`) are
+    `G-FILE-06`, as listed above;
+  - `--pathspec-from-file` on `git add`, `rm`, `commit`, `stash push`, `checkout`, `restore` and `reset` is refused
+    while the gates are on (`G-ART-08`, "name the paths on the command line"), since the paths it names can't be
+    read from the command line; `git commit -m --pathspec-from-file=x` is a message and passes;
+  - writes into the root directory (`cp -r stage/. /`, `tar -C /`, `rsync … /`,
+    `git checkout-index -a --prefix=/`) reach the home directory and the toolchain, and are `G-TOOL-04`, with and
+    without `.aiops/`;
+  - a git plumbing path built by a substitution (`--cacheinfo 100644,$(git hash-object -w …),.aiops/config.json`, or
+    a backtick form) can't be inspected and is `G-ART-08` ("name the path literally");
+  - the dump scan reads `#` as bash does: no comment inside an unquoted heredoc body, a `${…}` or a `[[ … =~ ]]`
+    regex's parentheses, and a comment after a subshell's or a case arm's `)` (`(true)#<<'E'` then `set` on the next
+    line is `G-ENV-03`); an unquoted heredoc body is scanned for `$(…)` and backticks only, so `# $(set)` or
+    `it's $(set)` in it is `G-ENV-03`, while a body line that is just `set` or `export` passes again (bash runs
+    nothing there). The leftovers (G-GATE-06's commit-message file forms such as `git commit -Fmsg.txt` and `-F -`,
+    quoted heredoc bodies a shell runs such as `sh -s <<'E'`, a case variant of an existing branch before `-C`/`-B`)
+    are Known gaps for 0027.
 - Docs: `docs/architecture.md` (the threat model and Known gaps), CLAUDE.md rule 3, `defaults/rules` and
   `defaults/rules.md` (G-GATE-06 and G-ENV-02 are staged `every-repo`), `docs/install.md`, and ADRs 0004 and 0005
   (Accepted) say what changed and what stays open.

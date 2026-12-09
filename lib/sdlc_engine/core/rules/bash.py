@@ -125,11 +125,13 @@ _ARITH = re.compile(r"\(\(|\$\[")  # arithmetic, where `<<` is a shift (0026 S17
 _PLAIN = re.compile(r"[^ \t\n;|&()<>`'\"\\$]+")
 _DQ_PLAIN = re.compile(r'[^"\\$`]+')
 _ANSI_PLAIN = re.compile(r"[^'\\]+")
+_BODY_PLAIN = re.compile(r"[^\\$`]+")  # an unquoted heredoc body's text (0026 S25)
 _REDIR = re.compile(r"\d*(&>>|&>|>>|>&|>\||<>|<<<|<<-|<<|<&|>|<)")
 _CASE_END = re.compile(r";;&|;;|;&")
 _ASSIGN = re.compile(r"[A-Za-z_]\w*(\[[^]]*\])?\+?=")
 _SHELL_C = re.compile(r"-\w*c")  # a shell's -c (`bash -c`, `sh -lc`): the next word is a command
 _SHELLS = frozenset(("sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "yash", "fish", "busybox", "su", "runuser", "flock"))
+_COND_AFTER = frozenset((w, False) for w in ("if", "elif", "while", "until", "then", "do", "else", "!", "time", "{"))
 _PREFIXES = frozenset(("then", "do", "else", "if", "elif", "while", "until", "!", "builtin", "eval", "exec"))
 # words whose command follows their options: (options taking the next word, operands before the command, the only
 # options allowed or None for any); `command -v set` looks a name up, so `command` allows `-p` only
@@ -160,26 +162,77 @@ def _lex(s):
     """[(kind, text, quoted)]: "w" a word (quotes removed, escapes read), "r" a redirection operator, "o" an operator
     (`;`, `|`, `&`, `(`, `)`, a backtick, `;;`, `;&`, `;;&`; a newline is `;`). A `$(…)` or backtick inside double
     quotes is lexed as a command between its operators, the quoted text around it as words of its own. An unterminated
-    quote runs to the end as one word: bash runs nothing after it. 0026 S17: a backslash-newline joins; an unquoted `#`
-    at the start of a word is a comment to the end of the line; the body of a heredoc with a quoted delimiter is
-    dropped, through its delimiter line (`_skip_bodies`)."""
+    quote runs to the end as one word: bash runs nothing after it. 0026 S17: a backslash-newline joins; the body of a
+    heredoc with a quoted delimiter is dropped, through its delimiter line (`_Docs`). 0026 S25 (review R3-5, R3-6), as
+    bash reads `#`: an unquoted `#` at the start of a word is a comment to the end of the line after a blank, a newline,
+    `;&|(`, or a `)` that closes a subshell, `((…))`, a function's `()` or a case arm (after `$(…)`, `$((…))`, `<(…)`,
+    `>(…)` or `a=(…)` it continues the word); never inside `${…}` or inside the parentheses of a `[[ … =~ ]]` regex.
+    The body of an unquoted heredoc is text but for its `$(…)` and backticks, which are lexed as commands, up to its
+    delimiter line (a substitution still open there ends with it), so a quote or a `#` in it hides nothing."""
     out, word = [], []
-    quoted = inword = dq = False
-    frames = []  # each `$(` (with its open-paren depth) or backtick entered from a double quote
+    quoted = inword = False
+    mode = "c"  # "c" commands, "d" inside a double quote, "b" inside an unquoted heredoc body
+    frames = []  # each `$(` (with its open-paren depth) or backtick entered from a double quote or a body, and that mode
+    parens = []  # each open `(` outside those frames: "$" `$(`, "<" `<(`/`>(`, "=" `a=(`, else "(" (a subshell)
+    bodies = []  # the unquoted bodies being read, innermost last: their end, the state to restore after them
+    brace = rx = 0  # open `${`; open parentheses of a `[[ … =~ ]]` regex
+    cond = False  # inside `[[ … ]]`
+    after = -1  # a `#` here starts a comment: right after the `)` of a subshell or a case arm
     i, n = 0, len(s)
+    lim, lim_line = n, None  # where the text being read ends: the innermost body's delimiter line (index, line)
     docs = _Docs(s)  # the heredocs whose bodies start after the next unquoted newline
 
     def flush():
-        nonlocal word, quoted, inword
+        nonlocal word, quoted, inword, cond
         if inword:
-            out.append(("w", "".join(word), quoted))
+            t = "".join(word)
+            if not quoted and t == "[[" and (not out or out[-1][0] == "o" or out[-1][1:] in _COND_AFTER):
+                cond = True
+            elif not quoted and t == "]]" and not rx:
+                cond = False
+            out.append(("w", t, quoted))
         word, quoted, inword = [], False, False
 
-    while i < n:
+    def enter(nxt):
+        """The index to lex on from: `nxt` itself, or the start of the unquoted body it names (`_Docs.resume`)."""
+        nonlocal lim, lim_line, mode, brace, rx, cond
+        if isinstance(nxt, int):
+            return nxt
+        start, end, line, resume, rest = nxt
+        bodies.append((end, line, resume, rest, len(frames), len(parens), brace, rx, cond))
+        lim, lim_line, mode = end, line, "b"
+        brace = rx = 0
+        cond = False
+        return start
+
+    while True:
+        if i >= lim:
+            if not bodies:
+                break
+            flush()  # the body ends at its delimiter line, and what opened in it ends with it
+            _end, _line, resume, rest, nf, npar, brace, rx, cond = bodies.pop()
+            out.extend(("o", ")" if f[0] == "$" else "`", False) for f in reversed(frames[nf:]))
+            del frames[nf:], parens[npar:]
+            out.append(("o", ";", False))
+            mode, docs.pending = "c", []
+            lim, lim_line = (bodies[-1][0], bodies[-1][1]) if bodies else (n, None)
+            i = enter(docs.resume(resume, rest, lim_line))
+            continue
         ch = s[i]
-        if dq:
+        if mode == "b":
+            if ch == "\\":
+                i += 2  # `\$`, `` \` ``, `\\` and a backslash-newline are text, as is any other escaped character
+            elif ch == "`" or s.startswith("$(", i):
+                out.append(("o", "(" if ch == "$" else "`", False))
+                frames.append([ch, 0, "b"])
+                mode = "c"
+                i += 2 if ch == "$" else 1
+            else:
+                m = _BODY_PLAIN.match(s, i, lim)
+                i = m.end() if m else i + 1
+        elif mode == "d":
             if ch == '"':
-                dq = False
+                mode = "c"
                 i += 1
             elif ch == "\\":
                 nxt = s[i + 1 : i + 2]
@@ -188,11 +241,11 @@ def _lex(s):
             elif ch == "$" and s.startswith("$(", i) or ch == "`":
                 flush()
                 out.append(("o", "(" if ch == "$" else "`", False))
-                frames.append([ch, 0])
-                dq = False
+                frames.append([ch, 0, "d"])
+                mode = "c"
                 i += 2 if ch == "$" else 1
             else:
-                m = _DQ_PLAIN.match(s, i)
+                m = _DQ_PLAIN.match(s, i, lim)
                 word.append(m.group() if m else ch)
                 i = m.end() if m else i + 1
         elif ch in " \t":
@@ -201,18 +254,19 @@ def _lex(s):
         elif ch == "\n":
             flush()
             out.append(("o", ";", False))
-            i = docs.skip(i)
-        elif ch == "#" and not inword and (i == 0 or s[i - 1] in " \t\n;&|("):
-            j = s.find("\n", i)  # a comment: bash reads nothing up to the newline, an apostrophe included
-            i = n if j < 0 else j
+            i = enter(docs.skip(i, lim_line))
+        elif ch == "#" and not inword and not brace and not rx and (i == 0 or i == after or s[i - 1] in " \t\n;&|("):
+            j = s.find("\n", i, lim)  # a comment: bash reads nothing up to the newline, an apostrophe included
+            i = lim if j < 0 else j
         elif ch == "'":
-            j = s.find("'", i + 1)
-            j = n if j < 0 else j
+            j = s.find("'", i + 1, lim)
+            j = lim if j < 0 else j
             word.append(s[i + 1 : j])
             quoted = inword = True
             i = j + 1
         elif ch == '"':
-            dq = quoted = inword = True
+            mode = "d"
+            quoted = inword = True
             i += 1
         elif ch == "\\":
             if s.startswith("\\\n", i):  # a line continuation: nothing, the word goes on
@@ -223,18 +277,26 @@ def _lex(s):
             i += 2
         elif ch == "$" and s.startswith("$'", i):
             i += 2
-            while i < n and s[i] != "'":
+            while i < lim and s[i] != "'":
                 if s[i] == "\\":
                     nxt = s[i + 1 : i + 2]
                     word.append({"n": "\n", "t": "\t"}.get(nxt, nxt))
                     i += 2
                 else:
-                    m = _ANSI_PLAIN.match(s, i)
+                    m = _ANSI_PLAIN.match(s, i, lim)
                     word.append(m.group())
                     i = m.end()
             quoted = inword = True
             i += 1
         elif ch in "()`":
+            kind = None
+            if ch == "(" and cond:
+                if rx or inword or out and out[-1] == ("w", "=~", False):
+                    rx += 1  # a regex's parenthesis: `#`, blanks and `]]` up to its `)` are the regex's
+            elif ch == "(" and not brace:
+                prev = s[i - 1] if i else " "
+                regular = "=" if inword and _ASSIGN.fullmatch("".join(word)) else "("
+                kind = "$" if prev == "$" else "<" if prev in "<>" else regular
             flush()
             out.append(("o", ch, False))
             i += 1
@@ -246,29 +308,46 @@ def _lex(s):
                     top[1] -= 1
                 else:
                     frames.pop()
-                    dq = quoted = inword = True  # back in the double quote the `$(` was in
+                    mode = top[2]  # back in the double quote or the body the `$(` was in
+                    quoted = inword = mode == "d"
+                    continue
             elif top is not None and ch == "`" and top[0] == "`":
                 frames.pop()
-                dq = quoted = inword = True
-        elif ch in "<>" or ch == "&" and s.startswith("&>", i) or not inword and ch in "0123456789" and _REDIR.match(s, i):
+                mode = top[2]
+                quoted = inword = mode == "d"
+                continue
+            if kind is not None:
+                parens.append(kind)
+            elif ch == ")" and cond:
+                rx -= 1 if rx else 0
+            elif ch == ")" and not brace and (parens.pop() if parens else "(") == "(":
+                after = i  # a subshell's, `((…))`'s, a function's or a case arm's: `#` next is a comment
+        elif ch in "<>" or ch == "&" and s.startswith("&>", i) or not inword and ch in "0123456789" and _REDIR.match(s, i, lim):
             flush()
-            m = _REDIR.match(s, i)
+            m = _REDIR.match(s, i, lim)
             out.append(("r", m.group(), False))
             if m.group(1) in ("<<", "<<-"):
-                docs.mark(m.start(1))
+                docs.mark(m.start(1), lim)
             i = m.end()
         elif ch in ";|&":
             flush()
-            m = _CASE_END.match(s, i) if ch == ";" else None
+            m = _CASE_END.match(s, i, lim) if ch == ";" else None
             tok = m.group() if m else ch
             out.append(("o", tok, False))
             i += len(tok)
         elif ch == "$":
-            word.append(ch)
+            if s.startswith("${", i):
+                word.append("${")
+                brace += 1
+                i += 2
+            else:
+                word.append(ch)
+                i += 1
             inword = True
-            i += 1
         else:
-            m = _PLAIN.match(s, i)
+            m = _PLAIN.match(s, i, lim)
+            if brace:  # each `}` closes one `${` (bash counts no bare `{`)
+                brace = max(0, brace - m.group().count("}"))
             word.append(m.group())
             inword = True
             i = m.end()
@@ -277,21 +356,23 @@ def _lex(s):
 
 
 class _Docs:
-    """The heredocs of one text (0026 S17, review N-3). `mark` records each `<<WORD` the lexer meets, `skip` drops the
-    bodies of the quoted ones at the next unquoted newline. Linear: each body's end is found in O(log n) through
-    `shell._Bodies` (0025's index of the lines, built once per text, on first use), never by rescanning the lines.
-    Fail closed, so a body is dropped only when it is surely text: its delimiter quoted, with no `$` or backtick in it;
-    its end found (none: the rest is read as commands); and no `((` or `$[` (where `<<` is a shift) before its marker,
-    nor an unquoted heredoc (whose body is read as commands, as bash runs its `$(…)` and backticks) before it in the
-    text. `_Bodies` compares stripped lines, so a body never ends after bash's end."""
+    """The heredocs of one text (0026 S17, review N-3). `mark` records each `<<WORD` the lexer meets; at the next
+    unquoted newline `skip` drops the bodies of the quoted ones and names the unquoted one the lexer reads next as a
+    body (0026 S25); `resume` goes on after that body. Linear: each body's end is found in O(log n) through
+    `shell._Bodies` (0025's index of the lines, built once per text, on first use), never by rescanning the lines, and
+    a body inside another must end before the outer one's delimiter line. Fail closed, so a quoted body is dropped only
+    when it is surely text: its delimiter quoted, with no `$` or backtick in it; its end found (none: the rest is read
+    as commands); and no `((` or `$[` (where `<<` is a shift) before its marker, nor an unquoted heredoc before it in
+    the text. An unquoted body with no delimiter line runs to the end, as bash reads it. `_Bodies` compares stripped
+    lines, so a body never ends after bash's end."""
 
     def __init__(self, s):
         self.s, self.pending, self.bodies, self.nls = s, [], None, None
         m = _ARITH.search(s)
         self.keep_from = m.start() if m else len(s)  # quoted bodies after this point are read as commands
 
-    def mark(self, at):
-        m = shell.HEREDOC_MARK_RE.match(self.s, at)
+    def mark(self, at, lim):
+        m = shell.HEREDOC_MARK_RE.match(self.s, at, lim)
         if m is None:
             return
         raw = m.group(2)
@@ -299,25 +380,43 @@ class _Docs:
         drop = quoted and at < self.keep_from and "$" not in raw and "`" not in raw
         if not quoted:
             self.keep_from = min(self.keep_from, at)
-        self.pending.append((delim, drop))
+        self.pending.append((delim, quoted, drop))
 
-    def skip(self, i):
-        """The index to lex on from, after the unquoted newline at `i`: past the quoted bodies that start there."""
+    def _start(self, line):
+        return 0 if line == 0 else self.nls[line - 1] + 1 if line <= len(self.nls) else len(self.s)
+
+    def skip(self, i, lim_line):
+        """Where to lex on from after the unquoted newline at `i` (`resume`); lim_line None is the text's end."""
         pending, self.pending = self.pending, []
         if not pending:
             return i + 1
         if self.nls is None:
             self.nls = [m.start() for m in re.finditer("\n", self.s)]
             self.bodies = shell._Bodies(self.s.split("\n"))
-        line = bisect.bisect_right(self.nls, i)  # the line after this newline
-        for delim, drop in pending:
-            if not drop:
-                break  # an unquoted body: read on as commands
-            end = self.bodies.end(line, delim, True)
-            if end is None:
-                break  # no delimiter line: read on (fail closed)
-            line = end
-        return self.nls[line - 1] + 1 if line <= len(self.nls) else len(self.s)
+        return self.resume(bisect.bisect_right(self.nls, i), pending, lim_line)
+
+    def resume(self, line, pending, lim_line):
+        """From the start of `line`, past the quoted bodies in `pending`: the index to lex on from, or, for an unquoted
+        body, (its start, its end, its delimiter's line, the line after that, the bodies after it)."""
+        if not pending:
+            return self._start(line)
+        top = len(self.nls) + 1 if lim_line is None else lim_line
+        for k, (delim, quoted, drop) in enumerate(pending):
+            if quoted and not drop:
+                break  # read on as commands
+            end = self.bodies.end(line, delim, quoted)
+            if end is not None and end > top:
+                end = None  # its delimiter is past the body it sits in
+            if quoted:
+                if end is None:
+                    break  # no delimiter line: read on (fail closed)
+                line = end
+                continue
+            if end is None:  # no delimiter line: the body runs to the end
+                return self._start(line), self._start(top), top, top, []
+            dline = max(line, self.bodies.first[end - 1])
+            return self._start(line), self._start(dline), dline, end, pending[k + 1 :]
+        return self._start(line)
 
 
 def _operands(toks):

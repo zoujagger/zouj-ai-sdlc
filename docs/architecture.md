@@ -183,8 +183,8 @@ open by 0025 (the last entries). The 0005 ones are no weaker than 0.2.0-alpha.3;
 one arrived with the typed setup command. The 0023 ones were found while moving the guards onto the core, and each is
 for a later intent. 0026 closed git plumbing, the commands that move HEAD (`switch`, `checkout <branch>`, `reset`,
 `revert`, ref plumbing), case-insensitive names (ADR 0005) and the environment dumps by name; what they leave open is
-named in the entries below, the git routes for 0027 (stress-test decision 3), and what its review rounds 1 and 2 left
-in the "Git commands" entry and the last two.
+named in the entries below, the git routes for 0027 (stress-test decision 3), and what its review rounds 1 to 3 left
+in the "Git commands" entry and the last three.
 - **Git config keys and variables** not yet known to the guard: `protocol.ext.allow`, `core.gitProxy`,
   `remote.*.uploadpack`, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT/KEY/VALUE`, and `GIT_SSH` program files.
 - **Git commands:** clone's default directory, and routes that move the tree or a ref without a diff the guard reads
@@ -274,7 +274,8 @@ in the "Git commands" entry and the last two.
   without one: `check_edit` returns at once when the session's repo has no `.aiops/` (M-5, as on main), and the
   `git commit -F <file>` trailer check (G-GATE-06) runs only with the gates. guard-bash's dump scan refuses
   `declare -fx` and `declare --` (stricter than the environment needs), reads `watch 'ps e'` as one quoted word
-  though watch runs it through `sh -c`, and ends a double-quoted `$(…)` at a case arm's `)` inside it.
+  though watch runs it through `sh -c`, and ends a double-quoted `$(…)` (since 0026 S25, also one in an unquoted
+  heredoc body) at a case arm's `)` inside it.
 - **Left open by 0026's review round 2** (for 0027).
   - Whole-tree pathspecs spelled other than `.` (M-7, as on main): `git checkout other -- .//`, `-- ./.`,
     `-- "$PWD"`, `-- <repo root>` and `git restore -s other -- .//` bring another branch's config in, beside `..`.
@@ -288,6 +289,19 @@ in the "Git commands" entry and the last two.
   - `git remote add|set-url|rename` pointing `origin` at another repository, after which a plain `git fetch` (allowed)
     writes `refs/remotes/origin/<main>`; and a replace ref a human already made, which the guard ignores
     (`GIT_NO_REPLACE_OBJECTS=1`) while git honours it.
+- **Left open by 0026's review round 3** (for 0027).
+  - G-GATE-06's commit-message file forms, as on main: `git commit -Fmsg.txt`, `-aF msg.txt`, `--fil=msg.txt` and
+    `-F - < msg.txt` with an approval trailer in the file aren't read (only `-F <file>`, `--file <file>` and
+    `--file=<file>` are).
+  - Quoted heredoc bodies a shell runs: the dump scan drops the body of `bash <<'E'`, `sh -s <<'E'`,
+    `source /dev/stdin <<'E'` and `cat <<'E' | sh` as text, so a `set` there passes (the `bash < file` class of the
+    threat model, not yet named for dumps).
+  - A case variant of an existing branch before `-C`/`-B` (`git switch -C Side && git reset --soft side~1`): S16's
+    existence probe compares the name literally, so on APFS or NTFS the force-create isn't counted as a ref move.
+  - The dump scan's unquoted heredoc body (0026 S25) ends at the first line that equals its delimiter once stripped
+    (`_Bodies`), where bash needs the line exactly (after `<<-`'s leading tabs): a body line ` EOF` ends it early, and
+    the lines after it are read as commands, comments included, as before S25.
+  - A test that sets `os.environ` without restoring it (`tests/test_guards.py`, the file's existing pattern).
 
 ## Approval isolation
 An approval is only as strong as the human-only step behind its signature. From strongest to weakest:
