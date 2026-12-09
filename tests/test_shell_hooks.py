@@ -3202,8 +3202,9 @@ class EnvDumps(PluginCopyCase):
         for initialized in (True, False):
             if not initialized:
                 shutil.rmtree(self.root / ".aiops")
-            # 0026 S17: a newline separates commands; S25 (review R3-5): `#` after a subshell's `)` is a comment
-            for cmd in ("export -p", "set", "ps -E", "true\nset", "(true)#<<'E'\nset\nE"):
+            # 0026 S17: a newline separates commands; S25 (review R3-5): `#` after a subshell's `)` is a comment;
+            # S26 (review R4-2): a `<<` in arithmetic opens no heredoc
+            for cmd in ("export -p", "set", "ps -E", "true\nset", "(true)#<<'E'\nset\nE", "echo $((1<<2))\nset"):
                 with self.subTest(cmd, initialized=initialized):
                     self.assertId(bash(cmd), "guard-bash", "G-ENV-03")
             commit = "git commit -m \"$(cat <<'EOF'\nfix(core): refuse a bare `set`, `export -p` and `ps e`\nEOF\n)\""

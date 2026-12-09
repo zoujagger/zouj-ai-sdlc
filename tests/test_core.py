@@ -2147,6 +2147,17 @@ class BashRule(helpers.LockWork, unittest.TestCase):
         # second unquoted body, a substitution inside `${…}` in a body
         "((1))#<<'E'\nset\nE", "case x in x)#<<'E'\nset\nE\n;; esac", "cat <<A <<B\nA\n$(set)\nB",
         "cat <<EOF\n${x:-$(export -p)}\nEOF",
+        # 0026 S26 (review R4-2): no heredoc inside `((…))`, `$((…))` or `$[…]` (a `<<` there is a shift); `$$` is one
+        # token, so `$${` opens no `${`; a backslash-newline in an unquoted body joins before `$(` is looked for
+        "echo $((1<<2))\nset", "((x<<1))\nset", "echo $[1<<2]\nset", "((x<<1))\nexport -p", "echo $((1<<2))\nps e",
+        "echo $${ # <<'E'\nset\nE", "echo $${ # it's\nset", "cat <<EOF\n$\\\n(set)\nEOF", "cat <<EOF\n`\\\nset`\nEOF",
+        # beyond the plan's list: arithmetic in a double quote, in `[[ … ]]`, nested, with a substitution, after a
+        # continuation, an array subscript in `$[…]`; `$$'…'` (a plain quote after `$$`); a continuation before `(`,
+        # `{` or `'` after `$` in a double quote and on the command line, two in a body
+        "echo \"$((1<<2))\"\nset", "[[ $((1<<2)) == 4 ]]\nset", "echo $(( (1<<2) ))\nset",
+        "echo $(( $(echo 1)<<2 ))\nset", "echo $(\\\n(1<<2))\nset", "a=(1 2); echo $[a[1]<<2]\nset",
+        "echo $[ $[1] <<2 ]\nset", "echo $$'\\'; set; echo ''", "echo \"$\\\n(set)\"", ": $\\\n{x/ #/}; set",
+        "echo $\\\n'\\''\nset", "cat <<EOF\n$\\\n\\\n(set)\nEOF",
     )  # fmt: skip
     ENV_EVERYDAY = (
         "export FOO=1", "export FOO", "declare -a arr", "declare -p FOO", "set -e", "set -euo pipefail", "set -o",
@@ -2168,6 +2179,10 @@ class BashRule(helpers.LockWork, unittest.TestCase):
         "x=(a) # set",
         # beyond the plan's list: an escaped `$` in a body is text, and a body inside a double-quoted `$(…)`
         "cat <<EOF\n\\$(set)\nEOF", "echo \"$(cat <<EOF\nset\nEOF\n)\"",
+        # 0026 S26 (review R4-2): a shift, `$$` and `$${x}`; beyond the plan's list: arithmetic in a body and in a
+        # double quote, `$[…]`, and a heredoc after the arithmetic ends
+        "echo $((1<<2))", "((x<<=1))", "echo $$", "echo $${x}", "cat <<EOF\n$((1<<2))\nset\nEOF", "echo \"$((1<<2))\"",
+        "echo $[1<<2]", "echo $((1<<2)); cat <<EOF\nset\nEOF",
     )  # fmt: skip
 
     def assertEnvDump(self, d):
@@ -2265,6 +2280,11 @@ class BashRule(helpers.LockWork, unittest.TestCase):
             lambda n: "(true)#<<'E'\n" * (n // 14) + "set",
             lambda n: "cat <<A\n" + "x # $(echo x) `x`\n" * (n // 18) + "A\nset",
             lambda n: "cat <<A\n" + "$(cat <<B\n" * (n // 10) + "A\nset",
+            # 0026 S26: arithmetic shifts (opened and closed, and nested without an end), `$$` runs, continuations
+            lambda n: "echo $((1<<2)) $[1<<2]\n" * (n // 22) + "set",
+            lambda n: "echo " + "$((" * (n // 6) + "1<<2\n" + "set",
+            lambda n: "echo " + "$$" * (n // 2) + "\nset",
+            lambda n: "cat <<A\n" + "$\\\n" * (n // 3) + "(set)\nA",
         )
         sizes = (16000, 32000, 64000)
         cmds = [[fit(m, s) for m in makers] for s in sizes]
