@@ -3206,6 +3206,18 @@ def _plumbing_targets(sub, rest, gcwd=".", top=None):
     return paths, whole, opaque
 
 
+def _substituted(sub, rest):
+    """A writing plumbing command (`update-index`, `checkout-index`, `hash-object -w`) one of whose words holds a
+    command substitution: the tokenizer cuts a word at `$(` (leaving a word that ends in `$`), keeps a quoted
+    `"$(…)"` whole and leaves a backtick in the word, so the path git gets can't be read (0026 S24, R3-4)."""
+    if sub == "hash-object":
+        if not any(_short_flags(a, "w") for a in rest):
+            return False
+    elif sub not in ("update-index", "checkout-index"):
+        return False
+    return any(a.endswith("$") or "$(" in a or "`" in a for a in rest)
+
+
 def _tree_write_problem(sub, rels, root, verb=None):
     """The block for a git command that writes or stages `rels` (repo-relative), else None: an artifact or engine
     file → G-ART-08, a protected path or a directory above one → G-FILE-03. The porcelain (`GIT_TREE_WRITERS`) keeps
@@ -3648,6 +3660,12 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                         + ", so it writes paths it can't name (`.aiops/` included).",
                         "name the paths through porcelain: `git restore <path>` for files, `git switch <branch>` "
                         "for a tree.",
+                    )
+                if _substituted(sub, rest):
+                    return _block(
+                        "G-ART-08",
+                        f"`git {sub}`: a path built by a substitution can't be inspected (`.aiops/` included).",
+                        "name the path literally.",
                     )
                 plumbing_rels = [r for r in (_rel(root, p, top) for p in ppaths) if r]
                 msg = _tree_write_problem(sub, plumbing_rels, root, "stage or write")
