@@ -128,6 +128,13 @@ _ANSI_PLAIN = re.compile(r"[^'\\]+")
 _BODY_PLAIN = re.compile(r"[^\\$`]+")  # an unquoted heredoc body's text (0026 S25)
 _REDIR = re.compile(r"\d*(&>>|&>|>>|>&|>\||<>|<<<|<<-|<<|<&|>|<)")
 _CASE_END = re.compile(r";;&|;;|;&")
+
+
+def _join(s, j, lim):
+    """The index past the backslash-newlines at `j` (bash removes them before reading `$(`, `${`, `$$`; 0026 S26)."""
+    while s.startswith("\\\n", j, lim):
+        j += 2
+    return j
 _ASSIGN = re.compile(r"[A-Za-z_]\w*(\[[^]]*\])?\+?=")
 _SHELL_C = re.compile(r"-\w*c")  # a shell's -c (`bash -c`, `sh -lc`): the next word is a command
 _SHELLS = frozenset(("sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "yash", "fish", "busybox", "su", "runuser", "flock"))
@@ -168,7 +175,10 @@ def _lex(s):
     `;&|(`, or a `)` that closes a subshell, `((…))`, a function's `()` or a case arm (after `$(…)`, `$((…))`, `<(…)`,
     `>(…)` or `a=(…)` it continues the word); never inside `${…}` or inside the parentheses of a `[[ … =~ ]]` regex.
     The body of an unquoted heredoc is text but for its `$(…)` and backticks, which are lexed as commands, up to its
-    delimiter line (a substitution still open there ends with it), so a quote or a `#` in it hides nothing."""
+    delimiter line (a substitution still open there ends with it), so a quote or a `#` in it hides nothing. 0026 S26
+    (review R4-2): no heredoc inside `$((…))`, `((…))` or `$[…]`, where `<<` is a shift (`ar`, `sq`); `$$` is one
+    token, read before `${`, `$[` and `$'`; and a backslash-newline joins before `$(`, `${`, `$$`, `$[` and `$'` are
+    looked for, in every mode, as bash removes it first."""
     out, word = [], []
     quoted = inword = False
     mode = "c"  # "c" commands, "d" inside a double quote, "b" inside an unquoted heredoc body
@@ -178,6 +188,11 @@ def _lex(s):
     brace = rx = 0  # open `${`; open parentheses of a `[[ … =~ ]]` regex
     cond = False  # inside `[[ … ]]`
     after = -1  # a `#` here starts a comment: right after the `)` of a subshell or a case arm
+    depth = 0  # every open `(` in command mode, the `$(` of a frame included (0026 S26)
+    ar = []  # the depths at which an arithmetic `((` or `$((` opened: a `<<` inside is a shift, never a heredoc
+    sq = 0  # open brackets inside `$[…]` (its own included): arithmetic too
+    opened = -2  # the index of the last `(` that a second `(` would make arithmetic: a `$(`'s or a subshell's
+    cont = (-1, -1)  # the last run of backslash-newlines read in command mode: (start, end)
     i, n = 0, len(s)
     lim, lim_line = n, None  # where the text being read ends: the innermost body's delimiter line (index, line)
     docs = _Docs(s)  # the heredocs whose bodies start after the next unquoted newline
@@ -195,22 +210,33 @@ def _lex(s):
 
     def enter(nxt):
         """The index to lex on from: `nxt` itself, or the start of the unquoted body it names (`_Docs.resume`)."""
-        nonlocal lim, lim_line, mode, brace, rx, cond
+        nonlocal lim, lim_line, mode, brace, rx, cond, ar, sq
         if isinstance(nxt, int):
             return nxt
         start, end, line, resume, rest = nxt
-        bodies.append((end, line, resume, rest, len(frames), len(parens), brace, rx, cond))
+        bodies.append((end, line, resume, rest, len(frames), len(parens), brace, rx, cond, depth, ar, sq))
         lim, lim_line, mode = end, line, "b"
-        brace = rx = 0
-        cond = False
+        brace = rx = sq = 0
+        cond, ar = False, []
         return start
+
+    def frame(ch, j, back):
+        """Enter the `$(` whose `(` is at `j`, or the backtick at `j`, from a double quote or a body (`back`)."""
+        nonlocal mode, depth, opened
+        out.append(("o", "(" if ch == "$" else "`", False))
+        frames.append([ch, 0, back])
+        mode = "c"
+        if ch == "$":
+            depth += 1
+            opened = j
+        return j + 1
 
     while True:
         if i >= lim:
             if not bodies:
                 break
             flush()  # the body ends at its delimiter line, and what opened in it ends with it
-            _end, _line, resume, rest, nf, npar, brace, rx, cond = bodies.pop()
+            _end, _line, resume, rest, nf, npar, brace, rx, cond, depth, ar, sq = bodies.pop()
             out.extend(("o", ")" if f[0] == "$" else "`", False) for f in reversed(frames[nf:]))
             del frames[nf:], parens[npar:]
             out.append(("o", ";", False))
@@ -222,11 +248,10 @@ def _lex(s):
         if mode == "b":
             if ch == "\\":
                 i += 2  # `\$`, `` \` ``, `\\` and a backslash-newline are text, as is any other escaped character
-            elif ch == "`" or s.startswith("$(", i):
-                out.append(("o", "(" if ch == "$" else "`", False))
-                frames.append([ch, 0, "b"])
-                mode = "c"
-                i += 2 if ch == "$" else 1
+            elif ch == "`":
+                i = frame(ch, i, "b")
+            elif ch == "$" and s.startswith("(", _join(s, i + 1, lim), lim):  # `$\⏎(` too, as bash joins it
+                i = frame(ch, _join(s, i + 1, lim), "b")
             else:
                 m = _BODY_PLAIN.match(s, i, lim)
                 i = m.end() if m else i + 1
@@ -238,12 +263,12 @@ def _lex(s):
                 nxt = s[i + 1 : i + 2]
                 word.append("" if nxt == "\n" else nxt if nxt and nxt in '"\\$`' else "\\" + nxt)
                 i += 2
-            elif ch == "$" and s.startswith("$(", i) or ch == "`":
+            elif ch == "`":
                 flush()
-                out.append(("o", "(" if ch == "$" else "`", False))
-                frames.append([ch, 0, "d"])
-                mode = "c"
-                i += 2 if ch == "$" else 1
+                i = frame(ch, i, "d")
+            elif ch == "$" and s.startswith("(", _join(s, i + 1, lim), lim):
+                flush()
+                i = frame(ch, _join(s, i + 1, lim), "d")
             else:
                 m = _DQ_PLAIN.match(s, i, lim)
                 word.append(m.group() if m else ch)
@@ -270,13 +295,14 @@ def _lex(s):
             i += 1
         elif ch == "\\":
             if s.startswith("\\\n", i):  # a line continuation: nothing, the word goes on
+                cont = (cont[0] if cont[1] == i else i, i + 2)
                 i += 2
                 continue
             word.append(s[i + 1 : i + 2])
             quoted = inword = True
             i += 2
-        elif ch == "$" and s.startswith("$'", i):
-            i += 2
+        elif ch == "$" and s.startswith("'", _join(s, i + 1, lim), lim):
+            i = _join(s, i + 1, lim) + 1
             while i < lim and s[i] != "'":
                 if s[i] == "\\":
                     nxt = s[i + 1 : i + 2]
@@ -290,13 +316,25 @@ def _lex(s):
             i += 1
         elif ch in "()`":
             kind = None
+            back = cont[0] - 1 if cont[1] == i else i - 1  # the character before, backslash-newlines removed
+            prev = s[back] if back >= 0 else " "
+            if ch == "(":
+                depth += 1
+                if back == opened:
+                    ar.append(depth)  # `((` or `$((`: arithmetic up to the `)` that closes this `(`
+                opened = i if prev == "$" else -2
+            elif ch == ")":
+                if ar and ar[-1] == depth:
+                    ar.pop()
+                depth -= 1 if depth else 0
             if ch == "(" and cond:
                 if rx or inword or out and out[-1] == ("w", "=~", False):
                     rx += 1  # a regex's parenthesis: `#`, blanks and `]]` up to its `)` are the regex's
             elif ch == "(" and not brace:
-                prev = s[i - 1] if i else " "
                 regular = "=" if inword and _ASSIGN.fullmatch("".join(word)) else "("
                 kind = "$" if prev == "$" else "<" if prev in "<>" else regular
+                if kind == "(":
+                    opened = i  # a subshell's, or the first of an arithmetic command's `((`
             flush()
             out.append(("o", ch, False))
             i += 1
@@ -326,7 +364,7 @@ def _lex(s):
             flush()
             m = _REDIR.match(s, i, lim)
             out.append(("r", m.group(), False))
-            if m.group(1) in ("<<", "<<-"):
+            if m.group(1) in ("<<", "<<-") and not ar and not sq:  # in arithmetic a shift (0026 S26)
                 docs.mark(m.start(1), lim)
             i = m.end()
         elif ch in ";|&":
@@ -336,10 +374,19 @@ def _lex(s):
             out.append(("o", tok, False))
             i += len(tok)
         elif ch == "$":
-            if s.startswith("${", i):
+            j = _join(s, i + 1, lim)
+            nxt = s[j] if j < lim else ""
+            if nxt == "$":  # `$$` is one token, so `$${` opens no `${` (0026 S26)
+                word.append("$$")
+                i = j + 1
+            elif nxt == "{":
                 word.append("${")
                 brace += 1
-                i += 2
+                i = j + 1
+            elif nxt == "[":
+                word.append("$[")
+                sq += 1
+                i = j + 1
             else:
                 word.append(ch)
                 i += 1
@@ -348,6 +395,8 @@ def _lex(s):
             m = _PLAIN.match(s, i, lim)
             if brace:  # each `}` closes one `${` (bash counts no bare `{`)
                 brace = max(0, brace - m.group().count("}"))
+            if sq:  # `$[a[1]<<2]`: brackets nest inside `$[…]`
+                sq = max(0, sq + m.group().count("[") - m.group().count("]"))
             word.append(m.group())
             inword = True
             i = m.end()
