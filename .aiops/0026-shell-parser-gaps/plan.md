@@ -803,6 +803,84 @@ command line; S10's end-to-end probes read their payloads from files in the scra
   - Then: S10's checks again (`make check` twice on a quiet host, `make validate`, corpus, latency, end to end with
     rounds 1-3's forms, the Bash 3.2 image), results in the Deviation log; review round 4.
   - Covers: AC-1, AC-2, AC-3
+- [ ] **S26**: Fix S25's lexer regressions: arithmetic `<<`, `$${`, and a continuation in an unquoted heredoc body
+  (review round 4: R4-2).
+  - Files:
+    - `tests/test_core.py` (modify) `BashRule.test_env_dumps` gains, in both fixtures, blocked (G-ENV-03):
+      `echo $((1<<2))⏎set`, `((x<<1))⏎set`, `echo $[1<<2]⏎set`, `((x<<1))⏎export -p`, `echo $((1<<2))⏎ps e`,
+      `echo $${ # <<'E'⏎set⏎E`, `echo $${ # it's⏎set`, `cat <<EOF⏎$\⏎(set)⏎EOF`, `cat <<EOF⏎`\⏎set`⏎EOF`; allowed:
+      `echo $((1<<2))`, `((x<<=1))`, `echo $$`, `echo $${x}`, every S17 and S25 allowed form. Built in the test file,
+      never on a command line. `test_env_dump_scan_is_linear` gains an arithmetic-shift shape.
+      `tests/test_shell_hooks.py` `EnvDumps` gains `echo $((1<<2))⏎set` → exit 2 through `hooks/guard-bash.sh`.
+    - `lib/sdlc_engine/core/rules/bash.py` (modify) `_lex`: no heredoc marker inside `((…))`, `$((…))` or `$[…]`;
+      `$$` consumed as one token before `${` is tested; a backslash-newline in an unquoted heredoc body is joined before
+      `$(`/backtick detection, as bash does.
+  - Test first: the blocked forms fail (None); the allowed ones pass at red.
+  - Covers: AC-3
+- [ ] **S27**: Refuse the command-line routes that still move main's refs or bring a crafted tree in (R4-1, R4-3's
+  `stash store`).
+  - Files:
+    - `tests/test_guards.py` (modify) `HeadMoves.test_main_moved_without_a_refspec` gains, blocked (G-FILE-06):
+      `V=+refs/heads/other:refs/heads/main git --config-env=remote.self.fetch=V fetch self`,
+      `git --config-env remote.self.fetch=V fetch self`, `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.self.fetch
+      GIT_CONFIG_VALUE_0=… git fetch self`, `GIT_CONFIG_PARAMETERS=… git fetch`, `GIT_CONFIG=f git fetch`,
+      `export GIT_CONFIG_COUNT=1; git fetch`, `git branch -m main x`, `git branch -M main x`,
+      `git branch --move main x`,
+      `git stash branch main`, `git stash store <sha>`, `git worktree add ../wt main`, `git worktree add -f ../wt main`,
+      `git rebase --update-refs clean`, `git -c rebase.updateRefs=true rebase clean`; allowed: `git branch -m old new`,
+      `git stash branch scratch`, `git stash`, `git stash pop`, `git worktree add ../wt other`, `git rebase clean`,
+      `git fetch origin`, `git config --get remote.origin.fetch`.
+    - `lib/sdlc_engine/guards.py` (modify) `_ref_destinations`/`_main_ref_write`: `--config-env` read as `-c` (its value
+      names a variable, so a gated key is refused whatever it holds); `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_*`,
+      `GIT_CONFIG_VALUE_*`, `GIT_CONFIG_PARAMETERS` and `GIT_CONFIG` set on a gated git command line (prefix, `env`,
+      `export`) refused; `branch -m|-M|--move` with main as the old name is a deletion of main; `stash branch <name>`
+      creates `<name>`; `stash store` refused while gated (a stash the guard can't judge); `worktree add <dir> <main>`
+      refused (a checkout of main outside the session root); `rebase --update-refs` and `-c rebase.updateRefs`
+      refused. Each with a reason and a procedure.
+  - Test first: the blocked cases fail (exit 0); the allowed ones pass at red.
+  - Covers: AC-2
+- [ ] **S28**: Read `cp -…t` and `tar -P` in every repo, and refuse gated git path words the guard can't expand (R4-4).
+  - Files:
+    - `tests/test_guards.py` (modify) `HumanOnlyEveryRepo.test_root_holds_everything` gains (fake home, both repos),
+      blocked (G-TOOL-04): `cp -rt ~/bin x`, `cp -vt ~/bin x`, `cp -rt / stage/.`, `tar -xPf abs.tar` (members under
+      the fake home's `bin/`); allowed: `cp -rt ./out x`, `tar -xf x.tar`. New `HeadMoves.test_unexpanded_path_words`
+      (state 4): blocked (G-ART-08): `git rm -q .aiop?/0001-csv-export/plan.md`, `git rm .aiops/*/plan.md`,
+      `git checkout-index -f -- .aiop[s]/config.json`, `git checkout-index -f -- {.aiops,x}/config.json`,
+      `git update-index --force-remove -- .aiop?/config.json`,
+      `git update-index --add --cacheinfo 100644,<sha>,${x:-.aiops}/config.json`,
+      `git checkout other -- ${u:-.aiops}/config.json`, `git -C $(echo .aiops) checkout-index -f -- config.json`;
+      allowed: `git add src/*.py`, `git rm src/old.py`, `git checkout -- src/app.py`, `git diff -- '*.py'`.
+    - `lib/sdlc_engine/guards.py` (modify): `_target_directory` reads a short-option cluster ending in `t` (its value
+      the next word, or the rest of the cluster); `tar -P` (and `--absolute-names`) members judged in every repo by
+      the safety checks; in the gated git branch, a path word of a writing git command (rm, mv, add, checkout,
+      restore, reset, stash, update-index, checkout-index, hash-object -w, apply) holding an unquoted glob, a brace
+      list or `${` is refused (G-ART-08, "a path the guard can't expand" / "name the path literally"), and a `-C`
+      value holding a substitution is opaque. Read-only git commands (`diff`, `log`, `ls-files`, `grep`) keep
+      today's decision.
+  - Test first: the blocked cases fail (exit 0); the allowed ones pass at red.
+  - Covers: AC-1, AC-2
+- [ ] **S29**: Narrow the docs to what the guard enforces, record what stays open for 0027, and update the CHANGELOG.
+  - Files:
+    - `docs/architecture.md` (modify): the threat-model row "The agent deletes a protected tree" and the 0.4.2 text no
+      longer say main's refs are "read-only to the agent"; they name the forms refused (S20, S21, S27) and say the
+      local guard is a deterrent there, the signed-approval audit (CI reads config from the base branch) the
+      guarantee. Known gaps, a new entry "Left open by 0026's review round 4" (for 0027): a commit on main made in a
+      clone or another worktree and pushed or fetched back; `rebase -i` with a scripted editor
+      (`GIT_SEQUENCE_EDITOR`, `-c sequence.editor`, `core.editor`); the stash's own trees not judged against HEAD
+      (`stash apply|pop --index`, `stash branch`); R4-5's shell forms (a case arm inside an unquoted `$(…)`,
+      `time -p [[ a =~ ( # ) ]]`, a ` EOF` line ending a body early); `git stage --pathspec-from-file`; `_long_is`
+      prefix uniqueness; `xargs git rm|checkout-index|update-index`.
+    - `tests/test_cli.py` (modify) `Docs.test_docs_describe_0026` names `GIT_SEQUENCE_EDITOR`, `stash apply`,
+      `git stage` and `pushed or fetched back`, and checks that "read-only to the agent" no longer appears;
+      `Docs.test_changelog_has_the_release` names `--config-env`, `update-refs` and `Review round 4 fixes`.
+    - `CHANGELOG.md` (modify) `## [0.4.2]`: the review round 4 fixes (S26-S28), the narrowed main-ref wording, and
+      the new Known gaps.
+  - Test first: the docs and changelog tests fail on the missing words and on the old phrase.
+  - Then: S10's checks again (`make check` twice on a quiet host, `make validate`, corpus, latency, end to end with
+    rounds 1-4's forms, the Bash 3.2 image), results in the Deviation log; review round 5. **Rule for round 5:** a
+    finding that is also present on `main` goes to Known gaps for 0027, not to a round 6; only a regression against
+    `main` or against an earlier round of 0026, or an AC not met as written, can return the intent to execution.
+  - Covers: AC-1, AC-2, AC-3
 
 ## Risks
 | Risk | Likelihood | Impact | Mitigation |
@@ -847,6 +925,9 @@ command line; S10's end-to-end probes read their payloads from files in the scra
 | AC-1 | `tests/test_guards.py::HumanOnlyEveryRepo::test_root_holds_everything`, `::Plumbing::test_substitution_in_a_path_word` (S23, S24) | integration | writes into `/` reach the home directory; a plumbing path built by `$(…)` is opaque |
 | AC-2 | `tests/test_guards.py::HeadMoves::test_main_moved_without_a_refspec`, `::test_pathspec_from_file` (S21, S22) | integration | main's refs can't move through worktree, configured refspecs, send-pack or fast-import; `--pathspec-from-file` refused when gated |
 | AC-3 | `tests/test_core.py::BashRule::test_env_dumps`; `tests/test_shell_hooks.py::EnvDumps` (S25) | unit, integration | `#` read as bash reads it; an unquoted heredoc body scanned for substitutions only |
+| AC-1 | `tests/test_guards.py::HumanOnlyEveryRepo::test_root_holds_everything`, `::HeadMoves::test_unexpanded_path_words` (S28) | integration | `cp -…t` and `tar -P` into the home directory refused in every repo; gated git path words with globs, braces or `${` refused |
+| AC-2 | `tests/test_guards.py::HeadMoves::test_main_moved_without_a_refspec` (S27) | integration | `--config-env`, `GIT_CONFIG_*`, `branch -m main`, `stash branch main`, `stash store`, `worktree add <dir> main`, `rebase --update-refs` refused |
+| AC-3 | `tests/test_core.py::BashRule::test_env_dumps`; `tests/test_shell_hooks.py::EnvDumps` (S26) | unit, integration | arithmetic `<<`, `$${` and a continuation in an unquoted heredoc body read as bash reads them |
 
 ## Deviation log
 | Date | Step | Deviation from plan | Reason | Commit |
