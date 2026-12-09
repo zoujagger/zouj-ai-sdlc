@@ -3887,6 +3887,38 @@ class Plumbing(Incoming):
             with self.subTest(cmd=cmd):
                 self.assertAllowed(cmd)
 
+    def test_substitution_in_a_path_word(self):
+        """0026 S24 (R3-4): the tokenizer cuts a word at `$(`, so a plumbing path built by a substitution is opaque
+        (G-ART-08), as is a backtick one; the `$s` form stays blocked by its path; the read-only forms and everyday git
+        pass."""
+        for cmd, opaque in (
+            ("git update-index --add --cacheinfo 100644,$(git hash-object -w src/app.py),.aiops/config.json", True),
+            ("git update-index --add --cacheinfo 100644 $(git hash-object -w src/app.py) .aiops/config.json", True),
+            ("git checkout-index -f --prefix=$(echo .aiops)/ src/app.py", True),
+            ("git hash-object -w $(echo .aiops/config.json)", True),
+            (
+                "s=$(git hash-object -w src/app.py); git update-index --add --cacheinfo 100644,$s,.aiops/config.json",
+                False,
+            ),
+            ("git update-index --add --cacheinfo 100644,`git hash-object -w src/app.py`,.aiops/config.json", True),
+        ):
+            with self.subTest(cmd=cmd):
+                r = self.bash(cmd)
+                self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
+                self.assertIn("[G-ART-08]", r.stderr)
+                self.assertIn("Procedure:", r.stderr)
+                if opaque:
+                    self.assertIn("a path built by a substitution can't be inspected", r.stderr)
+                    self.assertIn("name the path literally", r.stderr)
+        for cmd in (
+            "git update-index --refresh",
+            "git hash-object src/app.py",
+            "git log $(git merge-base HEAD other)..HEAD",
+            'git commit --allow-empty -m "$(echo msg)"',
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertAllowed(cmd)
+
     def test_opaque_and_bypass_forms(self):
         (self.root / "f").write_text("src/app.py\n")
         for cmd, rid in (
