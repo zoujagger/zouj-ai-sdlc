@@ -753,6 +753,8 @@ def _strip_prefix(words):
 
 
 GIT_CONFIG_ENV_RE = re.compile(r"^GIT_CONFIG(_GLOBAL|_SYSTEM)?=")
+# Variables that hand git settings no `-c` on its command line shows (0026 S27, review round 4 R4-1a)
+GIT_CONFIG_VARS_RE = re.compile(r"^(GIT_CONFIG(_GLOBAL|_SYSTEM|_COUNT|_PARAMETERS|_KEY_\w*|_VALUE_\w*)?)=")
 
 
 GIT_CONFIG_LONG = (
@@ -1030,13 +1032,31 @@ def _git_sub(args, cwd):
             d = Path(value).expanduser()
             cwd = d if d.is_absolute() else cwd / d
             i += 1 if "=" in args[i] else 2
-        elif args[i] in ("-c", "--git-dir"):
+        elif args[i] in ("-c", "--git-dir", "--config-env"):  # `--config-env NAME=VAR` (0026 S27)
             i += 2
         elif args[i].startswith("-"):
             i += 1
         else:
             return args[i], _long_opts(args[i], args[i + 1 :])[0], cwd
     return "", [], cwd
+
+
+def _git_config_env_keys(args):
+    """The keys git's own `--config-env=<key>=<var>` and `--config-env <key>=<var>` set, before the subcommand
+    (0026 S27, review round 4 R4-1): read as `-c`, but the value is a variable's, which the guard doesn't read."""
+    keys, i = [], 0
+    while i < len(args):
+        a = args[i]
+        if a == "--config-env" and i + 1 < len(args) or a.startswith("--config-env="):
+            keys.append((args[i + 1] if a == "--config-env" else a.split("=", 1)[1]).split("=", 1)[0])
+            i += 2 if a == "--config-env" else 1
+        elif a in ("-C", "-c", "--git-dir", "--work-tree"):
+            i += 2
+        elif a.startswith("-"):
+            i += 1
+        else:
+            break
+    return keys
 
 
 # The long options of the subcommands the guard parses, as git 2.53 spells them (`git <sub>
@@ -1921,12 +1941,12 @@ def _git_paths(root, *args):
     return None if out is None else [p for p in out.split("\0") if p]
 
 
-GIT_RUNS_RE = re.compile(  # git -c keys whose value git runs as a command (0005 review rounds 3-4)
-    r"^(core\.(editor|pager|sshcommand|fsmonitor|askpass|hookspath)|sequence\.editor|pager\.[^=]+|"
+GIT_RUNS_KEYS = (  # git -c keys whose value git runs as a command (0005 review rounds 3-4)
+    r"core\.(editor|pager|sshcommand|fsmonitor|askpass|hookspath)|sequence\.editor|pager\.[^=]+|"
     r"diff\.[^=]*(external|textconv|command)|credential\.[^=]*helper|(merge|diff)tool\.[^=]+|gpg\.[^=]*program|"
-    r"filter\.[^=]+\.(clean|smudge|process)|uploadpack\.packobjectshook|alias\.[^=]+|merge\.[^=]+\.driver)=(?P<cmd>.+)$",
-    re.I,
+    r"filter\.[^=]+\.(clean|smudge|process)|uploadpack\.packobjectshook|alias\.[^=]+|merge\.[^=]+\.driver"
 )
+GIT_RUNS_RE = re.compile(rf"^({GIT_RUNS_KEYS})=(?P<cmd>.+)$", re.I)
 SAFE_READ_COMMANDS = {
     "ls",
     "cat",
@@ -2104,28 +2124,38 @@ def _worktree_branch(rest):
     return None
 
 
-def _ref_destinations(sub, rest, args=()):
+def _ref_destinations(sub, rest, args=(), current=None):
     """(refs a git command writes, why it can't be inspected) for the commands that can write a main ref or a replace
     ref (0026 S20): `update-ref`/`symbolic-ref` (their ref), `branch` (create, `-f`, `-m|-M|-c|-C`: the new name;
     since S21 `-d|-D` too: the names it deletes), `switch -c|-C`/`checkout -b|-B` and `worktree add` (the new branch),
     and the destinations of `fetch`/`push` refspecs (with `--refmap` and `-c remote.*.fetch`; since S21
     `-c remote.*.push` for a push and `-c remote.*.fetch` for `remote update`). `fetch --stdin` reads its refspecs
-    from input."""
+    from input. Since S27: the old name of `branch -m|-M|--move` (`current()`, HEAD's branch, when only the new name
+    is given), the branch `stash branch <name>` creates, and the branch `worktree add <dir> <branch>` checks out."""
     ops, vals = _git_operands(sub, rest)
+    if sub == "stash":
+        return (ops[1:2] if ops[:1] == ["branch"] else []), None
     if sub in ("update-ref", "symbolic-ref"):
         return (ops[:1] if len(ops) >= 2 or any(a in ("-d", "--delete") for a in rest) else []), None
     if sub in ("switch", "checkout"):
         return [vals[o] for o in NEW_BRANCH_OPTS if o in vals], None
     if sub == "worktree":
         branch = _worktree_branch(rest)
-        return ([branch] if branch else []), None
+        if branch:
+            return [branch], None
+        detached = any(_long_is(a, "--detach") for a in rest if a.startswith("--")) or "-d" in _git_flags(rest)
+        checked_out = ops[:1] == ["add"] and len(ops) >= 3 and not detached  # a commit there moves that branch
+        return (ops[2:3] if checked_out else []), None
     if sub == "branch":
         flags = _git_flags(rest)
         if flags & {"-d", "-D", "--delete"}:
             return ops, None  # deleting main lets a later command create it anew (0026 S21)
         if flags & BRANCH_LIST_OPTS or not ops:
             return [], None
-        if flags & {"-m", "-M", "-c", "-C", "--move", "--copy"}:
+        if flags & {"-m", "-M", "--move"}:  # a rename deletes its old name (0026 S27, review round 4 R4-1)
+            old = ops[:1] if len(ops) >= 2 else [current() or ""] if current else []
+            return [o for o in old if o] + ops[-1:], None
+        if flags & {"-c", "-C", "--copy"}:
             return ops[-1:], None
         return ops[:1], None
     configured = {"fetch": "fetch", "push": "push", "remote": "fetch"}
@@ -2142,7 +2172,7 @@ def _ref_destinations(sub, rest, args=()):
     return [s.split(":", 1)[1] for s in specs if ":" in s and not s.startswith("^")], None
 
 
-REMOTE_REFSPEC_KEY_RE = re.compile(r"^remote\..+\.(fetch|push|mirror)$", re.I)  # 0026 S21
+REMOTE_REFSPEC_KEY_RE = re.compile(r"^(remote\..+\.(fetch|push|mirror)|rebase\.updaterefs)$", re.I)  # S21, S27
 REF_WRITERS = {  # write refs they name nowhere on the command line (0026 S21, review round 3 R3-1)
     "send-pack": "pushes refs into the repository it names, `.` included",
     "receive-pack": "updates this repository's refs from what it reads on input",
@@ -2161,8 +2191,9 @@ def _refspecs_unseen(sub, rest, args):
         write, words, _files = _git_config_write(_norm_git_config(rest))
         if write and words and REMOTE_REFSPEC_KEY_RE.match(words[0]):
             return (
-                f"`git config` writes '{words[0]}', a remote's refspecs or mirror setting: a later plain `git fetch` "
-                "or `git push` follows it into any ref, main's and refs/replace/ included, unseen on its command line"
+                f"`git config` writes '{words[0]}', a remote's refspecs or mirror setting or a rebase's ref updates: "
+                "a later plain `git fetch`, `git push` or `git rebase` follows it into any ref, main's and "
+                "refs/replace/ included, unseen on its command line"
             )
     if sub == "remote" and rest[:1] == ["add"] and any(_long_is(a, "--mirror") for a in rest if a.startswith("--")):
         return "`git remote add --mirror` sets the refspec `+refs/*:refs/*`, so a later fetch can rewrite main's refs"
@@ -2170,6 +2201,27 @@ def _refspecs_unseen(sub, rest, args):
         a == "-c" and re.match(r"^remote\.[^=]+\.mirror(=|$)", args[i + 1], re.I) for i, a in enumerate(args[:-1])
     ):
         return "`-c remote.*.mirror` makes a push mirror every ref, so its destinations can't be inspected"
+    return None
+
+
+FALSE_WORDS = {"false", "no", "off", "0"}
+CONFIG_ENV_UNREAD_RE = re.compile(  # keys the guard reads in `-c` (0026 S27): their `--config-env` value is unread
+    rf"^(remote\..+|branch\..+|url\..+|rebase\.updaterefs|{GIT_RUNS_KEYS})$", re.I
+)
+
+
+def _update_refs(sub, rest, args):
+    """Why a rebase is refused for updating the branches inside what it rewrites (0026 S27, review round 4 R4-1c):
+    `--update-refs` (any prefix git reads as it, whatever follows it) or `-c rebase.updateRefs` not false moves every
+    branch, main's included, that points into the rebased commits. None if fine."""
+    if sub not in ("rebase", "pull"):
+        return None
+    if sub == "rebase" and any(_long_is(a, "--update-refs") for a in rest if a.startswith("--")):
+        return "`git rebase --update-refs` moves every branch that points into the rebased commits, main's included"
+    for i, a in enumerate(args[:-1]):
+        key, eq, value = args[i + 1].partition("=")
+        if a == "-c" and key.lower() == "rebase.updaterefs" and (not eq or value.lower() not in FALSE_WORDS):
+            return f"`-c {args[i + 1]}` makes a rebase move every branch that points into the rebased commits"
     return None
 
 
@@ -2188,7 +2240,7 @@ def _main_ref_write(sub, rest, root, args=()):
     why = _refspecs_unseen(sub, rest, args)
     if why:
         return why
-    dests, why = _ref_destinations(sub, rest, args)
+    dests, why = _ref_destinations(sub, rest, args, lambda: current_branch(root))
     if why:
         return why
     hit = next((d for d in dests if _hits_main_ref(root, d)), None)
@@ -2197,12 +2249,21 @@ def _main_ref_write(sub, rest, root, args=()):
     main = config(root)["main_branch"]
     if "refs/replace" in hit.casefold() or hit.casefold().startswith("replace/"):
         return f"`git {sub}` writes '{hit}' under refs/replace/, which changes what an object reads as"
-    if sub == "branch" and _git_flags(rest) & {"-d", "-D", "--delete"}:  # 0026 S21
+    flags = _git_flags(rest) if sub == "branch" else set()
+    renamed = flags & {"-m", "-M", "--move"} and dests.index(hit) < len(dests) - 1  # the old name (0026 S27)
+    if flags & {"-d", "-D", "--delete"} or renamed:  # 0026 S21
         return (
-            f"`git branch` deletes '{hit}' (refs/heads/{main} or refs/remotes/origin/{main}): main is trusted by the "
-            "commit those refs point to, and without it a later command can create main at another commit"
+            f"`git branch` {'renames away, so deletes,' if renamed else 'deletes'} '{hit}' (refs/heads/{main} or "
+            f"refs/remotes/origin/{main}): main is trusted by the commit those refs point to, and without it a later "
+            "command can create main at another commit"
         )
-    what = "`git worktree add` creates the branch" if sub == "worktree" else f"`git {sub}` writes"
+    what = (
+        "`git stash branch` creates the branch"
+        if sub == "stash"
+        else ("`git worktree add` creates the branch" if _worktree_branch(rest) else "`git worktree add` checks out")
+        if sub == "worktree"
+        else f"`git {sub}` writes"
+    )
     return (
         f"{what} '{hit}' (refs/heads/{main} or refs/remotes/origin/{main}), and main is trusted by the "
         "commit those refs point to"
@@ -3256,6 +3317,7 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
     dirstack, links, written, refs_moved, sticky_config_env, opaque = [], {}, set(), False, False, False
     tar_env, seen_segment, head_moved, refs_deleted = False, False, False, False
     replace_env = False  # GIT_REPLACE_REF_BASE, in this segment or an earlier one (0026 S20)
+    config_vars = ""  # the first GIT_CONFIG_* variable set, in this segment or an earlier one (0026 S27)
     start_cwd = cwd
     for words, redirs in scoped_segments(tokenize(PWD_RE.sub(lambda _m: shlex.quote(str(cwd)), cmd))):
         refs_moved |= head_moved  # a switch, checkout or reset in an earlier segment moved HEAD (0026 S2)
@@ -3290,6 +3352,7 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
         extra_targets, prior_written = [], set(written)  # only earlier segments count for time of check
         seg_tar_env = any(w.startswith("TAR_OPTIONS=") for w in words)
         replace_env |= any(w.startswith("GIT_REPLACE_REF_BASE=") for w in words)
+        config_vars = config_vars or next((m[1] for m in map(GIT_CONFIG_VARS_RE.match, words) if m), "")
         for w in words:  # GIT_EDITOR=… git commit: the variable runs a command
             m = re.match(
                 r"^(GIT_EDITOR|GIT_SEQUENCE_EDITOR|GIT_PAGER|GIT_SSH_COMMAND|GIT_EXTERNAL_DIFF|GIT_ASKPASS|"
@@ -3599,6 +3662,42 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                     "GIT_REPLACE_REF_BASE makes git read other refs as object replacements, so what a commit holds "
                     "can't be inspected.",
                     "unset GIT_REPLACE_REF_BASE; ask the human to move main; merge or fetch from the remote instead.",
+                )
+            if config_vars and sub != "config":  # `git config` itself is judged by its key (G-TOOL-05, S21)
+                # 0026 S27, review round 4 R4-1a
+                return _block(
+                    "G-FILE-06",
+                    f"{config_vars} hands git settings that aren't on its command line (a remote's refspecs, "
+                    "a rebase's ref updates), so where this command writes refs can't be inspected.",
+                    f"unset {config_vars} (and the other GIT_CONFIG_* variables); pass a setting as `git -c "
+                    "key=value`, which the guard reads.",
+                )
+            key = next((k for k in _git_config_env_keys(args) if CONFIG_ENV_UNREAD_RE.match(k)), None)
+            if key:
+                # 0026 S27, review round 4 R4-1a: read as `-c`, its value unread
+                return _block(
+                    "G-FILE-06",
+                    f"`--config-env` sets '{key}' from a variable the guard doesn't read, and that setting decides "
+                    "which refs git writes or what it runs.",
+                    f"pass it as `git -c {key}=<value>`, which the guard reads, or leave it out.",
+                )
+            if sub == "stash" and rest[:1] == ["store"]:
+                # 0026 S27, review round 4 R4-3
+                return _block(
+                    "G-FILE-06",
+                    "`git stash store` records a commit as a stash the guard can't judge: a later `git stash "
+                    "branch`, `apply` or `pop` brings its trees in.",
+                    "save work with `git stash` (push), which stashes your own changes; ask the human to bring in a "
+                    "commit made elsewhere.",
+                )
+            why = _update_refs(sub, rest, args)
+            if why:
+                # 0026 S27, review round 4 R4-1c
+                return _block(
+                    "G-FILE-06",
+                    f"{why}, and main is trusted by the commit its refs point to.",
+                    "rebase without `--update-refs` (or with `-c rebase.updateRefs=false`); move other branches one "
+                    "at a time.",
                 )
             why = _main_ref_write(sub, rest, root, args)
             if why:
