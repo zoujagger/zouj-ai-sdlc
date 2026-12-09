@@ -3444,9 +3444,58 @@ class HeadMoves(Incoming):
             "git fast-import < f",
             "git remote add self . && git config remote.self.fetch +refs/heads/other:refs/heads/main && git fetch self",
             "git worktree add -B main ../wt other && git worktree remove --force ../wt && git reset --keep main",
+            # 0026 S27 (review round 4 R4-1, R4-3): settings from a variable or the environment, a rename of main,
+            # a branch made from a stash, a stash the guard can't judge, a checkout of main elsewhere, --update-refs
+            "V=+refs/heads/other:refs/heads/main git --config-env=remote.self.fetch=V fetch self",
+            "git --config-env remote.self.fetch=V fetch self",
+            "git --config-env=Remote.Self.Push=V push self",
+            "git --config-env=remote.self.mirror=V push self",
+            "git --config-env=rebase.updateRefs=V rebase clean",
+            "git --config-env=alias.co=V co other",
+            "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.self.fetch GIT_CONFIG_VALUE_0=+refs/heads/other:refs/heads/main "
+            "git fetch self",
+            "GIT_CONFIG_PARAMETERS=\"'remote.self.fetch'='+refs/heads/other:refs/heads/main'\" git fetch self",
+            "GIT_CONFIG=f git fetch self",
+            "GIT_CONFIG_GLOBAL=f git fetch self",
+            "env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.self.fetch GIT_CONFIG_VALUE_0=x git fetch self",
+            "export GIT_CONFIG_COUNT=1; git fetch",
+            "export GIT_CONFIG_KEY_0=remote.self.fetch GIT_CONFIG_VALUE_0=x && git fetch self",
+            "git branch -m main x",
+            "git branch -M main x",
+            "git branch --move main x",
+            "git branch --mov main x",
+            "git branch -fm MAIN x",
+            "git stash branch main",
+            "git stash branch main stash@{0}",
+            f"git stash store {head}",
+            f"git stash store -m why {head}",
+            "git worktree add ../wt main",
+            "git worktree add -f ../wt main",
+            "git worktree add --force ../wt heads/main",
+            "git worktree add ../wt origin/main",
+            "git worktree add ../main main",  # main checked out outside the session root
+            "git rebase --update-refs clean",
+            "git rebase --update-ref clean",
+            "git rebase --no-update-refs --update-refs clean",
+            "git -c rebase.updateRefs=true rebase clean",
+            "git -c rebase.updaterefs rebase clean",
+            "git config rebase.updateRefs true",
         ):
             with self.subTest(cmd=cmd):
                 self.assertBlocked(cmd)
+        said = self.bash("git --config-env=remote.self.fetch=V fetch self").stderr
+        self.assertIn("--config-env", said)
+        self.assertIn("Procedure:", said)
+        said = self.bash("GIT_CONFIG_COUNT=1 git fetch self").stderr
+        self.assertIn("GIT_CONFIG_COUNT", said)
+        self.assertIn("Procedure:", said)
+        said = self.bash("git branch -m main x").stderr
+        self.assertIn("deletes", said)
+        said = self.bash(f"git stash store {head}").stderr
+        self.assertIn("stash store", said)
+        self.assertIn("Procedure:", said)
+        self.assertIn("worktree", self.bash("git worktree add ../wt main").stderr)
+        self.assertIn("update-refs", self.bash("git rebase --update-refs clean").stderr)
         said = self.bash("git config remote.self.fetch +refs/heads/other:refs/heads/main").stderr
         self.assertIn("remote.self.fetch", said)
         self.assertIn("ask the human", said)
@@ -3461,7 +3510,7 @@ class HeadMoves(Incoming):
             "git worktree add -b scratch ../wt other",
             "git worktree add -B scratch ../wt",
             "git worktree add --detach ../wt other",
-            "git worktree add ../main main",  # an existing branch checked out, none created
+            "git worktree add --detach ../wt main",  # a detached HEAD: a commit there moves no branch
             "git worktree add ../wt",
             "git worktree remove ../wt",
             "git worktree list",
@@ -3475,9 +3524,35 @@ class HeadMoves(Incoming):
             "git branch -D old",
             "git branch -d -r origin/other",
             "git fast-export --all",
+            # 0026 S27: everyday forms keep today's decision
+            "git branch -m old new",
+            "git branch -c main copied",  # a copy deletes nothing
+            "git stash branch scratch",
+            "git stash",
+            "git stash push -m wip",
+            "git stash pop",
+            "git stash list",
+            "git stash show",
+            "git rebase clean",
+            "git rebase --no-update-refs clean",
+            "git -c rebase.updateRefs=false rebase clean",
+            "git fetch origin",
+            "git -c user.name=x commit -m x",
+            "git --config-env=user.name=V commit -m x",
+            "git --config-env user.email=V commit -m x",
+            "git config --get rebase.updateRefs",
+            "git commit -m 'GIT_CONFIG_COUNT is not set here'",
         ):
             with self.subTest(cmd=cmd):
                 self.assertAllowed(cmd)
+        git(self.root, "switch", "-q", "main")  # a rename of the current branch, on main, deletes main
+        try:
+            for cmd in ("git branch -m x", "git branch -M x", "git branch --move x"):
+                with self.subTest(cmd=cmd, on="main"):
+                    self.assertBlocked(cmd)
+        finally:
+            git(self.root, "switch", "-q", "feat/0001-csv-export")
+        self.assertAllowed("git branch -m renamed-feature")  # the current branch isn't main
 
     def test_pathspec_from_file(self):
         """0026 S22 (review round 3 R3-2): `--pathspec-from-file` names its paths in a file (or on stdin) the guard
