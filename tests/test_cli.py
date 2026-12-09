@@ -1494,6 +1494,13 @@ class Docs(unittest.TestCase):
             self.assertIn(piece, flat, piece)  # 0026 S20: review round 2's M-7 and LOW items, for 0027
         for piece in ("-Fmsg.txt", "sh -s", "switch -C Side", "os.environ"):
             self.assertIn(piece, flat, piece)  # 0026 S25: review round 3's LOW items, for 0027
+        self.assertIn("- **Left open by 0026's review round 4** (for 0027)", known)  # 0026 S29: round 4's leftovers
+        round4 = entry("Left open by 0026's review round 4")
+        for piece in ("pushed or fetched back", "GIT_SEQUENCE_EDITOR", "-c sequence.editor", "core.editor",
+                      "stash apply", "stash branch", "case arm", "time -p", " EOF", "git stage", "_long_is",
+                      "xargs git rm", "--config-env", "another ref", "$x"):  # fmt: skip
+            self.assertIn(piece, round4, piece)
+        self.assertNotIn("read-only to the agent", arch)  # 0026 S29: R4-1 showed main's refs still move
 
         def row(start):
             return next(x for x in arch.splitlines() if x.startswith(f"| {start}"))
@@ -1509,7 +1516,10 @@ class Docs(unittest.TestCase):
         tree = row("The agent deletes a protected tree")
         for piece in ("switch", "reset", "revert", "update-ref", "symbolic-ref", "update-index", "checkout-index",
                       "read-tree -u", "G-ART-08", "refs/replace", "GIT_NO_REPLACE_OBJECTS"):  # fmt: skip
-            self.assertIn(piece, tree, piece)  # 0026 S20 (M-8): main's refs and replace refs are read-only
+            self.assertIn(piece, tree, piece)  # 0026 S20 (M-8): writes to main's refs and replace refs are refused
+        for piece in ("--config-env", "GIT_CONFIG_COUNT", "branch -m", "stash branch", "worktree add <dir> <main>",
+                      "--update-refs", "deterrent", "signed-approval audit", "base branch"):  # fmt: skip
+            self.assertIn(piece, tree, piece)  # 0026 S29: the forms S27 refuses, and what the guarantee is
         secrets = row("Secrets read into the session")
         for piece in ("G-ENV-03", "ps e", ".ENV"):
             self.assertIn(piece, secrets, piece)
@@ -1572,6 +1582,10 @@ class Docs(unittest.TestCase):
             self.assertIn(piece, section, piece)  # 0026 S20: the review round 2 fixes (S16-S20) and the new gaps
         for piece in ("pathspec-from-file", "worktree add", "Review round 3 fixes", "heredoc", "-Fmsg.txt"):
             self.assertIn(piece, section, piece)  # 0026 S25: the review round 3 fixes (S21-S25) and the new gaps
+        for piece in ("--config-env", "update-refs", "Review round 4 fixes", "stash store", "tar -P", "$((1<<2))",
+                      "deterrent", "GIT_SEQUENCE_EDITOR", "git stage"):  # fmt: skip
+            self.assertIn(piece, section, piece)  # 0026 S29: the review round 4 fixes (S26-S28) and the new gaps
+        self.assertNotIn("read-only to the agent", section)  # 0026 S29: R4-1 showed main's refs still move
         v041 = " ".join(log.split("## [0.4.1]", 1)[1].split("\n## [", 1)[0].split())  # 0025's release keeps its checks
         for piece in (".aiops/0025-guard-bounds-hardening/", "G-FAIL-03", "G-FAIL-05", "65,536", "1,024", "5 s",
                       "folded", "no interface change", "brace", "1 MiB", "failed git lookup", "Known gaps",
