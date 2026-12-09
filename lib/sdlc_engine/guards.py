@@ -878,7 +878,7 @@ def write_targets(words, cwd):
         return []
     name, args = Path(words[0]).name, words[1:]
     nonopt = [a for a in args if not a.startswith("-")]
-    target_dir = _target_directory(args)
+    target_dir = _target_directory(args, name)
     if name in ALL_TARGETS:
         return nonopt
     if name in ("chmod", "chown", "chgrp"):
@@ -968,8 +968,15 @@ def _download_targets(name, args):
 FIND_ACTIONS = {"-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"}
 
 
-def _target_directory(args):
-    """The DIR of `-t DIR`, `-tDIR`, `--target-directory DIR` or `--target-directory=DIR`."""
+TARGET_DIR_CLUSTERS = {"cp", "mv", "ln", "install"}  # whose `-t` takes a value inside a short-option cluster
+TARGET_DIR_CLUSTER_RE = re.compile(r"^-([A-RT-Za-fhijklnp-su-z]*)t(.*)$")
+
+
+def _target_directory(args, name=None):
+    """The DIR of `-t DIR`, `-tDIR`, `--target-directory DIR` or `--target-directory=DIR`, and, for cp, mv, ln and
+    install (`name`), of a short-option cluster that reaches `t` (`-rt DIR`, `-vtDIR`: the rest of the cluster, else
+    the next word; 0026 S28, R4-4). A cluster stops at `S` (the suffix is what follows it) and at install's `g`, `m`,
+    `o`; rsync's `-t` is `--times`, so its clusters aren't read."""
     for i, a in enumerate(args):
         if a in ("-t", "--target-directory") and i + 1 < len(args):
             return [args[i + 1]]
@@ -977,6 +984,12 @@ def _target_directory(args):
             return [a.split("=", 1)[1]]
         if re.match(r"^-t.+", a):
             return [a[2:]]
+        m = TARGET_DIR_CLUSTER_RE.match(a) if name in TARGET_DIR_CLUSTERS else None
+        if m:
+            if m[2]:
+                return [m[2]]
+            if i + 1 < len(args):
+                return [args[i + 1]]
     return []
 
 
@@ -1824,6 +1837,36 @@ def _dest_guarded(root, base):
     )
 
 
+TAR_ABSOLUTE_RE = re.compile(r"^(--absolute-names$|-[ABDEFGIJMOQRSUWYZacdehijklmnopqrstuvwxyz]*P)")  # a cluster
+# stops at a letter that takes a value (`-CPath` is a directory)
+
+
+def _tar_absolute_members(args, cwd, links=None, written=(), opaque=False):
+    """(why, targets) for `tar -x` with `-P`/`--absolute-names`, which writes each member where its name says: an
+    absolute name as it is, a relative one under the extraction directory, `..` kept (0026 S28, R4-4). `targets` are
+    for the safety checks in every repo; `why` names an archive that can't be read first. (None, []) without `-P`."""
+    args = _norm_tar(args)
+    if not _extract_dirs("tar", args) or not any(
+        TAR_ABSOLUTE_RE.match(a) or (k == 0 and not a.startswith("-") and "P" in a) for k, a in enumerate(args)
+    ):
+        return None, []
+    archive = _archive_file("tar", args)
+    apath = os.path.normpath(str(Path(cwd) / os.path.expanduser(archive))) if archive else ""
+    if archive and (opaque or any(w == apath or apath.startswith(w.rstrip("/") + "/") for w in written)):
+        return f"an earlier part of this command writes '{archive}', and `tar -P` writes where its members say", []
+    listing = _archive_members(Path(cwd) / os.path.expanduser(archive)) if archive else None
+    if listing is None:
+        return f"`tar -P` writes where its members say, and the archive can't be read ({archive or 'none named'})", []
+    strip = max(_strip_count(args), 0)
+    targets = []
+    for d in [_via_links(d, cwd, links or {}) for d in _extract_dirs("tar", args)]:
+        base = Path(cwd) / os.path.expanduser(d)
+        for m in listing[0]:
+            for name in {m, "/".join(Path(m).parts[strip:]) if strip else m}:  # with and without the stripped parts
+                targets.append(os.path.normpath(name if name.startswith("/") else str(base / name)))
+    return None, list(dict.fromkeys(targets))
+
+
 def _incoming_archive(name, args, cwd, root, links=None, written=(), opaque=False):
     """Why extracting this archive into the repo is refused (G-FILE-06), else None."""
     args = _norm_tar(args) if name == "tar" else args
@@ -1911,9 +1954,9 @@ GIT_VALUE_OPTS = {  # options whose value is the next word (0005 review round 1:
 }
 
 
-def _git_operands(sub, rest):
-    """(operands, {option: value}) of a git subcommand, skipping option values."""
-    ops, vals, i, takes = [], {}, 0, GIT_VALUE_OPTS.get(sub, set())
+def _git_operands(sub, rest, extra=()):
+    """(operands, {option: value}) of a git subcommand, skipping option values (`extra`: more value options)."""
+    ops, vals, i, takes = [], {}, 0, GIT_VALUE_OPTS.get(sub, set()) | set(extra)
     while i < len(rest):
         a = rest[i]
         if a in takes and i + 1 < len(rest):
@@ -2794,9 +2837,9 @@ def delete_targets(words):
     if (name == "cp" and any(a in ("-l", "--link") or re.match(r"^-[a-zA-Z]*l", a) for a in args)) or (
         name == "ln" and not any(re.match(r"^-[a-zA-Z]*s", a) or a == "--symbolic" for a in args)
     ):
-        return ops[:-1] if not _target_directory(args) else ops
+        return ops[:-1] if not _target_directory(args, name) else ops
     if name == "mv":
-        return ops if _target_directory(args) else ops[:-1]
+        return ops if _target_directory(args, name) else ops[:-1]
     if name == "rsync":
         rops = _rsync_operands(args)
         linkdest = [a.split("=", 1)[1] for a in args if a.startswith("--link-dest=")] + [
@@ -3309,6 +3352,199 @@ def _tree_write_problem(sub, rels, root, verb=None):
     return None
 
 
+# 0026 S28 (review round 4 R4-4): git path words the guard can't read as a path. The tokenizer drops quotes, so a
+# word's glob may be the shell's (it expands to files that exist) or git's own pathspec glob (`*` crosses `/` and
+# matches a leading dot): both are judged as git's, a superset of the shell's.
+GLOB_STAR, GLOB_ANY = 0, 1  # tokens of a glob; any other token is a (casefolded) literal character
+UNREAD_WORD_RE = re.compile(r"\$\{|\$\(|`|\$$")  # `${x:-…}`, a substitution, a word the tokenizer cut at `$(`
+PATH_WORD_VALUE_OPTS = {"stash": {"-m", "--message"}, "restore": {"-s", "--source"}, "clean": {"-e", "--exclude"}}
+ARTIFACT_PROBES = (".aiops", ".aiops/config.json", ".aiops/config/x", ".aiops/state/x", ".aiops/install-state.json") + tuple(
+    f".aiops/0000-x/{a}" for a in ("intent.md", "spec.md", "plan.md", "review.md")
+)
+AIOPS_LISTING_ENTRIES = 4096  # the `.aiops` tree's names read as probes
+
+
+def _glob_tokens(pattern):
+    """A git glob's tokens, casefolded: `*` (runs of it one), `?`, a bracket expression read as any one character (a
+    superset), a backslash escaping the next character, and literal characters."""
+    p, out, i = pattern.casefold(), [], 0
+    while i < len(p):
+        c = p[i]
+        if c == "\\" and i + 1 < len(p):
+            out.append(p[i + 1])
+            i += 2
+            continue
+        if c == "*":
+            if not out or out[-1] != GLOB_STAR:
+                out.append(GLOB_STAR)
+        elif c == "?":
+            out.append(GLOB_ANY)
+        elif c == "[" and p.find("]", i + 2) > 0:
+            out.append(GLOB_ANY)
+            i = p.find("]", i + 2)
+        else:
+            out.append(c)
+        i += 1
+    return out
+
+
+def _glob_states(tokens, text):
+    """The token positions alive after the glob reads `text` (casefolded); `len(tokens)` among them is a full match."""
+
+    def close(states):
+        out, stack = set(states), list(states)
+        while stack:
+            k = stack.pop()
+            if k < len(tokens) and tokens[k] == GLOB_STAR and k + 1 not in out:
+                out.add(k + 1)
+                stack.append(k + 1)
+        return out
+
+    states = close({0})
+    for ch in text.casefold():
+        nxt = set()
+        for k in states:
+            if k < len(tokens):
+                t = tokens[k]
+                if t == GLOB_STAR:
+                    nxt.add(k)
+                elif t == GLOB_ANY or t == ch:
+                    nxt.add(k + 1)
+        states = close(nxt)
+        if not states:
+            break
+    return states
+
+
+def _aiops_names(root):
+    """The repo-relative names in the `.aiops` tree on disk, bounded (AIOPS_LISTING_ENTRIES, the call's deadline)."""
+    out, stack = [], [Path(root) / ".aiops"]
+    while stack:
+        d = stack.pop()
+        try:
+            entries = list(os.scandir(d))
+        except OSError:
+            continue
+        for e in entries:
+            secret_scan._check_time(_deadline(), ".aiops")
+            if len(out) >= AIOPS_LISTING_ENTRIES:
+                raise errors.ScanBounded(".aiops", f"{AIOPS_LISTING_ENTRIES:,} .aiops entries")
+            rel = os.path.relpath(e.path, root).replace(os.sep, "/")
+            out.append(rel)
+            if e.is_dir(follow_symlinks=False):
+                stack.append(Path(e.path))
+    return out
+
+
+def _glob_reach(root, pattern):
+    """A guarded path (an artifact, engine state or config, a protected path) the git glob `pattern` (repo-relative)
+    could match, else None. A pattern that starts with a literal is read against each guarded tree's literal prefix
+    (`.aiop?/…` reaches `.aiops`); every pattern is also matched against probe names (the `.aiops` tree on disk, an
+    intent's artifact names, each protected glob with its wildcards filled) and against the tracked files git lists
+    for it."""
+    tokens = _glob_tokens(pattern)
+    pglobs = globs(root, "protected-paths")
+    if not tokens:
+        return "the whole tree"
+    if tokens[0] not in (GLOB_STAR, GLOB_ANY):
+        for g in [".aiops"] + [re.split(r"[*?\[]", g, maxsplit=1)[0] for g, _ in pglobs]:
+            if g and _glob_states(tokens, g):
+                return g
+    probes = list(ARTIFACT_PROBES) + [re.sub(r"[*?]", "x", re.sub(r"\[[^\]]*\]", "x", g)) for g, _ in pglobs]
+    for probe in probes + _aiops_names(root):
+        secret_scan._check_time(_deadline(), pattern)
+        if len(tokens) in _glob_states(tokens, probe):
+            return probe
+    listing = _git_bounded(root, "ls-files", "-z", "--", ":(top,icase)" + pattern, word=pattern, strict=True)
+    for f in filter(None, (listing or "").split("\0")):
+        if _aiops_protected(f) or glob_hit_ci(f, pglobs):
+            return f
+    return None
+
+
+def _pathspec_magic(word):
+    """(from the top, an exclusion, the pattern) of a git pathspec: `:/x`, `:!x`, `:(top,glob)x`; magic makes git
+    read the pattern as a glob (or a literal), which the guard reads as a glob either way."""
+    if not word.startswith(":"):
+        return False, False, word
+    if word.startswith(":("):
+        end = word.find(")")
+        if end < 0:
+            return True, False, word[2:]
+        magic = {m.split(":", 1)[0].strip() for m in word[2:end].split(",")}
+        return "top" in magic, "exclude" in magic, word[end + 1 :]
+    i, top, excl = 1, False, False
+    while i < len(word) and word[i] in "/!^":
+        top, excl = top or word[i] == "/", excl or word[i] in "!^"
+        i += 1
+    return top, excl, word[i + 1 :] if word[i : i + 1] == ":" else word[i:]
+
+
+GIT_READS = {  # subcommands that write neither the tree, the index nor a ref (`-C $(…)` keeps today's decision)
+    "status", "log", "diff", "show", "rev-parse", "ls-files", "ls-tree", "cat-file", "describe", "shortlog", "blame",
+    "grep", "rev-list", "name-rev", "for-each-ref", "show-ref", "merge-base", "help", "version",
+}  # fmt: skip
+
+
+def _git_dir_unread(args):
+    """The `-C`, `--work-tree` or `--git-dir` value (before the subcommand) the guard can't read as a directory: a
+    substitution or `${…}` (0026 S28, R4-4), else None."""
+    i = 0
+    while i < len(args):
+        a, value = args[i], None
+        if a in ("-C", "--work-tree", "--git-dir") and i + 1 < len(args):
+            value, i = args[i + 1], i + 2
+        elif a.startswith(("--work-tree=", "--git-dir=")):
+            value, i = a.split("=", 1)[1], i + 1
+        elif a in ("-c", "--config-env"):
+            i += 2
+            continue
+        elif a.startswith("-"):
+            i += 1
+            continue
+        else:
+            return None
+        if UNREAD_WORD_RE.search(value):
+            return value
+    return None
+
+
+def _unexpanded_problem(sub, words, root, verb=None):
+    """The block for a git command that writes the tree or the index (0026 S28, R4-4) when one of its path words
+    `words` ([(word, the directory git reads it from)]) can't be read as a path: `${…}` or a substitution, or a brace
+    list, glob or pathspec magic that could reach a guarded path. A brace list is expanded as bash does; each
+    literal alternative is judged as a named path, each glob by `_glob_reach`. Else None."""
+    for word, base in words:
+        if UNREAD_WORD_RE.search(word):
+            return _block(
+                "G-ART-08",
+                f"`git {sub}` names '{word[:80]}', a path the guard can't expand (a variable's default or a "
+                "substitution), so it could stage or write `.aiops/` or a protected path.",
+                "name the path literally.",
+            )
+        top, excl, pattern = _pathspec_magic(word)
+        if excl or not (pattern != word or BRACE_RE.search(word) or GLOB_CHARS.search(word)):
+            continue
+        for alt in _braces(pattern, deadline=_deadline(), name=word):
+            rel = _rel(root, alt, root if top else base)
+            if rel is None:
+                continue
+            if pattern == word and not GLOB_CHARS.search(alt):  # a literal alternative of a brace list
+                msg = _tree_write_problem(sub, [rel], root, verb)
+                if msg:
+                    return msg
+                continue
+            hit = _glob_reach(root, "" if rel == "." else rel)
+            if hit:
+                return _block(
+                    "G-ART-08",
+                    f"`git {sub}` names '{word[:80]}', a path the guard can't expand, and git could match "
+                    f"'{hit}' with it (an artifact, engine state or a protected path).",
+                    "name the path literally (outside .aiops/ and protected paths).",
+                )
+    return None
+
+
 def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=True):
     """The first block for cmd, else None. gates=False (a repo without .aiops/) runs only the safety checks: writes
     into the installed plugin, writes outside the repo to secrets or the approval toolchain, `git config --global`
@@ -3389,7 +3625,7 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
             and Path(words[0]).name == "ln"
             and any(re.match(r"^-[a-zA-Z]*s", a) or a == "--symbolic" for a in words[1:])
         ):
-            tdir = _target_directory(words[1:])
+            tdir = _target_directory(words[1:], "ln")
             lops = [a for a in words[1:] if not a.startswith("-") and a not in tdir]
             pairs = (
                 [(src, os.path.join(tdir[0], Path(src).name)) for src in lops]
@@ -3597,6 +3833,19 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                 "TAR_OPTIONS changes how tar extracts, so the archive can't be inspected.",
                 "unset TAR_OPTIONS and pass the options on the command line.",
             )
+        if name == "tar":  # `-P` writes where its members say, in every repo (0026 S28, R4-4)
+            why, abs_targets = _tar_absolute_members(args, cwd, links, prior_written, opaque)
+            if why:
+                return _block(
+                    "G-FILE-06" if gates else "G-TOOL-04",
+                    f"{why}.",
+                    "extract without `-P` (tar then drops leading `/` and `..`), into a directory of your own.",
+                )
+            for t in abs_targets:
+                secret_scan._check_time(_deadline(), t)
+                msg = _write_safety_problem(t, words, cwd, root, gates)[0]
+                if msg:
+                    return msg
         if gates and name in ("tar", "unzip"):
             why = _incoming_archive(name, args, cwd, root, links, prior_written, opaque)
             if why:
@@ -3656,6 +3905,14 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
             msg = _ambiguous_option(sub, rest) or _pathspec_file(sub, rest)  # before any parser reads them (S19, S22)
             if msg:
                 return msg
+            gdir = _git_dir_unread(args)
+            if gdir is not None and sub not in GIT_READS:  # 0026 S28, review round 4 R4-4
+                return _block(
+                    "G-ART-08",
+                    f"`git -C {gdir[:80]}` names its directory by a substitution or a variable's default, so the paths "
+                    f"`git {sub or '…'}` stages or writes can't be inspected (`.aiops/` included).",
+                    "name the directory literally.",
+                )
             if replace_env:  # git would read other refs as replacements (0026 S20, review round 2 M-8)
                 return _block(
                     "G-FILE-06",
@@ -3726,6 +3983,19 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                     "(they decide who signs approvals, and what runs inside an approval).",
                     "ask the human to change git config themselves (globally).",
                 )
+            if sub in ("apply", "am"):  # a patch file named by `${…}` can't be read; a glob or brace list is the
+                msg = _unexpanded_problem(sub, [(a, gcwd) for a in rest if UNREAD_WORD_RE.search(a)], root)
+                if msg:  # shell's: its files are the patches (0026 S28, R4-4)
+                    return msg
+                rest = [
+                    e
+                    for a in rest
+                    for e in (
+                        _expand(a, gcwd)
+                        if not a.startswith("-") and (GLOB_CHARS.search(a) or BRACE_RE.search(a))
+                        else [a]
+                    )
+                ]
             why = _patch_check(rest, gcwd, root, git_am=sub == "am") if sub in ("apply", "am") else None
             if why:
                 return _block(
@@ -3745,6 +4015,10 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                     )
                 rels = [r for r in (_rel(root, a, gcwd) for a in rest if not a.startswith("-")) if r]
                 msg = _tree_write_problem(sub, rels, root)
+                if msg:
+                    return msg
+                ops = _git_operands(sub, rest, PATH_WORD_VALUE_OPTS.get(sub, ()))[0]
+                msg = _unexpanded_problem(sub, [(a, gcwd) for a in ops], root)  # 0026 S28, R4-4
                 if msg:
                     return msg
             plumbing_rels = []
@@ -3767,7 +4041,9 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                         "name the path literally.",
                     )
                 plumbing_rels = [r for r in (_rel(root, p, top) for p in ppaths) if r]
-                msg = _tree_write_problem(sub, plumbing_rels, root, "stage or write")
+                msg = _tree_write_problem(sub, plumbing_rels, root, "stage or write") or _unexpanded_problem(
+                    sub, [(p, top) for p in ppaths], root, "stage or write"
+                )  # 0026 S28, R4-4
                 if msg:
                     return msg
             if on_main and sub in GIT_MAIN_FORBIDDEN:
