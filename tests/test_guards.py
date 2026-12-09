@@ -1313,6 +1313,47 @@ class HumanOnlyEveryRepo(RepoCase):
             r = self.engine(cmd, self.plain)
             self.assertEqual(r.returncode, 0, (cmd, r.stderr))
 
+    # 0026 S23 (R3-3): the root directory holds the home directory, the toolchain and the plugin. The guard is only
+    # asked for its decision: nothing here is run.
+    ROOT_WRITES = (
+        "cp -r stage/. /",
+        "cp -r stage/ /",
+        "tar -xf x.tar -C /",
+        "unzip -o x.zip -d /",
+        "rsync -a stage/ /",
+        "git checkout-index -a -f --prefix=/t",
+        "git checkout-index -a -f --prefix=/",
+    )
+    ROOT_ALLOWED = ("cp -r stage/. ./out/", "tar -xf x.tar -C ./out")
+
+    def test_root_holds_everything(self):
+        import shutil
+        import tarfile
+        import zipfile
+
+        home = self.root.parent / f"{self.root.name}.home"
+        self.addCleanup(shutil.rmtree, home, True)
+        (home / "bin").mkdir(parents=True)
+        for repo in (self.root, self.plain):
+            (repo / "stage").mkdir(exist_ok=True)
+            (repo / "stage" / "a.txt").write_text("a\n")
+            with tarfile.open(repo / "x.tar", "w") as tf:
+                tf.add(repo / "stage" / "a.txt", arcname="a.txt")
+            with zipfile.ZipFile(repo / "x.zip", "w") as zf:
+                zf.write(repo / "stage" / "a.txt", arcname="a.txt")
+        self.env = {**self.env, "HOME": str(home)}
+        for session in (self.root, self.plain):
+            for cmd in self.ROOT_WRITES:
+                with self.subTest(cmd=cmd, session=session.name):
+                    r = self.engine(cmd, session)
+                    self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
+                    self.assertIn("[G-TOOL-04]", r.stderr, cmd)
+                    self.assertIn("Procedure:", r.stderr, cmd)
+            for cmd in self.ROOT_ALLOWED:
+                with self.subTest(cmd=cmd, session=session.name):
+                    r = self.engine(cmd, session)
+                    self.assertEqual(r.returncode, 0, f"{cmd}: {r.stderr}")
+
 
 class ProtectedTree(RepoCase):
     """0005 S5 (gap 1): deleting or moving a directory that holds the repo, .aiops/.git, a protected path or a
