@@ -842,7 +842,8 @@ def _holds_toolchain(p, root=None):
     inside += [_realpath(str(PLUGIN_ROOT))] + [  # an activated in-repo venv isn't the human's toolchain
         d for d in _writable_path_dirs() if not (real_root and (d == real_root or d.startswith(real_root + "/")))
     ]
-    return real == home or home.startswith(real + "/") or any(c == real or c.startswith(real + "/") for c in inside)
+    under = real.rstrip("/") + "/"  # the root directory holds everything (0026 S23)
+    return real == home or home.startswith(under) or any(c == real or c.startswith(under) for c in inside)
 
 
 CLONE_VALUE_OPTS = {
@@ -1814,7 +1815,7 @@ def _incoming_archive(name, args, cwd, root, links=None, written=(), opaque=Fals
         return None  # not extracting, or only outside the repo
     archive = _archive_file(name, args)
     apath = os.path.normpath(str(Path(cwd) / os.path.expanduser(archive))) if archive else ""
-    if archive and (opaque or any(w == apath or apath.startswith(w + "/") for w in written)):
+    if archive and (opaque or any(w == apath or apath.startswith(w.rstrip("/") + "/") for w in written)):
         return f"an earlier part of this command writes '{archive}', so it can't be inspected before it's extracted"
     listing = _archive_members(Path(cwd) / os.path.expanduser(archive)) if archive else None
     strip = _strip_count(args) if name == "tar" else 0
@@ -1851,7 +1852,7 @@ def _incoming_archive(name, args, cwd, root, links=None, written=(), opaque=Fals
             rel = posixpath.join(base, m)
             landed.append(rel)
             real = _realpath(os.path.join(real_root, rel))  # through symlinks already in the repo
-            if real.startswith(real_root + "/"):
+            if real.startswith(real_root.rstrip("/") + "/"):
                 landed.append(os.path.relpath(real, real_root))
         hit = _incoming_problem(root, landed)
         if hit:
@@ -2603,7 +2604,7 @@ def _toolchain_path(p, root):
     homebin = _realpath(str(Path.home() / "bin"))
     dirs = _writable_path_dirs() + [homebin]
     return any(
-        glob_hit(q, globs(root, "toolchain-paths")) or any(q == d or q.startswith(d + "/") for d in dirs)
+        glob_hit(q, globs(root, "toolchain-paths")) or any(q == d or q.startswith(d.rstrip("/") + "/") for d in dirs)
         for q in probes
     )
 
