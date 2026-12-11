@@ -1501,6 +1501,15 @@ class Docs(unittest.TestCase):
                       "xargs git rm", "--config-env", "another ref", "$x"):  # fmt: skip
             self.assertIn(piece, round4, piece)
         self.assertNotIn("read-only to the agent", arch)  # 0026 S29: R4-1 showed main's refs still move
+        self.assertIn("- **Left open by 0026's review round 5** (for 0027)", known)  # 0026 S30: round 5's leftovers
+        round5 = entry("Left open by 0026's review round 5")
+        for piece in ("include.path", "includeIf", "XDG_CONFIG_HOME", "':!src'", "':(exclude)", "cd $(", "pushd $(",
+                      "GIT_WORK_TREE=$(", "--target-dir", "'\\.aiops/config.json'", "keep_from", "-C $HOME",
+                      "${GIT_CONFIG_COUNT:=1}", "printf -v", "@{-1}", "GIT_CONFIG_COUNT=2", "restore --staged :/",
+                      "TMPDIR", "DeprecationWarning"):  # fmt: skip
+            self.assertIn(piece, round5, piece)
+        self.assertIn("include.path", entry("Git config keys and variables"))  # 0026 S30: R5-1 cross-listed
+        self.assertIn("':!src'", entry("Left open by 0026's review round 2"))  # 0026 S30: R5-2 beside M-7
 
         def row(start):
             return next(x for x in arch.splitlines() if x.startswith(f"| {start}"))
@@ -1520,6 +1529,10 @@ class Docs(unittest.TestCase):
         for piece in ("--config-env", "GIT_CONFIG_COUNT", "branch -m", "stash branch", "worktree add <dir> <main>",
                       "--update-refs", "deterrent", "signed-approval audit", "base branch"):  # fmt: skip
             self.assertIn(piece, tree, piece)  # 0026 S29: the forms S27 refuses, and what the guarantee is
+        self.assertIn("include.path", tree)  # 0026 S30: R5-1, a route S27 doesn't read
+        for piece in ("':!src'", "cd $(", "'\\.aiops/"):
+            self.assertIn(piece, aiops, piece)  # 0026 S30: R5-2, R5-3, R5-5 in the .aiops/ row's residual
+        self.assertIn("cd $(", row("Static shell parsing misses a form"))  # 0026 S30: R5-3
         secrets = row("Secrets read into the session")
         for piece in ("G-ENV-03", "ps e", ".ENV"):
             self.assertIn(piece, secrets, piece)
@@ -1586,6 +1599,9 @@ class Docs(unittest.TestCase):
                       "deterrent", "GIT_SEQUENCE_EDITOR", "git stage"):  # fmt: skip
             self.assertIn(piece, section, piece)  # 0026 S29: the review round 4 fixes (S26-S28) and the new gaps
         self.assertNotIn("read-only to the agent", section)  # 0026 S29: R4-1 showed main's refs still move
+        for piece in ("include.path", "XDG_CONFIG_HOME", "exclusion-only", "--target-dir", "cd $(", "-C $HOME",
+                      "set by a `NAME=` word", "GIT_CONFIG_COUNT=2"):  # fmt: skip
+            self.assertIn(piece, section, piece)  # 0026 S30: round 4's bullets narrowed, round 5's gaps named
         v041 = " ".join(log.split("## [0.4.1]", 1)[1].split("\n## [", 1)[0].split())  # 0025's release keeps its checks
         for piece in (".aiops/0025-guard-bounds-hardening/", "G-FAIL-03", "G-FAIL-05", "65,536", "1,024", "5 s",
                       "folded", "no interface change", "brace", "1 MiB", "failed git lookup", "Known gaps",
