@@ -1309,6 +1309,71 @@ command line; S10's end-to-end probes read their payloads from files in the scra
     docs the code doesn't hold does. If nothing of the latter kind is found, round 13 records PASS and writes
     `pr.md`.
   - Covers: AC-1
+- [ ] **S38**: Three narrow fixes after review round 13 (R13-1, R13-2, R13-3, R13-8), and the rest named for 0027
+  (R13-4 to R13-7, R13-9); `find -exec` and process substitution stay unparsed in 0026.
+  - Files:
+    - `tests/test_guards.py` (modify) `HumanOnlyEveryRepo`, `Procedure:` checked on each block; the guard is only asked
+      for its decision, nothing is run:
+      - `SYMLINK_ROUND13`, `G-FAIL-05` in both repos unless noted, with `src/`, `out/` and `d/` present: R13-1
+        (`ln -s src q && GIT_WORK_TREE=q git checkout HEAD -- README.md`, `ln -s ~/bin q && bash -c 'd=q; (d=out);
+        GIT_WORK_TREE=$d git checkout HEAD -- zz'`, `ln -s out q && GIT_DIR=q git status`); R13-2 (`cd d && ln -s ../src
+        target.txt && rm target.txt/../target.txt`, the same with `unlink`, `ln -s out q && rm ./q/.`, `ln -s ~/bin q
+        && ln -sfn /usr/bin/true q/`, `… ln -sfn /usr/bin/true q/.`, `… ln -sfT /usr/bin/true q/`, and the second
+        reading `ln -st sub ~/bin /usr/share && bash -c 'd=sub/bin; (d=sub/share); ln -sfn /usr/bin/true $d/'`).
+      - `DEV_PREFIX` (R13-3), both repos: `echo x > /dev/..$HOME/bin/zz`, `cp evil /dev/../$HOME/bin/zz`, `cd . >
+        /dev/..$HOME/bin/zz` are `G-TOOL-04`; in the initialized repo `echo x > /dev/..$PWD/.aiops/config.json`, `rm
+        -rf /dev/..$PWD/.aiops` are `G-ART-05`. Allowed in both: `echo x > /dev/null`, `echo x 2> /dev/stderr`,
+        `echo x >> /dev/stdout`, `echo x > /dev/fd/2`, `echo x > /dev/tty`, `ln -s out q 2>/dev/null`.
+      - `SED_ABBREV` (R13-8): `sed --in s/a/b/ $HOME/bin/tool` and `sed --i=.bak s/a/b/ $HOME/bin/tool` are
+        `G-TOOL-04` in both repos (with `tool` present); `sed --in s/a/b/ .aiops/config.json` is `G-ART-05` in the
+        initialized repo; `ln -s out q && sed --in s/a/b/ x` is `G-FAIL-05` in both.
+      - The S37 allowed forms (`rm q`, `unlink q`, `ln -sfn src q`, `ln -sfT src q`, `rm -f q`, `rm -- q`, reads)
+        stay allowed.
+    - `lib/sdlc_engine/guards.py` (modify):
+      - R13-1: `_segment_write` also counts the values of the segment's `GIT_WORK_TREE=` and `GIT_DIR=` words, read
+        before `_strip_prefix` drops them (an over-block accepted: `ln -s x q && GIT_DIR=.git git log` is refused).
+      - R13-2: both exceptions compare the operand **as written**: it is exempt only if it has no trailing `/`, no `.`
+        or `..` component (`./q` is allowed: a leading `./` only), and its normalized path is a made link name;
+        otherwise the operand is a write (`rm`/`unlink`) or the `ln` is a second invocation (`ln -sfn`/`-sfT`).
+      - R13-3: one helper `_device(p)` is true only for `/dev/null`, `/dev/stdout`, `/dev/stderr`, `/dev/stdin`,
+        `/dev/tty` and `/dev/fd/<digits>`, compared on the word as written; it replaces every `startswith("/dev/")`
+        test in `guards.py` (`_judge_targets`, `_segment_write`, the `rm`/`unlink` exception, the `ln -s` redirect
+        note). Every other `/dev/…` path is judged like any write target, so `/dev/..$HOME/bin` resolves to
+        `~/bin` and `/dev/shm/<link>/…` through its link.
+      - R13-8: `sed`/`gsed` read a long option that is a prefix of `--in-place` of 3 characters or more (`--i`,
+        `--in`, `--in-pl=.bak`, …) as in-place, in `write_targets` and in `_segment_write`.
+    - `docs/architecture.md` (modify):
+      - The deletes row: the nested commands seen through name a shell under `find -exec`, not `find -exec` itself;
+        the symlink rule counts symlinks made by `ln` only, and names the exceptions as "the exact link name as
+        written".
+      - The `.aiops/` row's residual and the "Static shell parsing misses a form" row name process substitution
+        (`<(…)`, `>(…)`) and `find -exec <command>`.
+      - Known gaps, a new "Left open by 0026's review round 13 (for 0027)" entry: R13-4 `find -exec`/`-execdir`
+        running anything but a shell (`find out -maxdepth 0 -exec cp evil ~/bin/zz \;`, and an `ln -s` there never
+        sets the flag); R13-5 process substitution (`cat <(cp evil ~/bin/zz)`); R13-6 symlinks made by other tools
+        (`cp -P`, `cp -a`, `rsync -l`, `git checkout`/`restore` of a committed link, a `tar` link member in a repo
+        without `.aiops/`) followed by a write through them; R13-7 `GIT_WORK_TREE=<dir>` with no link
+        (`GIT_WORK_TREE=.claude git checkout HEAD -- settings.json`: the pathspec is judged against the repo root);
+        R13-9 `patch` through a made link, and writers with an output option (`sort -o`, `tar -cf`).
+    - `CHANGELOG.md` (modify) `## [0.4.2]`: the trade-off adds the everyday refusals (`rm -f q && ln -s x q`, use
+      `ln -sfn`; `mkdir -p d && ln -s ../x d/q`; `touch x && ln -s x q`; `ln -s x q 2> err.log`; `ln -s x q && chmod
+      +x q`), says the exceptions apply only after the `ln` and only to the name as written, and that `rm q` can still
+      be refused by the link map's reading of the target (`ln -s .aiops q && rm q` is `G-ART-05`); R13-1, R13-2,
+      R13-3 and `sed --in` are fixed.
+    - `.aiops/0026-shell-parser-gaps/plan.md` (modify) a Deviation-log row records S37's unlogged over-block
+      (R13-11: `bash -c 'd=x; (d=y); ln -s $d q'` is `G-FAIL-05`, its two readings substituting different `ln` words)
+      and S37's two unlogged differences from its plan (R13-1, R13-2).
+    - `tests/test_cli.py` (modify) `Docs.test_docs_describe_0026`: the round-13 Known-gaps entry names `<(`,
+      `find out -maxdepth 0 -exec cp`, `cp -P`, `GIT_WORK_TREE=.claude`, `sort -o`;
+      `Docs.test_changelog_has_the_release`: `rm -f q && ln -s x q`.
+  - Test first: `SYMLINK_ROUND13`, `DEV_PREFIX`'s and `SED_ABBREV`'s blocked forms and the docs tests fail (each
+    exits 0 at 05792ee or lacks the words); the allowed forms pass.
+  - Then: `make check`, `make validate`, `sdlc validate 0026`, results in the Deviation log; review round 14. **Rule
+    for round 14**, as for rounds 5 to 13: a finding also present on `main` or in an earlier round of 0026 and named
+    in Known gaps doesn't return the intent to execution; a regression, an AC not met as written, or a claim in the
+    docs the code doesn't hold does. If nothing of the latter kind is found, round 14 records PASS and writes
+    `pr.md`.
+  - Covers: AC-1
 
 ## Risks
 | Risk | Likelihood | Impact | Mitigation |
