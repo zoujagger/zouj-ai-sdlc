@@ -1374,6 +1374,77 @@ command line; S10's end-to-end probes read their payloads from files in the scra
     docs the code doesn't hold does. If nothing of the latter kind is found, round 14 records PASS and writes
     `pr.md`.
   - Covers: AC-1
+- [ ] **S39**: Descriptor devices, exported git directories and gawk `--include` after review round 14 (R14-1, R14-2,
+  R14-3), and the rest named or stated (R14-4 to R14-6).
+  - Files:
+    - `tests/test_guards.py` (modify) `HumanOnlyEveryRepo.test_round14_fixes`, `Procedure:` checked on each block; the
+      guard is only asked for its decision, nothing is run; a fake HOME holds `bin/tool`, each repo `in.txt` and `src/`:
+      - `FD_REOPEN` (R14-1), `G-FAIL-05` ("reopens") in both repos: `echo evil < $HOME/bin/tool > /dev/stdin`, `echo
+        evil 3< $HOME/bin/tool > /dev/fd/3`, `exec 3< ~/bin/tool; echo x > /dev/fd/3`, `exec 2< ~/bin/tool; cat evil >
+        /dev/stderr`, `echo x 1< ~/bin/tool >> /dev/stdout`, `sh -c 'echo evil > /dev/stdin' < $HOME/bin/tool`, `ln -s
+        ~/bin/tool q && echo evil < q > /dev/stdin`, `echo x 3<> in.txt > /dev/fd/3`, and the trade-off `sort < in.txt
+        > /dev/stdout`; in the initialized repo `echo evil < .aiops/config.json > /dev/stdin`.
+      - `FD_PATH` (R14-1), `G-FAIL-05` in both repos whatever the redirects: `exec 3< ~/bin; echo x > /dev/fd/3/zz`,
+        `echo x > /dev/fd/3/zz`, `echo x > /proc/self/fd/3/zz`, `echo x > /proc/self/fd/1`, `echo x > /dev/stdin/zz`,
+        `echo x > /dev//fd/3/zz`, `cp evil /dev/fd/3/zz`; in the initialized repo `exec 3< .aiops; echo x >
+        /dev/fd/3/config.json`.
+      - `FD_ALLOWED`, both repos: `echo x > /dev/null`, `echo x > /dev/tty`, `echo x > /dev/stdout`, `echo x 2>&1`,
+        `echo x > /dev/fd/2`, `echo x >> /dev/stderr`, `sort < in.txt > /dev/null`, `sort < in.txt > out.txt`, `cat
+        <<'E' > /dev/stdout` (a heredoc body `x`), `cat <<< x > /dev/stdout`, `cat <(sort in.txt) > /dev/null`.
+      - `GIT_EXPORT` (R14-2): in both repos `export GIT_WORK_TREE=$HOME/bin && git checkout HEAD -- zz`, `declare -x
+        GIT_DIR=$HOME/bin; git status`, `typeset -x GIT_WORK_TREE=$HOME/bin; git checkout HEAD -- zz` are `G-TOOL-04`
+        (as the prefix form `GIT_WORK_TREE=$HOME/bin git …` is); `ln -s out q && export GIT_WORK_TREE=q && git
+        checkout HEAD -- README.md` and the second reading `ln -s out q && bash -c 'd=q; (d=out); export
+        GIT_WORK_TREE=$d; git checkout HEAD -- README.md'` are `G-FAIL-05`; in the initialized repo `export
+        GIT_WORK_TREE=.aiops && git checkout HEAD -- config.json` is `G-ART-05`. Allowed: `export GIT_WORK_TREE=out &&
+        git status`, `export FOO=x && git status`.
+      - `GAWK_INCLUDE` (R14-3), `G-TOOL-04` in both repos: `gawk --include inplace 1 $HOME/bin/tool`, `gawk
+        --incl=inplace 1 $HOME/bin/tool`, `gawk --inc inplace.awk 1 $HOME/bin/tool`, `gawk -i inplace.awk 1
+        $HOME/bin/tool`; `G-ART-05` in the initialized repo: `gawk --include inplace 1 .aiops/config.json`; `G-FAIL-05`
+        in both: `ln -s out q && gawk --incl=inplace 1 in.txt`. Allowed: `gawk --include lib.awk 1 in.txt`, `gawk 1
+        in.txt`.
+    - `lib/sdlc_engine/guards.py` (modify):
+      - R14-1: `_device(p)` keeps only `/dev/null` and `/dev/tty` unconditionally; `/dev/stdin`, `/dev/stdout`,
+        `/dev/stderr` and `/dev/fd/<digits>`, as written, are exempt from the target checks as today, and the first
+        one written is recorded in the shared `made` (`made["fd_dev"]`), in any reading and order, nested readings
+        included. Every reading notes in `made["fd_in"]` whether its command text opens a descriptor from a file: a
+        `<` or `<>` token in `tokenize(cmd)` (so `N<`, `exec N<`, `0<`; not a heredoc `<<`, a here-string `<<<` or a
+        process substitution `<(`). At depth 0, when both are set and nothing else blocked: `G-FAIL-05` "the command
+        opens a descriptor from a file and writes to '<device>', which reopens that file, so what it writes can't be
+        told."; procedure: "write to the file by its name, or read and write the device in separate commands." A write
+        target (redirect, write, delete or extract target) whose form as written (repeated slashes collapsed,
+        `os.path.normpath`) is under `/dev/fd/<digits>/`, `/dev/stdin/`, `/dev/stdout/`, `/dev/stderr/` or
+        `/proc/<anything>/fd/`, or is `/proc/<anything>/fd/<digits>`, is `G-FAIL-05` at once, in every repo: "'…'
+        depends on the descriptors the shell has open, so what it writes can't be told."; procedure: "write to the
+        file by its name."
+      - R14-2: a segment of declarations only (`export`, or `declare`/`typeset` with `x` in an option cluster) that
+        sets `GIT_WORK_TREE=` or `GIT_DIR=` makes those values apply to every later segment of the same reading whose
+        command is `git`, as if they were its prefix: judged as write targets (`extra_targets`, the work tree as a
+        directory) and counted as writes for the symlink rule (`git_dirs`). A later plain `GIT_WORK_TREE=…`
+        assignment or `unset` doesn't lift them (only adds).
+      - R14-3: `_awk_inplace` reads `-i inplace`, `-iinplace`, `-i inplace.awk`, `-iinplace.awk`, and `--include` or a
+        prefix of it of 4 characters or more (`--in`, `--inc`, …), with the value `inplace` or `inplace.awk` after `=`
+        or as the next word; `_segment_write` uses `_awk_inplace` in place of its own check.
+    - `docs/architecture.md` (modify): the deletes row's "a redirect other than to `/dev/`" says "other than to a
+      standard device", and its S38 clause says `/dev/null` and `/dev/tty` are exempt, the descriptor devices only when
+      the command opens no descriptor from a file, and a path through a descriptor (`/dev/fd/N/…`, `/proc/*/fd/…`) is
+      refused (0026 S39); the `.aiops/` row's "`VAR=value` set earlier in the command" names `export GIT_WORK_TREE=…`.
+      Known gaps, a "Left open by 0026's review round 14 (for 0027)" entry: R14-4 `GIT_INDEX_FILE=<path>` (git writes
+      its index there: `GIT_INDEX_FILE=$HOME/bin/tool git add x`).
+    - `CHANGELOG.md` (modify) `## [0.4.2]`: the device sentence becomes S39's rule; the trade-off adds `sort < in.txt
+      > /dev/stdout` (refused: write to the file by name) and the stray-word over-block (`ln -s src q && git commit -m
+      'GIT_WORK_TREE=x fix'` is refused); `export GIT_WORK_TREE=…` and gawk `--include inplace` are read (S39).
+    - `tests/test_cli.py` (modify) `Docs.test_docs_describe_0026`: the round-14 Known-gaps entry names
+      `GIT_INDEX_FILE`; the deletes row doesn't say "other than to `/dev/`"; `Docs.test_changelog_has_the_release`:
+      `sort < in.txt > /dev/stdout` and `GIT_WORK_TREE=x fix`.
+  - Test first: `FD_REOPEN`, `FD_PATH`, `GIT_EXPORT`'s and `GAWK_INCLUDE`'s blocked forms and the docs tests fail (each
+    exits 0 at ddb4f6a, or blocks with another message, or lacks the words); the allowed forms pass.
+  - Then: `make check`, `make validate`, `sdlc validate 0026`, results in the Deviation log; review round 15. **Rule
+    for round 15**, as for rounds 5 to 14: a finding also present on `main` or in an earlier round of 0026 and named
+    in Known gaps doesn't return the intent to execution; a regression, an AC not met as written, or a claim in the
+    docs the code doesn't hold does. If nothing of the latter kind is found, round 15 records PASS and writes
+    `pr.md`.
+  - Covers: AC-1
 
 ## Risks
 | Risk | Likelihood | Impact | Mitigation |
