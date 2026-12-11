@@ -3558,11 +3558,13 @@ def _git_dir_unread(args):
     return None
 
 
-def _unexpanded_problem(sub, words, root, verb=None):
+def _unexpanded_problem(sub, words, root, verb=None, links=None):
     """The block for a git command that writes the tree or the index (0026 S28, R4-4) when one of its path words
     `words` ([(word, the directory git reads it from)]) can't be read as a path: `${…}` or a substitution, or a brace
     list, glob or pathspec magic that could reach a guarded path. A brace list is expanded as bash does; each
-    literal alternative is judged as a named path, each glob by `_glob_reach`. Else None."""
+    literal alternative is judged as a named path, each glob by `_glob_reach`; each alternative also through every
+    destination of a link made in the command (`links`; `--prefix={r,q}/` after `ln -s .aiops q`, 0026 S35). Else
+    None."""
     for word, base in words:
         if UNREAD_WORD_RE.search(word):
             return _block(
@@ -3574,7 +3576,8 @@ def _unexpanded_problem(sub, words, root, verb=None):
         top, excl, pattern = _pathspec_magic(word)
         if excl or not (pattern != word or BRACE_RE.search(word) or GLOB_CHARS.search(word)):
             continue
-        for alt in _braces(pattern, deadline=_deadline(), name=word):
+        alts = _braces(pattern, deadline=_deadline(), name=word)
+        for alt in [v for a in alts for v in _via_links_all(a, root if top else base, links or {})]:
             rel = _rel(root, alt, root if top else base)
             if rel is None:
                 continue
@@ -3594,12 +3597,14 @@ def _unexpanded_problem(sub, words, root, verb=None):
     return None
 
 
-def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=True):
+def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=True, links=None):
     """The first block for cmd, else None. gates=False (a repo without .aiops/) runs only the safety checks: writes
     into the installed plugin, writes outside the repo to secrets or the approval toolchain, `git config --global`
-    of signing keys, and nesting."""
+    of signing keys, and nesting. `links` is the same-command link map, shared with every nested reading so it
+    sees the outer links and adds its own (0026 S35, R10-2): only ever added to, never cleared or assigned."""
     assigned = {}
-    dirstack, links, written, refs_moved, sticky_config_env, opaque = [], {}, set(), False, False, False
+    dirstack, written, refs_moved, sticky_config_env, opaque = [], set(), False, False, False
+    links = {} if links is None else links
     tar_env, seen_segment, head_moved, refs_deleted = False, False, False, False
     replace_env = False  # GIT_REPLACE_REF_BASE, in this segment or an earlier one (0026 S20)
     config_vars = ""  # the first GIT_CONFIG_* variable set, in this segment or an earlier one (0026 S27)
@@ -3645,7 +3650,7 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                 w,
             )
             if m:
-                msg = _check_command(m.group(2), cwd, root, locked, reason, st, on_main, depth + 1, gates)
+                msg = _check_command(m.group(2), cwd, root, locked, reason, st, on_main, depth + 1, gates, links=links)
                 if msg:
                     return msg
             if w.startswith("GIT_WORK_TREE="):
@@ -3683,14 +3688,23 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                     else ([(lops[0], lops[-1] if len(lops) > 1 else Path(lops[0]).name)] if lops else [])
                 )
             pairs = list(dict.fromkeys(pairs))
+            relative = any(  # -r/--relative: a relative source is read from the current directory (0026 S35, R10-3)
+                re.match(r"^-[a-zA-Z]*r", a) or (len(a) > 2 and "--relative".startswith(a)) for a in words[1:]
+            )
             direct = {}
             for src, name in pairs:  # registered after this segment's own write checks
                 link = os.path.normpath(str(cwd / name))
                 src = os.path.expanduser(src)
-                dest = src if os.path.isabs(src) else os.path.join(os.path.dirname(link), src)  # relative to the link
-                direct.setdefault(link, set()).add(os.path.normpath(dest))
-                for d in _via_links_all(os.path.normpath(dest), cwd, links):  # chains: every candidate
-                    pending_links.setdefault(link, set()).add(d.rstrip("/"))
+                dests = (
+                    [src]
+                    if os.path.isabs(src)
+                    else [os.path.join(os.path.dirname(link), src)]  # relative to the link
+                    + ([os.path.join(str(cwd), src)] if relative else [])  # both: the reading only adds
+                )
+                direct.setdefault(link, set()).add(os.path.normpath(dests[0]))
+                for dest in dests:
+                    for d in _via_links_all(os.path.normpath(dest), cwd, links):  # chains: every candidate
+                        pending_links.setdefault(link, set()).add(d.rstrip("/"))
             two = next((k for k, v in direct.items() if len(v) > 1), None)
             if two:  # 0026 S33 (R8-1, R8-4): `ln` itself refuses the second link ("will not overwrite just-created")
                 return _block(
@@ -3720,7 +3734,7 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                 m = GIT_RUNS_RE.match(words[i + 1]) if a == "-c" else None
                 if m:
                     msg = _check_command(
-                        m.group("cmd").lstrip("!"), cwd, root, locked, reason, st, on_main, depth + 1, gates
+                        m.group("cmd").lstrip("!"), cwd, root, locked, reason, st, on_main, depth + 1, gates, links=links
                     )
                     if msg:
                         return msg
@@ -3742,6 +3756,7 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                     on_main,
                     depth + 1,
                     gates,
+                    links=links,
                 )
                 if msg:
                     return msg
@@ -3749,14 +3764,14 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
             for i, a in enumerate(words[:-1]):  # git -c alias.x='!cmd' x: the alias runs a shell command
                 if a == "-c" and re.match(r"^alias\.[^=]+=!", words[i + 1]):
                     msg = _check_command(
-                        words[i + 1].split("=!", 1)[1], cwd, root, locked, reason, st, on_main, depth + 1, gates
+                        words[i + 1].split("=!", 1)[1], cwd, root, locked, reason, st, on_main, depth + 1, gates, links=links
                     )
                     if msg:
                         return msg
                 m = re.match(r"^alias\.([^=]+)=(.+)$", words[i + 1]) if a == "-c" else None
                 if m and m[1].lower() == gsub.lower() and not m[2].startswith("!"):  # -c alias.x=update-index x …:
                     msg = _check_command(  # judged as the git command it expands to, one level down (0026 R-1)
-                        f"git {m[2]} {shlex.join(grest)}", _g, root, locked, reason, st, on_main, depth + 1, gates
+                        f"git {m[2]} {shlex.join(grest)}", _g, root, locked, reason, st, on_main, depth + 1, gates, links=links
                     )
                     if msg:
                         return msg
@@ -3772,21 +3787,21 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                         else None
                     )
                     if script:
-                        msg = _check_command(script, cwd, root, locked, reason, st, on_main, depth + 1, gates)
+                        msg = _check_command(script, cwd, root, locked, reason, st, on_main, depth + 1, gates, links=links)
                         if msg:
                             return msg
         if words and Path(words[0]).name == "find":  # -exec <shell or wrapper> …: check what it runs
             for ew in _find_exec_commands(words[1:]):
                 inner_find = _nested_command(ew)
                 if inner_find:
-                    msg = _check_command(inner_find, cwd, root, locked, reason, st, on_main, depth + 1, gates)
+                    msg = _check_command(inner_find, cwd, root, locked, reason, st, on_main, depth + 1, gates, links=links)
                     if msg:
                         return msg
         inner = _nested_command(words)
         if inner is not None:
             if depth >= 3:
                 return _block("G-BASH-01", "nested shells are too deep to inspect.", "run the command directly.")
-            msg = _check_command(inner, cwd, root, locked, reason, st, on_main, depth + 1, gates)
+            msg = _check_command(inner, cwd, root, locked, reason, st, on_main, depth + 1, gates, links=links)
             if msg:
                 return msg
             opaque = True  # what it wrote isn't tracked: later reads can't trust it
@@ -4112,8 +4127,8 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                     r for p in ppaths for v in _via_links_all(p, top, links) for r in [_rel(root, v, top)] if r
                 ]
                 msg = _tree_write_problem(sub, plumbing_rels, root, "stage or write") or _unexpanded_problem(
-                    sub, [(p, top) for p in ppaths], root, "stage or write"
-                )  # 0026 S28, R4-4
+                    sub, [(p, top) for p in ppaths], root, "stage or write", links
+                )  # 0026 S28, R4-4; through every destination of a same-command link (0026 S35, R10-1)
                 if msg:
                     return msg
             if on_main and sub in GIT_MAIN_FORBIDDEN:

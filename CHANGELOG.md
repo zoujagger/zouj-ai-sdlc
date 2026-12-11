@@ -154,11 +154,13 @@ filesystem folding beyond `casefold()`) is listed in the Known gaps of `docs/arc
     (`cp --suf -rt git ~/bin`), install's `--strip-program` or a value before `--` (S32); a link made in the command
     keeps every destination given to it, a later path is judged as written and through each, and an `ln` that names
     two destinations for one link name is `G-FAIL-05` (S33), and `git checkout-index --prefix=q/` through such a link
-    is judged as well (S34); with main's reading kept, the last operand of `cp -rt DIR … src` is judged as a written
-    path again, as on main (`cp -rt out src/app.py` is `G-LOCK-02` under the read-only lock), which rounds 4 to 7
-    allowed; links the map doesn't model (`ln -s SRC DIR` into a directory, an `ln -S` value, a reverse chain,
-    `git -C <link>`) and the cost of relinking one name many times are Known gaps for 0027; an abbreviated
-    `--target-directory` (`cp --target-dir ~/bin x`, `mv --target-dir=$HOME/bin`) and `tar -C $HOME` aren't read yet;
+    is judged as well (S34), its brace words included; an `ln -r`/`--relative` source is read from the current
+    directory too, and nested readings (`sh -c`, `eval`, git aliases) share the link map both ways (S35); with main's
+    reading kept, the last operand of `cp -rt DIR … src` is judged as a written path again, as on main
+    (`cp -rt out .aiops/config.json` is `G-ART-05`), which rounds 4 to 7 allowed; links the map doesn't model
+    (`ln -s SRC DIR` into a directory, an `ln -S` value, a reverse chain, `git -C <link>`) and the cost of relinking
+    one name many times are Known gaps for 0027; an abbreviated `--target-directory` (`cp --target-dir ~/bin x`,
+    `mv --target-dir=$HOME/bin`) and `tar -C $HOME` aren't read yet;
   - gated git path words the guard can't expand are refused (`G-ART-08`): `${…}`, substitutions, a `-C`, `--work-tree`
     or `--git-dir` built by one (`git -C $(…)`; a `cd $(…)`, `` cd `…` `` or `pushd $(…)` before the command, and
     `GIT_WORK_TREE=$(…)` or `GIT_DIR=$(…)`, still aren't read), and a glob of `*`, `?` or `[` that could reach

@@ -1524,8 +1524,6 @@ class Docs(unittest.TestCase):
             self.assertIn(piece, round9, piece)
         self.assertIn("- **Left open by 0026's review round 10** (for 0027)", known)  # 0026 S35: R10-5
         self.assertIn(".github/workflows/ci.yml", entry("Left open by 0026's review round 10"))
-        for piece in ("ln -r", "nested"):
-            self.assertIn(piece, row("The agent deletes a protected tree"), piece)  # 0026 S35: R10-3, R10-2
         self.assertNotIn("none for Edit/Write", arch)  # 0026 S32: round 2's Windows names reach an artifact
 
         def row(start):
@@ -1542,6 +1540,8 @@ class Docs(unittest.TestCase):
         for piece in ("every destination", "G-FAIL-05"):
             self.assertIn(piece, row("The agent deletes a protected tree"), piece)  # 0026 S33: the link map
         self.assertIn("R9-3", row("The agent deletes a protected tree"))  # 0026 S34: both `ln` value forms
+        for piece in ("ln -r", "nested"):
+            self.assertIn(piece, row("The agent deletes a protected tree"), piece)  # 0026 S35: R10-3, R10-2
         aiops = row("The agent removes or rewrites `.aiops/`")
         for piece in (".AIOPS", "ADR 0005", "casefold"):
             self.assertIn(piece, aiops, piece)
