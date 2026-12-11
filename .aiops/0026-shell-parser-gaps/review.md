@@ -1,20 +1,129 @@
 ---
 id: 0026
 verdict: CHANGES_REQUESTED
-commit: 2ffb9801e054d2591a52252cf282aa4b22c7d4d0
-score: 85/100
+commit: e0be7cea194dda7483f45cfc7fe1b5b432d3ac4a
+score: 77/100
 reviewers: verifier, code-reviewer, security-reviewer
 created: 2026-12-11
 ---
 
-# Review: Close the shell-parser gaps carried from the 0006 draft (round 11)
+# Review: Close the shell-parser gaps carried from the 0006 draft (round 12)
 
-<!-- State 5 PRE-REVIEW, round 11 (2ffb980: S35 on top of S1-S34). Written from the reports of three fresh-context
+<!-- State 5 PRE-REVIEW, round 12 (e0be7ce: S36 on top of S1-S35). Written from the reports of three fresh-context
      reviewer personas that did not write the code (verifier, code-reviewer, security-reviewer), each given only the
-     intent folder and main, and judged by plan S35's "Rule for round 11" and its "Stopping rule for links". Every
-     decision below is the guard's own, through the real hooks. Rounds 10 to 1 are kept below. -->
+     intent folder and main, and judged by plan S36's "Rule for round 12". Every decision below is the guard's own,
+     through the real hooks (`engine.sh pre-bash`, and `guard-bash.sh` for the code-reviewer); running coreutils to
+     confirm the effects was refused by the session's permission classifier, so the effects are stated from coreutils,
+     bash and GNU tar behaviour. Rounds 11 to 1 are kept below. -->
 
 ## Summary
+**No reviewer found a regression**: every form allowed at e0be7ce is also allowed at 2ffb980 and on main (about 75 +
+8 lists + the verifier's probes), S36 only adds blocks, and the deferred depth-0 refusal can't be lost (the only
+`return None` follows it; nested calls return only their own blocks; `made` is one object at every nested call site).
+R11-1's forms and round 9's link forms are G-FAIL-05, and many unpinned forms too (`cd`, `pushd`, `tee`, `install`,
+`dd of=`, `truncate`, `cp -t`, `tar -C`, `unzip -d`, `curl -o`, `rsync`, `find -delete`, quoted, escaped and variable
+link names). `make check` at e0be7ce: 907 tests OK; `sdlc validate`, `make validate` pass; test-first is strict
+(3f530cc red, 31 failures re-run by the verifier and 29 by the code-reviewer, then e0be7ce); every AC is met as
+written; R11-2 is named.
+
+But S36 built the "blunt" rule as path matching, and path matching leaks. The deletes row, the CHANGELOG and G-FAIL-05
+in `defaults/rules.md` say a later write or delete at or under a link name the command makes, "in any reading", is
+G-FAIL-05; these routes (all also on main and at 2ffb980, none in Known gaps) still write through a made link:
+the exceptions are wider than planned (R12-1), in-place editors (R12-2), globs (R12-3), `..` after the link (R12-4),
+archive members (R12-5, promised by S36's Files list and not logged), `--sym` (R12-7), an existing link in the prefix
+(R12-8), a backgrounded write (R12-9), `~` against `$HOME` (R12-10). One more claim, unrelated to links: redirects on
+`cd`/`pushd` and nested-command segments are never judged (R12-6).
+
+**CHANGES_REQUESTED**, 77/100.
+
+## Spec conformance
+| AC | Verdict | Evidence (test, path:line) |
+|---|---|---|
+| AC-1 | ✅ met as written | `tests/test_guards.py` `Plumbing` :4275, `test_blocked_state_4` :4292; `HumanOnlyEveryRepo.test_write_through_a_made_link` :1609 (exit code, rule id, "writes through a link it made", `Procedure:`). S36's claims overreach (R12-1 to R12-10) and the `.aiops/` row's "none for the parsed forms" doesn't hold for R12-6 |
+| AC-2 | ✅ met as written | `HeadMoves` :3266, `HeadMovesRefs` :4031 |
+| AC-3 | ✅ met as written | `tests/test_shell_hooks.py` `EnvDumps` :3192; `tests/test_core.py` `test_env_dumps` :2192 |
+| AC-4 | ✅ met | `CaseFolding` :4147; `tests/test_core.py` :212, :576 |
+| AC-5 | ✅ met | `HumanOnlyEveryRepo` :1244, `test_blocked_without_aiops` :1284 |
+
+## Security
+Score 15/25. Nothing laxer than main or round 11. Each form below exits 0 at HEAD, 2ffb980 and main.
+
+HIGH:
+- **R12-1 the exceptions (all three reviewers), `lib/sdlc_engine/guards.py` the S36 write site (`exact_ok = relink
+  or (delete_targets(words) and not recursive)`):** the exact-name exception covers every target of a segment that
+  has a non-recursive delete target (`mv` destinations, `-t DIR`, `shred`, hard `ln`, a redirect on an `rm`) and every
+  target of an `ln -n`/`-T`, `-t DIR` included; in a second reading, where the link map is empty, nothing else judges
+  them. `ln -s ~/bin q && bash -c 'd=q; (d=out); mv evil $d'` (both repos), `… mv -t $d evil'`, `… ln -sn -t $d
+  /bin/sh'`, `ln -s .aiops/config.json q && bash -c 'd=q; (d=out); rm -f x > $d'`, `… shred $d'`, `ln -s .git/hooks q
+  && bash -c 'd=q; (d=out); mv README.md $d'`; and at top level with a reverse chain `ln -s q r && ln -s .aiops q && mv
+  config.json r`, `… rsync --remove-source-files config.json r`, `ln -s q r && ln -s .aiops/config.json q && shred r`.
+  The plan allowed only the deleted link name and the `ln -n` link name; Deviation row (1) understates the code.
+- **R12-2 in-place editors (all three), `guards.py:919-923` (`INPLACE` operands only if `is_file()`):** `ln -s .aiops q
+  && sed -i s/a/b/ q/config.json` (top level), `perl -pi`, `awk -i inplace`, and in both repos `ln -s ~/bin q && sed -i
+  s/a/b/ q/zz`. (Without a link, `sed -i … ~/bin/zz` on a file that doesn't exist yet passes too: the same `is_file`
+  heuristic.)
+- **R12-3 globs (security-reviewer, code-reviewer), `_made_link_hit` and `_expand`:** `_expand` reads the disk before
+  the link exists: `ln -s .aiops q && rm -rf [q]/0001-csv-export`, `… echo x > q*/config.json`, and in both repos `ln
+  -s ~/bin q && cp evil [q]`, `… echo x > q*/zz`.
+- **R12-4 `..` after a made link (security-reviewer), `_made_link_hit`'s `normpath`:** `ln -s .aiops/0001-csv-export q
+  && echo x > q/../config.json`, `… rm -rf q/../0001-csv-export`, `… cd -P q/.. && echo x > config.json`, `… git
+  checkout-index -f --prefix=q/../ README.md`, and in every repo `ln -s ~/bin q && echo x > q/../bin/zz`: the kernel
+  follows `q` before `..`.
+- **R12-5 archive members (security-reviewer), `_incoming_archive` :1915-1968:** members aren't checked against made
+  names, though S36's Files list promised it: `ln -s ~/bin q && tar -xf a.tar` with a member `q/zz` (plain repo), `ln -s
+  .aiops q && bash -c 'tar -xf a.tar'` (the per-reading `opaque` starts `False` in a nested reading).
+- **R12-6 redirects on skipped segments (code-reviewer), not a link gap, on main, in no round or Known gaps,
+  `guards.py` the `cd`/`pushd`/`popd` and nested-command `continue`s:** a redirect there is never judged: `sh -c 'cat
+  evil' > ~/bin/zz`, `eval cat evil > ~/bin/zz`, `cd . > ~/bin/zz` (both repos), `bash -c 'cat evil' >
+  .aiops/config.json`, `cd . 2> .aiops/0001-csv-export/plan.md` (`true > ~/bin/zz` is G-TOOL-04). Against the
+  threat-model rows ("static write detection: redirects"; the `.aiops/` row's "none for the parsed forms").
+
+MEDIUM:
+- **R12-7 (security-reviewer), `guards.py:3699-3701`, `write_targets` :891, `delete_targets` :2880:** `ln --sym`,
+  `--symb` aren't read as `-s`: `ln --sym q r && ln -s .aiops q && echo x > r/config.json`, and `~/bin` in the plain repo.
+- **R12-8 (code-reviewer):** an existing link in the prefix, `L -> .`: `ln -s ~/bin q && echo x > L/q/zz` (both repos).
+- **R12-9 (code-reviewer):** a backgrounded write that runs after the `ln`: `sleep 1 && echo x > q/zz & ln -s ~/bin q`
+  (both repos), `… rm -rf q/0001-csv-export & ln -s .aiops q`.
+- **R12-10 (security-reviewer):** a link name spelled two ways: `ln -s ~/bin ~/q && echo x > $HOME/q/zz` (plain repo).
+
+LOW:
+- R12-11: `ln -s .aiops q && rm q` is G-ART-05 (the link map judges `rm .aiops`), where the docs say `rm q` stays
+  allowed (fail-closed); the CHANGELOG under-states the trade-off (`ln -sf src q && chmod +x q`, `ln -s src q && ln
+  -sf src q`, `rm -r q`, `rm q/` are G-FAIL-05 too), and the plan's known over-block isn't in the docs.
+
+Spec flags: plumbing bypass routes [AC-1] partly (R12-4's `--prefix=q/../`); the rest unchanged by S36; "no decision
+laxer than main or an earlier round" **held**.
+
+## Plan conformance
+S1-S36 are ticked with Deviation-log rows (49). S36 differs from its plan in two places: the exception scope (R12-1;
+Deviation row (1) understates it) and archive members, promised and not done, not logged (R12-5).
+
+## Test-first evidence
+S36: 3f530cc (tests only) then e0be7ce, after the approval c69ff6e; re-run from `git archive 3f530cc`: 29 subtests
+of `test_write_through_a_made_link` and the two docs tests fail, the allowed forms pass, matching the `Red:` lines.
+`make check` at e0be7ce: 907 tests OK in 520 s. Missing negatives: R12-1 to R12-10.
+
+## Score
+| Dimension | Weight | Score | Notes |
+|---|---|---|---|
+| Spec conformance | 40 | 33 | Every AC met as written; S36's claims don't hold (R12-1 to R12-10), nor the `.aiops/` row's (R12-6) |
+| Security | 25 | 15 | No regression; six HIGH routes, all on main, none named |
+| Test quality & test-first | 20 | 17 | Strict red then green; the routes above unpinned |
+| Plan conformance | 10 | 8 | Exception scope wider than planned and mislogged; archive members not done |
+| Maintainability | 5 | 4 | |
+| **Total** | 100 | **77** | **CHANGES_REQUESTED** |
+
+## Fixes requested
+Every reviewer names the same route under S35's stopping rule: make the rule genuinely blunt, with no path matching.
+1. **The blunt rule:** once a command makes a symlink (`ln -s`, `--sym…`, any reading, any order), refuse every
+   write, delete, in-place edit, extract and redirect anywhere in the command, except `rm`/`unlink` of the exact link
+   name and `ln -sfn`/`-sfT` remaking it. That closes R12-1 to R12-5 and R12-7 to R12-10 without modelling paths.
+2. **R12-6:** judge a segment's redirects before each `continue`, or name it in Known gaps and narrow the rows.
+3. **Docs:** the rows, the CHANGELOG and rules.md say exactly that, with its trade-off.
+
+# Round 11 (2ffb980): CHANGES_REQUESTED, 85/100, answered by S36
+
+### Summary
 S35's three fixes hold for every form they name, and **no reviewer found a regression** against main or round 10
 (0f8a8d6): brace words through a link on plumbing (R10-1, plus globs `conf*`), `ln -r`/`--rel…` sources (R10-3), and
 nested readings on their first reading (R10-2: `bash -c`, `sh -c`, `eval`, git aliases, `GIT_EDITOR=`, rebase
@@ -35,7 +144,7 @@ R11-2 (`watch '…'`/`parallel '…'` not read by the gate guard, on main) is a 
 
 **CHANGES_REQUESTED**, 85/100.
 
-## Spec conformance
+### Spec conformance
 | AC | Verdict | Evidence (test, path:line) |
 |---|---|---|
 | AC-1 | ✅ met as written | `tests/test_guards.py` `Plumbing` (:4219, `test_blocked_state_4`, the read-only and opaque-form tests); `HumanOnlyEveryRepo.test_link_map_is_monotone`, `test_link_map_reaches_nested_readings` :1545 (exit code, rule id and `Procedure:` per form). The deletes row and the CHANGELOG overclaim for second readings (R11-1) and `watch`/`parallel` (R11-2) |
@@ -44,7 +153,7 @@ R11-2 (`watch '…'`/`parallel '…'` not read by the gate guard, on main) is a 
 | AC-4 | ✅ met | `CaseFolding` :4091; `tests/test_core.py` :213, :577, :2003 |
 | AC-5 | ✅ met | `HumanOnlyEveryRepo.CASES` :1244, `test_blocked_without_aiops` :1284 |
 
-## Security
+### Security
 Score 19/25. Nothing probed is laxer at HEAD than at 0f8a8d6 or main; S35 only adds what is judged.
 
 - **[HIGH] R11-1 `lib/sdlc_engine/guards.py:3617` (all three reviewers; MEDIUM for the security-reviewer), a
@@ -80,18 +189,18 @@ Score 19/25. Nothing probed is laxer at HEAD than at 0f8a8d6 or main; S35 only a
 Spec flags: plumbing bypass routes [AC-1] partly (R11-1 reaches `.git/hooks` and `.aiops` through a nested second
 reading); the rest as in round 10; "no decision laxer than main or an earlier round" **held**.
 
-## Plan conformance
+### Plan conformance
 S1-S35 are ticked with Deviation-log rows (46). S35 is implemented as listed and its deviations (`_unexpanded_problem`
 taking `links`, both readings for `-r`, the test-only move) are logged. Not held and not logged: the plan's "never
 cleared or assigned" (R11-1).
 
-## Test-first evidence
+### Test-first evidence
 S35: 7ebfff4 (tests only) then 2ffb980, after the approval 48856b5. Re-run from `git archive 7ebfff4`: 23 failures
 (21 subtests of `test_link_map_reaches_nested_readings`, the two docs tests), the allowed forms passing, matching the
 `Red:` lines. `make check` at 2ffb980: 906 tests OK in 514 s. Missing negatives: R11-1's second-reading forms,
 R11-2.
 
-## Score
+### Score
 | Dimension | Weight | Score | Notes |
 |---|---|---|---|
 | Spec conformance | 40 | 37 | Every AC met as written; the deletes row and the CHANGELOG overclaim nested sharing (R11-1) and `watch`/`parallel` (R11-2) |
@@ -101,7 +210,7 @@ R11-2.
 | Maintainability | 5 | 3 | The per-reading reset contradicts the new docstring; the link map has needed a fix in each of four rounds |
 | **Total** | 100 | **85** | **CHANGES_REQUESTED**: a further link gap (the stopping rule) and claims the code doesn't hold |
 
-## Fixes requested
+### Fixes requested
 By S35's stopping rule no more `ln` modelling is added. New Steps void the plan approval.
 1. **R11-1, the blunt fail-closed rule (code, test-first):** refuse any later write or delete, in any reading of the
    command (nested and second readings included), at or under a link name the command creates. Its record of link
