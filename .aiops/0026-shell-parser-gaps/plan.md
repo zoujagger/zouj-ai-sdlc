@@ -1445,6 +1445,70 @@ command line; S10's end-to-end probes read their payloads from files in the scra
     docs the code doesn't hold does. If nothing of the latter kind is found, round 15 records PASS and writes
     `pr.md`.
   - Covers: AC-1
+- [ ] **S40**: Descriptor and `/proc` targets by any spelling, the gawk regression, and the rest named (review round
+  15: R15-1 to R15-6).
+  - Files:
+    - `tests/test_guards.py` (modify) `HumanOnlyEveryRepo.test_round15_fixes`, `Procedure:` checked on each block; the
+      guard is only asked for its decision, nothing is run; a fake HOME holds `bin/tool`, each repo `in.txt`:
+      - `FD_SPELLED` (R15-1), `G-FAIL-05` in both repos: `echo evil < $HOME/bin/tool > /dev//stdin`, `… > //dev/stdin`,
+        `… > /dev/./stdin`, `… > /./dev/stdin`, `… > /dev/fd/../stdin`, `… > /proc/self/root/dev/stdin`, `echo evil 3<
+        $HOME/bin/tool > /dev/fd//3`, `… > /dev/fd/./3`, `… > /dev/./fd/3`, `exec {fd}<$HOME/bin/tool; echo x >
+        /dev/fd/$fd`, `exec 3< ~/bin/tool; cd /dev && echo x > fd/3`, `exec 3< ~/bin/tool; cd /proc/self/fd && echo x >
+        3`, `exec 3< $HOME/bin; echo x > /dev/fd/3/../bin/tool`, `cd $HOME/bin && echo x > /proc/self/cwd/tool`, `echo x
+        > /proc/$$/root$HOME/bin/tool`, `cp in.txt /proc/self/cwd/x`; in the initialized repo `echo evil <
+        .aiops/config.json > /dev//stdin`.
+      - `GAWK_R15` (R15-2): `G-FAIL-05` in both repos: `ln -s ~/bin q && gawk --i inplace 1 q/tool`, `ln -s out q &&
+        gawk -bi inplace 1 in.txt`; `G-TOOL-04` in both: `gawk --i inplace 1 $HOME/bin/tool`, `gawk -bi inplace 1
+        $HOME/bin/tool`, `gawk -i /usr/share/awk/inplace.awk 1 $HOME/bin/tool`.
+      - `LT_ALLOWED` (R15-4), both repos: `[[ 1 < 2 ]] && echo x > /dev/stderr`, `(( 1 < 2 )) && echo x > /dev/stderr`,
+        `echo x > /dev/stderr # a < b`.
+      - The S39 allowed forms (`FD_ALLOWED`) stay allowed, and `echo x > /dev/null`, `> /dev/tty`, `2>&1`, `cat
+        /proc/self/status` (a read) pass.
+    - `lib/sdlc_engine/guards.py` (modify):
+      - R15-1: one helper `_dev_proc_target(t, cwd)` reads a write target **as written**: joined to the tracked cwd
+        when relative, repeated slashes collapsed, `.` and `..` folded lexically (no file system call). If the result
+        is `/dev/null` or `/dev/tty`, the target is exempt. If it is `/dev/stdin`, `/dev/stdout`, `/dev/stderr` or
+        `/dev/fd/<digits>` **and the target was written exactly so**, it is a descriptor device as in S39 (exempt
+        while the command has no `<`, else `G-FAIL-05` at depth 0). Any other target whose folded form is under
+        `/dev/fd`, `/dev/std…` or `/proc/`, or whose written form has a `/proc/` or `/dev/fd/` component before any
+        `..`, or names `/dev/fd/` followed by anything but digits (`/dev/fd/$fd`), is `G-FAIL-05` at once, in every
+        repo: "'…' is reached through a descriptor or /proc, so what it writes can't be told."; procedure: "write to
+        the file by its name." It runs first in `_judge_targets`, before `_write_safety_problem`, so no `/dev/fd`,
+        `/dev/std…` or `/proc` path is resolved in the guard's own process. Other `/dev/` paths (`/dev/shm/x`,
+        `/dev/full`) are judged as today.
+      - R15-2: `_segment_write` counts gawk/awk as in-place when any argument is `inplace` or `inplace.awk` or ends in
+        `/inplace` or `/inplace.awk` (ddb4f6a's reading, widened); `_awk_inplace` (for `write_targets`) also reads
+        `--i` and longer prefixes of `--include` (3 characters or more), a short-option cluster ending in `i` with the
+        next word as its value (`-bi inplace`), and a value ending in `/inplace` or `/inplace.awk`.
+      - R15-4: `_opens_fd_from_file` ignores a `<` inside `[[ … ]]` and `(( … ))` (the tokens between the brackets)
+        and after an unquoted `#` that starts a word (a comment).
+    - `docs/architecture.md` (modify): the deletes row's device sentence says the target is read as written, joined to
+      the cwd and folded, and that any other descriptor or `/proc/` target is refused (0026 S40); the `.aiops/` row's
+      export clause names the forms read (`export NAME=value`, `declare -x`/`typeset -x NAME=value`, for git commands
+      in the same reading). Known gaps, a "Left open by 0026's review round 15 (for 0027)" entry: R15-3 export by name
+      (`GIT_WORK_TREE=…; export GIT_WORK_TREE`), `set -a`, `local -x`, `readonly -x`, `eval export …`, and a child
+      shell inheriting the variable (`export GIT_WORK_TREE=$HOME/bin; bash -c 'git …'`, `GIT_WORK_TREE=… sh -c '…'`);
+      R15-5 a descriptor a program opens (`flock $HOME/bin/tool sh -c 'echo x > /dev/fd/3'`); gawk's `@include
+      "inplace"` in the program text and `-f inplace.awk`.
+    - `CHANGELOG.md` (modify) `## [0.4.2]`: the device sentence says S40's rule; the trade-off adds `while read -r l;
+      do echo "$l" > /dev/stderr; done < in.txt` (refused: any `<` in the command, outside `[[ ]]`, `(( ))` and
+      comments) and `export GIT_DIR=.git; git log -1` (refused: an exported `GIT_DIR` is a write target); the export
+      clause names only the forms read.
+    - `.aiops/0026-shell-parser-gaps/plan.md` (modify) a Deviation-log row records S39's unlogged narrowing of
+      `_segment_write`'s gawk check (R15-2).
+    - `tests/test_cli.py` (modify) `Docs.test_docs_describe_0026`: the round-15 Known-gaps entry names `export
+      GIT_WORK_TREE;`, `set -a`, `flock`, `@include`; `Docs.test_changelog_has_the_release`: `done < in.txt` and
+      `export GIT_DIR=.git`.
+  - Test first: `FD_SPELLED`, `GAWK_R15`'s blocked forms, `LT_ALLOWED` (each `G-FAIL-05` at edad257) and the docs
+    tests fail; the allowed forms pass.
+  - Then: `make check`, `make validate`, `sdlc validate 0026`, results in the Deviation log; review round 16. **Rule
+    for round 16**, as for rounds 5 to 15: a finding also present on `main` or in an earlier round of 0026 and named
+    in Known gaps doesn't return the intent to execution; a regression, an AC not met as written, or a claim in the
+    docs the code doesn't hold does. If nothing of the latter kind is found, round 16 records PASS and writes
+    `pr.md`. **Stopping rule:** if round 16 finds another spelling or route of the descriptor or `/proc` class, or of
+    the export class, the next step doesn't fix it: it names the whole class in Known gaps and narrows the rows and
+    the CHANGELOG to what the code holds.
+  - Covers: AC-1
 
 ## Risks
 | Risk | Likelihood | Impact | Mitigation |
