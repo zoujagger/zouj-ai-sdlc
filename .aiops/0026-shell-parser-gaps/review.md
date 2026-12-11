@@ -1,20 +1,162 @@
 ---
 id: 0026
 verdict: CHANGES_REQUESTED
-commit: 61aeb01ae463369b1a69ba4cbf260e25a4c4d95f
-score: 78/100
+commit: 22e1919b505b796d28d99fd4ab95f6c57a83ad19
+score: 84/100
 reviewers: verifier, code-reviewer, security-reviewer
-created: 2026-12-09
+created: 2026-12-11
 ---
 
-# Review: Close the shell-parser gaps carried from the 0006 draft (round 4)
+# Review: Close the shell-parser gaps carried from the 0006 draft (round 5)
 
-<!-- State 5 PRE-REVIEW, round 4 (61aeb01: S21-S25 on top of S1-S20). Written from the reports of three fresh-context
+<!-- State 5 PRE-REVIEW, round 5 (22e1919: S26-S29 on top of S1-S25). Written from the reports of three fresh-context
      reviewer personas that did not write the code (verifier, code-reviewer, security-reviewer), each given only the
-     intent folder and main. The orchestrator re-ran the four dump regressions through `core/rules/bash.py`'s
-     `_dump_block` before writing this (all four pass: confirmed). Rounds 3, 2 and 1 are kept below. -->
+     intent folder and main. Only the verifier ran `make check` (the round 4 timing flake came from concurrent runs).
+     Rounds 4, 3, 2 and 1 are kept below. -->
 
 ## Summary
+S26-S29 close round 4's findings for every form the plan names and for the nearby spellings the reviewers probed:
+R4-2's arithmetic `<<`, `$${` and `$\` continuation (all 15 S26 dump probes blocked, 13 of them pass on main), R4-1's
+`--config-env`, `GIT_CONFIG*`, renames of main, `stash store`/`stash branch main`, `worktree add <dir> main` and
+`--update-refs`, and R4-4's `cp -…t` clusters, `tar -P` in every spelling and repo, and gated glob, brace and `${…}`
+git path words. The verifier's `make check` at 22e1919 is green (903 tests, no flake), `sdlc validate` and
+`make validate` pass, test-first holds for S26-S29 (every red tree re-run, counts match the `Red:` lines), and every
+AC is met as written. **No decision is laxer than main or than round 4**; the only regressions against main are LOW
+false positives.
+
+The reviewers found routes that S27 and S28's classes still leave open, **every one also on main**, and none named
+in Known gaps. Under plan S29's round-5 rule they go to Known gaps for 0027, not to a round 6 of fixes; but the
+CHANGELOG's "Review round 4 fixes" and the threat model claim three of those classes closed, so the docs say more
+than the code does:
+- **R5-1 (both):** `-c include.path=<file>`, `--config-env=include.path=V` (and `includeIf.*`), and `HOME=` /
+  `XDG_CONFIG_HOME=` on a git command hand git a refspec that moves main (run for real: main moved, then `git merge
+  main` brought in `approval_key_policy: any`). R4-1a's class.
+- **R5-2 (both):** an exclusion-only pathspec (`':!src'`, `':^x'`, `':(exclude)x'`) is the whole tree to git; S28
+  skips it as "no path" (run for real: `git checkout other -- ':!src'` brought other's config in).
+- **R5-3 (security-reviewer):** `cd $(…)`, `` cd `…` ``, `pushd $(…)` and `GIT_WORK_TREE=$(…)` desync the cwd, so
+  relative writes into `.aiops/` and, in every repo, `~/bin` pass (run for real).
+- **R5-4 (security-reviewer):** an abbreviated `--target-directory` (`cp --target-dir ~/bin x`) writes into `~/bin`
+  in every repo (run for real).
+- **R5-5 (code-reviewer):** a backslash is a glob character to git, not to S28's trigger (`git checkout other --
+  '\.aiops/config.json'`; run for real on a neutral path).
+
+**CHANGES_REQUESTED**, 84/100: five HIGH findings open (all also on main), and the docs overclaim three classes.
+Every AC is met and nothing regressed, so by the round-5 rule the fix can be docs only: the human decides.
+
+## Spec conformance
+| AC | Verdict | Evidence (test, path:line) |
+|---|---|---|
+| AC-1 | ✅ met as written | `tests/test_guards.py` `Plumbing.test_blocked_state_4` :4020, `test_read_only_forms_pass` :4038; `HumanOnlyEveryRepo.test_root_holds_everything` :1337 (S28 `cp -…t`, `tar -P`); `HeadMoves.test_unexpanded_path_words` :3645 (S28, 20 forms). R5-2, R5-3, R5-5 are spellings beyond the AC's list |
+| AC-2 | ✅ met as written | `HeadMoves.test_blocked` :3017, `test_allowed` :3043, `test_main_moved_without_a_refspec` :3417 (S27); `HeadMovesRefs.test_revert` :3778, `test_ref_plumbing` :3817. R5-1 is a route outside the AC's list |
+| AC-3 | ✅ met as written | `tests/test_core.py` `BashRule.test_env_dumps` :2192 (S26 forms, both fixtures), `test_env_dump_scan_is_linear` :2242; `tests/test_shell_hooks.py` `EnvDumps.test_guard_bash_blocks_dumps` :3196; `EverydayCommands` :1727. R5-6 is a form outside the AC |
+| AC-4 | ✅ met | `CaseFolding.test_shell_targets_fold` :3891, `test_edit_write_fold` :3914, `test_exemptions_stay_literal` :3950; `tests/test_core.py` `Lists.test_secret_and_protected_fold` :212, `Rules.test_case_variants` :576. Unchanged in round 5 |
+| AC-5 | ✅ met | `HumanOnlyEveryRepo.test_blocked_without_aiops` :1284, `test_same_rule_as_initialized` :1294, `test_still_allowed_without_aiops` :1303; `test_shell_hooks.py` :705. Unchanged in round 5 |
+
+## Security
+Score 17/25. No decision is laxer than main or than round 4 (each probe ran against HEAD and against main, both from
+`git archive`, through the real `sdlc hook pre-bash` and `hooks/guard-bash.sh`, in a throwaway state-4 repo and a
+plain repo with a fake `HOME`). CI's signed-approval audit, which reads config and signers from the base branch,
+still catches every route below: each beats the local deterrent only.
+
+HIGH (all also on main):
+- **[HIGH] R5-1 `lib/sdlc_engine/guards.py:2251` (`CONFIG_ENV_UNREAD_RE`), `:757` (`GIT_CONFIG_VARS_RE`), `:3591`:**
+  `git remote add self .`, then a file with `fetch = +refs/heads/other:refs/heads/main` and `git -c
+  include.path=$PWD/inc.cfg fetch -q self` moved main (run for real; same on main). `--config-env=include.path=V`,
+  `includeIf.onbranch:…path`, `HOME=$PWD/h git fetch`, `XDG_CONFIG_HOME=…`, `export HOME=…; git fetch` are exit 0.
+  → Refuse `include.*`/`includeIf.*` in `-c` and `--config-env`, and `HOME=`/`XDG_CONFIG_HOME=` on a gated git
+  command, as `GIT_CONFIG_GLOBAL` is; or name them in Known gaps ("Git config keys and variables").
+- **[HIGH] R5-2 `guards.py:3524-3526` (`_unexpanded_problem`), `_pathspec_magic` :3465:** `git checkout other --
+  ':!src'` and `git restore -s other -- ':^README.md'` brought other's `.aiops/config.json` in; `git rm -rq --cached
+  ':^src'` staged the deletion of the intent's artifacts (run for real). `':(exclude)src'` gets G-FILE-02 on
+  checkout but passes on `rm`, `stash push`, `clean`. S28's logged premise ("exclusion words add no path") is wrong.
+  → When every pathspec word is an exclusion, judge it as `.`.
+- **[HIGH] R5-3 `guards.py:3611-3618`, `_git_dir_unread` :3489:** `cd $(echo .aiops) && echo tampered >>
+  config.json`, `… && rm -rf 0001-csv-export`, `… && git checkout other -- config.json` (run for real), `` cd `echo
+  .aiops/0001-csv-export` && sed -i … plan.md ``, `pushd $(…)`, `GIT_DIR=.git GIT_WORK_TREE=$(echo .aiops) git
+  checkout-index -f -- config.json`; in a plain repo `cd $(echo ~/bin) && echo x > git` beats G-TOOL-04. The
+  `.aiops/` threat-model row says "none for the parsed forms" and the CHANGELOG says `git -C $(…)` is refused. → A
+  `cd`/`pushd` operand with a substitution, backtick or `${` makes the cwd unknown: refuse relative write targets
+  after it; read `GIT_WORK_TREE=`/`GIT_DIR=` as `--work-tree`/`--git-dir`.
+- **[HIGH] R5-4 `guards.py:981-984` (`_target_directory`):** `cp --target-dir ~/bin stage/x` wrote `~/bin/x` (run for
+  real, both repos); `cp --target-d=$HOME/bin`, `install --target-dir`, `ln -s --target-dir` too. `mv --target-dir`
+  is blocked. R4-4's sibling. → Accept any unique prefix of `--target-directory` (spaced and `=` forms).
+- **[HIGH] R5-5 `guards.py:1490` (`GLOB_CHARS`), used at :3526:** `git checkout other -- '\.aiops/config.json'`,
+  `git restore -s other -- '.aiops\/config.json'`, `git rm -q '\.aiops/0001-csv-export/plan.md'`, `git stash push`,
+  `git clean -f` with the same word exit 0; git matched and checked out the file (run for real on `.foo/`). → Add
+  `\` to the trigger (`_glob_tokens` already reads `\x` as `x`).
+
+MEDIUM:
+- **[MEDIUM] R5-6 `lib/sdlc_engine/core/rules/bash.py:124`, `:421` (`_Docs.keep_from`, S17; since round 3, main
+  doesn't block `set` at all):** any `((` or `$[` earlier in a command reads a later quoted heredoc body as commands,
+  so an apostrophe there hides a dump: `echo $((1+1))⏎cat <<'E'⏎it's⏎E⏎export -p` exits 0. → Since S26 `_lex` tracks
+  arithmetic exactly, so `keep_from` is redundant: drop it.
+- **[MEDIUM] R5-7 `guards.py:1688` (`_extract_dirs`, also on main):** `tar -xf rel.tar -C $HOME` (`-C$HOME`,
+  `--directory=$HOME`) with a member `bin/evil` passes; `-C ~` gets G-TOOL-04. → Expand `$HOME` there as for `cp`.
+- **[MEDIUM] R5-8 `guards.py:757`, `:3591` (also on main):** `GIT_CONFIG_*` set without a `NAME=` word passes S27
+  (`: ${GIT_CONFIG_COUNT:=1} …; export …; git fetch self`, `printf -v GIT_CONFIG_COUNT 1`), while the docs say
+  `GIT_CONFIG_COUNT`/`KEY_*`/`VALUE_*` "on a git command" are refused. → Narrow the wording (the "variables set
+  outside the command" class) or read those forms.
+
+LOW:
+- S27's `worktree add <dir> main` refusal is sidestepped in two steps (`worktree add ../wt clean` or `--detach …
+  main`, then `git -C ../wt switch main`); `worktree add ../wt -` and `@{-1}` pass unresolved. Known gaps already
+  name "a commit on main … in another worktree".
+- New false positives against main: a word containing `GIT_CONFIG…=` anywhere in the segment (`git commit -m
+  'GIT_CONFIG_COUNT=2 was the bug'`, `grep -rn GIT_CONFIG= src; git status`) gets G-FILE-06; `git restore --staged
+  :/` gets G-ART-08; `git rm $(git ls-files --deleted)` gets G-ART-08 (by design) with the word named `'$'`
+  (`guards.py:3518`; name the original text). S28's globs that could match a guarded name are refused even where no
+  such file exists (`git rm '*.md'`, `'*.lock'`): by design, logged.
+- `test_core.BashRule.test_corpus_through_the_rule` [bash-302-init] fails under a long `TMPDIR` (the truncated "path
+  too long" message differs); passes with `/tmp`.
+- `tests/protected_oracle.py:24` raises a DeprecationWarning on Python 3.14 (`re.split` maxsplit positional).
+
+Spec flags: plumbing and switch/reset bypass routes partly mitigated (R5-1, R5-2, R5-3, R5-5, R5-8); false positives,
+fail-closed lookups, env-dump bypass for S26's scope, leaks, case folding and the always-on checks mitigated as
+designed; same decisions (corpus unchanged, no HEAD-allows/main-blocks case).
+
+## Plan conformance
+S1-S29 are ticked, each with a Deviation-log row (34 rows, `plan.md:964-968` for S26-S29, the round 5 verification
+results in its own row). The diff is 25 files, all named in the Steps or under `.aiops/0026-*`; round 5
+(`3da425b..HEAD`) touched 9 files, all in S26-S29's lists; no new rule ids. S29 dropped "read-only to the agent" and
+added the round-4 Known-gaps entry. But S28's logged decision to skip exclusion pathspecs is the cause of R5-2, and
+S29's own round-5 rule needs R5-1 to R5-8 named in Known gaps for 0027, which they aren't yet; the CHANGELOG's
+"Review round 4 fixes" overclaims the gated-glob bullet (R5-2, R5-5), "`git -C $(…)`" (R5-3) and the `GIT_CONFIG_*`
+bullet (R5-8).
+
+## Test-first evidence
+Every step has a tests-only red commit and a green commit that touches no test, carrying `Red:` and `Green:` lines:
+S26 5af2566 → 1cc9e5f, S27 15d786b → bd8de20, S28 1a3c58d → 3616eb3, S29 c94f7e1 → 9b59527. The verifier re-ran each
+red tree from `git archive`: 42, 34, 33 and 2 failures, each for the intended reason, matching the `Red:` lines (the
+code-reviewer's counts differ only by subtest grouping). `make check` at 22e1919: 903 tests OK in 524 s, no skips.
+Missing negatives: exclusion-only pathspecs, `'\.aiops/…'`, `-c include.path`, `cd $(…)`, `--target-dir`, an
+arithmetic word before a quoted heredoc holding an apostrophe.
+
+## Score
+| Dimension | Weight | Score | Notes |
+|---|---|---|---|
+| Spec conformance | 40 | 36 | Every AC met as written; R4-4's and R4-1's classes still open by siblings (R5-1, R5-2, R5-5) |
+| Security | 25 | 17 | Five HIGH, three MEDIUM, all also on main or in earlier rounds; nothing laxer than main or round 4; the docs claim three of the classes closed |
+| Test quality & test-first | 20 | 18 | Strict red then green, every red tree re-run; R5-1 to R5-6 have no negatives |
+| Plan conformance | 10 | 9 | Everything done and logged; S28's exclusion-pathspec premise wrong; R5 findings not yet in Known gaps |
+| Maintainability | 5 | 4 | `guards.py` keeps growing; `keep_from` now redundant with S26's arithmetic tracking |
+| **Total** | 100 | **84** | **CHANGES_REQUESTED**: five HIGH findings open (all also on main), the docs overclaim |
+
+## Fixes requested
+By plan S29's round-5 rule none of these returns the intent to execution on its own (no regression, every AC met);
+the human decides between the two paths. New Steps void the plan approval either way.
+1. **Docs only (the rule's path):** name R5-1 to R5-8 in `docs/architecture.md` Known gaps for 0027 (R5-1 under "Git
+   config keys and variables", R5-2 and R5-5 under M-7's whole-tree pathspecs, R5-3 with the static-parsing row and
+   the `.aiops/` row's "none for the parsed forms", R5-4 and R5-7 with R4-4's `~/bin` forms), and correct the
+   CHANGELOG's "Review round 4 fixes" bullets (gated globs, `git -C $(…)`, `GIT_CONFIG_*`).
+2. **Or the small fixes, test-first:** R5-2 (exclusion-only = whole tree), R5-4 (`--target-directory` prefixes),
+   R5-5 (`\` in the glob trigger), R5-1 (`include.*`, `includeIf.*`, `HOME=`, `XDG_CONFIG_HOME=` on gated git),
+   R5-6 (drop `keep_from`); R5-3 (unknown cwd after `cd $(…)`) is the largest. Name what stays open as in 1.
+3. LOW: the `GIT_CONFIG…=` false positive (match the command word's assignments, not any word), `restore --staged
+   :/`, the `'$'` word in the message; the corpus test's `TMPDIR` dependence.
+
+# Round 4 (61aeb01): CHANGES_REQUESTED, 78/100, answered by S26-S29
+
+### Summary
 S21-S25 close round 3's findings for every form they name, and for the nearby spellings all three reviewers probed:
 S21's worktree, config, mirror, send-pack, fast-import and branch-deletion forms; S22's `--pathspec-from-file` in
 every spelling and alias; S23's `/` in every spelling (`//`, `/.`, `/../`, `--directory=/`, `cd /`); S24's `$(…)`,
@@ -40,7 +182,7 @@ blocked:
 
 **CHANGES_REQUESTED**, 78/100: two BLOCKER-rated routes (R4-1) and four HIGH findings; AC-2 and AC-3 partial.
 
-## Spec conformance
+### Spec conformance
 | AC | Verdict | Evidence (test, path:line) |
 |---|---|---|
 | AC-1 | ⚠️ partial | `tests/test_guards.py` `Plumbing.test_blocked_state_4` :3859, `test_substitution_in_a_path_word` :3890 (S24); `HumanOnlyEveryRepo.test_root_holds_everything` :1329 (S23); the earlier `Plumbing` tests. Open: globs, braces and `${x:-…}` in plumbing path words, `git -C $(…)` (R4-4) |
@@ -49,7 +191,7 @@ blocked:
 | AC-4 | ✅ met | `CaseFolding.test_shell_targets_fold` :3730; `tests/test_core.py` Lists and Rules cases |
 | AC-5 | ✅ met | `HumanOnlyEveryRepo.test_blocked_without_aiops` :1284; `tests/test_rules.py` `Stages0026` |
 
-## Security
+### Security
 Score 15/25. No decision is laxer than main; R4-2 is laxer than round 3's code. Every probe ran through the real hooks
 in a throwaway state-4 repo and a plain repo with a fake `HOME`; chains marked "run for real" ran there only. CI reads
 config from the base branch, so these routes beat the local guards, not the signed-approval audit.
@@ -99,12 +241,12 @@ LOW:
 - False positives that block where bash runs nothing (`$(( (1) ))#`, `$[1]#`, `${x#$(set)}`).
 - One CPU-timing growth test failed under three concurrent reviewers and passed twice alone.
 
-## Plan conformance
+### Plan conformance
 S1-S25 are ticked, each with a Deviation-log row (29 rows, the S25 (Then) results at 61aeb01). The diff is 25 files,
 each named in the Steps or under `.aiops/0026-*`. S10's push, PR and CI wait for the human (logged). The CHANGELOG and
 `docs/architecture.md` say main's refs are read-only to the agent, which R4-1 contradicts.
 
-## Test-first evidence
+### Test-first evidence
 Every step has a red commit that touches only `tests/*` (S21 2e05044, S22 3b52fc2, S23 a98d953, S24 8b69845, S25
 7c7ab86), followed by a green commit carrying `Red:` and `Green:` lines (9365134, be61e6c, 96225bc, 811b13e, 8e2dbcb)
 that touches no test. The verifier re-ran every red tree: 35, 21, 14, 5 and 30 failures, each for the intended
@@ -112,7 +254,7 @@ reason, matching the `Red:` lines. `make check` at 61aeb01: 902 tests OK; `make 
 Missing negatives: R4-1's routes, the arithmetic `<<`, `$${`, `$\` continuation, crafted stashes, scripted rebase
 editors, globbed git paths.
 
-## Score
+### Score
 | Dimension | Weight | Score | Notes |
 |---|---|---|---|
 | Spec conformance | 40 | 32 | AC-1, AC-4, AC-5 met for their named forms; AC-2 (R4-1, R4-3) and AC-3 (R4-2) partial |
@@ -122,7 +264,7 @@ editors, globbed git paths.
 | Maintainability | 5 | 4 | `guards.py` and the lexer's growth; `_long_is` uniqueness |
 | **Total** | 100 | **78** | **CHANGES_REQUESTED**: two BLOCKER, four HIGH, AC-2 and AC-3 partial |
 
-## Fixes requested
+### Fixes requested
 For the human to decide (new Steps void the plan approval). Round 4 found routes mostly on main as well; the human may
 fix them here or name them in Known gaps for 0027 and narrow the docs' claims:
 1. **R4-2 (regression):** no heredoc inside arithmetic, `$$` before `${`, a continuation joined in an unquoted body.
