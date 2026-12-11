@@ -1,22 +1,142 @@
 ---
 id: 0026
 verdict: CHANGES_REQUESTED
-commit: e0be7cea194dda7483f45cfc7fe1b5b432d3ac4a
-score: 77/100
+commit: 05792eeb9da07346ebff94f6b9587ccf94b5e745
+score: 78/100
 reviewers: verifier, code-reviewer, security-reviewer
 created: 2026-12-11
 ---
 
-# Review: Close the shell-parser gaps carried from the 0006 draft (round 12)
+# Review: Close the shell-parser gaps carried from the 0006 draft (round 13)
 
-<!-- State 5 PRE-REVIEW, round 12 (e0be7ce: S36 on top of S1-S35). Written from the reports of three fresh-context
+<!-- State 5 PRE-REVIEW, round 13 (05792ee: S37 on top of S1-S36). Written from the reports of three fresh-context
      reviewer personas that did not write the code (verifier, code-reviewer, security-reviewer), each given only the
-     intent folder and main, and judged by plan S36's "Rule for round 12". Every decision below is the guard's own,
-     through the real hooks (`engine.sh pre-bash`, and `guard-bash.sh` for the code-reviewer); running coreutils to
-     confirm the effects was refused by the session's permission classifier, so the effects are stated from coreutils,
-     bash and GNU tar behaviour. Rounds 11 to 1 are kept below. -->
+     intent folder and main, and judged by plan S37's "Rule for round 13". Every decision below is the guard's own,
+     through the real hooks (`engine.sh pre-bash`, and `guard-bash.sh` for the code-reviewer and security-reviewer),
+     run against HEAD, `git archive e0be7ce` and `git archive main`. The code-reviewer and the verifier confirmed three
+     effects with coreutils, sed and git on neutral names in the scratchpad (R13-2's `rm X/../X`, R13-1's
+     `GIT_WORK_TREE=` checkout, F2's `sed --in`); the security-reviewer's coreutils runs were refused by the session's
+     classifier, so its effects are stated from coreutils, git and Linux path resolution. Rounds 12 to 1 are kept
+     below. -->
 
 ## Summary
+S37's flag holds for what it counts: every round-12 form is G-FAIL-05 (or G-FILE-06 where the gates run first),
+R12-6's redirects on `cd`/`pushd`/`popd` and nested-command segments are judged, and the reviewers' extra shapes
+(functions, loop and `case` bodies, pipelines, `( )`, `{ }`, `$( )`, heredocs, `exec 3>`, `>|`, `&>>`, `1<>`, `trap`,
+`coproc`, `time`, `!`, `find -exec sh -c`, `GIT_EDITOR=`, git aliases, and `ln` through `command`, `/bin/ln`, `\ln`,
+`'ln'`, `$'ln'`, `env`, `busybox`, `nice`, `timeout`, `nohup`) block. `_judge_targets` is byte-identical to e0be7ce's
+loop body. The depth-0 refusal is the last check before the only `return None`. `make check` at 05792ee: 908 tests OK
+(534.7 s); `sdlc validate` and `make validate` pass; test-first is strict (4d021a1 red, 77 failures re-run by the
+verifier, then 05792ee); every AC is met as written.
+
+But one form is **laxer than round 12's build** (R13-1, `GIT_WORK_TREE=` targets no longer counted), one exception
+reads a name after normalizing it (R13-2: `rm X/../X`, `ln -sfn … q/`), and several routes on main, in no round and not
+in Known gaps, contradict the threat-model rows: the `/dev/` prefix exemption (R13-3), `find -exec <command>` (R13-4),
+process substitution (R13-5).
+
+**CHANGES_REQUESTED**, 78/100.
+
+## Spec conformance
+| AC | Verdict | Evidence (test, path:line) |
+|---|---|---|
+| AC-1 | ✅ met as written | `tests/test_guards.py` `Plumbing` :4357, `test_blocked_state_4` :4374; `HumanOnlyEveryRepo.test_symlink_command_writes_nothing_else` :1649 (`checkout-index --prefix=q/` forms G-FAIL-05) |
+| AC-2 | ✅ met as written | `HeadMoves` :3348, `HeadMovesRefs` :4113 |
+| AC-3 | ✅ met as written | `tests/test_shell_hooks.py` `EnvDumps` :3192; `tests/test_core.py` `test_env_dumps` :2192 |
+| AC-4 | ✅ met | `CaseFolding` :4229 |
+| AC-5 | ✅ met | `HumanOnlyEveryRepo` :1244, `test_blocked_without_aiops` :1284 |
+
+## Security
+Score 13/25 (security-reviewer), 15/25 (code-reviewer). One regression against e0be7ce.
+
+HIGH:
+- **R13-1 `GIT_WORK_TREE=` targets no longer counted (code-reviewer, security-reviewer), a regression against
+  e0be7ce, `lib/sdlc_engine/guards.py:3606` (`_segment_write`) against `:3741` (`extra_targets`):** S36 noted
+  `extra_targets`; S37's `_segment_write` doesn't, and runs after `_strip_prefix` has dropped the assignment. G-FAIL-05
+  at e0be7ce, exit 0 at HEAD: `ln -s src q && GIT_WORK_TREE=q git checkout HEAD -- README.md` (both repos), `ln -s
+  ../.claude out && GIT_WORK_TREE=out/.claude git checkout HEAD -- settings.json`, `ln -s ~/bin q && bash -c 'd=q;
+  (d=out); GIT_WORK_TREE=$d git checkout wt -- zz'` (every repo), through `sh -c`, `eval` and a git alias too.
+  Confirmed with real git on neutral names. `--work-tree=` is still G-FAIL-05. Not in the Deviation log.
+- **R13-2 the exceptions read normalized names (code-reviewer, security-reviewer), `guards.py:3757` (`rm`/`unlink`)
+  and `:3816-3823` (`ln -sfn`/`-sfT`):** `X/../X` and `q/`, `q/.` normalize to the link name, but the kernel follows
+  the new link first. `cd d && ln -s ../src package-lock.json && rm package-lock.json/../package-lock.json` deletes the
+  protected root file (also `unlink`; `.claude/settings.json` the same way; effect confirmed on neutral names);
+  `ln -st sub ~/bin /usr/share && bash -c 'd=sub/bin; (d=sub/share); ln -sfn /usr/bin/true $d/'` makes a link inside
+  `~/bin` (every repo; G-FAIL-05 at e0be7ce, so the `$d/` form is also a regression; the `$d/.` forms are on main).
+  Against S37's "only … of the exact link name".
+- **R13-3 the `/dev/` exemption is a text prefix (verifier, code-reviewer), `guards.py:3637` (`_judge_targets`), `:3611`,
+  `:3617` and the exception notes, on main since 71f89b1, not in Known gaps:** `echo x > /dev/..$HOME/bin/zz`, `cp
+  evil /dev/../$HOME/bin/zz`, `cd . > /dev/..$HOME/bin/zz` (every repo, every Bash hook), `echo x >
+  /dev/..$PWD/.aiops/config.json`, `rm -rf /dev/..$PWD/.aiops`; and `/dev/shm` is writable: `ln -s $HOME/bin /dev/shm/b`
+  in one command, a write under `/dev/shm/b/` in the next. Edit/Write of the same paths is G-TOOL-04. Against the
+  `.aiops/` row ("none for the parsed forms") and the always-on toolchain claim.
+- **R13-4 `find -exec <command>` (security-reviewer, code-reviewer), `guards.py:2983`, `:3912`, on main:** only shells
+  and wrappers are re-read: `find out -maxdepth 0 -exec cp evil ~/bin/zz \;`, `-exec tee ~/bin/zz \;` (every repo),
+  `-exec rm -rf .aiops/0001-csv-export \;`, and `find … -exec ln -s ~/bin q \; && echo x > q/zz` never sets the flag.
+  The deletes row lists `find -exec` among nested commands "seen through or refused".
+- **R13-5 process substitution (security-reviewer), `lib/sdlc_engine/shell.py:405`, on main:** `<(…)`/`>(…)` tokenize
+  as words, so `cat <(cp evil ~/bin/zz)`, `cat <(rm -rf .aiops/0001-csv-export)`, `cat <(ln -s ~/bin q) > /dev/null;
+  echo x > q/zz` pass. Not in the threat model's list of unparsed forms.
+
+MEDIUM:
+- **R13-6 symlinks made by other commands (security-reviewer), on main:** `cp -P L2 q`, `cp -a HB q`, `rsync -l HB q`,
+  `git checkout lnk -- q`, `git restore -s lnk q`, a `tar` link member (plain repo), each followed by a write through
+  `q`. Known gaps names only `cp -s` farms; the CHANGELOG says the flag "covers the link forms the map doesn't model".
+- **R13-7 `GIT_WORK_TREE=<protected dir>` with no link (code-reviewer), on main:** `GIT_WORK_TREE=.claude git checkout
+  HEAD -- settings.json` exits 0: the pathspec is judged against the repo root. Known gaps names only `$(…)`.
+- **R13-8 `sed --in` (verifier), on main:** GNU sed takes unique abbreviations of `--in-place` (confirmed); the guard
+  reads `-i…` and `--in-place…`: `sed --in s/a/b/ .aiops/config.json`, `sed --in … $HOME/bin/tool` (both repos), and
+  after `ln -s`. R5-4's class, sed not named.
+
+LOW:
+- R13-9 `patch` through a made link isn't counted (security-reviewer; GNU patch's following unverified); writers with an
+  output option (`sort -o`, `tar -cf`; verifier) fall under "a program the guard doesn't parse" but aren't named.
+- R13-10 everyday refusals the CHANGELOG doesn't name (code-reviewer): `rm -f q && ln -s x q` (the exception applies
+  only after the `ln`), `mkdir -p d && ln -s ../x d/q`, `touch x && ln -s x q`, `ln -s x q 2> err.log`, `ln -s x q &&
+  chmod +x q`; `ln -s .aiops q && rm q` is G-ART-05 where the CHANGELOG says it passes (fail-closed).
+- R13-11 over-block not logged (verifier): `bash -c 'd=x; (d=y); ln -s $d q'` is G-FAIL-05, its two readings
+  substituting different `ln` words.
+- Tests and code: `blocked()` doesn't assert the literal `Procedure:`; the redirect judging is duplicated
+  (`:3763`, `:3922`) and `delete_targets` computed twice in `rm_link`.
+
+Spec flags: "no decision laxer than main or an earlier round" **not held** (R13-1, R13-2's `$d/`); the rest unchanged
+by S37.
+
+## Plan conformance
+S1-S37 are ticked with Deviation-log rows (52). S37 differs from its plan, unlogged, in two places: `writes` drops the
+`GIT_WORK_TREE=` targets the plan counts (R13-1), and the exceptions compare normalized names, not the operand as
+written (R13-2).
+
+## Test-first evidence
+S37: 4d021a1 (tests only) then 05792ee, after the approval 28ed1b8; re-run from `git archive 4d021a1`: 65 subtests of
+`test_symlink_command_writes_nothing_else`, 10 of `test_redirect_on_a_skipped_segment` and the two docs tests fail
+(77), the allowed forms pass, matching the `Red:` lines. `make check` at 05792ee: 908 tests OK. Missing negatives:
+R13-1, R13-2, R13-3.
+
+## Score
+| Dimension | Weight | Score | Notes |
+|---|---|---|---|
+| Spec conformance | 40 | 34 | Every AC met as written; S37's claims overreach (R13-1, R13-2), and the rows' (R13-3 to R13-5) |
+| Security | 25 | 15 | One regression (R13-1, and R13-2's `$d/`); R13-3 to R13-5 on main, unnamed |
+| Test quality & test-first | 20 | 17 | Strict red then green, re-verified; the routes above unpinned |
+| Plan conformance | 10 | 8 | R13-1 and R13-2 differ from the plan, unlogged |
+| Maintainability | 5 | 4 | Duplicated redirect judging; `_check_command` keeps growing |
+| **Total** | 100 | **78** | **CHANGES_REQUESTED** |
+
+## Fixes requested
+1. **R13-1 (regression):** note the `GIT_WORK_TREE=`/`GIT_DIR=` targets (read before `_strip_prefix`) as writes;
+   pin the forms, test-first.
+2. **R13-2:** apply both exceptions only to the operand as written equal to a made name: no trailing `/`, no `.` or
+   `..` component; pin `rm X/../X`, `ln -sfn … $d/` and `$d/.`, test-first.
+3. **R13-3:** exempt only exact device paths (`/dev/null`, `/dev/stdout`, `/dev/stderr`, `/dev/tty`, `/dev/fd/N`) or
+   test the normalized path; test-first. Or name it in Known gaps and narrow the rows.
+4. **R13-4, R13-5:** judge `-exec`/`-execdir` commands and `<(…)`/`>(…)` one level down, or name them in Known gaps
+   and narrow the deletes and `.aiops/` rows.
+5. **R13-6 to R13-9:** name them in Known gaps (0027); R13-10 and R13-11 in the CHANGELOG trade-off and the Deviation
+   log.
+
+# Round 12 (e0be7ce): CHANGES_REQUESTED, 77/100, answered by S37
+
+### Summary
 **No reviewer found a regression**: every form allowed at e0be7ce is also allowed at 2ffb980 and on main (about 75 +
 8 lists + the verifier's probes), S36 only adds blocks, and the deferred depth-0 refusal can't be lost (the only
 `return None` follows it; nested calls return only their own blocks; `made` is one object at every nested call site).
@@ -36,7 +156,7 @@ archive members (R12-5, promised by S36's Files list and not logged), `--sym` (R
 
 **CHANGES_REQUESTED**, 77/100.
 
-## Spec conformance
+### Spec conformance
 | AC | Verdict | Evidence (test, path:line) |
 |---|---|---|
 | AC-1 | ✅ met as written | `tests/test_guards.py` `Plumbing` :4275, `test_blocked_state_4` :4292; `HumanOnlyEveryRepo.test_write_through_a_made_link` :1609 (exit code, rule id, "writes through a link it made", `Procedure:`). S36's claims overreach (R12-1 to R12-10) and the `.aiops/` row's "none for the parsed forms" doesn't hold for R12-6 |
@@ -45,7 +165,7 @@ archive members (R12-5, promised by S36's Files list and not logged), `--sym` (R
 | AC-4 | ✅ met | `CaseFolding` :4147; `tests/test_core.py` :212, :576 |
 | AC-5 | ✅ met | `HumanOnlyEveryRepo` :1244, `test_blocked_without_aiops` :1284 |
 
-## Security
+### Security
 Score 15/25. Nothing laxer than main or round 11. Each form below exits 0 at HEAD, 2ffb980 and main.
 
 HIGH:
@@ -94,16 +214,16 @@ LOW:
 Spec flags: plumbing bypass routes [AC-1] partly (R12-4's `--prefix=q/../`); the rest unchanged by S36; "no decision
 laxer than main or an earlier round" **held**.
 
-## Plan conformance
+### Plan conformance
 S1-S36 are ticked with Deviation-log rows (49). S36 differs from its plan in two places: the exception scope (R12-1;
 Deviation row (1) understates it) and archive members, promised and not done, not logged (R12-5).
 
-## Test-first evidence
+### Test-first evidence
 S36: 3f530cc (tests only) then e0be7ce, after the approval c69ff6e; re-run from `git archive 3f530cc`: 29 subtests
 of `test_write_through_a_made_link` and the two docs tests fail, the allowed forms pass, matching the `Red:` lines.
 `make check` at e0be7ce: 907 tests OK in 520 s. Missing negatives: R12-1 to R12-10.
 
-## Score
+### Score
 | Dimension | Weight | Score | Notes |
 |---|---|---|---|
 | Spec conformance | 40 | 33 | Every AC met as written; S36's claims don't hold (R12-1 to R12-10), nor the `.aiops/` row's (R12-6) |
@@ -113,7 +233,7 @@ of `test_write_through_a_made_link` and the two docs tests fail, the allowed for
 | Maintainability | 5 | 4 | |
 | **Total** | 100 | **77** | **CHANGES_REQUESTED** |
 
-## Fixes requested
+### Fixes requested
 Every reviewer names the same route under S35's stopping rule: make the rule genuinely blunt, with no path matching.
 1. **The blunt rule:** once a command makes a symlink (`ln -s`, `--sym…`, any reading, any order), refuse every
    write, delete, in-place edit, extract and redirect anywhere in the command, except `rm`/`unlink` of the exact link
