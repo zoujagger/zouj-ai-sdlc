@@ -1041,10 +1041,17 @@ def _union(*lists):
 
 
 def _awk_inplace(args):
-    return any(
-        (a == "-i" and i + 1 < len(args) and args[i + 1] == "inplace") or a in ("-iinplace", "--include=inplace")
-        for i, a in enumerate(args)
-    )
+    """gawk's in-place extension: `-i inplace`, `-iinplace` (`.awk` too), and `--include` or a prefix of it of 4
+    characters or more, its value after `=` or as the next word (0026 S39, R14-3)."""
+    values = ("inplace", "inplace.awk")
+    for i, a in enumerate(args):
+        nxt = args[i + 1] if i + 1 < len(args) else None
+        if (a == "-i" and nxt in values) or (a.startswith("-i") and not a.startswith("--") and a[2:] in values):
+            return True
+        opt, eq, val = a.partition("=")
+        if len(opt) >= 4 and "--include".startswith(opt) and ((val if eq else nxt) in values):
+            return True
+    return False
 
 
 GIT_COMMIT_VALUE_OPTS = {
@@ -3609,6 +3616,31 @@ def _device(p):
     return bool(DEVICE_RE.fullmatch(p))
 
 
+FD_DEVICE_RE = re.compile(r"/dev/(?:stdout|stderr|stdin|fd/[0-9]+)")
+FD_PATH_RE = re.compile(r"^(?:/dev/(?:fd/[0-9]+|stdin|stdout|stderr)/|/proc/[^/]+/fd(?:/|$))")
+
+
+def _fd_device(p):
+    """A descriptor device, as written: `/dev/stdin`, `/dev/stdout`, `/dev/stderr`, `/dev/fd/N`. Opening one reopens
+    the file the descriptor holds, so it is exempt only while the command opens no descriptor from a file
+    (0026 S39, R14-1)."""
+    return bool(FD_DEVICE_RE.fullmatch(p))
+
+
+def _fd_path(p):
+    """A path through a descriptor (`/dev/fd/N/…`, `/dev/stdin/…`, `/proc/<pid>/fd/…`, `/proc/<pid>/fd` itself),
+    read after repeated slashes are collapsed and `.`/`..` normalized: what it reaches depends on the descriptors
+    the shell has open (0026 S39, R14-1)."""
+    q = os.path.normpath(re.sub(r"/+", "/", p)) if p.startswith("/") else ""
+    return bool(q) and bool(FD_PATH_RE.match(q + "/" if re.fullmatch(r"/proc/[^/]+/fd", q) else q))
+
+
+def _opens_fd_from_file(tokens):
+    """The command text opens a descriptor from a file: a `<` or `<>` token (`< f`, `3< f`, `exec 3< f`, `3<> f`);
+    not a heredoc, a here-string `<<<`, a duplication `<&` or a process substitution `<(` (0026 S39, R14-1)."""
+    return any(t in ("<", "<>") for t in tokens)
+
+
 def _exact_operand(o):
     """The operand names a file itself, as written: no trailing `/`, no `.` or `..` component but a leading `./`
     (`q`, `./q`, `d/q`; not `q/`, `q/.`, `q/../q`), so the kernel can't follow a link inside it (0026 S38, R13-2)."""
@@ -3652,19 +3684,27 @@ def _segment_write(words, redirs, cwd, git_dirs=()):
     if (
         _sed_inplace(name, args)
         or (name == "perl" and any(re.match(r"^-[anlpswtTuU0]*i", a) for a in args))
-        or (name in ("awk", "gawk") and ("inplace" in args or "-iinplace" in args or "--include=inplace" in args))
+        or (name in ("awk", "gawk") and _awk_inplace(args))
     ):
         return " ".join(words)[:80]
     return None
 
 
-def _judge_targets(targets, words, cwd, root, gates, locked, reason, st):
+def _judge_targets(targets, words, cwd, root, gates, locked, reason, st, made=None):
     """The block for a segment's write targets (already expanded and taken through the link map), else None: the
     safety checks in every repo, then `.git/`, `.aiops/`, protected, secret and lock checks where the gates run.
     Shared by every segment and, since 0026 S37 (R12-6), by the redirects of `cd`/`pushd`/`popd` and of a
     nested-command segment."""
     for t in targets:
         secret_scan._check_time(_deadline(), t)  # per target, after its walk (0025 S10)
+        if _fd_path(t):  # 0026 S39 (R14-1), in every repo
+            return _block(
+                "G-FAIL-05",
+                f"'{t[:80]}' depends on the descriptors the shell has open, so what it writes can't be told.",
+                "write to the file by its name.",
+            )
+        if _fd_device(t) and made is not None and made.get("fd_dev") is None:
+            made["fd_dev"] = t  # judged at the top level against a descriptor opened from a file (0026 S39)
         if _device(t):  # a standard device only, as written (0026 S38, R13-3)
             continue
         msg, rel = _write_safety_problem(t, words, cwd, root, gates)
@@ -3715,6 +3755,8 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
     dirstack, written, refs_moved, sticky_config_env, opaque = [], set(), False, False, False
     links = {} if links is None else links
     made = {"symlink": False, "ln": None, "names": set(), "writes": None} if made is None else made
+    made.setdefault("fd_in", False)
+    made.setdefault("fd_dev", None)
 
     def note(what):  # the first write the guard reads, for the symlink-command rule (0026 S37)
         if what is not None and made["writes"] is None:
@@ -3724,7 +3766,10 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
     replace_env = False  # GIT_REPLACE_REF_BASE, in this segment or an earlier one (0026 S20)
     config_vars = ""  # the first GIT_CONFIG_* variable set, in this segment or an earlier one (0026 S27)
     start_cwd = cwd
-    for words, redirs in scoped_segments(tokenize(PWD_RE.sub(lambda _m: shlex.quote(str(cwd)), cmd))):
+    tokens = tokenize(PWD_RE.sub(lambda _m: shlex.quote(str(cwd)), cmd))
+    made["fd_in"] = made["fd_in"] or _opens_fd_from_file(tokens)  # in any reading (0026 S39, R14-1)
+    exported_git = []  # GIT_WORK_TREE=/GIT_DIR= exported in an earlier segment (0026 S39, R14-2)
+    for words, redirs in scoped_segments(tokens):
         refs_moved |= head_moved  # a switch, checkout or reset in an earlier segment moved HEAD (0026 S2)
         head_moved = False  # set again only by a segment that moves one (0026 S15)
         if redirs is None:  # subshell scopes are not applied: cd and assignments persist, as on main (a `)`
@@ -3777,8 +3822,15 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
             assigned.update(w.split("=", 1) for w in bare)
             tar_env |= any(w.startswith("TAR_OPTIONS=") for w in bare)
             sticky_config_env |= any(GIT_CONFIG_ENV_RE.match(w) for w in bare)  # `export GIT_CONFIG=…; git config`
+            if words[0] == "export" or (
+                words[0] in ("declare", "typeset") and any(re.match(r"^-[a-zA-Z]*x", w) for w in words[1:])
+            ):
+                exported_git += [w.split("=", 1)[1] for w in bare if w.startswith(("GIT_WORK_TREE=", "GIT_DIR="))]
             continue
         words = _strip_prefix(words)
+        if exported_git and words and Path(words[0]).name == "git":  # as if they were its prefix (0026 S39)
+            git_dirs += exported_git
+            extra_targets += [v + "/" for v in exported_git]
         if not (words and Path(words[0]).name == "ln" and _ln_symbolic(words[1:])):  # the ln itself: below
             rm_link = (  # `rm q`/`unlink q`: only exact link names as written, not recursive, no redirect (0026 S37,
                 bool(words)  # S38)
@@ -3804,6 +3856,7 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                 locked,
                 reason,
                 st,
+                made,
             )
             if msg:
                 return msg
@@ -3968,6 +4021,7 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                 locked,
                 reason,
                 st,
+                made,
             )
             if msg:
                 return msg
@@ -4034,7 +4088,7 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
             targets += [
                 v for d in _extract_dirs(Path(words[0]).name, words[1:]) for v in _via_links_all(d, cwd, links)
             ]
-        msg = _judge_targets(targets, words, cwd, root, gates, locked, reason, st)
+        msg = _judge_targets(targets, words, cwd, root, gates, locked, reason, st, made)
         if msg:
             return msg
         written |= {os.path.normpath(str(t if Path(t).is_absolute() else Path(cwd) / t)) for t in targets}
@@ -4339,6 +4393,13 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
             return _block("G-LOCK-07", f"`make {' '.join(args)}` rewrites code: {reason}.", lock_procedure(st))
         if name in ("patch", "unzip") or (name == "tar" and _extract_dirs(name, args)):
             return _block("G-LOCK-08", f"`{name}` writes files: {reason}.", lock_procedure(st))
+    if depth == 0 and made["fd_in"] and made["fd_dev"]:  # last, as the symlink rule (0026 S39, R14-1)
+        return _block(
+            "G-FAIL-05",
+            f"the command opens a descriptor from a file and writes to '{made['fd_dev']}', which reopens that file, "
+            "so what it writes can't be told.",
+            "write to the file by its name, or read and write the device in separate commands.",
+        )
     if depth == 0 and made["symlink"] and made["writes"] is not None:  # last: a form blocked already keeps its rule
         return _block(
             "G-FAIL-05",  # 0026 S36, S37

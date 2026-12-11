@@ -167,9 +167,14 @@ filesystem folding beyond `casefold()`) is listed in the Known gaps of `docs/arc
     counts as a write (S38); its trade-off: `ln -s x q && echo y > log` in one command is refused (make the link in
     its own command), and so are everyday forms like `rm -f q && ln -s x q` (use `ln -sfn`), `mkdir -p d && ln -s
     ../x d/q`, `touch x && ln -s x q`, `ln -s x q 2> err.log` and `ln -s x q && chmod +x q`; only the standard
-    devices (`/dev/null`, `/dev/stdout`, `/dev/stderr`, `/dev/stdin`, `/dev/tty`, `/dev/fd/N`) are exempt from the
-    write checks, so `echo x > /dev/..$HOME/bin/zz` is `G-TOOL-04` (S38); `sed --in` and `--i=` are read as
-    `--in-place` (S38); a
+    devices are exempt from the write checks, so `echo x > /dev/..$HOME/bin/zz` is `G-TOOL-04` (S38): `/dev/null`
+    and `/dev/tty` always, `/dev/stdin`, `/dev/stdout`, `/dev/stderr` and `/dev/fd/N` only while the command opens
+    no descriptor from a file, since the device reopens that file (`exec 3< ~/bin/tool; echo x > /dev/fd/3` is
+    `G-FAIL-05`, and so is the trade-off `sort < in.txt > /dev/stdout`: write to the file by name), and a write
+    through `/dev/fd/N/…` or `/proc/*/fd/…` is refused (S39); `export GIT_WORK_TREE=…` (`declare -x`, `typeset -x`,
+    `GIT_DIR` too) applies to the later git commands, and a stray `GIT_WORK_TREE=`/`GIT_DIR=` word counts as a write
+    for the symlink rule (`ln -s src q && git commit -m 'GIT_WORK_TREE=x fix'` is refused) (S38, S39); `sed --in`
+    and `--i=` are read as `--in-place` (S38), gawk `--include inplace` and `--incl=inplace` as in-place (S39); a
     redirect on a `cd`, `pushd`, `popd` or nested-command segment (`sh -c '…' > ~/bin/zz`) is judged like any other
     write (S37); `git -C <link>`, the cost of relinking one name many times, a quoted `watch '…'` or `parallel '…'`,
     `find -exec <command>`, process substitution and links made by other tools are Known gaps for 0027; an
