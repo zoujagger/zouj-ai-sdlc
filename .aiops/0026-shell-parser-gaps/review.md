@@ -1,21 +1,148 @@
 ---
 id: 0026
 verdict: CHANGES_REQUESTED
-commit: 205c5b38fcc3c915f761c3ca75d47c144b53edca
-score: 86/100
+commit: 0f8a8d67e5f5f2dc961187f8e5057d65cc6af1b6
+score: 85/100
 reviewers: verifier, code-reviewer, security-reviewer
 created: 2026-12-11
 ---
 
-# Review: Close the shell-parser gaps carried from the 0006 draft (round 9)
+# Review: Close the shell-parser gaps carried from the 0006 draft (round 10)
 
-<!-- State 5 PRE-REVIEW, round 9 (205c5b3: S33 on top of S1-S32). Written from the reports of three fresh-context
+<!-- State 5 PRE-REVIEW, round 10 (0f8a8d6: S34 on top of S1-S33). Written from the reports of three fresh-context
      reviewer personas that did not write the code (verifier, code-reviewer, security-reviewer), each given only the
-     intent folder and main, and judged by plan S33's "Rule for round 9". A usage limit stopped all three once; each
-     was resumed where it stopped. None could run the exploits for real (their sessions' permissions refused it):
-     every decision below is the guard's own, through the real hooks. Rounds 8 to 1 are kept below. -->
+     intent folder and main, and judged by plan S34's "Rule for round 10". Every decision below is the guard's own,
+     through the real hooks or `check_bash`; one exploit (R10-3, `~/bin`) was also run for real in a scratch repo with
+     a fake HOME. Rounds 9 to 1 are kept below. -->
 
 ## Summary
+S34's one-line fix holds and only adds paths to judge: the four `LINK_PLUMBING` forms and many variants (`;`, `-sf`,
+`-sr`, `--prefix q/`, `./q/`, `$PWD/q/`, `cd sub && …`, `update-index --cacheinfo`, `hash-object -w` through a link)
+are G-ART-08 / G-FILE-03 at HEAD and 0 at 205c5b3. **No reviewer found a regression** against main or round 9 (about
+80 + 9 probe lists each), and everyday `checkout-index` isn't blocked. `make check` at 0f8a8d6: 905 tests OK;
+`sdlc validate`, `make validate` pass; test-first is strict (2550fdc red, 6 failures re-run by the verifier and the
+code-reviewer, then 0f8a8d6); every AC is met as written; R9-2 to R9-6 are named in Known gaps as planned.
+
+Under the round-10 rule three claims the code doesn't hold return the intent to execution. None is a regression; all
+are also at 205c5b3, two also on main, and none is named in Known gaps:
+- **R10-1 (HIGH, verifier):** S34 is incomplete as planned. `_unexpanded_problem` still gets the raw paths, so a
+  brace word through a same-command link passes (`ln -s .aiops q && git checkout-index -f --prefix=q/
+  {config.json,x}`). Plan S34 said `_unexpanded_problem` judges through every destination; the code didn't, and the
+  Deviation log didn't say so.
+- **R10-2 (HIGH, code-reviewer):** a link made in the command isn't seen inside a nested reading (`sh -c`, `bash -c`,
+  `eval`, git `-c alias`, rebase `--exec`, `xargs sh -c`), nor one made inside it outside: R9-1's own form through
+  0026's own alias resolution passes, and `ln -s ~/bin q && bash -c 'echo x > q/zz'` passes in every repo.
+- **R10-3 (MEDIUM, security-reviewer):** `ln -r`/`--relative` links are recorded at the wrong destination (a relative
+  SRC read from the link's directory, where `ln -r` reads it from the cwd): `ln -sr .aiops sub/q && echo pwn >
+  sub/q/config.json` and, in every repo, `ln -sr ../home/bin sub/b && echo pwn > sub/b/evil` (run for real: the file
+  landed in the fake `home/bin`).
+
+**CHANGES_REQUESTED**, 85/100.
+
+## Spec conformance
+| AC | Verdict | Evidence (test, path:line) |
+|---|---|---|
+| AC-1 | ✅ met as written | `tests/test_guards.py` `Plumbing.test_blocked_state_4` :4165, `test_read_only_forms_pass` :4183, `test_opaque_and_bypass_forms` :4228; `HumanOnlyEveryRepo.test_link_map_is_monotone` :1471 (`LINK_PLUMBING`). The spec flag "`--prefix` is joined to every path before judging" holds for the outer reading and plain words only (R10-1, R10-2) |
+| AC-2 | ✅ met as written | `HeadMoves` :3139 (`test_blocked` :3162, `test_allowed` :3188, `test_bypass_forms` :3211, `test_unknown_ref_blocked` :3378, `test_lookup_failure_fails_closed` :3388); `HeadMovesRefs.test_revert` :3923, `test_ref_plumbing` :3962 |
+| AC-3 | ✅ met as written | `tests/test_core.py` `test_env_dumps` :2192, `test_env_dump_positions` :2202, `test_env_dump_not_allowable` :2213; `tests/test_shell_hooks.py` `EnvDumps` :3192 |
+| AC-4 | ✅ met | `CaseFolding.test_shell_targets_fold` :4036, `test_edit_write_fold` :4059, `test_exemptions_stay_literal` :4095 |
+| AC-5 | ✅ met | `HumanOnlyEveryRepo.test_blocked_without_aiops` :1284, `test_same_rule_as_initialized` :1294, `test_still_allowed_without_aiops` :1303 |
+
+## Security
+Score 18/25. No decision is laxer at HEAD than at 205c5b3 or main in any probe; S34 only adds paths.
+
+HIGH:
+- **[HIGH] R10-1 `lib/sdlc_engine/guards.py:4111-4116` (verifier), at 205c5b3 too, not in Known gaps, against plan S34
+  and the deletes row:** `_unexpanded_problem(sub, [(p, top) for p in ppaths], …)` gets the raw paths, so a brace word
+  isn't expanded through the link (bash expands it before git runs):
+
+  | Command (initialized repo, state 4) | HEAD | Direct form |
+  |---|---|---|
+  | `ln -s .aiops q && git checkout-index -f --prefix=q/ {config.json,x}` | **0** | `--prefix=.aiops/ {config.json,x}`: G-ART-08 |
+  | `ln -s .aiops q && git checkout-index -f --prefix=q/ {0001-csv-export/plan.md,x}` | **0** | G-ART-08 |
+  | `ln -s .aiops q && git checkout-index -f --prefix={r,q}/ config.json` | **0** | `--prefix={r,.aiops}/ …`: G-ART-08 |
+
+  The `.git/hooks` brace forms are G-FILE-03 (the every-repo `ci_targets` check). → Pass `[(v, top) for p in ppaths
+  for v in _via_links_all(p, top, links)]` to `_unexpanded_problem`, as S34 planned; pin the three forms.
+- **[HIGH] R10-2 `guards.py:3602` (`links = {}` at every `_check_command` entry; nested calls at :3648, :3722-3775,
+  :3782) (code-reviewer), on main, not in Known gaps, against the deletes row ("nested commands (`sh -c`, …, git
+  aliases)" and "symlinks made in the same command … seen through") and the CHANGELOG:** each exits 0 at HEAD, 205c5b3
+  and main:
+
+  | Command | Reaches |
+  |---|---|
+  | `ln -s .git q && git -c alias.ci=checkout-index ci -f --prefix=q/hooks/ pre-commit` | `.git/hooks/pre-commit` (without the alias: G-FILE-03 since S34) |
+  | `ln -s .aiops q && git -c alias.ci=checkout-index ci -f --prefix=q/ config.json` | the config |
+  | `ln -s .git q && sh -c 'git checkout-index -f --prefix=q/hooks/ pre-commit'` | `.git/hooks/pre-commit` |
+  | `ln -s .aiops q && bash -c 'echo x > q/config.json'`, `sh -c 'rm -rf q/0001-csv-export'`, `eval rm -rf q/0001-csv-export`, `timeout 5 sh -c '…'`, `xargs -I{} sh -c '…'` | `.aiops/` |
+  | `ln -s ~/bin q && bash -c 'echo x > q/zz'`, `eval 'cp README.md q/zz'` | `~/bin`, every repo |
+  | `bash -c 'ln -s .aiops q' && echo x > q/config.json` | the config (a link made inside isn't seen outside) |
+
+  → Seed nested readings with the outer `links` and merge back the links they make (test-first, the forms above), or
+  name nested readings in Known gaps and narrow the row and the CHANGELOG to the outer reading.
+
+MEDIUM:
+- **[MEDIUM] R10-3 `guards.py:3690` (main's :2436) (security-reviewer), on main, not in Known gaps (no `-r`,
+  `--relative` in the docs), against the deletes row ("a link named … by its last operand, resolved from the current
+  directory"):** with `-r` GNU `ln` reads a relative SRC from the cwd; the guard reads it from the link's directory.
+  `ln -sr .aiops sub/q && echo pwn > sub/q/config.json`, `… rm -rf sub/q/0001-csv-export`, `ln -s --relative .aiops
+  sub/q …`, `ln -sr -t sub .aiops && rm -rf sub/.aiops/0001-csv-export`, `ln -sr .aiops sub/q && git checkout-index -f
+  --prefix=sub/q/ config.json`, `ln -sr .git/hooks sub/h && echo pwn > sub/h/pre-commit` exit 0 (control without `-r`:
+  G-ART-05). In every repo: `ln -sr ../home/bin sub/b && echo pwn > sub/b/evil` exits 0 (control: G-TOOL-04); run for
+  real, `readlink sub/b` is `../../home/bin` and `evil` landed there. → With `-r` in a cluster or `--relative` (or an
+  abbreviation), resolve a relative SRC from `cwd` (about 3 lines, test-first), or name it in Known gaps.
+
+LOW:
+- R10-4 `CHANGELOG.md:157` (all three): `cp -rt out src/app.py` is G-LOCK-02 under the lock, but for writing `out`
+  (the `-t` directory), not for the last operand; `cp -rt out .aiops/config.json` (G-ART-05 in state 4, as on main)
+  shows the claim.
+- R10-5 (code-reviewer, on main, outside 0026): the threat-model row "A PR rewrites the workflow that audits it" says
+  `protected-paths` holds `.github/workflows/*`; `defaults/protected-paths` lists only `deploy.yml` and
+  `aiops-gates.yml`, so `echo x > .github/workflows/ci.yml` passes. For a later intent, or reword.
+- R10-6 (code-reviewer, earlier round): under the lock, `cp -rt docs README.md` is G-LOCK-02 ("writes 'docs'") where
+  main allows it, from S28-S31's cluster reading (fail-closed).
+
+Spec flags: plumbing bypass routes [AC-1] partly (R10-1, R10-2); plumbing false positives yes; switch/reset, dumps,
+case folding and the always-on checks unchanged since round 9 and spot-checked; "no decision laxer than main or an
+earlier round" **held**.
+
+## Plan conformance
+S1-S34 are ticked with Deviation-log rows (44). S34's Files list is implemented except one clause: its `guards.py`
+item says `_unexpanded_problem` judges through every destination, and the code passes it the raw paths (R10-1); the
+Deviation log doesn't record that. Everything else in S34 (the docs tests, the round-9 entry, the "rounds 1 to 9"
+lead, the narrowed deletes row, the CHANGELOG, the new row correcting S33's example) is as planned.
+
+## Test-first evidence
+S34: 2550fdc (tests only: `tests/test_guards.py` +17, `tests/test_cli.py` +12/−2) then 0f8a8d6 (`guards.py`, docs,
+CHANGELOG, plan), after the approval 72ea703. Re-run by the verifier from `git archive 2550fdc`: 6 failures (the four
+`LINK_PLUMBING` forms, the two docs tests), the allowed form passing, matching the `Red:` lines. `make check` at
+0f8a8d6: 905 tests OK in 514 s. Missing negatives: R10-1's brace forms, R10-2's nested forms, R10-3's `-r` forms.
+
+## Score
+| Dimension | Weight | Score | Notes |
+|---|---|---|---|
+| Spec conformance | 40 | 37 | Every AC met as written; the deletes row and the CHANGELOG overclaim (R10-1 to R10-3), and the R8-3 example doesn't show its claim (R10-4) |
+| Security | 25 | 18 | No regression, nothing laxer than main or round 9; two HIGH in 0026's own `--prefix` reach (R10-1, R10-2), one MEDIUM `~/bin` route in every repo (R10-3), all unnamed |
+| Test quality & test-first | 20 | 18 | Strict red then green, re-verified; R10-1 to R10-3 unpinned |
+| Plan conformance | 10 | 8 | S34's `_unexpanded_problem` clause not done and not logged |
+| Maintainability | 5 | 4 | `links` reset per reading is the root of R10-2; `guards.py` keeps growing |
+| **Total** | 100 | **85** | **CHANGES_REQUESTED**: claims the code doesn't hold (R10-1 to R10-3) |
+
+## Fixes requested
+By the round-10 rule the docs claims return the intent to execution; nothing regressed. New Steps void the plan
+approval.
+1. **R10-1 (code, test-first, one line):** S34's missing clause: `_unexpanded_problem` gets the paths through
+   `_via_links_all`; pin the three brace forms.
+2. **R10-2:** seed nested readings with the outer `links` and merge back the links they make (test-first), or name
+   nested readings in Known gaps and narrow the deletes row and the CHANGELOG to the outer reading.
+3. **R10-3:** read `ln -r`/`--relative` sources from the cwd (test-first, a `~/bin` route in every repo), or name it in
+   Known gaps.
+4. **R10-4 to R10-6 (optional):** change the R8-3 example to `cp -rt out .aiops/config.json`; reword or record the
+   workflow row; R10-6 needs nothing.
+
+# Round 9 (205c5b3): CHANGES_REQUESTED, 86/100, answered by S34
+
+### Summary
 S33 does what it says, and **no reviewer found a regression** against main, round 7 (615a9cd) or round 8 (340f5cd):
 the link map keeps every destination, `_via_links_all` is used at every former `_via_links` caller, every R8-1 and
 R8-4 form is G-ART-05, G-TOOL-04 or G-FAIL-05, and the code-reviewer's ~90 probes (links remade with `-sf`, `-sfn`,
@@ -41,7 +168,7 @@ found such claims. None is a regression; every form is also on main or in every 
 **CHANGES_REQUESTED**, 86/100: no regression and every AC met, but one HIGH and three MEDIUM routes the docs claim
 are covered.
 
-## Spec conformance
+### Spec conformance
 | AC | Verdict | Evidence (test, path:line) |
 |---|---|---|
 | AC-1 | ✅ met as written | `tests/test_guards.py` `Plumbing.test_blocked_state_4` :4148, `test_read_only_forms_pass` :4166, `test_opaque_and_bypass_forms` :4211; `HumanOnlyEveryRepo.test_cluster_after_an_option_value` :1414, `test_link_map_is_monotone` :1464. R9-1 reaches `--prefix` through a link, beyond the AC's forms, against the spec flag "`--prefix` is joined to every path before judging" |
@@ -50,7 +177,7 @@ are covered.
 | AC-4 | ✅ met | `CaseFolding.test_shell_targets_fold` :4019, `test_edit_write_fold` :4042, `test_exemptions_stay_literal` :4078 |
 | AC-5 | ✅ met | `HumanOnlyEveryRepo.test_blocked_without_aiops` :1284, `test_same_rule_as_initialized` :1294, `test_still_allowed_without_aiops` :1303 |
 
-## Security
+### Security
 Score 17/25. Every probe went through the real `hooks/engine.sh pre-bash` with a JSON payload, in an initialized
 repo (state 4, or the lock off) and a plain repo with a fake `HOME`, against `git archive` builds of main, 615a9cd,
 340f5cd (5641ec3) and HEAD. Where builds differ, HEAD is the stricter (`ln -s ../.aiops d && tar -xf … -C
@@ -110,20 +237,20 @@ LOW:
 Spec flags: plumbing bypass routes [AC-1] partly (R9-1); same-command link tracking yes for links in the map, no for
 R9-2 to R9-4; the rest unchanged since round 8; "no decision laxer than main or an earlier round" **held**.
 
-## Plan conformance
+### Plan conformance
 S1-S33 are ticked, each with a Deviation-log row (42 rows); the approval commit precedes the code; S33's Files list
 is implemented (the set map, `_via_links_all` at every caller, the G-FAIL-05 refusal, `defaults/rules.md`, the
 deletes row, the CHANGELOG, the docs pins); the `tests/test_rules.py` change was skipped and logged. The logged R8-3
 example is wrong outside the test layout (R9-5).
 
-## Test-first evidence
+### Test-first evidence
 S33: 07a140b (tests only: `tests/test_guards.py` +59, `tests/test_cli.py` +5) then 205c5b3 (`guards.py`,
 `defaults/rules.md`, docs, plan). The verifier re-ran the red tree from `git archive`: 17 failures (15 subtests of
 `test_link_map_is_monotone`: 6 forms × 2 repos and 3 remade links; the two docs tests), the 6 allowed forms passing,
 matching the `Red:` line. `make check` at 205c5b3: 905 tests OK in 501 s. Missing negatives: R9-1's four forms,
 R9-2 to R9-4.
 
-## Score
+### Score
 | Dimension | Weight | Score | Notes |
 |---|---|---|---|
 | Spec conformance | 40 | 38 | Every AC met as written; the deletes row, :155 and the CHANGELOG overreach (R9-1 to R9-5) |
@@ -133,7 +260,7 @@ R9-2 to R9-4.
 | Maintainability | 5 | 4 | Destination sets make relinking quadratic (R9-6); `guards.py` keeps growing |
 | **Total** | 100 | **86** | **CHANGES_REQUESTED**: docs claims the code doesn't hold (R9-1 to R9-5) |
 
-## Fixes requested
+### Fixes requested
 By the round-9 rule the docs claims return the intent to execution; nothing regressed. New Steps void the plan
 approval.
 1. **R9-1 (code, test-first, one line):** the gated plumbing paths go through `_via_links_all` as `ci_targets` do;
