@@ -1904,7 +1904,7 @@ def _tar_absolute_members(args, cwd, links=None, written=(), opaque=False):
         return f"`tar -P` writes where its members say, and the archive can't be read ({archive or 'none named'})", []
     strip = max(_strip_count(args), 0)
     targets = []
-    for d in [_via_links(d, cwd, links or {}) for d in _extract_dirs("tar", args)]:
+    for d in [v for d in _extract_dirs("tar", args) for v in _via_links_all(d, cwd, links or {})]:
         base = Path(cwd) / os.path.expanduser(d)
         for m in listing[0]:
             for name in {m, "/".join(Path(m).parts[strip:]) if strip else m}:  # with and without the stripped parts
@@ -1917,7 +1917,7 @@ def _incoming_archive(name, args, cwd, root, links=None, written=(), opaque=Fals
     args = _norm_tar(args) if name == "tar" else args
     if name == "tar" and any(a.startswith("--one-top-level") for a in args):
         return "`tar --one-top-level` chooses where members land, so the archive can't be inspected"
-    dests = [_via_links(d, cwd, links or {}) for d in _extract_dirs(name, args)]
+    dests = [v for d in _extract_dirs(name, args) for v in _via_links_all(d, cwd, links or {})]
     dests = [d for d in dests if _rel(root, d, cwd) is not None]
     if not dests:
         return None  # not extracting, or only outside the repo
@@ -3139,16 +3139,20 @@ def _find_hits_protected(args, cwd, root):
     return None
 
 
-def _via_links(target, cwd, links):
-    """target rewritten through a symlink made earlier in the same command (`ln -s .github q && rm -rf q/x`)."""
+def _via_links_all(target, cwd, links):
+    """target as written, plus its rewrite through every destination of every symlink made earlier in the same
+    command that it is under (`ln -s .github q && rm -rf q/x`). `links` maps a link to the set of every destination
+    given to it in the command (chains resolved when it was made), so no later link can hide an earlier one: each
+    candidate is judged (0026 S33, R8-1, R8-4)."""
     if not links:
-        return target
+        return [target]
+    out = [target]
     t = os.path.normpath(str(Path(target) if Path(target).is_absolute() else Path(cwd) / target))
-    for name, dest in links.items():
+    trail = "/" if target.endswith("/") else ""
+    for name, dests in links.items():
         if t == name or t.startswith(name + "/"):
-            rewritten = dest + t[len(name) :]
-            return rewritten + ("/" if target.endswith("/") else "")
-    return target
+            out += [dest + t[len(name) :] + trail for dest in sorted(dests)]
+    return list(dict.fromkeys(out))
 
 
 def _dir_rel(root, target, cwd):
@@ -3679,11 +3683,22 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                     else ([(lops[0], lops[-1] if len(lops) > 1 else Path(lops[0]).name)] if lops else [])
                 )
             pairs = list(dict.fromkeys(pairs))
+            direct = {}
             for src, name in pairs:  # registered after this segment's own write checks
                 link = os.path.normpath(str(cwd / name))
                 src = os.path.expanduser(src)
                 dest = src if os.path.isabs(src) else os.path.join(os.path.dirname(link), src)  # relative to the link
-                pending_links[link] = _via_links(os.path.normpath(dest), cwd, links).rstrip("/")  # chains
+                direct.setdefault(link, set()).add(os.path.normpath(dest))
+                for d in _via_links_all(os.path.normpath(dest), cwd, links):  # chains: every candidate
+                    pending_links.setdefault(link, set()).add(d.rstrip("/"))
+            two = next((k for k, v in direct.items() if len(v) > 1), None)
+            if two:  # 0026 S33 (R8-1, R8-4): `ln` itself refuses the second link ("will not overwrite just-created")
+                return _block(
+                    "G-FAIL-05",
+                    f"`{' '.join(words)[:80]}`: this `ln` names two destinations for one link name "
+                    f"('{_rel(root, two, cwd) or two}'), so what a later path reaches can't be told.",
+                    "make one link per `ln` call, with an explicit link name.",
+                )
         if words and Path(words[0]).name == "git":  # a ref moved here makes a later merge's check stale
             gsub, grest, _g = _git_sub(words[1:], cwd)
             inspected = gsub in ("merge", "rebase", "cherry-pick", "pull") or (
@@ -3786,7 +3801,9 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                 )
         if gates:
             judged = []
-            for t in (e for t in delete_targets(words) for e in _expand(_via_links(t, cwd, links), cwd)):
+            for t in (
+                e for t in delete_targets(words) for v in _via_links_all(t, cwd, links) for e in _expand(v, cwd)
+            ):
                 secret_scan._check_time(_deadline(), t)  # per target, after its walk (0025 S10)
                 rel = _rel(root, t, cwd)
                 if rel is not None and (_aiops_protected(rel) or _in_git_dir(rel)):
@@ -3819,7 +3836,8 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
         targets = [
             e
             for t in redirs + write_targets(words, cwd) + extra_targets
-            for e in _expand(_via_links(t, cwd, links), cwd)
+            for v in _via_links_all(t, cwd, links)
+            for e in _expand(v, cwd)
         ]
         if gates and words and Path(words[0]).name == "find" and _find_hits_aiops(words[1:], cwd, root):
             return _block(
@@ -3828,7 +3846,9 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                 "narrow it (e.g. `-not -path './.aiops/*'`), or ask the human to remove artifacts.",
             )
         if words:
-            targets += [_via_links(d, cwd, links) for d in _extract_dirs(Path(words[0]).name, words[1:])]
+            targets += [
+                v for d in _extract_dirs(Path(words[0]).name, words[1:]) for v in _via_links_all(d, cwd, links)
+            ]
         for t in targets:
             secret_scan._check_time(_deadline(), t)  # per target, after its walk (0025 S10)
             if t.startswith("/dev/"):
@@ -3868,7 +3888,8 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                 return _block("G-LOCK-02", f"`{' '.join(words)[:80]}` writes '{rel}': {reason}.", lock_procedure(st))
         written |= {os.path.normpath(str(t if Path(t).is_absolute() else Path(cwd) / t)) for t in targets}
         written |= set(pending_links)
-        links.update(pending_links)  # after this segment's own checks (review round 3)
+        for k, v in pending_links.items():  # after this segment's own checks (review round 3); merged, never
+            links.setdefault(k, set()).update(v)  # replaced, so a later link can't hide an earlier one (0026 S33)
         if words and Path(words[0]).name not in SAFE_READ_COMMANDS | {"git", "tar", "unzip"}:
             opaque = True  # an arbitrary command may have rewritten an archive or a ref
         if not words:
@@ -3906,10 +3927,10 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
             if sub == "checkout-index":  # written as `<top>/<prefix><index path>` (0026 S18, N-4)
                 top = _git_top(gcwd)
                 ppaths, pwhole, popaque = _plumbing_targets(sub, rest, gcwd, top)
-                ci_targets = [e for w in ppaths for e in _expand(_via_links(w, top, links), top)]
+                ci_targets = [e for w in ppaths for v in _via_links_all(w, top, links) for e in _expand(v, top)]
                 if pwhole or popaque:  # nothing named: the prefix directory itself is judged (0026 S18, N-6)
                     pdir = _prefix_dir(_checkout_index_args(rest)[0])
-                    for e in _expand(_via_links(pdir, top, links), top) if pdir else ():
+                    for e in (e for v in _via_links_all(pdir, top, links) for e in _expand(v, top)) if pdir else ():
                         ci_targets += [e.rstrip("/") + "/*", e]  # anything under it, then the directory itself
                 for t in ci_targets:
                     secret_scan._check_time(_deadline(), t)  # per target, after its walk, as the shell targets

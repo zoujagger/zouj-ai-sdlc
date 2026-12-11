@@ -310,14 +310,16 @@ python3, or a crash inside the engine, `G-FAIL-05`), so it can't loop the stops.
 Instead: tell the human; they fix the plugin (python3 >= 3.9) or run `/plugin disable zouj-ai-sdlc`.
 
 ## G-FAIL-05
-Why: the core failed internally (the message names the exception), HOME is not an absolute path, the
-project directory (`CLAUDE_PROJECT_DIR`) isn't an existing absolute directory, a path holds a NUL byte, an input is
-over a bound (a word of a command over 4096 bytes under the test lock in `guard-bash`, a command over 65536 bytes in `guard-bash` and `guard-deploy`; a command over 65536 bytes as received, raw, before any parsing, in `guard-bash` and `engine.sh pre-bash`, 0025), the hook input isn't valid UTF-8 (except under the `C`,
-`POSIX` and `C.UTF-8` locales, where its bytes are kept), a path can't be resolved (a symlink loop, a parent that isn't a searchable directory, a newline, a
-link under `/proc` whose target depends on the process that reads it, a path whose resolved form reaches 1024 bytes, an
-input of more than 4096 bytes, or a path whose link targets make the walk exceed 8192 bytes), or the hook script was
-stopped by a signal (TERM, INT, HUP). Claude Code would let the call through on any exit other than 2, so the hook
-blocks.
+Why: the core failed internally (the message names the exception), HOME is not an absolute path, the project directory
+(`CLAUDE_PROJECT_DIR`) isn't an existing absolute directory, a path holds a NUL byte, an input is over a bound (a word
+of a command over 4096 bytes under the test lock in `guard-bash`, a command over 65536 bytes in `guard-bash` and
+`guard-deploy`; a command over 65536 bytes as received, raw, before any parsing, in `guard-bash` and
+`engine.sh pre-bash`, 0025), the hook input isn't valid UTF-8 (except under the `C`, `POSIX` and `C.UTF-8` locales,
+where its bytes are kept), an `ln` names two destinations for one link name, so what a later path reaches can't be told
+(0026 S33), a path can't be resolved (a symlink loop, a parent that isn't a searchable directory, a newline, a link
+under `/proc` whose target depends on the process that reads it, a path whose resolved form reaches 1024 bytes, an input
+of more than 4096 bytes, or a path whose link targets make the walk exceed 8192 bytes), or the hook script was stopped
+by a signal (TERM, INT, HUP). Claude Code would let the call through on any exit other than 2, so the hook blocks.
 Instead: tell the human; the message shows the signal, the path or the exception, and the reason above it. For a
 path, check it; otherwise they repair or reinstall the plugin, or fix the environment.
 

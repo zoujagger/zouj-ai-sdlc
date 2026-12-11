@@ -151,8 +151,12 @@ filesystem folding beyond `casefold()`) is listed in the Known gaps of `docs/arc
     refused); an option's value or a `--` before the cluster (`cp -S -rt git ~/bin`, `cp -- -rt git ~/bin`, which S28
     first read as a cluster naming `git`) no longer hides the destination (S31): main's reading of the target is kept
     beside the cluster reading, which only adds targets, so neither can an abbreviated value option
-    (`cp --suf -rt git ~/bin`), install's `--strip-program` or a value before `--` (S32); an abbreviated
-    `--target-directory` (`cp --target-dir ~/bin x`, `mv --target-dir=$HOME/bin`) and `tar -C $HOME` aren't read yet;
+    (`cp --suf -rt git ~/bin`), install's `--strip-program` or a value before `--` (S32); a link made in the command
+    keeps every destination given to it, a later path is judged as written and through each, and an `ln` that names
+    two destinations for one link name is `G-FAIL-05` (S33); with main's reading kept, the last operand of
+    `cp -rt DIR … src` is judged as a target again, as on main (`cp -rt /tmp src/app.py` is `G-TOOL-04`, and copying a
+    locked file out is refused under the lock), which rounds 4 to 7 allowed; an abbreviated `--target-directory`
+    (`cp --target-dir ~/bin x`, `mv --target-dir=$HOME/bin`) and `tar -C $HOME` aren't read yet;
   - gated git path words the guard can't expand are refused (`G-ART-08`): `${…}`, substitutions, a `-C`, `--work-tree`
     or `--git-dir` built by one (`git -C $(…)`; a `cd $(…)`, `` cd `…` `` or `pushd $(…)` before the command, and
     `GIT_WORK_TREE=$(…)` or `GIT_DIR=$(…)`, still aren't read), and a glob of `*`, `?` or `[` that could reach
