@@ -916,8 +916,10 @@ def write_targets(words, cwd):
         return wt
     if name == "find" and any(a in FIND_ACTIONS for a in args):
         return args[: next((i for i, a in enumerate(args) if a.startswith("-") or a in ("(", "!")), len(args))]
-    inplace = (name in INPLACE and any(re.match(r"^-[a-zA-Z]*i", a) or a.startswith("--in-place") for a in args)) or (
-        name in ("awk", "gawk") and _awk_inplace(args)
+    inplace = (
+        _sed_inplace(name, args)
+        or (name in INPLACE and any(re.match(r"^-[a-zA-Z]*i", a) or a.startswith("--in-place") for a in args))
+        or (name in ("awk", "gawk") and _awk_inplace(args))
     )
     if inplace:
         return [a for a in nonopt if (Path(cwd) / os.path.expanduser(HOME_VAR_RE.sub(str(Path.home()), a))).is_file()]
@@ -3597,29 +3599,58 @@ def _unexpanded_problem(sub, words, root, verb=None, links=None):
     return None
 
 
+DEVICE_RE = re.compile(r"/dev/(?:null|stdout|stderr|stdin|tty|fd/[0-9]+)")
+
+
+def _device(p):
+    """A standard device path, compared as written: `/dev/null`, `/dev/stdout`, `/dev/stderr`, `/dev/stdin`,
+    `/dev/tty`, `/dev/fd/N`. Any other `/dev/…` word (`/dev/..$HOME/bin`, `/dev/shm/x`) is judged as a path
+    (0026 S38, R13-3)."""
+    return bool(DEVICE_RE.fullmatch(p))
+
+
+def _exact_operand(o):
+    """The operand names a file itself, as written: no trailing `/`, no `.` or `..` component but a leading `./`
+    (`q`, `./q`, `d/q`; not `q/`, `q/.`, `q/../q`), so the kernel can't follow a link inside it (0026 S38, R13-2)."""
+    parts = o.split("/")
+    if parts[:1] == ["."]:
+        parts = parts[1:]
+    return bool(parts) and parts[-1] != "" and not any(x in (".", "..") for x in parts)
+
+
+def _sed_inplace(name, args):
+    """`sed`/`gsed` edit in place: `-i` in a short cluster, or `--in-place` or a prefix of it of 3 characters or
+    more (`--i`, `--in`, `--in-pl=.bak`; GNU takes any unique prefix). 0026 S38 (R13-8)."""
+    return name in ("sed", "gsed") and any(
+        re.match(r"^-[a-zA-Z]*i", a) or (len(a.split("=", 1)[0]) >= 3 and "--in-place".startswith(a.split("=", 1)[0]))
+        for a in args
+    )
+
+
 def _ln_symbolic(args):
     """`ln` makes a symbolic link: `-s` in a short cluster, or `--symbolic` or a prefix of it of 4 characters or more
     (`--sy`, `--sym`, …; GNU accepts any unique prefix). 0026 S37 (R12-7)."""
     return any(re.match(r"^-[a-zA-Z]*s", a) or (len(a) >= 4 and "--symbolic".startswith(a)) for a in args)
 
 
-def _segment_write(words, redirs, cwd):
+def _segment_write(words, redirs, cwd, git_dirs=()):
     """The first thing a segment writes, as the guard reads it, for the symlink-command rule (0026 S37): a redirect
-    (not to /dev/), a write or delete target, an extract directory (`tar -x`, `unzip`), or an in-place editor run
-    (`sed -i`, `perl -i`, `awk -i inplace`), whether its file exists or not. Else None."""
-    for r in redirs:
-        if not r.startswith("/dev/"):
+    (not to a standard device), a `GIT_WORK_TREE=`/`GIT_DIR=` directory (`git_dirs`, 0026 S38), a write or delete
+    target, an extract directory (`tar -x`, `unzip`), or an in-place editor run (`sed -i`, `sed --in`, `perl -i`,
+    `awk -i inplace`), whether its file exists or not. Else None."""
+    for r in list(redirs) + list(git_dirs):
+        if not _device(r):
             return r
     if not words:
         return None
     name, args = Path(words[0]).name, words[1:]
     for w in write_targets(words, cwd) + delete_targets(words) + _extract_dirs(name, args):
-        if not w.startswith("/dev/"):
+        if not _device(w):
             return w
     if name == "unzip" and not any(a in ("-l", "-t", "-v", "-Z", "-p", "-z") for a in args):
         return " ".join(words)[:80]
     if (
-        (name == "sed" and any(re.match(r"^-[a-zA-Z]*i", a) or a.startswith("--in-place") for a in args))
+        _sed_inplace(name, args)
         or (name == "perl" and any(re.match(r"^-[anlpswtTuU0]*i", a) for a in args))
         or (name in ("awk", "gawk") and ("inplace" in args or "-iinplace" in args or "--include=inplace" in args))
     ):
@@ -3634,7 +3665,7 @@ def _judge_targets(targets, words, cwd, root, gates, locked, reason, st):
     nested-command segment."""
     for t in targets:
         secret_scan._check_time(_deadline(), t)  # per target, after its walk (0025 S10)
-        if t.startswith("/dev/"):
+        if _device(t):  # a standard device only, as written (0026 S38, R13-3)
             continue
         msg, rel = _write_safety_problem(t, words, cwd, root, gates)
         if msg:
@@ -3723,7 +3754,7 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
             return out
 
         words, redirs = ([substituted(w) for w in ws] for ws in (words, redirs))
-        extra_targets, prior_written = [], set(written)  # only earlier segments count for time of check
+        extra_targets, git_dirs, prior_written = [], [], set(written)  # only earlier segments count for time of check
         seg_tar_env = any(w.startswith("TAR_OPTIONS=") for w in words)
         replace_env |= any(w.startswith("GIT_REPLACE_REF_BASE=") for w in words)
         config_vars = config_vars or next((m[1] for m in map(GIT_CONFIG_VARS_RE.match, words) if m), "")
@@ -3739,6 +3770,8 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                     return msg
             if w.startswith("GIT_WORK_TREE="):
                 extra_targets.append(w.split("=", 1)[1] + "/")
+            if w.startswith(("GIT_WORK_TREE=", "GIT_DIR=")):
+                git_dirs.append(w.split("=", 1)[1])  # writes, for the symlink-command rule (0026 S38, R13-1)
         bare = [w for w in (words[1:] if words[:1] and words[0] in DECLARERS else words) if not w.startswith("-")]
         if bare and not redirs and all(ASSIGN_RE.match(w) for w in bare):  # `d=.aiops; rm -rf $d`
             assigned.update(w.split("=", 1) for w in bare)
@@ -3747,19 +3780,20 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
             continue
         words = _strip_prefix(words)
         if not (words and Path(words[0]).name == "ln" and _ln_symbolic(words[1:])):  # the ln itself: below
-            rm_link = (  # `rm q`/`unlink q`: only exact link names, not recursive, no redirect (0026 S37)
-                bool(words)
+            rm_link = (  # `rm q`/`unlink q`: only exact link names as written, not recursive, no redirect (0026 S37,
+                bool(words)  # S38)
+                and not git_dirs
                 and Path(words[0]).name in ("rm", "unlink")
-                and not any(not r.startswith("/dev/") for r in redirs)
+                and not any(not _device(r) for r in redirs)
                 and not any(a in ("-r", "-R", "--recursive") or re.match(r"^-[a-zA-Z]*[rR]", a) for a in words[1:])
                 and bool(delete_targets(words))
                 and all(
-                    not o.endswith("/") and os.path.normpath(str(cwd / o)) in made["names"]
+                    _exact_operand(o) and os.path.normpath(str(cwd / o)) in made["names"]
                     for o in delete_targets(words)
                 )
             )
             if not rm_link:
-                note(_segment_write(words, redirs, cwd))
+                note(_segment_write(words, redirs, cwd, git_dirs))
         if words and words[0] in ("cd", "pushd", "popd") and redirs:  # judged in the old directory (0026 S37, R12-6)
             msg = _judge_targets(
                 [e for t in redirs for v in _via_links_all(t, cwd, links) for e in _expand(v, cwd)],
@@ -3819,9 +3853,15 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
             if made["ln"] in (None, tuple(words)):
                 made["ln"] = tuple(words)
                 made["names"] |= set(direct)
-            elif not (relink and direct and set(direct) <= made["names"]):  # `ln -sfn x q` remakes q: not a write
+            elif not (  # `ln -sfn x q` remakes q: not a write; the name as written only (0026 S38, R13-2)
+                relink
+                and direct
+                and set(direct) <= made["names"]
+                and all(_exact_operand(a) for a in [a for a in words[1:] if not a.startswith("-")][-1:])
+            ):
                 note(next(iter(sorted(direct)), "ln"))
-            note(next((r for r in redirs if not r.startswith("/dev/")), None))
+            note(next((r for r in redirs if not _device(r)), None))
+            note(git_dirs[0] if git_dirs else None)
             two = next((k for k, v in direct.items() if len(v) > 1), None)
             if two:  # 0026 S33 (R8-1, R8-4): `ln` itself refuses the second link ("will not overwrite just-created")
                 return _block(

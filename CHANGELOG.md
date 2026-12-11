@@ -161,11 +161,18 @@ filesystem folding beyond `casefold()`) is listed in the Known gaps of `docs/arc
     (`ln -s`, `--sy…`) may write nothing else the guard reads, in any reading or order, nested and second readings
     included: a redirect, a write, delete or extract target, `tar -x`/`unzip`, `sed -i`/`perl -i`/`awk -i inplace`,
     a `checkout-index` or plumbing path is `G-FAIL-05` when nothing else blocks it (S36, S37), which covers the link
-    forms the map doesn't model; only `rm`/`unlink` of the exact link name and `ln -sfn`/`-sfT` remaking it pass;
-    its trade-off: `ln -s x q && echo y > log` in one command is refused (make the link in its own command); a
+    forms the map doesn't model; only `rm`/`unlink` of the exact link name as written (no trailing `/`, no `.` or `..`
+    component) after the `ln`, and `ln -sfn`/`-sfT` remaking it, pass, and `rm q` can still be refused by the link
+    map's reading of the target (`ln -s .aiops q && rm q` is `G-ART-05`); a `GIT_WORK_TREE=`/`GIT_DIR=` directory
+    counts as a write (S38); its trade-off: `ln -s x q && echo y > log` in one command is refused (make the link in
+    its own command), and so are everyday forms like `rm -f q && ln -s x q` (use `ln -sfn`), `mkdir -p d && ln -s
+    ../x d/q`, `touch x && ln -s x q`, `ln -s x q 2> err.log` and `ln -s x q && chmod +x q`; only the standard
+    devices (`/dev/null`, `/dev/stdout`, `/dev/stderr`, `/dev/stdin`, `/dev/tty`, `/dev/fd/N`) are exempt from the
+    write checks, so `echo x > /dev/..$HOME/bin/zz` is `G-TOOL-04` (S38); `sed --in` and `--i=` are read as
+    `--in-place` (S38); a
     redirect on a `cd`, `pushd`, `popd` or nested-command segment (`sh -c '…' > ~/bin/zz`) is judged like any other
-    write (S37); `git -C <link>`, the cost of relinking one name many times, and a quoted `watch '…'` or
-    `parallel '…'` are Known gaps for 0027; an
+    write (S37); `git -C <link>`, the cost of relinking one name many times, a quoted `watch '…'` or `parallel '…'`,
+    `find -exec <command>`, process substitution and links made by other tools are Known gaps for 0027; an
     abbreviated `--target-directory` (`cp --target-dir ~/bin x`, `mv --target-dir=$HOME/bin`) and `tar -C $HOME`
     aren't read yet;
   - gated git path words the guard can't expand are refused (`G-ART-08`): `${…}`, substitutions, a `-C`, `--work-tree`
