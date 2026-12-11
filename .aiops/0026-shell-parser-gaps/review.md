@@ -1,21 +1,149 @@
 ---
 id: 0026
 verdict: CHANGES_REQUESTED
-commit: 180e81abcba250a4b493648d750d620481efb5db
-score: 82/100
+commit: 615a9cdaffbf684bc3da1fdf0596ede8dfbad57d
+score: 80/100
 reviewers: verifier, code-reviewer, security-reviewer
 created: 2026-12-11
 ---
 
-# Review: Close the shell-parser gaps carried from the 0006 draft (round 6)
+# Review: Close the shell-parser gaps carried from the 0006 draft (round 7)
 
-<!-- State 5 PRE-REVIEW, round 6 (180e81a: S30, docs only, on top of S1-S29). Written from the reports of three
-     fresh-context reviewer personas that did not write the code (verifier, code-reviewer, security-reviewer), each
-     given only the intent folder and main, and judged by plan S30's "Rule for round 6". The orchestrator confirmed
-     R6-1 by reading `guards.py:971-993` (a probe through the hooks was refused by the session's permissions).
-     Rounds 5 to 1 are kept below. -->
+<!-- State 5 PRE-REVIEW, round 7 (615a9cd: S31 on top of S1-S30). Written from the reports of three fresh-context
+     reviewer personas that did not write the code (verifier, code-reviewer, security-reviewer), each given only the
+     intent folder and main, and judged by plan S31's "Rule for round 7". All three found R7-1 independently.
+     Rounds 6 to 1 are kept below. -->
 
 ## Summary
+S31 fixes every form R6-1 reported (`cp -S -rt git ~/bin`, `cp -- -rt git ~/bin`, `cp -S -rt README
+.aiops/0001-csv-export` and their siblings are G-TOOL-04 / G-ART-05 again, pinned by
+`test_cluster_after_an_option_value`), names R6-3 and R6-4 in Known gaps with the threat model and CHANGELOG
+narrowed, and corrects S30's wording. `make check` at 615a9cd: 904 tests OK; `sdlc validate`, `make validate` pass;
+test-first is strict (ba35f13 red, 22 failures re-run by the verifier, then 615a9cd); every AC is met as written; no
+new false block on everyday `cp`, `mv`, `ln`, `install`.
+
+But **R6-1's regression against main remains** for spellings S31's option tables don't know, and S31's own `--`
+stop adds three forms round 6 still blocked. Under the round-7 rule this returns the intent to execution:
+- **R7-1 (HIGH, all three reviewers, regression against main; three forms also against round 6):** GNU getopt
+  takes any unique prefix of a long option and its next word as the value even when it starts with `-`; S31 skips
+  only the full `--suffix`, `--mode`, `--owner`, `--group` and misses install's `--strip-program`. So
+  `cp --suf -rt git ~/bin`, `install --strip-program -Dt git ~/bin`, `ln -s --suf -vt $PWD/git ~/bin`, and
+  (new in S31, blocked at 180e81a) `cp --suf -- -t ~/bin git`, `install --strip-program -- -t ~/bin git` pass in
+  every repo; gated, `cp --suf -vt README .aiops/config.json` passes. Run for real with GNU coreutils 9.7 in a fake
+  home: `git` planted in `~/bin` (mode 755), then run from `PATH`.
+- **R7-2 (docs, caused by R7-1):** CHANGELOG :13 "every change is a stricter decision", :151-152 "an option's value
+  or a `--` before the cluster … no longer hides the destination (S31)", and `docs/architecture.md` :155 ("all also
+  on main") and :156 ("option values … are seen through or refused") claim more than the code holds.
+
+**CHANGES_REQUESTED**, 80/100: one HIGH regression (code, test-first), the docs claims that follow from it.
+
+## Spec conformance
+| AC | Verdict | Evidence (test, path:line) |
+|---|---|---|
+| AC-1 | ✅ met as written | `tests/test_guards.py` `Plumbing.test_blocked_state_4` :4061, `test_read_only_forms_pass` :4079, `test_opaque_and_bypass_forms` :4124. R7-1 is in the `cp -…t` reading, beyond the AC's plumbing forms, but a regression |
+| AC-2 | ✅ met as written | `HeadMoves.test_blocked` :3058, `test_allowed` :3084, `test_bypass_forms` :3107, `test_unknown_ref_blocked` :3274, `test_lookup_failure_fails_closed` :3284; `HeadMovesRefs.test_revert` :3819, `test_ref_plumbing` :3858 |
+| AC-3 | ✅ met as written | `tests/test_core.py` `BashRule.test_env_dumps` :2192, `test_env_dump_positions` :2202, `test_env_dump_not_allowable` :2213; `tests/test_shell_hooks.py` `EnvDumps` :3192. R6-3 and R6-4 named in Known gaps |
+| AC-4 | ✅ met | `CaseFolding.test_shell_targets_fold` :3932, `test_edit_write_fold` :3955, `test_exemptions_stay_literal` :3991; `tests/test_core.py` :212, :576 |
+| AC-5 | ✅ met | `HumanOnlyEveryRepo.test_blocked_without_aiops` :1284, `test_same_rule_as_initialized` :1294, `test_still_allowed_without_aiops` :1303, `test_cluster_after_an_option_value` :1370; `test_shell_hooks.py` :705 |
+
+## Security
+Score 14/25. Every probe went through the real `hooks/engine.sh pre-bash` and `hooks/guard-bash.sh` with a JSON
+payload, in scratch repos (plain, gated, and gated with `lock_when_idle: false`) with a fake `HOME`, against
+`git archive` builds of main, round 4 (3ab1fc1), round 6 (180e81a) and HEAD. Nothing ran against the real `~/bin`.
+
+HIGH:
+- **[HIGH] R7-1 `lib/sdlc_engine/guards.py:973-979` (`TARGET_DIR_VALUE_SHORT`, `TARGET_DIR_VALUE_LONG`), `:996-998`
+  (`--` stop, exact long match), `:895` (`return target_dir or nonopt[-1:]` for `DEST_TARGET`), regression against
+  main and round 4; three forms also against round 6:**
+
+  | Command | main | 180e81a | HEAD |
+  |---|---|---|---|
+  | `cp --suf -rt git ~/bin` (`--su`, `--suffi`) | G-TOOL-04 | 0 | **0** |
+  | `install --suf -Dt git ~/bin`, `install --mo 755 -Dt git ~/bin` | G-TOOL-04 | 0 | **0** |
+  | `install --strip-program -Dt git ~/bin` (`--strip-prog`) | G-TOOL-04 | 0 | **0** |
+  | `ln -s --suf -vt $PWD/git ~/bin`, `ln --suf -srt git ~/bin` | G-TOOL-04 | 0 | **0** |
+  | `POSIXLY_CORRECT=1 cp git -rt x ~/bin` | G-TOOL-04 | 0 | **0** |
+  | `cp --suf -- -t ~/bin git`, `install --strip-program -- -t ~/bin git` | G-TOOL-04 | G-TOOL-04 | **0** |
+  | gated: `cp --suf -vt README .aiops/config.json`, `cp --suf -rt README .aiops/0001-csv-export` | G-ART-05 | 0 | **0** |
+  | gated: `install --strip-program -- -t .aiops README` | G-ART-05 | G-ART-05 | **0** |
+
+  Run for real (GNU coreutils 9.7, fake home): `cp --suf -rt git $H/bin` and `install --strip-program -Dt git
+  $H/bin` (only "WARNING: ignoring --strip-program") put `git` (755) in `~/bin`, and `PATH=$H/bin:$PATH git`
+  printed `planted`; `cp --suf -- -t $H/bin git` planted it; with the lock off, `cp --suf -rt README.md
+  .aiops/0001-csv-export` wrote into the intent folder. Not in Known gaps (R5-4 is the abbreviated
+  `--target-directory`; round 4's `_long_is` is git's). → Don't enumerate getopt's value options: make the cluster
+  reading only add a target. For `DEST_TARGET` (cp, install, `ln -s`) keep main's last operand (`nonopt[-1:]`) as a
+  target whenever a directory came from a cluster or a `--` was seen (the union of main's reading and S28/S31's),
+  and the same for the `ln -s` pending-links registration (:3652). That covers abbreviations, `--strip-program`,
+  `--sparse`, `--no-preserve`, `POSIXLY_CORRECT` and any option the table doesn't know, and makes CHANGELOG :13 true
+  again. Pin the forms above.
+
+MEDIUM:
+- **[MEDIUM] R7-2 (docs, from R7-1):** CHANGELOG :13 ("Every change is a stricter decision"), :151-152 (S31's "no
+  longer hides the destination"), `docs/architecture.md:155` (the `.aiops/` row's "all also on main") and :156 (the
+  deletes row's "option values … are seen through or refused"). → True again once R7-1 is fixed; otherwise narrow.
+- **[MEDIUM] R7-3 `guards.py:885-888` (`write_targets`), `:2861-2863` (`delete_targets`), also on main, not in Known
+  gaps (code-reviewer):** a value read as `-s` turns a hard link into a symlink for the guard: `ln -S -s
+  .aiops/config.json x` and `ln --suffix -s .aiops/config.json x` exit 0 (`ln .aiops/config.json x` is G-ART-05);
+  real `ln` makes a hard link, so a later write to `x` changes the config. The deletes row says option values are
+  seen through. → Skip `-S`/`--suffix` values in the `-s`/`-l` detection too, or name it in Known gaps.
+
+LOW:
+- The edits row (`docs/architecture.md:148`) still says "none for Edit/Write" while round 2's Known gaps lists
+  Windows names (trailing dots and spaces, 8.3 names, NTFS streams) that reach an artifact; round 6 asked for it and
+  S31's Files list dropped it without a note (all three reviewers).
+- INFO: `cp -S.bak -rt git ~/bin` and `cp --suffix=x -rt git ~/bin` pass, where main blocks: correct cp semantics
+  (`git` is the target, `~/bin` a source), but laxer than main, which CHANGELOG :13 doesn't allow for; R7-1's union
+  fix blocks them again.
+
+Checked and holding: S31's pinned forms and allowed controls; `cp -rt out src`, `cp -t out x`, `cp -vt out -- x`,
+`cp --suffix=.orig -b x out/`, `cp -- x out/`, `mv x out/`, `ln -s`, `ln -sft out`, `install -m 644`, `install -d`,
+`install -Dm755`, `mv -S .old -bt out x` pass as on main; `mv` and hard `ln` (`nonopt + target_dir`) stay blocked
+with `--suf --`; `cp -- x .aiops/…`, `cp -t .aiops -- x` and `mv -- x .aiops/` stay G-ART-05; round 6's Known-gaps
+entries are accurate as worded (`x=$(true) export -p` passes, `x=1 set` is G-ENV-03).
+
+Spec flags: AC-1 to AC-5 as in round 6 (env dumps partial, now named); "same decisions / no decision laxer" **not
+held** (R7-1: 11 forms laxer than main, 3 of them also than round 6).
+
+## Plan conformance
+S1-S31 are ticked, each with a Deviation-log row (38 rows); the approval commit 1363aed precedes the code; S31's
+Files list is implemented (the `--` stop, the value skips, the round-6 entry, the narrowed rows, the cross-listing,
+`mv --target-dir=`, "set by a `NAME=` word"); no change to `core/rules/bash.py`. S31's wording ("skip the value of
+`-S` and `--suffix`") didn't anticipate getopt's prefixes or `--strip-program`, and its `--` stop is laxer than round
+6 for a value before `--`. Round 6's edits-row LOW was dropped without a log entry.
+
+## Test-first evidence
+S31: ba35f13 (tests only: `tests/test_guards.py` +41, `tests/test_cli.py` +11) then 615a9cd (`guards.py`, docs,
+plan). The verifier re-ran the red tree from `git archive`: 22 failures (20 subtests of
+`test_cluster_after_an_option_value`, 9 forms × 2 repos plus 2 `.aiops/` forms, and the two docs tests), the 3
+allowed forms passing, matching the `Red:` lines. `make check` at 615a9cd: 904 tests OK in 518 s. Missing negatives:
+abbreviated long value options, `--strip-program`, a value before `--`, `POSIXLY_CORRECT`, `ln -S -s`. The docs tests
+pin words, so they can't catch R7-2.
+
+## Score
+| Dimension | Weight | Score | Notes |
+|---|---|---|---|
+| Spec conformance | 40 | 36 | Every AC met as written; R6-1 only partly undone |
+| Security | 25 | 14 | One HIGH regression in the always-on toolchain guard (R7-1), three forms laxer than round 6; one MEDIUM on main and unnamed (R7-3) |
+| Test quality & test-first | 20 | 17 | Strict red then green; the tests miss prefixes, `--strip-program`, a value before `--` |
+| Plan conformance | 10 | 9 | S31 done and logged; the edits-row LOW dropped |
+| Maintainability | 5 | 4 | A hand-kept per-tool option table with no prefix logic is fragile; `guards.py` keeps growing |
+| **Total** | 100 | **80** | **CHANGES_REQUESTED**: a regression against main and round 6 (R7-1), docs claims from it |
+
+## Fixes requested
+By the round-7 rule R7-1 returns the intent to execution; new Steps void the plan approval.
+1. **R7-1 (code, test-first):** the union reading: for `DEST_TARGET` and the `ln -s` pending links, the last operand
+   stays a target whenever a cluster or `--` decided the directory, so the cluster reading only adds targets (the
+   option tables can stay as an addition, not a replacement). Pin every form in R7-1's table (G-TOOL-04 in both
+   repos, G-ART-05 gated) and keep the allowed controls passing.
+2. **R7-2:** check that CHANGELOG :13, :151-152 and `docs/architecture.md` :155-156 hold after the fix; narrow what
+   doesn't.
+3. **R7-3:** skip `-S`/`--suffix` values in the `ln -s`/`cp -l` detection, or name it in Known gaps for 0027.
+4. **LOW:** the edits row names round 2's Windows names instead of "none".
+
+# Round 6 (180e81a): CHANGES_REQUESTED, 82/100, answered by S31
+
+### Summary
 S30 did what its Files list asks: every round-5 finding (R5-1 to R5-8 and the LOWs) is named in Known gaps and is
 true as worded (the code-reviewer re-probed each), the CHANGELOG's round-4 bullets are narrowed, and test-first holds
 (26941d6 red with 2 failures, 180e81a green). `make check` at 180e81a: 903 tests OK; `sdlc validate`, `make validate`
@@ -41,7 +169,7 @@ The other findings are docs claims the code doesn't hold, which the rule also co
 
 **CHANGES_REQUESTED**, 82/100: one HIGH regression (code fix, test-first) and docs claims to narrow.
 
-## Spec conformance
+### Spec conformance
 | AC | Verdict | Evidence (test, path:line) |
 |---|---|---|
 | AC-1 | ✅ met as written | `tests/test_guards.py` `Plumbing.test_blocked_state_4` :4020, `test_read_only_forms_pass` :4038; `HeadMoves.test_unexpanded_path_words` :3645. R6-1 is in S28's `cp -…t` reading, beyond the AC's plumbing forms, but a regression |
@@ -50,7 +178,7 @@ The other findings are docs claims the code doesn't hold, which the rule also co
 | AC-4 | ✅ met | `CaseFolding.test_shell_targets_fold` :3891, `test_edit_write_fold` :3914, `test_exemptions_stay_literal` :3950; `tests/test_core.py` :212, :576 |
 | AC-5 | ✅ met | `HumanOnlyEveryRepo.test_blocked_without_aiops` :1284, `test_same_rule_as_initialized` :1294, `test_still_allowed_without_aiops` :1303; `test_shell_hooks.py` :705 |
 
-## Security
+### Security
 Score 15/25. Every probe ran through the real hooks (`hooks/guard-bash.sh`, `hooks/engine.sh pre-bash`, a JSON
 payload on stdin) in scratch repos with a fake `HOME`, against `git archive` builds of main, round 4 (3ab1fc1), the
 round 1-3 builds and HEAD. R5-1 to R5-8 are carried, all on main or in earlier rounds, all named in Known gaps and
@@ -101,21 +229,21 @@ LOW:
 Spec flags: plumbing, switch/reset, fail-closed lookups, case folding and the always-on checks as in round 5; env
 dumps' bypass routes partial (R6-3, R6-4, neither in Known gaps); "no decision laxer than main" broken by R6-1.
 
-## Plan conformance
+### Plan conformance
 S1-S30 are ticked, each with a Deviation-log row (36 rows); the diff is 25 files, all named in the Steps or under
 `.aiops/0026-*`; S30 touched only `CHANGELOG.md`, `docs/architecture.md`, `tests/test_cli.py` and plan.md. The
 approval commit 70feca9 touches only plan.md and carries its trailer. S30's `.aiops/` row was narrowed literally as
 its Files list asks, but into a closed list (R6-2). R6-1 comes from S28, whose tests pin the clusters as blocked but
 not an option value or `--` before them.
 
-## Test-first evidence
+### Test-first evidence
 S30: 26941d6 (tests only, +16) then 180e81a (docs and plan only, `Red:`/`Green:` lines); the verifier and the
 code-reviewer each re-ran the red tree from `git archive`: 2 failures (`test_docs_describe_0026`: no round-5 entry;
 `test_changelog_has_the_release`: no `include.path`), both pass at HEAD. `make check` at 180e81a: 903 tests OK in
 505 s, exit 0. The docs tests pin words only, so they can't catch a closed-list sentence (R6-2). Missing negatives:
 R6-1's forms in `HumanOnlyEveryRepo.test_root_holds_everything`; R6-3 and R6-4 in `ENV_DUMPS`.
 
-## Score
+### Score
 | Dimension | Weight | Score | Notes |
 |---|---|---|---|
 | Spec conformance | 40 | 36 | Every AC met as written; R6-1 undoes part of R4-4's fix |
@@ -125,7 +253,7 @@ R6-1's forms in `HumanOnlyEveryRepo.test_root_holds_everything`; R6-3 and R6-4 i
 | Maintainability | 5 | 4 | `guards.py` growth; `keep_from` redundancy carried |
 | **Total** | 100 | **82** | **CHANGES_REQUESTED**: a regression against main (R6-1), docs overclaims |
 
-## Fixes requested
+### Fixes requested
 By the round-6 rule R6-1 returns the intent to execution; new Steps void the plan approval.
 1. **R6-1 (code, test-first):** `_target_directory` stops at `--`, skips `-S`/`--suffix` and install's
    `-m`/`-o`/`-g` values (as the next word and the rest of a cluster), reads a cluster only in an option position;
