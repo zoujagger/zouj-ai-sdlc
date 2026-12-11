@@ -921,6 +921,50 @@ command line; S10's end-to-end probes read their payloads from files in the scra
     in the docs the code doesn't hold does. If nothing of the latter kind is found, round 6 records PASS and writes
     `pr.md`.
   - Covers: AC-1, AC-2, AC-3
+- [ ] **S31**: Fix S28's regression in `_target_directory` (review round 6: R6-1), record R6-3 and R6-4 as Known gaps
+  for 0027, and correct S30's wording (R6-2 and the round 6 LOWs).
+  - Files:
+    - `tests/test_guards.py` (modify) `HumanOnlyEveryRepo`: a new `test_cluster_after_an_option_value` asks, in both
+      repos with the fake `HOME`, for G-TOOL-04 on `cp -S -rt git ~/bin`, `cp --suffix -at git ~/bin`,
+      `ln -sS -rt git ~/bin`, `install -m 755 -o -at git ~/bin`, `install -g -vt git ~/bin`,
+      `cp -- -rt git ~/bin`, `ln -- -st git ~/bin`, `install -- -Dt git ~/bin` and `cp -- -t git ~/bin`, and in the
+      initialized repo for G-ART-05 on `cp -S -rt README .aiops/0001-csv-export` and `cp -- -rt README .aiops`; each
+      with `Procedure:`. Still allowed: `cp -S .bak -rt ./out x`, `cp -rt ./out x`, `install -m 755 -Dt ./out x`.
+      Nothing here is run: the guard is only asked for its decision.
+    - `lib/sdlc_engine/guards.py` (modify) `_target_directory` (:975): stop at `--` (a later word is an operand,
+      never an option); skip the value of `-S` and `--suffix` (cp, ln, mv, install) and of install's `-m`, `-o`,
+      `-g` (and `--mode`, `--owner`, `--group`), both as the next word and as the rest of a cluster (`-S.bak`,
+      `-m755`); read a `-…t` cluster only in an option position. No change to `core/rules/bash.py`.
+    - `docs/architecture.md` (modify):
+      - Known gaps, a new entry "Left open by 0026's review round 6" (for 0027): R6-3, a dump after an assignment
+        whose value holds a substitution (`x=$(true) export -p`, `` x=`true` set ``, `x=$((2)) set`); R6-4, a dump
+        on the line after an escaped backslash (`echo a\\⏎set`: the hint pre-filter joins `\⏎` before reading `\\`).
+      - The "Secrets read into the session" row (the env-dump text, "in any command position (… an assignment)")
+        narrowed so it doesn't claim R6-3 or R6-4 are blocked.
+      - The `.aiops/` row's residual: "except the forms in Known gaps" (round 2's whole-tree pathspecs `.//`, `./.`,
+        `..` from a subdirectory and git writers with an output path; round 5's exclusion-only pathspecs,
+        `cd $(…)`, `` cd `…` ``, `GIT_WORK_TREE=$(…)`/`GIT_DIR=$(…)` and a backslash), not "except three
+        spellings".
+      - The round-2 entry's R5-2 cross-listing: `:!` and `:^` on any writing git command, `:(exclude)` on `rm`,
+        `stash push`, `clean`.
+      - R5-4: `mv --target-dir=…` (the `=` form) passes too.
+      - The deletes row: `GIT_CONFIG_COUNT`/`KEY_*`/`VALUE_*` "set by a `NAME=` word" on a git command.
+    - `CHANGELOG.md` (modify) `## [0.4.2]`: R6-1's fix, under the round 4 bullet on `cp -…t` clusters (an option
+      value or `--` before a cluster no longer hides the destination); the dump bullets (an assignment, a dump on its
+      own line) narrowed for R6-3 and R6-4; `` cd `…` `` and `GIT_WORK_TREE=$(…)`/`GIT_DIR=$(…)` beside `cd $(…)`;
+      the leftovers list adds round 6's two gaps.
+    - `tests/test_cli.py` (modify) `Docs.test_docs_describe_0026` names `Left open by 0026's review round 6`,
+      `x=$(true) export -p` and `echo a\\` in the new entry, `.//` and `GIT_WORK_TREE=$(` in the `.aiops/` row, and
+      `mv --target-dir=` in round 5's entry, and checks that "except three spellings" no longer appears;
+      `Docs.test_changelog_has_the_release` names `cp -S`, `x=$(true)` and `GIT_WORK_TREE=$(`.
+  - Test first: `test_cluster_after_an_option_value` fails (the forms exit 0 at 180e81a); the docs and changelog
+    tests fail on the missing words and on "except three spellings".
+  - Then: `make check`, `make validate`, `sdlc validate 0026`, results in the Deviation log; review round 7.
+    **Rule for round 7**, as for rounds 5 and 6: a finding also present on `main` or in an earlier round of 0026 and
+    named in Known gaps doesn't return the intent to execution; a regression, an AC not met as written, or a claim
+    in the docs the code doesn't hold does. If nothing of the latter kind is found, round 7 records PASS and writes
+    `pr.md`.
+  - Covers: AC-1, AC-3
 
 ## Risks
 | Risk | Likelihood | Impact | Mitigation |
