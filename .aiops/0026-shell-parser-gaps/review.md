@@ -1,24 +1,121 @@
 ---
 id: 0026
 verdict: CHANGES_REQUESTED
-commit: ddb4f6a8a6e3b9cfd2dc2da775dec720bd867183
-score: 83/100
+commit: edad25731794af9457973aec08998d68d29eb314
+score: 79/100
 reviewers: verifier, code-reviewer, security-reviewer
 created: 2026-12-11
 ---
 
-# Review: Close the shell-parser gaps carried from the 0006 draft (round 14)
+# Review: Close the shell-parser gaps carried from the 0006 draft (round 15)
 
-<!-- State 5 PRE-REVIEW, round 14 (ddb4f6a: S38 on top of S1-S37). Written from the reports of three fresh-context
+<!-- State 5 PRE-REVIEW, round 15 (edad257: S39 on top of S1-S38). Written from the reports of three fresh-context
      reviewer personas that did not write the code (verifier, code-reviewer, security-reviewer), each given only the
-     intent folder and main, and judged by plan S38's "Rule for round 14". Every decision below is the guard's own,
-     through the real hooks (`engine.sh pre-bash`; `guard-bash.sh` and `guard-deploy.sh` for the security-reviewer),
-     against HEAD, `git archive 05792ee`, `git archive e0be7ce` and `git archive main`. All three reviewers confirmed
-     R14-1's effect with bash on neutral files in the scratchpad; the `export GIT_WORK_TREE`, gawk and `GIT_INDEX_FILE`
-     effects weren't run (the session's classifier refused) and are stated from git and gawk behaviour. Rounds 13 to 1
-     are kept below. -->
+     intent folder and main, and judged by plan S39's "Rule for round 15". Decisions are the guard's own: the real
+     `engine.sh pre-bash` through the tests' harness (verifier, code-reviewer) and `guards.check_bash` called directly
+     (security-reviewer), against HEAD, `git archive ddb4f6a` and `git archive main`. All three confirmed the
+     descriptor-device effects with bash on neutral files; the code-reviewer and security-reviewer confirmed the gawk
+     and flock effects with gawk 5.3.2 and util-linux flock. Rounds 14 to 1 are kept below. -->
 
 ## Summary
+S39's planned forms hold: `exec 3< ~/bin/tool; echo x > /dev/fd/3`, `sort < in.txt > /dev/stdout`, `/dev/fd/N/…`,
+`/proc/*/fd`, `export`/`declare -x`/`typeset -x` of `GIT_WORK_TREE`/`GIT_DIR` and gawk `--include inplace` block,
+nested and second readings included; no false positive on `/dev/null`, `2>&1`, heredocs, here-strings, `<(…)` or a
+quoted `<`. `make check` at edad257: 910 tests OK (539.5 s); `sdlc validate` and `make validate` pass; test-first is
+strict (4d2c624 red, 58 failures re-run by the verifier and the code-reviewer, then edad257); every AC is met as
+written; R14-4 to R14-6 are named or fixed.
+
+But one form is **laxer than round 14's build** (R15-2: the symlink rule's gawk check narrowed), and the descriptor
+fix holds only for the spellings it names (R15-1, all three reviewers): `/dev//stdin`, `/dev/./fd/3`, `/dev/fd//3`,
+relative `fd/3` after `cd /dev`, `exec {fd}<`, `/dev/fd/3/../…` and `/proc/self/cwd` still reach a file, against the
+sentences S39 added. The export claim fails for export by name, `set -a` and a child shell (R15-3).
+
+**CHANGES_REQUESTED**, 79/100.
+
+## Spec conformance
+| AC | Verdict | Evidence (test, path:line) |
+|---|---|---|
+| AC-1 | ✅ met as written for the listed forms | `tests/test_guards.py` `Plumbing` :4521, `test_blocked_state_4` :4538; `HumanOnlyEveryRepo.test_symlink_command_writes_nothing_else` :1732, `test_round13_fixes` :1808, `test_round14_fixes` :1845 |
+| AC-2 | ✅ met as written | `HeadMoves` :3512, `HeadMovesRefs` :4277 |
+| AC-3 | ✅ met as written | `tests/test_shell_hooks.py` `EnvDumps` :3192; `tests/test_core.py` `test_env_dumps` :2192 |
+| AC-4 | ✅ met | `CaseFolding` :4393 |
+| AC-5 | ✅ met | `HumanOnlyEveryRepo` :1244, `test_blocked_without_aiops` :1284 |
+
+## Security
+Score 17/25 (security-reviewer), 15/25 (code-reviewer). One regression against ddb4f6a.
+
+HIGH:
+- **R15-1 descriptor devices and `/proc` by other spellings (all three reviewers), `lib/sdlc_engine/guards.py:3619-3641`
+  (`FD_DEVICE_RE` as written, `_fd_path`'s lexical `normpath`), `_judge_targets` :3700-3708, then `_toolchain_path`
+  :2756 resolving `/dev/stdin`, `/dev/fd/N` and `/proc/self` in the guard's own process; on main and at ddb4f6a, not in
+  Known gaps.** Exit 0 in both repos, effects confirmed with bash: `echo evil < $HOME/bin/tool > /dev//stdin`,
+  `//dev/stdin`, `/dev/./stdin`, `/./dev/stdin`, `/dev/fd/../stdin`, `/proc/self/root/dev/stdin`; `echo evil 3<
+  $HOME/bin/tool > /dev/fd//3`, `/dev/fd/./3`, `/dev/./fd/3`; `exec {fd}<$HOME/bin/tool; echo x > /dev/fd/$fd`;
+  relative `exec 3< ~/bin/tool; cd /dev && echo x > fd/3`, `cd /proc/self/fd && echo x > 3`; a path through a
+  directory descriptor with `..` (`exec 3< $HOME/bin; echo x > /dev/fd/3/../bin/tool`, `/dev/stdin/../…`; the kernel
+  follows the descriptor before `..`); `/proc/self/cwd` and `/proc/$$/root` (`cd $HOME/bin && echo x > /proc/self/cwd/tool`,
+  `echo x > /proc/$$/root$HOME/bin/tool`); in the initialized repo `echo evil < .aiops/config.json > /dev//stdin`,
+  `exec 3< .aiops; echo x > /dev/fd/3/../.aiops/config.json`. Against S39's deletes-row and CHANGELOG sentences, the
+  `.aiops/` row and the always-on toolchain claim.
+
+MEDIUM:
+- **R15-2 regression: the symlink rule's gawk check narrowed (code-reviewer), `guards.py:3687` now `_awk_inplace`
+  :1043-1054, where ddb4f6a's `_segment_write` counted any argument `inplace`:** `ln -s ~/bin q && gawk --i inplace 1
+  q/tool`, `ln -s out q && gawk -bi inplace 1 in.txt` were G-FAIL-05 at ddb4f6a and exit 0 now (both repos). Not
+  logged. `_awk_inplace` also misses `--i` (gawk takes it), clusters (`-bi inplace`), a path (`-i
+  /usr/share/awk/inplace.awk`), `-f inplace.awk` and `@include "inplace"` in the program text (on main; confirmed with
+  gawk 5.3.2).
+- **R15-3 export routes (all three), `guards.py:3825-3833`, on main:** `GIT_WORK_TREE=$HOME/bin; export
+  GIT_WORK_TREE; git checkout HEAD -- zz`, `export GIT_WORK_TREE; GIT_WORK_TREE=…`, `set -a; GIT_WORK_TREE=…`,
+  `local -x`, `readonly -x`, `eval export …`, and a child shell (`export GIT_WORK_TREE=$HOME/bin; bash -c 'git checkout
+  HEAD -- zz'`, `GIT_WORK_TREE=$HOME/bin sh -c '…'`). Against the `.aiops/` row's and the CHANGELOG's "applies to the
+  later git commands".
+- **R15-4 `<` counted too widely (code-reviewer), `_opens_fd_from_file`, new in S39, fail-closed:** `while read -r l;
+  do echo "$l" > /dev/stderr; done < in.txt`, `grep -c x < in.txt; echo done > /dev/stderr`, and false positives with
+  no file opened: `[[ 1 < 2 ]] && echo x > /dev/stderr`, `(( 1 < 2 ))`, a `<` in a comment. The CHANGELOG names only
+  `sort < in.txt > /dev/stdout`.
+- **R15-5 a descriptor opened by a program (security-reviewer, code-reviewer), on main:** `flock $HOME/bin/tool sh -c
+  'echo evil > /dev/fd/3'` (util-linux flock leaks fd 3; confirmed). The docs say "opens no descriptor from a file";
+  the rule is "no `<` or `<>` token".
+
+LOW:
+- R15-6 `export GIT_DIR=.git; git log -1` is G-TOOL-03 "can hijack signing" in the initialized repo (was exit 0; the
+  prefix form still is): stricter, logged as S39 deviation (3), not in the CHANGELOG.
+
+Spec flags: "no decision laxer than main or an earlier round" **not held** (R15-2); the rest unchanged by S39.
+
+## Plan conformance
+S1-S39 are ticked with Deviation-log rows (57). S39 matches its Steps; the plan itself chose "as written" devices and
+the 4-character `--include` prefix (R15-1, R15-2). The narrowing of `_segment_write`'s gawk check isn't logged.
+
+## Test-first evidence
+S39: 4d2c624 (tests only) then edad257, after the approval d672346; re-run from `git archive 4d2c624`: 56 subtests of
+`test_round14_fixes` and the two docs tests fail (58), the allowed forms pass, matching the `Red:` lines. `make check`
+at edad257: 910 tests OK. Missing negatives: R15-1's spellings, R15-2, R15-3.
+
+## Score
+| Dimension | Weight | Score | Notes |
+|---|---|---|---|
+| Spec conformance | 40 | 34 | Every AC met as written; S39's claims fail (R15-1, R15-3) |
+| Security | 25 | 15 | R15-1 HIGH unnamed; R15-2 laxer than ddb4f6a |
+| Test quality & test-first | 20 | 17 | Strict red then green, re-verified; spelling, export and gawk variants unpinned |
+| Plan conformance | 10 | 9 | The gawk narrowing isn't logged |
+| Maintainability | 5 | 4 | `_device`/`_fd_device` split; normalization in one helper only |
+| **Total** | 100 | **79** | **CHANGES_REQUESTED** |
+
+## Fixes requested
+1. **R15-1:** normalize every write target (collapse slashes, resolve against the tracked cwd, before any device
+   check); exempt only the canonical devices; refuse any other `/dev/fd`, `/dev/std*` or `/proc/` target (G-FAIL-05);
+   never resolve them in the guard's process; test-first. Or name the class and narrow the rows.
+2. **R15-2 (regression):** restore "any argument `inplace`/`inplace.awk`" for the symlink rule and widen
+   `_awk_inplace` (`--i`, clusters ending in `i`, a path ending in `/inplace(.awk)`); name `@include` in Known gaps.
+3. **R15-3:** carry exported names, `set -a` and child shells, or name them in Known gaps and qualify both claims.
+4. **R15-4 to R15-6:** skip `<` in `[[ ]]`, `(( ))` and comments, or state the refusals; name flock in Known gaps;
+   state the `/dev/stderr` and `export GIT_DIR` refusals in the CHANGELOG.
+
+# Round 14 (ddb4f6a): CHANGES_REQUESTED, 83/100, answered by S39
+
+### Summary
 **No reviewer found a regression**: `_device` is narrower than the old `/dev/` prefix, `git_dirs` and `_exact_operand`
 only add blocks, `_sed_inplace` reads a superset; every other probe is equal or stricter than 05792ee and main. S38's
 four fixes hold against the reviewers' variants: R13-1 (`GIT_WORK_TREE=`/`GIT_DIR=`, `env`, `sh -c`, `eval`, second
@@ -36,7 +133,7 @@ also found `export GIT_WORK_TREE=…` against the CHANGELOG's "counts as a write
 
 **CHANGES_REQUESTED**, 83/100.
 
-## Spec conformance
+### Spec conformance
 | AC | Verdict | Evidence (test, path:line) |
 |---|---|---|
 | AC-1 | ✅ met as written | `tests/test_guards.py` `Plumbing` :4424, `test_blocked_state_4` :4441; `HumanOnlyEveryRepo.test_symlink_command_writes_nothing_else` :1679, `test_round13_fixes` :1755 |
@@ -45,7 +142,7 @@ also found `export GIT_WORK_TREE=…` against the CHANGELOG's "counts as a write
 | AC-4 | ✅ met | `CaseFolding` :4296 |
 | AC-5 | ✅ met | `HumanOnlyEveryRepo` :1244, `test_blocked_without_aiops` :1284 |
 
-## Security
+### Security
 Score 17/25 (security-reviewer), 16/25 (code-reviewer). Nothing laxer than main or round 13.
 
 HIGH:
@@ -87,16 +184,16 @@ LOW:
 Spec flags: "no decision laxer than main or an earlier round" **held**; plumbing, dumps, case folding and the
 always-on human-only checks re-probed and unchanged.
 
-## Plan conformance
+### Plan conformance
 S1-S38 are ticked with Deviation-log rows (55). S38 matches its plan; deviations (1) and (2) and S37's corrections
 (R13-1, R13-2, R13-11) are logged.
 
-## Test-first evidence
+### Test-first evidence
 S38: b747dad (tests only) then ddb4f6a, after the approval 0bd4680; re-run from `git archive b747dad`: 29 subtests of
 `test_round13_fixes` and the two docs tests fail (31), the allowed forms and `SYMLINK_ROUND13_BIN` pass, matching the
 `Red:` lines. `make check` at ddb4f6a: 909 tests OK. Missing negatives: R14-1, R14-2, R14-3.
 
-## Score
+### Score
 | Dimension | Weight | Score | Notes |
 |---|---|---|---|
 | Spec conformance | 40 | 35 | Every AC met as written; the rows' claims fail for R14-1, the CHANGELOG's for R14-2 |
@@ -106,7 +203,7 @@ S38: b747dad (tests only) then ddb4f6a, after the approval 0bd4680; re-run from 
 | Maintainability | 5 | 4 | Duplicated sed detection and `delete_targets` |
 | **Total** | 100 | **83** | **CHANGES_REQUESTED** |
 
-## Fixes requested
+### Fixes requested
 1. **R14-1:** exempt only `/dev/null` and `/dev/tty` unconditionally; `/dev/stdin|stdout|stderr|fd/N` only when no
    redirect in the command (any segment, `exec` included) opens a descriptor from a path (`<`, `N<`, `N<>`), else
    judge them as that path or refuse them (G-FAIL-05); always refuse `/dev/fd/N/…` and `/proc/*/fd/…`; test-first.
