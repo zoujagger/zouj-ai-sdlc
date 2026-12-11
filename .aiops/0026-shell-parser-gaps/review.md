@@ -1,25 +1,125 @@
 ---
 id: 0026
 verdict: CHANGES_REQUESTED
-commit: 05792eeb9da07346ebff94f6b9587ccf94b5e745
-score: 78/100
+commit: ddb4f6a8a6e3b9cfd2dc2da775dec720bd867183
+score: 83/100
 reviewers: verifier, code-reviewer, security-reviewer
 created: 2026-12-11
 ---
 
-# Review: Close the shell-parser gaps carried from the 0006 draft (round 13)
+# Review: Close the shell-parser gaps carried from the 0006 draft (round 14)
 
-<!-- State 5 PRE-REVIEW, round 13 (05792ee: S37 on top of S1-S36). Written from the reports of three fresh-context
+<!-- State 5 PRE-REVIEW, round 14 (ddb4f6a: S38 on top of S1-S37). Written from the reports of three fresh-context
      reviewer personas that did not write the code (verifier, code-reviewer, security-reviewer), each given only the
-     intent folder and main, and judged by plan S37's "Rule for round 13". Every decision below is the guard's own,
-     through the real hooks (`engine.sh pre-bash`, and `guard-bash.sh` for the code-reviewer and security-reviewer),
-     run against HEAD, `git archive e0be7ce` and `git archive main`. The code-reviewer and the verifier confirmed three
-     effects with coreutils, sed and git on neutral names in the scratchpad (R13-2's `rm X/../X`, R13-1's
-     `GIT_WORK_TREE=` checkout, F2's `sed --in`); the security-reviewer's coreutils runs were refused by the session's
-     classifier, so its effects are stated from coreutils, git and Linux path resolution. Rounds 12 to 1 are kept
-     below. -->
+     intent folder and main, and judged by plan S38's "Rule for round 14". Every decision below is the guard's own,
+     through the real hooks (`engine.sh pre-bash`; `guard-bash.sh` and `guard-deploy.sh` for the security-reviewer),
+     against HEAD, `git archive 05792ee`, `git archive e0be7ce` and `git archive main`. All three reviewers confirmed
+     R14-1's effect with bash on neutral files in the scratchpad; the `export GIT_WORK_TREE`, gawk and `GIT_INDEX_FILE`
+     effects weren't run (the session's classifier refused) and are stated from git and gawk behaviour. Rounds 13 to 1
+     are kept below. -->
 
 ## Summary
+**No reviewer found a regression**: `_device` is narrower than the old `/dev/` prefix, `git_dirs` and `_exact_operand`
+only add blocks, `_sed_inplace` reads a superset; every other probe is equal or stricter than 05792ee and main. S38's
+four fixes hold against the reviewers' variants: R13-1 (`GIT_WORK_TREE=`/`GIT_DIR=`, `env`, `sh -c`, `eval`, second
+readings), R13-2 (`rm q/x/..`, `././q`, `$d//`, `$d/./`, `cd -P` through a made link; `rm ./q`, `.//q`, `rm -- ./q`
+still allowed), R13-3 (`/dev/..$HOME/bin/zz`, `/dev/shm/../..`, `.aiops` forms; no false positive on `>/dev/null
+2>&1`, `&>/dev/null`, `/dev/full`, `/dev/tcp/…`, `/dev/shm/x`) and R13-8 (`--in`, `--i=`, `--in-pl=`, `gsed`). The
+round-13 Known-gaps entry matches the code, and so do the CHANGELOG's everyday refusals. `make check` at ddb4f6a: 909
+tests OK (540.0 s); `sdlc validate` and `make validate` pass; test-first is strict (b747dad red, 31 failures re-run by
+the verifier and the code-reviewer, then ddb4f6a); every AC is met as written.
+
+But all three reviewers found one route on main, in no round and not in Known gaps, that contradicts the `.aiops/`
+row and the always-on toolchain claim, and that S38 newly documents as exempt: a write to `/dev/stdin`, `/dev/stdout`,
+`/dev/stderr` or `/dev/fd/N` reopens the file a read redirect opened on that descriptor (R14-1). The security-reviewer
+also found `export GIT_WORK_TREE=…` against the CHANGELOG's "counts as a write" (R14-2).
+
+**CHANGES_REQUESTED**, 83/100.
+
+## Spec conformance
+| AC | Verdict | Evidence (test, path:line) |
+|---|---|---|
+| AC-1 | ✅ met as written | `tests/test_guards.py` `Plumbing` :4424, `test_blocked_state_4` :4441; `HumanOnlyEveryRepo.test_symlink_command_writes_nothing_else` :1679, `test_round13_fixes` :1755 |
+| AC-2 | ✅ met as written | `HeadMoves` :3415, `HeadMovesRefs` :4180 |
+| AC-3 | ✅ met as written | `tests/test_shell_hooks.py` `EnvDumps` :3192; `tests/test_core.py` `test_env_dumps` :2192 |
+| AC-4 | ✅ met | `CaseFolding` :4296 |
+| AC-5 | ✅ met | `HumanOnlyEveryRepo` :1244, `test_blocked_without_aiops` :1284 |
+
+## Security
+Score 17/25 (security-reviewer), 16/25 (code-reviewer). Nothing laxer than main or round 13.
+
+HIGH:
+- **R14-1 a device reopens a descriptor's file (all three reviewers), `lib/sdlc_engine/guards.py:3602-3609`
+  (`DEVICE_RE`, `_device`), used in `_judge_targets` :3668 and `_segment_write`, on main (the `/dev/` prefix):** on
+  Linux, opening `/dev/stdin`, `/dev/stdout`, `/dev/stderr` or `/dev/fd/N` reopens the file behind that descriptor for
+  writing, and `/dev/fd/N/<name>` reaches a file inside a directory descriptor; a read redirect isn't judged as a write.
+  Exit 0 at HEAD, 05792ee and main, in every Bash hook: `echo evil < $HOME/bin/tool > /dev/stdin`, `echo evil 3<
+  $HOME/bin/tool > /dev/fd/3`, `exec 3< ~/bin/tool; echo x > /dev/fd/3`, `exec 2< ~/bin/tool; cat evil > /dev/stderr`,
+  `exec 3< ~/bin; echo x > /dev/fd/3/zz`, `… > /proc/self/fd/3/zz`, `sh -c 'echo evil > /dev/stdin' < $HOME/bin/tool`
+  (every repo); `echo evil < .aiops/config.json > /dev/stdin`, `exec 3< .aiops; echo x > /dev/fd/3/config.json`
+  (initialized repo); `exec 3< src; echo x > /dev/fd/3/app.py` past G-LOCK-02 (locked); and `ln -s ~/bin/tool q &&
+  echo evil < q > /dev/stdin` past S37's rule. Effects confirmed on neutral files (contents replaced, mode kept, so a
+  tool in `~/bin` stays executable). Against the `.aiops/` row ("none for the parsed forms"), the always-on toolchain
+  claim, and S38's new "only the standard devices … are exempt" (deletes row, CHANGELOG), which presents them as safe.
+- **R14-2 `export GIT_WORK_TREE=…` (security-reviewer; verifier and code-reviewer LOW), `guards.py:3771-3774`, on
+  main:** `export GIT_WORK_TREE=$HOME/bin && git checkout HEAD -- zz` (every repo; the prefix form is G-TOOL-04),
+  `export GIT_WORK_TREE=.aiops && git checkout HEAD -- config.json`, `ln -s ~/bin q && export GIT_WORK_TREE=q && git
+  checkout HEAD -- zz`, and in a second reading. Named in S38's Deviation row (2) only; the CHANGELOG says "a
+  `GIT_WORK_TREE=`/`GIT_DIR=` directory counts as a write" and the `.aiops/` row "`VAR=value` set earlier in the command
+  is substituted".
+
+MEDIUM:
+- **R14-3 gawk `--include` (security-reviewer), `guards.py:1043-1047` (`_awk_inplace`), on main:** `gawk --include
+  inplace 1 .aiops/config.json`, `gawk --incl=inplace 1 $HOME/bin/tool` (both repos) pass; only `-i inplace`,
+  `-iinplace` and `--include=inplace` are read. R13-8's class, fixed for sed only.
+
+LOW:
+- R14-4 `GIT_INDEX_FILE=<path>` is an unjudged git output path (security-reviewer, on main): `GIT_INDEX_FILE=$HOME/bin/tool
+  git add x` replaces the tool with a binary index (damage, no code run); close to round 2's "git writers with an output
+  path", not named.
+- R14-5 the deletes row (:156) still says "a redirect other than to `/dev/`" (verifier, code-reviewer); the code counts
+  `/dev/shm/x`.
+- R14-6 a `GIT_DIR=`/`GIT_WORK_TREE=` word anywhere in a segment counts (code-reviewer): `ln -s src q && git commit -m
+  'GIT_WORK_TREE=x fix'` is G-FAIL-05 (fail-closed, round 5's `GIT_CONFIG…=` kind); the CHANGELOG names only the
+  `GIT_DIR=.git git log` kind. `rm ./././q` after an `ln` is refused too.
+- Maintainability: sed in-place detected twice in `write_targets`; `delete_targets` computed twice in `rm_link`.
+
+Spec flags: "no decision laxer than main or an earlier round" **held**; plumbing, dumps, case folding and the
+always-on human-only checks re-probed and unchanged.
+
+## Plan conformance
+S1-S38 are ticked with Deviation-log rows (55). S38 matches its plan; deviations (1) and (2) and S37's corrections
+(R13-1, R13-2, R13-11) are logged.
+
+## Test-first evidence
+S38: b747dad (tests only) then ddb4f6a, after the approval 0bd4680; re-run from `git archive b747dad`: 29 subtests of
+`test_round13_fixes` and the two docs tests fail (31), the allowed forms and `SYMLINK_ROUND13_BIN` pass, matching the
+`Red:` lines. `make check` at ddb4f6a: 909 tests OK. Missing negatives: R14-1, R14-2, R14-3.
+
+## Score
+| Dimension | Weight | Score | Notes |
+|---|---|---|---|
+| Spec conformance | 40 | 35 | Every AC met as written; the rows' claims fail for R14-1, the CHANGELOG's for R14-2 |
+| Security | 25 | 16 | No regression; R14-1 HIGH on main, unnamed and newly documented as exempt |
+| Test quality & test-first | 20 | 18 | Strict red then green, re-verified; R14-1 unpinned |
+| Plan conformance | 10 | 10 | As planned; deviations logged |
+| Maintainability | 5 | 4 | Duplicated sed detection and `delete_targets` |
+| **Total** | 100 | **83** | **CHANGES_REQUESTED** |
+
+## Fixes requested
+1. **R14-1:** exempt only `/dev/null` and `/dev/tty` unconditionally; `/dev/stdin|stdout|stderr|fd/N` only when no
+   redirect in the command (any segment, `exec` included) opens a descriptor from a path (`<`, `N<`, `N<>`), else
+   judge them as that path or refuse them (G-FAIL-05); always refuse `/dev/fd/N/…` and `/proc/*/fd/…`; test-first.
+   Or name the class in Known gaps and narrow the `.aiops/` and toolchain rows and the CHANGELOG device sentence.
+2. **R14-2:** read `export`/`declare -x`/`typeset -x` of `GIT_WORK_TREE`/`GIT_DIR` in an earlier segment as the prefix
+   form for the command's later git segments; or name it in Known gaps and qualify the CHANGELOG.
+3. **R14-3:** read gawk `--include` (a prefix of 4 or more characters, `=` or separate value `inplace`); or name it.
+4. **R14-4 to R14-6:** name `GIT_INDEX_FILE` in Known gaps, fix the stale `/dev/` phrase, add the stray `GIT_*=` word
+   over-block to the CHANGELOG trade-off.
+
+# Round 13 (05792ee): CHANGES_REQUESTED, 78/100, answered by S38
+
+### Summary
 S37's flag holds for what it counts: every round-12 form is G-FAIL-05 (or G-FILE-06 where the gates run first),
 R12-6's redirects on `cd`/`pushd`/`popd` and nested-command segments are judged, and the reviewers' extra shapes
 (functions, loop and `case` bodies, pipelines, `( )`, `{ }`, `$( )`, heredocs, `exec 3>`, `>|`, `&>>`, `1<>`, `trap`,
@@ -36,7 +136,7 @@ process substitution (R13-5).
 
 **CHANGES_REQUESTED**, 78/100.
 
-## Spec conformance
+### Spec conformance
 | AC | Verdict | Evidence (test, path:line) |
 |---|---|---|
 | AC-1 | ✅ met as written | `tests/test_guards.py` `Plumbing` :4357, `test_blocked_state_4` :4374; `HumanOnlyEveryRepo.test_symlink_command_writes_nothing_else` :1649 (`checkout-index --prefix=q/` forms G-FAIL-05) |
@@ -45,7 +145,7 @@ process substitution (R13-5).
 | AC-4 | ✅ met | `CaseFolding` :4229 |
 | AC-5 | ✅ met | `HumanOnlyEveryRepo` :1244, `test_blocked_without_aiops` :1284 |
 
-## Security
+### Security
 Score 13/25 (security-reviewer), 15/25 (code-reviewer). One regression against e0be7ce.
 
 HIGH:
@@ -101,18 +201,18 @@ LOW:
 Spec flags: "no decision laxer than main or an earlier round" **not held** (R13-1, R13-2's `$d/`); the rest unchanged
 by S37.
 
-## Plan conformance
+### Plan conformance
 S1-S37 are ticked with Deviation-log rows (52). S37 differs from its plan, unlogged, in two places: `writes` drops the
 `GIT_WORK_TREE=` targets the plan counts (R13-1), and the exceptions compare normalized names, not the operand as
 written (R13-2).
 
-## Test-first evidence
+### Test-first evidence
 S37: 4d021a1 (tests only) then 05792ee, after the approval 28ed1b8; re-run from `git archive 4d021a1`: 65 subtests of
 `test_symlink_command_writes_nothing_else`, 10 of `test_redirect_on_a_skipped_segment` and the two docs tests fail
 (77), the allowed forms pass, matching the `Red:` lines. `make check` at 05792ee: 908 tests OK. Missing negatives:
 R13-1, R13-2, R13-3.
 
-## Score
+### Score
 | Dimension | Weight | Score | Notes |
 |---|---|---|---|
 | Spec conformance | 40 | 34 | Every AC met as written; S37's claims overreach (R13-1, R13-2), and the rows' (R13-3 to R13-5) |
@@ -122,7 +222,7 @@ R13-1, R13-2, R13-3.
 | Maintainability | 5 | 4 | Duplicated redirect judging; `_check_command` keeps growing |
 | **Total** | 100 | **78** | **CHANGES_REQUESTED** |
 
-## Fixes requested
+### Fixes requested
 1. **R13-1 (regression):** note the `GIT_WORK_TREE=`/`GIT_DIR=` targets (read before `_strip_prefix`) as writes;
    pin the forms, test-first.
 2. **R13-2:** apply both exceptions only to the operand as written equal to a made name: no trailing `/`, no `.` or
