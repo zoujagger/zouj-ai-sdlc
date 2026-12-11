@@ -1518,6 +1518,10 @@ class Docs(unittest.TestCase):
         self.assertNotIn("except three spellings", arch)  # 0026 S31 (R6-2): the `.aiops/` row's list wasn't closed
         self.assertIn("- **Left open by 0026's review round 7** (for 0027)", known)  # 0026 S32: R7-3
         self.assertIn("ln -S -s", entry("Left open by 0026's review round 7"))
+        self.assertIn("- **Left open by 0026's review round 9** (for 0027)", known)  # 0026 S34: R9-2 to R9-6
+        round9 = entry("Left open by 0026's review round 9")
+        for piece in ("ln -s SRC DIR", "ln -s -S d", "ln -s q r", "git -C q", "N = 100"):
+            self.assertIn(piece, round9, piece)
         self.assertNotIn("none for Edit/Write", arch)  # 0026 S32: round 2's Windows names reach an artifact
 
         def row(start):
@@ -1533,6 +1537,7 @@ class Docs(unittest.TestCase):
         self.assertIn("ln -S -s", row("The agent deletes a protected tree"))  # 0026 S32: R7-3's exception
         for piece in ("every destination", "G-FAIL-05"):
             self.assertIn(piece, row("The agent deletes a protected tree"), piece)  # 0026 S33: the link map
+        self.assertIn("R9-3", row("The agent deletes a protected tree"))  # 0026 S34: both `ln` value forms
         aiops = row("The agent removes or rewrites `.aiops/`")
         for piece in (".AIOPS", "ADR 0005", "casefold"):
             self.assertIn(piece, aiops, piece)
@@ -1624,8 +1629,11 @@ class Docs(unittest.TestCase):
             self.assertIn(piece, section, piece)  # 0026 S31: R6-1's fix, round 6's gaps, the cd forms
         for piece in ("--strip-program", "--suf", "ln -S -s"):
             self.assertIn(piece, section, piece)  # 0026 S32: the union reading and round 7's gap
-        for piece in ("one link name", "cp -rt /tmp src/app.py", "every destination"):
-            self.assertIn(piece, section, piece)  # 0026 S33: the link map and R8-3's trade-off
+        for piece in ("one link name", "every destination"):
+            self.assertIn(piece, section, piece)  # 0026 S33: the link map
+        for piece in ("cp -rt out src/app.py", "--prefix=q/"):
+            self.assertIn(piece, section, piece)  # 0026 S34: R8-3's example in any layout, R9-1's fix
+        self.assertNotIn("cp -rt /tmp src/app.py", section)  # 0026 S34 (R9-5): held only in the tests' layout
         v041 = " ".join(log.split("## [0.4.1]", 1)[1].split("\n## [", 1)[0].split())  # 0025's release keeps its checks
         for piece in (".aiops/0025-guard-bounds-hardening/", "G-FAIL-03", "G-FAIL-05", "65,536", "1,024", "5 s",
                       "folded", "no interface change", "brace", "1 MiB", "failed git lookup", "Known gaps",

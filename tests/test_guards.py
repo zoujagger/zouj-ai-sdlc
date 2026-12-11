@@ -1460,6 +1460,13 @@ class HumanOnlyEveryRepo(RepoCase):
         "ln -s a b && ln -s b c && echo x > c",
         "ln -s src/app.py p && cat p",
     )
+    # 0026 S34 (review round 9 R9-1): gated plumbing paths are judged through the same-command link map too
+    LINK_PLUMBING = (
+        ("ln -s .aiops/0001-csv-export q && git checkout-index -f --prefix=q/ plan.md", "G-ART-08"),
+        ("ln -s .aiops q && git checkout-index -f --prefix=q/ config.json", "G-ART-08"),
+        ("ln -s .git q && git checkout-index -f --prefix=q/hooks/ pre-commit", "G-FILE-03"),
+        ("ln -s .git/hooks q && git checkout-index -f --prefix=q/ pre-commit", "G-FILE-03"),
+    )
 
     def test_link_map_is_monotone(self):
         import shutil
@@ -1494,6 +1501,16 @@ class HumanOnlyEveryRepo(RepoCase):
                 self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
                 self.assertIn("[G-ART-05]", r.stderr, cmd)
                 self.assertIn("Procedure:", r.stderr, cmd)
+        for cmd, rule in self.LINK_PLUMBING:
+            with self.subTest(cmd=cmd):
+                r = self.engine(cmd, self.root)
+                self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
+                self.assertIn(f"[{rule}]", r.stderr, cmd)
+                self.assertIn("Procedure:", r.stderr, cmd)
+        cmd = "ln -s out q && git checkout-index -f --prefix=q/ README.md"
+        with self.subTest(cmd=cmd):
+            r = self.engine(cmd, self.root)
+            self.assertEqual(r.returncode, 0, f"{cmd}: {r.stderr}")
 
 
 class ProtectedTree(RepoCase):
