@@ -881,6 +881,46 @@ command line; S10's end-to-end probes read their payloads from files in the scra
     finding that is also present on `main` goes to Known gaps for 0027, not to a round 6; only a regression against
     `main` or against an earlier round of 0026, or an AC not met as written, can return the intent to execution.
   - Covers: AC-1, AC-2, AC-3
+- [ ] **S30**: Record review round 5's findings as Known gaps for 0027 and narrow the docs to what 0026 blocks (round-5
+  rule: every round 5 finding is also on `main` or in an earlier round, and every AC is met as written, so docs only,
+  no code change).
+  - Files:
+    - `docs/architecture.md` (modify): Known gaps, a new entry "Left open by 0026's review round 5" (for 0027):
+      R5-1 `-c include.path=<file>`, `--config-env=include.path=V`, `includeIf.*`, and `HOME=` / `XDG_CONFIG_HOME=`
+      on a git command, which hand git a refspec that moves main (also named under "Git config keys and variables");
+      R5-2 an exclusion-only pathspec (`':!src'`, `':^x'`, `':(exclude)x'`), which git reads as the whole tree (also
+      under round 2's whole-tree pathspecs, M-7); R5-3 `cd $(…)`, `` cd `…` ``, `pushd $(…)` and
+      `GIT_WORK_TREE=$(…)` / `GIT_DIR=$(…)`, after which relative write targets are judged in the wrong directory
+      (`.aiops/` in a gated repo, `~/bin` in every repo); R5-4 an abbreviated `--target-directory`
+      (`cp --target-dir ~/bin x`, `install`, `ln`) in every repo; R5-5 a backslash in a git path word
+      (`'\.aiops/config.json'`), a glob character to git but not to the guard; R5-6 an `((` or `$[` earlier in a
+      command, after which a quoted heredoc body is read as commands and an apostrophe there hides a dump
+      (`_Docs.keep_from`); R5-7 `tar -C $HOME` (`-C$HOME`, `--directory=$HOME`), unexpanded where `-C ~` is
+      refused; R5-8 `GIT_CONFIG_*` set without a `NAME=` word (`${GIT_CONFIG_COUNT:=1}`, `printf -v`); and the
+      LOWs: S27's `worktree add` refusal sidestepped in two steps (`--detach`, then `git -C <dir> switch main`;
+      `worktree add <dir> -` and `@{-1}` unresolved), the false blocks on a word holding `GIT_CONFIG…=` anywhere in
+      the segment (`git commit -m 'GIT_CONFIG_COUNT=2 was the bug'`, `grep -rn GIT_CONFIG= src`; G-FILE-06), on
+      `git restore --staged :/` (G-ART-08), the substituted word named `'$'` in G-ART-08's message, the corpus test's
+      dependence on the `TMPDIR` length, and `tests/protected_oracle.py`'s DeprecationWarning. The threat-model rows
+      narrowed to match: the `.aiops/` row's residual no longer reads "none for the parsed forms" without naming R5-2,
+      R5-3 and R5-5; the deletes row names R5-1 beside the S27 forms; the static-parsing row names `cd $(…)`.
+    - `CHANGELOG.md` (modify) `## [0.4.2]`, "Review round 4 fixes": the `GIT_CONFIG_*` bullet says "set by a
+      `NAME=` word on a git command" and names `include.path` and `HOME`/`XDG_CONFIG_HOME` as open; the gated path
+      words bullet says which globs are read (`*`, `?`, `[`) and names exclusion-only pathspecs and `\` as open, and
+      `git -C $(…)` as refused while a `cd $(…)` before the command isn't; the `cp -…t` bullet names the
+      abbreviated `--target-directory` and `tar -C $HOME` as open; the leftovers list adds round 5's findings and the
+      `GIT_CONFIG…=` false block.
+    - `tests/test_cli.py` (modify) `Docs.test_docs_describe_0026` names `Left open by 0026's review round 5`,
+      `include.path`, `XDG_CONFIG_HOME`, `':!src'`, `cd $(`, `--target-dir`, `'\.aiops/config.json'`, `keep_from`,
+      `-C $HOME` and `GIT_CONFIG_COUNT=2`; `Docs.test_changelog_has_the_release` names `include.path`,
+      `exclusion-only`, `--target-dir` and `cd $(`.
+  - Test first: the docs and changelog tests fail on the missing words.
+  - Then: `make check`, `make validate`, `sdlc validate 0026`; the Deviation log records the results; review round
+    6. **Rule for round 6**, as for round 5: a finding also present on `main` or in an earlier round of 0026 and
+    named in Known gaps doesn't return the intent to execution; a regression, an AC not met as written, or a claim
+    in the docs the code doesn't hold does. If nothing of the latter kind is found, round 6 records PASS and writes
+    `pr.md`.
+  - Covers: AC-1, AC-2, AC-3
 
 ## Risks
 | Risk | Likelihood | Impact | Mitigation |
