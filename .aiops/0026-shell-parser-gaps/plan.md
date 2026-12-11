@@ -1051,6 +1051,57 @@ command line; S10's end-to-end probes read their payloads from files in the scra
     doesn't return the intent to execution; a regression, an AC not met as written, or a claim in the docs the code
     doesn't hold does. If nothing of the latter kind is found, round 9 records PASS and writes `pr.md`.
   - Covers: AC-1
+- [ ] **S34**: Judge gated plumbing paths through the same-command link map (review round 9: R9-1), and narrow the
+  docs to what the link map models (R9-2 to R9-6).
+  - Files:
+    - `tests/test_guards.py` (modify) `HumanOnlyEveryRepo.test_link_map_is_monotone`: a new tuple
+      `LINK_PLUMBING`, blocked in the initialized repo, each with its rule id and `Procedure:`: `ln -s
+      .aiops/0001-csv-export q && git checkout-index -f --prefix=q/ plan.md` (G-ART-08), `ln -s .aiops q && git
+      checkout-index -f --prefix=q/ config.json` (G-ART-08), `ln -s .git q && git checkout-index -f --prefix=q/hooks/
+      pre-commit` (G-FILE-03), `ln -s .git/hooks q && git checkout-index -f --prefix=q/ pre-commit` (G-FILE-03).
+      Still allowed: `ln -s out q && git checkout-index -f --prefix=q/ README.md`. The guard is only asked for its
+      decision: nothing here is run.
+    - `lib/sdlc_engine/guards.py` (modify) the gated plumbing check (:4111): `plumbing_rels` take each of
+      `_plumbing_targets`' paths through `_via_links_all(p, top, links)`, as `ci_targets` already do (:3929-3939),
+      so `_tree_write_problem`, `_unexpanded_problem` and the lock check (:4141) judge the path as written and
+      through every destination. No other code change; R9-2 to R9-6 stay as they are.
+    - `docs/architecture.md` (modify):
+      - The deletes row's "symlinks made in the same command (…) … are seen through or refused" is narrowed to what
+        the link map models: a link named by `-t DIR` or by its last operand, resolved from the current directory
+        when it is made, every destination kept; and its "option values" exception names both `ln` value forms
+        (R7-3's value read as `-s`, R9-3's value read as the source).
+      - Known gaps, a new entry "Left open by 0026's review round 9" (for 0027), all also on main:
+        - R9-2: `ln -s SRC DIR` into an existing directory, where `ln` makes `DIR/basename(SRC)` and resolves a
+          relative SRC from inside DIR (`ln -s ../.aiops/config.json d && echo pwn > d/config.json`, `ln -s ../.aiops
+          d && rm -rf d/.aiops/0001-csv-export`), and a link name under an earlier link (`ln -s sub q && ln -s
+          ../.aiops/config.json q/c && echo pwn > sub/c`);
+        - R9-3: an `ln -S`/`--suffix` value read as the link's source (`ln -s -S d ../.aiops/config.json
+          d/config.json; echo pwn > d/config.json`, `ln -s -S x ~/bin/zz p; echo pwn > p`);
+        - R9-4: a reverse-order chain (`ln -s q r && ln -s .aiops q && echo x > r/config.json`: a chain resolves
+          only when a link is made), a self-link (`ln -s . q && echo x > q/q/.aiops/config.json`: the rewrite is one
+          pass), and `git -C <link>` (`ln -s .aiops q && git -C q rm -r 0001-csv-export`);
+        - R9-6: each later path is judged once per destination its link was given, so relinking one name N times
+          costs N per target (`ln -sf a0 q; … ln -sf aN q; echo x > q/y`: about 3 s at N = 100), and G-FAIL-03
+          blocks it at the 5 s deadline from about N = 300: fail-closed, not an everyday shape.
+      - The Known-gaps lead says rounds 1 to 9 and "the last nine".
+    - `CHANGELOG.md` (modify) `## [0.4.2]`: R8-3's example no longer depends on the test layout: with main's reading
+      kept, the last operand of `cp -rt DIR … src` is judged as a written path again, as on main, so `cp -rt out
+      src/app.py` is G-LOCK-02 under the read-only lock (rounds 4 to 7 allowed it); the S34 fix (`checkout-index
+      --prefix` through a link made in the command is judged); the leftovers name round 9's gaps and R9-6's cost.
+    - `.aiops/0026-shell-parser-gaps/plan.md` (modify) the S33 Deviation-log row's R8-3 example is corrected the same
+      way, in a new row (the old row stays as written).
+    - `tests/test_cli.py` (modify) `Docs.test_docs_describe_0026` names `Left open by 0026's review round 9`,
+      `ln -s SRC DIR`, `ln -s -S d`, `ln -s q r`, `git -C q` and `N = 100` in the new entry, and `R9-3` in the deletes
+      row; `Docs.test_changelog_has_the_release` names `cp -rt out src/app.py` and `--prefix=q/`, and checks that
+      `cp -rt /tmp src/app.py` no longer appears.
+  - Test first: `LINK_PLUMBING`'s four forms fail (they exit 0 at 205c5b3); the docs and changelog tests fail on the
+    missing words and on the old example.
+  - Then: `make check`, `make validate`, `sdlc validate 0026`, results in the Deviation log; review round 10. **Rule
+    for round 10**, as for rounds 5 to 9: a finding also present on `main` or in an earlier round of 0026 and named
+    in Known gaps doesn't return the intent to execution; a regression, an AC not met as written, or a claim in the
+    docs the code doesn't hold does. If nothing of the latter kind is found, round 10 records PASS and writes
+    `pr.md`.
+  - Covers: AC-1
 
 ## Risks
 | Risk | Likelihood | Impact | Mitigation |
