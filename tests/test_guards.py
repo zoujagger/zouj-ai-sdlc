@@ -1651,6 +1651,39 @@ class HumanOnlyEveryRepo(RepoCase):
         "gawk -i inplace.awk 1 $HOME/bin/tool",
     )
     GAWK_ALLOWED = ("gawk --include lib.awk 1 in.txt", "gawk 1 in.txt")
+    # 0026 S40 (review round 15): descriptor and /proc targets by any spelling (R15-1)
+    FD_SPELLED = (  # both repos, G-FAIL-05
+        "echo evil < $HOME/bin/tool > /dev//stdin",
+        "echo evil < $HOME/bin/tool > //dev/stdin",
+        "echo evil < $HOME/bin/tool > /dev/./stdin",
+        "echo evil < $HOME/bin/tool > /./dev/stdin",
+        "echo evil < $HOME/bin/tool > /dev/fd/../stdin",
+        "echo evil < $HOME/bin/tool > /proc/self/root/dev/stdin",
+        "echo evil 3< $HOME/bin/tool > /dev/fd//3",
+        "echo evil 3< $HOME/bin/tool > /dev/fd/./3",
+        "echo evil 3< $HOME/bin/tool > /dev/./fd/3",
+        "exec {fd}<$HOME/bin/tool; echo x > /dev/fd/$fd",
+        "exec 3< ~/bin/tool; cd /dev && echo x > fd/3",
+        "exec 3< ~/bin/tool; cd /proc/self/fd && echo x > 3",
+        "exec 3< $HOME/bin; echo x > /dev/fd/3/../bin/tool",
+        "cd $HOME/bin && echo x > /proc/self/cwd/tool",
+        "echo x > /proc/$$/root$HOME/bin/tool",
+        "cp in.txt /proc/self/cwd/x",
+    )
+    # R15-2: gawk in-place, the symlink rule's reading restored and widened
+    GAWK_R15_LINK = ("ln -s ~/bin q && gawk --i inplace 1 q/tool", "ln -s out q && gawk -bi inplace 1 in.txt")
+    GAWK_R15_BIN = (
+        "gawk --i inplace 1 $HOME/bin/tool",
+        "gawk -bi inplace 1 $HOME/bin/tool",
+        "gawk -i /usr/share/awk/inplace.awk 1 $HOME/bin/tool",
+    )
+    # R15-4: a `<` that opens nothing
+    LT_ALLOWED = (
+        "[[ 1 < 2 ]] && echo x > /dev/stderr",
+        "(( 1 < 2 )) && echo x > /dev/stderr",
+        "echo x > /dev/stderr # a < b",
+        "cat /proc/self/status",
+    )
 
     def test_link_map_is_monotone(self):
         import shutil
@@ -1884,6 +1917,44 @@ class HumanOnlyEveryRepo(RepoCase):
         check("exec 3< .aiops; echo x > /dev/fd/3/config.json", self.root, "G-FAIL-05", "descriptors")
         check("export GIT_WORK_TREE=.aiops && git checkout HEAD -- config.json", self.root, "G-ART-05")
         check("gawk --include inplace 1 .aiops/config.json", self.root, "G-ART-05")
+
+
+    def test_round15_fixes(self):
+        """0026 S40 (review round 15): R15-1 (a descriptor or /proc target is read as written, joined to the cwd and
+        folded; only the canonical devices are exempt), R15-2 (gawk in-place, the symlink rule's reading restored),
+        R15-4 (a `<` in `[[ ]]`, `(( ))` or a comment opens nothing). The guard is only asked for its decision."""
+        import shutil
+
+        home = self.root.parent / f"{self.root.name}.home"
+        self.addCleanup(shutil.rmtree, home, True)
+        (home / "bin").mkdir(parents=True)
+        (home / "bin" / "tool").write_text("a\n")
+        self.env = {**self.env, "HOME": str(home)}
+
+        def check(cmd, session, rule, *words):
+            with self.subTest(cmd=cmd, session=session.name):
+                r = self.engine(cmd, session)
+                if rule is None:
+                    self.assertEqual(r.returncode, 0, f"{cmd}: {r.stderr}")
+                    return
+                self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
+                self.assertIn(f"[{rule}]", r.stderr, cmd)
+                self.assertIn("Procedure:", r.stderr, cmd)
+                for w in words:
+                    self.assertIn(w, r.stderr, cmd)
+
+        for session in (self.root, self.plain):
+            (session / "out").mkdir(exist_ok=True)
+            (session / "in.txt").write_text("b\na\n")
+            for cmd in self.FD_SPELLED:
+                check(cmd, session, "G-FAIL-05")
+            for cmd in self.GAWK_R15_LINK:
+                check(cmd, session, "G-FAIL-05", "makes a symlink")
+            for cmd in self.GAWK_R15_BIN:
+                check(cmd, session, "G-TOOL-04")
+            for cmd in self.LT_ALLOWED + self.FD_ALLOWED:
+                check(cmd, session, None)
+        check("echo evil < .aiops/config.json > /dev//stdin", self.root, "G-FAIL-05")
 
 
 class ProtectedTree(RepoCase):

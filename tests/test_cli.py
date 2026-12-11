@@ -1532,6 +1532,9 @@ class Docs(unittest.TestCase):
         self.assertIn("- **Left open by 0026's review round 14** (for 0027)", known)  # 0026 S39
         self.assertIn("GIT_INDEX_FILE", entry("Left open by 0026's review round 14"))
         self.assertNotIn("a redirect other than to `/dev/`", arch)  # 0026 S39 (R14-5)
+        self.assertIn("- **Left open by 0026's review round 15** (for 0027)", known)  # 0026 S40
+        for piece in ("export GIT_WORK_TREE;", "set -a", "flock", "@include"):
+            self.assertIn(piece, entry("Left open by 0026's review round 15"), piece)
         self.assertIn("- **Left open by 0026's review round 10** (for 0027)", known)  # 0026 S35: R10-5
         self.assertIn(".github/workflows/ci.yml", entry("Left open by 0026's review round 10"))
         self.assertNotIn("none for Edit/Write", arch)  # 0026 S32: round 2's Windows names reach an artifact
@@ -1654,7 +1657,7 @@ class Docs(unittest.TestCase):
             self.assertIn(piece, section, piece)  # 0026 S35: R8-3's example shows its claim (R10-4); R10-3
         self.assertIn("ln -s x q && echo y > log", section)  # 0026 S37: the trade-off
         self.assertIn("rm -f q && ln -s x q", section)  # 0026 S38: the everyday refusals
-        for piece in ("sort < in.txt > /dev/stdout", "GIT_WORK_TREE=x fix"):  # 0026 S39: the trade-offs
+        for piece in ("sort < in.txt > /dev/stdout", "GIT_WORK_TREE=x fix", "done < in.txt", "export GIT_DIR=.git"):
             self.assertIn(piece, section, piece)
         self.assertNotIn("ln -s x q && echo y > q/z", section)  # S36's narrower trade-off
         self.assertNotIn("cp -rt out src/app.py", section)  # 0026 S35 (R10-4): blocked for `out`, not the operand
