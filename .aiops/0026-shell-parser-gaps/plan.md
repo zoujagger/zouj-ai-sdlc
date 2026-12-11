@@ -1007,6 +1007,50 @@ command line; S10's end-to-end probes read their payloads from files in the scra
     Known gaps doesn't return the intent to execution; a regression, an AC not met as written, or a claim in the docs
     the code doesn't hold does. If nothing of the latter kind is found, round 8 records PASS and writes `pr.md`.
   - Covers: AC-1
+- [ ] **S33**: Make the same-command link map monotone (review round 8: R8-1, R8-4, R8-2), and log R8-3.
+  - Files:
+    - `tests/test_guards.py` (modify) `HumanOnlyEveryRepo`: a new `test_link_map_is_monotone`, with the fake `HOME`
+      and an external directory `{ext}` beside the repos (nothing is run: the guard is only asked for its decision).
+      Blocked, each with its rule id and `Procedure:`:
+      - one `ln` naming two destinations for one link name, G-FAIL-05 in both repos: `ln -st d
+        ../.aiops/config.json d/config.json/x/..; echo pwn > d/config.json` (R8-1), `ln -st d ~/bin/zz d/zz/x/..;
+        echo pwn > d/zz` (R8-1), `ln -s -t d ../.aiops/config.json d/config.json/.; echo pwn > d/config.json` and
+        the `d/./config.json`, `./d/config.json`, `d//config.json` spellings (R8-4);
+      - a link remade by a later segment, G-ART-05 in the initialized repo: `ln -s .aiops q && ln -s --suf -vt .
+        {ext}/q && rm -rf q/0001-csv-export`, `ln -s ../.aiops X/q && ln -s --suf -vt X {ext}/q && echo x >
+        X/q/config.json` and `… && rm -rf X/q` (R8-1, with `X/` made first).
+      Still allowed in both repos: `ln -s ../x y`, `ln -sf ../x y`, `ln -st out a b`, `ln -s --suf -vt out x`,
+      `ln -s a b && ln -s b c && echo x > c`, `ln -s src/app.py p && cat p`.
+    - `lib/sdlc_engine/guards.py` (modify):
+      - The link map (`links`, `pending_links`, `check_bash` :3608, :3667-3686, :3870-3871) maps each link name to
+        a **set** of destinations: a segment's pairs from both readings and every source are added, never assigned,
+        and `links` merges `pending_links` by union, so no later pair can replace an earlier one.
+      - `_via_links` (:3142) becomes `_via_links_all(target, cwd, links)`, which returns the target as written plus
+        its rewrite through **every** destination of every link it is under (chains included, each candidate once);
+        every caller (:1907, :1920, :3686, :3789, :3822, :3831, :3909, :3912) judges each candidate.
+      - An `ln` segment whose pairs give one link name two different destinations (from its two readings or from
+        two sources) is refused with G-FAIL-05 ("`ln` names two destinations for one link name"; procedure: make one
+        link per `ln` call with an explicit link name). Real `ln` refuses the second link too ("will not overwrite
+        just-created").
+    - `defaults/rules.md` (modify) G-FAIL-05's "Why" names the `ln` refusal.
+    - `docs/architecture.md` (modify): the deletes row's "symlinks made in the same command" says a link keeps every
+      destination given to it in the command and a later path is judged through each, and that an `ln` giving one
+      link name two destinations is refused (G-FAIL-05).
+    - `CHANGELOG.md` (modify) `## [0.4.2]`: under the S31/S32 clause, the link map keeps every destination (S33),
+      and an `ln` with two destinations for one link name is G-FAIL-05; R8-3's trade-off: with main's reading kept,
+      the last operand of `cp -rt DIR … src` is judged as a target again, as on main (`cp -rt /tmp src/app.py` is
+      G-TOOL-04, copying a locked file out under the lock is refused), which rounds 4 to 7 allowed.
+    - `tests/test_cli.py` (modify) `Docs.test_docs_describe_0026` names `every destination` in the deletes row;
+      `Docs.test_changelog_has_the_release` names `one link name` and `cp -rt /tmp src/app.py`.
+    - `tests/test_rules.py` (modify, if G-FAIL-05's documentation test reads the section): the `ln` refusal named.
+  - Test first: `test_link_map_is_monotone` fails (the blocked forms exit 0 at 340f5cd); the docs and changelog
+    tests fail on the missing words.
+  - Then: `make check`, `make validate`, `sdlc validate 0026`, results in the Deviation log (with R8-3's
+    trade-off, the last operand of `cp -rt DIR … src` judged as on main); review round 9. **Rule for round 9**, as
+    for rounds 5 to 8: a finding also present on `main` or in an earlier round of 0026 and named in Known gaps
+    doesn't return the intent to execution; a regression, an AC not met as written, or a claim in the docs the code
+    doesn't hold does. If nothing of the latter kind is found, round 9 records PASS and writes `pr.md`.
+  - Covers: AC-1
 
 ## Risks
 | Risk | Likelihood | Impact | Mitigation |
