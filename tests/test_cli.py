@@ -1522,6 +1522,10 @@ class Docs(unittest.TestCase):
         round9 = entry("Left open by 0026's review round 9")
         for piece in ("ln -s SRC DIR", "ln -s -S d", "ln -s q r", "git -C q", "N = 100"):
             self.assertIn(piece, round9, piece)
+        self.assertIn("- **Left open by 0026's review round 10** (for 0027)", known)  # 0026 S35: R10-5
+        self.assertIn(".github/workflows/ci.yml", entry("Left open by 0026's review round 10"))
+        for piece in ("ln -r", "nested"):
+            self.assertIn(piece, row("The agent deletes a protected tree"), piece)  # 0026 S35: R10-3, R10-2
         self.assertNotIn("none for Edit/Write", arch)  # 0026 S32: round 2's Windows names reach an artifact
 
         def row(start):
@@ -1631,8 +1635,10 @@ class Docs(unittest.TestCase):
             self.assertIn(piece, section, piece)  # 0026 S32: the union reading and round 7's gap
         for piece in ("one link name", "every destination"):
             self.assertIn(piece, section, piece)  # 0026 S33: the link map
-        for piece in ("cp -rt out src/app.py", "--prefix=q/"):
-            self.assertIn(piece, section, piece)  # 0026 S34: R8-3's example in any layout, R9-1's fix
+        self.assertIn("--prefix=q/", section)  # 0026 S34: R9-1's fix
+        for piece in ("cp -rt out .aiops/config.json", "--relative"):
+            self.assertIn(piece, section, piece)  # 0026 S35: R8-3's example shows its claim (R10-4); R10-3
+        self.assertNotIn("cp -rt out src/app.py", section)  # 0026 S35 (R10-4): blocked for `out`, not the operand
         self.assertNotIn("cp -rt /tmp src/app.py", section)  # 0026 S34 (R9-5): held only in the tests' layout
         v041 = " ".join(log.split("## [0.4.1]", 1)[1].split("\n## [", 1)[0].split())  # 0025's release keeps its checks
         for piece in (".aiops/0025-guard-bounds-hardening/", "G-FAIL-03", "G-FAIL-05", "65,536", "1,024", "5 s",

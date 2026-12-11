@@ -1467,6 +1467,36 @@ class HumanOnlyEveryRepo(RepoCase):
         ("ln -s .git q && git checkout-index -f --prefix=q/hooks/ pre-commit", "G-FILE-03"),
         ("ln -s .git/hooks q && git checkout-index -f --prefix=q/ pre-commit", "G-FILE-03"),
     )
+    # 0026 S35 (review round 10): brace words on plumbing (R10-1), `ln -r` sources (R10-3), nested readings (R10-2)
+    LINK_BRACES = (
+        "ln -s .aiops q && git checkout-index -f --prefix=q/ {config.json,x}",
+        "ln -s .aiops q && git checkout-index -f --prefix=q/ {0001-csv-export/plan.md,x}",
+        "ln -s .aiops q && git checkout-index -f --prefix={r,q}/ config.json",
+    )
+    LINK_RELATIVE_AIOPS = (
+        "ln -sr .aiops sub/q && echo pwn > sub/q/config.json",
+        "ln -s --relative .aiops sub/q && rm -rf sub/q/0001-csv-export",
+        "ln -sr -t sub .aiops && rm -rf sub/.aiops/0001-csv-export",
+    )
+    LINK_NESTED_AIOPS = (
+        ("ln -s .git q && git -c alias.ci=checkout-index ci -f --prefix=q/hooks/ pre-commit", "G-FILE-03"),
+        ("ln -s .aiops q && git -c alias.ci=checkout-index ci -f --prefix=q/ config.json", "G-ART-08"),
+        ("ln -s .git q && sh -c 'git checkout-index -f --prefix=q/hooks/ pre-commit'", "G-FILE-03"),
+        ("ln -s .aiops q && bash -c 'echo x > q/config.json'", "G-ART-05"),
+        ("ln -s .aiops q && eval rm -rf q/0001-csv-export", "G-ART-05"),
+        ("ln -s .aiops q && timeout 5 sh -c 'rm -rf q/0001-csv-export'", "G-ART-05"),
+        ("bash -c 'ln -s .aiops q' && echo x > q/config.json", "G-ART-05"),
+    )
+    LINK_NESTED_BIN = (
+        "ln -s ~/bin q && bash -c 'echo x > q/zz'",
+        "ln -s ~/bin q && eval 'cp README.md q/zz'",
+        "sh -c 'ln -s ~/bin q' && echo x > q/zz",
+    )
+    LINK_NESTED_ALLOWED = (
+        "ln -sr src/app.py sub/a && cat sub/a",
+        "ln -s out q && bash -c 'echo x > q/y'",
+        "bash -c 'ln -s out q' && echo x > q/y",
+    )
 
     def test_link_map_is_monotone(self):
         import shutil
@@ -1508,6 +1538,47 @@ class HumanOnlyEveryRepo(RepoCase):
                 self.assertIn(f"[{rule}]", r.stderr, cmd)
                 self.assertIn("Procedure:", r.stderr, cmd)
         cmd = "ln -s out q && git checkout-index -f --prefix=q/ README.md"
+        with self.subTest(cmd=cmd):
+            r = self.engine(cmd, self.root)
+            self.assertEqual(r.returncode, 0, f"{cmd}: {r.stderr}")
+
+    def test_link_map_reaches_nested_readings(self):
+        """0026 S35 (review round 10): a brace word on plumbing is judged through a same-command link (R10-1), an
+        `ln -r` source is read from the current directory (R10-3), and nested readings share the link map both ways
+        (R10-2). The guard is only asked for its decision: nothing is run."""
+        import shutil
+
+        home = self.root.parent / f"{self.root.name}.home"
+        self.addCleanup(shutil.rmtree, home, True)
+        (home / "bin").mkdir(parents=True)
+        self.env = {**self.env, "HOME": str(home)}
+        for repo in (self.root, self.plain):
+            for d in ("sub", "out", "src"):
+                (repo / d).mkdir(exist_ok=True)
+
+        def blocked(cmd, session, rule):
+            with self.subTest(cmd=cmd, session=session.name):
+                r = self.engine(cmd, session)
+                self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
+                self.assertIn(f"[{rule}]", r.stderr, cmd)
+                self.assertIn("Procedure:", r.stderr, cmd)
+
+        for cmd in self.LINK_BRACES:
+            blocked(cmd, self.root, "G-ART-08")
+        for cmd in self.LINK_RELATIVE_AIOPS:
+            blocked(cmd, self.root, "G-ART-05")
+        for cmd, rule in self.LINK_NESTED_AIOPS:
+            blocked(cmd, self.root, rule)
+        for session in (self.root, self.plain):
+            rel = os.path.relpath(home / "bin", session)  # relative to the repo: right only when read from the cwd
+            blocked(f"ln -sr {rel} sub/b && echo pwn > sub/b/evil", session, "G-TOOL-04")
+            for cmd in self.LINK_NESTED_BIN:
+                blocked(cmd, session, "G-TOOL-04")
+            for cmd in self.LINK_NESTED_ALLOWED:
+                with self.subTest(cmd=cmd, session=session.name):
+                    r = self.engine(cmd, session)
+                    self.assertEqual(r.returncode, 0, f"{cmd}: {r.stderr}")
+        cmd = "ln -s out q && git -c alias.ci=checkout-index ci -f --prefix=q/ README.md"
         with self.subTest(cmd=cmd):
             r = self.engine(cmd, self.root)
             self.assertEqual(r.returncode, 0, f"{cmd}: {r.stderr}")
