@@ -1457,7 +1457,6 @@ class HumanOnlyEveryRepo(RepoCase):
         "ln -sf ../x y",
         "ln -st out a b",
         "ln -s --suf -vt out x",
-        "ln -s a b && ln -s b c && echo x > c",
         "ln -s src/app.py p && cat p",
     )
     # 0026 S34 (review round 9 R9-1): gated plumbing paths are judged through the same-command link map too
@@ -1492,10 +1491,42 @@ class HumanOnlyEveryRepo(RepoCase):
         "ln -s ~/bin q && eval 'cp README.md q/zz'",
         "sh -c 'ln -s ~/bin q' && echo x > q/zz",
     )
-    LINK_NESTED_ALLOWED = (
-        "ln -sr src/app.py sub/a && cat sub/a",
+    LINK_NESTED_ALLOWED = ("ln -sr src/app.py sub/a && cat sub/a",)
+    # 0026 S36 (review round 11, S35's stopping rule): a later write or delete through a link the command made
+    MADE_LINK_R11 = (
+        "ln -s .aiops q && bash -c 'd=q/config.json; (d=out); echo x > $d'",
+        "ln -s .aiops q && eval 'd=q/0001-csv-export; (d=out); rm -rf $d'",
+        "ln -s .git q && sh -c 'd=q/hooks/pre-commit; (d=out); cp README.md $d'",
+        "ln -s .aiops q && git -c 'alias.x=!d=q/config.json; (d=out); echo x > $d' x",
+        """ln -s .aiops q && bash -c 'echo "$(echo " #")"; rm -rf q/0001-csv-export'""",
+        "bash -c 'd=.aiops; (d=out); ln -s $d q' && echo x > q/config.json",
+    )
+    MADE_LINK_R11_BIN = (
+        "ln -s ~/bin q && bash -c 'd=q/zz; (d=out); echo x > $d'",
+        "bash -c 'd=~/bin; (d=out); ln -s $d q' && echo x > q/zz",
+        "ln -s -S x ~/bin/zz p; echo pwn > p",
+    )
+    MADE_LINK_ROUND9 = (
+        "ln -s ../.aiops/config.json d && echo pwn > d/config.json",
+        "ln -s ../.aiops d && rm -rf d/.aiops/0001-csv-export",
+        "ln -s sub q && ln -s ../.aiops/config.json q/c && echo pwn > sub/c",
+        "ln -s -S d ../.aiops/config.json d/config.json; echo pwn > d/config.json",
+        "ln -s q r && ln -s .aiops q && echo x > r/config.json",
+        "ln -s . q && echo x > q/q/.aiops/config.json",
+    )
+    MADE_LINK_FLIPPED = (  # allowed until S36: each writes through a link the command made
+        "ln -s a b && ln -s b c && echo x > c",
         "ln -s out q && bash -c 'echo x > q/y'",
         "bash -c 'ln -s out q' && echo x > q/y",
+        "ln -s out q && git checkout-index -f --prefix=q/ README.md",
+        "ln -s out q && git -c alias.ci=checkout-index ci -f --prefix=q/ README.md",
+    )
+    MADE_LINK_ALLOWED = (
+        "ln -s out q && rm q",
+        "ln -s out q && cat q/x",
+        "ln -sr src/app.py sub/a && cat sub/a",
+        "ln -s out q && ln -sfn src q",
+        "ln -s out q; echo x > out/y",
     )
 
     def test_link_map_is_monotone(self):
@@ -1537,10 +1568,6 @@ class HumanOnlyEveryRepo(RepoCase):
                 self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
                 self.assertIn(f"[{rule}]", r.stderr, cmd)
                 self.assertIn("Procedure:", r.stderr, cmd)
-        cmd = "ln -s out q && git checkout-index -f --prefix=q/ README.md"
-        with self.subTest(cmd=cmd):
-            r = self.engine(cmd, self.root)
-            self.assertEqual(r.returncode, 0, f"{cmd}: {r.stderr}")
 
     def test_link_map_reaches_nested_readings(self):
         """0026 S35 (review round 10): a brace word on plumbing is judged through a same-command link (R10-1), an
@@ -1578,10 +1605,39 @@ class HumanOnlyEveryRepo(RepoCase):
                 with self.subTest(cmd=cmd, session=session.name):
                     r = self.engine(cmd, session)
                     self.assertEqual(r.returncode, 0, f"{cmd}: {r.stderr}")
-        cmd = "ln -s out q && git -c alias.ci=checkout-index ci -f --prefix=q/ README.md"
-        with self.subTest(cmd=cmd):
-            r = self.engine(cmd, self.root)
-            self.assertEqual(r.returncode, 0, f"{cmd}: {r.stderr}")
+
+    def test_write_through_a_made_link(self):
+        """0026 S36 (review round 11, S35's stopping rule): a later write or delete at or under a link name the
+        command makes, in any reading (nested and second readings included), is G-FAIL-05 when nothing else blocks
+        it; deleting the link itself, remaking it with -n, reading through it and other writes stay allowed. The guard
+        is only asked for its decision: nothing is run."""
+        import shutil
+
+        home = self.root.parent / f"{self.root.name}.home"
+        self.addCleanup(shutil.rmtree, home, True)
+        (home / "bin").mkdir(parents=True)
+        self.env = {**self.env, "HOME": str(home)}
+        for repo in (self.root, self.plain):
+            for d in ("sub", "out", "src", "d"):
+                (repo / d).mkdir(exist_ok=True)
+
+        def blocked(cmd, session):
+            with self.subTest(cmd=cmd, session=session.name):
+                r = self.engine(cmd, session)
+                self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
+                self.assertIn("[G-FAIL-05]", r.stderr, cmd)
+                self.assertIn("writes through a link it made", r.stderr, cmd)
+                self.assertIn("Procedure:", r.stderr, cmd)
+
+        for cmd in self.MADE_LINK_R11 + self.MADE_LINK_ROUND9 + self.MADE_LINK_FLIPPED:
+            blocked(cmd, self.root)
+        for session in (self.root, self.plain):
+            for cmd in self.MADE_LINK_R11_BIN + self.MADE_LINK_FLIPPED[:3]:
+                blocked(cmd, session)
+            for cmd in self.MADE_LINK_ALLOWED:
+                with self.subTest(cmd=cmd, session=session.name):
+                    r = self.engine(cmd, session)
+                    self.assertEqual(r.returncode, 0, f"{cmd}: {r.stderr}")
 
 
 class ProtectedTree(RepoCase):

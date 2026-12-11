@@ -1520,8 +1520,12 @@ class Docs(unittest.TestCase):
         self.assertIn("ln -S -s", entry("Left open by 0026's review round 7"))
         self.assertIn("- **Left open by 0026's review round 9** (for 0027)", known)  # 0026 S34: R9-2 to R9-6
         round9 = entry("Left open by 0026's review round 9")
-        for piece in ("ln -s SRC DIR", "ln -s -S d", "ln -s q r", "git -C q", "N = 100"):
+        for piece in ("git -C q", "N = 100"):
             self.assertIn(piece, round9, piece)
+        self.assertNotIn("ln -s SRC DIR", round9)  # 0026 S36: refused by the made-link rule
+        self.assertIn("- **Left open by 0026's review round 11** (for 0027)", known)  # 0026 S36: R11-2
+        for piece in ("watch -n1", "parallel"):
+            self.assertIn(piece, entry("Left open by 0026's review round 11"), piece)
         self.assertIn("- **Left open by 0026's review round 10** (for 0027)", known)  # 0026 S35: R10-5
         self.assertIn(".github/workflows/ci.yml", entry("Left open by 0026's review round 10"))
         self.assertNotIn("none for Edit/Write", arch)  # 0026 S32: round 2's Windows names reach an artifact
@@ -1542,6 +1546,8 @@ class Docs(unittest.TestCase):
         self.assertIn("R9-3", row("The agent deletes a protected tree"))  # 0026 S34: both `ln` value forms
         for piece in ("ln -r", "nested"):
             self.assertIn(piece, row("The agent deletes a protected tree"), piece)  # 0026 S35: R10-3, R10-2
+        self.assertIn("a link name the command makes", row("The agent deletes a protected tree"))  # 0026 S36
+        self.assertNotIn("`watch`", row("The agent deletes a protected tree"))  # 0026 S36 (R11-2)
         aiops = row("The agent removes or rewrites `.aiops/`")
         for piece in (".AIOPS", "ADR 0005", "casefold"):
             self.assertIn(piece, aiops, piece)
@@ -1589,6 +1595,7 @@ class Docs(unittest.TestCase):
         for piece in ("plumbing", "update-index", "read-tree -u"):
             self.assertIn(piece, section("G-ART-08"), piece)
         self.assertIn("one link name", section("G-FAIL-05"))  # 0026 S33: the `ln` refusal
+        self.assertIn("a link it made", section("G-FAIL-05"))  # 0026 S36: the made-link rule
         for piece in ("update-ref", "update-index"):
             self.assertIn(piece, section("G-LOCK-03"), piece)
         for rid in ("G-ART-05", "G-FILE-01", "G-SEC-06"):
@@ -1638,6 +1645,7 @@ class Docs(unittest.TestCase):
         self.assertIn("--prefix=q/", section)  # 0026 S34: R9-1's fix
         for piece in ("cp -rt out .aiops/config.json", "--relative"):
             self.assertIn(piece, section, piece)  # 0026 S35: R8-3's example shows its claim (R10-4); R10-3
+        self.assertIn("ln -s x q && echo y > q/z", section)  # 0026 S36: the trade-off
         self.assertNotIn("cp -rt out src/app.py", section)  # 0026 S35 (R10-4): blocked for `out`, not the operand
         self.assertNotIn("cp -rt /tmp src/app.py", section)  # 0026 S34 (R9-5): held only in the tests' layout
         v041 = " ".join(log.split("## [0.4.1]", 1)[1].split("\n## [", 1)[0].split())  # 0025's release keeps its checks
