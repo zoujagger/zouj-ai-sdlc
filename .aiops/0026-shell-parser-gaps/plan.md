@@ -1102,6 +1102,64 @@ command line; S10's end-to-end probes read their payloads from files in the scra
     docs the code doesn't hold does. If nothing of the latter kind is found, round 10 records PASS and writes
     `pr.md`.
   - Covers: AC-1
+- [ ] **S35**: Complete the same-command link map: brace words on plumbing, `ln -r` sources, nested readings
+  (review round 10: R10-1, R10-3, R10-2), the R8-3 example (R10-4), and record R10-5; a stopping rule for links.
+  - Files:
+    - `tests/test_guards.py` (modify) `HumanOnlyEveryRepo`, a new `test_link_map_reaches_nested_readings`, with
+      `Procedure:` checked on each block; the guard is only asked for its decision, nothing is run:
+      - `LINK_BRACES` (R10-1), initialized repo, G-ART-08: `ln -s .aiops q && git checkout-index -f --prefix=q/
+        {config.json,x}`, `ln -s .aiops q && git checkout-index -f --prefix=q/ {0001-csv-export/plan.md,x}`,
+        `ln -s .aiops q && git checkout-index -f --prefix={r,q}/ config.json`.
+      - `LINK_RELATIVE` (R10-3), with `sub/` present: in the initialized repo `ln -sr .aiops sub/q && echo pwn >
+        sub/q/config.json`, `ln -s --relative .aiops sub/q && rm -rf sub/q/0001-csv-export`, `ln -sr -t sub .aiops &&
+        rm -rf sub/.aiops/0001-csv-export` (G-ART-05); in both repos `ln -sr <home>/bin sub/b && echo pwn >
+        sub/b/evil`, with `<home>/bin` spelled relative to the repo (G-TOOL-04).
+      - `LINK_NESTED` (R10-2): in the initialized repo `ln -s .git q && git -c alias.ci=checkout-index ci -f
+        --prefix=q/hooks/ pre-commit` (G-FILE-03), `ln -s .aiops q && git -c alias.ci=checkout-index ci -f
+        --prefix=q/ config.json` (G-ART-08), `ln -s .git q && sh -c 'git checkout-index -f --prefix=q/hooks/
+        pre-commit'` (G-FILE-03), `ln -s .aiops q && bash -c 'echo x > q/config.json'`, `ln -s .aiops q && eval rm -rf
+        q/0001-csv-export`, `ln -s .aiops q && timeout 5 sh -c 'rm -rf q/0001-csv-export'`, `bash -c 'ln -s .aiops q'
+        && echo x > q/config.json` (G-ART-05); in both repos `ln -s ~/bin q && bash -c 'echo x > q/zz'`, `ln -s ~/bin
+        q && eval 'cp README.md q/zz'`, `sh -c 'ln -s ~/bin q' && echo x > q/zz` (G-TOOL-04).
+      - Still allowed, in both repos: `ln -sr src/app.py sub/a && cat sub/a`, `ln -s out q && bash -c 'echo x >
+        q/y'`, `ln -s out q && git -c alias.ci=checkout-index ci -f --prefix=q/ README.md` (initialized repo),
+        `bash -c 'ln -s out q' && echo x > q/y`.
+    - `lib/sdlc_engine/guards.py` (modify):
+      - R10-1: the gated plumbing check hands `_unexpanded_problem` the paths through `_via_links_all(p, top, links)`,
+        as S34 planned (S34 changed only `plumbing_rels`).
+      - R10-3: an `ln` with `-r` in a short cluster or `--relative` (or an unambiguous abbreviation, `--rel…`)
+        resolves a relative source from the current directory, not from the link's directory. Both are recorded when
+        it can't be told which applies, so the change only adds destinations.
+      - R10-2: `_check_command` takes the link map as a keyword argument (`links=None`, a new map at the top level);
+        every nested reading (`bash -c`/`sh -c`/`eval` and the wrappers that reach them, `xargs … sh -c`, git
+        `-c alias`, rebase `--exec`, `find -exec`, the `GIT_EDITOR=`-style variables) gets the same map object, so it
+        sees the outer links and the links it makes are added to the outer map. The map is only ever added to, never
+        cleared or assigned, so no outer check becomes weaker.
+    - `docs/architecture.md` (modify): the deletes row names `ln -r` (a relative source read from the current
+      directory) and nested readings (a link is seen inside them, and one made inside them outside); a new Known-gaps
+      entry "Left open by 0026's review round 10" (for 0027) records R10-5 (the row "A PR rewrites the workflow that
+      audits it" says `protected-paths` holds `.github/workflows/*`, where `defaults/protected-paths` lists only
+      `deploy.yml` and `aiops-gates.yml`, so `echo x > .github/workflows/ci.yml` passes, as on main), and that row is
+      reworded to name the two files; the lead says rounds 1 to 10 and "the last ten". R10-6 is left as it is (an
+      over-block from S28-S31 that fails closed).
+    - `CHANGELOG.md` (modify) `## [0.4.2]`: R8-3's example becomes `cp -rt out .aiops/config.json` (`G-ART-05`, the
+      last operand judged as a written path, as on main); S35's three fixes.
+    - `tests/test_cli.py` (modify) `Docs.test_docs_describe_0026` names `Left open by 0026's review round 10` and
+      `.github/workflows/ci.yml` in it, and `ln -r` and `nested` in the deletes row;
+      `Docs.test_changelog_has_the_release` names `cp -rt out .aiops/config.json` and `--relative`, and checks that
+      `cp -rt out src/app.py` no longer appears.
+  - Test first: `LINK_BRACES`, `LINK_RELATIVE` and `LINK_NESTED` fail (each exits 0 at 0f8a8d6); the allowed forms
+    pass; the docs and changelog tests fail on the missing words and on the old example.
+  - **Stopping rule for links.** If review round 11 finds any further same-command symlink-tracking gap (a form the
+    link map doesn't model, at HEAD), no more `ln` modelling is added: the next step replaces it with a blunt
+    fail-closed rule instead, which refuses any later write or delete, in any reading of the command, under a link
+    name the command creates. That step, too, is planned and approved before it is written.
+  - Then: `make check`, `make validate`, `sdlc validate 0026`, results in the Deviation log; review round 11. **Rule
+    for round 11**, as for rounds 5 to 10: a finding also present on `main` or in an earlier round of 0026 and named
+    in Known gaps doesn't return the intent to execution; a regression, an AC not met as written, or a claim in the
+    docs the code doesn't hold does. If nothing of the latter kind is found, round 11 records PASS and writes
+    `pr.md`.
+  - Covers: AC-1
 
 ## Risks
 | Risk | Likelihood | Impact | Mitigation |
