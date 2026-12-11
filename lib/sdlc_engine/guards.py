@@ -879,20 +879,21 @@ def write_targets(words, cwd):
     name, args = Path(words[0]).name, words[1:]
     nonopt = [a for a in args if not a.startswith("-")]
     target_dir = _target_directory(args, name)
+    main_dir = _main_target_directory(args)  # 0026 S32 (R7-1): main's reading stays, the cluster reading only adds
     if name in ALL_TARGETS:
         return nonopt
     if name in ("chmod", "chown", "chgrp"):
         return nonopt[1:]
     if name == "mv":
-        return nonopt + target_dir
+        return _union(nonopt + target_dir, main_dir)
     if name == "link":
         return nonopt[:2]
     if name == "ln" and not any(re.match(r"^-[a-zA-Z]*s", a) or a == "--symbolic" for a in args):
-        return nonopt + target_dir  # a hard link makes its source writable through the new name
+        return _union(nonopt + target_dir, main_dir)  # a hard link makes its source writable through the new name
     if name == "cp" and any(a in ("-l", "--link") or re.match(r"^-[a-zA-Z]*l", a) for a in args):
-        return nonopt + target_dir
+        return _union(nonopt + target_dir, main_dir)
     if name in DEST_TARGET:
-        return target_dir or nonopt[-1:]
+        return _union(target_dir or nonopt[-1:], main_dir or nonopt[-1:])
     if name == "dd":
         return [a[3:] for a in args if a.startswith("of=")]
     if name in ("curl", "wget"):
@@ -1015,6 +1016,26 @@ def _target_directory(args, name=None):
             j = next((k for k, ch in enumerate(a[1:], 1) if ch in vshort), None)
             skip = j == len(a) - 1
     return []
+
+
+def _main_target_directory(args):
+    """main's reading of the target directory, kept beside `_target_directory` so that reading only adds targets
+    (0026 S32, R7-1): `-t DIR`, `-tDIR`, `--target-directory DIR` or `--target-directory=DIR`, no `--` stop, no
+    clusters, no option values. An abbreviated value option (`--suf`), install's `--strip-program`,
+    `POSIXLY_CORRECT` or a value before `--` can then never hide a destination main judged."""
+    for i, a in enumerate(args):
+        if a in ("-t", "--target-directory") and i + 1 < len(args):
+            return [args[i + 1]]
+        if a.startswith("--target-directory="):
+            return [a.split("=", 1)[1]]
+        if re.match(r"^-t.+", a):
+            return [a[2:]]
+    return []
+
+
+def _union(*lists):
+    """The words of every list, in order, each once."""
+    return list(dict.fromkeys(w for lst in lists for w in lst))
 
 
 def _awk_inplace(args):
@@ -2861,9 +2882,9 @@ def delete_targets(words):
     if (name == "cp" and any(a in ("-l", "--link") or re.match(r"^-[a-zA-Z]*l", a) for a in args)) or (
         name == "ln" and not any(re.match(r"^-[a-zA-Z]*s", a) or a == "--symbolic" for a in args)
     ):
-        return ops[:-1] if not _target_directory(args, name) else ops
+        return ops[:-1] if not (_target_directory(args, name) or _main_target_directory(args)) else ops
     if name == "mv":
-        return ops if _target_directory(args, name) else ops[:-1]
+        return ops if (_target_directory(args, name) or _main_target_directory(args)) else ops[:-1]
     if name == "rsync":
         rops = _rsync_operands(args)
         linkdest = [a.split("=", 1)[1] for a in args if a.startswith("--link-dest=")] + [
@@ -3649,13 +3670,15 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
             and Path(words[0]).name == "ln"
             and any(re.match(r"^-[a-zA-Z]*s", a) or a == "--symbolic" for a in words[1:])
         ):
-            tdir = _target_directory(words[1:], "ln")
-            lops = [a for a in words[1:] if not a.startswith("-") and a not in tdir]
-            pairs = (
-                [(src, os.path.join(tdir[0], Path(src).name)) for src in lops]
-                if tdir
-                else ([(lops[0], lops[-1] if len(lops) > 1 else Path(lops[0]).name)] if lops else [])
-            )
+            pairs = []
+            for tdir in (_target_directory(words[1:], "ln"), _main_target_directory(words[1:])):  # 0026 S32: both
+                lops = [a for a in words[1:] if not a.startswith("-") and a not in tdir]
+                pairs += (
+                    [(src, os.path.join(tdir[0], Path(src).name)) for src in lops]
+                    if tdir
+                    else ([(lops[0], lops[-1] if len(lops) > 1 else Path(lops[0]).name)] if lops else [])
+                )
+            pairs = list(dict.fromkeys(pairs))
             for src, name in pairs:  # registered after this segment's own write checks
                 link = os.path.normpath(str(cwd / name))
                 src = os.path.expanduser(src)

@@ -148,8 +148,10 @@ filesystem folding beyond `casefold()`) is listed in the Known gaps of `docs/arc
     pass;
   - `cp -rt ~/bin x` (a cluster ending in `t`, for `cp`, `mv`, `ln` and `install`) and `tar -P`/`--absolute-names`
     members are judged where they land, in every repo (`G-TOOL-04` for `~/bin`; an archive the guard can't read is
-    refused); an option's value or a `--` before the cluster (`cp -S -rt git ~/bin`, `cp -- -rt git ~/bin`, which
-    S28 first read as a cluster naming `git`) no longer hides the destination (S31); an abbreviated
+    refused); an option's value or a `--` before the cluster (`cp -S -rt git ~/bin`, `cp -- -rt git ~/bin`, which S28
+    first read as a cluster naming `git`) no longer hides the destination (S31): main's reading of the target is kept
+    beside the cluster reading, which only adds targets, so neither can an abbreviated value option
+    (`cp --suf -rt git ~/bin`), install's `--strip-program` or a value before `--` (S32); an abbreviated
     `--target-directory` (`cp --target-dir ~/bin x`, `mv --target-dir=$HOME/bin`) and `tar -C $HOME` aren't read yet;
   - gated git path words the guard can't expand are refused (`G-ART-08`): `${…}`, substitutions, a `-C`, `--work-tree`
     or `--git-dir` built by one (`git -C $(…)`; a `cd $(…)`, `` cd `…` `` or `pushd $(…)` before the command, and
@@ -167,7 +169,8 @@ filesystem folding beyond `casefold()`) is listed in the Known gaps of `docs/arc
     `GIT_WORK_TREE=$(…)`, `--target-dir`, a backslash in a git path word, a quoted heredoc after an `((`,
     `tar -C $HOME`, `GIT_CONFIG_*` set without a `NAME=` word, and the false block on a word holding `GIT_CONFIG…=`
     (`git commit -m 'GIT_CONFIG_COUNT=2 was the bug'`); and review round 6's two dump-scan forms, also in every
-    earlier round (`x=$(true) export -p`, `echo a\\⏎set`).
+    earlier round (`x=$(true) export -p`, `echo a\\⏎set`), and review round 7's `ln -S -s` (an `ln` value read as
+    `-s`, also on main).
 - Docs: `docs/architecture.md` (the threat model and Known gaps), CLAUDE.md rule 3, `defaults/rules` and
   `defaults/rules.md` (G-GATE-06 and G-ENV-02 are staged `every-repo`), `docs/install.md`, and ADRs 0004 and 0005
   (Accepted) say what changed and what stays open.
