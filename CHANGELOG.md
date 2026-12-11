@@ -138,24 +138,31 @@ filesystem folding beyond `casefold()`) is listed in the Known gaps of `docs/arc
     it pass);
   - more routes that move main's refs are `G-FILE-06` while the gates are on: `--config-env` of a key the guard reads
     in `-c` (`remote.*`, `branch.*`, `url.*`, `rebase.updateRefs`, aliases, editors, pagers), `GIT_CONFIG`,
-    `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`, `GIT_CONFIG_PARAMETERS` and `GIT_CONFIG_COUNT`/`KEY_*`/`VALUE_*` on a
-    git command, a rename of main (`git branch -m main x`, or `-m|-M|--move` on main), `git stash store` and
-    `git stash branch main`, `git worktree add <dir> main` without `--detach`, and `git rebase --update-refs` or
-    `rebase.updateRefs` set by `-c` or `git config`; `git worktree add --detach <dir> main`,
-    `git rebase --no-update-refs` and `git stash push` pass;
+    `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`, `GIT_CONFIG_PARAMETERS` and `GIT_CONFIG_COUNT`/`KEY_*`/`VALUE_*` set by
+    a `NAME=` word on a git command (not `${GIT_CONFIG_COUNT:=1}` or `printf -v`, and not a config file named by
+    `-c include.path`, `--config-env=include.path`, `includeIf.*`, `HOME=` or `XDG_CONFIG_HOME=`: those are Known gaps),
+    a rename of main (`git branch -m main x`, or `-m|-M|--move` on main), `git stash store` and `git stash branch main`,
+    `git worktree add <dir> main` without `--detach`, and `git rebase --update-refs` or `rebase.updateRefs` set by
+    `-c` or `git config`; `git worktree add --detach <dir> main`, `git rebase --no-update-refs` and `git stash push`
+    pass;
   - `cp -rt ~/bin x` (a cluster ending in `t`, for `cp`, `mv`, `ln` and `install`) and `tar -P`/`--absolute-names`
     members are judged where they land, in every repo (`G-TOOL-04` for `~/bin`; an archive the guard can't read is
-    refused);
+    refused); an abbreviated `--target-directory` (`cp --target-dir ~/bin x`) and `tar -C $HOME` aren't read yet;
   - gated git path words the guard can't expand are refused (`G-ART-08`): `${…}`, substitutions, a `-C`,
-    `--work-tree` or `--git-dir` built by one (`git -C $(…)`), and a glob that could reach `.aiops/` or a protected
-    path (`git rm .aiop?/0001-csv-export/plan.md`, `'*plan.md'`); a brace list is expanded as bash does, and
-    `src/*.py` or `git add '*.md'` pass;
+    `--work-tree` or `--git-dir` built by one (`git -C $(…)`; a `cd $(…)` before the command still isn't read), and
+    a glob of `*`, `?` or `[` that could reach `.aiops/` or a protected path (`git rm .aiop?/0001-csv-export/plan.md`,
+    `'*plan.md'`; an exclusion-only pathspec such as `':!src'` and a backslash such as `'\.aiops/…'` aren't read
+    yet); a brace list is expanded as bash does, and `src/*.py` or `git add '*.md'` pass;
   - the docs no longer claim the agent can't write main's refs: for them the local guard is a deterrent, and the
     signed-approval audit, which reads signers and config from the base branch, is the guarantee. The leftovers
     (a commit on main made in a clone or another worktree and pushed or fetched back, `rebase -i` with a scripted
     editor such as `GIT_SEQUENCE_EDITOR`, `stash apply --index` and `stash branch` of an existing stash, R4-5's
     shell forms, `git stage --pathspec-from-file`, `xargs git rm`, `--config-env` in a repo without `.aiops/`) are
-    Known gaps for 0027.
+    Known gaps for 0027, and so is what review round 5 found, each also on main or in an earlier round:
+    `-c include.path` and `HOME`/`XDG_CONFIG_HOME` on a git command, exclusion-only pathspecs, `cd $(…)` and
+    `pushd $(…)`, `--target-dir`, a backslash in a git path word, a quoted heredoc after an `((`, `tar -C $HOME`,
+    `GIT_CONFIG_*` set without a `NAME=` word, and the false block on a word holding `GIT_CONFIG…=` (`git commit -m
+    'GIT_CONFIG_COUNT=2 was the bug'`).
 - Docs: `docs/architecture.md` (the threat model and Known gaps), CLAUDE.md rule 3, `defaults/rules` and
   `defaults/rules.md` (G-GATE-06 and G-ENV-02 are staged `every-repo`), `docs/install.md`, and ADRs 0004 and 0005
   (Accepted) say what changed and what stays open.
