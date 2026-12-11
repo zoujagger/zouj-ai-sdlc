@@ -1160,6 +1160,82 @@ command line; S10's end-to-end probes read their payloads from files in the scra
     docs the code doesn't hold does. If nothing of the latter kind is found, round 11 records PASS and writes
     `pr.md`.
   - Covers: AC-1
+- [ ] **S36**: The blunt fail-closed rule for links made in the command (review round 11: R11-1, by S35's stopping
+  rule), and name `watch`/`parallel` (R11-2).
+  - Files:
+    - `tests/test_guards.py` (modify) `HumanOnlyEveryRepo`, a new `test_write_through_a_made_link`, with
+      `Procedure:` checked on each block; the guard is only asked for its decision, nothing is run:
+      - `MADE_LINK_R11` (R11-1), `G-FAIL-05` with "writes through a link it made": in the initialized repo
+        `ln -s .aiops q && bash -c 'd=q/config.json; (d=out); echo x > $d'`, `ln -s .aiops q && eval
+        'd=q/0001-csv-export; (d=out); rm -rf $d'`, `ln -s .git q && sh -c 'd=q/hooks/pre-commit; (d=out); cp
+        README.md $d'`, `ln -s .aiops q && git -c 'alias.x=!d=q/config.json; (d=out); echo x > $d' x`, `ln -s .aiops
+        q && bash -c 'echo "$(echo " #")"; rm -rf q/0001-csv-export'`, `bash -c 'd=.aiops; (d=out); ln -s $d q' &&
+        echo x > q/config.json`; in both repos `ln -s ~/bin q && bash -c 'd=q/zz; (d=out); echo x > $d'` and `bash
+        -c 'd=~/bin; (d=out); ln -s $d q' && echo x > q/zz`.
+      - `MADE_LINK_ROUND9` (the round-9 and round-7 forms the rule covers), initialized repo, `G-FAIL-05`, with `d/`
+        and `sub/` present: `ln -s ../.aiops/config.json d && echo pwn > d/config.json`, `ln -s ../.aiops d && rm -rf
+        d/.aiops/0001-csv-export` (R9-2), `ln -s sub q && ln -s ../.aiops/config.json q/c && echo pwn > sub/c` (R9-2,
+        a link name under an earlier link), `ln -s -S d ../.aiops/config.json d/config.json; echo pwn > d/config.json`
+        (R9-3), `ln -s q r && ln -s .aiops q && echo x > r/config.json` (R9-4, reverse chain), `ln -s . q && echo x >
+        q/q/.aiops/config.json` (R9-4, self-link), `ln -S -s .aiops/config.json x && echo pwn > x` (R7-3); in both
+        repos `ln -s -S x ~/bin/zz p; echo pwn > p` (R9-3).
+      - `MADE_LINK_ALLOWED`, both repos: `ln -s out q && rm q`, `ln -s out q && cat q/x`, `ln -sr src/app.py sub/a &&
+        cat sub/a`, `ln -s out q && ln -sfn src q` (remakes the link), `ln -s out q; echo x > out/y` (a write
+        that doesn't go through the link).
+      - Forms allowed until now that become `G-FAIL-05` (the trade-off; each test moves from allowed to blocked):
+        `ln -s a b && ln -s b c && echo x > c` (`LINK_ALLOWED`), `ln -s out q && bash -c 'echo x > q/y'` and `bash -c
+        'ln -s out q' && echo x > q/y` (`LINK_NESTED_ALLOWED`), `ln -s out q && git checkout-index -f --prefix=q/
+        README.md` (S34) and `ln -s out q && git -c alias.ci=checkout-index ci -f --prefix=q/ README.md` (S35).
+    - `lib/sdlc_engine/guards.py` (modify):
+      - A set of the link names the command makes (`made`): every link name of every `ln -s` pair, in both readings
+        of its target, plus each name's candidates through `_via_links_all` (a name under an earlier link), added when
+        the `ln` segment is registered. `_check_command` takes it as a keyword argument (`made=None`, a new set at the
+        top level), and all 8 nested calls pass the same object; no `RESET` or anything else clears or reassigns it.
+      - Every write, delete or extract target that already goes through `_via_links_all` is also checked against
+        `made`: the archive members and extract directories (`_incoming_archive`, tar `-P`), delete targets, write
+        targets, `_extract_dirs`, the `checkout-index` paths and prefix, the gated plumbing paths and their brace
+        words. A target at or under a made name is a hit. Two exceptions: a delete target equal to a made name, with
+        no trailing slash, in a command with no `-r`/`-R`/`--recursive` (`rm q` removes the link itself), and an `ln`
+        whose link name equals a made name, with `-n`, `-T`, `--no-dereference` or `--no-target-directory` (it
+        replaces the link). Reads aren't judged.
+      - The refusal comes after every other check: the first hit is kept, and `_check_command` returns it as
+        `G-FAIL-05` only when the command has no other block, so a form already blocked keeps its rule id. Message: "the
+        command writes through a link it made ('q'), so what it reaches can't be told."; procedure: "make the link in
+        its own command, then write."
+      - The link map (`links`) and its per-reading reset at `RESET` are unchanged: an extra reading that only adds
+        blocks. S35's docstring is corrected: the map is shared with nested readings and reset at a new reading; the
+        made set is never reset.
+      - Known over-block, fail-closed: a command read twice (a subshell or a comment) judges its earlier writes
+        against names made later in its first reading.
+    - `docs/architecture.md` (modify):
+      - The deletes row: symlinks made in the same command are refused as write or delete targets (a later write or
+        delete at or under a link name the command makes, in any reading, nested and second readings included, is
+        G-FAIL-05, 0026 S36; deleting the link itself and reading through it stay allowed); the link map is named as
+        an extra reading; `watch` and `parallel` leave the list of nested commands seen through.
+      - Known gaps: the round-9 entry keeps `git -C <link>` (R9-4) and R9-6 only, and says the rest is covered by S36;
+        round 7's R7-3 entry says S36 refuses the later write; a new "Left open by 0026's review round 11" entry
+        (for 0027) records R11-2: `watch '…'` and `parallel '…'` aren't read by the gate guard (one quoted word is
+        re-quoted as one command word, where both run it through a shell: `watch -n1 'echo x > ~/bin/zz'`,
+        `parallel 'rm -rf {}' ::: .aiops/0001-csv-export`), as on main; `watch` needs a terminal. The lead says rounds
+        1 to 11 and "the last eleven".
+    - `CHANGELOG.md` (modify) `## [0.4.2]`: S36's rule; the trade-off, `ln -s x q && echo y > q/z` in one command is
+      refused (make the link in its own command); the round-9 link forms leave its Known-gaps list; `watch`/`parallel`
+      join it.
+    - `defaults/rules.md` (modify) G-FAIL-05's "Why" names a write or delete through a link the command made.
+    - `.aiops/0026-shell-parser-gaps/plan.md` (modify) a Deviation-log row corrects S35's "never cleared or
+      assigned" (the old row stays as written).
+    - `tests/test_cli.py` (modify) `Docs.test_docs_describe_0026`: `Left open by 0026's review round 11` with
+      `watch -n1` and `parallel`, the deletes row with "writes through a link" or "a link name the command makes" and
+      without `watch`; the round-9 entry without `ln -s SRC DIR`; `Docs.test_changelog_has_the_release`:
+      `ln -s x q && echo y > q/z`. The checks of S34/S35 that named the round-9 forms are updated to the new text.
+  - Test first: `MADE_LINK_R11` and `MADE_LINK_ROUND9` fail (each exits 0 at 2ffb980), the five forms that flip fail
+    as newly asserted blocks, `MADE_LINK_ALLOWED` passes, and the docs tests fail on the missing words.
+  - Then: `make check`, `make validate`, `sdlc validate 0026`, results in the Deviation log; review round 12. **Rule
+    for round 12**, as for rounds 5 to 11: a finding also present on `main` or in an earlier round of 0026 and named
+    in Known gaps doesn't return the intent to execution; a regression, an AC not met as written, or a claim in the
+    docs the code doesn't hold does. If nothing of the latter kind is found, round 12 records PASS and writes
+    `pr.md`.
+  - Covers: AC-1
 
 ## Risks
 | Risk | Likelihood | Impact | Mitigation |
