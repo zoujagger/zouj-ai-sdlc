@@ -1,21 +1,119 @@
 ---
 id: 0026
 verdict: CHANGES_REQUESTED
-commit: 0f8a8d67e5f5f2dc961187f8e5057d65cc6af1b6
+commit: 2ffb9801e054d2591a52252cf282aa4b22c7d4d0
 score: 85/100
 reviewers: verifier, code-reviewer, security-reviewer
 created: 2026-12-11
 ---
 
-# Review: Close the shell-parser gaps carried from the 0006 draft (round 10)
+# Review: Close the shell-parser gaps carried from the 0006 draft (round 11)
 
-<!-- State 5 PRE-REVIEW, round 10 (0f8a8d6: S34 on top of S1-S33). Written from the reports of three fresh-context
+<!-- State 5 PRE-REVIEW, round 11 (2ffb980: S35 on top of S1-S34). Written from the reports of three fresh-context
      reviewer personas that did not write the code (verifier, code-reviewer, security-reviewer), each given only the
-     intent folder and main, and judged by plan S34's "Rule for round 10". Every decision below is the guard's own,
-     through the real hooks or `check_bash`; one exploit (R10-3, `~/bin`) was also run for real in a scratch repo with
-     a fake HOME. Rounds 9 to 1 are kept below. -->
+     intent folder and main, and judged by plan S35's "Rule for round 11" and its "Stopping rule for links". Every
+     decision below is the guard's own, through the real hooks. Rounds 10 to 1 are kept below. -->
 
 ## Summary
+S35's three fixes hold for every form they name, and **no reviewer found a regression** against main or round 10
+(0f8a8d6): brace words through a link on plumbing (R10-1, plus globs `conf*`), `ln -r`/`--rel…` sources (R10-3), and
+nested readings on their first reading (R10-2: `bash -c`, `sh -c`, `eval`, git aliases, `GIT_EDITOR=`, rebase
+`--exec`, `find -exec sh -c`, `xargs sh -c`, `trap`, `flock -c`, three-deep nesting, a link made two levels down)
+are blocked, with no false block on everyday `ln -s`/`ln -sr`, `bash -c`, `eval` or git aliases. R10-4 and R10-5 are
+done. `make check` at 2ffb980: 906 tests OK; `sdlc validate`, `make validate` pass; test-first is strict (7ebfff4
+red, 23 failures re-run by the verifier, then 2ffb980), and the logged test-only move in `tests/test_cli.py` is
+acceptable (red failed on a real assertion before the misplaced call; the moved lines are word for word). Every AC is
+met as written.
+
+All three reviewers found the same gap, **R11-1**: the link map is replaced by an empty one at a nested reading's
+second reading (`guards.py:3617`, `links = … {}` on `RESET`), so a write or delete that only that reading sees is
+judged without the links, and a link it makes never reaches the outer map. Not a regression (main's nested readings
+have no link map), but the deletes row, the CHANGELOG, S35's docstring and plan say the map is shared "in every
+reading" and "never cleared or assigned", and it is a further **same-command symlink-tracking gap at HEAD: S35's
+stopping rule applies**. The next step is the blunt fail-closed rule, planned and approved before it is written.
+R11-2 (`watch '…'`/`parallel '…'` not read by the gate guard, on main) is a second claim the deletes row makes.
+
+**CHANGES_REQUESTED**, 85/100.
+
+## Spec conformance
+| AC | Verdict | Evidence (test, path:line) |
+|---|---|---|
+| AC-1 | ✅ met as written | `tests/test_guards.py` `Plumbing` (:4219, `test_blocked_state_4`, the read-only and opaque-form tests); `HumanOnlyEveryRepo.test_link_map_is_monotone`, `test_link_map_reaches_nested_readings` :1545 (exit code, rule id and `Procedure:` per form). The deletes row and the CHANGELOG overclaim for second readings (R11-1) and `watch`/`parallel` (R11-2) |
+| AC-2 | ✅ met as written | `HeadMoves` :3210, `HeadMovesRefs` :3975 |
+| AC-3 | ✅ met as written | `tests/test_shell_hooks.py` `EnvDumps` :3192; `tests/test_core.py` :2122 |
+| AC-4 | ✅ met | `CaseFolding` :4091; `tests/test_core.py` :213, :577, :2003 |
+| AC-5 | ✅ met | `HumanOnlyEveryRepo.CASES` :1244, `test_blocked_without_aiops` :1284 |
+
+## Security
+Score 19/25. Nothing probed is laxer at HEAD than at 0f8a8d6 or main; S35 only adds what is judged.
+
+- **[HIGH] R11-1 `lib/sdlc_engine/guards.py:3617` (all three reviewers; MEDIUM for the security-reviewer), a
+  same-command link-tracking gap, not a regression, not in Known gaps:** `cwd, dirstack, assigned, links = start_cwd,
+  [], {}, {}` on every `RESET` rebinds `links` inside a nested call, so its second reading (the flat reading a
+  subshell triggers, or the comment-keeping one) loses the outer links and keeps its own. Each exits 0 at HEAD,
+  0f8a8d6 and main; under bash each writes or deletes its target:
+
+  | Command | Repos |
+  |---|---|
+  | `ln -s .aiops q && bash -c 'd=q/config.json; (d=out); echo x > $d'` | initialized |
+  | `ln -s .aiops q && eval 'd=q/0001-csv-export; (d=out); rm -rf $d'` | initialized |
+  | `ln -s .git q && sh -c 'd=q/hooks/pre-commit; (d=out); cp README.md $d'` | initialized |
+  | `ln -s .aiops q && git -c 'alias.x=!d=q/config.json; (d=out); echo x > $d' x` | initialized |
+  | `ln -s .aiops q && bash -c 'echo "$(echo " #")"; rm -rf q/0001-csv-export'` | initialized |
+  | `bash -c 'd=.aiops; (d=out); ln -s $d q' && echo x > q/config.json` | initialized |
+  | `ln -s ~/bin q && bash -c 'd=q/zz; (d=out); echo x > $d'`, `bash -c 'd=~/bin; (d=out); ln -s $d q' && echo x > q/zz` | both |
+
+  Controls: without the link (`bash -c 'd=.aiops/config.json; (d=out); echo x > $d'`: G-ART-05; the `~/bin` form:
+  G-TOOL-04) and without nesting (`ln -s .aiops q && d=q/config.json; (d=out); echo x > $d`: G-ART-05) the guard
+  blocks. Contradicts `docs/architecture.md:156` ("in every reading of the command: nested ones … see the outer links,
+  and a link made inside one is seen outside it"), the CHANGELOG ("share the link map both ways") and S35's docstring
+  and plan ("never cleared or assigned"). → **S35's stopping rule**: the blunt fail-closed rule.
+- **[MEDIUM] R11-2 `guards.py:642-655` (`_nested_command`; code-reviewer, verifier), on main and every round, not a
+  link gap:** `shlex.join` re-quotes a single quoted argument as one command word, where `watch` and `parallel` run it
+  through a shell: `watch 'echo x > .aiops/config.json'`, `watch -n1 'rm -rf .aiops/0001-csv-export'`, `parallel 'rm
+  -rf {}' ::: .aiops/0001-csv-export`, and in both repos `watch -n1 'echo x > ~/bin/zz'` exit 0. The deletes row lists
+  `watch` and `parallel` as seen through; Known gaps names this quoting only for the dump scan (`watch 'ps e'`, round
+  1). `watch` needs a terminal. → Fix (join the words as `watch` does) or name it and narrow the row.
+- **[LOW] R11-3 `guards.py:3691-3707` (code-reviewer):** `-r` is matched in any word and both readings are kept, so an
+  `ln -r` can add a destination it never uses: over-blocks only; no false block on everyday forms.
+
+Spec flags: plumbing bypass routes [AC-1] partly (R11-1 reaches `.git/hooks` and `.aiops` through a nested second
+reading); the rest as in round 10; "no decision laxer than main or an earlier round" **held**.
+
+## Plan conformance
+S1-S35 are ticked with Deviation-log rows (46). S35 is implemented as listed and its deviations (`_unexpanded_problem`
+taking `links`, both readings for `-r`, the test-only move) are logged. Not held and not logged: the plan's "never
+cleared or assigned" (R11-1).
+
+## Test-first evidence
+S35: 7ebfff4 (tests only) then 2ffb980, after the approval 48856b5. Re-run from `git archive 7ebfff4`: 23 failures
+(21 subtests of `test_link_map_reaches_nested_readings`, the two docs tests), the allowed forms passing, matching the
+`Red:` lines. `make check` at 2ffb980: 906 tests OK in 514 s. Missing negatives: R11-1's second-reading forms,
+R11-2.
+
+## Score
+| Dimension | Weight | Score | Notes |
+|---|---|---|---|
+| Spec conformance | 40 | 37 | Every AC met as written; the deletes row and the CHANGELOG overclaim nested sharing (R11-1) and `watch`/`parallel` (R11-2) |
+| Security | 25 | 19 | No regression, nothing laxer than main or round 10; one HIGH link gap (R11-1, `~/bin` in every repo), one MEDIUM on main (R11-2) |
+| Test quality & test-first | 20 | 18 | Strict red then green, re-verified; second readings unpinned |
+| Plan conformance | 10 | 8 | "Never cleared or assigned" not held, not logged |
+| Maintainability | 5 | 3 | The per-reading reset contradicts the new docstring; the link map has needed a fix in each of four rounds |
+| **Total** | 100 | **85** | **CHANGES_REQUESTED**: a further link gap (the stopping rule) and claims the code doesn't hold |
+
+## Fixes requested
+By S35's stopping rule no more `ln` modelling is added. New Steps void the plan approval.
+1. **R11-1, the blunt fail-closed rule (code, test-first):** refuse any later write or delete, in any reading of the
+   command (nested and second readings included), at or under a link name the command creates. Its record of link
+   names must survive every `RESET` and be shared with nested readings. Pin R11-1's forms; keep the everyday forms
+   (reading through a link, a write that doesn't go through it) allowed.
+2. **R11-2:** fix `watch`/`parallel` or name them in Known gaps and narrow the deletes row.
+3. **Docs:** the deletes row, the CHANGELOG and the docstring say what the code does: the blunt rule is the guarantee,
+   the link map an extra reading.
+
+# Round 10 (0f8a8d6): CHANGES_REQUESTED, 85/100, answered by S35
+
+### Summary
 S34's one-line fix holds and only adds paths to judge: the four `LINK_PLUMBING` forms and many variants (`;`, `-sf`,
 `-sr`, `--prefix q/`, `./q/`, `$PWD/q/`, `cd sub && …`, `update-index --cacheinfo`, `hash-object -w` through a link)
 are G-ART-08 / G-FILE-03 at HEAD and 0 at 205c5b3. **No reviewer found a regression** against main or round 9 (about
@@ -39,7 +137,7 @@ are also at 205c5b3, two also on main, and none is named in Known gaps:
 
 **CHANGES_REQUESTED**, 85/100.
 
-## Spec conformance
+### Spec conformance
 | AC | Verdict | Evidence (test, path:line) |
 |---|---|---|
 | AC-1 | ✅ met as written | `tests/test_guards.py` `Plumbing.test_blocked_state_4` :4165, `test_read_only_forms_pass` :4183, `test_opaque_and_bypass_forms` :4228; `HumanOnlyEveryRepo.test_link_map_is_monotone` :1471 (`LINK_PLUMBING`). The spec flag "`--prefix` is joined to every path before judging" holds for the outer reading and plain words only (R10-1, R10-2) |
@@ -48,7 +146,7 @@ are also at 205c5b3, two also on main, and none is named in Known gaps:
 | AC-4 | ✅ met | `CaseFolding.test_shell_targets_fold` :4036, `test_edit_write_fold` :4059, `test_exemptions_stay_literal` :4095 |
 | AC-5 | ✅ met | `HumanOnlyEveryRepo.test_blocked_without_aiops` :1284, `test_same_rule_as_initialized` :1294, `test_still_allowed_without_aiops` :1303 |
 
-## Security
+### Security
 Score 18/25. No decision is laxer at HEAD than at 205c5b3 or main in any probe; S34 only adds paths.
 
 HIGH:
@@ -106,19 +204,19 @@ Spec flags: plumbing bypass routes [AC-1] partly (R10-1, R10-2); plumbing false 
 case folding and the always-on checks unchanged since round 9 and spot-checked; "no decision laxer than main or an
 earlier round" **held**.
 
-## Plan conformance
+### Plan conformance
 S1-S34 are ticked with Deviation-log rows (44). S34's Files list is implemented except one clause: its `guards.py`
 item says `_unexpanded_problem` judges through every destination, and the code passes it the raw paths (R10-1); the
 Deviation log doesn't record that. Everything else in S34 (the docs tests, the round-9 entry, the "rounds 1 to 9"
 lead, the narrowed deletes row, the CHANGELOG, the new row correcting S33's example) is as planned.
 
-## Test-first evidence
+### Test-first evidence
 S34: 2550fdc (tests only: `tests/test_guards.py` +17, `tests/test_cli.py` +12/−2) then 0f8a8d6 (`guards.py`, docs,
 CHANGELOG, plan), after the approval 72ea703. Re-run by the verifier from `git archive 2550fdc`: 6 failures (the four
 `LINK_PLUMBING` forms, the two docs tests), the allowed form passing, matching the `Red:` lines. `make check` at
 0f8a8d6: 905 tests OK in 514 s. Missing negatives: R10-1's brace forms, R10-2's nested forms, R10-3's `-r` forms.
 
-## Score
+### Score
 | Dimension | Weight | Score | Notes |
 |---|---|---|---|
 | Spec conformance | 40 | 37 | Every AC met as written; the deletes row and the CHANGELOG overclaim (R10-1 to R10-3), and the R8-3 example doesn't show its claim (R10-4) |
@@ -128,7 +226,7 @@ CHANGELOG, plan), after the approval 72ea703. Re-run by the verifier from `git a
 | Maintainability | 5 | 4 | `links` reset per reading is the root of R10-2; `guards.py` keeps growing |
 | **Total** | 100 | **85** | **CHANGES_REQUESTED**: claims the code doesn't hold (R10-1 to R10-3) |
 
-## Fixes requested
+### Fixes requested
 By the round-10 rule the docs claims return the intent to execution; nothing regressed. New Steps void the plan
 approval.
 1. **R10-1 (code, test-first, one line):** S34's missing clause: `_unexpanded_problem` gets the paths through
