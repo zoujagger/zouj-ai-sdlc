@@ -1236,6 +1236,79 @@ command line; S10's end-to-end probes read their payloads from files in the scra
     docs the code doesn't hold does. If nothing of the latter kind is found, round 12 records PASS and writes
     `pr.md`.
   - Covers: AC-1
+- [ ] **S37**: A command that makes a symlink writes nothing else: a blunt flag in place of S36's path matching
+  (review round 12: R12-1 to R12-5, R12-7 to R12-11), and redirects on skipped segments (R12-6).
+  - Files:
+    - `tests/test_guards.py` (modify) `HumanOnlyEveryRepo.test_write_through_a_made_link` becomes
+      `test_symlink_command_writes_nothing_else`, with `Procedure:` checked on each block; the guard is only asked for
+      its decision, nothing is run:
+      - Every form the S36 test refuses stays `G-FAIL-05` ("makes a symlink", "in its own command").
+      - `SYMLINK_ROUND12`, `G-FAIL-05`, in the initialized repo unless noted, with `out/`, `L -> .` and an archive
+        `a.tar` holding `q/zz` present: in-place editors (`ln -s .aiops q && sed -i s/a/b/ q/config.json`, `… perl -pi -e
+        s/a/b/ q/config.json`); globs (`ln -s .aiops q && rm -rf [q]/0001-csv-export`, `ln -s ~/bin q && echo x >
+        q*/zz`, both repos); `..` after the link (`ln -s .aiops/0001-csv-export q && echo x > q/../config.json`, `ln -s
+        ~/bin q && echo x > q/../bin/zz`, both repos); archive members (`ln -s ~/bin q && tar -xf a.tar`, both repos;
+        `ln -s .aiops q && bash -c 'tar -xf a.tar'`); `--sym` (`ln --sym q r && ln -s .aiops q && echo x >
+        r/config.json`); an existing link in the prefix (`ln -s ~/bin q && echo x > L/q/zz`, both repos); a
+        backgrounded write (`sleep 1 && echo x > q/zz & ln -s ~/bin q`, both repos); `~` against `$HOME` (`ln -s ~/bin
+        ~/q && echo x > $HOME/q/zz`, both repos); `mv`/`shred` destinations and `-t` (`ln -s ~/bin q && bash -c 'd=q;
+        (d=out); mv evil $d'`, `… mv -t $d evil'`, `ln -s .aiops/config.json q && bash -c 'd=q; (d=out); shred $d'`,
+        `ln -s q r && ln -s .aiops q && mv config.json r`); a redirect on `rm` (`ln -s .aiops/config.json q && bash -c
+        'd=q; (d=out); rm -f x > $d'`); and the trade-off, writes that don't go through the link (`ln -s x q && echo y >
+        log`, `ln -s out q; echo x > out/y`, a second `ln -s`: `ln -s a q && ln -s b r`).
+      - `SYMLINK_ALLOWED`, both repos: `ln -s out q && rm q`, `ln -s out q && unlink q`, `ln -s out q && ln -sfn src
+        q`, `ln -s out q && ln -sfT src q`, `ln -s out q && cat q/x`, `ln -s out q 2>/dev/null`, `ln -st out a b`,
+        `ln -s out q && ls q`.
+      - `ln -s out q && rm -r q`, `ln -s out q && rm q/`, `ln -s out q && rm q > log` are `G-FAIL-05` (not the
+        exception).
+    - `tests/test_guards.py` (modify) a new `test_redirect_on_a_skipped_segment` (R12-6), in both repos:
+      `sh -c 'cat evil' > ~/bin/zz`, `eval cat evil > ~/bin/zz`, `cd . > ~/bin/zz`, `pushd . > ~/bin/zz` are
+      `G-TOOL-04`; in the initialized repo `bash -c 'cat evil' > .aiops/config.json`, `cd . 2>
+      .aiops/0001-csv-export/plan.md` are `G-ART-05`; `cd . > /dev/null`, `bash -c 'true' > out/log` pass.
+    - `lib/sdlc_engine/guards.py` (modify):
+      - `made` becomes `{"symlink": False, "names": set(), "writes": None}`, shared with every nested reading and never
+        reset. `symlink` is set by any segment that makes a symlink: `ln` with `-s` in a short cluster, `--symbolic`
+        or a prefix of it of 4 characters or more (`--sym`, `--symb`, …), in any reading. `names` keeps that segment's
+        link names as written and normalized, for the exceptions only.
+      - `writes` records the first write the guard reads in the command, in any reading and order: a redirect (other
+        than to `/dev/`), a write, delete or extract target, a `tar -x`/`unzip` (members included), an in-place
+        editor run (`sed -i`, `perl -i`, `awk -i inplace`, whether the file exists or not), a `checkout-index` or
+        plumbing path. Not counted: the link names of the command's one `ln -s` invocation (identified by its words, so a second
+        reading of the same segment is the same invocation; a second, different `ln -s` is a write); `rm`/`unlink` whose
+        only operands are exact link names (no trailing slash, no `-r`/`-R`/`--recursive`, no redirect on the
+        segment); `ln -sfn`/`-sfT` (`-n`/`-T`/`--no-dereference`/`--no-target-directory`, no `-t`) whose link name
+        operand is an exact link name.
+      - At depth 0, when `symlink` and `writes` are both set and nothing else blocked, the command is `G-FAIL-05`:
+        "the command makes a symlink and also writes ('…'), so what the write reaches can't be told."; procedure:
+        "make the link in its own command, then write." S36's `_made_link_hit` and its four noting sites are
+        replaced by this; the link map (`links`) stays as an extra reading.
+      - R12-6: before the `continue` of a `cd`/`pushd`/`popd` segment and of a nested-command segment, its redirect
+        targets are judged as write targets, by the same checks the target loop runs (`_write_safety_problem`, the
+        gated `.aiops/`, protected-path and lock checks).
+    - `docs/architecture.md` (modify): the deletes row says a command that makes a symlink may write nothing else the
+      guard reads (the rule, its two exceptions, every reading and order; G-FAIL-05, 0026 S37) and that writes by
+      programs the guard doesn't parse aren't counted; the `.aiops/` and shell-write rows say redirects on `cd`,
+      `pushd` and nested-command segments are judged (0026 S37). Known gaps: the round-9 entry keeps `git -C <link>`
+      and drops R9-6 (the destination sets stay, but every write after a link is now refused); no entry names R12's
+      forms.
+    - `CHANGELOG.md` (modify) `## [0.4.2]`: S36's bullet is replaced by S37's rule and its trade-off (`ln -s x q &&
+      echo y > log` is refused: make the link in its own command), and R12-6's fix.
+    - `defaults/rules.md` (modify) G-FAIL-05's "Why": a command makes a symlink and also writes.
+    - `.aiops/0026-shell-parser-gaps/plan.md` (modify) a Deviation-log row corrects S36's row (1): the exception
+      covered every target of a segment with a delete target, and archive members weren't checked (the old row stays
+      as written).
+    - `tests/test_cli.py` (modify) `Docs.test_docs_describe_0026`: the deletes row names "makes a symlink" and not "a
+      link name the command makes"; `Docs.test_changelog_has_the_release`: `ln -s x q && echo y > log` and not `ln -s
+      x q && echo y > q/z`; `section("G-FAIL-05")`: "makes a symlink".
+  - Test first: `SYMLINK_ROUND12`, the three non-exception `rm` forms and R12-6's blocked forms fail (each exits 0 at
+    e0be7ce, or blocks with another message); `SYMLINK_ALLOWED` and R12-6's allowed forms pass; the docs tests fail on
+    the new words.
+  - Then: `make check`, `make validate`, `sdlc validate 0026`, results in the Deviation log; review round 13. **Rule
+    for round 13**, as for rounds 5 to 12: a finding also present on `main` or in an earlier round of 0026 and named
+    in Known gaps doesn't return the intent to execution; a regression, an AC not met as written, or a claim in the
+    docs the code doesn't hold does. If nothing of the latter kind is found, round 13 records PASS and writes
+    `pr.md`.
+  - Covers: AC-1
 
 ## Risks
 | Risk | Likelihood | Impact | Mitigation |
