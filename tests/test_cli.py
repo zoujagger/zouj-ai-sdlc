@@ -1516,6 +1516,9 @@ class Docs(unittest.TestCase):
             self.assertIn(piece, round6, piece)
         self.assertIn("mv --target-dir=", round5)  # 0026 S31: the `=` form of R5-4
         self.assertNotIn("except three spellings", arch)  # 0026 S31 (R6-2): the `.aiops/` row's list wasn't closed
+        self.assertIn("- **Left open by 0026's review round 7** (for 0027)", known)  # 0026 S32: R7-3
+        self.assertIn("ln -S -s", entry("Left open by 0026's review round 7"))
+        self.assertNotIn("none for Edit/Write", arch)  # 0026 S32: round 2's Windows names reach an artifact
 
         def row(start):
             return next(x for x in arch.splitlines() if x.startswith(f"| {start}"))
@@ -1525,6 +1528,9 @@ class Docs(unittest.TestCase):
             self.assertIn(piece, human, piece)
         edits = row("The agent edits `status:`/`approved-*`/`id`")
         self.assertIn("case variant", edits)  # 0026 S12 (H-2)
+        for piece in ("8.3", "NTFS"):
+            self.assertIn(piece, edits, piece)  # 0026 S32: the edits row names round 2's Windows names
+        self.assertIn("ln -S -s", row("The agent deletes a protected tree"))  # 0026 S32: R7-3's exception
         aiops = row("The agent removes or rewrites `.aiops/`")
         for piece in (".AIOPS", "ADR 0005", "casefold"):
             self.assertIn(piece, aiops, piece)
@@ -1613,6 +1619,8 @@ class Docs(unittest.TestCase):
             self.assertIn(piece, section, piece)  # 0026 S30: round 4's bullets narrowed, round 5's gaps named
         for piece in ("cp -S", "x=$(true)", "GIT_WORK_TREE=$("):
             self.assertIn(piece, section, piece)  # 0026 S31: R6-1's fix, round 6's gaps, the cd forms
+        for piece in ("--strip-program", "--suf", "ln -S -s"):
+            self.assertIn(piece, section, piece)  # 0026 S32: the union reading and round 7's gap
         v041 = " ".join(log.split("## [0.4.1]", 1)[1].split("\n## [", 1)[0].split())  # 0025's release keeps its checks
         for piece in (".aiops/0025-guard-bounds-hardening/", "G-FAIL-03", "G-FAIL-05", "65,536", "1,024", "5 s",
                       "folded", "no interface change", "brace", "1 MiB", "failed git lookup", "Known gaps",

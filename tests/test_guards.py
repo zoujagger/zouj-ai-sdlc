@@ -1379,9 +1379,37 @@ class HumanOnlyEveryRepo(RepoCase):
         "ln -- -st git ~/bin",
         "install -- -Dt git ~/bin",
         "cp -- -t git ~/bin",
+        # 0026 S32 (review round 7 R7-1): main's reading is kept beside the cluster reading, so an abbreviated value
+        # option, install's --strip-program, POSIXLY_CORRECT or a value before `--` can't hide the destination
+        "cp --suf -rt git ~/bin",
+        "cp --su -rt git ~/bin",
+        "install --suf -Dt git ~/bin",
+        "install --mo 755 -Dt git ~/bin",
+        "install --strip-program -Dt git ~/bin",
+        "install --strip-prog -Dt git ~/bin",
+        "ln -s --suf -vt $PWD/git ~/bin",
+        "ln --suf -srt git ~/bin",
+        "POSIXLY_CORRECT=1 cp git -rt x ~/bin",
+        "cp --suf -- -t ~/bin git",
+        "install --strip-program -- -t ~/bin git",
+        "cp -S.bak -rt git ~/bin",
     )
-    CLUSTER_AFTER_VALUE_AIOPS = ("cp -S -rt README .aiops/0001-csv-export", "cp -- -rt README .aiops")
-    CLUSTER_ALLOWED = ("cp -S .bak -rt ./out x", "cp -rt ./out x", "install -m 755 -Dt ./out x")
+    CLUSTER_AFTER_VALUE_AIOPS = (
+        "cp -S -rt README .aiops/0001-csv-export",
+        "cp -- -rt README .aiops",
+        "cp --suf -vt README .aiops/config.json",  # 0026 S32 (R7-1)
+        "cp --suf -rt README .aiops/0001-csv-export",
+        "install --strip-program -- -t .aiops README",
+    )
+    CLUSTER_ALLOWED = (
+        "cp -S .bak -rt ./out x",
+        "cp -rt ./out x",
+        "install -m 755 -Dt ./out x",
+        "cp -t out x",  # 0026 S32: everyday forms keep passing under the union reading
+        "cp -vt out -- x",
+        "mv -S .old -bt out x",
+        "install -Dm755 -t ./out x",
+    )
 
     def test_cluster_after_an_option_value(self):
         import shutil
