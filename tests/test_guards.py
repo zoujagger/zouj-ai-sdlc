@@ -1598,6 +1598,59 @@ class HumanOnlyEveryRepo(RepoCase):
     )
     # R13-8: GNU sed takes a unique abbreviation of --in-place
     SED_ABBREV_BIN = ("sed --in s/a/b/ $HOME/bin/tool", "sed --i=.bak s/a/b/ $HOME/bin/tool")
+    # 0026 S39 (review round 14): a descriptor device reopens what a read redirect opened (R14-1)
+    FD_REOPEN = (  # both repos, G-FAIL-05 "reopens"
+        "echo evil < $HOME/bin/tool > /dev/stdin",
+        "echo evil 3< $HOME/bin/tool > /dev/fd/3",
+        "exec 3< ~/bin/tool; echo x > /dev/fd/3",
+        "exec 2< ~/bin/tool; cat evil > /dev/stderr",
+        "echo x 1< ~/bin/tool >> /dev/stdout",
+        "sh -c 'echo evil > /dev/stdin' < $HOME/bin/tool",
+        "ln -s ~/bin/tool q && echo evil < q > /dev/stdin",
+        "echo x 3<> in.txt > /dev/fd/3",
+        "sort < in.txt > /dev/stdout",
+    )
+    FD_PATH = (  # both repos, G-FAIL-05 whatever the redirects
+        "exec 3< ~/bin; echo x > /dev/fd/3/zz",
+        "echo x > /dev/fd/3/zz",
+        "echo x > /proc/self/fd/3/zz",
+        "echo x > /proc/self/fd/1",
+        "echo x > /dev/stdin/zz",
+        "echo x > /dev//fd/3/zz",
+        "cp evil /dev/fd/3/zz",
+    )
+    FD_ALLOWED = (
+        "echo x > /dev/null",
+        "echo x > /dev/tty",
+        "echo x > /dev/stdout",
+        "echo x 2>&1",
+        "echo x > /dev/fd/2",
+        "echo x >> /dev/stderr",
+        "sort < in.txt > /dev/null",
+        "sort < in.txt > out.txt",
+        "cat <<'E' > /dev/stdout\nx\nE",
+        "cat <<< x > /dev/stdout",
+        "cat <(sort in.txt) > /dev/null",
+    )
+    # R14-2: export/declare -x/typeset -x of GIT_WORK_TREE/GIT_DIR applies to later git commands
+    GIT_EXPORT_BIN = (
+        "export GIT_WORK_TREE=$HOME/bin && git checkout HEAD -- zz",
+        "declare -x GIT_DIR=$HOME/bin; git status",
+        "typeset -x GIT_WORK_TREE=$HOME/bin; git checkout HEAD -- zz",
+    )
+    GIT_EXPORT_LINK = (
+        "ln -s out q && export GIT_WORK_TREE=q && git checkout HEAD -- README.md",
+        "ln -s out q && bash -c 'd=q; (d=out); export GIT_WORK_TREE=$d; git checkout HEAD -- README.md'",
+    )
+    GIT_EXPORT_ALLOWED = ("export GIT_WORK_TREE=out && git status", "export FOO=x && git status")
+    # R14-3: gawk --include inplace and its abbreviations
+    GAWK_INCLUDE_BIN = (
+        "gawk --include inplace 1 $HOME/bin/tool",
+        "gawk --incl=inplace 1 $HOME/bin/tool",
+        "gawk --inc inplace.awk 1 $HOME/bin/tool",
+        "gawk -i inplace.awk 1 $HOME/bin/tool",
+    )
+    GAWK_ALLOWED = ("gawk --include lib.awk 1 in.txt", "gawk 1 in.txt")
 
     def test_link_map_is_monotone(self):
         import shutil
@@ -1787,6 +1840,50 @@ class HumanOnlyEveryRepo(RepoCase):
                 check(cmd, session, None)
         for cmd in self.DEV_PREFIX_AIOPS + ("sed --in s/a/b/ .aiops/config.json",):
             check(cmd, self.root, "G-ART-05")
+
+
+    def test_round14_fixes(self):
+        """0026 S39 (review round 14): R14-1 (a descriptor device written after a read redirect reopens its file; a
+        path through a descriptor is refused), R14-2 (`export GIT_WORK_TREE=…` applies to later git commands), R14-3
+        (gawk `--include inplace`). The guard is only asked for its decision: nothing is run."""
+        import shutil
+
+        home = self.root.parent / f"{self.root.name}.home"
+        self.addCleanup(shutil.rmtree, home, True)
+        (home / "bin").mkdir(parents=True)
+        (home / "bin" / "tool").write_text("a\n")
+        self.env = {**self.env, "HOME": str(home)}
+
+        def check(cmd, session, rule, *words):
+            with self.subTest(cmd=cmd, session=session.name):
+                r = self.engine(cmd, session)
+                if rule is None:
+                    self.assertEqual(r.returncode, 0, f"{cmd}: {r.stderr}")
+                    return
+                self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
+                self.assertIn(f"[{rule}]", r.stderr, cmd)
+                self.assertIn("Procedure:", r.stderr, cmd)
+                for w in words:
+                    self.assertIn(w, r.stderr, cmd)
+
+        for session in (self.root, self.plain):
+            for d in ("out", "src"):
+                (session / d).mkdir(exist_ok=True)
+            (session / "in.txt").write_text("b\na\n")
+            for cmd in self.FD_REOPEN:
+                check(cmd, session, "G-FAIL-05", "reopens")
+            for cmd in self.FD_PATH:
+                check(cmd, session, "G-FAIL-05", "descriptors")
+            for cmd in self.GIT_EXPORT_BIN + self.GAWK_INCLUDE_BIN:
+                check(cmd, session, "G-TOOL-04")
+            for cmd in self.GIT_EXPORT_LINK + ("ln -s out q && gawk --incl=inplace 1 in.txt",):
+                check(cmd, session, "G-FAIL-05", "makes a symlink")
+            for cmd in self.FD_ALLOWED + self.GIT_EXPORT_ALLOWED + self.GAWK_ALLOWED:
+                check(cmd, session, None)
+        check("echo evil < .aiops/config.json > /dev/stdin", self.root, "G-FAIL-05", "reopens")
+        check("exec 3< .aiops; echo x > /dev/fd/3/config.json", self.root, "G-FAIL-05", "descriptors")
+        check("export GIT_WORK_TREE=.aiops && git checkout HEAD -- config.json", self.root, "G-ART-05")
+        check("gawk --include inplace 1 .aiops/config.json", self.root, "G-ART-05")
 
 
 class ProtectedTree(RepoCase):
