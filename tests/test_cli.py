@@ -1531,6 +1531,8 @@ class Docs(unittest.TestCase):
         for piece in ("8.3", "NTFS"):
             self.assertIn(piece, edits, piece)  # 0026 S32: the edits row names round 2's Windows names
         self.assertIn("ln -S -s", row("The agent deletes a protected tree"))  # 0026 S32: R7-3's exception
+        for piece in ("every destination", "G-FAIL-05"):
+            self.assertIn(piece, row("The agent deletes a protected tree"), piece)  # 0026 S33: the link map
         aiops = row("The agent removes or rewrites `.aiops/`")
         for piece in (".AIOPS", "ADR 0005", "casefold"):
             self.assertIn(piece, aiops, piece)
@@ -1577,6 +1579,7 @@ class Docs(unittest.TestCase):
             self.assertIn(piece, section("G-FILE-06"), piece)
         for piece in ("plumbing", "update-index", "read-tree -u"):
             self.assertIn(piece, section("G-ART-08"), piece)
+        self.assertIn("one link name", section("G-FAIL-05"))  # 0026 S33: the `ln` refusal
         for piece in ("update-ref", "update-index"):
             self.assertIn(piece, section("G-LOCK-03"), piece)
         for rid in ("G-ART-05", "G-FILE-01", "G-SEC-06"):
@@ -1621,6 +1624,8 @@ class Docs(unittest.TestCase):
             self.assertIn(piece, section, piece)  # 0026 S31: R6-1's fix, round 6's gaps, the cd forms
         for piece in ("--strip-program", "--suf", "ln -S -s"):
             self.assertIn(piece, section, piece)  # 0026 S32: the union reading and round 7's gap
+        for piece in ("one link name", "cp -rt /tmp src/app.py", "every destination"):
+            self.assertIn(piece, section, piece)  # 0026 S33: the link map and R8-3's trade-off
         v041 = " ".join(log.split("## [0.4.1]", 1)[1].split("\n## [", 1)[0].split())  # 0025's release keeps its checks
         for piece in (".aiops/0025-guard-bounds-hardening/", "G-FAIL-03", "G-FAIL-05", "65,536", "1,024", "5 s",
                       "folded", "no interface change", "brace", "1 MiB", "failed git lookup", "Known gaps",

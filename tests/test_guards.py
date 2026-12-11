@@ -1436,6 +1436,65 @@ class HumanOnlyEveryRepo(RepoCase):
                 self.assertIn("[G-ART-05]", r.stderr, cmd)
                 self.assertIn("Procedure:", r.stderr, cmd)
 
+    # 0026 S33 (review round 8 R8-1, R8-4): a link made in the command keeps every destination given to it, a later
+    # path is judged through each, and one `ln` naming two destinations for one link name is refused. The guard is
+    # only asked for its decision: nothing here is run.
+    LINK_TWO_DESTINATIONS = (
+        "ln -st d ../.aiops/config.json d/config.json/x/..; echo pwn > d/config.json",
+        "ln -st d ~/bin/zz d/zz/x/..; echo pwn > d/zz",
+        "ln -s -t d ../.aiops/config.json d/config.json/.; echo pwn > d/config.json",
+        "ln -s -t d ../.aiops/config.json d/./config.json; echo pwn > d/config.json",
+        "ln -s -t d ../.aiops/config.json ./d/config.json; echo pwn > d/config.json",
+        "ln -s -t d ../.aiops/config.json d//config.json; echo pwn > d/config.json",
+    )
+    LINK_REMADE = (
+        "ln -s .aiops q && ln -s --suf -vt . {ext}/q && rm -rf q/0001-csv-export",
+        "ln -s ../.aiops X/q && ln -s --suf -vt X {ext}/q && echo x > X/q/config.json",
+        "ln -s ../.aiops X/q && ln -s --suf -vt X {ext}/q && rm -rf X/q",
+    )
+    LINK_ALLOWED = (
+        "ln -s ../x y",
+        "ln -sf ../x y",
+        "ln -st out a b",
+        "ln -s --suf -vt out x",
+        "ln -s a b && ln -s b c && echo x > c",
+        "ln -s src/app.py p && cat p",
+    )
+
+    def test_link_map_is_monotone(self):
+        import shutil
+
+        home = self.root.parent / f"{self.root.name}.home"
+        ext = self.root.parent / f"{self.root.name}.ext"
+        for d in (home, ext):
+            self.addCleanup(shutil.rmtree, d, True)
+        (home / "bin").mkdir(parents=True)
+        ext.mkdir()
+        self.env = {**self.env, "HOME": str(home)}
+        for repo in (self.root, self.plain):
+            (repo / "d").mkdir(exist_ok=True)
+            (repo / "X").mkdir(exist_ok=True)
+            (repo / "out").mkdir(exist_ok=True)
+        for session in (self.root, self.plain):
+            for cmd in self.LINK_TWO_DESTINATIONS:
+                with self.subTest(cmd=cmd, session=session.name):
+                    r = self.engine(cmd, session)
+                    self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
+                    self.assertIn("[G-FAIL-05]", r.stderr, cmd)
+                    self.assertIn("two destinations for one link name", r.stderr, cmd)
+                    self.assertIn("Procedure:", r.stderr, cmd)
+            for cmd in self.LINK_ALLOWED:
+                with self.subTest(cmd=cmd, session=session.name):
+                    r = self.engine(cmd, session)
+                    self.assertEqual(r.returncode, 0, f"{cmd}: {r.stderr}")
+        for cmd in self.LINK_REMADE:
+            cmd = cmd.format(ext=ext)
+            with self.subTest(cmd=cmd):
+                r = self.engine(cmd, self.root)
+                self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
+                self.assertIn("[G-ART-05]", r.stderr, cmd)
+                self.assertIn("Procedure:", r.stderr, cmd)
+
 
 class ProtectedTree(RepoCase):
     """0005 S5 (gap 1): deleting or moving a directory that holds the repo, .aiops/.git, a protected path or a
