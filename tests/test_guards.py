@@ -1521,13 +1521,53 @@ class HumanOnlyEveryRepo(RepoCase):
         "ln -s out q && git checkout-index -f --prefix=q/ README.md",
         "ln -s out q && git -c alias.ci=checkout-index ci -f --prefix=q/ README.md",
     )
-    MADE_LINK_ALLOWED = (
-        "ln -s out q && rm q",
-        "ln -s out q && cat q/x",
-        "ln -sr src/app.py sub/a && cat sub/a",
-        "ln -s out q && ln -sfn src q",
-        "ln -s out q; echo x > out/y",
+    # 0026 S37 (review round 12): a command that makes a symlink writes nothing else the guard reads
+    SYMLINK_ROUND12 = (
+        "ln -s .aiops q && sed -i s/a/b/ q/config.json",
+        "ln -s .aiops q && perl -pi -e s/a/b/ q/config.json",
+        "ln -s .aiops q && rm -rf [q]/0001-csv-export",
+        "ln -s .aiops/0001-csv-export q && echo x > q/../config.json",
+        "ln -s .aiops q && bash -c 'tar -xf a.tar'",
+        "ln --sym q r && ln -s .aiops q && echo x > r/config.json",
+        "ln -s .aiops/config.json q && bash -c 'd=q; (d=out); shred $d'",
+        "ln -s q r && ln -s .aiops q && mv config.json r",
+        "ln -s .aiops/config.json q && bash -c 'd=q; (d=out); rm -f x > $d'",
     )
+    SYMLINK_ROUND12_BIN = (  # both repos
+        "ln -s ~/bin q && echo x > q*/zz",
+        "ln -s ~/bin q && echo x > q/../bin/zz",
+        "ln -s ~/bin q && echo x > L/q/zz",
+        "sleep 1 && echo x > q/zz & ln -s ~/bin q",
+        "ln -s ~/bin ~/q && echo x > $HOME/q/zz",
+        "ln -s ~/bin q && bash -c 'd=q; (d=out); mv evil $d'",
+        "ln -s ~/bin q && bash -c 'd=q; (d=out); mv -t $d evil'",
+        "ln -s x q && echo y > log",
+        "ln -s out q; echo x > out/y",
+        "ln -s a q && ln -s b r",
+        "ln -s out q && rm -r q",
+        "ln -s out q && rm q/",
+        "ln -s out q && rm q > log",
+    )
+    SYMLINK_ALLOWED = (  # both repos
+        "ln -s out q && rm q",
+        "ln -s out q && unlink q",
+        "ln -s out q && ln -sfn src q",
+        "ln -s out q && ln -sfT src q",
+        "ln -s out q && cat q/x",
+        "ln -s out q 2>/dev/null",
+        "ln -st out a b",
+        "ln -s out q && ls q",
+        "ln -sr src/app.py sub/a && cat sub/a",
+    )
+    # 0026 S37 (review round 12, R12-6): a redirect on a cd/pushd or nested-command segment is judged
+    REDIRECT_SKIPPED_BIN = (
+        "sh -c 'cat evil' > ~/bin/zz",
+        "eval cat evil > ~/bin/zz",
+        "cd . > ~/bin/zz",
+        "pushd . > ~/bin/zz",
+    )
+    REDIRECT_SKIPPED_AIOPS = ("bash -c 'cat evil' > .aiops/config.json", "cd . 2> .aiops/0001-csv-export/plan.md")
+    REDIRECT_SKIPPED_ALLOWED = ("cd . > /dev/null", "bash -c 'true' > out/log")
 
     def test_link_map_is_monotone(self):
         import shutil
@@ -1606,12 +1646,14 @@ class HumanOnlyEveryRepo(RepoCase):
                     r = self.engine(cmd, session)
                     self.assertEqual(r.returncode, 0, f"{cmd}: {r.stderr}")
 
-    def test_write_through_a_made_link(self):
-        """0026 S36 (review round 11, S35's stopping rule): a later write or delete at or under a link name the
-        command makes, in any reading (nested and second readings included), is G-FAIL-05 when nothing else blocks
-        it; deleting the link itself, remaking it with -n, reading through it and other writes stay allowed. The guard
-        is only asked for its decision: nothing is run."""
+    def test_symlink_command_writes_nothing_else(self):
+        """0026 S36, S37 (review rounds 11, 12): a command that makes a symlink (`ln -s`, `--sym…`, any reading) may
+        write nothing else the guard reads, in any reading or order: G-FAIL-05 when nothing else blocks it. Only
+        `rm`/`unlink` of the exact link name and `ln -sfn`/`-sfT` remaking it, and reads, stay allowed. The guard is
+        only asked for its decision: nothing is run."""
+        import io
         import shutil
+        import tarfile
 
         home = self.root.parent / f"{self.root.name}.home"
         self.addCleanup(shutil.rmtree, home, True)
@@ -1620,24 +1662,64 @@ class HumanOnlyEveryRepo(RepoCase):
         for repo in (self.root, self.plain):
             for d in ("sub", "out", "src", "d"):
                 (repo / d).mkdir(exist_ok=True)
+            (repo / "L").symlink_to(".")
+            with tarfile.open(repo / "a.tar", "w") as tf:
+                info = tarfile.TarInfo("q/zz")
+                info.size = 2
+                tf.addfile(info, io.BytesIO(b"x\n"))
 
         def blocked(cmd, session):
             with self.subTest(cmd=cmd, session=session.name):
                 r = self.engine(cmd, session)
                 self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
                 self.assertIn("[G-FAIL-05]", r.stderr, cmd)
-                self.assertIn("writes through a link it made", r.stderr, cmd)
-                self.assertIn("Procedure:", r.stderr, cmd)
+                self.assertIn("makes a symlink", r.stderr, cmd)
+                self.assertIn("in its own command", r.stderr, cmd)
 
-        for cmd in self.MADE_LINK_R11 + self.MADE_LINK_ROUND9 + self.MADE_LINK_FLIPPED:
+        for cmd in self.MADE_LINK_R11 + self.MADE_LINK_ROUND9 + self.MADE_LINK_FLIPPED + self.SYMLINK_ROUND12:
             blocked(cmd, self.root)
         for session in (self.root, self.plain):
-            for cmd in self.MADE_LINK_R11_BIN + self.MADE_LINK_FLIPPED[:3]:
+            for cmd in self.MADE_LINK_R11_BIN + self.MADE_LINK_FLIPPED[:3] + self.SYMLINK_ROUND12_BIN:
                 blocked(cmd, session)
-            for cmd in self.MADE_LINK_ALLOWED:
+            for cmd in self.SYMLINK_ALLOWED:
                 with self.subTest(cmd=cmd, session=session.name):
                     r = self.engine(cmd, session)
                     self.assertEqual(r.returncode, 0, f"{cmd}: {r.stderr}")
+        cmd = "ln -s ~/bin q && tar -xf a.tar"  # archive members: G-FAIL-05; G-FILE-06 first where the gates run
+        blocked(cmd, self.plain)
+        with self.subTest(cmd=cmd, session=self.root.name):
+            r = self.engine(cmd, self.root)
+            self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
+            self.assertIn("[G-FILE-06]", r.stderr, cmd)
+
+    def test_redirect_on_a_skipped_segment(self):
+        """0026 S37 (review round 12, R12-6): the redirects of a `cd`/`pushd` segment and of a nested-command segment
+        are judged as write targets, in every repo. The guard is only asked for its decision: nothing is run."""
+        import shutil
+
+        home = self.root.parent / f"{self.root.name}.home"
+        self.addCleanup(shutil.rmtree, home, True)
+        (home / "bin").mkdir(parents=True)
+        self.env = {**self.env, "HOME": str(home)}
+
+        def check(cmd, session, rule):
+            with self.subTest(cmd=cmd, session=session.name):
+                r = self.engine(cmd, session)
+                if rule is None:
+                    self.assertEqual(r.returncode, 0, f"{cmd}: {r.stderr}")
+                    return
+                self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
+                self.assertIn(f"[{rule}]", r.stderr, cmd)
+                self.assertIn("Procedure:", r.stderr, cmd)
+
+        for session in (self.root, self.plain):
+            (session / "out").mkdir(exist_ok=True)
+            for cmd in self.REDIRECT_SKIPPED_BIN:
+                check(cmd, session, "G-TOOL-04")
+            for cmd in self.REDIRECT_SKIPPED_ALLOWED:
+                check(cmd, session, None)
+        for cmd in self.REDIRECT_SKIPPED_AIOPS:
+            check(cmd, self.root, "G-ART-05")
 
 
 class ProtectedTree(RepoCase):
