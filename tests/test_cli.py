@@ -1526,6 +1526,9 @@ class Docs(unittest.TestCase):
         self.assertIn("- **Left open by 0026's review round 11** (for 0027)", known)  # 0026 S36: R11-2
         for piece in ("watch -n1", "parallel"):
             self.assertIn(piece, entry("Left open by 0026's review round 11"), piece)
+        self.assertIn("- **Left open by 0026's review round 13** (for 0027)", known)  # 0026 S38
+        for piece in ("<(", "find out -maxdepth 0 -exec cp", "cp -P", "GIT_WORK_TREE=.claude", "sort -o"):
+            self.assertIn(piece, entry("Left open by 0026's review round 13"), piece)
         self.assertIn("- **Left open by 0026's review round 10** (for 0027)", known)  # 0026 S35: R10-5
         self.assertIn(".github/workflows/ci.yml", entry("Left open by 0026's review round 10"))
         self.assertNotIn("none for Edit/Write", arch)  # 0026 S32: round 2's Windows names reach an artifact
@@ -1647,6 +1650,7 @@ class Docs(unittest.TestCase):
         for piece in ("cp -rt out .aiops/config.json", "--relative"):
             self.assertIn(piece, section, piece)  # 0026 S35: R8-3's example shows its claim (R10-4); R10-3
         self.assertIn("ln -s x q && echo y > log", section)  # 0026 S37: the trade-off
+        self.assertIn("rm -f q && ln -s x q", section)  # 0026 S38: the everyday refusals
         self.assertNotIn("ln -s x q && echo y > q/z", section)  # S36's narrower trade-off
         self.assertNotIn("cp -rt out src/app.py", section)  # 0026 S35 (R10-4): blocked for `out`, not the operand
         self.assertNotIn("cp -rt /tmp src/app.py", section)  # 0026 S34 (R9-5): held only in the tests' layout

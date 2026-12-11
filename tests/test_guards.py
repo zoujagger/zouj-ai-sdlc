@@ -1568,6 +1568,36 @@ class HumanOnlyEveryRepo(RepoCase):
     )
     REDIRECT_SKIPPED_AIOPS = ("bash -c 'cat evil' > .aiops/config.json", "cd . 2> .aiops/0001-csv-export/plan.md")
     REDIRECT_SKIPPED_ALLOWED = ("cd . > /dev/null", "bash -c 'true' > out/log")
+    # 0026 S38 (review round 13): GIT_WORK_TREE=/GIT_DIR= targets count (R13-1); the exceptions read the operand as
+    # written (R13-2)
+    SYMLINK_ROUND13 = (  # both repos
+        "ln -s src q && GIT_WORK_TREE=q git checkout HEAD -- README.md",
+        "ln -s ~/bin q && bash -c 'd=q; (d=out); GIT_WORK_TREE=$d git checkout HEAD -- zz'",
+        "ln -s out q && GIT_DIR=q git status",
+        "cd d && ln -s ../src target.txt && rm target.txt/../target.txt",
+        "cd d && ln -s ../src target.txt && unlink target.txt/../target.txt",
+        "ln -s out q && rm ./q/.",
+        "ln -st sub ~/bin /usr/share && bash -c 'd=sub/bin; (d=sub/share); ln -sfn /usr/bin/true $d/'",
+    )
+    SYMLINK_ROUND13_BIN = (  # the link map reads `q/` as ~/bin first: G-TOOL-04 keeps its rule
+        "ln -s ~/bin q && ln -sfn /usr/bin/true q/",
+        "ln -s ~/bin q && ln -sfn /usr/bin/true q/.",
+        "ln -s ~/bin q && ln -sfT /usr/bin/true q/",
+    )
+    SYMLINK_ROUND13_ALLOWED = ("ln -s out q && rm -f q", "ln -s out q && rm -- q", "ln -s out q && rm ./q")
+    # R13-3: only the standard device paths are exempt, compared as written
+    DEV_PREFIX_BIN = ("echo x > /dev/..$HOME/bin/zz", "cp evil /dev/../$HOME/bin/zz", "cd . > /dev/..$HOME/bin/zz")
+    DEV_PREFIX_AIOPS = ("echo x > /dev/..$PWD/.aiops/config.json", "rm -rf /dev/..$PWD/.aiops")
+    DEV_ALLOWED = (
+        "echo x > /dev/null",
+        "echo x 2> /dev/stderr",
+        "echo x >> /dev/stdout",
+        "echo x > /dev/fd/2",
+        "echo x > /dev/tty",
+        "ln -s out q 2>/dev/null",
+    )
+    # R13-8: GNU sed takes a unique abbreviation of --in-place
+    SED_ABBREV_BIN = ("sed --in s/a/b/ $HOME/bin/tool", "sed --i=.bak s/a/b/ $HOME/bin/tool")
 
     def test_link_map_is_monotone(self):
         import shutil
@@ -1719,6 +1749,43 @@ class HumanOnlyEveryRepo(RepoCase):
             for cmd in self.REDIRECT_SKIPPED_ALLOWED:
                 check(cmd, session, None)
         for cmd in self.REDIRECT_SKIPPED_AIOPS:
+            check(cmd, self.root, "G-ART-05")
+
+
+    def test_round13_fixes(self):
+        """0026 S38 (review round 13): R13-1 (`GIT_WORK_TREE=`/`GIT_DIR=` count as writes), R13-2 (the exceptions
+        read the operand as written), R13-3 (only standard device paths are exempt), R13-8 (`sed --in`). The guard is
+        only asked for its decision: nothing is run."""
+        import shutil
+
+        home = self.root.parent / f"{self.root.name}.home"
+        self.addCleanup(shutil.rmtree, home, True)
+        (home / "bin").mkdir(parents=True)
+        (home / "bin" / "tool").write_text("a\n")
+        self.env = {**self.env, "HOME": str(home)}
+
+        def check(cmd, session, rule, *words):
+            with self.subTest(cmd=cmd, session=session.name):
+                r = self.engine(cmd, session)
+                if rule is None:
+                    self.assertEqual(r.returncode, 0, f"{cmd}: {r.stderr}")
+                    return
+                self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
+                self.assertIn(f"[{rule}]", r.stderr, cmd)
+                self.assertIn("Procedure:", r.stderr, cmd)
+                for w in words:
+                    self.assertIn(w, r.stderr, cmd)
+
+        for session in (self.root, self.plain):
+            for d in ("sub", "out", "src", "d"):
+                (session / d).mkdir(exist_ok=True)
+            for cmd in self.SYMLINK_ROUND13 + ("ln -s out q && sed --in s/a/b/ x",):
+                check(cmd, session, "G-FAIL-05", "makes a symlink", "in its own command")
+            for cmd in self.SYMLINK_ROUND13_BIN + self.DEV_PREFIX_BIN + self.SED_ABBREV_BIN:
+                check(cmd, session, "G-TOOL-04")
+            for cmd in self.SYMLINK_ROUND13_ALLOWED + self.DEV_ALLOWED:
+                check(cmd, session, None)
+        for cmd in self.DEV_PREFIX_AIOPS + ("sed --in s/a/b/ .aiops/config.json",):
             check(cmd, self.root, "G-ART-05")
 
 
