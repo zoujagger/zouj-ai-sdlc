@@ -4108,7 +4108,9 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                         f"`git {sub}`: a path built by a substitution can't be inspected (`.aiops/` included).",
                         "name the path literally.",
                     )
-                plumbing_rels = [r for r in (_rel(root, p, top) for p in ppaths) if r]
+                plumbing_rels = [  # through every destination of a link made in the command (0026 S34, R9-1)
+                    r for p in ppaths for v in _via_links_all(p, top, links) for r in [_rel(root, v, top)] if r
+                ]
                 msg = _tree_write_problem(sub, plumbing_rels, root, "stage or write") or _unexpanded_problem(
                     sub, [(p, top) for p in ppaths], root, "stage or write"
                 )  # 0026 S28, R4-4
