@@ -3597,14 +3597,34 @@ def _unexpanded_problem(sub, words, root, verb=None, links=None):
     return None
 
 
-def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=True, links=None):
+def _made_link_hit(paths, cwd, made, exact_ok=False):
+    """The first path of `paths` (as written, read from `cwd`) at or under a link name the command made (`made`), as
+    (name, cwd), else None. With exact_ok, a path equal to a name without a trailing slash doesn't count: it names
+    the link itself (`rm q`, `ln -sfn x q`). 0026 S36."""
+    for p in paths:
+        t = os.path.normpath(p if os.path.isabs(p) else os.path.join(str(cwd), p))
+        for name in made:
+            if t.startswith(name + "/") or (t == name and not (exact_ok and not p.endswith("/"))):
+                return name, cwd
+    return None
+
+
+def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=True, links=None, made=None):
     """The first block for cmd, else None. gates=False (a repo without .aiops/) runs only the safety checks: writes
     into the installed plugin, writes outside the repo to secrets or the approval toolchain, `git config --global`
     of signing keys, and nesting. `links` is the same-command link map, shared with every nested reading so it
-    sees the outer links and adds its own (0026 S35, R10-2): only ever added to, never cleared or assigned."""
+    sees the outer links and adds its own (0026 S35, R10-2); a new reading (`RESET`) starts it afresh. `made` holds
+    the link names the command makes and the first write or delete through one; shared with every nested reading
+    and never reset, it is refused at the top level when nothing else blocks (0026 S36)."""
     assigned = {}
     dirstack, written, refs_moved, sticky_config_env, opaque = [], set(), False, False, False
     links = {} if links is None else links
+    made = {"names": set(), "hit": None} if made is None else made
+
+    def note_made(paths, base, exact_ok=False):  # the first write or delete through a made link (0026 S36)
+        if made["hit"] is None and made["names"]:
+            made["hit"] = _made_link_hit(paths, base, made["names"], exact_ok)
+
     tar_env, seen_segment, head_moved, refs_deleted = False, False, False, False
     replace_env = False  # GIT_REPLACE_REF_BASE, in this segment or an earlier one (0026 S20)
     config_vars = ""  # the first GIT_CONFIG_* variable set, in this segment or an earlier one (0026 S27)
@@ -3650,7 +3670,7 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                 w,
             )
             if m:
-                msg = _check_command(m.group(2), cwd, root, locked, reason, st, on_main, depth + 1, gates, links=links)
+                msg = _check_command(m.group(2), cwd, root, locked, reason, st, on_main, depth + 1, gates, links=links, made=made)
                 if msg:
                     return msg
             if w.startswith("GIT_WORK_TREE="):
@@ -3673,7 +3693,7 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
         if words and words[0] == "popd":
             cwd = dirstack.pop() if dirstack else cwd
             continue
-        pending_links = {}
+        pending_links, pending_made = {}, set()
         if (
             words
             and Path(words[0]).name == "ln"
@@ -3702,6 +3722,7 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                     + ([os.path.join(str(cwd), src)] if relative else [])  # both: the reading only adds
                 )
                 direct.setdefault(link, set()).add(os.path.normpath(dests[0]))
+                pending_made |= {v.rstrip("/") for v in _via_links_all(link, cwd, links)}  # 0026 S36: and its chain
                 for dest in dests:
                     for d in _via_links_all(os.path.normpath(dest), cwd, links):  # chains: every candidate
                         pending_links.setdefault(link, set()).add(d.rstrip("/"))
@@ -3734,7 +3755,7 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                 m = GIT_RUNS_RE.match(words[i + 1]) if a == "-c" else None
                 if m:
                     msg = _check_command(
-                        m.group("cmd").lstrip("!"), cwd, root, locked, reason, st, on_main, depth + 1, gates, links=links
+                        m.group("cmd").lstrip("!"), cwd, root, locked, reason, st, on_main, depth + 1, gates, links=links, made=made
                     )
                     if msg:
                         return msg
@@ -3757,6 +3778,7 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                     depth + 1,
                     gates,
                     links=links,
+                    made=made,
                 )
                 if msg:
                     return msg
@@ -3764,14 +3786,14 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
             for i, a in enumerate(words[:-1]):  # git -c alias.x='!cmd' x: the alias runs a shell command
                 if a == "-c" and re.match(r"^alias\.[^=]+=!", words[i + 1]):
                     msg = _check_command(
-                        words[i + 1].split("=!", 1)[1], cwd, root, locked, reason, st, on_main, depth + 1, gates, links=links
+                        words[i + 1].split("=!", 1)[1], cwd, root, locked, reason, st, on_main, depth + 1, gates, links=links, made=made
                     )
                     if msg:
                         return msg
                 m = re.match(r"^alias\.([^=]+)=(.+)$", words[i + 1]) if a == "-c" else None
                 if m and m[1].lower() == gsub.lower() and not m[2].startswith("!"):  # -c alias.x=update-index x …:
                     msg = _check_command(  # judged as the git command it expands to, one level down (0026 R-1)
-                        f"git {m[2]} {shlex.join(grest)}", _g, root, locked, reason, st, on_main, depth + 1, gates, links=links
+                        f"git {m[2]} {shlex.join(grest)}", _g, root, locked, reason, st, on_main, depth + 1, gates, links=links, made=made
                     )
                     if msg:
                         return msg
@@ -3787,21 +3809,21 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                         else None
                     )
                     if script:
-                        msg = _check_command(script, cwd, root, locked, reason, st, on_main, depth + 1, gates, links=links)
+                        msg = _check_command(script, cwd, root, locked, reason, st, on_main, depth + 1, gates, links=links, made=made)
                         if msg:
                             return msg
         if words and Path(words[0]).name == "find":  # -exec <shell or wrapper> …: check what it runs
             for ew in _find_exec_commands(words[1:]):
                 inner_find = _nested_command(ew)
                 if inner_find:
-                    msg = _check_command(inner_find, cwd, root, locked, reason, st, on_main, depth + 1, gates, links=links)
+                    msg = _check_command(inner_find, cwd, root, locked, reason, st, on_main, depth + 1, gates, links=links, made=made)
                     if msg:
                         return msg
         inner = _nested_command(words)
         if inner is not None:
             if depth >= 3:
                 return _block("G-BASH-01", "nested shells are too deep to inspect.", "run the command directly.")
-            msg = _check_command(inner, cwd, root, locked, reason, st, on_main, depth + 1, gates, links=links)
+            msg = _check_command(inner, cwd, root, locked, reason, st, on_main, depth + 1, gates, links=links, made=made)
             if msg:
                 return msg
             opaque = True  # what it wrote isn't tracked: later reads can't trust it
@@ -3814,6 +3836,8 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                     f"`{' '.join(words)[:80]}` would delete the protected file '{hit}'.",
                     "narrow the find so it skips protected paths; a human removes protected files.",
                 )
+        recursive = any(a in ("-r", "-R", "--recursive") or re.match(r"^-[a-zA-Z]*[rR]", a) for a in words[1:])
+        note_made([e for t in delete_targets(words) for e in [t, *_expand(t, cwd)]], cwd, not recursive)
         if gates:
             judged = []
             for t in (
@@ -3864,6 +3888,21 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
             targets += [
                 v for d in _extract_dirs(Path(words[0]).name, words[1:]) for v in _via_links_all(d, cwd, links)
             ]
+        relink = bool(words) and Path(words[0]).name == "ln" and any(  # ln -n/-T replaces the link (0026 S36)
+            a in ("--no-dereference", "--no-target-directory") or re.match(r"^-[a-zA-Z]*[nT]", a) for a in words[1:]
+        )
+        note_made(
+            [
+                e
+                for t in redirs
+                + write_targets(words, cwd)
+                + extra_targets
+                + (_extract_dirs(Path(words[0]).name, words[1:]) if words else [])
+                for e in [t, *_expand(t, cwd)]
+            ],
+            cwd,
+            relink or (bool(delete_targets(words)) and not recursive),  # `rm q` names the link itself
+        )
         for t in targets:
             secret_scan._check_time(_deadline(), t)  # per target, after its walk (0025 S10)
             if t.startswith("/dev/"):
@@ -3905,6 +3944,7 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
         written |= set(pending_links)
         for k, v in pending_links.items():  # after this segment's own checks (review round 3); merged, never
             links.setdefault(k, set()).update(v)  # replaced, so a later link can't hide an earlier one (0026 S33)
+        made["names"] |= pending_made  # never reset (0026 S36)
         if words and Path(words[0]).name not in SAFE_READ_COMMANDS | {"git", "tar", "unzip"}:
             opaque = True  # an arbitrary command may have rewritten an archive or a ref
         if not words:
@@ -3943,6 +3983,8 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                 top = _git_top(gcwd)
                 ppaths, pwhole, popaque = _plumbing_targets(sub, rest, gcwd, top)
                 ci_targets = [e for w in ppaths for v in _via_links_all(w, top, links) for e in _expand(v, top)]
+                cdir = _prefix_dir(_checkout_index_args(rest)[0])
+                note_made([e for w in ppaths + ([cdir] if cdir else []) for e in [w, *_expand(w, top)]], top)
                 if pwhole or popaque:  # nothing named: the prefix directory itself is judged (0026 S18, N-6)
                     pdir = _prefix_dir(_checkout_index_args(rest)[0])
                     for e in (e for v in _via_links_all(pdir, top, links) for e in _expand(v, top)) if pdir else ():
@@ -4123,6 +4165,7 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                         f"`git {sub}`: a path built by a substitution can't be inspected (`.aiops/` included).",
                         "name the path literally.",
                     )
+                note_made([e for w in ppaths for e in [w, *_expand(w, top)]], top)  # 0026 S36
                 plumbing_rels = [  # through every destination of a link made in the command (0026 S34, R9-1)
                     r for p in ppaths for v in _via_links_all(p, top, links) for r in [_rel(root, v, top)] if r
                 ]
@@ -4201,6 +4244,14 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
             return _block("G-LOCK-07", f"`make {' '.join(args)}` rewrites code: {reason}.", lock_procedure(st))
         if name in ("patch", "unzip") or (name == "tar" and _extract_dirs(name, args)):
             return _block("G-LOCK-08", f"`{name}` writes files: {reason}.", lock_procedure(st))
+    if depth == 0 and made["hit"]:  # after every other check, so a form blocked already keeps its rule (0026 S36)
+        name, base = made["hit"]
+        return _block(
+            "G-FAIL-05",
+            f"the command writes through a link it made ('{_rel(root, name, base) or name}'), so what it reaches "
+            "can't be told.",
+            "make the link in its own command, then write.",
+        )
     return None
 
 
