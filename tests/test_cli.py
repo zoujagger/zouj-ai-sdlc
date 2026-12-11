@@ -1510,6 +1510,12 @@ class Docs(unittest.TestCase):
             self.assertIn(piece, round5, piece)
         self.assertIn("include.path", entry("Git config keys and variables"))  # 0026 S30: R5-1 cross-listed
         self.assertIn("':!src'", entry("Left open by 0026's review round 2"))  # 0026 S30: R5-2 beside M-7
+        self.assertIn("- **Left open by 0026's review round 6** (for 0027)", known)  # 0026 S31: R6-3, R6-4
+        round6 = entry("Left open by 0026's review round 6")
+        for piece in ("x=$(true) export -p", "echo a\\\\"):
+            self.assertIn(piece, round6, piece)
+        self.assertIn("mv --target-dir=", round5)  # 0026 S31: the `=` form of R5-4
+        self.assertNotIn("except three spellings", arch)  # 0026 S31 (R6-2): the `.aiops/` row's list wasn't closed
 
         def row(start):
             return next(x for x in arch.splitlines() if x.startswith(f"| {start}"))
@@ -1532,6 +1538,9 @@ class Docs(unittest.TestCase):
         self.assertIn("include.path", tree)  # 0026 S30: R5-1, a route S27 doesn't read
         for piece in ("':!src'", "cd $(", "'\\.aiops/"):
             self.assertIn(piece, aiops, piece)  # 0026 S30: R5-2, R5-3, R5-5 in the .aiops/ row's residual
+        for piece in (".//", "GIT_WORK_TREE=$(", "Known gaps"):
+            self.assertIn(piece, aiops, piece)  # 0026 S31 (R6-2): the residual points to every form
+        self.assertIn("set by a `NAME=` word", tree)  # 0026 S31: R5-8 in the deletes row
         self.assertIn("cd $(", row("Static shell parsing misses a form"))  # 0026 S30: R5-3
         secrets = row("Secrets read into the session")
         for piece in ("G-ENV-03", "ps e", ".ENV"):
@@ -1602,6 +1611,8 @@ class Docs(unittest.TestCase):
         for piece in ("include.path", "XDG_CONFIG_HOME", "exclusion-only", "--target-dir", "cd $(", "-C $HOME",
                       "set by a `NAME=` word", "GIT_CONFIG_COUNT=2"):  # fmt: skip
             self.assertIn(piece, section, piece)  # 0026 S30: round 4's bullets narrowed, round 5's gaps named
+        for piece in ("cp -S", "x=$(true)", "GIT_WORK_TREE=$("):
+            self.assertIn(piece, section, piece)  # 0026 S31: R6-1's fix, round 6's gaps, the cd forms
         v041 = " ".join(log.split("## [0.4.1]", 1)[1].split("\n## [", 1)[0].split())  # 0025's release keeps its checks
         for piece in (".aiops/0025-guard-bounds-hardening/", "G-FAIL-03", "G-FAIL-05", "65,536", "1,024", "5 s",
                       "folded", "no interface change", "brace", "1 MiB", "failed git lookup", "Known gaps",

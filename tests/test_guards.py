@@ -1367,6 +1367,47 @@ class HumanOnlyEveryRepo(RepoCase):
                     r = self.engine(cmd, session)
                     self.assertEqual(r.returncode, 0, f"{cmd}: {r.stderr}")
 
+    # 0026 S31 (review round 6 R6-1): an option's value or a word after `--` is not a `-…t` cluster, so the real
+    # destination stays the target. The guard is only asked for its decision: nothing here is run.
+    CLUSTER_AFTER_VALUE = (
+        "cp -S -rt git ~/bin",
+        "cp --suffix -at git ~/bin",
+        "ln -sS -rt git ~/bin",
+        "install -m 755 -o -at git ~/bin",
+        "install -g -vt git ~/bin",
+        "cp -- -rt git ~/bin",
+        "ln -- -st git ~/bin",
+        "install -- -Dt git ~/bin",
+        "cp -- -t git ~/bin",
+    )
+    CLUSTER_AFTER_VALUE_AIOPS = ("cp -S -rt README .aiops/0001-csv-export", "cp -- -rt README .aiops")
+    CLUSTER_ALLOWED = ("cp -S .bak -rt ./out x", "cp -rt ./out x", "install -m 755 -Dt ./out x")
+
+    def test_cluster_after_an_option_value(self):
+        import shutil
+
+        home = self.root.parent / f"{self.root.name}.home"
+        self.addCleanup(shutil.rmtree, home, True)
+        (home / "bin").mkdir(parents=True)
+        self.env = {**self.env, "HOME": str(home)}
+        for session in (self.root, self.plain):
+            for cmd in self.CLUSTER_AFTER_VALUE:
+                with self.subTest(cmd=cmd, session=session.name):
+                    r = self.engine(cmd, session)
+                    self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
+                    self.assertIn("[G-TOOL-04]", r.stderr, cmd)
+                    self.assertIn("Procedure:", r.stderr, cmd)
+            for cmd in self.CLUSTER_ALLOWED:
+                with self.subTest(cmd=cmd, session=session.name):
+                    r = self.engine(cmd, session)
+                    self.assertEqual(r.returncode, 0, f"{cmd}: {r.stderr}")
+        for cmd in self.CLUSTER_AFTER_VALUE_AIOPS:
+            with self.subTest(cmd=cmd):
+                r = self.engine(cmd, self.root)
+                self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
+                self.assertIn("[G-ART-05]", r.stderr, cmd)
+                self.assertIn("Procedure:", r.stderr, cmd)
+
 
 class ProtectedTree(RepoCase):
     """0005 S5 (gap 1): deleting or moving a directory that holds the repo, .aiops/.git, a protected path or a
