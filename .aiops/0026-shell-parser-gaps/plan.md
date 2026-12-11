@@ -965,6 +965,48 @@ command line; S10's end-to-end probes read their payloads from files in the scra
     in the docs the code doesn't hold does. If nothing of the latter kind is found, round 7 records PASS and writes
     `pr.md`.
   - Covers: AC-1, AC-3
+- [ ] **S32**: Make the target-directory reading monotone over main's (review round 7: R7-1, R7-2), record R7-3 as a
+  Known gap for 0027, and fix the edits row's wording.
+  - Files:
+    - `tests/test_guards.py` (modify) `HumanOnlyEveryRepo.test_cluster_after_an_option_value`: `CLUSTER_AFTER_VALUE`
+      adds round 7's forms, G-TOOL-04 in both repos: `cp --suf -rt git ~/bin`, `cp --su -rt git ~/bin`,
+      `install --suf -Dt git ~/bin`, `install --mo 755 -Dt git ~/bin`, `install --strip-program -Dt git ~/bin`,
+      `install --strip-prog -Dt git ~/bin`, `ln -s --suf -vt $PWD/git ~/bin`, `ln --suf -srt git ~/bin`,
+      `POSIXLY_CORRECT=1 cp git -rt x ~/bin`, `cp --suf -- -t ~/bin git`, `install --strip-program -- -t ~/bin git`,
+      and `cp -S.bak -rt git ~/bin` (round 7's INFO: blocked as on main); `CLUSTER_AFTER_VALUE_AIOPS` adds, G-ART-05
+      in the initialized repo: `cp --suf -vt README .aiops/config.json`, `cp --suf -rt README
+      .aiops/0001-csv-export`, `install --strip-program -- -t .aiops README`. `CLUSTER_ALLOWED` keeps
+      `cp -S .bak -rt ./out x`, `cp -rt ./out x`, `install -m 755 -Dt ./out x` and adds `cp -t out x`,
+      `cp -vt out -- x`, `mv -S .old -bt out x`, `install -Dm755 -t ./out x` (each still passes). Nothing is run.
+    - `lib/sdlc_engine/guards.py` (modify): the destination is the **union** of main's reading and S28/S31's, so the
+      cluster reading can only add targets. Main's reading is kept as a function of its own (`_main_target_directory`:
+      `-t DIR`, `-tDIR`, `--target-directory[=]DIR`, no `--` stop, no clusters, no value tables). For `DEST_TARGET`
+      (cp, install, ln) `write_targets` returns the S28/S31 directory, plus main's directory, plus the last operand
+      whenever main's reading finds no directory (`main_dir or nonopt[-1:]`); for `mv`, hard `ln` and `cp -l` it adds
+      main's directory to `nonopt + target_dir`. The same union in `delete_targets`' operand split (:2864-2866: the
+      whole operand list when either reading finds a directory) and in the `ln -s` pending-links registration
+      (:3652: a link under each directory either reading finds). S31's value tables and `--` stop stay as an
+      addition, never as the only reading. No change to `core/rules/bash.py`.
+    - `docs/architecture.md` (modify): Known gaps, a new entry "Left open by 0026's review round 7" (for 0027): R7-3,
+      an `ln` option value read as `-s` (`ln -S -s .aiops/config.json x`, `ln --suffix -s …`; also on main): the
+      guard judges a symlink where `ln` makes a hard link, so a later write to `x` changes the config. The edits row
+      (:148): "none for Edit/Write" becomes the Windows names round 2 left open (trailing dots and spaces, 8.3 names,
+      NTFS streams, on NTFS only). The deletes row's "option values … are seen through or refused" names R7-3's
+      exception. The `.aiops/` row's "all also on main" holds again once R7-1 is fixed, and stays.
+    - `CHANGELOG.md` (modify) `## [0.4.2]`: the S31 clause under the `cp -…t` bullet says the cluster reading only
+      adds targets: main's reading is kept beside it, so an option value, an abbreviation (`--suf`), install's
+      `--strip-program` or a `--` before the cluster never hides the destination; the leftovers add R7-3. "Every
+      change is a stricter decision" (:13) holds again and stays.
+    - `tests/test_cli.py` (modify) `Docs.test_docs_describe_0026` names `Left open by 0026's review round 7` and
+      `ln -S -s` in the new entry, and `8.3` (or `NTFS`) in the edits row, which no longer reads "none for
+      Edit/Write"; `Docs.test_changelog_has_the_release` names `--strip-program` and `--suf`.
+  - Test first: the new forms in `test_cluster_after_an_option_value` fail (they exit 0 at 615a9cd); the docs and
+    changelog tests fail on the missing words and on "none for Edit/Write".
+  - Then: `make check`, `make validate`, `sdlc validate 0026`, results in the Deviation log; review round 8. **Rule
+    for round 8**, as for rounds 5 to 7: a finding also present on `main` or in an earlier round of 0026 and named in
+    Known gaps doesn't return the intent to execution; a regression, an AC not met as written, or a claim in the docs
+    the code doesn't hold does. If nothing of the latter kind is found, round 8 records PASS and writes `pr.md`.
+  - Covers: AC-1
 
 ## Risks
 | Risk | Likelihood | Impact | Mitigation |
