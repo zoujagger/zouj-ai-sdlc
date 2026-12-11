@@ -1040,16 +1040,24 @@ def _union(*lists):
     return list(dict.fromkeys(w for lst in lists for w in lst))
 
 
+AWK_INPLACE_VALUES = ("inplace", "inplace.awk")
+
+
+def _awk_inplace_value(v):
+    return v is not None and (v in AWK_INPLACE_VALUES or v.endswith(("/inplace", "/inplace.awk")))
+
+
 def _awk_inplace(args):
-    """gawk's in-place extension: `-i inplace`, `-iinplace` (`.awk` too), and `--include` or a prefix of it of 4
-    characters or more, its value after `=` or as the next word (0026 S39, R14-3)."""
-    values = ("inplace", "inplace.awk")
+    """gawk's in-place extension: `-i` alone or ending a short-option cluster (`-bi`), its value attached or the next
+    word, and `--include` or a prefix of it of 3 characters or more (`--i`, `--incl`), its value after `=` or the next
+    word; the value `inplace`, `inplace.awk` or a path ending in one (0026 S39, S40: R14-3, R15-2)."""
     for i, a in enumerate(args):
         nxt = args[i + 1] if i + 1 < len(args) else None
-        if (a == "-i" and nxt in values) or (a.startswith("-i") and not a.startswith("--") and a[2:] in values):
+        m = re.match(r"^-[a-zA-Z]*i(.*)$", a)
+        if m and not a.startswith("--") and _awk_inplace_value(m.group(1) or nxt):
             return True
         opt, eq, val = a.partition("=")
-        if len(opt) >= 4 and "--include".startswith(opt) and ((val if eq else nxt) in values):
+        if len(opt) >= 3 and "--include".startswith(opt) and _awk_inplace_value(val if eq else nxt):
             return True
     return False
 
@@ -3617,28 +3625,54 @@ def _device(p):
 
 
 FD_DEVICE_RE = re.compile(r"/dev/(?:stdout|stderr|stdin|fd/[0-9]+)")
-FD_PATH_RE = re.compile(r"^(?:/dev/(?:fd/[0-9]+|stdin|stdout|stderr)/|/proc/[^/]+/fd(?:/|$))")
 
 
-def _fd_device(p):
-    """A descriptor device, as written: `/dev/stdin`, `/dev/stdout`, `/dev/stderr`, `/dev/fd/N`. Opening one reopens
-    the file the descriptor holds, so it is exempt only while the command opens no descriptor from a file
-    (0026 S39, R14-1)."""
-    return bool(FD_DEVICE_RE.fullmatch(p))
+def _dev_proc_target(t, cwd):
+    """How a write target reaches a descriptor or /proc (0026 S40, R15-1), read as written: joined to the tracked cwd
+    when relative, repeated slashes collapsed, `.` and `..` folded one component at a time, no file system call.
+    None: it never passes through `/dev/fd`, `/dev/std…` or `/proc` (judged as any target). "fd": it is exactly
+    `/dev/stdin`, `/dev/stdout`, `/dev/stderr` or `/dev/fd/<digits>` as written (S39's rule). "refuse": any other
+    form that passes through one of them at any step (`/dev//stdin`, relative `fd/3` after `cd /dev`, `/dev/fd/$fd`,
+    `/dev/fd/3/../x`, `/proc/self/cwd/x`): what it reaches depends on the shell's descriptors or process."""
+    full = t if t.startswith("/") else f"{cwd}/{t}"
+    stack, hit = [], False
+    for part in re.sub(r"/+", "/", full).split("/"):
+        if part in ("", "."):
+            continue
+        if part == "..":
+            stack = stack[:-1]
+            continue
+        stack.append(part)
+        if stack[0] == "proc" or (
+            stack[0] == "dev" and len(stack) > 1 and (stack[1] == "fd" or stack[1].startswith("std"))
+        ):
+            hit = True
+    if not hit:
+        return None
+    return "fd" if FD_DEVICE_RE.fullmatch(t) else "refuse"
 
 
-def _fd_path(p):
-    """A path through a descriptor (`/dev/fd/N/…`, `/dev/stdin/…`, `/proc/<pid>/fd/…`, `/proc/<pid>/fd` itself),
-    read after repeated slashes are collapsed and `.`/`..` normalized: what it reaches depends on the descriptors
-    the shell has open (0026 S39, R14-1)."""
-    q = os.path.normpath(re.sub(r"/+", "/", p)) if p.startswith("/") else ""
-    return bool(q) and bool(FD_PATH_RE.match(q + "/" if re.fullmatch(r"/proc/[^/]+/fd", q) else q))
+ARITH_RE = re.compile(r"\$?\(\([^()\"'`\n]*\)\)")
+DBRACKET_RE = re.compile(r"\[\[[^\]\"'`\n]*\]\]")
 
 
-def _opens_fd_from_file(tokens):
+def _opens_fd_from_file(cmd):
     """The command text opens a descriptor from a file: a `<` or `<>` token (`< f`, `3< f`, `exec 3< f`, `3<> f`);
-    not a heredoc, a here-string `<<<`, a duplication `<&` or a process substitution `<(` (0026 S39, R14-1)."""
-    return any(t in ("<", "<>") for t in tokens)
+    not a heredoc, a here-string `<<<`, a duplication `<&` or a process substitution `<(`. A `<` inside `(( … ))`,
+    `$(( … ))` or `[[ … ]]` (one line, no quote or parenthesis inside, else it counts) or in a comment (after a `#`
+    word in a later reading: the tokenizer's reading of the line without the comment comes first) opens nothing
+    (0026 S39, S40: R14-1, R15-4)."""
+    tokens = tokenize(DBRACKET_RE.sub(" ", ARITH_RE.sub(" ", cmd)))
+    reading, comment = 0, False
+    for tok in tokens:
+        if tok.startswith("\x00"):
+            reading, comment = reading + 1, False
+            continue
+        if reading and tok == "#":
+            comment = True
+        if tok in ("<", "<>") and not comment:
+            return True
+    return False
 
 
 def _exact_operand(o):
@@ -3684,8 +3718,8 @@ def _segment_write(words, redirs, cwd, git_dirs=()):
     if (
         _sed_inplace(name, args)
         or (name == "perl" and any(re.match(r"^-[anlpswtTuU0]*i", a) for a in args))
-        or (name in ("awk", "gawk") and _awk_inplace(args))
-    ):
+        or (name in ("awk", "gawk") and (_awk_inplace(args) or any(_awk_inplace_value(a) for a in args)))
+    ):  # any `inplace` argument, as at ddb4f6a, for the symlink rule (0026 S40, R15-2)
         return " ".join(words)[:80]
     return None
 
@@ -3697,13 +3731,14 @@ def _judge_targets(targets, words, cwd, root, gates, locked, reason, st, made=No
     nested-command segment."""
     for t in targets:
         secret_scan._check_time(_deadline(), t)  # per target, after its walk (0025 S10)
-        if _fd_path(t):  # 0026 S39 (R14-1), in every repo
+        how = _dev_proc_target(t, cwd)  # before any resolving: not in the guard's own process (0026 S40, R15-1)
+        if how == "refuse":  # in every repo
             return _block(
                 "G-FAIL-05",
-                f"'{t[:80]}' depends on the descriptors the shell has open, so what it writes can't be told.",
+                f"'{t[:80]}' is reached through the shell's descriptors or /proc, so what it writes can't be told.",
                 "write to the file by its name.",
             )
-        if _fd_device(t) and made is not None and made.get("fd_dev") is None:
+        if how == "fd" and made is not None and made.get("fd_dev") is None:
             made["fd_dev"] = t  # judged at the top level against a descriptor opened from a file (0026 S39)
         if _device(t):  # a standard device only, as written (0026 S38, R13-3)
             continue
@@ -3767,7 +3802,7 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
     config_vars = ""  # the first GIT_CONFIG_* variable set, in this segment or an earlier one (0026 S27)
     start_cwd = cwd
     tokens = tokenize(PWD_RE.sub(lambda _m: shlex.quote(str(cwd)), cmd))
-    made["fd_in"] = made["fd_in"] or _opens_fd_from_file(tokens)  # in any reading (0026 S39, R14-1)
+    made["fd_in"] = made["fd_in"] or _opens_fd_from_file(cmd)  # in any reading (0026 S39, S40)
     exported_git = []  # GIT_WORK_TREE=/GIT_DIR= exported in an earlier segment (0026 S39, R14-2)
     for words, redirs in scoped_segments(tokens):
         refs_moved |= head_moved  # a switch, checkout or reset in an earlier segment moved HEAD (0026 S2)
