@@ -3597,15 +3597,78 @@ def _unexpanded_problem(sub, words, root, verb=None, links=None):
     return None
 
 
-def _made_link_hit(paths, cwd, made, exact_ok=False):
-    """The first path of `paths` (as written, read from `cwd`) at or under a link name the command made (`made`), as
-    (name, cwd), else None. With exact_ok, a path equal to a name without a trailing slash doesn't count: it names
-    the link itself (`rm q`, `ln -sfn x q`). 0026 S36."""
-    for p in paths:
-        t = os.path.normpath(p if os.path.isabs(p) else os.path.join(str(cwd), p))
-        for name in made:
-            if t.startswith(name + "/") or (t == name and not (exact_ok and not p.endswith("/"))):
-                return name, cwd
+def _ln_symbolic(args):
+    """`ln` makes a symbolic link: `-s` in a short cluster, or `--symbolic` or a prefix of it of 4 characters or more
+    (`--sy`, `--sym`, …; GNU accepts any unique prefix). 0026 S37 (R12-7)."""
+    return any(re.match(r"^-[a-zA-Z]*s", a) or (len(a) >= 4 and "--symbolic".startswith(a)) for a in args)
+
+
+def _segment_write(words, redirs, cwd):
+    """The first thing a segment writes, as the guard reads it, for the symlink-command rule (0026 S37): a redirect
+    (not to /dev/), a write or delete target, an extract directory (`tar -x`, `unzip`), or an in-place editor run
+    (`sed -i`, `perl -i`, `awk -i inplace`), whether its file exists or not. Else None."""
+    for r in redirs:
+        if not r.startswith("/dev/"):
+            return r
+    if not words:
+        return None
+    name, args = Path(words[0]).name, words[1:]
+    for w in write_targets(words, cwd) + delete_targets(words) + _extract_dirs(name, args):
+        if not w.startswith("/dev/"):
+            return w
+    if name == "unzip" and not any(a in ("-l", "-t", "-v", "-Z", "-p", "-z") for a in args):
+        return " ".join(words)[:80]
+    if (
+        (name == "sed" and any(re.match(r"^-[a-zA-Z]*i", a) or a.startswith("--in-place") for a in args))
+        or (name == "perl" and any(re.match(r"^-[anlpswtTuU0]*i", a) for a in args))
+        or (name in ("awk", "gawk") and ("inplace" in args or "-iinplace" in args or "--include=inplace" in args))
+    ):
+        return " ".join(words)[:80]
+    return None
+
+
+def _judge_targets(targets, words, cwd, root, gates, locked, reason, st):
+    """The block for a segment's write targets (already expanded and taken through the link map), else None: the
+    safety checks in every repo, then `.git/`, `.aiops/`, protected, secret and lock checks where the gates run.
+    Shared by every segment and, since 0026 S37 (R12-6), by the redirects of `cd`/`pushd`/`popd` and of a
+    nested-command segment."""
+    for t in targets:
+        secret_scan._check_time(_deadline(), t)  # per target, after its walk (0025 S10)
+        if t.startswith("/dev/"):
+            continue
+        msg, rel = _write_safety_problem(t, words, cwd, root, gates)
+        if msg:
+            return msg
+        if rel is None or not gates:  # outside the repo, or an uninitialized repo: the safety checks are all
+            continue
+        if _in_git_dir(rel):
+            return _block(
+                "G-TOOL-03",
+                f"shell writes to '{rel}' (git config, hooks) can hijack signing.",
+                "use git commands; ask the human for config or hook changes.",
+            )
+        if _aiops_protected(rel):
+            return _block(
+                "G-ART-05",
+                f"shell writes to '{rel}' bypass the gate guard.",
+                "edit artifacts with the Edit/Write tools; engine state changes go through `sdlc`.",
+            )
+        prot_hit = glob_hit_ci(rel, globs(root, "protected-paths"))
+        hit = prot_hit or (not _secret_template(rel) and glob_hit_ci(rel, globs(root, "secret-paths")))
+        if prot_hit:
+            return _block(
+                "G-FILE-01",
+                f"'{rel}' is protected ({hit[1] or hit[0]}); shell writes count too.",
+                "propose the change in chat; a human edits protected files.",
+            )
+        if hit:
+            return _block(
+                "G-SEC-02",
+                f"'{rel}' is secret material ({hit[1] or hit[0]}); shell writes count too.",
+                "use .env.example for names; ask the human to change real secrets.",
+            )
+        if locked and _code_paths(root, [rel]):
+            return _block("G-LOCK-02", f"`{' '.join(words)[:80]}` writes '{rel}': {reason}.", lock_procedure(st))
     return None
 
 
@@ -3613,17 +3676,18 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
     """The first block for cmd, else None. gates=False (a repo without .aiops/) runs only the safety checks: writes
     into the installed plugin, writes outside the repo to secrets or the approval toolchain, `git config --global`
     of signing keys, and nesting. `links` is the same-command link map, shared with every nested reading so it
-    sees the outer links and adds its own (0026 S35, R10-2); a new reading (`RESET`) starts it afresh. `made` holds
-    the link names the command makes and the first write or delete through one; shared with every nested reading
-    and never reset, it is refused at the top level when nothing else blocks (0026 S36)."""
+    sees the outer links and adds its own (0026 S35, R10-2); a new reading (`RESET`) starts it afresh. `made` records
+    whether the command makes a symlink, its one `ln -s` invocation and link names, and the first other write the
+    guard reads; shared with every nested reading and never reset, a symlink plus a write is refused at the top
+    level when nothing else blocks (0026 S37)."""
     assigned = {}
     dirstack, written, refs_moved, sticky_config_env, opaque = [], set(), False, False, False
     links = {} if links is None else links
-    made = {"names": set(), "hit": None} if made is None else made
+    made = {"symlink": False, "ln": None, "names": set(), "writes": None} if made is None else made
 
-    def note_made(paths, base, exact_ok=False):  # the first write or delete through a made link (0026 S36)
-        if made["hit"] is None and made["names"]:
-            made["hit"] = _made_link_hit(paths, base, made["names"], exact_ok)
+    def note(what):  # the first write the guard reads, for the symlink-command rule (0026 S37)
+        if what is not None and made["writes"] is None:
+            made["writes"] = what
 
     tar_env, seen_segment, head_moved, refs_deleted = False, False, False, False
     replace_env = False  # GIT_REPLACE_REF_BASE, in this segment or an earlier one (0026 S20)
@@ -3682,6 +3746,33 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
             sticky_config_env |= any(GIT_CONFIG_ENV_RE.match(w) for w in bare)  # `export GIT_CONFIG=…; git config`
             continue
         words = _strip_prefix(words)
+        if not (words and Path(words[0]).name == "ln" and _ln_symbolic(words[1:])):  # the ln itself: below
+            rm_link = (  # `rm q`/`unlink q`: only exact link names, not recursive, no redirect (0026 S37)
+                bool(words)
+                and Path(words[0]).name in ("rm", "unlink")
+                and not any(not r.startswith("/dev/") for r in redirs)
+                and not any(a in ("-r", "-R", "--recursive") or re.match(r"^-[a-zA-Z]*[rR]", a) for a in words[1:])
+                and bool(delete_targets(words))
+                and all(
+                    not o.endswith("/") and os.path.normpath(str(cwd / o)) in made["names"]
+                    for o in delete_targets(words)
+                )
+            )
+            if not rm_link:
+                note(_segment_write(words, redirs, cwd))
+        if words and words[0] in ("cd", "pushd", "popd") and redirs:  # judged in the old directory (0026 S37, R12-6)
+            msg = _judge_targets(
+                [e for t in redirs for v in _via_links_all(t, cwd, links) for e in _expand(v, cwd)],
+                words,
+                cwd,
+                root,
+                gates,
+                locked,
+                reason,
+                st,
+            )
+            if msg:
+                return msg
         if words and words[0] in ("cd", "pushd"):
             dest = next((a for a in words[1:] if not a.startswith("-")), "~")
             if len(os.fsencode(str(cwd))) + 1 + len(os.fsencode(dest)) >= PATH_BYTES:  # before the join (0025 S16)
@@ -3693,12 +3784,8 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
         if words and words[0] == "popd":
             cwd = dirstack.pop() if dirstack else cwd
             continue
-        pending_links, pending_made = {}, set()
-        if (
-            words
-            and Path(words[0]).name == "ln"
-            and any(re.match(r"^-[a-zA-Z]*s", a) or a == "--symbolic" for a in words[1:])
-        ):
+        pending_links = {}
+        if words and Path(words[0]).name == "ln" and _ln_symbolic(words[1:]):
             pairs = []
             for tdir in (_target_directory(words[1:], "ln"), _main_target_directory(words[1:])):  # 0026 S32: both
                 lops = [a for a in words[1:] if not a.startswith("-") and a not in tdir]
@@ -3722,10 +3809,19 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                     + ([os.path.join(str(cwd), src)] if relative else [])  # both: the reading only adds
                 )
                 direct.setdefault(link, set()).add(os.path.normpath(dests[0]))
-                pending_made |= {v.rstrip("/") for v in _via_links_all(link, cwd, links)}  # 0026 S36: and its chain
                 for dest in dests:
                     for d in _via_links_all(os.path.normpath(dest), cwd, links):  # chains: every candidate
                         pending_links.setdefault(link, set()).add(d.rstrip("/"))
+            made["symlink"] = True  # 0026 S37: the command's one `ln -s` invocation, by its words
+            relink = not (_target_directory(words[1:], "ln") or _main_target_directory(words[1:])) and any(
+                a in ("--no-dereference", "--no-target-directory") or re.match(r"^-[a-zA-Z]*[nT]", a) for a in words[1:]
+            )
+            if made["ln"] in (None, tuple(words)):
+                made["ln"] = tuple(words)
+                made["names"] |= set(direct)
+            elif not (relink and direct and set(direct) <= made["names"]):  # `ln -sfn x q` remakes q: not a write
+                note(next(iter(sorted(direct)), "ln"))
+            note(next((r for r in redirs if not r.startswith("/dev/")), None))
             two = next((k for k, v in direct.items() if len(v) > 1), None)
             if two:  # 0026 S33 (R8-1, R8-4): `ln` itself refuses the second link ("will not overwrite just-created")
                 return _block(
@@ -3823,6 +3919,18 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
         if inner is not None:
             if depth >= 3:
                 return _block("G-BASH-01", "nested shells are too deep to inspect.", "run the command directly.")
+            msg = _judge_targets(  # the segment's own redirects (`sh -c '…' > f`), before the `continue` (0026 S37)
+                [e for t in redirs for v in _via_links_all(t, cwd, links) for e in _expand(v, cwd)],
+                words,
+                cwd,
+                root,
+                gates,
+                locked,
+                reason,
+                st,
+            )
+            if msg:
+                return msg
             msg = _check_command(inner, cwd, root, locked, reason, st, on_main, depth + 1, gates, links=links, made=made)
             if msg:
                 return msg
@@ -3836,8 +3944,6 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                     f"`{' '.join(words)[:80]}` would delete the protected file '{hit}'.",
                     "narrow the find so it skips protected paths; a human removes protected files.",
                 )
-        recursive = any(a in ("-r", "-R", "--recursive") or re.match(r"^-[a-zA-Z]*[rR]", a) for a in words[1:])
-        note_made([e for t in delete_targets(words) for e in [t, *_expand(t, cwd)]], cwd, not recursive)
         if gates:
             judged = []
             for t in (
@@ -3888,63 +3994,13 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
             targets += [
                 v for d in _extract_dirs(Path(words[0]).name, words[1:]) for v in _via_links_all(d, cwd, links)
             ]
-        relink = bool(words) and Path(words[0]).name == "ln" and any(  # ln -n/-T replaces the link (0026 S36)
-            a in ("--no-dereference", "--no-target-directory") or re.match(r"^-[a-zA-Z]*[nT]", a) for a in words[1:]
-        )
-        note_made(
-            [
-                e
-                for t in redirs
-                + write_targets(words, cwd)
-                + extra_targets
-                + (_extract_dirs(Path(words[0]).name, words[1:]) if words else [])
-                for e in [t, *_expand(t, cwd)]
-            ],
-            cwd,
-            relink or (bool(delete_targets(words)) and not recursive),  # `rm q` names the link itself
-        )
-        for t in targets:
-            secret_scan._check_time(_deadline(), t)  # per target, after its walk (0025 S10)
-            if t.startswith("/dev/"):
-                continue
-            msg, rel = _write_safety_problem(t, words, cwd, root, gates)
-            if msg:
-                return msg
-            if rel is None or not gates:  # outside the repo, or an uninitialized repo: the safety checks are all
-                continue
-            if _in_git_dir(rel):
-                return _block(
-                    "G-TOOL-03",
-                    f"shell writes to '{rel}' (git config, hooks) can hijack signing.",
-                    "use git commands; ask the human for config or hook changes.",
-                )
-            if _aiops_protected(rel):
-                return _block(
-                    "G-ART-05",
-                    f"shell writes to '{rel}' bypass the gate guard.",
-                    "edit artifacts with the Edit/Write tools; engine state changes go through `sdlc`.",
-                )
-            prot_hit = glob_hit_ci(rel, globs(root, "protected-paths"))
-            hit = prot_hit or (not _secret_template(rel) and glob_hit_ci(rel, globs(root, "secret-paths")))
-            if prot_hit:
-                return _block(
-                    "G-FILE-01",
-                    f"'{rel}' is protected ({hit[1] or hit[0]}); shell writes count too.",
-                    "propose the change in chat; a human edits protected files.",
-                )
-            if hit:
-                return _block(
-                    "G-SEC-02",
-                    f"'{rel}' is secret material ({hit[1] or hit[0]}); shell writes count too.",
-                    "use .env.example for names; ask the human to change real secrets.",
-                )
-            if locked and _code_paths(root, [rel]):
-                return _block("G-LOCK-02", f"`{' '.join(words)[:80]}` writes '{rel}': {reason}.", lock_procedure(st))
+        msg = _judge_targets(targets, words, cwd, root, gates, locked, reason, st)
+        if msg:
+            return msg
         written |= {os.path.normpath(str(t if Path(t).is_absolute() else Path(cwd) / t)) for t in targets}
         written |= set(pending_links)
         for k, v in pending_links.items():  # after this segment's own checks (review round 3); merged, never
             links.setdefault(k, set()).update(v)  # replaced, so a later link can't hide an earlier one (0026 S33)
-        made["names"] |= pending_made  # never reset (0026 S36)
         if words and Path(words[0]).name not in SAFE_READ_COMMANDS | {"git", "tar", "unzip"}:
             opaque = True  # an arbitrary command may have rewritten an archive or a ref
         if not words:
@@ -3983,8 +4039,7 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                 top = _git_top(gcwd)
                 ppaths, pwhole, popaque = _plumbing_targets(sub, rest, gcwd, top)
                 ci_targets = [e for w in ppaths for v in _via_links_all(w, top, links) for e in _expand(v, top)]
-                cdir = _prefix_dir(_checkout_index_args(rest)[0])
-                note_made([e for w in ppaths + ([cdir] if cdir else []) for e in [w, *_expand(w, top)]], top)
+                note(ppaths[0] if ppaths else "git checkout-index")  # 0026 S37
                 if pwhole or popaque:  # nothing named: the prefix directory itself is judged (0026 S18, N-6)
                     pdir = _prefix_dir(_checkout_index_args(rest)[0])
                     for e in (e for v in _via_links_all(pdir, top, links) for e in _expand(v, top)) if pdir else ():
@@ -4165,7 +4220,7 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                         f"`git {sub}`: a path built by a substitution can't be inspected (`.aiops/` included).",
                         "name the path literally.",
                     )
-                note_made([e for w in ppaths for e in [w, *_expand(w, top)]], top)  # 0026 S36
+                note(ppaths[0] if ppaths else None)  # 0026 S37
                 plumbing_rels = [  # through every destination of a link made in the command (0026 S34, R9-1)
                     r for p in ppaths for v in _via_links_all(p, top, links) for r in [_rel(root, v, top)] if r
                 ]
@@ -4244,11 +4299,10 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
             return _block("G-LOCK-07", f"`make {' '.join(args)}` rewrites code: {reason}.", lock_procedure(st))
         if name in ("patch", "unzip") or (name == "tar" and _extract_dirs(name, args)):
             return _block("G-LOCK-08", f"`{name}` writes files: {reason}.", lock_procedure(st))
-    if depth == 0 and made["hit"]:  # after every other check, so a form blocked already keeps its rule (0026 S36)
-        name, base = made["hit"]
+    if depth == 0 and made["symlink"] and made["writes"] is not None:  # last: a form blocked already keeps its rule
         return _block(
-            "G-FAIL-05",
-            f"the command writes through a link it made ('{_rel(root, name, base) or name}'), so what it reaches "
+            "G-FAIL-05",  # 0026 S36, S37
+            f"the command makes a symlink and also writes ('{str(made['writes'])[:80]}'), so what the write reaches "
             "can't be told.",
             "make the link in its own command, then write.",
         )

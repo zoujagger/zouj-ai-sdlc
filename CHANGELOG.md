@@ -157,12 +157,15 @@ filesystem folding beyond `casefold()`) is listed in the Known gaps of `docs/arc
     is judged as well (S34), its brace words included; an `ln -r`/`--relative` source is read from the current
     directory too, and nested readings (`sh -c`, `eval`, git aliases) share the link map both ways (S35); with main's
     reading kept, the last operand of `cp -rt DIR … src` is judged as a written path again, as on main
-    (`cp -rt out .aiops/config.json` is `G-ART-05`), which rounds 4 to 7 allowed; a later write or delete at or under
-    a link name the command makes, in any reading, nested and second readings included, is `G-FAIL-05` when nothing
-    else blocks it (S36), which also covers the forms the map doesn't model (`ln -s SRC DIR` into a directory, an
-    `ln -S` value, a reverse chain, a self-link); its trade-off: `ln -s x q && echo y > q/z` in one command is refused
-    (make the link in its own command), while `rm q`, `ln -sfn` and reads through the link pass; `git -C <link>`, the
-    cost of relinking one name many times, and a quoted `watch '…'` or `parallel '…'` are Known gaps for 0027; an
+    (`cp -rt out .aiops/config.json` is `G-ART-05`), which rounds 4 to 7 allowed; a command that makes a symlink
+    (`ln -s`, `--sy…`) may write nothing else the guard reads, in any reading or order, nested and second readings
+    included: a redirect, a write, delete or extract target, `tar -x`/`unzip`, `sed -i`/`perl -i`/`awk -i inplace`,
+    a `checkout-index` or plumbing path is `G-FAIL-05` when nothing else blocks it (S36, S37), which covers the link
+    forms the map doesn't model; only `rm`/`unlink` of the exact link name and `ln -sfn`/`-sfT` remaking it pass;
+    its trade-off: `ln -s x q && echo y > log` in one command is refused (make the link in its own command); a
+    redirect on a `cd`, `pushd`, `popd` or nested-command segment (`sh -c '…' > ~/bin/zz`) is judged like any other
+    write (S37); `git -C <link>`, the cost of relinking one name many times, and a quoted `watch '…'` or
+    `parallel '…'` are Known gaps for 0027; an
     abbreviated `--target-directory` (`cp --target-dir ~/bin x`, `mv --target-dir=$HOME/bin`) and `tar -C $HOME`
     aren't read yet;
   - gated git path words the guard can't expand are refused (`G-ART-08`): `${…}`, substitutions, a `-C`, `--work-tree`
