@@ -970,14 +970,34 @@ FIND_ACTIONS = {"-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fp
 
 TARGET_DIR_CLUSTERS = {"cp", "mv", "ln", "install"}  # whose `-t` takes a value inside a short-option cluster
 TARGET_DIR_CLUSTER_RE = re.compile(r"^-([A-RT-Za-fhijklnp-su-z]*)t(.*)$")
+TARGET_DIR_VALUE_SHORT = {"cp": "S", "mv": "S", "ln": "S", "install": "Sgmo"}  # short options that take a value
+TARGET_DIR_VALUE_LONG = {
+    "cp": {"--suffix"},
+    "mv": {"--suffix"},
+    "ln": {"--suffix"},
+    "install": {"--suffix", "--mode", "--owner", "--group"},
+}
 
 
 def _target_directory(args, name=None):
     """The DIR of `-t DIR`, `-tDIR`, `--target-directory DIR` or `--target-directory=DIR`, and, for cp, mv, ln and
     install (`name`), of a short-option cluster that reaches `t` (`-rt DIR`, `-vtDIR`: the rest of the cluster, else
     the next word; 0026 S28, R4-4). A cluster stops at `S` (the suffix is what follows it) and at install's `g`, `m`,
-    `o`; rsync's `-t` is `--times`, so its clusters aren't read."""
+    `o`; rsync's `-t` is `--times`, so its clusters aren't read. Options end at `--`, and an option's value (`-S
+    SUFFIX`, `--suffix SUFFIX`, install's `-m`, `-o`, `-g` and their long forms, as the next word or the rest of a
+    cluster) is never read as an option, so the real destination stays the target (0026 S31, R6-1)."""
+    vshort = TARGET_DIR_VALUE_SHORT.get(name, "")
+    vlong = TARGET_DIR_VALUE_LONG.get(name, set())
+    skip = False
     for i, a in enumerate(args):
+        if skip:
+            skip = False
+            continue
+        if a == "--":
+            return []
+        if a in vlong:
+            skip = True
+            continue
         if a in ("-t", "--target-directory") and i + 1 < len(args):
             return [args[i + 1]]
         if a.startswith("--target-directory="):
@@ -990,6 +1010,10 @@ def _target_directory(args, name=None):
                 return [m[2]]
             if i + 1 < len(args):
                 return [args[i + 1]]
+        if vshort and len(a) > 1 and a[0] == "-" and a[1] != "-":
+            # a cluster that reaches a value letter: its value is the rest, else the next word
+            j = next((k for k, ch in enumerate(a[1:], 1) if ch in vshort), None)
+            skip = j == len(a) - 1
     return []
 
 

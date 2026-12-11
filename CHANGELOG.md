@@ -38,7 +38,8 @@ filesystem folding beyond `casefold()`) is listed in the Known gaps of `docs/arc
 - **Environment dumps are refused by guard-bash in every repo** (`G-ENV-03`): `export` and `export -p`, `declare`/
   `typeset` bare or with `-x`/`-p`, a bare `set`, and `ps e` (the BSD `e` letter, as in `ps eww`, `ps aeux`) or
   `ps -E`, in any command position (after `;`, `|`, `&&`, `then`, `do`, inside `bash -c`, behind `builtin`,
-  `command`, `eval` or an assignment). No allowance in `.aiops/config/allowed-commands` lifts these forms (the other
+  `command`, `eval` or an assignment; not yet behind an assignment holding a substitution, `x=$(true) export -p`,
+  a Known gap). No allowance in `.aiops/config/allowed-commands` lifts these forms (the other
   `G-ENV-03` forms keep theirs). `export FOO=1`, `declare -a arr`, `set -euo pipefail`, `set -o`, `ps aux`, `ps -ef`
   and the `set`/`export` subcommands of other tools (`npm config set`, `poetry export`, `docker export`) pass. The
   scan is one linear token walk.
@@ -83,9 +84,9 @@ filesystem folding beyond `casefold()`) is listed in the Known gaps of `docs/arc
 - **Review round 2 fixes** (S16-S20), each stricter than the first cut:
   - a force-create of an existing branch (`git switch -C side`, `git checkout -B side`, `--force-create`) counts as a
     ref move, so a revert or reset of that branch later in the same command is refused (`G-FILE-06`);
-  - the dump scan reads the raw command, so a dump on its own line (`true` then `set` on the next) is `G-ENV-03`,
-    the bodies of quoted heredocs (`git commit -m "$(cat <<'EOF' …)"`) are skipped, and `se\t`, `expor\t -p` are
-    read as bash reads them;
+  - the dump scan reads the raw command, so a dump on its own line (`true` then `set` on the next) is `G-ENV-03` (not
+    yet after a line ending in an escaped backslash, `echo a\\⏎set`, a Known gap), the bodies of quoted heredocs
+    (`git commit -m "$(cat <<'EOF' …)"`) are skipped, and `se\t`, `expor\t -p` are read as bash reads them;
   - plumbing paths are resolved from the work-tree top, as git resolves them (`cd src && git checkout-index
     --prefix=.aiops/ ../config.json` is `G-ART-08`), and the prefix of `checkout-index -a`/`--stdin` is judged
     itself (`--prefix=$HOME/.ssh/` is `G-SEC-01`, with and without `.aiops/`);
@@ -147,22 +148,26 @@ filesystem folding beyond `casefold()`) is listed in the Known gaps of `docs/arc
     pass;
   - `cp -rt ~/bin x` (a cluster ending in `t`, for `cp`, `mv`, `ln` and `install`) and `tar -P`/`--absolute-names`
     members are judged where they land, in every repo (`G-TOOL-04` for `~/bin`; an archive the guard can't read is
-    refused); an abbreviated `--target-directory` (`cp --target-dir ~/bin x`) and `tar -C $HOME` aren't read yet;
-  - gated git path words the guard can't expand are refused (`G-ART-08`): `${…}`, substitutions, a `-C`,
-    `--work-tree` or `--git-dir` built by one (`git -C $(…)`; a `cd $(…)` before the command still isn't read), and
-    a glob of `*`, `?` or `[` that could reach `.aiops/` or a protected path (`git rm .aiop?/0001-csv-export/plan.md`,
-    `'*plan.md'`; an exclusion-only pathspec such as `':!src'` and a backslash such as `'\.aiops/…'` aren't read
-    yet); a brace list is expanded as bash does, and `src/*.py` or `git add '*.md'` pass;
+    refused); an option's value or a `--` before the cluster (`cp -S -rt git ~/bin`, `cp -- -rt git ~/bin`, which
+    S28 first read as a cluster naming `git`) no longer hides the destination (S31); an abbreviated
+    `--target-directory` (`cp --target-dir ~/bin x`, `mv --target-dir=$HOME/bin`) and `tar -C $HOME` aren't read yet;
+  - gated git path words the guard can't expand are refused (`G-ART-08`): `${…}`, substitutions, a `-C`, `--work-tree`
+    or `--git-dir` built by one (`git -C $(…)`; a `cd $(…)`, `` cd `…` `` or `pushd $(…)` before the command, and
+    `GIT_WORK_TREE=$(…)` or `GIT_DIR=$(…)`, still aren't read), and a glob of `*`, `?` or `[` that could reach
+    `.aiops/` or a protected path (`git rm .aiop?/0001-csv-export/plan.md`, `'*plan.md'`; an exclusion-only pathspec
+    such as `':!src'` and a backslash such as `'\.aiops/…'` aren't read yet); a brace list is expanded as bash does,
+    and `src/*.py` or `git add '*.md'` pass;
   - the docs no longer claim the agent can't write main's refs: for them the local guard is a deterrent, and the
-    signed-approval audit, which reads signers and config from the base branch, is the guarantee. The leftovers
-    (a commit on main made in a clone or another worktree and pushed or fetched back, `rebase -i` with a scripted
-    editor such as `GIT_SEQUENCE_EDITOR`, `stash apply --index` and `stash branch` of an existing stash, R4-5's
-    shell forms, `git stage --pathspec-from-file`, `xargs git rm`, `--config-env` in a repo without `.aiops/`) are
-    Known gaps for 0027, and so is what review round 5 found, each also on main or in an earlier round:
-    `-c include.path` and `HOME`/`XDG_CONFIG_HOME` on a git command, exclusion-only pathspecs, `cd $(…)` and
-    `pushd $(…)`, `--target-dir`, a backslash in a git path word, a quoted heredoc after an `((`, `tar -C $HOME`,
-    `GIT_CONFIG_*` set without a `NAME=` word, and the false block on a word holding `GIT_CONFIG…=` (`git commit -m
-    'GIT_CONFIG_COUNT=2 was the bug'`).
+    signed-approval audit, which reads signers and config from the base branch, is the guarantee. The leftovers (a
+    commit on main made in a clone or another worktree and pushed or fetched back, `rebase -i` with a scripted editor
+    such as `GIT_SEQUENCE_EDITOR`, `stash apply --index` and `stash branch` of an existing stash, R4-5's shell forms,
+    `git stage --pathspec-from-file`, `xargs git rm`, `--config-env` in a repo without `.aiops/`) are Known gaps for
+    0027, and so is what review round 5 found, each also on main or in an earlier round: `-c include.path` and
+    `HOME`/`XDG_CONFIG_HOME` on a git command, exclusion-only pathspecs, `cd $(…)`, `` cd `…` ``, `pushd $(…)` and
+    `GIT_WORK_TREE=$(…)`, `--target-dir`, a backslash in a git path word, a quoted heredoc after an `((`,
+    `tar -C $HOME`, `GIT_CONFIG_*` set without a `NAME=` word, and the false block on a word holding `GIT_CONFIG…=`
+    (`git commit -m 'GIT_CONFIG_COUNT=2 was the bug'`); and review round 6's two dump-scan forms, also in every
+    earlier round (`x=$(true) export -p`, `echo a\\⏎set`).
 - Docs: `docs/architecture.md` (the threat model and Known gaps), CLAUDE.md rule 3, `defaults/rules` and
   `defaults/rules.md` (G-GATE-06 and G-ENV-02 are staged `every-repo`), `docs/install.md`, and ADRs 0004 and 0005
   (Accepted) say what changed and what stays open.
