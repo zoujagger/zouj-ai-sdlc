@@ -1,11 +1,15 @@
 ---
 id: 0028
 title: Split guards.py into a package and define the port contracts (0.4.4)
-status: Draft          # Draft → Approved (human types `Intent Approved 0028`) · Closed
+status: Approved
 owner: zoujagger
 initiator: zoujagger
 source: zoujagger's request of 2026-12-12 after the v0.4.3 release (the v0.4.4 milestone); lib/sdlc_engine/guards.py (4,486 lines) and lib/sdlc_engine/core/port.py at v0.4.3 (c1df8b6); docs/architecture.md "The governance core (ports and adapters)"
 created: 2026-12-12
+approved-by: zoujagger <ulrichjagger@gmail.com>
+approved-at: 2026-12-12T22:47:03Z
+approved-via: cli
+approved-sha256: e6b2766dfd2ce933ce76144c66b6abed6d32061dd57c0f26764f3c4b4907ab2b
 ---
 
 # Intent: Split guards.py into a package and define the port contracts (0.4.4)
