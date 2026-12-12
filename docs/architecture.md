@@ -119,10 +119,16 @@ flowchart LR
 - **Gates dormant by default.** The SDLC gate hooks exit 0 when the repo has no `.aiops/`, so installing the plugin
   user-wide is safe. The safety guards (secret reads, force-push, history, production, and Edit/Write and shell writes to secrets
   outside the repo, the toolchain and the installed plugin) are always on: in a repo without `.aiops/`,
-  `engine.sh` still runs `pre-bash`, and `check_bash` runs only those safety checks (`gates=False`) plus G-GATE-07's
-  hook-feeding forms (`sdlc hook`, the plugin's own `hooks/engine.sh`; a project's script of that name runs when
-  its path, after every `cd`/`pushd`, resolves to an existing file other than the plugin's; an unreadable path is
-  refused). One prompt is the exception: the human's typed `/zouj-ai-sdlc:setup <profile>`, matched on the raw
+  `engine.sh` still runs `pre-bash`, and `check_bash` runs only those safety checks (`gates=False`) plus the
+  human-only text checks, the same as in an initialized repo (0026,
+  [ADR 0004](adr/0004-human-only-checks-run-in-every-repo.md)): G-GATE-06 (an approval trailer in the command),
+  G-ENV-02 (changing `CLAUDECODE` / `CLAUDE_CODE_CHILD_SESSION`, `env -i`) and G-GATE-07
+  (`sdlc approve|close|unlock|hook|legacy-approvals`, a real `uninstall`, and the hook-feeding forms: the plugin's
+  own `hooks/engine.sh`; a project's script of that name runs when its path, after every `cd`/`pushd`, resolves to an
+  existing file other than the plugin's; an unreadable path is refused). What they protect may be another repo's
+  gate, so where the session started says nothing about the risk. G-GATE-06's `git commit -F <file>` check stays
+  with the gates. guard-bash's environment-dump check (G-ENV-03) is always on as
+  well. One prompt is the exception: the human's typed `/zouj-ai-sdlc:setup <profile>`, matched on the raw
   payload in `engine.sh` before python starts, sets up the repo and its first profile (ADR 0003). Every other prompt
   there exits 0 at once.
 - **Fail closed.** If the gate guard crashes, it blocks the call and says so, because a guard that errors must never silently allow.
@@ -139,22 +145,22 @@ flowchart LR
 ## Threat model
 | Threat | Mitigation | Residual |
 |---|---|---|
-| The agent edits `status:`/`approved-*`/`id` | the pre-edit guard compares old and new front matter | none for Edit/Write |
-| The agent runs a human-only engine command (`approve`, `close`, `unlock`, `hook`, `legacy-approvals`) | the pre-bash guard matches the command *after unquoting* (`sdl\c`, `"sdlc"`), dynamic command words (`$x approve`, `$(which sdlc) hook`), engine imports, and any change to `CLAUDECODE` / `CLAUDE_CODE_CHILD_SESSION` or `env -i`. The CLI also refuses under those markers | interpreter calls (`python -c`) aren't parsed. **Signing makes them unable to open a gate** |
-| The agent writes code in states 1-3 via the shell | static write detection: redirects (heredoc-aware), `sed -i`/`awk -i inplace`, `tee`, `cp/mv -t`, `rm`, `find -delete/-exec`, installs, formatters, `git add/commit <pathspec>/apply/stash/checkout`, `git -C`, with `cd` tracking and recursion into `bash -c`/`eval` | interpreter writes aren't parsed |
+| The agent edits `status:`/`approved-*`/`id` | the pre-edit guard compares old and new front matter | a case variant of an artifact or intent folder (`.aiops/0001-x/PLAN.md`, `.aiops/0001-X/plan.md`), the same file on APFS or NTFS, is refused with G-ART-01 since 0026; on NTFS only, the Windows names round 2 left open still reach an artifact (trailing dots and spaces, `plan.md.`; 8.3 short names, `AIOPS~1`; NTFS streams, `plan.md::$DATA`; [Known gaps](#known-gaps-intent-0006)) |
+| The agent runs a human-only engine command (`approve`, `close`, `unlock`, `hook`, `legacy-approvals`) | the pre-bash guard matches the command *after unquoting* (`sdl\c`, `"sdlc"`), dynamic command words (`$x approve`, `$(which sdlc) hook`), engine imports, and any change to `CLAUDECODE` / `CLAUDE_CODE_CHILD_SESSION` or `env -i`. These text checks (G-GATE-06, G-ENV-02, G-GATE-07) run in every repo, `.aiops/` or not, so a session started in an unrelated repo can't `cd` into an initialized one and close or approve there (0026, ADR 0004). The CLI also refuses under those markers | interpreter calls (`python -c`) aren't parsed. **Signing makes them unable to open a gate** |
+| The agent writes code in states 1-3 via the shell | static write detection: redirects (heredoc-aware; on `cd`, `pushd`, `popd` and nested-command segments too, 0026 S37), `sed -i`/`awk -i inplace`, `tee`, `cp/mv -t`, `rm`, `find -delete/-exec`, installs, formatters, `git add/commit <pathspec>/apply/stash/checkout`, `git -C`, with `cd` tracking and recursion into `bash -c`/`eval` | interpreter writes aren't parsed |
 | A forged approval | CI accepts an open gate only if its approval commit is single-file, carries the matching `sha256=`, isn't co-authored by Claude, and is **signed by a key in `allowed-signers` read from the target branch** (`--base`), or is listed in the target branch's `legacy-approvals` | Mitigated by the **key policy**: approvals need a human for each signature (an `sk-` key, or a passphrase key not in ssh-agent). `approve` and `doctor` enforce it locally. CI can't verify key protection, so a human who weakens their key (or sets `approval_key_policy: "any"`) reopens the risk. The bootstrap PR that first adds `allowed-signers` trusts its own list (warned) and needs CODEOWNERS review |
 | The agent tampers with the signing toolchain (repo git config, `.git/hooks`, the installed plugin) | the approval commit is built with plumbing (`hash-object --no-filters`, a throwaway index, `commit-tree`), by git's absolute path, with a pinned `gpg.ssh.program` (the system `ssh-keygen`), no hooks, `core.fsmonitor=false`, attributes from the empty tree and no timeout. `approve` and `doctor` refuse any repo-local or worktree config key outside a small allow-list (includes followed). The pre-bash guard blocks `git config` of signing, hook, fsmonitor, attributes, filter, include, alias and diff keys (also `git config set|unset|edit` and `-f` under `.git/`), and shell writes under `.git/` and the plugin root. Edit/Write/NotebookEdit into the installed plugin (`G-TOOL-01`) and into what runs when the human approves (`G-TOOL-04`: toolchain-paths, `~/bin`, user-writable PATH directories) are refused by the core's `core/rules/files.py` (0022), on both the physical and the lexical form of the path | the global git config, `~/.ssh` and the plugin cache are writable by anything running as you: see [Approval isolation](#approval-isolation) |
 | A PR vouches for itself | CI reads signers, the legacy list and config from the base ref. This repo also audits with the base branch's *engine* | none, given CODEOWNERS on `.aiops/config*` |
-| A PR rewrites the workflow that audits it | shell writes are checked against `protected-paths` (`.github/workflows/*`, `.claude/settings.json`), and the scaffold CODEOWNERS covers `/.github/` and `/.claude/` | the PR's own `aiops-gates.yml` runs. Make the audit a **required workflow** (a repository ruleset), so the base branch's copy judges every PR |
-| The agent removes or rewrites `.aiops/` | `.aiops`, intent folders and their contents can't be a shell target (`rm`, `mv`, `cp`, git rm/mv/checkout/restore, `tar -x`/`unzip` into them, `find -delete` with `-name`/`-iname`/`-path`/`-ipath`) in any state. Targets are brace-expanded, and `VAR=value` set earlier in the command is substituted. Patches (`git apply`/`am`, `patch`) are read at every `-pN` strip level and under `--directory`/`-d`; piped patches are refused. A git-tracked `.aiops/` counts as initialized even if deleted | none for the parsed forms; a patch file over 1 MiB, or a patch path over 4,096 bytes or 256 components, is refused rather than read (0025) |
-| The agent deletes a protected tree, or brings protected config in from elsewhere | **G-FILE-05**: a delete or move target (`rm`, `rmdir`, `unlink`, `shred`, `mv` sources, an unfiltered `find -delete`) that is the repo, a directory above it or above home, or a directory holding a protected-paths glob or a git-tracked protected or secret file. **G-FILE-06**: `tar -x`/`unzip` into the repo are judged by their member names (stdlib `tarfile`/`zipfile`); `git stash pop/apply`, `git merge/rebase <ref>` and `git cherry-pick` by the paths they bring in; a change to `.aiops/config*`, install-state, `.claude/settings.json` or a protected path is refused unless it comes from main (`origin/<main>`). `git pull` off main is refused: it can't be inspected before it fetches. Wrappers (`nice`, `timeout 5`, `sudo -u x`, …), nested commands (`sh -c`, `trap`, `coproc`, `watch`, `parallel`, `flock -c`, `find -exec`, rebase `--exec`, git aliases), option values, every merge operand, cherry-pick ranges, `--strip-components`, link members, filtered and negated `find`, `pushd`, symlinks made in the same command, `rsync --delete`/`--remove-source-files`, and archives or refs changed earlier in the same command are seen through or refused | dynamic command words (`x=env; $x`) and interpreter writes aren't parsed; untracked secrets below a deleted directory aren't walked; other archivers (`bsdtar`, `7z`) aren't parsed; "main" is trusted by its local refs (merges from it, and cherry-picks of commits already on it), which the agent could move (CI reads config from the base branch). Still open: see [Known gaps (intent 0006)](#known-gaps-intent-0006) |
+| A PR rewrites the workflow that audits it | shell writes are checked against `protected-paths` (`.github/workflows/deploy.yml`, `.github/workflows/aiops-gates.yml`, `.claude/settings.json`; other workflows aren't listed: round 10's Known gaps), and the scaffold CODEOWNERS covers `/.github/` and `/.claude/` | the PR's own `aiops-gates.yml` runs. Make the audit a **required workflow** (a repository ruleset), so the base branch's copy judges every PR |
+| The agent removes or rewrites `.aiops/` | `.aiops`, intent folders and their contents can't be a shell target (a redirect, on any segment, 0026 S37; `rm`, `mv`, `cp`, git rm/mv/checkout/restore, `tar -x`/`unzip` into them, `find -delete` with `-name`/`-iname`/`-path`/`-ipath`) in any state. Targets are brace-expanded, and `VAR=value` set earlier in the command is substituted (`export NAME=value`, `declare -x`/`typeset -x NAME=value` of `GIT_WORK_TREE`/`GIT_DIR` apply to the later git commands of the same reading as their prefix would, 0026 S39; export by name, `set -a` and child shells aren't read: round 15's Known gaps). Patches (`git apply`/`am`, `patch`) are read at every `-pN` strip level and under `--directory`/`-d`; piped patches are refused. A git-tracked `.aiops/` counts as initialized even if deleted. Git plumbing is judged like the porcelain it bypasses (G-ART-08, 0026): `update-index` and `checkout-index` by the paths they name (`--cacheinfo`, `--prefix`), `hash-object -w` by its files; `checkout-index -a`, `read-tree -u`, `update-index -g` and the forms that read their paths from input are refused. Names compare case-insensitively (0026, ADR 0005): `.aiops`, `.git` and the `protected-paths` and `secret-paths` globs match literally first, then `casefold()`ed on both sides, so `rm -rf .Aiops/0001-demo` and `echo x > .AIOPS/config.json` get G-ART-05 as the lower-case path does, and `Write .AIOPS/config.json` gets G-ART-01 from the gate guard (G-FILE-04 from guard-files). Folding only adds a block: allowances (`readonly-exempt`, the lock's `.aiops/` exemption, template names like `.env.example`), `test-paths` and `toolchain-paths` stay literal. On Linux a literal `.AIOPS`, a different directory there, is refused too | none for the parsed forms, except those named in [Known gaps](#known-gaps-intent-0006), all also on main: round 2's whole-tree pathspecs (`git checkout other -- .//`, `./.`, `..` from a subdirectory) and git writers with an output path (`git diff --output=`, `git archive -o`), and round 5's exclusion-only pathspecs (`git checkout other -- ':!src'`), a relative target after `cd $(…)`, `` cd `…` ``, `pushd $(…)` or `GIT_WORK_TREE=$(…)`/`GIT_DIR=$(…)`, and a backslash in a git path word (`'\.aiops/config.json'`); a patch file over 1 MiB, or a patch path over 4,096 bytes or 256 components, is refused rather than read (0025); what a filesystem folds beyond `casefold()` ([Known gaps](#known-gaps-intent-0006)); process substitution (`<(…)`, `>(…)`) and a command other than a shell under `find -exec` (round 13's Known gaps) |
+| The agent deletes a protected tree, or brings protected config in from elsewhere | **G-FILE-05**: a delete or move target (`rm`, `rmdir`, `unlink`, `shred`, `mv` sources, an unfiltered `find -delete`) that is the repo, a directory above it or above home, or a directory holding a protected-paths glob or a git-tracked protected or secret file. **G-FILE-06**: `tar -x`/`unzip` into the repo are judged by their member names (stdlib `tarfile`/`zipfile`); `git stash pop/apply`, `git merge/rebase <ref>` and `git cherry-pick` by the paths they bring in; a change to `.aiops/config*`, install-state, `.claude/settings.json` or a protected path is refused unless it comes from main (`origin/<main>`). `git pull` off main is refused: it can't be inspected before it fetches. Since 0026 the commands that move HEAD are inspected the same way: `git switch`, `git checkout <branch>` and `git reset <ref>` (`--soft` to `--hard`) by the diff from HEAD to their target (a new branch's start point, `-`, a DWIM remote branch, the empty tree of `switch --orphan`), `git revert` by each commit's diff from its parent (never trusted as from main), and `git symbolic-ref HEAD <ref>` (or of the current branch) and `git update-ref` of HEAD or its branch by the ref's; an unknown ref, `update-ref --stdin` and `revert --stdin` are refused, a failed or timed-out lookup is G-FAIL-03, and a merge or switch later in the same command still reads HEAD as moved after a segment that moves one (not after a path form, a bare `reset`, or a new branch at HEAD; after `git branch -D <other>`, only a main ref). Main is trusted by the commit a target resolves to (`refs/heads/<main>`, `refs/remotes/origin/<main>`), not by its name, and `switch`/`checkout <name>` read the branch before a tag, as git does. Their path forms (`git checkout -- <file>`) are judged as before. Git plumbing writing a protected path (`update-index --cacheinfo`, `checkout-index --prefix=.git/hooks/`) is G-FILE-03, writing an artifact or a path it can't name (`checkout-index -a`, `read-tree -u`, the stdin forms) G-ART-08, and `-c alias.NAME=VALUE` is resolved to `git VALUE` (0026). Writes to main's refs and replace refs are refused in the forms the guard reads (G-FILE-06, 0026 S20): a write whose destination is `refs/heads/<main>`, `refs/remotes/origin/<main>` or `refs/replace/*` is refused (`update-ref`, `symbolic-ref`, `branch -f|-M|-m|-C|-c` or a new branch named main, `switch -C`/`checkout -B` main, a `fetch` or `push` refspec, `--refmap` or `-c remote.*.fetch` with such a destination, `fetch --stdin`), as is any `git replace` but its read forms and `GIT_REPLACE_REF_BASE`. The routes that move them without a refspec on the command line are refused too (0026 S21, review round 3 R3-1): `worktree add -b|-B <main>` or a new worktree branch git names main (`worktree add ../main`), deleting main (`branch -d|-D`), a `git config` write of `remote.*.fetch|push|mirror` in any spelling, `remote add --mirror`, `-c remote.*.push=` on a push and `-c remote.*.mirror`, and `send-pack`, `receive-pack` and `fast-import`, whose refs can't be read from their command line; and since 0026 S27 (review round 4 R4-1, R4-3), `--config-env` of a key the guard reads in `-c`, `GIT_CONFIG`, `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`, `GIT_CONFIG_PARAMETERS` and `GIT_CONFIG_COUNT`/`KEY_*`/`VALUE_*` set by a `NAME=` word on a git command, a rename of main (`branch -m`, `-M`, `--move`), `stash store` and `stash branch main`, `worktree add <dir> <main>` without `--detach`, and `rebase --update-refs` or `rebase.updateRefs`. Here the local guard is a deterrent: R4-1 moved main by routes outside these forms, and some stay open (a commit on main made in a clone or another worktree and pushed or fetched back; [Known gaps](#known-gaps-intent-0006)); the guarantee is the signed-approval audit, which reads signers and config from the base branch. The guard's own git reads objects as they are (`GIT_NO_REPLACE_OBJECTS=1`) and without the hook's `GIT_*_PATHSPECS`. Wrappers (`nice`, `timeout 5`, `sudo -u x`, …), nested commands (`sh -c`, `trap`, `coproc`, `flock -c`, a shell under `find -exec` (not another command there: round 13's Known gaps), rebase `--exec`, git aliases; not a quoted `watch '…'` or `parallel '…'`: round 11's Known gaps), option values (except an `ln` value read as `-s`, `ln -S -s .aiops/config.json x`, R7-3, Known gaps; one read as the link's source, `ln -s -S d src d/x`, R9-3, is refused at the later write by the rule below), every merge operand, cherry-pick ranges, `--strip-components`, link members, filtered and negated `find`, `pushd`, symlinks made in the same command (a command that makes a symlink with `ln`, `ln -s` or `--sy…`, in any reading (a link made by `cp -P`, `rsync -l` or git isn't counted: round 13's Known gaps), may write nothing else the guard reads, in any reading or order, nested readings (`sh -c`, `eval`, git aliases) and second readings included: a redirect other than to a standard device, a write, delete or extract target, a `tar -x` or `unzip`, an in-place editor run (`sed -i`, `perl -i`, `awk -i inplace`), a `checkout-index` or plumbing path; else it is G-FAIL-05 when nothing else blocks it, 0026 S36, S37. Only `rm`/`unlink` of the exact link name as written (no trailing `/`, no `.` or `..` component; not recursive, no redirect) and `ln -sfn`/`-sfT` remaking it, named the same way, are not counted; a `GIT_WORK_TREE=`/`GIT_DIR=` directory counts as a write, and only the standard devices are exempt, 0026 S38: `/dev/null` and `/dev/tty` always, the descriptor devices (`/dev/stdin`, `/dev/stdout`, `/dev/stderr`, `/dev/fd/N`, written exactly so) only while the command has no `<` or `<>` token the guard reads (a `<` in quotes or after a backslash counts too, through the plain reading, 0026 S44; a heredoc and a here-string `<<<` open nothing; a `<` inside text a shell runs later, `. /dev/stdin <<<'exec 3< f'`, isn't read: round 17's Known gaps; `exec 3<` included, in any reading, in `[[ ]]`, `(( ))` and comments too, 0026 S41; else G-FAIL-05: the device reopens that file; a descriptor a program opens, `flock f`, isn't seen: round 15's Known gaps), and any other redirect or write target (not a git porcelain path read from `-C` or the cwd: round 17's Known gaps) whose written form passes through `/dev/fd`, `/dev/std…` or `/proc/` at any step, read lexically (joined to the tracked cwd, `//`, `.` and `..` folded without a file system call; a route the written form doesn't show, such as a link made earlier, isn't seen: round 16's Known gaps; `/dev//stdin`, relative `fd/3` after `cd /dev`, `/dev/fd/$fd`, `/dev/fd/3/../x`, `/proc/self/cwd/x`), is G-FAIL-05 in every repo, that written form never resolved in the guard's own process, 0026 S39, S40; reads are never counted, nor what a program the guard doesn't parse writes, nor git porcelain paths (`git -C <link>`: Known gaps); besides, the link map judges a later path through every destination given to a link (a link named by `-t DIR` or by its last operand, a relative source read from the link's directory and, under `ln -r`/`--relative`, from the current directory too), an extra reading, 0026 S33 to S35; an `ln` that names two destinations for one link name is G-FAIL-05), `rsync --delete`/`--remove-source-files`, and archives or refs changed earlier in the same command are seen through or refused | dynamic command words (`x=env; $x`) and interpreter writes aren't parsed; untracked secrets below a deleted directory aren't walked; other archivers (`bsdtar`, `7z`) aren't parsed; "main" is trusted by its local refs (merges from it, and cherry-picks of commits already on it), whose writes the guard refuses in the forms above since 0026 but which a commit pushed or fetched back from a clone or another worktree still moves, as does a repository the agent points `origin` at (`git remote set-url`, then a plain fetch; CI reads config from the base branch), and so does a refspec a remote already had before the session (the human's configuration, followed by a plain fetch unread); a replace ref a human already made is ignored by the guard while git honours it; `update-ref -d`/`symbolic-ref -d`, `read-tree` without `-u` then `git commit`, and aliases in the user's git config (`git co other`) aren't inspected (0027); nor is a refspec handed to git by a config file the command names or finds: `-c include.path=<file>`, `--config-env=include.path=V`, `includeIf.*`, or `HOME=`/`XDG_CONFIG_HOME=` on a git command (0026 review round 5). Still open: see [Known gaps (intent 0006)](#known-gaps-intent-0006) |
 | A copied approved folder opens a gate for another intent | gates require front-matter `id` == folder id, and `id` is immutable | none |
 | The engine can't start (python missing, a broken schema) | `hooks/engine.sh` maps any non-0/2 exit of a `pre-*` guard to a block (fail closed); the seven thin adapters (the five `guard-*.sh`, `post-edit-format.sh`, `stop-verify.sh`) do the same for the core's adapter (`G-FAIL-04`), so python3 >= 3.9 is required for Read, Grep, Glob, Edit, Write and Bash calls, MCP deploy tools and, in an initialized repo, the inner-loop hooks. No hook uses jq (0023) | stop-verify lets a second consecutive stop through on its raw payload when the engine can't run (see [Known gaps](#known-gaps-intent-0006)) |
-| Secrets read into the session | `guard-read.sh` (Read/Grep/Glob, decided by the core: `core/rules/read.py`, 0022) and `secret_scan.py` (every word of every shell command, `$(…)` included, after `~`/`$HOME`/glob expansion and `cd` tracking; run in-process by `core/rules/bash.py`, 0023, its glob walk bounded at 1,024 entries and 5 s) block `defaults/secret-paths` in **every** repo. Recursive readers and Grep/Glob are refused on a directory that directly holds a secret directory. Edit/Write and shell writes outside the repo are checked against `secret-paths` too, in every repo. The scaffold ships `.claude/settings.json` deny rules | interpreter reads aren't parsed; a secret directory two or more levels below a recursive read's root, and secret *files* (a root `.env`) under a recursive `grep -r .`; Grep inside the repo relies on `.gitignore`; variables other than `$HOME`; the shell scan keeps the template-name exemption and follows no links ([Known gaps](#known-gaps-intent-0006)) |
-| Safety off in unrelated repos | secret reads, force-push, history rewrite and prod-deploy guards, and Edit/Write of secrets, the toolchain and the installed plugin are always on (every guard's rules are in the core, `core/rules/read.py`, `core/rules/files.py`, `core/rules/bash.py` and `core/rules/deploy.py`, and run without `.aiops/`; 0022, 0023). Only the SDLC gates wait for `sdlc init` | interpreter writes (`python -c`) and the other forms static parsing misses; signing and the CI audit keep such tampering from opening a gate silently |
+| Secrets read into the session | `guard-read.sh` (Read/Grep/Glob, decided by the core: `core/rules/read.py`, 0022) and `secret_scan.py` (every word of every shell command, `$(…)` included, after `~`/`$HOME`/glob expansion and `cd` tracking; run in-process by `core/rules/bash.py`, 0023, its glob walk bounded at 1,024 entries and 5 s) block `defaults/secret-paths` in **every** repo. Recursive readers and Grep/Glob are refused on a directory that directly holds a secret directory. Edit/Write and shell writes outside the repo are checked against `secret-paths` too, in every repo. `secret-paths` compare case-insensitively, literal first (`Read .ENV`, `cat ~/.SSH/config`; 0026, ADR 0005). guard-bash refuses a command that prints the whole environment, in every repo and with no allowance (G-ENV-03): `env`, `printenv`, and since 0026 `export`/`export -p`, `declare`/`typeset` with only `-p`/`-x`, a bare `set`, and `ps e`/`ps -E`, in any command position (after `;`, `|`, a keyword, `bash -c`, `builtin`, an assignment; not yet after an assignment whose value holds a substitution, `x=$(true) export -p`, or on the line after an escaped backslash, `echo a\\⏎set`: round 6's Known gaps), found by a linear token walk. The scaffold ships `.claude/settings.json` deny rules | interpreter reads aren't parsed; dumps through a dynamic command word (`x=export; $x -p`); a secret directory two or more levels below a recursive read's root, and secret *files* (a root `.env`) under a recursive `grep -r .`; Grep inside the repo relies on `.gitignore`; variables other than `$HOME`; the shell scan keeps the template-name exemption and follows no links ([Known gaps](#known-gaps-intent-0006)) |
+| Safety off in unrelated repos | secret reads, environment dumps (G-ENV-03), force-push, history rewrite and prod-deploy guards, and Edit/Write of secrets, the toolchain and the installed plugin are always on (every guard's rules are in the core, `core/rules/read.py`, `core/rules/files.py`, `core/rules/bash.py` and `core/rules/deploy.py`, and run without `.aiops/`; 0022, 0023), and so are `engine.sh pre-bash`'s human-only text checks (G-GATE-06, G-ENV-02, G-GATE-07; 0026, ADR 0004). Only the SDLC gates wait for `sdlc init` | interpreter writes (`python -c`) and the other forms static parsing misses; signing and the CI audit keep such tampering from opening a gate silently |
 | The agent edits its own instructions in states 1-3 | the read-only exemption covers docs, README, CHANGELOG, CONTRIBUTING and SECURITY only. CLAUDE.md, REVIEW.md, `skills/` and `agents/` are locked | per-repo `readonly-exempt` can widen it. It's human-owned |
 | An unpinned plugin in privileged CI jobs | the scaffold fetches the plugin at `ZOUJ_SDLC_REF` (`v<version>` from `sdlc init`) and loads it with `--plugin-dir` | a mutable tag. Pin a full sha |
-| Static shell parsing misses a form | heredoc- (incl. arithmetic and `$'…'`), quote-, glob-, brace-, variable-, `$PWD`- and `find`-aware parsing, recursion into `bash -c`/`eval`, and the known env-marker and wrapper forms | parsing can never be complete: `python -c`, base64-decoded commands, new shells, targets built by `for`, `read`, `printf -v` or `$(echo …)`, variables set outside the command, other archivers (`bsdtar`, `7z`), env markers overridden by `printf -v`/`read`/`+=`, subcommands assembled from pieces (`$'approve'`, `app$(echo r)ove`, `${a}ove`), `base64 -d | bash`, `bash < file`. More in [Known gaps (intent 0006)](#known-gaps-intent-0006). The key policy is what keeps a missed form from opening a gate |
+| Static shell parsing misses a form | heredoc- (incl. arithmetic and `$'…'`), quote- (a quoted or escaped operator character is a word, and a command holding one is read both ways: with it as a word, so `echo '>' > ~/bin/tool` is judged as `echo x > ~/bin/tool` (0026 S43), and, in an extra reading, as shlex returns it, bare (0026 S44), so the decision is the union of the two and never laxer than before S43; the commands of a double-quoted `$(…)` aren't read: round 18's Known gaps), glob-, brace-, variable-, `$PWD`- and `find`-aware parsing, recursion into `bash -c`/`eval`, and the known env-marker and wrapper forms | parsing can never be complete: `python -c`, process substitution (`<(…)`, `>(…)`), `find -exec <command>`, base64-decoded commands, new shells, targets built by `for`, `read`, `printf -v` or `$(echo …)`, a directory entered by `cd $(…)` or `pushd $(…)` (the targets after it are judged in the old one), variables set outside the command, other archivers (`bsdtar`, `7z`), env markers overridden by `printf -v`/`read`/`+=`, subcommands assembled from pieces (`$'approve'`, `app$(echo r)ove`, `${a}ove`), `base64 -d | bash`, `bash < file`. More in [Known gaps (intent 0006)](#known-gaps-intent-0006). The key policy is what keeps a missed form from opening a gate |
 | The agent uses `sdlc setup` to downgrade the profile or write a human-owned file | run under the agent (`CLAUDECODE` / `CLAUDE_CODE_CHILD_SESSION`), setup never changes an existing `.aiops/config.json` or `.claude/settings.json`, creates a missing config with init's defaults (no profile), and prints the rest as human steps. The first profile comes from the human's typed `/zouj-ai-sdlc:setup <profile>` (next row), never from the agent's setup. By default it writes the core part only, so no scheduled or secret-reading workflow arrives unless `--with <part>` is passed (the skills pass it only when the human asks). It and `init` write only regular files at the top of a git repo (git's `GIT_DIR`/`GIT_WORK_TREE`-style variables are refused), never through a link, and never in `$HOME`, `~/.claude` or a toolchain path. Under the agent, `init --force` keeps every file the guard won't let the agent write. They scaffold only the repo they run in (a `CLAUDE_PROJECT_DIR` naming another repo is refused), and home is taken from the account record as well as `$HOME`. The pre-bash guard allows the agent's `sdlc init|setup` only in the session's repo (`CLAUDE_PROJECT_DIR`), without `cd`, `-C`, `--chdir`, `-execdir` or `GIT_*`/`CLAUDE_PROJECT_DIR`/`HOME` settings | the check reads the env markers, so an interpreter that strips them runs setup as the human; dynamic command words (`$x setup`), `bash -c "$(…)"`-built commands, brace-expanded `{cd,…}`, `unset CLAUDE_PROJECT_DIR` and other directory-changing wrappers aren't parsed. Setup flags an uncommitted or staged human-owned file whose content isn't what it writes, but a file already committed counts as reviewed, so one the agent committed before `init` (when the guards are off) isn't flagged: a **deterrent**. CI reads the config from the base ref, so a downgrade can't open a gate |
 | The first profile is set without the human (the typed `/zouj-ai-sdlc:setup <profile>`) | the prompt hook accepts only the qualified command as the *whole* prompt (a tool call can't author one), only in the session's repo (`CLAUDE_PROJECT_DIR`; unknown, it refuses; a `core.worktree` pointing git elsewhere is refused, 0007 r9), and only while nothing depends on a profile: `.aiops/config.json` is a regular file equal to the scaffold template (or there is no `.aiops/`), no artifact is Approved or Closed, and no commit on any ref carries an `AIOps-Approval:` trailer (the agent may set an artifact back to Draft, so the files alone don't prove it). It writes the template's keys plus that profile's, exactly what a terminal `setup --profile` writes into a new config. The file is committed alone, unsigned, as `chore(aiops): Setup Profile <name>` with `AIOps-Profile:` and `Set-By:` trailers, so the choice is one visible commit in the adoption PR. The agent's own paths are unchanged: its `setup`, Edit, Write and shell writes still can't touch the config. A set profile changes only in the human's terminal ([ADR 0003](adr/0003-first-profile-by-typed-setup-command.md)) | the hook can't tell who typed a prompt: Claude Code sets `CLAUDECODE` and `CLAUDE_CODE_CHILD_SESSION` for every session's hooks, a human's included. An agent that starts a session of its own (`claude -p "/zouj-ai-sdlc:setup solo"`) can set `solo` in a repo that has no profile and nothing approved, and in a fresh repo also scaffold it ([Known gaps](#known-gaps-intent-0006)). CI reads the config from the base ref, so on a repo that already has one, the change still needs a reviewed PR |
 | The typed setup command writes a scaffold the human didn't preview (a repo without `.aiops/`) | the command itself is the confirmation, as an approval phrase is. The hook writes only at the top of the session's git work tree, only where `scaffold_root_problem` and setup's Preflight pass, through `cli.write_file` (no links), and **only missing files**: an existing file is never changed: the reply names every kept file ("Kept existing, NOT the plugin's version", 0007 r12), and a difference in the config or settings becomes a step. Everything but the config stays uncommitted for review, and the reply lists every file. `engine.sh` lets only this exact prompt through without `.aiops/`, matched on the raw payload before python starts | the same nested-session gap as the row above ([Known gaps](#known-gaps-intent-0006)); a crafted payload piped into `sdlc hook prompt` or the plugin's `hooks/engine.sh` is refused by G-GATE-07 in every repo, `.aiops/` or not (0007 r8). The profile commit holds the bytes the hook wrote (`_commit_alone(data=)`), not a re-read a racing process could change. The engine refuses a repo-local git config key outside the `approve` allow-list (a planted `core.fsmonitor`) before running any git of its own (the `git ls-files` and `rev-parse` that `engine.sh` and the root lookup run first are the same as for every hook event on main), scaffolds only from the work tree's top, and shows its result, its warnings and any human-owned file to review to the human directly (`systemMessage`, built apart from the steps, with the repo's own strings escaped: 0007 r9); a bare `/zouj-ai-sdlc:setup` previews first |
@@ -175,13 +181,31 @@ protect your signing key.
 Found in the 0005 reviews and not yet closed, plus one accepted in the 0007 spec, four found in 0023 and one left
 open by 0025 (the last entries). The 0005 ones are no weaker than 0.2.0-alpha.3; each is a form static parsing doesn't see yet. The 0007
 one arrived with the typed setup command. The 0023 ones were found while moving the guards onto the core, and each is
-for a later intent.
+for a later intent. 0026 closed git plumbing, the commands that move HEAD (`switch`, `checkout <branch>`, `reset`,
+`revert`, ref plumbing), case-insensitive names (ADR 0005) and the environment dumps by name; what they leave open is
+named in the entries below, the git routes for 0027 (stress-test decision 3), and what its review rounds 1 to 17 left
+in the "Git commands" entry and the entries below it.
 - **Git config keys and variables** not yet known to the guard: `protocol.ext.allow`, `core.gitProxy`,
-  `remote.*.uploadpack`, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT/KEY/VALUE`, and `GIT_SSH` program files.
-- **Git commands:** plumbing (`update-index`, `checkout-index`, `read-tree`), `switch`/`checkout <branch>`, `reset`,
-  `revert`, and clone's default directory.
+  `remote.*.uploadpack`, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT/KEY/VALUE` (refused on a git command while the
+  gates are on since 0026 S27 when set by a `NAME=` word, unread in a repo without `.aiops/`), `GIT_SSH` program
+  files, and config files that carry keys the guard reads in `-c`: `-c include.path=<file>`,
+  `--config-env=include.path=V`, `includeIf.*`, `HOME=` and `XDG_CONFIG_HOME=` on a git command (0026 review round 5,
+  R5-1).
+- **Git commands:** clone's default directory, and routes that move the tree or a ref without a diff the guard reads
+  (0027): `git read-tree <tree>` without `-u` (it changes only the index; `--prefix=.aiops/…` stages artifacts there)
+  followed by `git commit`, which records that tree (0026 review round 1 H-4); aliases in the user's git config
+  (`git co other`: only `-c alias.NAME=VALUE` on the command line is resolved, and one alias level only, so
+  `-c alias.a=b -c alias.b=… a` isn't followed); `update-ref -d`/`symbolic-ref -d`, which delete a ref unjudged;
+  `git bisect`, which checks out commits unjudged; a case variant of HEAD's branch
+  (`update-ref refs/heads/FEAT/0001-csv-export other`: the branch name is compared literally); a failure of the
+  `symbolic-ref -q HEAD` probe, which reads as "not HEAD's branch" (not forcible in practice); a `..` whole-tree
+  pathspec from a subdirectory (`cd src && git checkout other -- ..`, `git restore -s other ..`), as on main; and
+  `GIT_LITERAL_PATHSPECS` (or another `GIT_*_PATHSPECS`) set on the agent's own command line, which changes how git
+  reads that command's pathspecs (since 0026 S20 the guard's own lookups drop them from the hook's environment).
 - **Downloads with an unknown name:** `wget -i`, `--content-disposition`, `curl -J`, `aria2c`, `http`.
-- **File forms:** `find -fprint`, `cpio -pdl`, `cp -s` farms, and case-insensitive filesystems (`.AIOPS`).
+- **File forms:** `find -fprint`, `cpio -pdl`, `cp -s` farms, and what a filesystem folds beyond Python's
+  `casefold()`: APFS compares names in its own normalization (a decomposed `é` equals the composed one), NTFS through
+  its upcase table. The guarded names are ASCII, so no known name is affected.
 - **Shell forms:**
   - `${@:1}` and array positional forms
   - `)#<<EOF`: a `<<` in a comment after `)` skips the following lines
@@ -192,8 +216,8 @@ for a later intent.
   judged in `src`. Exact scoping was fooled by a `)` that bash keeps inside a word (`` `)` ``, `${x/)/}`) in four
   review rounds. Assignments that bash makes in a subshell of its own (pipeline members `d=x | cat`, `&` jobs) or only
   conditionally (`false && d=x`, a `case` arm) are also taken as made.
-- **Environment dumps** by `export`, `declare`, `set` or `ps e`, and G-ENV-05 false positives when a `/proc` read and
-  an unrelated glob share one line.
+- **Environment dumps** through dynamic command words (`x=export; $x -p`, `$(echo set)`), and G-ENV-05 false
+  positives when a `/proc` read and an unrelated glob share one line.
 - **A command or phrase typed into a session the agent starts.** `claude -p "/zouj-ai-sdlc:setup solo"`, or
   `claude -p "Plan Approved 0001"`, reaches the prompt hook as a prompt, and no environment marker separates it from a
   human's (probed 2026-11-10: a human's own session shows both markers). What bounds it today: the setup command acts
@@ -227,7 +251,9 @@ for a later intent.
   word at the cap, `FORMAT_TRAILER_RE` alone cost 4.9 s of 5 s (over 10 s on CI's and musl's Python 3.12, where the
   watchdog then blocked it); since 0025 S17 it runs only on a command carrying `AIOps-`, and the at-cap word takes
   0.2 s. Other shapes still cost seconds: `ENGINE_EVENT_RE` on a run of `{a,b}` passes 5 s from about 30 KB and meets
-  the 10 s watchdog (a block) from about 40 KB (0025 review round 4). For 0026.
+  the 10 s watchdog (a block) from about 40 KB (0025 review round 4). Since 0026 the human-only text regexes
+  (`TRAILER_RE`, `FORMAT_TRAILER_RE`, `ENV_RES`, `UNINSTALL_RE`) run in every repo (ADR 0004), under the same cap and
+  watchdog; 0026's dump check is a linear token walk. For a later intent.
 - **The shell scan's template and link handling** (0023). guard-read decides template-ness per form, so a link named
   `keys.pub` or `.env.example` that leads to a secret directory blocks (`G-SEC-06`). The shell scan's `secret_hit`
   still exempts a template name and follows no links: `ln -s ~/.ssh k; cat k/config` passes it.
@@ -244,7 +270,178 @@ for a later intent.
   outside the pre-bash deadline. Since S15 both are bounded in time by the 10 s call watchdog (a `G-FAIL-03` block,
   the git child killed), so neither can outlast the hook timeout any more. What stays open: their work isn't bounded
   in size (a large archive is read whole until the watchdog fires), and an `_incoming_git` call that times out inside
-  the 10 s still reads as no answer. For the next hardening intent.
+  the 10 s still reads as no answer. Those older lookups (merge, rebase, cherry-pick) are also non-strict (a failed
+  `git diff` reads as an unknown ref, a block that names the wrong cause, not G-FAIL-03) and rename-blind (no
+  `--no-renames`, so `--name-only` names only a rename's destination, and a merge that moves `.aiops/config.json` away
+  doesn't name it), unlike 0026's switch, reset and revert lookups (`_git_bounded`, strict, `--no-renames`). For 0027.
+- **Left open by 0026's review round 1** (for 0027). Edit/Write into another repo's .aiops/ from a session repo
+  without one: `check_edit` returns at once when the session's repo has no `.aiops/` (M-5, as on main), and the
+  `git commit -F <file>` trailer check (G-GATE-06) runs only with the gates. guard-bash's dump scan refuses
+  `declare -fx` and `declare --` (stricter than the environment needs), reads `watch 'ps e'` as one quoted word
+  though watch runs it through `sh -c`, and ends a double-quoted `$(…)` (since 0026 S25, also one in an unquoted
+  heredoc body) at a case arm's `)` inside it.
+- **Left open by 0026's review round 2** (for 0027).
+  - Whole-tree pathspecs spelled other than `.` (M-7, as on main): `git checkout other -- .//`, `-- ./.`,
+    `-- "$PWD"`, `-- <repo root>` and `git restore -s other -- .//` bring another branch's config in, beside `..`;
+    so does an exclusion-only pathspec, which git reads as the whole tree minus the exclusions: `:!` and `:^`
+    on any writing git command (`':!src'`, `':^x'`), `:(exclude)` on `rm`, `stash push` and `clean` (review round
+    5, R5-2).
+  - Windows names: Win32 strips trailing dots and spaces (`Write .aiops/0001-csv-export/plan.md.`, `plan.md `),
+    8.3 short names (`AIOPS~1`) and NTFS streams (`plan.md::$DATA`) reach an artifact under another name.
+  - Dump wrappers guard-bash doesn't see through: `setsid`, `ionice`, `taskset 1`, `chrt -o 0`, `exec -a x`,
+    `find … -exec ps e \;`, `script -qc 'ps e' /dev/null`; and `declare -g`, `typeset -g`, `{set,}`,
+    `f() { set; }; f`, `readonly -p`.
+  - Git writers with an output path, as on main: `git diff --output=`, `git log --output=`, `git archive -o`,
+    `git format-patch -o .aiops/`, `git bundle create .aiops/x`, `git merge-file .aiops/config.json a b`.
+  - `git remote add|set-url|rename` pointing `origin` at another repository, after which a plain `git fetch` (allowed)
+    writes `refs/remotes/origin/<main>`; and a replace ref a human already made, which the guard ignores
+    (`GIT_NO_REPLACE_OBJECTS=1`) while git honours it.
+- **Left open by 0026's review round 3** (for 0027).
+  - G-GATE-06's commit-message file forms, as on main: `git commit -Fmsg.txt`, `-aF msg.txt`, `--fil=msg.txt` and
+    `-F - < msg.txt` with an approval trailer in the file aren't read (only `-F <file>`, `--file <file>` and
+    `--file=<file>` are).
+  - Quoted heredoc bodies a shell runs: the dump scan drops the body of `bash <<'E'`, `sh -s <<'E'`,
+    `source /dev/stdin <<'E'` and `cat <<'E' | sh` as text, so a `set` there passes (the `bash < file` class of the
+    threat model, not yet named for dumps).
+  - A case variant of an existing branch before `-C`/`-B` (`git switch -C Side && git reset --soft side~1`): S16's
+    existence probe compares the name literally, so on APFS or NTFS the force-create isn't counted as a ref move.
+  - The dump scan's unquoted heredoc body (0026 S25) ends at the first line that equals its delimiter once stripped
+    (`_Bodies`), where bash needs the line exactly (after `<<-`'s leading tabs): a body line ` EOF` ends it early, and
+    the lines after it are read as commands, comments included, as before S25.
+  - A test that sets `os.environ` without restoring it (`tests/test_guards.py`, the file's existing pattern).
+- **Left open by 0026's review round 4** (for 0027). For main's refs the local guard is a deterrent; the
+  signed-approval audit, which reads signers and config from the base branch, is the guarantee.
+  - A commit on main made where the guard doesn't look, in a clone of the repo or in another worktree, and
+    pushed or fetched back by a plain `git push` or `git fetch`, which names no destination the guard reads.
+  - `rebase -i` with a scripted editor (`GIT_SEQUENCE_EDITOR="sed -i '$a pick <sha>'"`, `-c sequence.editor=…`,
+    `core.editor`): the editor's command is judged, the todo list it writes isn't, so a commit picked from another
+    branch brings its tree in unjudged.
+  - The stash's own trees aren't judged against HEAD: the guard reads `git stash show` (the stash's parent to the
+    stash) only, so `stash apply|pop --index` (the stashed index) and `stash branch <name>` (a checkout of the
+    stash's parent) bring in what that diff doesn't show. `stash store` is refused since S27, so only a stash made
+    before the session or by another route remains.
+  - R4-5's shell forms, which hide a dump from the scan: a case arm inside an unquoted `$(…)`
+    (`echo $(case x in x)#<<'E'⏎set⏎E⏎;; esac)`), `time -p [[ a =~ ( # ) ]]; set`, and a body line ` EOF` (a
+    leading space) that ends an unquoted body early, followed by an apostrophe.
+  - `git stage --pathspec-from-file=…`: `stage`, an alias of `add`, isn't among the subcommands S22 reads.
+  - `_long_is` (`guards.py`) accepts an abbreviated long option without checking that the prefix is unique.
+  - Paths read from input: `xargs git rm`, `xargs git checkout-index`, `xargs git update-index`.
+  - `--config-env` of an editor, pager or alias key in a repo without `.aiops/` (0026 S27): its value comes from the
+    environment, so the command it runs isn't judged by the safety checks, as `-c core.editor=…` is.
+  - Gated git path words (0026 S28): a glob that starts with a wildcard and reaches a guarded file that exists only
+    on another ref, under a name no probe has (that ref's tree isn't listed); and a `$x` whose value was set outside
+    the command (`${x}` and substitutions are refused).
+  - Stricter than bash, so fail closed (0026 S26): a heredoc inside a `$(…)` inside arithmetic
+    (`$(( $(cat <<E …) ))`) is read as commands; an unquoted body's `$$(…)` is read as a substitution where bash
+    prints the PID and the text; `${x#$(set)}` is read as a dump.
+  - A CPU-timing growth test that failed once under three concurrent reviewers and passed alone.
+- **Left open by 0026's review round 5** (for 0027). Each is also on main or in an earlier round (plan S29's
+  round-5 rule), and CI's signed-approval audit still holds for each.
+  - R5-1: a config file hands git a refspec that moves main, which S27 reads only from `-c`, `--config-env` of the
+    keys it knows and `GIT_CONFIG*` words: `-c include.path=<file>`, `--config-env=include.path=V`, `includeIf.*`,
+    and `HOME=`/`XDG_CONFIG_HOME=` (or `export HOME=…`) on a git command, whose global config git then reads.
+  - R5-2: an exclusion-only pathspec (`git checkout other -- ':!src'`, `git restore -s other -- ':^x'`,
+    `git rm -r --cached ':(exclude)src'`), the whole tree to git; S28 skips exclusion words as adding no path.
+  - R5-3: `cd $(…)`, `` cd `…` ``, `pushd $(…)`, and `GIT_WORK_TREE=$(…)`/`GIT_DIR=$(…)`: the cwd isn't known, so
+    the relative targets after it are judged in the old directory (`.aiops/` in a gated repo, `~/bin` in every repo).
+    `git -C $(…)` itself is refused (S28).
+  - R5-4: an abbreviated `--target-directory` (`cp --target-dir ~/bin x`, `--target-d=…`, for `cp`, `install`, `ln`)
+    in every repo, and `mv --target-dir=<dir>` (the `=` form); the full option and `mv --target-dir <dir>` are
+    refused.
+  - R5-5: a backslash in a git path word (`git checkout other -- '\.aiops/config.json'`, `.aiops\/…`): a glob
+    character to git, not to S28's trigger (`*`, `?`, `[`).
+  - R5-6: an `((` or `$[` earlier in a command makes the dump scan read a later quoted heredoc body as commands
+    (`_Docs.keep_from`, S17), so an apostrophe there hides a dump on the line after it
+    (`echo $((1+1))⏎cat <<'E'⏎it's⏎E⏎export -p`); since S26 the lexer tracks arithmetic exactly.
+  - R5-7: `tar -xf x.tar -C $HOME` (`-C$HOME`, `--directory=$HOME`) with a member `bin/…`: `$HOME` isn't expanded
+    there, where `-C ~` is refused.
+  - R5-8: `GIT_CONFIG_*` set without a `NAME=` word (`: ${GIT_CONFIG_COUNT:=1}`, `printf -v GIT_CONFIG_COUNT 1`,
+    then `export`), the "variables set outside the command" class.
+  - S27's `worktree add <dir> <main>` refusal is sidestepped in two steps (`worktree add --detach ../wt main` or of
+    another branch, then `git -C ../wt switch main`), and `worktree add ../wt -` and `@{-1}` aren't resolved; the
+    commit then made there is round 4's first entry.
+  - False blocks, stricter than main: a word holding `GIT_CONFIG…=` anywhere in the segment, a commit message
+    included (`git commit -m 'GIT_CONFIG_COUNT=2 was the bug'`, `grep -rn GIT_CONFIG= src`; G-FILE-06), and
+    `git restore --staged :/` (G-ART-08, where `git restore --staged .` passes); G-ART-08 names a substituted word
+    as `'$'`, not its text.
+  - Tests: `BashRule.test_corpus_through_the_rule` [bash-302-init] depends on the `TMPDIR` length (its "path too
+    long" message is truncated), and `tests/protected_oracle.py` raises a DeprecationWarning (`re.split`'s
+    positional maxsplit) on Python 3.14.
+- **Left open by 0026's review round 6** (for 0027). Both are in every round of 0026's dump scan; main has no such
+  scan, so neither is laxer than main.
+  - R6-3: a dump after an assignment whose value holds a substitution (`x=$(true) export -p`, `` x=`true` set ``,
+    `x="$(true)" set`, `x=$((2)) set`): after the `)` that closes it, the scan no longer reads a command position.
+    `x=1 set` and `x=$(true); set` are `G-ENV-03`.
+  - R6-4: a dump on the line after an escaped backslash (`echo a\\⏎set`, `ls x\\⏎export -p`): the hint pre-filter
+    joins `\⏎` before it reads `\\`, so the next line's word is glued to the previous one and the scan never runs.
+- **Left open by 0026's review round 7** (for 0027). Also on main.
+  - R7-3: an `ln` option value read as `-s` (`ln -S -s .aiops/config.json x`, `ln --suffix -s …`): the guard judges
+    a symbolic link, where `ln` takes `-s` as the suffix and makes a hard link, so a later write to `x` changes the
+    config (`ln .aiops/config.json x` is `G-ART-05`).
+- **Left open by 0026's review round 9** (for 0027). Also on main. Round 9's other link forms (an `ln -s` into an
+  existing directory, a link name under an earlier link, an `ln -S` value read as the source, a reverse-order chain, a
+  self-link) make a symlink and write in one command, so 0026 S37 refuses them (G-FAIL-05).
+  - R9-4: `git -C <link>` (`ln -s .aiops q && git -C q rm -r 0001-csv-export`): git porcelain paths aren't among the
+    writes S37 counts, and they're read from the `-C` directory, not judged as written under the link.
+  - R9-6: each later path is judged once per destination its link was given, so relinking one name N times costs N per
+    target (`ln -sf a0 q; … ln -sf aN q; echo x > q/y`: about 3 s at N = 100); from about N = 300 the 5 s deadline
+    blocks it with `G-FAIL-03`. Fail-closed, and not an everyday shape.
+- **Left open by 0026's review round 10** (for 0027). Also on main.
+  - R10-5: `defaults/protected-paths` lists two workflows only, `deploy.yml` and `aiops-gates.yml`, so a shell write to
+    another (`echo x > .github/workflows/ci.yml`) isn't refused locally; CODEOWNERS on `/.github/` and the required
+    audit workflow are what cover it.
+- **Left open by 0026's review round 11** (for 0027). Also on main.
+  - R11-2: the gate guard doesn't read a quoted `watch '…'` or `parallel '…'`: the one quoted word is re-quoted as one
+    command word, where both run it through a shell (`watch -n1 'echo x > ~/bin/zz'`, `parallel 'rm -rf {}' :::
+    .aiops/0001-csv-export`). `watch` needs a terminal.
+- **Left open by 0026's review round 13** (for 0027). Also on main.
+  - R13-4: `find -exec`/`-execdir` running anything but a shell isn't judged (`find out -maxdepth 0 -exec cp evil
+    ~/bin/zz \;`, `-exec rm -rf .aiops/0001-csv-export \;`), and an `ln -s` there never makes a command one that
+    makes a symlink.
+  - R13-5: process substitution is read as words, not as a command (`cat <(cp evil ~/bin/zz)`, `cat <(rm -rf
+    .aiops/0001-csv-export)`).
+  - R13-6: symlinks made by other tools aren't counted by S37's rule: `cp -P`, `cp -a`, `rsync -l`, `git checkout` or
+    `git restore` of a committed link, a `tar` link member in a repo without `.aiops/`, followed by a write through
+    them in the same command.
+  - R13-7: `GIT_WORK_TREE=<dir>` with no link (`GIT_WORK_TREE=.claude git checkout HEAD -- settings.json`): the
+    pathspec is judged against the repo root, not the work tree given.
+  - R13-9: `patch` through a link the command made, and writers with an output option (`sort -o`, `tar -cf`), aren't
+    among the writes the guard reads.
+- **Left open by 0026's review round 14** (for 0027). Also on main.
+  - R14-4: `GIT_INDEX_FILE=<path>` names where git writes its index (`GIT_INDEX_FILE=$HOME/bin/tool git add x`
+    replaces the tool with a binary index: damage, no code run); it isn't judged as a write target. Nor is a prefix
+    `GIT_DIR=<dir>` (only `GIT_WORK_TREE=` is, and since 0026 S39 an exported `GIT_DIR`).
+- **Left open by 0026's review round 15** (for 0027). Also on main.
+  - R15-3: exported git directories the guard doesn't read: export by name (`GIT_WORK_TREE=$HOME/bin; export
+    GIT_WORK_TREE; git checkout HEAD -- zz`, `export GIT_WORK_TREE; GIT_WORK_TREE=…`), `set -a`, `local -x`,
+    `readonly -x`, `eval export …`, and a child shell that inherits the variable (`export GIT_WORK_TREE=$HOME/bin;
+    bash -c 'git checkout HEAD -- zz'`, `GIT_WORK_TREE=$HOME/bin sh -c '…'`).
+  - R15-5: a descriptor a program opens, not a `<`: `flock $HOME/bin/tool sh -c 'echo x > /dev/fd/3'` (util-linux
+    flock passes the file on descriptor 3).
+  - gawk's in-place extension named in the program text (`@include "inplace"`, `-e`, `--source`) or loaded with
+    `-f inplace.awk`; the options `-i`/`--include` are read (0026 S39, S40).
+- **Left open by 0026's review round 16** (for 0027), the descriptor and `/proc` class as a whole (S40's stopping
+  rule). Also on main. The guard reads a write target lexically, as written; a target that reaches `/dev/fd`,
+  `/dev/std…` or `/proc` by a route its written form doesn't show isn't seen:
+  - R16-2: a link made by an earlier command (`ln -s /proc/self/fd pfd`, then `exec 3< ~/bin/tool; echo x > pfd/3`;
+    `ln -s /dev/stdin si`, then `echo evil < ~/bin/tool > si`): the link is resolved in the guard's own process.
+  - a cwd the guard can't know after `cd $(…)` (R5-3: `cd $(echo /dev) && echo x > fd/3`).
+  - a descriptor a program opens or writes: `flock f` (R15-5), `sed -n w/dev/fd/3`.
+  - R16-3: `~-` in a target (`cd $HOME/bin && echo x > ~-/y`) blocks with `G-FAIL-01` ("Could not determine home
+    directory"): fail-closed.
+- **Left open by 0026's review round 17** (for 0027), routes of the descriptor and `/proc` class (S40's stopping
+  rule). Also on main.
+  - R17-1: git porcelain paths under `git -C /proc/self/cwd`, or after `cd`/`pushd /proc/self/cwd` (`cd .aiops && git
+    -C /proc/self/cwd rm config.json`, also `checkout`, `clean`, `mv`, `add`): the guard resolves `/proc/self/cwd` in
+    its own process and judges the paths against the repo root. The `/proc` rule reads redirect and write targets
+    only.
+  - R17-2: a `<` inside text that `.`, `source` or `eval "$c"` runs later (`. /dev/stdin <<<'exec 3< ~/bin/tool'; echo
+    x > /dev/fd/3`, `source <(echo 'exec 3< …')`, `read -r c <<<'exec 3< …'; eval "$c"`): the guard reads the `<`
+    tokens of the command, not of text a shell runs from a word.
+- **Left open by 0026's review round 18** (for 0027). Also on main.
+  - The commands of a double-quoted substitution aren't read as commands: `"$(…)"` and `"`…`"` stay one word, so a
+    redirect or a write inside one (`echo "$(echo x > ~/bin/tool)"`, `x="$(rm -rf .aiops)"`) isn't judged by the
+    write checks (found while writing 0026 S43; an unquoted `$(…)` is read). S43 leaves that word's text unchanged, and S44's plain reading keeps every operator after it.
 
 ## Approval isolation
 An approval is only as strong as the human-only step behind its signature. From strongest to weakest:

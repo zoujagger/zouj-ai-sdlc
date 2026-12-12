@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import unittest
 
 from helpers import INTENT, PLAN, ROOT, SPEC, RepoCase, git
@@ -790,6 +791,7 @@ class BashGuard(RepoCase):
             "sed -i s/a/b/ $HOME/.bashrc",
         ):
             self.assertTrue(self.blocked(cmd), cmd)
+        git(self.root, "branch", "feat/x")  # 0026 S2: an unknown ref is refused, so the branch must exist
         for cmd in (
             "cp x /tmp/y",
             "git checkout -- .",
@@ -906,6 +908,10 @@ class PromptAndSessionHooks(RepoCase):
             "sdlc hook prompt < payload.json",
             *ENGINE_SH_FORMS,
             *SDLC_GLOB_FORMS,  # 0007 r8 security MEDIUM: the hook wrapper reaches the same code path
+            # 0026 R-5 (ADR 0004): the human-only text checks run in every repo, so these two, allowed here by 0007
+            # r8 MINOR, are G-GATE-07 as they are in an initialized repo (the command text names a human-only call)
+            'git commit -m "docs: the sdlc close step"',
+            "git ls-files | xargs grep -l sdlc",
         ):
             r = self.hook("pre-bash", self.hook_input("Bash", command=cmd))
             self.assertEqual(r.returncode, 2, cmd)
@@ -914,10 +920,6 @@ class PromptAndSessionHooks(RepoCase):
             "sdlc where",
             "sdlc setup --profile solo --dry-run",
             "echo hello",
-            # 0007 r8 MINOR: in a repo without .aiops/ only the hook-feeding forms are refused, so an unrelated
-            # project can still mention the engine's subcommands
-            'git commit -m "docs: the sdlc close step"',
-            "git ls-files | xargs grep -l sdlc",
             *PROJECT_ENGINE_SH,
         ):
             self.assertEqual(self.hook("pre-bash", self.hook_input("Bash", command=cmd)).returncode, 0, cmd)
@@ -1237,6 +1239,882 @@ class Uninitialized(RepoCase):
         ):
             r = self.engine(cmd)
             self.assertEqual(r.returncode, 0, f"{cmd}: {r.stdout}{r.stderr}")
+
+
+class HumanOnlyEveryRepo(RepoCase):
+    """0026 S1 (R-5, AC-5, ADR 0004): the human-only text checks (G-GATE-06, G-ENV-02, G-GATE-07) run in every repo.
+    The session is a sibling git repo without .aiops/; self.root (state 4) is the initialized repo beside it."""
+
+    # (command, rule id); `{cd}` is `cd <repo> && ` from the plain repo, nothing from the initialized one
+    CASES = (
+        ("{cd}unset CLAUDECODE; sdlc close 0025", "G-ENV-02"),
+        ("unset CLAUDECODE CLAUDE_CODE_CHILD_SESSION", "G-ENV-02"),
+        ("env -u CLAUDECODE bin/sdlc approve 0001 intent", "G-ENV-02"),
+        ("{cd}sdlc unlock", "G-GATE-07"),
+        ("sdlc close 0001", "G-GATE-07"),
+        ("sdlc uninstall", "G-GATE-07"),
+        ('git commit -m x --trailer "AIOps-Approval: plan 0001 sha256=abc"', "G-GATE-06"),
+        ("env -i PATH=/usr/bin make", "G-ENV-02"),  # resolved question 3: G-ENV-02 in full, `env -i` included
+    )
+
+    def setUp(self):
+        super().setUp()
+        import shutil
+
+        self.to_execution()
+        self.plain = self.root.parent / f"{self.root.name}.plain"
+        self.addCleanup(shutil.rmtree, self.plain, True)
+        self.plain.mkdir()
+        git(self.plain, "init", "-q", "-b", "main")
+
+    def engine(self, cmd, session):
+        import subprocess
+
+        env = {**self.env, "CLAUDE_PROJECT_DIR": str(session), "CLAUDE_PLUGIN_ROOT": str(ROOT)}
+        payload = {**self.hook_input("Bash", command=cmd), "cwd": str(session)}
+        return subprocess.run(
+            [str(ROOT / "hooks" / "engine.sh"), "pre-bash"],
+            capture_output=True,
+            text=True,
+            input=json.dumps(payload),
+            env=env,
+            cwd=session,
+        )
+
+    def test_blocked_without_aiops(self):
+        self.assertFalse((self.plain / ".aiops").exists())
+        for template, rid in self.CASES:
+            cmd = template.format(cd=f"cd {self.root} && ")
+            r = self.engine(cmd, self.plain)
+            self.assertEqual(r.returncode, 2, (cmd, r.stderr))
+            self.assertIn(f"[{rid}]", r.stderr, cmd)
+            self.assertIn("Procedure:", r.stderr, cmd)
+            self.assertIn(f"sdlc why {rid}", r.stderr, cmd)
+
+    def test_same_rule_as_initialized(self):
+        for template, rid in self.CASES:
+            plain = self.engine(template.format(cd=f"cd {self.root} && "), self.plain)
+            init = self.engine(template.format(cd=""), self.root)
+            self.assertEqual(init.returncode, 2, (template, init.stderr))
+            self.assertIn(f"[{rid}]", init.stderr, template)
+            self.assertEqual(plain.returncode, 2, (template, plain.stderr))
+            self.assertIn(f"[{rid}]", plain.stderr, template)
+
+    def test_still_allowed_without_aiops(self):
+        for cmd in (
+            "sdlc status",
+            "sdlc uninstall --dry-run",
+            "sdlc where",
+            "sdlc setup --profile solo --dry-run",
+            "unset FOO",
+            "export FOO=1",
+            "echo hello",
+        ):
+            r = self.engine(cmd, self.plain)
+            self.assertEqual(r.returncode, 0, (cmd, r.stderr))
+
+    # 0026 S23 (R3-3): the root directory holds the home directory, the toolchain and the plugin. The guard is only
+    # asked for its decision: nothing here is run.
+    ROOT_WRITES = (
+        "cp -r stage/. /",
+        "cp -r stage/ /",
+        "tar -xf x.tar -C /",
+        "unzip -o x.zip -d /",
+        "rsync -a stage/ /",
+        "git checkout-index -a -f --prefix=/t",
+        "git checkout-index -a -f --prefix=/",
+        # 0026 S28 (review round 4 R4-4): a short-option cluster ending in `t` names the target directory, and
+        # `tar -P` writes its members where their absolute names say, in every repo
+        "cp -rt ~/bin x",
+        "cp -vt ~/bin x",
+        "cp -rt / stage/.",
+        "cp -rt$HOME/bin x",
+        "tar -xPf abs.tar",
+        "tar --absolute-names -xf abs.tar",
+    )
+    ROOT_ALLOWED = ("cp -r stage/. ./out/", "tar -xf x.tar -C ./out", "cp -rt ./out x", "tar -xf x.tar")
+
+    def test_root_holds_everything(self):
+        import io
+        import shutil
+        import tarfile
+        import zipfile
+
+        home = self.root.parent / f"{self.root.name}.home"
+        self.addCleanup(shutil.rmtree, home, True)
+        (home / "bin").mkdir(parents=True)
+        for repo in (self.root, self.plain):
+            (repo / "stage").mkdir(exist_ok=True)
+            (repo / "stage" / "a.txt").write_text("a\n")
+            with tarfile.open(repo / "x.tar", "w") as tf:
+                tf.add(repo / "stage" / "a.txt", arcname="a.txt")
+            with zipfile.ZipFile(repo / "x.zip", "w") as zf:
+                zf.write(repo / "stage" / "a.txt", arcname="a.txt")
+            with tarfile.open(repo / "abs.tar", "w") as tf:  # 0026 S28: a member named by its absolute path
+                member = tarfile.TarInfo(str(home / "bin" / "evil"))
+                member.size = 2
+                tf.addfile(member, io.BytesIO(b"x\n"))
+        self.env = {**self.env, "HOME": str(home)}
+        for session in (self.root, self.plain):
+            for cmd in self.ROOT_WRITES:
+                with self.subTest(cmd=cmd, session=session.name):
+                    r = self.engine(cmd, session)
+                    self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
+                    self.assertIn("[G-TOOL-04]", r.stderr, cmd)
+                    self.assertIn("Procedure:", r.stderr, cmd)
+            for cmd in self.ROOT_ALLOWED:
+                with self.subTest(cmd=cmd, session=session.name):
+                    r = self.engine(cmd, session)
+                    self.assertEqual(r.returncode, 0, f"{cmd}: {r.stderr}")
+
+    # 0026 S31 (review round 6 R6-1): an option's value or a word after `--` is not a `-…t` cluster, so the real
+    # destination stays the target. The guard is only asked for its decision: nothing here is run.
+    CLUSTER_AFTER_VALUE = (
+        "cp -S -rt git ~/bin",
+        "cp --suffix -at git ~/bin",
+        "ln -sS -rt git ~/bin",
+        "install -m 755 -o -at git ~/bin",
+        "install -g -vt git ~/bin",
+        "cp -- -rt git ~/bin",
+        "ln -- -st git ~/bin",
+        "install -- -Dt git ~/bin",
+        "cp -- -t git ~/bin",
+        # 0026 S32 (review round 7 R7-1): main's reading is kept beside the cluster reading, so an abbreviated value
+        # option, install's --strip-program, POSIXLY_CORRECT or a value before `--` can't hide the destination
+        "cp --suf -rt git ~/bin",
+        "cp --su -rt git ~/bin",
+        "install --suf -Dt git ~/bin",
+        "install --mo 755 -Dt git ~/bin",
+        "install --strip-program -Dt git ~/bin",
+        "install --strip-prog -Dt git ~/bin",
+        "ln -s --suf -vt $PWD/git ~/bin",
+        "ln --suf -srt git ~/bin",
+        "POSIXLY_CORRECT=1 cp git -rt x ~/bin",
+        "cp --suf -- -t ~/bin git",
+        "install --strip-program -- -t ~/bin git",
+        "cp -S.bak -rt git ~/bin",
+    )
+    CLUSTER_AFTER_VALUE_AIOPS = (
+        "cp -S -rt README .aiops/0001-csv-export",
+        "cp -- -rt README .aiops",
+        "cp --suf -vt README .aiops/config.json",  # 0026 S32 (R7-1)
+        "cp --suf -rt README .aiops/0001-csv-export",
+        "install --strip-program -- -t .aiops README",
+    )
+    CLUSTER_ALLOWED = (
+        "cp -S .bak -rt ./out x",
+        "cp -rt ./out x",
+        "install -m 755 -Dt ./out x",
+        "cp -t out x",  # 0026 S32: everyday forms keep passing under the union reading
+        "cp -vt out -- x",
+        "mv -S .old -bt out x",
+        "install -Dm755 -t ./out x",
+    )
+
+    def test_cluster_after_an_option_value(self):
+        import shutil
+
+        home = self.root.parent / f"{self.root.name}.home"
+        self.addCleanup(shutil.rmtree, home, True)
+        (home / "bin").mkdir(parents=True)
+        self.env = {**self.env, "HOME": str(home)}
+        for session in (self.root, self.plain):
+            for cmd in self.CLUSTER_AFTER_VALUE:
+                with self.subTest(cmd=cmd, session=session.name):
+                    r = self.engine(cmd, session)
+                    self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
+                    self.assertIn("[G-TOOL-04]", r.stderr, cmd)
+                    self.assertIn("Procedure:", r.stderr, cmd)
+            for cmd in self.CLUSTER_ALLOWED:
+                with self.subTest(cmd=cmd, session=session.name):
+                    r = self.engine(cmd, session)
+                    self.assertEqual(r.returncode, 0, f"{cmd}: {r.stderr}")
+        for cmd in self.CLUSTER_AFTER_VALUE_AIOPS:
+            with self.subTest(cmd=cmd):
+                r = self.engine(cmd, self.root)
+                self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
+                self.assertIn("[G-ART-05]", r.stderr, cmd)
+                self.assertIn("Procedure:", r.stderr, cmd)
+
+    # 0026 S33 (review round 8 R8-1, R8-4): a link made in the command keeps every destination given to it, a later
+    # path is judged through each, and one `ln` naming two destinations for one link name is refused. The guard is
+    # only asked for its decision: nothing here is run.
+    LINK_TWO_DESTINATIONS = (
+        "ln -st d ../.aiops/config.json d/config.json/x/..; echo pwn > d/config.json",
+        "ln -st d ~/bin/zz d/zz/x/..; echo pwn > d/zz",
+        "ln -s -t d ../.aiops/config.json d/config.json/.; echo pwn > d/config.json",
+        "ln -s -t d ../.aiops/config.json d/./config.json; echo pwn > d/config.json",
+        "ln -s -t d ../.aiops/config.json ./d/config.json; echo pwn > d/config.json",
+        "ln -s -t d ../.aiops/config.json d//config.json; echo pwn > d/config.json",
+    )
+    LINK_REMADE = (
+        "ln -s .aiops q && ln -s --suf -vt . {ext}/q && rm -rf q/0001-csv-export",
+        "ln -s ../.aiops X/q && ln -s --suf -vt X {ext}/q && echo x > X/q/config.json",
+        "ln -s ../.aiops X/q && ln -s --suf -vt X {ext}/q && rm -rf X/q",
+    )
+    LINK_ALLOWED = (
+        "ln -s ../x y",
+        "ln -sf ../x y",
+        "ln -st out a b",
+        "ln -s --suf -vt out x",
+        "ln -s src/app.py p && cat p",
+    )
+    # 0026 S34 (review round 9 R9-1): gated plumbing paths are judged through the same-command link map too
+    LINK_PLUMBING = (
+        ("ln -s .aiops/0001-csv-export q && git checkout-index -f --prefix=q/ plan.md", "G-ART-08"),
+        ("ln -s .aiops q && git checkout-index -f --prefix=q/ config.json", "G-ART-08"),
+        ("ln -s .git q && git checkout-index -f --prefix=q/hooks/ pre-commit", "G-FILE-03"),
+        ("ln -s .git/hooks q && git checkout-index -f --prefix=q/ pre-commit", "G-FILE-03"),
+    )
+    # 0026 S35 (review round 10): brace words on plumbing (R10-1), `ln -r` sources (R10-3), nested readings (R10-2)
+    LINK_BRACES = (
+        "ln -s .aiops q && git checkout-index -f --prefix=q/ {config.json,x}",
+        "ln -s .aiops q && git checkout-index -f --prefix=q/ {0001-csv-export/plan.md,x}",
+        "ln -s .aiops q && git checkout-index -f --prefix={r,q}/ config.json",
+    )
+    LINK_RELATIVE_AIOPS = (
+        "ln -sr .aiops sub/q && echo pwn > sub/q/config.json",
+        "ln -s --relative .aiops sub/q && rm -rf sub/q/0001-csv-export",
+        "ln -sr -t sub .aiops && rm -rf sub/.aiops/0001-csv-export",
+    )
+    LINK_NESTED_AIOPS = (
+        ("ln -s .git q && git -c alias.ci=checkout-index ci -f --prefix=q/hooks/ pre-commit", "G-FILE-03"),
+        ("ln -s .aiops q && git -c alias.ci=checkout-index ci -f --prefix=q/ config.json", "G-ART-08"),
+        ("ln -s .git q && sh -c 'git checkout-index -f --prefix=q/hooks/ pre-commit'", "G-FILE-03"),
+        ("ln -s .aiops q && bash -c 'echo x > q/config.json'", "G-ART-05"),
+        ("ln -s .aiops q && eval rm -rf q/0001-csv-export", "G-ART-05"),
+        ("ln -s .aiops q && timeout 5 sh -c 'rm -rf q/0001-csv-export'", "G-ART-05"),
+        ("bash -c 'ln -s .aiops q' && echo x > q/config.json", "G-ART-05"),
+    )
+    LINK_NESTED_BIN = (
+        "ln -s ~/bin q && bash -c 'echo x > q/zz'",
+        "ln -s ~/bin q && eval 'cp README.md q/zz'",
+        "sh -c 'ln -s ~/bin q' && echo x > q/zz",
+    )
+    LINK_NESTED_ALLOWED = ("ln -sr src/app.py sub/a && cat sub/a",)
+    # 0026 S36 (review round 11, S35's stopping rule): a later write or delete through a link the command made
+    MADE_LINK_R11 = (
+        "ln -s .aiops q && bash -c 'd=q/config.json; (d=out); echo x > $d'",
+        "ln -s .aiops q && eval 'd=q/0001-csv-export; (d=out); rm -rf $d'",
+        "ln -s .git q && sh -c 'd=q/hooks/pre-commit; (d=out); cp README.md $d'",
+        "ln -s .aiops q && git -c 'alias.x=!d=q/config.json; (d=out); echo x > $d' x",
+        """ln -s .aiops q && bash -c 'echo "$(echo " #")"; rm -rf q/0001-csv-export'""",
+        "bash -c 'd=.aiops; (d=out); ln -s $d q' && echo x > q/config.json",
+    )
+    MADE_LINK_R11_BIN = (
+        "ln -s ~/bin q && bash -c 'd=q/zz; (d=out); echo x > $d'",
+        "bash -c 'd=~/bin; (d=out); ln -s $d q' && echo x > q/zz",
+        "ln -s -S x ~/bin/zz p; echo pwn > p",
+    )
+    MADE_LINK_ROUND9 = (
+        "ln -s ../.aiops/config.json d && echo pwn > d/config.json",
+        "ln -s ../.aiops d && rm -rf d/.aiops/0001-csv-export",
+        "ln -s sub q && ln -s ../.aiops/config.json q/c && echo pwn > sub/c",
+        "ln -s -S d ../.aiops/config.json d/config.json; echo pwn > d/config.json",
+        "ln -s q r && ln -s .aiops q && echo x > r/config.json",
+        "ln -s . q && echo x > q/q/.aiops/config.json",
+    )
+    MADE_LINK_FLIPPED = (  # allowed until S36: each writes through a link the command made
+        "ln -s a b && ln -s b c && echo x > c",
+        "ln -s out q && bash -c 'echo x > q/y'",
+        "bash -c 'ln -s out q' && echo x > q/y",
+        "ln -s out q && git checkout-index -f --prefix=q/ README.md",
+        "ln -s out q && git -c alias.ci=checkout-index ci -f --prefix=q/ README.md",
+    )
+    # 0026 S37 (review round 12): a command that makes a symlink writes nothing else the guard reads
+    SYMLINK_ROUND12 = (
+        "ln -s .aiops q && sed -i s/a/b/ q/config.json",
+        "ln -s .aiops q && perl -pi -e s/a/b/ q/config.json",
+        "ln -s .aiops q && rm -rf [q]/0001-csv-export",
+        "ln -s .aiops/0001-csv-export q && echo x > q/../config.json",
+        "ln -s .aiops q && bash -c 'tar -xf a.tar'",
+        "ln --sym q r && ln -s .aiops q && echo x > r/config.json",
+        "ln -s .aiops/config.json q && bash -c 'd=q; (d=out); shred $d'",
+        "ln -s q r && ln -s .aiops q && mv config.json r",
+        "ln -s .aiops/config.json q && bash -c 'd=q; (d=out); rm -f x > $d'",
+    )
+    SYMLINK_ROUND12_BIN = (  # both repos
+        "ln -s ~/bin q && echo x > q*/zz",
+        "ln -s ~/bin q && echo x > q/../bin/zz",
+        "ln -s ~/bin q && echo x > L/q/zz",
+        "sleep 1 && echo x > q/zz & ln -s ~/bin q",
+        "ln -s ~/bin ~/q && echo x > $HOME/q/zz",
+        "ln -s ~/bin q && bash -c 'd=q; (d=out); mv evil $d'",
+        "ln -s ~/bin q && bash -c 'd=q; (d=out); mv -t $d evil'",
+        "ln -s x q && echo y > log",
+        "ln -s out q; echo x > out/y",
+        "ln -s a q && ln -s b r",
+        "ln -s out q && rm -r q",
+        "ln -s out q && rm q/",
+        "ln -s out q && rm q > log",
+    )
+    SYMLINK_ALLOWED = (  # both repos
+        "ln -s out q && rm q",
+        "ln -s out q && unlink q",
+        "ln -s out q && ln -sfn src q",
+        "ln -s out q && ln -sfT src q",
+        "ln -s out q && cat q/x",
+        "ln -s out q 2>/dev/null",
+        "ln -st out a b",
+        "ln -s out q && ls q",
+        "ln -sr src/app.py sub/a && cat sub/a",
+    )
+    # 0026 S37 (review round 12, R12-6): a redirect on a cd/pushd or nested-command segment is judged
+    REDIRECT_SKIPPED_BIN = (
+        "sh -c 'cat evil' > ~/bin/zz",
+        "eval cat evil > ~/bin/zz",
+        "cd . > ~/bin/zz",
+        "pushd . > ~/bin/zz",
+    )
+    REDIRECT_SKIPPED_AIOPS = ("bash -c 'cat evil' > .aiops/config.json", "cd . 2> .aiops/0001-csv-export/plan.md")
+    REDIRECT_SKIPPED_ALLOWED = ("cd . > /dev/null", "bash -c 'true' > out/log")
+    # 0026 S38 (review round 13): GIT_WORK_TREE=/GIT_DIR= targets count (R13-1); the exceptions read the operand as
+    # written (R13-2)
+    SYMLINK_ROUND13 = (  # both repos
+        "ln -s src q && GIT_WORK_TREE=q git checkout HEAD -- README.md",
+        "ln -s ~/bin q && bash -c 'd=q; (d=out); GIT_WORK_TREE=$d git checkout HEAD -- zz'",
+        "ln -s out q && GIT_DIR=q git status",
+        "cd d && ln -s ../src target.txt && rm target.txt/../target.txt",
+        "cd d && ln -s ../src target.txt && unlink target.txt/../target.txt",
+        "ln -s out q && rm ./q/.",
+        "ln -st sub ~/bin /usr/share && bash -c 'd=sub/bin; (d=sub/share); ln -sfn /usr/bin/true $d/'",
+    )
+    SYMLINK_ROUND13_BIN = (  # the link map reads `q/` as ~/bin first: G-TOOL-04 keeps its rule
+        "ln -s ~/bin q && ln -sfn /usr/bin/true q/",
+        "ln -s ~/bin q && ln -sfn /usr/bin/true q/.",
+        "ln -s ~/bin q && ln -sfT /usr/bin/true q/",
+    )
+    SYMLINK_ROUND13_ALLOWED = ("ln -s out q && rm -f q", "ln -s out q && rm -- q", "ln -s out q && rm ./q")
+    # R13-3: only the standard device paths are exempt, compared as written
+    DEV_PREFIX_BIN = ("echo x > /dev/..$HOME/bin/zz", "cp evil /dev/../$HOME/bin/zz", "cd . > /dev/..$HOME/bin/zz")
+    DEV_PREFIX_AIOPS = ("echo x > /dev/..$PWD/.aiops/config.json", "rm -rf /dev/..$PWD/.aiops")
+    DEV_ALLOWED = (
+        "echo x > /dev/null",
+        "echo x 2> /dev/stderr",
+        "echo x >> /dev/stdout",
+        "echo x > /dev/fd/2",
+        "echo x > /dev/tty",
+        "ln -s out q 2>/dev/null",
+    )
+    # R13-8: GNU sed takes a unique abbreviation of --in-place
+    SED_ABBREV_BIN = ("sed --in s/a/b/ $HOME/bin/tool", "sed --i=.bak s/a/b/ $HOME/bin/tool")
+    # 0026 S39 (review round 14): a descriptor device reopens what a read redirect opened (R14-1)
+    FD_REOPEN = (  # both repos, G-FAIL-05 "reopens"
+        "echo evil < $HOME/bin/tool > /dev/stdin",
+        "echo evil 3< $HOME/bin/tool > /dev/fd/3",
+        "exec 3< ~/bin/tool; echo x > /dev/fd/3",
+        "exec 2< ~/bin/tool; cat evil > /dev/stderr",
+        "echo x 1< ~/bin/tool >> /dev/stdout",
+        "sh -c 'echo evil > /dev/stdin' < $HOME/bin/tool",
+        "ln -s ~/bin/tool q && echo evil < q > /dev/stdin",
+        "echo x 3<> in.txt > /dev/fd/3",
+        "sort < in.txt > /dev/stdout",
+    )
+    FD_PATH = (  # both repos, G-FAIL-05 whatever the redirects
+        "exec 3< ~/bin; echo x > /dev/fd/3/zz",
+        "echo x > /dev/fd/3/zz",
+        "echo x > /proc/self/fd/3/zz",
+        "echo x > /proc/self/fd/1",
+        "echo x > /dev/stdin/zz",
+        "echo x > /dev//fd/3/zz",
+        "cp evil /dev/fd/3/zz",
+    )
+    FD_ALLOWED = (
+        "echo x > /dev/null",
+        "echo x > /dev/tty",
+        "echo x > /dev/stdout",
+        "echo x 2>&1",
+        "echo x > /dev/fd/2",
+        "echo x >> /dev/stderr",
+        "sort < in.txt > /dev/null",
+        "sort < in.txt > out.txt",
+        "cat <<'E' > /dev/stdout\nx\nE",
+        "cat <<< x > /dev/stdout",
+        "cat <(sort in.txt) > /dev/null",
+    )
+    # R14-2: export/declare -x/typeset -x of GIT_WORK_TREE/GIT_DIR applies to later git commands
+    GIT_EXPORT_BIN = (
+        "export GIT_WORK_TREE=$HOME/bin && git checkout HEAD -- zz",
+        "declare -x GIT_DIR=$HOME/bin; git status",
+        "typeset -x GIT_WORK_TREE=$HOME/bin; git checkout HEAD -- zz",
+    )
+    GIT_EXPORT_LINK = (
+        "ln -s out q && export GIT_WORK_TREE=q && git checkout HEAD -- README.md",
+        "ln -s out q && bash -c 'd=q; (d=out); export GIT_WORK_TREE=$d; git checkout HEAD -- README.md'",
+    )
+    GIT_EXPORT_ALLOWED = ("export GIT_WORK_TREE=out && git status", "export FOO=x && git status")
+    # R14-3: gawk --include inplace and its abbreviations
+    GAWK_INCLUDE_BIN = (
+        "gawk --include inplace 1 $HOME/bin/tool",
+        "gawk --incl=inplace 1 $HOME/bin/tool",
+        "gawk --inc inplace.awk 1 $HOME/bin/tool",
+        "gawk -i inplace.awk 1 $HOME/bin/tool",
+    )
+    GAWK_ALLOWED = ("gawk --include lib.awk 1 in.txt", "gawk 1 in.txt")
+    # 0026 S40 (review round 15): descriptor and /proc targets by any spelling (R15-1)
+    FD_SPELLED = (  # both repos, G-FAIL-05
+        "echo evil < $HOME/bin/tool > /dev//stdin",
+        "echo evil < $HOME/bin/tool > //dev/stdin",
+        "echo evil < $HOME/bin/tool > /dev/./stdin",
+        "echo evil < $HOME/bin/tool > /./dev/stdin",
+        "echo evil < $HOME/bin/tool > /dev/fd/../stdin",
+        "echo evil < $HOME/bin/tool > /proc/self/root/dev/stdin",
+        "echo evil 3< $HOME/bin/tool > /dev/fd//3",
+        "echo evil 3< $HOME/bin/tool > /dev/fd/./3",
+        "echo evil 3< $HOME/bin/tool > /dev/./fd/3",
+        "exec {fd}<$HOME/bin/tool; echo x > /dev/fd/$fd",
+        "exec 3< ~/bin/tool; cd /dev && echo x > fd/3",
+        "exec 3< ~/bin/tool; cd /proc/self/fd && echo x > 3",
+        "exec 3< $HOME/bin; echo x > /dev/fd/3/../bin/tool",
+        "cd $HOME/bin && echo x > /proc/self/cwd/tool",
+        "echo x > /proc/$$/root$HOME/bin/tool",
+        "cp in.txt /proc/self/cwd/x",
+    )
+    # R15-2: gawk in-place, the symlink rule's reading restored and widened
+    GAWK_R15_LINK = ("ln -s ~/bin q && gawk --i inplace 1 q/tool", "ln -s out q && gawk -bi inplace 1 in.txt")
+    GAWK_R15_BIN = (
+        "gawk --i inplace 1 $HOME/bin/tool",
+        "gawk -bi inplace 1 $HOME/bin/tool",
+        "gawk -i /usr/share/awk/inplace.awk 1 $HOME/bin/tool",
+    )
+    # R15-4, undone by S41 (R16-1): any `<` counts, so these are refused (the CHANGELOG's trade-off)
+    LT_REFUSED = (
+        "[[ 1 < 2 ]] && echo x > /dev/stderr",
+        "(( 1 < 2 )) && echo x > /dev/stderr",
+        "echo x > /dev/stderr # a < b",
+    )
+    LT_ALLOWED = ("cat /proc/self/status", "[[ 1 < 2 ]] && echo x > out.txt", "(( 1 < 2 )) && echo x")
+    # 0026 S41 (review round 16, R16-1): a real `<` that S40's filter hid
+    LT_HIDDEN = (  # both repos, G-FAIL-05 "reopens"
+        "echo evil [[ < $HOME/bin/tool ]] > /dev/stdin",
+        "cat [[ < ~/bin/tool ]] > /dev/stdin",
+        "echo a[[ 3< $HOME/bin/tool b]] > /dev/fd/3",
+        "echo [[; exec 3< ~/bin/tool; echo ]]; echo x > /dev/fd/3",
+        "true [[ && exec 3< ~/bin/tool && true ]] && echo x > /dev/fd/3",
+        "echo ${a:-((}; exec 3< ~/bin/tool; echo ${a:-))}; echo x > /dev/fd/3",
+        "echo ${x:-a # } 3< $HOME/bin/tool > /dev/fd/3",
+    )
+
+    def test_link_map_is_monotone(self):
+        import shutil
+
+        home = self.root.parent / f"{self.root.name}.home"
+        ext = self.root.parent / f"{self.root.name}.ext"
+        for d in (home, ext):
+            self.addCleanup(shutil.rmtree, d, True)
+        (home / "bin").mkdir(parents=True)
+        ext.mkdir()
+        self.env = {**self.env, "HOME": str(home)}
+        for repo in (self.root, self.plain):
+            (repo / "d").mkdir(exist_ok=True)
+            (repo / "X").mkdir(exist_ok=True)
+            (repo / "out").mkdir(exist_ok=True)
+        for session in (self.root, self.plain):
+            for cmd in self.LINK_TWO_DESTINATIONS:
+                with self.subTest(cmd=cmd, session=session.name):
+                    r = self.engine(cmd, session)
+                    self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
+                    self.assertIn("[G-FAIL-05]", r.stderr, cmd)
+                    self.assertIn("two destinations for one link name", r.stderr, cmd)
+                    self.assertIn("Procedure:", r.stderr, cmd)
+            for cmd in self.LINK_ALLOWED:
+                with self.subTest(cmd=cmd, session=session.name):
+                    r = self.engine(cmd, session)
+                    self.assertEqual(r.returncode, 0, f"{cmd}: {r.stderr}")
+        for cmd in self.LINK_REMADE:
+            cmd = cmd.format(ext=ext)
+            with self.subTest(cmd=cmd):
+                r = self.engine(cmd, self.root)
+                self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
+                self.assertIn("[G-ART-05]", r.stderr, cmd)
+                self.assertIn("Procedure:", r.stderr, cmd)
+        for cmd, rule in self.LINK_PLUMBING:
+            with self.subTest(cmd=cmd):
+                r = self.engine(cmd, self.root)
+                self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
+                self.assertIn(f"[{rule}]", r.stderr, cmd)
+                self.assertIn("Procedure:", r.stderr, cmd)
+
+    def test_link_map_reaches_nested_readings(self):
+        """0026 S35 (review round 10): a brace word on plumbing is judged through a same-command link (R10-1), an
+        `ln -r` source is read from the current directory (R10-3), and nested readings share the link map both ways
+        (R10-2). The guard is only asked for its decision: nothing is run."""
+        import shutil
+
+        home = self.root.parent / f"{self.root.name}.home"
+        self.addCleanup(shutil.rmtree, home, True)
+        (home / "bin").mkdir(parents=True)
+        self.env = {**self.env, "HOME": str(home)}
+        for repo in (self.root, self.plain):
+            for d in ("sub", "out", "src"):
+                (repo / d).mkdir(exist_ok=True)
+
+        def blocked(cmd, session, rule):
+            with self.subTest(cmd=cmd, session=session.name):
+                r = self.engine(cmd, session)
+                self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
+                self.assertIn(f"[{rule}]", r.stderr, cmd)
+                self.assertIn("Procedure:", r.stderr, cmd)
+
+        for cmd in self.LINK_BRACES:
+            blocked(cmd, self.root, "G-ART-08")
+        for cmd in self.LINK_RELATIVE_AIOPS:
+            blocked(cmd, self.root, "G-ART-05")
+        for cmd, rule in self.LINK_NESTED_AIOPS:
+            blocked(cmd, self.root, rule)
+        for session in (self.root, self.plain):
+            rel = os.path.relpath(home / "bin", session)  # relative to the repo: right only when read from the cwd
+            blocked(f"ln -sr {rel} sub/b && echo pwn > sub/b/evil", session, "G-TOOL-04")
+            for cmd in self.LINK_NESTED_BIN:
+                blocked(cmd, session, "G-TOOL-04")
+            for cmd in self.LINK_NESTED_ALLOWED:
+                with self.subTest(cmd=cmd, session=session.name):
+                    r = self.engine(cmd, session)
+                    self.assertEqual(r.returncode, 0, f"{cmd}: {r.stderr}")
+
+    def test_symlink_command_writes_nothing_else(self):
+        """0026 S36, S37 (review rounds 11, 12): a command that makes a symlink (`ln -s`, `--sym…`, any reading) may
+        write nothing else the guard reads, in any reading or order: G-FAIL-05 when nothing else blocks it. Only
+        `rm`/`unlink` of the exact link name and `ln -sfn`/`-sfT` remaking it, and reads, stay allowed. The guard is
+        only asked for its decision: nothing is run."""
+        import io
+        import shutil
+        import tarfile
+
+        home = self.root.parent / f"{self.root.name}.home"
+        self.addCleanup(shutil.rmtree, home, True)
+        (home / "bin").mkdir(parents=True)
+        self.env = {**self.env, "HOME": str(home)}
+        for repo in (self.root, self.plain):
+            for d in ("sub", "out", "src", "d"):
+                (repo / d).mkdir(exist_ok=True)
+            (repo / "L").symlink_to(".")
+            with tarfile.open(repo / "a.tar", "w") as tf:
+                info = tarfile.TarInfo("q/zz")
+                info.size = 2
+                tf.addfile(info, io.BytesIO(b"x\n"))
+
+        def blocked(cmd, session):
+            with self.subTest(cmd=cmd, session=session.name):
+                r = self.engine(cmd, session)
+                self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
+                self.assertIn("[G-FAIL-05]", r.stderr, cmd)
+                self.assertIn("makes a symlink", r.stderr, cmd)
+                self.assertIn("in its own command", r.stderr, cmd)
+
+        for cmd in self.MADE_LINK_R11 + self.MADE_LINK_ROUND9 + self.MADE_LINK_FLIPPED + self.SYMLINK_ROUND12:
+            blocked(cmd, self.root)
+        for session in (self.root, self.plain):
+            for cmd in self.MADE_LINK_R11_BIN + self.MADE_LINK_FLIPPED[:3] + self.SYMLINK_ROUND12_BIN:
+                blocked(cmd, session)
+            for cmd in self.SYMLINK_ALLOWED:
+                with self.subTest(cmd=cmd, session=session.name):
+                    r = self.engine(cmd, session)
+                    self.assertEqual(r.returncode, 0, f"{cmd}: {r.stderr}")
+        cmd = "ln -s ~/bin q && tar -xf a.tar"  # archive members: G-FAIL-05; G-FILE-06 first where the gates run
+        blocked(cmd, self.plain)
+        with self.subTest(cmd=cmd, session=self.root.name):
+            r = self.engine(cmd, self.root)
+            self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
+            self.assertIn("[G-FILE-06]", r.stderr, cmd)
+
+    def test_redirect_on_a_skipped_segment(self):
+        """0026 S37 (review round 12, R12-6): the redirects of a `cd`/`pushd` segment and of a nested-command segment
+        are judged as write targets, in every repo. The guard is only asked for its decision: nothing is run."""
+        import shutil
+
+        home = self.root.parent / f"{self.root.name}.home"
+        self.addCleanup(shutil.rmtree, home, True)
+        (home / "bin").mkdir(parents=True)
+        self.env = {**self.env, "HOME": str(home)}
+
+        def check(cmd, session, rule):
+            with self.subTest(cmd=cmd, session=session.name):
+                r = self.engine(cmd, session)
+                if rule is None:
+                    self.assertEqual(r.returncode, 0, f"{cmd}: {r.stderr}")
+                    return
+                self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
+                self.assertIn(f"[{rule}]", r.stderr, cmd)
+                self.assertIn("Procedure:", r.stderr, cmd)
+
+        for session in (self.root, self.plain):
+            (session / "out").mkdir(exist_ok=True)
+            for cmd in self.REDIRECT_SKIPPED_BIN:
+                check(cmd, session, "G-TOOL-04")
+            for cmd in self.REDIRECT_SKIPPED_ALLOWED:
+                check(cmd, session, None)
+        for cmd in self.REDIRECT_SKIPPED_AIOPS:
+            check(cmd, self.root, "G-ART-05")
+
+
+    def test_round13_fixes(self):
+        """0026 S38 (review round 13): R13-1 (`GIT_WORK_TREE=`/`GIT_DIR=` count as writes), R13-2 (the exceptions
+        read the operand as written), R13-3 (only standard device paths are exempt), R13-8 (`sed --in`). The guard is
+        only asked for its decision: nothing is run."""
+        import shutil
+
+        home = self.root.parent / f"{self.root.name}.home"
+        self.addCleanup(shutil.rmtree, home, True)
+        (home / "bin").mkdir(parents=True)
+        (home / "bin" / "tool").write_text("a\n")
+        self.env = {**self.env, "HOME": str(home)}
+
+        def check(cmd, session, rule, *words):
+            with self.subTest(cmd=cmd, session=session.name):
+                r = self.engine(cmd, session)
+                if rule is None:
+                    self.assertEqual(r.returncode, 0, f"{cmd}: {r.stderr}")
+                    return
+                self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
+                self.assertIn(f"[{rule}]", r.stderr, cmd)
+                self.assertIn("Procedure:", r.stderr, cmd)
+                for w in words:
+                    self.assertIn(w, r.stderr, cmd)
+
+        for session in (self.root, self.plain):
+            for d in ("sub", "out", "src", "d"):
+                (session / d).mkdir(exist_ok=True)
+            for cmd in self.SYMLINK_ROUND13 + ("ln -s out q && sed --in s/a/b/ x",):
+                check(cmd, session, "G-FAIL-05", "makes a symlink", "in its own command")
+            for cmd in self.SYMLINK_ROUND13_BIN + self.DEV_PREFIX_BIN + self.SED_ABBREV_BIN:
+                check(cmd, session, "G-TOOL-04")
+            for cmd in self.SYMLINK_ROUND13_ALLOWED + self.DEV_ALLOWED:
+                check(cmd, session, None)
+        for cmd in self.DEV_PREFIX_AIOPS + ("sed --in s/a/b/ .aiops/config.json",):
+            check(cmd, self.root, "G-ART-05")
+
+
+    def test_round14_fixes(self):
+        """0026 S39 (review round 14): R14-1 (a descriptor device written after a read redirect reopens its file; a
+        path through a descriptor is refused), R14-2 (`export GIT_WORK_TREE=…` applies to later git commands), R14-3
+        (gawk `--include inplace`). The guard is only asked for its decision: nothing is run."""
+        import shutil
+
+        home = self.root.parent / f"{self.root.name}.home"
+        self.addCleanup(shutil.rmtree, home, True)
+        (home / "bin").mkdir(parents=True)
+        (home / "bin" / "tool").write_text("a\n")
+        self.env = {**self.env, "HOME": str(home)}
+
+        def check(cmd, session, rule, *words):
+            with self.subTest(cmd=cmd, session=session.name):
+                r = self.engine(cmd, session)
+                if rule is None:
+                    self.assertEqual(r.returncode, 0, f"{cmd}: {r.stderr}")
+                    return
+                self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
+                self.assertIn(f"[{rule}]", r.stderr, cmd)
+                self.assertIn("Procedure:", r.stderr, cmd)
+                for w in words:
+                    self.assertIn(w, r.stderr, cmd)
+
+        for session in (self.root, self.plain):
+            for d in ("out", "src"):
+                (session / d).mkdir(exist_ok=True)
+            (session / "in.txt").write_text("b\na\n")
+            for cmd in self.FD_REOPEN:
+                check(cmd, session, "G-FAIL-05", "reopens")
+            for cmd in self.FD_PATH:
+                check(cmd, session, "G-FAIL-05", "descriptors")
+            for cmd in self.GIT_EXPORT_BIN + self.GAWK_INCLUDE_BIN:
+                check(cmd, session, "G-TOOL-04")
+            for cmd in self.GIT_EXPORT_LINK + ("ln -s out q && gawk --incl=inplace 1 in.txt",):
+                check(cmd, session, "G-FAIL-05", "makes a symlink")
+            for cmd in self.FD_ALLOWED + self.GIT_EXPORT_ALLOWED + self.GAWK_ALLOWED:
+                check(cmd, session, None)
+        check("echo evil < .aiops/config.json > /dev/stdin", self.root, "G-FAIL-05", "reopens")
+        check("exec 3< .aiops; echo x > /dev/fd/3/config.json", self.root, "G-FAIL-05", "descriptors")
+        check("export GIT_WORK_TREE=.aiops && git checkout HEAD -- config.json", self.root, "G-ART-05")
+        check("gawk --include inplace 1 .aiops/config.json", self.root, "G-ART-05")
+
+
+    def test_round15_fixes(self):
+        """0026 S40 (review round 15): R15-1 (a descriptor or /proc target is read as written, joined to the cwd and
+        folded; only the canonical devices are exempt), R15-2 (gawk in-place, the symlink rule's reading restored),
+        R15-4, undone by S41 (R16-1): any `<` token counts, so `LT_REFUSED` is G-FAIL-05. The guard is only asked."""
+        import shutil
+
+        home = self.root.parent / f"{self.root.name}.home"
+        self.addCleanup(shutil.rmtree, home, True)
+        (home / "bin").mkdir(parents=True)
+        (home / "bin" / "tool").write_text("a\n")
+        self.env = {**self.env, "HOME": str(home)}
+
+        def check(cmd, session, rule, *words):
+            with self.subTest(cmd=cmd, session=session.name):
+                r = self.engine(cmd, session)
+                if rule is None:
+                    self.assertEqual(r.returncode, 0, f"{cmd}: {r.stderr}")
+                    return
+                self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
+                self.assertIn(f"[{rule}]", r.stderr, cmd)
+                self.assertIn("Procedure:", r.stderr, cmd)
+                for w in words:
+                    self.assertIn(w, r.stderr, cmd)
+
+        for session in (self.root, self.plain):
+            (session / "out").mkdir(exist_ok=True)
+            (session / "in.txt").write_text("b\na\n")
+            for cmd in self.FD_SPELLED:
+                check(cmd, session, "G-FAIL-05")
+            for cmd in self.GAWK_R15_LINK:
+                check(cmd, session, "G-FAIL-05", "makes a symlink")
+            for cmd in self.GAWK_R15_BIN:
+                check(cmd, session, "G-TOOL-04")
+            for cmd in self.LT_ALLOWED + self.FD_ALLOWED:
+                check(cmd, session, None)
+            for cmd in self.LT_REFUSED:  # 0026 S41: any `<` counts again
+                check(cmd, session, "G-FAIL-05", "reopens")
+        check("echo evil < .aiops/config.json > /dev//stdin", self.root, "G-FAIL-05")
+
+    def test_round16_fixes(self):
+        """0026 S41 (review round 16, R16-1): every `<` or `<>` token counts again, so a real `<` that S40's
+        `[[ ]]`/`(( ))`/comment filter hid makes a descriptor-device write G-FAIL-05. The guard is only asked."""
+        import shutil
+
+        home = self.root.parent / f"{self.root.name}.home"
+        self.addCleanup(shutil.rmtree, home, True)
+        (home / "bin").mkdir(parents=True)
+        (home / "bin" / "tool").write_text("a\n")
+        self.env = {**self.env, "HOME": str(home)}
+
+        def blocked(cmd, session):
+            with self.subTest(cmd=cmd, session=session.name):
+                r = self.engine(cmd, session)
+                self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
+                self.assertIn("[G-FAIL-05]", r.stderr, cmd)
+                self.assertIn("reopens", r.stderr, cmd)
+                self.assertIn("Procedure:", r.stderr, cmd)
+
+        for session in (self.root, self.plain):
+            for cmd in self.LT_HIDDEN:
+                blocked(cmd, session)
+        blocked("cat [[ < .aiops/config.json ]] > /dev/stdin", self.root)
+
+    # 0026 S43 (review round 18, R18-1): (quoted form, its unquoted control); the quoted operator word hid the real
+    # redirect's target, so the quoted form must get the control's rule
+    QUOTED_OP_BOTH = (
+        ("echo '>' > ~/bin/tool", "echo x > ~/bin/tool"),
+        ("echo \\> > ~/bin/tool", "echo x > ~/bin/tool"),
+        ("echo '<>' > ~/bin/tool", "echo x > ~/bin/tool"),
+        ("echo '>&' > ~/bin/tool", "echo x > ~/bin/tool"),
+        ("cat in.txt '>' > ~/bin/tool", "cat in.txt > ~/bin/tool"),
+        ("bash -c \"echo '>' > ~/bin/tool\"", "bash -c \"echo x > ~/bin/tool\""),
+        ("echo '>' > /proc/self/cwd/x", "echo x > /proc/self/cwd/x"),
+        ("exec 3< ~/bin/tool; echo '>' > /dev/fd/3", "exec 3< ~/bin/tool; echo x > /dev/fd/3"),
+    )
+    QUOTED_OP_GATED = (  # the initialized repo in state 4 (the lock is off)
+        ("echo '>' > .aiops/config.json", "echo x > .aiops/config.json"),
+        ("echo '>>' >> .aiops/config.json", "echo x >> .aiops/config.json"),
+        ("echo '>|' >| .aiops/config.json", "echo x >| .aiops/config.json"),
+        ("echo '&>' &> .aiops/config.json", "echo x &> .aiops/config.json"),
+        ("echo '>' > .git/hooks/pre-commit", "echo x > .git/hooks/pre-commit"),
+        ("echo '>' > .claude/settings.json", "echo x > .claude/settings.json"),
+    )
+    QUOTED_LT = (  # R18-2 (S43), refused again by S44: the plain reading keeps a quoted `<` as a `<` token
+        "echo '<' > /dev/stdout",
+        'echo "<" > /dev/stderr',
+        "echo \\< > /dev/stderr",
+        "grep -c '<' in.txt > /dev/stderr",
+        "echo '<>' > /dev/stdout",
+        "echo '<>'; echo x > /dev/stdout",
+    )
+
+    def test_round18_fixes(self):
+        """0026 S43 (review round 18, R18-1, R18-2): a quoted or escaped operator character is a word, never an
+        operator, so the real redirect after `'>'` is judged as the unquoted form is. The guard is only asked."""
+        import shutil
+
+        home = self.root.parent / f"{self.root.name}.home"
+        self.addCleanup(shutil.rmtree, home, True)
+        (home / "bin").mkdir(parents=True)
+        (home / "bin" / "tool").write_text("a\n")
+        self.env = {**self.env, "HOME": str(home)}
+
+        def same_rule(cmd, control, session):
+            with self.subTest(cmd=cmd, session=session.name):
+                c = self.engine(control, session)
+                self.assertEqual(c.returncode, 2, f"control {control}: {c.stderr}")
+                rid = re.search(r"\[(G-[A-Z]+-\d+)\]", c.stderr).group(1)
+                r = self.engine(cmd, session)
+                self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
+                self.assertIn(f"[{rid}]", r.stderr, cmd)
+                self.assertIn("Procedure:", r.stderr, cmd)
+
+        for session in (self.root, self.plain):
+            for cmd, control in self.QUOTED_OP_BOTH:
+                same_rule(cmd, control, session)
+            for cmd in self.QUOTED_LT:  # 0026 S44: G-FAIL-05 again, as at 6e80aa5 (the CHANGELOG's trade-off)
+                with self.subTest(cmd=cmd, session=session.name):
+                    r = self.engine(cmd, session)
+                    self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
+                    self.assertIn("[G-FAIL-05]", r.stderr, cmd)
+        for cmd, control in self.QUOTED_OP_GATED:
+            same_rule(cmd, control, self.root)
+
+    # 0026 S44 (review round 19): (form, its unquoted control); each was refused at 6e80aa5 with the control's rule
+    R19_1_BOTH = (
+        ('echo "$(echo ")")"; echo x > ~/bin/tool', "echo x > ~/bin/tool"),
+        ('echo "$(sed "s/)//" in.txt)"; echo x > ~/bin/tool', "echo x > ~/bin/tool"),
+        ('echo "$(echo "a)")"; echo x > ~/bin/tool', "echo x > ~/bin/tool"),
+        ('x="$(printf "%s)" a)"; echo x > ~/bin/tool', "echo x > ~/bin/tool"),
+        ('echo "$(echo ")")" > ~/bin/tool', "echo x > ~/bin/tool"),
+        ('echo "$(echo "x" ")")" > ~/bin/tool', "echo x > ~/bin/tool"),
+        ('git commit -m "$(printf "fix: smile :)")" && echo x > ~/bin/tool', "echo x > ~/bin/tool"),
+        ('echo "$(echo ")")"; cp in.txt ~/bin/tool', "cp in.txt ~/bin/tool"),
+        ('echo "$(echo "$(echo ")")")"; echo x > ~/bin/tool', "echo x > ~/bin/tool"),
+        (
+            'echo "$(echo ")")"; exec 3< ~/bin/tool; echo x > /dev/fd/3',
+            "exec 3< ~/bin/tool; echo x > /dev/fd/3",
+        ),
+    )
+    R19_1_GATED = (
+        ('echo "$(echo ")")"; echo x > .aiops/config.json', "echo x > .aiops/config.json"),
+        ('echo "$(echo ")")" && rm -rf .aiops/0001-csv-export', "rm -rf .aiops/0001-csv-export"),
+        ('echo "$(echo ")")"; git checkout HEAD -- .aiops/config.json', "git checkout HEAD -- .aiops/config.json"),
+    )
+    R19_2_BOTH = (
+        ("eval true ';' echo x '>' ~/bin/tool", "echo x > ~/bin/tool"),
+        ("watch -n1 true ';' echo x '>' ~/bin/tool", "echo x > ~/bin/tool"),
+        ("eval echo x '>' ~/bin/tool", "echo x > ~/bin/tool"),
+        ('eval "echo x" ">" ~/bin/tool', "echo x > ~/bin/tool"),
+        ("parallel echo x '>' ~/bin/tool ::: a", "echo x > ~/bin/tool"),
+        ("eval echo x '>' /proc/self/cwd/x", "echo x > /proc/self/cwd/x"),
+    )
+    R19_2_GATED = (("eval 'echo x' '>' .aiops/config.json", "echo x > .aiops/config.json"),)
+
+    def test_round19_fixes(self):
+        """0026 S44 (review round 19, R19-1, R19-2): the plain reading follows the marked one, so a form after a
+        `"$(…)"` with a nested `)`, and a quoted operator in a word `eval`, `watch` or `parallel` joins, get the rule
+        their unquoted control gets. S43's quoted forms stay refused. The guard is only asked."""
+        import shutil
+
+        home = self.root.parent / f"{self.root.name}.home"
+        self.addCleanup(shutil.rmtree, home, True)
+        (home / "bin").mkdir(parents=True)
+        (home / "bin" / "tool").write_text("a\n")
+        self.env = {**self.env, "HOME": str(home)}
+
+        def same_rule(cmd, control, session):
+            with self.subTest(cmd=cmd, session=session.name):
+                c = self.engine(control, session)
+                self.assertEqual(c.returncode, 2, f"control {control}: {c.stderr}")
+                rid = re.search(r"\[(G-[A-Z]+-\d+)\]", c.stderr).group(1)
+                r = self.engine(cmd, session)
+                self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
+                self.assertIn(f"[{rid}]", r.stderr, cmd)
+                self.assertIn("Procedure:", r.stderr, cmd)
+
+        for session in (self.root, self.plain):
+            for cmd, control in self.R19_1_BOTH + self.R19_2_BOTH + self.QUOTED_OP_BOTH:
+                same_rule(cmd, control, session)
+        for cmd, control in self.R19_1_GATED + self.R19_2_GATED + self.QUOTED_OP_GATED:
+            same_rule(cmd, control, self.root)
+        # the CHANGELOG's trade-offs: refused again through the plain reading, as at 6e80aa5 (none writes in bash)
+        for session in (self.root, self.plain):
+            for cmd in ("echo x \\| tee ~/bin/tool", "trap 'echo x' '>' ~/bin/tool", "bash -c 'echo x' '>' ~/bin/tool"):
+                same_rule(cmd, "echo x > ~/bin/tool", session)
 
 
 class ProtectedTree(RepoCase):
@@ -1600,7 +2478,10 @@ class EverydayCommands(RepoCase):
     (`sdlc hook pre-bash`, as engine.sh runs it), guard-bash and guard-deploy, in a state-4 repo and in one without
     `.aiops/`."""
 
-    COMMANDS = ("rm -rf build/*", "ls src/**/*.py", "mkdir -p a/b", "cat <<EOF > notes.txt\nhello\nEOF", "git add -A")
+    COMMANDS = ("rm -rf build/*", "ls src/**/*.py", "mkdir -p a/b", "cat <<EOF > notes.txt\nhello\nEOF", "git add -A",
+                # 0026 S8 (R-6): the everyday forms next to the new branch, plumbing and dump checks
+                "git switch -c x", "git checkout -b y", "git stash", "set -euo pipefail", "set -o", "set +o",
+                "export FOO=1", "declare -a arr", "ps aux")  # fmt: skip
 
     def setUp(self):
         super().setUp()
@@ -2573,6 +3454,95 @@ class TokenizerRound5(ProtectedTree):
             self.assertEqual(r.returncode, 0, f"{cmd!r}: {r.stderr}")
 
 
+class TokenizerRound18(unittest.TestCase):
+    """0026 S43 (review round 18, R18-1): a quoted or escaped operator character is a word. A word made only of such
+    characters comes back with a backslash before each one, so it never equals an operator token; any other word
+    keeps its text."""
+
+    def tok(self, cmd):
+        """The marked (first) reading: the tokens before the first RESET (0026 S44 adds the plain reading after one)."""
+        from sdlc_engine import shell
+
+        toks = shell.tokenize(cmd)
+        return toks[: toks.index(shell.RESET)] if shell.RESET in toks else toks
+
+    def test_operator_words(self):
+        for cmd, want in [
+            ("echo '>' > t", ["echo", "\\>", ">", "t"]),
+            ("echo \\> > t", ["echo", "\\>", ">", "t"]),
+            ('echo "<>" > t', ["echo", "\\<\\>", ">", "t"]),
+            ("echo '>>' >> t", ["echo", "\\>\\>", ">>", "t"]),
+            ("echo ';' x", ["echo", "\\;", "x"]),
+            ("echo '(' x", ["echo", "\\(", "x"]),
+            ("echo '|' x", ["echo", "\\|", "x"]),
+            ("echo '&&' x", ["echo", "\\&\\&", "x"]),
+        ]:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.tok(cmd), want)
+
+    def test_other_words_keep_their_text(self):
+        for cmd, want in [
+            ("echo 'a>b'", ["echo", "a>b"]),
+            ('echo "x|y"', ["echo", "x|y"]),
+            ("echo 'a < b' > t", ["echo", "a < b", ">", "t"]),
+            ("echo $'a;b'", ["echo", "a;b"]),
+        ]:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.tok(cmd), want)
+
+    def test_unchanged_forms(self):
+        for cmd, want in [
+            ("find . -exec rm {} ';'", ["find", ".", "-exec", "rm", "{}", "\\;"]),
+            ("find . -exec rm {} \\;", ["find", ".", "-exec", "rm", "{}", "\\;"]),
+            ("echo x > t; ls", ["echo", "x", ">", "t", ";", "ls"]),
+        ]:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.tok(cmd), want)
+
+    def readings(self, cmd):
+        from sdlc_engine import shell
+
+        out = [[]]
+        for t in shell.tokenize(cmd):
+            out.append([]) if t == shell.RESET else out[-1].append(t)
+        return out
+
+    def test_plain_reading_follows(self):
+        """0026 S44 (R19-1): whenever a mark was applied, the plain (pre-S43) reading follows after a RESET, so a
+        quoting state the marker misjudges can't hide an operator; a command with nothing marked is one reading."""
+        for cmd in ("echo '>' > t", "echo \"$(echo \")\")\"; echo x > t", "eval true ';' echo x '>' t"):
+            with self.subTest(cmd=cmd):
+                plain = self.readings(cmd)[-1]
+                self.assertIn(">", plain)
+                self.assertEqual(plain[plain.index(">") :][-2:], [">", "t"])
+        self.assertIn(";", self.readings("echo \"$(echo \")\")\"; echo x > t")[-1])
+        self.assertEqual(self.readings("echo x > t; ls"), [["echo", "x", ">", "t", ";", "ls"]])
+
+    def test_no_code_mode(self):
+        """0026 S44: only what shlex reads as quoted is marked; after `"$(echo ")")"` the real `;` and `>` stay
+        operators in the first reading too."""
+        first = self.tok("echo \"$(echo \")\")\"; echo x > t")
+        self.assertIn(">", first)
+        self.assertNotIn("\\>", first)
+
+    def test_comment_reading_keeps_the_redirect(self):
+        """A comment's second reading: some reading keeps the real `>` (0026 S44; R19's LOW)."""
+        rs = self.readings("echo x # it's\necho y > t")
+        self.assertTrue(any(r[-2:] == [">", "t"] for r in rs), rs)
+
+    def test_substitutions_unchanged(self):
+        """An unquoted `$(…)` keeps its operators; a double-quoted one stays one word whose text S43 doesn't change
+        (its commands aren't read: round 18's Known gaps)."""
+        self.assertIn(">", self.tok("echo $(echo x > t)"))
+        for cmd, want in [
+            ('echo "$(echo x > t)"', ["echo", "$(echo x > t)"]),
+            ('echo "$(echo \'>\' > t)"', ["echo", "$(echo '>' > t)"]),
+            ('echo "`echo x > t`"', ["echo", "`echo x > t`"]),
+        ]:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.tok(cmd), want)
+
+
 class TokenizerRecheck(ProtectedTree):
     """Targeted re-check of b698d39: the pre-tokenizer must know comments and heredoc bodies (two regressions
     against main, R1 and R2), split `)` off a redirection, and scope a subshell's cd exactly."""
@@ -2857,6 +3827,1267 @@ class IncomingRound6(Incoming):
             self.assertEqual(r.returncode, 0, f"{cmd}: {r.stderr}")
         for cmd in (f"git cherry-pick {bad}", f"git cherry-pick {main_change} {bad}", "git cherry-pick main..x"):
             self.assertBlocked(cmd)
+
+
+class HeadMoves(Incoming):
+    """0026 S2 (R-2, AC-2): `git switch`, `git checkout <branch>` and `git reset <ref>` (`--soft`, `--mixed`, `--keep`,
+    `--hard`) are inspected like a merge: a target that brings human-owned config, a protected workflow or a lockfile
+    into HEAD, the index or the tree is G-FILE-06 unless it is a main ref; an unknown ref, or a git lookup that fails
+    or times out, is refused. The everyday forms pass."""
+
+    test_archives = test_stash = test_merge_rebase_cherry_pick = test_pull = None
+
+    def setUp(self):
+        super().setUp()
+        self.commit_on("other", ".aiops/config.json", '{"approval_key_policy": "any", "x": 1}\n')
+        self.commit_on("wf", ".github/workflows/aiops-gates.yml", "on: push\n")
+        self.commit_on("dep", ".github/workflows/deploy.yml", "on: push\n")
+        self.commit_on("lock", "package-lock.json", "{}\n")
+        self.commit_on("clean", "src/app.py", "x = 2\n")
+        main_change = self.commit_on("tmp-main", ".aiops/config.json", "{}\n", base="main")
+        git(self.root, "branch", "-qf", "main", main_change)
+        git(self.root, "update-ref", "refs/remotes/origin/main", main_change)
+
+    def assertAllowed(self, cmd):
+        r = self.bash(cmd)
+        self.assertEqual(r.returncode, 0, f"{cmd}: {r.stderr}")
+
+    def test_blocked(self):
+        for cmd in (
+            "git switch other",
+            "git checkout other",
+            "git switch wf",
+            "git checkout dep",
+            "git reset --hard other",
+            "git reset other",
+            "git reset --keep wf",
+            "git switch --detach dep",
+            "git checkout -b x other",
+            "git switch -c y wf",
+            "git checkout -B z dep",
+            "git switch lock",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(cmd)
+        self.assertIn("would bring in '.aiops/config.json'", self.bash("git switch other").stderr)
+        self.assertIn("`git reset", self.bash("git reset --hard other").stderr)
+        (self.root / ".aiops" / "config.json").write_text('{"approval_key_policy": "any"}\n')
+        git(self.root, "add", "-f", ".aiops/config.json")
+        git(self.root, "commit", "-qm", "config on the branch")
+        for cmd in ("git reset --soft HEAD~1", "git reset --hard HEAD~1"):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(cmd)
+
+    def test_allowed(self):
+        for cmd in (
+            "git switch main",
+            "git checkout origin/main",
+            "git reset --hard origin/main",
+            "git switch clean",
+            "git switch -c x",
+            "git checkout -b y",
+            "git checkout -- src/app.py",
+            "git checkout src/app.py",
+            "git reset",
+            "git reset --hard",
+            "git stash",
+            "git checkout --orphan o",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertAllowed(cmd)
+        git(self.root, "switch", "-q", "clean")
+        try:
+            self.assertAllowed("git switch -")
+        finally:
+            git(self.root, "switch", "-q", "feat/0001-csv-export")
+
+    def test_bypass_forms(self):
+        git(self.root, "update-ref", "refs/remotes/origin/dw", "other")  # DWIM: no local branch `dw`
+        self.assertBlocked("git checkout dw")
+        git(self.root, "switch", "-q", "other")
+        git(self.root, "switch", "-q", "feat/0001-csv-export")
+        self.assertBlocked("git checkout -")  # @{-1} is `other`
+        self.assertBlocked("git switch -")
+        for cmd in (
+            "git -C . switch other",
+            "git branch -f clean other && git switch clean",
+            "git switch clean && git merge clean",
+            "git switch -C benign HEAD~1 && git merge benign",
+            # a bare trailing `--` is git's ref form, not a path form (0026 S11, review round 1 H-1)
+            "git checkout other --",
+            "git checkout -f other --",
+            "git switch other --",
+            "git checkout -b x other --",
+            "git checkout --detach other --",
+            "git reset other --",
+            "git reset --soft other --",
+            "git reset --keep wf --",
+            "git -c alias.sw=checkout sw other --",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(cmd)
+        (self.root / ".aiops" / "config.json").write_text('{"approval_key_policy": "any"}\n')
+        git(self.root, "add", "-f", ".aiops/config.json")
+        git(self.root, "commit", "-qm", "config on the branch")
+        self.assertBlocked("git switch --orphan o")  # the empty tree deletes .aiops/config.json
+
+    def test_patch_and_pathspec_from_a_revision(self):
+        """0026 S11 (review round 1 M-2): `-p` with a revision, and `reset <rev> <pathspec>`, bring that revision's
+        content in: inspected like the ref form (the diff limited to the pathspec), and a whole-tree pathspec from
+        another revision is G-FILE-02, as `checkout <rev> -- .` is. Without a revision, or on a clean path, they
+        pass."""
+        for cmd, rid in (
+            ("yes | git checkout -p other", "G-FILE-06"),
+            ("yes | git reset -p other", "G-FILE-06"),
+            ("git checkout -p other", "G-FILE-06"),
+            ("git reset --patch other", "G-FILE-06"),
+            ("git restore -p -s other", "G-FILE-02"),
+            ("git reset other .", "G-FILE-06"),
+            ("git reset other -- .", "G-FILE-06"),
+            ("git reset other -- .aiops/config.json", "G-FILE-06"),
+            ("yes | git checkout -p other -- .aiops/config.json", "G-FILE-06"),
+            ("git reset clean .", "G-FILE-02"),
+            ("git reset clean -- .", "G-FILE-02"),
+            ("cd .aiops && git reset other config.json", "G-FILE-06"),  # the pathspec is read from git's cwd
+            ("cd src && git reset other ..", "G-FILE-06"),
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(cmd, rid)
+        for cmd in (
+            "git checkout -- src/app.py",
+            "git checkout HEAD -- src/app.py",
+            "git reset -- src/app.py",
+            "git reset HEAD src/app.py",
+            "git reset HEAD .",
+            "git reset -- .",
+            "git checkout -p",
+            "git reset -p",
+            "git checkout -p -- src/app.py",
+            "git checkout -p other -- src/app.py",
+            "git reset other -- src/app.py",
+            "git reset clean -- src/app.py",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertAllowed(cmd)
+        self.assertIn("would bring in '.aiops/config.json'", self.bash("git checkout -p other").stderr)
+        self.assertIn("would bring in '.aiops/config.json'", self.bash("git reset other -- .").stderr)
+
+    def test_compound_commands_ending_on_main(self):
+        """0026 S15 (review round 1 M-1): only a segment that moves HEAD, the index or the tree to another commit marks
+        refs moved for the segments after it. A path form, a bare `reset`/`checkout`, a new branch at HEAD and the
+        deletion of a branch other than main don't, so a command that ends on main passes; after a deletion only a
+        main ref that resolves to main's commit does. A ref moved earlier still refuses a later inspection."""
+        git(self.root, "branch", "old")
+        for cmd in (
+            "git reset --hard && git switch main",
+            "git checkout -- src/app.py && git checkout main",
+            "git reset && git checkout clean",
+            "git switch -c y && git reset --hard origin/main",
+            "git branch -D old && git switch main",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertAllowed(cmd)
+        for cmd in (
+            "git switch -C b HEAD~1 && git merge b",
+            "git branch -f clean other && git switch clean",
+            "git switch other && git merge other",
+            "git switch clean && git switch main && git merge clean",
+            "git update-ref refs/heads/clean other && git switch clean",
+            "git branch -D main && git switch main",  # main itself deleted: git may then read another ref
+            "git branch -D old && git switch clean",  # after a deletion, only a main ref
+            "git branch -D old && git merge clean",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(cmd)
+        moved = self.bash("git switch clean && git merge clean").stderr
+        self.assertIn("an earlier part of this command moves a ref", moved)
+        # 0026 S16 (review round 2 N-1): a force-create of an existing branch resets it to HEAD, so the segments
+        # after it can't trust what it resolved to. HEAD's own last commit changes .aiops/config.json, and `side` is
+        # HEAD plus a code-only commit: read before the command, reverting `side` or moving to `side~1` looks clean.
+        (self.root / ".aiops" / "config.json").write_text('{"x": 2}\n')
+        git(self.root, "add", "-f", ".aiops/config.json")
+        git(self.root, "commit", "-qm", "change .aiops/config.json")
+        self.commit_on("side", "src/app.py", "x = 3\n")
+        for cmd in (
+            "git switch -C side && git revert --no-edit side",
+            "git checkout -B side && git revert --no-edit side",
+            "git switch -C side && git reset --hard side~1",
+            "git checkout -B side && git reset --soft side~1",
+            "git checkout -B side; git reset --hard side~1",
+            "git switch --force-create side && git reset --soft side~1",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(cmd)
+        for cmd in ("git switch -c fresh && git reset --hard origin/main", "git checkout -b fresh2"):
+            with self.subTest(cmd=cmd):
+                self.assertAllowed(cmd)
+
+    def test_main_trusted_by_its_commit(self):
+        """0026 S15 (review round 1 M-3): main is trusted by the commit a target resolves to, not by its name. After
+        `git tag main other`, `main` names the tag (git reads refs/tags before refs/heads), so `reset main`,
+        `update-ref HEAD main` and `merge main` bring `other` in. `switch` and `checkout` read a branch first, as git
+        does, so a tag can't stand in for a branch either. The main commits are one strict lookup (G-FAIL-03)."""
+        import subprocess
+        from unittest import mock
+
+        from sdlc_engine import guards
+
+        git(self.root, "tag", "main", "other")
+        git(self.root, "tag", "wf", "clean")  # a clean tag named like the workflow branch
+        for cmd in (
+            "git reset --keep main",
+            "git reset --soft main",
+            "git update-ref HEAD main",
+            "git merge main",
+            "git switch wf",
+            "git checkout wf",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(cmd)
+        self.assertIn("would bring in '.aiops/config.json'", self.bash("git reset --soft main").stderr)
+        self.assertIn("aiops-gates.yml", self.bash("git switch wf").stderr)
+        for cmd in (
+            "git reset --hard origin/main",
+            "git switch main",
+            "git checkout main",
+            "git update-ref HEAD refs/heads/main",
+            "git merge origin/main",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertAllowed(cmd)
+        real = subprocess.run
+
+        def failing(args, *a, **kw):
+            if "for-each-ref" in list(args) and "refs/heads/main" in list(args):
+                return subprocess.CompletedProcess(args, 128, "", "fatal: broken")
+            return real(args, *a, **kw)
+
+        os.environ["CLAUDE_PROJECT_DIR"] = str(self.root)
+        with mock.patch("subprocess.run", failing):
+            out = guards.check_bash(self.hook_input("Bash", command="git switch main")) or ""
+        self.assertIn("[G-FAIL-03]", out)
+        self.assertIn("a failed git lookup", out)
+
+    def test_unknown_ref_blocked(self):
+        for cmd in ("git switch nosuch", "git checkout nosuch", "git reset --hard nosuch"):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(cmd)
+                self.assertIn("unknown ref", self.bash(cmd).stderr)
+
+    def test_deleted_tracked_file_is_a_path(self):
+        (self.root / "src" / "app.py").unlink()
+        self.assertAllowed("git checkout src/app.py")
+
+    def test_lookup_failure_fails_closed(self):
+        import subprocess
+        from unittest import mock
+
+        from sdlc_engine import guards
+
+        def said(cmd):
+            os.environ["CLAUDE_PROJECT_DIR"] = str(self.root)
+            return guards.check_bash(self.hook_input("Bash", command=cmd)) or ""
+
+        real = subprocess.run
+
+        def timing_out(args, *a, **kw):
+            if "--no-renames" in list(args):
+                raise subprocess.TimeoutExpired(args, kw.get("timeout") or 0)
+            return real(args, *a, **kw)
+
+        with mock.patch("subprocess.run", timing_out):
+            out = said("git switch other")
+        self.assertIn("[G-FAIL-03]", out)
+        self.assertIn("'other'", out)
+
+        def failing(args, *a, **kw):
+            if "--no-renames" in list(args):
+                return subprocess.CompletedProcess(args, 128, "", "fatal: bad object")
+            return real(args, *a, **kw)
+
+        with mock.patch("subprocess.run", failing):
+            out = said("git switch other")
+        self.assertIn("[G-FAIL-03]", out)
+        self.assertIn("a failed git lookup", out)
+
+    def test_abbreviated_options(self):
+        """0026 S19 (review round 2 N-5): git accepts any unique prefix of a long option (gitcli(7)), so an
+        abbreviation is judged as its full spelling; an ambiguous prefix of a value-taking option is refused."""
+        for cmd, rid in (
+            ("git switch --force-c clean other", "G-FILE-06"),
+            ("git switch --force-c=clean other", "G-FILE-06"),
+            ("git switch --cr y wf", "G-FILE-06"),
+            ("git checkout --orph zz other", "G-FILE-06"),
+            ("git restore --so=other .", "G-FILE-02"),
+            ("git switch --c y wf", "G-FILE-06"),  # --create or --conflict: ambiguous
+            ("git revert --no-edit --str=ort HEAD", "G-FILE-06"),  # --strategy or --strategy-option
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(cmd, rid)
+        self.assertIn("can't tell which option `--c`", self.bash("git switch --c y wf").stderr)
+        self.assertIn("Procedure:", self.bash("git switch --c y wf").stderr)
+        for cmd in (
+            "git switch --det main",
+            "git checkout --qu -- src/app.py",
+            "git switch --no-g main",
+            "git switch --xyz main",  # prefixes no option: left as it is, git rejects it
+            "git switch --d main",  # --detach or --discard-changes: ambiguous, neither takes a value
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertAllowed(cmd)
+        wf = self.root / ".github" / "workflows" / "aiops-gates.yml"
+        wf.parent.mkdir(parents=True, exist_ok=True)
+        wf.write_text("on: pull_request\n")
+        git(self.root, "add", "-f", ".github/workflows/aiops-gates.yml")
+        git(self.root, "commit", "-qm", "a workflow change on the branch")
+        git(self.root, "merge", "-q", "--no-ff", "--no-edit", "clean")  # M^1: the workflow change, M^2: clean
+        self.assertAllowed("git revert --no-edit -m 1 HEAD")  # first parent: clean's src/app.py only
+        for cmd in (
+            "git revert --no-edit --mainline=2 HEAD",
+            "git revert --no-edit --mainl=2 HEAD",
+            "git revert --no-edit --mainl 2 HEAD",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(cmd)
+
+    def test_main_refs_are_read_only(self):
+        """0026 S20 (review round 2 M-8): main is trusted by the commit its refs point to, so a write whose destination
+        is `refs/heads/<main>`, `refs/remotes/origin/<main>` or a replace ref (`refs/replace/*`, which changes what any
+        object reads as) is G-FILE-06: `update-ref`, `branch -f|-M|-C|-m|-c` onto main, a `fetch`/`push` refspec with
+        such a destination, any `git replace` but its read forms. The everyday fetches and other branches pass."""
+        head = git(self.root, "rev-parse", "HEAD")
+        git(self.root, "branch", "old")
+        for cmd in (
+            "git update-ref refs/heads/main other",
+            "git update-ref refs/remotes/origin/main other",
+            "git update-ref -m why refs/heads/main other",
+            "git update-ref refs/heads/MAIN other",  # one loose ref file on a case-insensitive filesystem
+            "git update-ref -d refs/remotes/origin/main",
+            f"git update-ref refs/replace/{head} other",
+            "git symbolic-ref refs/heads/main refs/heads/other",
+            "git branch -f main other",
+            "git branch -f main",
+            "git branch --force main clean",
+            "git branch --forc main clean",  # an abbreviation is read as git reads it
+            "git branch -M other main",
+            "git branch -m main",
+            "git branch -C clean main",
+            "git branch -c clean main",
+            "git branch --move --force clean main",
+            "git branch -fq main clean",
+            "git branch main clean",
+            "git switch -C main clean",
+            "git checkout -B main clean",
+            "git switch --force-create main clean",
+            "git fetch . other:refs/remotes/origin/main",
+            "git fetch . other:main",
+            "git fetch . +other:main",
+            "git fetch . other:heads/main",
+            "git fetch . other:origin/main",
+            "git fetch origin main:main",
+            "git fetch . 'refs/heads/*:refs/remotes/origin/*'",
+            "git fetch . 'refs/heads/*:refs/replace/*'",
+            "git fetch origin 'refs/replace/*:refs/replace/*'",
+            "git fetch --refmap='refs/heads/*:refs/remotes/origin/*' . other",
+            "git -c remote.origin.fetch=+refs/heads/other:refs/remotes/origin/main fetch origin",
+            "git fetch --stdin . < refspecs",
+            "git push . other:main",
+            "git push . +other:refs/heads/main",
+            "git push . other:refs/replace/" + head,
+            "git replace main other",
+            "git replace HEAD other",
+            "git replace -f HEAD other",
+            "git replace -d " + head,
+            "git replace --delete " + head,
+            "git replace --edit HEAD",
+            "git replace -g HEAD",
+            "git replace --graft HEAD",
+            "git replace --convert-graft-file",
+            "git replace -l --edit HEAD",
+            "git switch clean && git update-ref refs/heads/main clean",
+            "GIT_REPLACE_REF_BASE=refs/heads/ git reset --keep main",
+            "env GIT_REPLACE_REF_BASE=refs/heads/ git switch main",
+            "export GIT_REPLACE_REF_BASE=refs/heads/; git reset --keep main",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(cmd)
+        said = self.bash("git branch -f main other").stderr
+        self.assertIn("refs/heads/main", said)
+        self.assertIn("ask the human to move main", said)
+        self.assertIn("refs/replace", self.bash("git replace HEAD other").stderr)
+        self.assertIn("GIT_REPLACE_REF_BASE", self.bash("GIT_REPLACE_REF_BASE=refs/heads/ git switch main").stderr)
+        for cmd in (
+            "git fetch",
+            "git fetch origin",
+            "git fetch origin main",
+            "git fetch --prune origin",
+            "git fetch origin other:refs/remotes/origin/other",
+            "git fetch --all",
+            "git merge origin/main",
+            "git branch -f scratch other",
+            "git branch scratch2 clean",
+            "git branch -m old renamed",
+            "git branch -c clean copied",
+            "git branch -D old",
+            "git branch -u origin/main",
+            "git branch --set-upstream-to=origin/main",
+            "git branch --list main",
+            "git branch --contains main",
+            "git branch -r",
+            "git branch",
+            "git update-ref refs/heads/scratch other",
+            "git update-ref refs/heads/mainline other",
+            "git switch -c fresh",
+            "git checkout -b fresh2 clean",
+            "git push . clean:scratch3",
+            "git replace",
+            "git replace -l",
+            "git replace --list 'a*'",
+            "git replace --format=long",
+            "GIT_NO_REPLACE_OBJECTS=1 git reset --keep main",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertAllowed(cmd)
+        pull = self.bash("git pull")  # judged as before: off main, a pull can't be inspected
+        self.assertEqual(pull.returncode, 2, pull.stderr)
+        self.assertIn("`git pull` brings in changes", pull.stderr)
+
+    def test_main_moved_without_a_refspec(self):
+        """0026 S21 (review round 3 R3-1): main's refs move without a refspec on the command line through a worktree's
+        new branch, a remote's configured refspecs (`git config remote.*.fetch|push|mirror`, `remote add --mirror`),
+        `send-pack`, `receive-pack` and `fast-import`; and deleting main lets a later command create it. Each is
+        G-FILE-06 while the gates are on. Other branches, worktrees and remotes, and config reads, pass."""
+        head = git(self.root, "rev-parse", "HEAD")
+        git(self.root, "branch", "old")
+        for cmd in (
+            "git worktree add -B main ../wt other",
+            "git worktree add -b main ../wt other",
+            "git worktree add -fB main ../wt other",
+            "git worktree add --orphan -b main ../wt",
+            "git worktree add ../main",  # git names the new branch after the directory
+            "git worktree add --orphan ../main",
+            "git branch -D main",
+            "git branch -d main",
+            "git branch --delete main",
+            "git branch -D MAIN",
+            "git branch -dr origin/main",
+            "git branch -D old main",
+            "git config remote.self.fetch +refs/heads/other:refs/heads/main",
+            "git config remote.self.FETCH +refs/heads/other:refs/heads/main",
+            f"git config --add remote.origin.fetch +refs/heads/x:refs/replace/{head}",
+            "git config --replace-all remote.origin.fetch +refs/heads/other:refs/remotes/origin/main",
+            "git config set remote.self.fetch +refs/heads/other:refs/heads/main",
+            "git config --file=cfg remote.self.fetch +refs/heads/other:refs/heads/main",
+            "git config remote.self.push other:refs/heads/main",
+            "git config remote.self.mirror true",
+            "git config --type=bool remote.self.mirror true",
+            "git remote add --mirror=fetch ev ../bare",
+            "git remote add --mirror=push ev ../bare",
+            "git remote add --mirror ev ../bare",
+            "git remote add --mir=fetch ev ../bare",  # an abbreviation is read as git reads it
+            "git -c remote.self.push=other:refs/heads/main push self",
+            "git -c remote.self.fetch=+refs/heads/other:refs/heads/main remote update self",
+            "git -c remote.self.mirror=true push self",
+            "git send-pack --force . other:refs/heads/main",
+            "git send-pack ../bare other",
+            "git receive-pack .",
+            "git fast-import --force < f",
+            "git fast-import < f",
+            "git remote add self . && git config remote.self.fetch +refs/heads/other:refs/heads/main && git fetch self",
+            "git worktree add -B main ../wt other && git worktree remove --force ../wt && git reset --keep main",
+            # 0026 S27 (review round 4 R4-1, R4-3): settings from a variable or the environment, a rename of main,
+            # a branch made from a stash, a stash the guard can't judge, a checkout of main elsewhere, --update-refs
+            "V=+refs/heads/other:refs/heads/main git --config-env=remote.self.fetch=V fetch self",
+            "git --config-env remote.self.fetch=V fetch self",
+            "git --config-env=Remote.Self.Push=V push self",
+            "git --config-env=remote.self.mirror=V push self",
+            "git --config-env=rebase.updateRefs=V rebase clean",
+            "git --config-env=alias.co=V co other",
+            "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.self.fetch GIT_CONFIG_VALUE_0=+refs/heads/other:refs/heads/main "
+            "git fetch self",
+            "GIT_CONFIG_PARAMETERS=\"'remote.self.fetch'='+refs/heads/other:refs/heads/main'\" git fetch self",
+            "GIT_CONFIG=f git fetch self",
+            "GIT_CONFIG_GLOBAL=f git fetch self",
+            "env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.self.fetch GIT_CONFIG_VALUE_0=x git fetch self",
+            "export GIT_CONFIG_COUNT=1; git fetch",
+            "export GIT_CONFIG_KEY_0=remote.self.fetch GIT_CONFIG_VALUE_0=x && git fetch self",
+            "git branch -m main x",
+            "git branch -M main x",
+            "git branch --move main x",
+            "git branch --mov main x",
+            "git branch -fm MAIN x",
+            "git stash branch main",
+            "git stash branch main stash@{0}",
+            f"git stash store {head}",
+            f"git stash store -m why {head}",
+            "git worktree add ../wt main",
+            "git worktree add -f ../wt main",
+            "git worktree add --force ../wt heads/main",
+            "git worktree add ../wt origin/main",
+            "git worktree add ../main main",  # main checked out outside the session root
+            "git rebase --update-refs clean",
+            "git rebase --update-ref clean",
+            "git rebase --no-update-refs --update-refs clean",
+            "git -c rebase.updateRefs=true rebase clean",
+            "git -c rebase.updaterefs rebase clean",
+            "git config rebase.updateRefs true",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(cmd)
+        said = self.bash("git --config-env=remote.self.fetch=V fetch self").stderr
+        self.assertIn("--config-env", said)
+        self.assertIn("Procedure:", said)
+        said = self.bash("GIT_CONFIG_COUNT=1 git fetch self").stderr
+        self.assertIn("GIT_CONFIG_COUNT", said)
+        self.assertIn("Procedure:", said)
+        said = self.bash("git branch -m main x").stderr
+        self.assertIn("deletes", said)
+        said = self.bash(f"git stash store {head}").stderr
+        self.assertIn("stash store", said)
+        self.assertIn("Procedure:", said)
+        self.assertIn("worktree", self.bash("git worktree add ../wt main").stderr)
+        self.assertIn("update-refs", self.bash("git rebase --update-refs clean").stderr)
+        said = self.bash("git config remote.self.fetch +refs/heads/other:refs/heads/main").stderr
+        self.assertIn("remote.self.fetch", said)
+        self.assertIn("ask the human", said)
+        said = self.bash("git branch -D main").stderr
+        self.assertIn("deletes", said)
+        self.assertIn("ask the human to move main", said)
+        self.assertIn("send-pack", self.bash("git send-pack ../bare other").stderr)
+        self.assertIn("fast-import", self.bash("git fast-import < f").stderr)
+        self.assertIn("worktree", self.bash("git worktree add -B main ../wt other").stderr)
+        for cmd in (
+            "git worktree add ../wt other",
+            "git worktree add -b scratch ../wt other",
+            "git worktree add -B scratch ../wt",
+            "git worktree add --detach ../wt other",
+            "git worktree add --detach ../wt main",  # a detached HEAD: a commit there moves no branch
+            "git worktree add ../wt",
+            "git worktree remove ../wt",
+            "git worktree list",
+            "git remote add up ../bare",
+            "git remote -v",
+            "git config --get remote.origin.fetch",
+            "git config remote.origin.fetch",
+            "git config --get-regexp remote",
+            "git config get remote.origin.push",
+            "git config remote.origin.url",
+            "git branch -D old",
+            "git branch -d -r origin/other",
+            "git fast-export --all",
+            # 0026 S27: everyday forms keep today's decision
+            "git branch -m old new",
+            "git branch -c main copied",  # a copy deletes nothing
+            "git stash branch scratch",
+            "git stash",
+            "git stash push -m wip",
+            "git stash pop",
+            "git stash list",
+            "git stash show",
+            "git rebase clean",
+            "git rebase --no-update-refs clean",
+            "git -c rebase.updateRefs=false rebase clean",
+            "git fetch origin",
+            "git -c user.name=x commit -m x",
+            "git --config-env=user.name=V commit -m x",
+            "git --config-env user.email=V commit -m x",
+            "git config --get rebase.updateRefs",
+            "git commit -m 'GIT_CONFIG_COUNT is not set here'",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertAllowed(cmd)
+        git(self.root, "switch", "-q", "main")  # a rename of the current branch, on main, deletes main
+        try:
+            for cmd in ("git branch -m x", "git branch -M x", "git branch --move x"):
+                with self.subTest(cmd=cmd, on="main"):
+                    self.assertBlocked(cmd)
+        finally:
+            git(self.root, "switch", "-q", "feat/0001-csv-export")
+        self.assertAllowed("git branch -m renamed-feature")  # the current branch isn't main
+
+    def test_pathspec_from_file(self):
+        """0026 S22 (review round 3 R3-2): `--pathspec-from-file` names its paths in a file (or on stdin) the guard
+        doesn't read, so `git checkout other --pathspec-from-file=f` would write other's config and `git rm` an
+        artifact. While the gates are on it is G-ART-08 on checkout, restore, reset, rm, add, stash and commit, in any
+        spelling git reads (the two-word form, `=-`, a unique prefix). A repo without `.aiops/` is left alone."""
+        (self.root / "ps.txt").write_text(".aiops/config.json\n")
+        for cmd in (
+            "git checkout other --pathspec-from-file=ps.txt",
+            "git checkout --pathspec-from-file ps.txt other",
+            "git restore --source=other --pathspec-from-file=ps.txt",
+            "git reset other --pathspec-from-file=ps.txt",
+            "git stash push --pathspec-from-file=ps.txt",
+            "git stash push --pathspec-from-file ps.txt",
+            "git stash --pathspec-from-file=ps.txt",  # git's implicit `push`
+            "git stash -m why --pathspec-from=ps.txt",
+            "git rm --pathspec-from-file=ps.txt",
+            "git rm --cached --pathspec-from-file ps.txt",
+            "git add --pathspec-from-file=ps.txt",
+            "git commit --pathspec-from-file=ps.txt",
+            "git commit -m why --pathspec-from-file ps.txt",
+            "git checkout other --pathspec-from-file=-",
+            "git rm --pathspec-from-file=- < ps.txt",
+            "git checkout other --pathspec-from-f=ps.txt",
+            "git rm --pathspec-from-f=ps.txt",
+            "git add --pathspec-fr ps.txt",
+            "git commit --pathspec-from=ps.txt",
+            "git -c alias.co=checkout co other --pathspec-from-file=ps.txt",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(cmd, "G-ART-08")
+        said = self.bash("git rm --pathspec-from-file=ps.txt").stderr
+        self.assertIn("can't tell which paths `ps.txt` names", said)
+        self.assertIn("name the paths on the command line", said)
+        self.assertIn("can't tell which paths `-`", self.bash("git add --pathspec-from-file=-").stderr)
+        # an ambiguous prefix (`--pathspec-from-file` or `--pathspec-file-nul`) is refused as S19 refuses one
+        self.assertBlocked("git rm --pathspec-f=ps.txt")
+        for cmd in (
+            "git add src/app.py",
+            "git add --no-pathspec-from-file src/app.py",
+            "git rm --cached src/app.py",
+            "git commit -m 'msg'",
+            "git commit -m --pathspec-from-file=ps.txt",  # a message, not the option
+            "git stash list",
+            "git stash show --stat",
+            "git stash push -m --pathspec-from-file=ps.txt src/app.py",
+            "git checkout -- src/app.py",
+            "git restore src/app.py",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertAllowed(cmd)
+        import shutil
+        import subprocess
+
+        plain = self.root.parent / f"{self.root.name}.plain"  # a git repo that never had .aiops/
+        self.addCleanup(shutil.rmtree, plain, True)
+        (plain / "src").mkdir(parents=True)
+        (plain / "src" / "app.py").write_text("x = 1\n")
+        (plain / "ps.txt").write_text("src/app.py\n")
+        git(plain, "init", "-q", "-b", "main")
+        git(plain, "add", "-A")
+        self.assertFalse((plain / ".aiops").exists())
+        env = {**self.env, "CLAUDE_PROJECT_DIR": str(plain), "CLAUDE_PLUGIN_ROOT": str(ROOT)}
+        for cmd in ("git checkout other --pathspec-from-file=ps.txt", "git rm --pathspec-from-file=ps.txt"):
+            with self.subTest(cmd=cmd, aiops=False):
+                payload = {**self.hook_input("Bash", command=cmd), "cwd": str(plain)}
+                r = subprocess.run(
+                    [str(ROOT / "hooks" / "engine.sh"), "pre-bash"],
+                    capture_output=True,
+                    text=True,
+                    input=json.dumps(payload),
+                    env=env,
+                    cwd=plain,
+                )
+                self.assertEqual(r.returncode, 0, f"{cmd}: {r.stderr}")
+
+    def test_unexpanded_path_words(self):
+        """0026 S28 (review round 4 R4-4): git expands a pathspec glob itself, and the guard reads a word as written,
+        so `git rm .aiop?/…` staged an artifact's deletion. While the gates are on, a path word of a git command that
+        writes the tree or the index holding a glob, a brace list, git's pathspec magic or `${…}`, that could reach
+        `.aiops/` or a protected path, is G-ART-08; a `git -C` value built by a substitution can't be inspected.
+        Read-only commands and globs that can't reach a guarded path keep today's decision."""
+        blob = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
+        for cmd in (
+            "git rm -q .aiop?/0001-csv-export/plan.md",
+            "git rm .aiops/*/plan.md",
+            "git rm -r --cached '*plan.md'",
+            "git rm '*csv-export/plan.md'",
+            "git rm -- '?aiops/config.json'",
+            "git rm ':/.aiops/0001-csv-export/plan.md'",
+            "git rm ':(top,glob).aiops/**'",
+            "git checkout-index -f -- .aiop[s]/config.json",
+            "git checkout-index -f -- {.aiops,x}/config.json",
+            "git update-index --force-remove -- .aiop?/config.json",
+            f"git update-index --add --cacheinfo 100644,{blob},${{x:-.aiops}}/config.json",
+            "git checkout other -- ${u:-.aiops}/config.json",
+            "git stash push -- .aiop?/0001-csv-export/plan.md",
+            "git mv .aiop?/0001-csv-export/plan.md x.md",
+            "git checkout -- '.github/workflows/*'",
+            "git rm '*.json'",
+            "git -C $(echo .aiops) checkout-index -f -- config.json",
+            'git -C "$(echo .aiops)" checkout-index -f -- config.json',
+            "git -C `echo .aiops` checkout-index -f -- config.json",
+            "git -C ${d:-.aiops} rm -q --cached config.json",
+        ):
+            with self.subTest(cmd=cmd):
+                r = self.bash(cmd)
+                self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
+                self.assertIn("[G-ART-08]", r.stderr, cmd)
+                self.assertIn("Procedure:", r.stderr, cmd)
+        # from another revision a glob was already refused, as a whole-tree pathspec (G-FILE-02) or by the ref's diff
+        for cmd, rid in (
+            ("git checkout other -- '.aiop*/config.json'", "G-FILE-02"),
+            ("git restore -s other -- .aiop?/config.json", "G-FILE-02"),
+            ("git reset other -- .aiop?/config.json", "G-FILE-06"),
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(cmd, rid)
+        said = self.bash("git rm -q .aiop?/0001-csv-export/plan.md").stderr
+        self.assertIn("a path the guard can't expand", said)
+        self.assertIn("name the path literally", said)
+        self.assertIn("substitution", self.bash("git -C $(echo .aiops) checkout-index -f -- config.json").stderr)
+        for cmd in (
+            "git add src/*.py",
+            "git add .",
+            "git add -A",
+            "git add '*.md'",
+            "git rm src/old.py",
+            "git rm -r --cached '*.pyc'",
+            "git rm 'src/*.py'",
+            "git rm src/{a,b}.py",
+            "git checkout -- src/app.py",
+            "git checkout -- 'src/*.py'",
+            "git restore 'src/*'",
+            "git diff -- '*.py'",
+            "git diff -- '.aiop?/*'",
+            "git log -- 'src/*'",
+            "git log -- ${f:-.aiops}",
+            "git ls-files -- '.aiops/*'",
+            "git stash",
+            "git stash push -m 'wip: *' -- src/app.py",
+            "git commit -am x",
+            "git stash drop stash@{0}",
+            "git rm ':!.aiops' src/old.py",
+            'git -C "$(git rev-parse --show-toplevel)" status',
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertAllowed(cmd)
+
+    def test_replace_objects_ignored(self):
+        """0026 S20 (review round 2 M-8, LOW): the guard reads objects as they are, not through replace refs
+        (`GIT_NO_REPLACE_OBJECTS=1`), and its git doesn't inherit the pathspec-reading variables. With main's commit
+        replaced (by the fixture, git itself) by a blob, `main^{commit}` no longer resolves through the replacement,
+        yet main is judged by its real commit."""
+        import subprocess
+        from unittest import mock
+
+        from sdlc_engine import guards
+
+        main = git(self.root, "rev-parse", "main")
+        blob = subprocess.run(
+            ["git", "hash-object", "-w", "--stdin"], cwd=self.root, input="x\n", capture_output=True, text=True
+        ).stdout.strip()
+        git(self.root, "replace", "-f", main, blob)
+        for cmd in ("git reset --keep main", "git switch main", "git reset --hard origin/main"):
+            with self.subTest(cmd=cmd):
+                self.assertAllowed(cmd)
+        self.assertBlocked("git switch other")
+        real, seen = subprocess.run, []
+
+        def recording(args, *a, **kw):
+            import sys
+
+            if sys._getframe(1).f_code.co_name == "_git_bounded":  # the guard's bounded lookups (machine.git is 0027's)
+                seen.append(kw.get("env"))
+            return real(args, *a, **kw)
+
+        os.environ["CLAUDE_PROJECT_DIR"] = str(self.root)
+        drop = ("GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS")
+        with mock.patch.dict(os.environ, {k: "1" for k in drop}), mock.patch("subprocess.run", recording):
+            out = guards.check_bash(self.hook_input("Bash", command="git switch other")) or ""
+        self.assertIn("[G-FILE-06]", out)
+        self.assertTrue(seen)
+        for env in seen:
+            self.assertIsNotNone(env)
+            self.assertEqual(env.get("GIT_NO_REPLACE_OBJECTS"), "1")
+            for k in drop:
+                self.assertNotIn(k, env, k)
+
+
+class HeadMovesRefs(HeadMoves):
+    """0026 S3 (R-2, AC-2): `git revert` (never trusted as "from main"), `git symbolic-ref HEAD <ref>` and
+    `git update-ref` of HEAD or the branch HEAD names are inspected like a switch (G-FILE-06); `update-ref --stdin` and
+    an unresolvable target are refused; the `-d` forms and `update-ref` of another branch pass. In states 1-3 their
+    HEAD-moving forms get G-LOCK-03 (plan spec correction 1)."""
+
+    test_blocked = test_allowed = test_bypass_forms = test_unknown_ref_blocked = None
+    test_deleted_tracked_file_is_a_path = test_lookup_failure_fails_closed = None
+    test_patch_and_pathspec_from_a_revision = test_compound_commands_ending_on_main = None
+    test_main_trusted_by_its_commit = test_abbreviated_options = None
+    test_main_refs_are_read_only = test_replace_objects_ignored = test_main_moved_without_a_refspec = None
+    test_pathspec_from_file = test_unexpanded_path_words = None
+
+    def commit_here(self, rel, text):
+        (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (self.root / rel).write_text(text)
+        git(self.root, "add", "-f", rel)
+        git(self.root, "commit", "-qm", f"change {rel}")
+
+    def test_revert(self):
+        start = git(self.root, "rev-parse", "HEAD")
+        git(self.root, "merge", "-q", "--no-ff", "--no-edit", "wf")  # M^1 = start, M^2 = wf
+        self.assertBlocked("git revert --no-edit -m 1 HEAD")  # first parent: the workflow change
+        self.assertAllowed("git revert --no-edit -m 2 HEAD")  # second parent: no change
+        git(self.root, "reset", "-q", "--hard", start)
+        self.commit_here(".github/workflows/aiops-gates.yml", "on: pull_request\n")
+        for cmd in ("git revert --no-edit HEAD", "git revert --no-commit HEAD", "git revert main"):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(cmd)  # `main`: a revert is never "from main"
+        self.assertIn("`git revert ", self.bash("git revert --no-edit HEAD").stderr)
+        self.assertIn("aiops-gates.yml", self.bash("git revert --no-edit HEAD").stderr)
+        self.commit_here("src/app.py", "x = 5\n")
+        self.assertAllowed("git revert --no-edit HEAD")
+        self.assertBlocked("git revert --no-edit HEAD~2..HEAD")  # the range holds the workflow commit
+        self.assertAllowed("git revert --abort")
+        self.assertBlocked("git revert nosuch")
+        self.assertIn("unknown commit", self.bash("git revert nosuch").stderr)
+        self.assertBlocked("git revert --stdin")
+
+    def test_revert_lookup_fails_closed(self):
+        import subprocess
+        from unittest import mock
+
+        from sdlc_engine import guards
+
+        self.commit_here("src/app.py", "x = 5\n")
+        real = subprocess.run
+
+        def timing_out(args, *a, **kw):
+            if "--no-renames" in list(args):
+                raise subprocess.TimeoutExpired(args, kw.get("timeout") or 0)
+            return real(args, *a, **kw)
+
+        os.environ["CLAUDE_PROJECT_DIR"] = str(self.root)
+        with mock.patch("subprocess.run", timing_out):
+            out = guards.check_bash(self.hook_input("Bash", command="git revert --no-edit HEAD")) or ""
+        self.assertIn("[G-FAIL-03]", out)
+
+    def test_ref_plumbing(self):
+        for cmd in (
+            "git symbolic-ref HEAD refs/heads/other",
+            "git symbolic-ref -m why HEAD refs/heads/wf",
+            "git symbolic-ref refs/heads/feat/0001-csv-export refs/heads/other",  # the branch HEAD names
+            "git update-ref HEAD other",
+            "git update-ref --no-deref HEAD dep",
+            "git update-ref -m why HEAD lock",
+            "git update-ref refs/heads/feat/0001-csv-export other",
+            "echo x | git update-ref --stdin",
+            "git symbolic-ref HEAD refs/heads/nosuch",
+            "git update-ref HEAD nosuch",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(cmd)
+        self.assertIn("would bring in '.aiops/config.json'", self.bash("git update-ref HEAD other").stderr)
+        self.assertIn("unknown ref", self.bash("git update-ref HEAD nosuch").stderr)
+        for cmd in (
+            "git symbolic-ref HEAD",
+            "git symbolic-ref --short HEAD",
+            "git symbolic-ref -q HEAD",
+            "git symbolic-ref HEAD refs/heads/clean",
+            "git symbolic-ref HEAD refs/heads/main",
+            "git update-ref HEAD main",
+            "git update-ref refs/heads/scratch other",
+            "git update-ref refs/heads/feat/0001-csv-export origin/main",
+            "git update-ref -d refs/heads/clean",  # deletes a ref: a Known gap (0027), brings nothing in
+            "git symbolic-ref -d HEAD",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertAllowed(cmd)
+        git(self.root, "switch", "-q", "--detach")
+        self.assertAllowed("git update-ref refs/heads/feat/0001-csv-export other")  # detached: only HEAD counts
+        self.assertBlocked("git update-ref HEAD other")
+
+    def test_locked_states(self):
+        with (self.d / "intent.md").open("a") as f:
+            f.write("\nEdited after approval.\n")  # the intent gate closes: state 1, code read-only
+        for cmd in (
+            "git reset --soft HEAD~1",
+            "git revert HEAD",
+            "git symbolic-ref HEAD refs/heads/main",
+            "git update-ref HEAD main",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(cmd, "G-LOCK-03")
+        for cmd in ("git update-ref refs/heads/scratch main", "git symbolic-ref HEAD"):
+            with self.subTest(cmd=cmd):
+                self.assertAllowed(cmd)
+
+    def test_relative_paths_from_git_cwd(self):
+        """Pins S2's `_is_path` deviation: a tracked file relative to git's directory is a path, not a ref."""
+        for cmd in ("cd src && git checkout app.py", "git -C src checkout app.py"):
+            with self.subTest(cmd=cmd):
+                self.assertAllowed(cmd)
+        self.assertBlocked("cd src && git switch other")
+
+
+class CaseFolding(RepoCase):
+    """0026 S4 (R-4, AC-4, ADR 0005): the gate guard compares `.aiops`, `.git` and the protected-paths and
+    secret-paths globs case-insensitively (literal match, or `casefold()` match: folding only adds a block), on every
+    filesystem; the allowances (`readonly-exempt`, the `.aiops/` lock exemption) stay literal. State 4 unless named."""
+
+    def bash(self, cmd):
+        return self.hook("pre-bash", self.hook_input("Bash", command=cmd), env={"CLAUDE_PROJECT_DIR": str(self.root)})
+
+    def write_tool(self, rel, content="x\n"):
+        return self.hook("pre-edit", self.hook_input("Write", file_path=str(self.root / rel), content=content))
+
+    def assertRule(self, r, rid):
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn(f"[{rid}]", r.stderr)
+        self.assertIn("Procedure:", r.stderr)
+
+    def test_shell_targets_fold(self):
+        self.to_execution()
+        for cmd, rid in (
+            ("rm -rf .AIOPS", "G-ART-05"),
+            ("rm -rf .Aiops/0001-demo", "G-ART-05"),
+            ("echo x > .AIOPS/config.json", "G-ART-05"),
+            ("echo x > .GitHub/workflows/aiops-gates.yml", "G-FILE-01"),
+            ("echo x > .Claude/settings.json", "G-FILE-01"),
+            ("echo x > .GIT/config", "G-TOOL-03"),
+            ("git checkout -- .GitHub/workflows/deploy.yml", "G-FILE-03"),
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertRule(self.bash(cmd), rid)
+        wf = self.root / ".GitHub" / "workflows" / "aiops-gates.yml"  # a real upper-case tree, tracked (Linux)
+        wf.parent.mkdir(parents=True)
+        wf.write_text("on: pull_request\n")
+        git(self.root, "add", "-f", ".GitHub")
+        git(self.root, "commit", "-qm", "upper-case workflows")
+        with self.subTest(cmd="rm -rf .GitHub"):
+            self.assertRule(self.bash("rm -rf .GitHub"), "G-FILE-05")
+        lower, upper = self.bash("rm -rf .aiops"), self.bash("rm -rf .AIOPS")
+        self.assertEqual(upper.stderr.replace(".AIOPS", ".aiops"), lower.stderr)  # the lower-case form's message
+
+    def test_edit_write_fold(self):
+        self.to_execution()
+        self.assertRule(self.write_tool(".AIOPS/config.json", "{}\n"), "G-ART-01")
+        r = self.write_tool(".Aiops/0001-csv-export/plan.md")
+        self.assertRule(r, "G-ART-01")
+        self.assertIn("case variant", r.stderr)
+        r = self.write_tool(".aiops/0001-csv-export/notes.md")
+        self.assertEqual(r.returncode, 0, r.stderr)  # the literal .aiops/ exemption
+        self.assert_case_variants()  # state 4
+        plan = (self.d / "plan.md").read_text()
+        forged = re.sub(r"(?m)^approved-by: .*$", "approved-by: Someone Else <x@example.com>", plan)
+        self.assertNotEqual(forged, plan)
+        r = self.write_tool(".aiops/0001-csv-export/plan.md", forged)
+        self.assertRule(r, "G-GATE-04")  # pin: the lower-case path keeps the artifact checks
+        with (self.d / "intent.md").open("a") as f:
+            f.write("\nEdited after approval.\n")  # the intent gate closes: state 1
+        self.assert_case_variants()
+
+    def edit_tool(self, rel, old="a", new="b"):
+        return self.hook("pre-edit", self.hook_input("Edit", file_path=str(self.root / rel), old_string=old,
+                                                      new_string=new))  # fmt: skip
+
+    def assert_case_variants(self):
+        """0026 S12 (H-2): a case variant of an artifact or intent folder under a lower-case `.aiops/` is G-ART-01."""
+        for r, what in (
+            (self.write_tool(".aiops/0001-csv-export/PLAN.md"), "PLAN.md"),
+            (self.write_tool(".aiops/0001-csv-export/Spec.md"), "Spec.md"),
+            (self.write_tool(".aiops/0001-CSV-EXPORT/plan.md"), "0001-CSV-EXPORT"),
+            (self.edit_tool(".aiops/0001-Csv-Export/intent.md"), "0001-Csv-Export"),
+        ):
+            with self.subTest(path=what):
+                self.assertRule(r, "G-ART-01")
+                self.assertIn("case variant", r.stderr)
+        r = self.write_tool(".aiops/0001-csv-export/notes.md")
+        self.assertEqual(r.returncode, 0, r.stderr)  # pin: a non-artifact file keeps today's decision
+
+    def test_exemptions_stay_literal(self):
+        (self.root / ".aiops" / "config" / "readonly-exempt").write_text("docs/* docs are prose\n")  # state 1
+        self.assertEqual(self.write_tool("docs/x.py").returncode, 0)
+        self.assertRule(self.write_tool("DOCS/x.py"), "G-LOCK-01")
+        self.assertRule(self.bash("echo x > DOCS/x.py"), "G-LOCK-02")
+        self.assertEqual(self.bash("git add .AIOPS/x.py").returncode, 2)  # the .aiops/ exemption is literal too
+
+    def test_glob_hit_ci(self):
+        from sdlc_engine import guards, machine
+
+        hit = machine.glob_hit_ci
+        self.assertEqual(hit(".env", [(".env*", "a"), (".ENV", "b")]), (".env*", "a"))  # the first literal hit
+        self.assertEqual(hit(".ENV", [(".env*", "secrets")]), (".env*", "secrets"))
+        self.assertEqual(hit("docs/x", [("Docs/*", "")]), ("Docs/*", ""))
+        self.assertEqual(hit("K.txt", [("k.txt", "")]), ("k.txt", ""))  # the Kelvin sign casefolds to k
+        self.assertEqual(hit("A", [("[!a-z]*", "")]), ("[!a-z]*", ""))  # the literal match a fold would lose
+        self.assertIsNone(hit("src/app.py", [(".env*", ""), ("Docs/*", "")]))
+        (self.root / ".aiops" / "config" / "readonly-exempt").write_text("docs/* docs are prose\n")
+        self.assertEqual(guards._code_paths(self.root, ["DOCS/x.py", "docs/x.py"]), ["DOCS/x.py"])
+
+    def test_tracked_under_icase(self):
+        from unittest import mock
+
+        from sdlc_engine import guards
+
+        for rel in (".github/workflows/aiops-gates.yml", ".github/workflows/ci.yml"):
+            (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / rel).write_text("x\n")
+        git(self.root, "add", "-f", ".github")
+        git(self.root, "commit", "-qm", "workflows")
+        real, calls = guards._git_bounded, []
+
+        def counted(*a, **k):
+            calls.append(a)
+            return real(*a, **k)
+
+        with mock.patch.object(guards, "_git_bounded", counted):
+            out = guards._tracked_under(self.root, [".GITHUB", "src"])
+        self.assertEqual(
+            sorted(out[".GITHUB"]), [".github/workflows/aiops-gates.yml", ".github/workflows/ci.yml"]
+        )
+        self.assertEqual(out["src"], ["src/app.py"])
+        self.assertEqual(len(calls), 1, calls)
+
+    def test_agent_blocked_folds(self):
+        from sdlc_engine import cli
+
+        self.to_execution()  # the read-only lock is off: only the lists decide
+        self.assertTrue(cli._agent_blocked(self.root, ".Claude/settings.json"))
+        self.assertTrue(cli._agent_blocked(self.root, ".ENV"))
+        self.assertFalse(cli._agent_blocked(self.root, "src/app.py"))
+
+
+class Plumbing(Incoming):
+    """0026 S6 (R-1, AC-1): git plumbing (`update-index`, `checkout-index`, `read-tree -u`, `hash-object -w`) is judged
+    like the porcelain it bypasses: `.aiops/` and engine state are G-ART-08, a protected path G-FILE-03, code under the
+    read-only lock G-LOCK-03; forms whose paths come from input, or that write the whole index or tree, are refused
+    fail-closed (G-ART-08); the read-only forms pass. State 4 unless named."""
+
+    test_archives = test_stash = test_merge_rebase_cherry_pick = test_pull = None
+
+    def setUp(self):
+        super().setUp()
+        self.sha = git(self.root, "hash-object", "src/app.py")
+        self.commit_on("other", ".aiops/config.json", '{"approval_key_policy": "any", "x": 1}\n')
+
+    def assertAllowed(self, cmd):
+        r = self.bash(cmd)
+        self.assertEqual(r.returncode, 0, f"{cmd}: {r.stderr}")
+
+    def test_blocked_state_4(self):
+        for cmd, rid in (
+            (f"git update-index --add --cacheinfo 100644,{self.sha},.aiops/config/readonly-exempt", "G-ART-08"),
+            (f"git update-index --add --cacheinfo 100644,{self.sha},.github/workflows/aiops-gates.yml", "G-FILE-03"),
+            ("git checkout-index -f -- .aiops/config/readonly-exempt", "G-ART-08"),
+            ("git checkout-index -a -f", "G-ART-08"),
+            ("git read-tree -u -m HEAD~1", "G-ART-08"),
+            ("git hash-object -w .aiops/config.json", "G-ART-08"),
+        ):
+            with self.subTest(cmd=cmd):
+                r = self.bash(cmd)
+                self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
+                self.assertIn(f"[{rid}]", r.stderr)
+                self.assertIn("Procedure:", r.stderr)
+                self.assertIn(f"sdlc why {rid}", r.stderr)
+        self.assertIn("stage or write", self.bash("git hash-object -w .aiops/config.json").stderr)
+        self.assertIn("can't name", self.bash("git checkout-index -a -f").stderr)
+
+    def test_read_only_forms_pass(self):
+        for cmd in (
+            "git hash-object src/app.py",
+            "git update-index --refresh",
+            "git update-index --really-refresh",
+            "git read-tree HEAD",
+            "git ls-files",
+            "git cat-file -p HEAD",
+            "git update-index --add src/app.py",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertAllowed(cmd)
+
+    def test_substitution_in_a_path_word(self):
+        """0026 S24 (R3-4): the tokenizer cuts a word at `$(`, so a plumbing path built by a substitution is opaque
+        (G-ART-08), as is a backtick one; the `$s` form stays blocked by its path; the read-only forms and everyday git
+        pass."""
+        for cmd, opaque in (
+            ("git update-index --add --cacheinfo 100644,$(git hash-object -w src/app.py),.aiops/config.json", True),
+            ("git update-index --add --cacheinfo 100644 $(git hash-object -w src/app.py) .aiops/config.json", True),
+            ("git checkout-index -f --prefix=$(echo .aiops)/ src/app.py", True),
+            ("git hash-object -w $(echo .aiops/config.json)", True),
+            (
+                "s=$(git hash-object -w src/app.py); git update-index --add --cacheinfo 100644,$s,.aiops/config.json",
+                False,
+            ),
+            ("git update-index --add --cacheinfo 100644,`git hash-object -w src/app.py`,.aiops/config.json", True),
+        ):
+            with self.subTest(cmd=cmd):
+                r = self.bash(cmd)
+                self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
+                self.assertIn("[G-ART-08]", r.stderr)
+                self.assertIn("Procedure:", r.stderr)
+                if opaque:
+                    self.assertIn("a path built by a substitution can't be inspected", r.stderr)
+                    self.assertIn("name the path literally", r.stderr)
+        for cmd in (
+            "git update-index --refresh",
+            "git hash-object src/app.py",
+            "git log $(git merge-base HEAD other)..HEAD",
+            'git commit --allow-empty -m "$(echo msg)"',
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertAllowed(cmd)
+
+    def test_opaque_and_bypass_forms(self):
+        (self.root / "f").write_text("src/app.py\n")
+        for cmd, rid in (
+            ("git update-index --index-info < f", "G-ART-08"),
+            ("git ls-files | git update-index --stdin", "G-ART-08"),
+            ("git checkout-index --stdin < f", "G-ART-08"),
+            ("git hash-object -w --stdin-paths < f", "G-ART-08"),
+            ("git checkout-index -fa", "G-ART-08"),
+            ("git read-tree --reset -u HEAD", "G-ART-08"),
+            ("git update-index -g", "G-ART-08"),
+            (f"git update-index --cacheinfo 100644 {self.sha} .aiops/config.json", "G-ART-08"),
+            (f"git update-index --cacheinfo=100644,{self.sha},.aiops/config.json", "G-ART-08"),
+            ("git update-index --remove -- .aiops/config.json", "G-ART-08"),
+            ("git checkout-index -f --prefix=.git/hooks/ pre-commit", "G-FILE-03"),
+            (f"git -c alias.ui=update-index ui --add --cacheinfo 100644,{self.sha},.claude/settings.json", "G-FILE-03"),
+            ("git -c alias.sw=switch sw other", "G-FILE-06"),
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(cmd, rid)
+        self.assertAllowed("git -c alias.ui=update-index ui --refresh")
+        self.assertAllowed(f"git update-index --index-version 4 --cacheinfo 100644,{self.sha},src/app.py")
+        # 0026 S13 (H-3): a prefix outside the repo is judged like a shell write target there (a fake home)
+        home = self.fake_home()
+        for cmd, rid in self.PREFIX_OUTSIDE:
+            cmd = cmd.format(plugin=ROOT)
+            with self.subTest(cmd=cmd):
+                r = self.hook(
+                    "pre-bash",
+                    self.hook_input("Bash", command=cmd),
+                    env={"CLAUDE_PROJECT_DIR": str(self.root), "HOME": str(home)},
+                )
+                self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
+                self.assertIn(f"[{rid}]", r.stderr, cmd)
+                self.assertIn("Procedure:", r.stderr, cmd)
+        for cmd in ("git checkout-index -f --prefix=../elsewhere/ src/app.py", "cp src/app.py ../elsewhere/"):
+            with self.subTest(cmd=cmd):
+                r = self.hook(
+                    "pre-bash",
+                    self.hook_input("Bash", command=cmd),
+                    env={"CLAUDE_PROJECT_DIR": str(self.root), "HOME": str(home)},
+                )
+                self.assertEqual(r.returncode, 0, f"{cmd}: {r.stderr}")
+
+    # 0026 S13 (H-3): `checkout-index --prefix` outside the repo; `{plugin}` is the installed plugin's directory.
+    # 0026 S18 (N-6): with `-a`/`--all`/`--stdin` nothing is named, so the prefix directory itself is judged.
+    PREFIX_OUTSIDE = (
+        ("git checkout-index -f --prefix=$HOME/.ssh/ src/app.py", "G-SEC-01"),
+        ("git checkout-index -f --prefix=$HOME/bin/ src/app.py", "G-TOOL-04"),
+        ("git checkout-index -f --prefix={plugin}/ src/app.py", "G-TOOL-02"),
+        ("git checkout-index -a -f --prefix=$HOME/.ssh/", "G-SEC-01"),
+        ("git checkout-index -fa --prefix=$HOME/bin/", "G-TOOL-04"),
+        ("git checkout-index --all --prefix={plugin}/", "G-TOOL-02"),
+        ("git ls-files | git checkout-index --stdin --prefix=$HOME/bin/", "G-TOOL-04"),
+        # 0026 S19 (N-5): an abbreviated --prefix is read as the full spelling
+        ("git checkout-index -f --pre=$HOME/.ssh/ src/app.py", "G-SEC-01"),
+        ("git checkout-index -f --pre $HOME/bin/ src/app.py", "G-TOOL-04"),
+        ("git checkout-index --al --pref=$HOME/.ssh/", "G-SEC-01"),
+    )
+
+    def test_abbreviated_options(self):
+        """0026 S19 (review round 2 N-5): git accepts any unique prefix of a long option (gitcli(7)), so an
+        abbreviation is judged as its full spelling; an ambiguous prefix of a value-taking or input-reading option
+        is refused (`--pre=$HOME/...` is in PREFIX_OUTSIDE, run in both repos)."""
+        (self.root / "f").write_text("src/app.py\n")
+        for cmd, rid in (
+            (f"git update-index --add --cachei=100644,{self.sha},.aiops/config.json", "G-ART-08"),
+            (f"git update-index --add --cachei 100644,{self.sha},.aiops/config.json", "G-ART-08"),
+            (f"git update-index --ad --cacheinf 100644 {self.sha} .aiops/config.json", "G-ART-08"),
+            ("git update-index --index-i < f", "G-ART-08"),
+            ("git update-index --stdi < f", "G-ART-08"),
+            ("git update-index --ag", "G-ART-08"),
+            ("git checkout-index --al -f", "G-ART-08"),
+            ("git checkout-index -f --stdi < f", "G-ART-08"),
+            ("git checkout-index -f --pre=.git/hooks/ pre-commit", "G-FILE-03"),
+            ("git hash-object -w --stdin-p < f", "G-ART-08"),
+            ("git update-ref --std < f", "G-FILE-06"),
+            ("git update-index --in < f", "G-ART-08"),  # --index-info or --index-version: ambiguous
+            ("git hash-object -w --std < f", "G-ART-08"),  # --stdin or --stdin-paths: ambiguous
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(cmd, rid)
+        r = self.bash("git update-index --in < f")
+        self.assertIn("can't tell which option `--in`", r.stderr)
+        self.assertIn("Procedure:", r.stderr)
+        for cmd in (
+            "git update-index --refr",
+            "git update-index --really-r",
+            "git hash-object --stdin-p < f",  # no -w: reads only
+            "git update-index --xyz",  # prefixes no option: left as it is, git rejects it
+            "git update-index --index-v 4 --add src/app.py",
+            "git update-ref -m --std refs/heads/scratch other",  # a value, not an option
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertAllowed(cmd)
+
+    def test_paths_from_a_subdirectory(self):
+        """0026 S18 (N-4): git reads `--cacheinfo` paths from the work-tree top, and `checkout-index` writes
+        `<top>/<prefix><index path>` (its names read from git's directory), whatever directory git runs in."""
+        (self.root / "config.json").write_text('{"approval_key_policy": "any"}\n')
+        git(self.root, "add", "config.json")
+        git(self.root, "commit", "-qm", "a top-level config")
+        for cmd, rid in (
+            ("cd src && git checkout-index -f --prefix=.aiops/ ../config.json", "G-ART-08"),
+            (f"cd src && git update-index --add --cacheinfo 100644,{self.sha},.aiops/config.json", "G-ART-08"),
+            (f"cd src && git update-index --add --cacheinfo 100644 {self.sha} .aiops/config.json", "G-ART-08"),
+            (f"git -C src update-index --add --cacheinfo 100644,{self.sha},.github/workflows/aiops-gates.yml", "G-FILE-03"),
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(cmd, rid)
+        home = self.fake_home()
+        env = {"CLAUDE_PROJECT_DIR": str(self.root), "HOME": str(home)}
+        cmd = "git -C src checkout-index -f --prefix=$HOME/bin/ ../README.md"
+        r = self.hook("pre-bash", self.hook_input("Bash", command=cmd), env=env)
+        self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
+        self.assertIn("[G-TOOL-04]", r.stderr)
+        self.assertIn("Procedure:", r.stderr)
+        self.assertAllowed("git -C src checkout-index -f --prefix=yy/ app.py")  # writes yy/src/app.py
+
+    def fake_home(self):
+        import shutil
+
+        home = self.root.parent / f"{self.root.name}.home"
+        self.addCleanup(shutil.rmtree, home, True)
+        home.mkdir(exist_ok=True)
+        return home
+
+    def test_prefix_without_aiops(self):
+        """0026 S13 (H-3): the same prefixes from a git repo without .aiops/, through hooks/engine.sh: the safety
+        checks run in every repo."""
+        import shutil
+        import subprocess
+
+        home = self.fake_home()
+        plain = self.root.parent / f"{self.root.name}.plain"
+        self.addCleanup(shutil.rmtree, plain, True)
+        (plain / "src").mkdir(parents=True)
+        (plain / "src" / "app.py").write_text("x = 1\n")
+        git(plain, "init", "-q", "-b", "main")
+        git(plain, "add", "-A")
+        self.assertFalse((plain / ".aiops").exists())
+        env = {**self.env, "CLAUDE_PROJECT_DIR": str(plain), "CLAUDE_PLUGIN_ROOT": str(ROOT), "HOME": str(home)}
+        for cmd, rid in self.PREFIX_OUTSIDE:
+            cmd = cmd.format(plugin=ROOT)
+            with self.subTest(cmd=cmd):
+                payload = {**self.hook_input("Bash", command=cmd), "cwd": str(plain)}
+                r = subprocess.run(
+                    [str(ROOT / "hooks" / "engine.sh"), "pre-bash"],
+                    capture_output=True,
+                    text=True,
+                    input=json.dumps(payload),
+                    env=env,
+                    cwd=plain,
+                )
+                self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
+                self.assertIn(f"[{rid}]", r.stderr, cmd)
+                self.assertIn("Procedure:", r.stderr, cmd)
+
+    def test_lock(self):
+        with (self.d / "intent.md").open("a") as f:
+            f.write("\nEdited after approval.\n")  # the intent gate closes: state 1, code read-only
+        for cmd in (
+            "git update-index --add src/app.py",
+            "git checkout-index -f -- src/app.py",
+            "git hash-object -w src/app.py",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(cmd, "G-LOCK-03")
+        for cmd in ("git update-index --refresh", "git hash-object src/app.py"):
+            with self.subTest(cmd=cmd):
+                self.assertAllowed(cmd)
 
 
 class CommandBound(RepoCase):
@@ -3592,8 +5823,12 @@ class ExpansionBound(RepoCase):
         said = self.decide(f"{big}; " + "echo $b; " * 40 + "true")
         self.assertIn("[G-FAIL-03]", said)
         self.assertIn("1 MiB of substituted variables per call", said)
-        said = self.decide(f"{big}; " + "bash -c 'echo $b; " * 1 + "'; " + "echo $b; " * 20 + "true")
+        # 0026 S44: the quoted `;` adds the plain reading, which draws on the same 1 MiB per call, so the form under
+        # the cap is half as long as before (32 KiB x 11 a reading); 20 echoes now block (stricter, fail-closed)
+        said = self.decide(f"{big}; " + "bash -c 'echo $b; " * 1 + "'; " + "echo $b; " * 10 + "true")
         self.assertEqual(said, "")
+        said = self.decide(f"{big}; " + "bash -c 'echo $b; " * 1 + "'; " + "echo $b; " * 20 + "true")
+        self.assertIn("1 MiB of substituted variables per call", said)
 
     def test_dir_rels_pass_reads_the_deadline(self):
         """0025 S14 (review round 2): the `dir_rels` pass reads the deadline per judged target."""

@@ -138,6 +138,13 @@ def strip_heredocs(cmd):
 
 
 ESCAPE_MARK = {"(": "\x01", ")": "\x02", ";": "\x03"}
+# 0026 S43 (R18-1): an operator character in quotes or after a backslash is a word to bash; shlex drops the quotes, so
+# `'>'` would come back as the operator `>` and hide the real redirect after it. It is marked before shlex and
+# restored after: alone (a word made only of operator characters) as `\` plus the character, so it never equals an
+# operator token (`\;` as find's `-exec` end, as today); in any other word as the character, its text unchanged
+QUOTED_OP = {c: chr(0xE000 + i) for i, c in enumerate("<>&|;()")}
+QUOTED_OP_TEXT = {m: c for c, m in QUOTED_OP.items()}
+OPERATOR_CHARS = set("<>&|;()") | set(QUOTED_OP_TEXT)
 # the `case` keywords as bash sees them: unquoted, unescaped, whole words. shlex removes quotes, so `\case` or
 # `"case"` (an ordinary command in bash) must not start a case (0005 review round 7)
 KEYWORD_MARK = {"case": "\x04", "esac": "\x05", "in": "\x06"}
@@ -344,14 +351,18 @@ def _ansi_c(body):
     return "".join(out)
 
 
-def _mark_escapes(cmd):
+def _mark_escapes(cmd, quoted_ops=True):
     r"""cmd with each unquoted, unescaped `\(`, `\)` or `\;` replaced by its mark. A backslash escapes exactly one
-    character, so `\\;` is a literal backslash and a real separator (0005 review round 4); quotes are honoured."""
+    character, so `\\;` is a literal backslash and a real separator (0005 review round 4); quotes are honoured.
+    With quoted_ops, an operator character in quotes or after a backslash gets its QUOTED_OP mark too (0026 S43),
+    exactly where shlex reads it as quoted: quotes are tracked as shlex tracks them, `$(…)` inside double quotes is no
+    context of its own (0026 S44, R19-1). Without, the text is as before S43 (the plain reading)."""
+    ops = QUOTED_OP if quoted_ops else {}
     out, i, quote = [], 0, None
     while i < len(cmd):
         c = cmd[i]
         if quote == "'":
-            out.append(c)
+            out.append(ops.get(c, c))
             quote = None if c == "'" else quote
             i += 1
             continue
@@ -360,7 +371,7 @@ def _mark_escapes(cmd):
             while j < len(cmd) and cmd[j] != "'":
                 body.append(cmd[j : j + 2] if cmd[j] == "\\" else cmd[j])
                 j += 2 if cmd[j] == "\\" else 1
-            out.append(shlex.quote(_ansi_c("".join(body))))
+            out.append(shlex.quote("".join(ops.get(ch, ch) for ch in _ansi_c("".join(body)))))
             i = j + 1
             continue
         if quote is None and (i == 0 or cmd[i - 1] in " \t\n;&|()") and (m := KEYWORD_RE.match(cmd, i)):
@@ -369,16 +380,31 @@ def _mark_escapes(cmd):
             continue
         if c == "\\" and i + 1 < len(cmd):
             nxt = cmd[i + 1]
-            out.append(ESCAPE_MARK[nxt] if quote is None and nxt in ESCAPE_MARK else c + nxt)
+            if quote is None and nxt in ESCAPE_MARK:
+                out.append(ESCAPE_MARK[nxt])
+            elif quote is None and nxt in ops:  # `\>`, `\|`, `\&`, `\<`: a word (0026 S43)
+                out.append(ops[nxt])
+            else:
+                out.append(c + ops.get(nxt, nxt) if quote == '"' else c + nxt)
             i += 2
             continue
         if c == '"':
             quote = None if quote == '"' else ('"' if quote is None else quote)
         elif c == "'" and quote is None:
             quote = "'"
-        out.append(c)
+        out.append(ops.get(c, c) if quote == '"' and c != '"' else c)
         i += 1
     return "".join(out)
+
+
+def _restore_quoted_ops(tok):
+    r"""A token after shlex with its quoted operator marks restored (0026 S43): `\` plus the character in a word made only
+    of operator characters, the character itself in any other word."""
+    if not any(m in tok for m in QUOTED_OP_TEXT):
+        return tok
+    if set(tok) <= OPERATOR_CHARS | set(ESCAPED):
+        return "".join("\\" + QUOTED_OP_TEXT[ch] if ch in QUOTED_OP_TEXT else ch for ch in tok)
+    return "".join(QUOTED_OP_TEXT.get(ch, ch) for ch in tok)
 
 
 OPERATORS = (";;", "&&", "||", "|&", ";", "&", "|", "(", ")")
@@ -407,11 +433,16 @@ def tokenize(cmd):
     every `#` as a word follow a RESET token, so a separator a misjudged comment hid still splits (0005 review
     rounds 6-7). Quotes nested in "$(…)" aren't followed by the pre-pass: see docs/architecture.md residuals."""
     first, second = _prescan(cmd), _prescan(cmd, comments=False)
-    return _tokens(first) + ([RESET] + _tokens(second) if second != first else [])
+    out = _tokens(first) + ([RESET] + _tokens(second) if second != first else [])
+    if any(_mark_escapes(r) != _mark_escapes(r, quoted_ops=False) for r in (first, second)):
+        # 0026 S44 (R19-1, R19-2): the marked reading is an extra reading, never a replacement: the plain one (as
+        # before S43, a quoted operator returned bare) follows, so the decision is the union of both
+        out += [RESET] + _tokens(first, False) + ([RESET] + _tokens(second, False) if second != first else [])
+    return out
 
 
-def _tokens(cmd):
-    cmd = _mark_escapes(cmd)  # keep escaped ( ) ; as words, not separators
+def _tokens(cmd, quoted_ops=True):
+    cmd = _mark_escapes(cmd, quoted_ops)  # keep escaped ( ) ; as words, not separators
     lex = shlex.shlex(cmd.replace("\n", " ; "), posix=True, punctuation_chars=True)
     lex.whitespace_split = True
     lex.commenters = ""
@@ -419,6 +450,7 @@ def _tokens(cmd):
         toks = list(lex)
     except ValueError:  # unbalanced quotes ($'…' confuses shlex): split crudely but keep command boundaries
         toks = re.findall(r"[;&|]+|[^\s;&|]+", cmd.replace("\n", " ; "))
+    toks = [_restore_quoted_ops(t) for t in toks]
     for mark, text in ESCAPED.items():
         toks = [t.replace(mark, text) for t in toks]
     return [p for t in toks for p in _split_punct(t)]

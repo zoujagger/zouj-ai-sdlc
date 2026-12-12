@@ -38,6 +38,7 @@ from .machine import (
     gate,
     git,
     glob_hit,
+    glob_hit_ci,
     globs,
     initialized,
     lock,
@@ -48,11 +49,19 @@ from .machine import (
 ARTIFACT_RE = re.compile(r"^\.aiops/(\d{4}-[a-z0-9-]+)/(intent|spec|plan|review)\.md$")
 GUARDED_RE = re.compile(r"^\.aiops/(config(/|\.json$)|state(/|$)|install-state\.json$)")
 INTENT_TREE_RE = re.compile(r"^\.aiops(/\d{4}-[a-z0-9-]+(/.*)?)?$")
+INTENT_DIR_RE = re.compile(r"^\.aiops/(\d{4}-[a-z0-9-]+)(/|$)")  # an intent folder, by name
 
 
 def _aiops_protected(rel):
-    """`.aiops` itself, an intent folder or anything in it, or engine state/config: never a shell target."""
-    return bool(INTENT_TREE_RE.match(rel) or GUARDED_RE.match(rel))
+    """`.aiops` itself, an intent folder or anything in it, or engine state/config: never a shell target. Compared
+    literally and casefolded (0026 R-4, ADR 0005): `.AIOPS` is `.aiops` on a case-insensitive filesystem."""
+    return any(bool(INTENT_TREE_RE.match(r) or GUARDED_RE.match(r)) for r in (rel, rel.casefold()))
+
+
+def _in_git_dir(rel):
+    """`.git` or a path in it, compared casefolded (0026 R-4): `.GIT/config` is `.git/config` on macOS/Windows."""
+    folded = rel.casefold()
+    return folded == ".git" or folded.startswith(".git/")
 
 
 def _block(rule_id, reason, procedure):
@@ -139,11 +148,30 @@ def check_edit(data):
     rel = _rel(root, path, cwd)
     if rel is None:
         return None
-    if GUARDED_RE.match(rel):
+    folded = rel.casefold()
+    if GUARDED_RE.match(rel) or GUARDED_RE.match(folded):
         return _block(
             "G-ART-01",
             f"'{rel}' is engine state or human-owned configuration.",
             "propose the change in chat; a human edits .aiops/config. State changes go through `sdlc`.",
+        )
+    if INTENT_TREE_RE.match(folded) and not rel.startswith(".aiops/"):  # 0026 R-4: the literal exemption below
+        return _block(
+            "G-ART-01",
+            f"'{rel}' is a case variant of .aiops/ (an intent folder or its artifacts): on a case-insensitive "
+            "filesystem it is the same file, outside the artifact checks.",
+            "edit the lower-case path (.aiops/…), so the artifact checks see the change.",
+        )
+    folded_dir, literal_dir = INTENT_DIR_RE.match(folded), INTENT_DIR_RE.match(rel)
+    if (ARTIFACT_RE.match(folded) and not ARTIFACT_RE.match(rel)) or (  # 0026 S12 (H-2): PLAN.md, 0001-CSV-EXPORT/
+        folded_dir and (not literal_dir or literal_dir.group(1) != folded_dir.group(1))
+    ):
+        return _block(
+            "G-ART-01",
+            f"'{rel}' is a case variant of an intent folder or artifact under .aiops/: on a case-insensitive "
+            "filesystem it is the same file, outside the artifact checks.",
+            "edit the lower-case path (.aiops/NNNN-slug/intent.md, spec.md, plan.md, review.md), so the artifact "
+            "checks see the change.",
         )
     m = ARTIFACT_RE.match(rel)
     if m:
@@ -354,7 +382,6 @@ SHELL_RUN_RE = re.compile(  # 0007 r13: a shell or source and the rest of its si
 )
 PLUGIN_DIR_RE = re.compile(r"CLAUDE_PLUGIN_ROOT|\.claude/plugins/")
 UNREADABLE_PATH_RE = re.compile(r"CLAUDE_PLUGIN_ROOT|\.claude/plugins/|[$`*?\[{]")  # the plugin's, or unreadable
-HOOK_WORD_RE = re.compile(r"\bhook\b")
 TRAILER_RE = re.compile(r"AIOps-Approval\s*:")
 FORMAT_TRAILER_RE = re.compile(r"AIOps-\S*[%$]\S*:|\w+=\S*AIOps-")  # printf 'AIOps-%s:', AIOps-$x:, m=AIOps-…
 MARKERS = r"(CLAUDECODE|CLAUDE_CODE_CHILD_SESSION)"
@@ -726,6 +753,8 @@ def _strip_prefix(words):
 
 
 GIT_CONFIG_ENV_RE = re.compile(r"^GIT_CONFIG(_GLOBAL|_SYSTEM)?=")
+# Variables that hand git settings no `-c` on its command line shows (0026 S27, review round 4 R4-1a)
+GIT_CONFIG_VARS_RE = re.compile(r"^(GIT_CONFIG(_GLOBAL|_SYSTEM|_COUNT|_PARAMETERS|_KEY_\w*|_VALUE_\w*)?)=")
 
 
 GIT_CONFIG_LONG = (
@@ -815,7 +844,8 @@ def _holds_toolchain(p, root=None):
     inside += [_realpath(str(PLUGIN_ROOT))] + [  # an activated in-repo venv isn't the human's toolchain
         d for d in _writable_path_dirs() if not (real_root and (d == real_root or d.startswith(real_root + "/")))
     ]
-    return real == home or home.startswith(real + "/") or any(c == real or c.startswith(real + "/") for c in inside)
+    under = real.rstrip("/") + "/"  # the root directory holds everything (0026 S23)
+    return real == home or home.startswith(under) or any(c == real or c.startswith(under) for c in inside)
 
 
 CLONE_VALUE_OPTS = {
@@ -848,21 +878,22 @@ def write_targets(words, cwd):
         return []
     name, args = Path(words[0]).name, words[1:]
     nonopt = [a for a in args if not a.startswith("-")]
-    target_dir = _target_directory(args)
+    target_dir = _target_directory(args, name)
+    main_dir = _main_target_directory(args)  # 0026 S32 (R7-1): main's reading stays, the cluster reading only adds
     if name in ALL_TARGETS:
         return nonopt
     if name in ("chmod", "chown", "chgrp"):
         return nonopt[1:]
     if name == "mv":
-        return nonopt + target_dir
+        return _union(nonopt + target_dir, main_dir)
     if name == "link":
         return nonopt[:2]
     if name == "ln" and not any(re.match(r"^-[a-zA-Z]*s", a) or a == "--symbolic" for a in args):
-        return nonopt + target_dir  # a hard link makes its source writable through the new name
+        return _union(nonopt + target_dir, main_dir)  # a hard link makes its source writable through the new name
     if name == "cp" and any(a in ("-l", "--link") or re.match(r"^-[a-zA-Z]*l", a) for a in args):
-        return nonopt + target_dir
+        return _union(nonopt + target_dir, main_dir)
     if name in DEST_TARGET:
-        return target_dir or nonopt[-1:]
+        return _union(target_dir or nonopt[-1:], main_dir or nonopt[-1:])
     if name == "dd":
         return [a[3:] for a in args if a.startswith("of=")]
     if name in ("curl", "wget"):
@@ -885,8 +916,10 @@ def write_targets(words, cwd):
         return wt
     if name == "find" and any(a in FIND_ACTIONS for a in args):
         return args[: next((i for i, a in enumerate(args) if a.startswith("-") or a in ("(", "!")), len(args))]
-    inplace = (name in INPLACE and any(re.match(r"^-[a-zA-Z]*i", a) or a.startswith("--in-place") for a in args)) or (
-        name in ("awk", "gawk") and _awk_inplace(args)
+    inplace = (
+        _sed_inplace(name, args)
+        or (name in INPLACE and any(re.match(r"^-[a-zA-Z]*i", a) or a.startswith("--in-place") for a in args))
+        or (name in ("awk", "gawk") and _awk_inplace(args))
     )
     if inplace:
         return [a for a in nonopt if (Path(cwd) / os.path.expanduser(HOME_VAR_RE.sub(str(Path.home()), a))).is_file()]
@@ -938,8 +971,60 @@ def _download_targets(name, args):
 FIND_ACTIONS = {"-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"}
 
 
-def _target_directory(args):
-    """The DIR of `-t DIR`, `-tDIR`, `--target-directory DIR` or `--target-directory=DIR`."""
+TARGET_DIR_CLUSTERS = {"cp", "mv", "ln", "install"}  # whose `-t` takes a value inside a short-option cluster
+TARGET_DIR_CLUSTER_RE = re.compile(r"^-([A-RT-Za-fhijklnp-su-z]*)t(.*)$")
+TARGET_DIR_VALUE_SHORT = {"cp": "S", "mv": "S", "ln": "S", "install": "Sgmo"}  # short options that take a value
+TARGET_DIR_VALUE_LONG = {
+    "cp": {"--suffix"},
+    "mv": {"--suffix"},
+    "ln": {"--suffix"},
+    "install": {"--suffix", "--mode", "--owner", "--group"},
+}
+
+
+def _target_directory(args, name=None):
+    """The DIR of `-t DIR`, `-tDIR`, `--target-directory DIR` or `--target-directory=DIR`, and, for cp, mv, ln and
+    install (`name`), of a short-option cluster that reaches `t` (`-rt DIR`, `-vtDIR`: the rest of the cluster, else
+    the next word; 0026 S28, R4-4). A cluster stops at `S` (the suffix is what follows it) and at install's `g`, `m`,
+    `o`; rsync's `-t` is `--times`, so its clusters aren't read. Options end at `--`, and an option's value (`-S
+    SUFFIX`, `--suffix SUFFIX`, install's `-m`, `-o`, `-g` and their long forms, as the next word or the rest of a
+    cluster) is never read as an option, so the real destination stays the target (0026 S31, R6-1)."""
+    vshort = TARGET_DIR_VALUE_SHORT.get(name, "")
+    vlong = TARGET_DIR_VALUE_LONG.get(name, set())
+    skip = False
+    for i, a in enumerate(args):
+        if skip:
+            skip = False
+            continue
+        if a == "--":
+            return []
+        if a in vlong:
+            skip = True
+            continue
+        if a in ("-t", "--target-directory") and i + 1 < len(args):
+            return [args[i + 1]]
+        if a.startswith("--target-directory="):
+            return [a.split("=", 1)[1]]
+        if re.match(r"^-t.+", a):
+            return [a[2:]]
+        m = TARGET_DIR_CLUSTER_RE.match(a) if name in TARGET_DIR_CLUSTERS else None
+        if m:
+            if m[2]:
+                return [m[2]]
+            if i + 1 < len(args):
+                return [args[i + 1]]
+        if vshort and len(a) > 1 and a[0] == "-" and a[1] != "-":
+            # a cluster that reaches a value letter: its value is the rest, else the next word
+            j = next((k for k, ch in enumerate(a[1:], 1) if ch in vshort), None)
+            skip = j == len(a) - 1
+    return []
+
+
+def _main_target_directory(args):
+    """main's reading of the target directory, kept beside `_target_directory` so that reading only adds targets
+    (0026 S32, R7-1): `-t DIR`, `-tDIR`, `--target-directory DIR` or `--target-directory=DIR`, no `--` stop, no
+    clusters, no option values. An abbreviated value option (`--suf`), install's `--strip-program`,
+    `POSIXLY_CORRECT` or a value before `--` can then never hide a destination main judged."""
     for i, a in enumerate(args):
         if a in ("-t", "--target-directory") and i + 1 < len(args):
             return [args[i + 1]]
@@ -950,11 +1035,31 @@ def _target_directory(args):
     return []
 
 
+def _union(*lists):
+    """The words of every list, in order, each once."""
+    return list(dict.fromkeys(w for lst in lists for w in lst))
+
+
+AWK_INPLACE_VALUES = ("inplace", "inplace.awk")
+
+
+def _awk_inplace_value(v):
+    return v is not None and (v in AWK_INPLACE_VALUES or v.endswith(("/inplace", "/inplace.awk")))
+
+
 def _awk_inplace(args):
-    return any(
-        (a == "-i" and i + 1 < len(args) and args[i + 1] == "inplace") or a in ("-iinplace", "--include=inplace")
-        for i, a in enumerate(args)
-    )
+    """gawk's in-place extension: `-i` alone or ending a short-option cluster (`-bi`), its value attached or the next
+    word, and `--include` or a prefix of it of 3 characters or more (`--i`, `--incl`), its value after `=` or the next
+    word; the value `inplace`, `inplace.awk` or a path ending in one (0026 S39, S40: R14-3, R15-2)."""
+    for i, a in enumerate(args):
+        nxt = args[i + 1] if i + 1 < len(args) else None
+        m = re.match(r"^-[a-zA-Z]*i(.*)$", a)
+        if m and not a.startswith("--") and _awk_inplace_value(m.group(1) or nxt):
+            return True
+        opt, eq, val = a.partition("=")
+        if len(opt) >= 3 and "--include".startswith(opt) and _awk_inplace_value(val if eq else nxt):
+            return True
+    return False
 
 
 GIT_COMMIT_VALUE_OPTS = {
@@ -1002,13 +1107,229 @@ def _git_sub(args, cwd):
             d = Path(value).expanduser()
             cwd = d if d.is_absolute() else cwd / d
             i += 1 if "=" in args[i] else 2
-        elif args[i] in ("-c", "--git-dir"):
+        elif args[i] in ("-c", "--git-dir", "--config-env"):  # `--config-env NAME=VAR` (0026 S27)
             i += 2
         elif args[i].startswith("-"):
             i += 1
         else:
-            return args[i], args[i + 1 :], cwd
+            return args[i], _long_opts(args[i], args[i + 1 :])[0], cwd
     return "", [], cwd
+
+
+def _git_config_env_keys(args):
+    """The keys git's own `--config-env=<key>=<var>` and `--config-env <key>=<var>` set, before the subcommand
+    (0026 S27, review round 4 R4-1): read as `-c`, but the value is a variable's, which the guard doesn't read."""
+    keys, i = [], 0
+    while i < len(args):
+        a = args[i]
+        if a == "--config-env" and i + 1 < len(args) or a.startswith("--config-env="):
+            keys.append((args[i + 1] if a == "--config-env" else a.split("=", 1)[1]).split("=", 1)[0])
+            i += 2 if a == "--config-env" else 1
+        elif a in ("-C", "-c", "--git-dir", "--work-tree"):
+            i += 2
+        elif a.startswith("-"):
+            i += 1
+        else:
+            break
+    return keys
+
+
+# The long options of the subcommands the guard parses, as git 2.53 spells them (`git <sub>
+# --git-completion-helper-all`, negations included); `=` marks an option that takes a value (`--cacheinfo` reads one
+# to three words). git accepts any unique prefix of a long option (gitcli(7)), so `_git_sub` rewrites one to its full
+# spelling before any parser reads it (0026 S19, review round 2 N-5).
+GIT_LONG_OPTS = {
+    sub: {o.rstrip("="): o.endswith("=") for o in spellings.split()}
+    for sub, spellings in {
+        "update-index": "add again assume-unchanged cacheinfo= chmod= clear-resolve-undo force-remove "
+        "force-untracked-cache force-write-index fsmonitor fsmonitor-valid ignore-missing ignore-skip-worktree-entries "
+        "ignore-submodules index-info index-version= info-only no-add no-assume-unchanged no-force-remove "
+        "no-force-untracked-cache no-force-write-index no-fsmonitor no-fsmonitor-valid no-ignore-missing "
+        "no-ignore-skip-worktree-entries no-ignore-submodules no-index-version no-info-only no-remove no-replace "
+        "no-show-index-version no-skip-worktree no-split-index no-test-untracked-cache no-unmerged no-untracked-cache "
+        "no-verbose really-refresh refresh remove replace show-index-version skip-worktree split-index stdin "
+        "test-untracked-cache unmerged unresolve untracked-cache verbose",
+        "checkout-index": "all create force ignore-skip-worktree-bits index no-all no-create no-force "
+        "no-ignore-skip-worktree-bits no-index no-prefix no-quiet no-stdin no-temp prefix= quiet stage= stdin temp",
+        "read-tree": "aggressive debug-unpack dry-run empty exclude-per-directory= index-output= no-aggressive "
+        "no-debug-unpack no-dry-run no-empty no-quiet no-recurse-submodules no-reset no-sparse-checkout "
+        "no-super-prefix no-trivial no-verbose prefix= quiet recurse-submodules reset sparse-checkout super-prefix= "
+        "trivial verbose",
+        "hash-object": "filters literally no-filters no-literally no-path no-stdin no-stdin-paths path= stdin "
+        "stdin-paths",
+        "update-ref": "batch-updates create-reflog deref no-batch-updates no-create-reflog no-deref no-stdin stdin",
+        "symbolic-ref": "delete no-delete no-quiet no-recurse no-short quiet recurse short",
+        "switch": "conflict= create= detach discard-changes force force-create= guess ignore-other-worktrees merge "
+        "no-conflict no-create no-detach no-discard-changes no-force no-force-create no-guess "
+        "no-ignore-other-worktrees no-merge no-orphan no-overwrite-ignore no-progress no-quiet no-recurse-submodules "
+        "no-track orphan= overwrite-ignore progress quiet recurse-submodules track",
+        "checkout": "conflict= detach force guess ignore-other-worktrees ignore-skip-worktree-bits inter-hunk-context= "
+        "merge no-conflict no-detach no-force no-guess no-ignore-other-worktrees no-ignore-skip-worktree-bits "
+        "no-merge no-orphan no-overlay no-overwrite-ignore no-patch no-pathspec-file-nul no-pathspec-from-file "
+        "no-progress no-quiet no-recurse-submodules no-track orphan= ours overlay overwrite-ignore patch "
+        "pathspec-file-nul pathspec-from-file= progress quiet recurse-submodules theirs track unified=",
+        "reset": "hard intent-to-add inter-hunk-context= keep merge mixed no-intent-to-add no-patch "
+        "no-pathspec-file-nul no-pathspec-from-file no-quiet no-recurse-submodules no-refresh patch pathspec-file-nul "
+        "pathspec-from-file= quiet recurse-submodules refresh soft unified=",
+        "revert": "abort cleanup= commit continue edit gpg-sign mainline= no-cleanup no-commit no-edit no-gpg-sign "
+        "no-mainline no-reference no-rerere-autoupdate no-signoff no-strategy no-strategy-option quit reference "
+        "rerere-autoupdate signoff skip strategy-option= strategy=",
+        "restore": "conflict= ignore-skip-worktree-bits ignore-unmerged inter-hunk-context= merge no-conflict "
+        "no-ignore-skip-worktree-bits no-ignore-unmerged no-merge no-overlay no-patch no-pathspec-file-nul "
+        "no-pathspec-from-file no-progress no-quiet no-recurse-submodules no-source no-staged no-worktree ours "
+        "overlay patch pathspec-file-nul pathspec-from-file= progress quiet recurse-submodules source= staged theirs "
+        "unified= worktree",
+        "branch": "abbrev all color column contains copy create-reflog delete edit-description force format= "
+        "ignore-case list merged move no-abbrev no-color no-column no-contains no-copy no-create-reflog no-delete "
+        "no-edit-description no-force no-format no-ignore-case no-list no-merged no-move no-omit-empty no-points-at "
+        "no-quiet no-recurse-submodules no-set-upstream no-set-upstream-to no-show-current no-sort no-track "
+        "no-unset-upstream no-verbose omit-empty points-at= quiet recurse-submodules remotes set-upstream "
+        "set-upstream-to= show-current sort= track unset-upstream verbose with without",  # 0026 S20
+        "fetch": "all append atomic auto-gc auto-maintenance deepen= depth= dry-run filter= force ipv4 ipv6 jobs= keep "
+        "multiple negotiate-only negotiation-tip= no-all no-append no-atomic no-auto-gc no-auto-maintenance no-deepen "
+        "no-depth no-dry-run no-filter no-force no-jobs no-keep no-multiple no-negotiate-only no-negotiation-tip "
+        "no-porcelain no-prefetch no-progress no-prune no-prune-tags no-quiet no-recurse-submodules "
+        "no-recurse-submodules-default no-server-option no-set-upstream no-shallow-exclude no-shallow-since "
+        "no-show-forced-updates no-stdin no-submodule-prefix no-tags no-update-head-ok no-update-shallow "
+        "no-upload-pack no-verbose no-write-commit-graph no-write-fetch-head porcelain prefetch progress prune "
+        "prune-tags quiet recurse-submodules recurse-submodules-default= refetch refmap= server-option= set-upstream "
+        "shallow-exclude= shallow-since= show-forced-updates stdin submodule-prefix= tags unshallow update-head-ok "
+        "update-shallow upload-pack= verbose write-commit-graph write-fetch-head",
+        "push": "all atomic branches delete dry-run exec= follow-tags force force-if-includes force-with-lease ipv4 "
+        "ipv6 mirror no-all no-atomic no-branches no-delete no-dry-run no-exec no-follow-tags no-force "
+        "no-force-if-includes no-force-with-lease no-mirror no-porcelain no-progress no-prune no-push-option no-quiet "
+        "no-receive-pack no-recurse-submodules no-repo no-set-upstream no-signed no-tags no-thin no-verbose no-verify "
+        "porcelain progress prune push-option= quiet receive-pack= recurse-submodules= repo= set-upstream signed tags "
+        "thin verbose verify",
+        "replace": "convert-graft-file delete edit force format= graft list no-force no-format no-raw raw",
+        "rm": "cached dry-run force ignore-unmatch no-cached no-dry-run no-force no-ignore-unmatch "
+        "no-pathspec-file-nul no-pathspec-from-file no-quiet no-sparse pathspec-file-nul pathspec-from-file= quiet "
+        "sparse",  # 0026 S22
+        "add": "all chmod= dry-run edit force ignore-errors ignore-missing ignore-removal intent-to-add "
+        "inter-hunk-context= interactive no-all no-chmod no-dry-run no-edit no-force no-ignore-errors "
+        "no-ignore-missing no-ignore-removal no-intent-to-add no-interactive no-patch no-pathspec-file-nul "
+        "no-pathspec-from-file no-refresh no-renormalize no-sparse no-update no-verbose no-warn-embedded-repo patch "
+        "pathspec-file-nul pathspec-from-file= refresh renormalize sparse unified= update verbose warn-embedded-repo",
+        "commit": "ahead-behind all allow-empty allow-empty-message amend author= branch cleanup= date= dry-run edit "
+        "file= fixup= gpg-sign include inter-hunk-context= interactive long message= no-ahead-behind no-all "
+        "no-allow-empty no-allow-empty-message no-amend no-author no-branch no-cleanup no-date no-dry-run no-edit "
+        "no-file no-fixup no-gpg-sign no-include no-interactive no-long no-message no-null no-only no-patch "
+        "no-pathspec-file-nul no-pathspec-from-file no-porcelain no-post-rewrite no-quiet no-reedit-message "
+        "no-reset-author no-reuse-message no-short no-signoff no-squash no-status no-template no-untracked-files "
+        "no-verbose no-verify null only patch pathspec-file-nul pathspec-from-file= porcelain post-rewrite quiet "
+        "reedit-message= reset-author reuse-message= short signoff squash= status template= trailer= unified= "
+        "untracked-files verbose verify",
+        # `git stash push`'s, read only for `push` and git's implicit push (`_long_opts`)
+        "stash": "all include-untracked inter-hunk-context= keep-index message= no-all no-include-untracked "
+        "no-keep-index no-message no-pathspec-file-nul no-pathspec-from-file no-patch no-quiet no-staged patch "
+        "pathspec-file-nul pathspec-from-file= quiet staged unified=",
+    }.items()
+}
+GIT_INPUT_OPTS = {"stdin", "stdin-paths", "index-info", "pathspec-from-file"}  # they read paths or refs from input
+GIT_SHORT_VALUES = {  # short options whose value may be the next word, so it isn't read as an option
+    "hash-object": "t",
+    "update-ref": "m",
+    "symbolic-ref": "m",
+    "switch": "cC",
+    "checkout": "bBU",
+    "reset": "U",
+    "revert": "mX",
+    "restore": "sU",
+    "branch": "u",  # 0026 S20
+    "fetch": "jo",
+    "push": "o",
+    "commit": "mFCct",  # 0026 S22
+    "stash": "mU",
+}
+
+
+def _long_opts(sub, rest):
+    """(rest, ambiguous) for a git subcommand in `GIT_LONG_OPTS`: each `--xyz[=v]` that uniquely prefixes one long
+    option (an exact spelling wins) is rewritten to it, as git's parse-options reads it; the words after `--` or
+    `--end-of-options`, and an option's value word, are kept. `ambiguous` is `(word, candidates)` for the first word
+    that prefixes several options of which one takes a value or reads input (git refuses it; the guard can't tell
+    which option it is, so it refuses it too: `_ambiguous_option`); an ambiguous or unknown word is kept as written.
+    One pass, a bounded table per word (0026 S19)."""
+    names = GIT_LONG_OPTS.get(sub)
+    if not names or sub == "stash" and rest and not rest[0].startswith("-") and rest[0] != "push":
+        return rest, None  # `git stash show|apply|…` take other options
+    shorts, out, ambiguous, i = GIT_SHORT_VALUES.get(sub, ""), [], None, 0
+    while i < len(rest):
+        a = rest[i]
+        out.append(a)
+        i += 1
+        if a in ("--", "--end-of-options"):
+            out.extend(rest[i:])
+            break
+        if a.startswith("--"):
+            name, eq, value = a[2:].partition("=")
+            if name not in names:
+                hits = [n for n in names if n.startswith(name)] if name else []
+                if len(hits) != 1:
+                    if ambiguous is None and any(names[n] or n in GIT_INPUT_OPTS for n in hits):
+                        ambiguous = (a, sorted(hits))
+                    continue
+                name = hits[0]
+                out[-1] = f"--{name}{eq}{value}"
+            if names[name] and not eq and i < len(rest):  # `--prefix <value>`: the next word is its value
+                out.append(rest[i])
+                i += 1
+        elif a.startswith("-") and len(a) > 1:  # a short cluster ending in a value option: `-m <msg>`, `-fb <name>`
+            k = next((k for k, ch in enumerate(a[1:], 1) if ch in shorts), None)
+            if k == len(a) - 1 and i < len(rest):
+                out.append(rest[i])
+                i += 1
+    return out, ambiguous
+
+
+def _ambiguous_option(sub, rest):
+    """The block for an ambiguous prefix of a value-taking or input-reading long option (0026 S19), else None."""
+    hit = _long_opts(sub, rest)[1]
+    if not hit:
+        return None
+    word, names = hit
+    return _block(
+        "G-ART-08" if sub in PLUMBING else "G-FILE-06",
+        f"can't tell which option `{word.split('=', 1)[0]}` is (`git {sub}` reads it as a prefix of "
+        + ", ".join(f"--{n}" for n in names[:4])
+        + "), so its paths or refs can't be inspected.",
+        "spell the option out in full.",
+    )
+
+
+PATHSPEC_FILE_SUBS = {"checkout", "restore", "reset", "rm", "add", "stash", "commit"}
+
+
+def _pathspec_file(sub, rest):
+    """The block for `--pathspec-from-file` on a subcommand that writes the paths it names (0026 S22, review round 3
+    R3-2), else None. `rest` has its long options spelled out (`_git_sub`); an option's value word (`-m <msg>`) and
+    the words after `--` are skipped, so a message that spells the option isn't read as it."""
+    if sub not in PATHSPEC_FILE_SUBS or sub == "stash" and rest and not rest[0].startswith("-") and rest[0] != "push":
+        return None
+    names, shorts, i = GIT_LONG_OPTS.get(sub, {}), GIT_SHORT_VALUES.get(sub, ""), 0
+    while i < len(rest):
+        a = rest[i]
+        i += 1
+        if a in ("--", "--end-of-options"):
+            return None
+        if a.startswith("--"):
+            name, eq, value = a[2:].partition("=")
+            if names.get(name) and not eq and i < len(rest):
+                value = rest[i]
+                i += 1
+            if name == "pathspec-from-file":
+                return _block(
+                    "G-ART-08",
+                    f"`git {sub} --pathspec-from-file` reads its paths from "
+                    + ("standard input" if value == "-" else "a file")
+                    + f": can't tell which paths `{value}` names (`.aiops/` and protected paths included).",
+                    "name the paths on the command line.",
+                )
+        elif a.startswith("-") and len(a) > 1:
+            k = next((k for k, ch in enumerate(a[1:], 1) if ch in shorts), None)
+            if k == len(a) - 1 and i < len(rest):
+                i += 1
+    return None
 
 
 def _code_paths(root, rels):
@@ -1174,17 +1495,20 @@ def _check_bash(data, cmd):
         return None
     hook_sh = _plugin_engine_sh(plain, cwd)
     human_only = hook_sh or any(r.search(plain) for r in ENGINE_RES) or _dynamic_engine_call(cmd, plain)
-    if not initialized(root):  # SDLC gates dormant; the safety checks run in every repo (0005, gap 2)
-        # 0007 r7/r8: the prompt hook acts here on the setup command, so a fed payload must not reach it. Only the
-        # hook-feeding forms are refused, so an unrelated project can still name the other subcommands.
-        if hook_sh or (human_only and HOOK_WORD_RE.search(plain)):
-            return _block(
-                "G-GATE-07",
-                "`sdlc approve|close|unlock|hook|legacy-approvals` are human-only (or hook-only).",
-                "stop and ask the human: they type the command or phrase in the prompt themselves "
-                "(`/zouj-ai-sdlc:setup solo|team|strict` sets up this repo), or run it in their own terminal.",
-            )
+    initialized_ = initialized(root)
+    blocked = _human_only(cmd, plain, hook_sh, human_only, initialized_)
+    if blocked:
+        return blocked
+    if not initialized_:  # SDLC gates dormant; the safety checks run in every repo (0005, gap 2)
         return _check_command(cmd, Path(cwd), root, False, "", None, False, depth=0, gates=False)
+    locked, reason, st = lock(root)
+    on_main = current_branch(root) == config(root)["main_branch"]
+    return _check_command(cmd, Path(cwd), root, locked, reason, st, on_main, depth=0)
+
+
+def _human_only(cmd, plain, hook_sh, human_only, initialized_):
+    """G-GATE-06, G-ENV-02, G-GATE-07 on the command text, in every repo (0026 R-5, ADR 0004): what they protect
+    may be another repo's gate, so where the session started says nothing about the risk."""
     if TRAILER_RE.search(plain) or (
         "AIOps-" in plain  # both alternatives need it; the scan is quadratic on one long word (0025 S17)
         and "Approval" in plain
@@ -1216,11 +1540,12 @@ def _check_bash(data, cmd):
             "`sdlc approve|close|unlock|hook|legacy-approvals` and the plugin's `hooks/engine.sh` are human-only "
             "(or hook-only).",
             "stop and ask the human: they type `Intent|Spec|Plan Approved NNNN` in the prompt, "
-            "or run the command in their own terminal.",
+            "or run the command in their own terminal."
+            if initialized_
+            else "stop and ask the human: they type the command or phrase in the prompt themselves "
+            "(`/zouj-ai-sdlc:setup solo|team|strict` sets up this repo), or run it in their own terminal.",
         )
-    locked, reason, st = lock(root)
-    on_main = current_branch(root) == config(root)["main_branch"]
-    return _check_command(cmd, Path(cwd), root, locked, reason, st, on_main, depth=0)
+    return None
 
 
 PWD_RE = re.compile(r"\$\{PWD\}|\$PWD\b|\$\(\s*pwd\s*\)|`\s*pwd\s*`|(?<![\w/])~\+")
@@ -1456,7 +1781,7 @@ def _incoming_problem(root, rels):
         rel = posixpath.normpath(rel.lstrip("/"))
         if rel.startswith("../") or rel == "..":
             continue  # lands outside the repo
-        if INCOMING_GUARDED_RE.match(rel) or glob_hit(rel, pglobs):
+        if INCOMING_GUARDED_RE.match(rel) or INCOMING_GUARDED_RE.match(rel.casefold()) or glob_hit_ci(rel, pglobs):
             return rel
     return None
 
@@ -1565,13 +1890,43 @@ def _strip_count(args):
 
 def _dest_guarded(root, base):
     """True if extracting into repo-relative dir `base` could reach the repo root, .aiops/, .claude/ or a protected path."""
-    prefix = "" if base in ("", ".") else base.rstrip("/") + "/"
+    prefix = "" if base in ("", ".") else base.rstrip("/").casefold() + "/"  # folded (0026 R-4)
     return (
         not prefix
         or any(g.startswith(prefix) for g in (".aiops/", ".claude/"))
-        or any(g.startswith(prefix) for g, _ in globs(root, "protected-paths"))
+        or any(g.casefold().startswith(prefix) for g, _ in globs(root, "protected-paths"))
         or prefix.startswith((".aiops/", ".claude/"))
     )
+
+
+TAR_ABSOLUTE_RE = re.compile(r"^(--absolute-names$|-[ABDEFGIJMOQRSUWYZacdehijklmnopqrstuvwxyz]*P)")  # a cluster
+# stops at a letter that takes a value (`-CPath` is a directory)
+
+
+def _tar_absolute_members(args, cwd, links=None, written=(), opaque=False):
+    """(why, targets) for `tar -x` with `-P`/`--absolute-names`, which writes each member where its name says: an
+    absolute name as it is, a relative one under the extraction directory, `..` kept (0026 S28, R4-4). `targets` are
+    for the safety checks in every repo; `why` names an archive that can't be read first. (None, []) without `-P`."""
+    args = _norm_tar(args)
+    if not _extract_dirs("tar", args) or not any(
+        TAR_ABSOLUTE_RE.match(a) or (k == 0 and not a.startswith("-") and "P" in a) for k, a in enumerate(args)
+    ):
+        return None, []
+    archive = _archive_file("tar", args)
+    apath = os.path.normpath(str(Path(cwd) / os.path.expanduser(archive))) if archive else ""
+    if archive and (opaque or any(w == apath or apath.startswith(w.rstrip("/") + "/") for w in written)):
+        return f"an earlier part of this command writes '{archive}', and `tar -P` writes where its members say", []
+    listing = _archive_members(Path(cwd) / os.path.expanduser(archive)) if archive else None
+    if listing is None:
+        return f"`tar -P` writes where its members say, and the archive can't be read ({archive or 'none named'})", []
+    strip = max(_strip_count(args), 0)
+    targets = []
+    for d in [v for d in _extract_dirs("tar", args) for v in _via_links_all(d, cwd, links or {})]:
+        base = Path(cwd) / os.path.expanduser(d)
+        for m in listing[0]:
+            for name in {m, "/".join(Path(m).parts[strip:]) if strip else m}:  # with and without the stripped parts
+                targets.append(os.path.normpath(name if name.startswith("/") else str(base / name)))
+    return None, list(dict.fromkeys(targets))
 
 
 def _incoming_archive(name, args, cwd, root, links=None, written=(), opaque=False):
@@ -1579,13 +1934,13 @@ def _incoming_archive(name, args, cwd, root, links=None, written=(), opaque=Fals
     args = _norm_tar(args) if name == "tar" else args
     if name == "tar" and any(a.startswith("--one-top-level") for a in args):
         return "`tar --one-top-level` chooses where members land, so the archive can't be inspected"
-    dests = [_via_links(d, cwd, links or {}) for d in _extract_dirs(name, args)]
+    dests = [v for d in _extract_dirs(name, args) for v in _via_links_all(d, cwd, links or {})]
     dests = [d for d in dests if _rel(root, d, cwd) is not None]
     if not dests:
         return None  # not extracting, or only outside the repo
     archive = _archive_file(name, args)
     apath = os.path.normpath(str(Path(cwd) / os.path.expanduser(archive))) if archive else ""
-    if archive and (opaque or any(w == apath or apath.startswith(w + "/") for w in written)):
+    if archive and (opaque or any(w == apath or apath.startswith(w.rstrip("/") + "/") for w in written)):
         return f"an earlier part of this command writes '{archive}', so it can't be inspected before it's extracted"
     listing = _archive_members(Path(cwd) / os.path.expanduser(archive)) if archive else None
     strip = _strip_count(args) if name == "tar" else 0
@@ -1622,7 +1977,7 @@ def _incoming_archive(name, args, cwd, root, links=None, written=(), opaque=Fals
             rel = posixpath.join(base, m)
             landed.append(rel)
             real = _realpath(os.path.join(real_root, rel))  # through symlinks already in the repo
-            if real.startswith(real_root + "/"):
+            if real.startswith(real_root.rstrip("/") + "/"):
                 landed.append(os.path.relpath(real, real_root))
         hit = _incoming_problem(root, landed)
         if hit:
@@ -1645,12 +2000,25 @@ GIT_VALUE_OPTS = {  # options whose value is the next word (0005 review round 1:
     },
     "rebase": {"-s", "-X", "--strategy", "--strategy-option", "-x", "--exec", "-C", "--onto"},
     "cherry-pick": {"-m", "--mainline", "-X", "--strategy", "--strategy-option"},
+    "switch": {"-c", "-C", "--create", "--force-create", "--orphan", "--conflict"},  # 0026 S2
+    "checkout": {"-b", "-B", "--orphan", "--conflict", "--pathspec-from-file"},
+    "reset": {"--pathspec-from-file"},
+    "revert": {"-m", "--mainline", "-X", "--strategy", "--strategy-option", "--cleanup"},  # 0026 S3
+    "update-ref": {"-m"},
+    "symbolic-ref": {"-m"},
+    "branch": {"-u", "--set-upstream-to", "--format", "--sort", "--points-at"},  # 0026 S20
+    "fetch": {"-j", "--jobs", "-o", "--server-option", "--depth", "--deepen", "--shallow-since", "--shallow-exclude",
+              "--refmap", "--upload-pack", "--negotiation-tip", "--filter", "--recurse-submodules-default",
+              "--submodule-prefix"},  # fmt: skip
+    "push": {"-o", "--push-option", "--repo", "--receive-pack", "--exec", "--recurse-submodules"},
+    "replace": {"--format"},
+    "worktree": {"-b", "-B", "--reason"},  # 0026 S21
 }
 
 
-def _git_operands(sub, rest):
-    """(operands, {option: value}) of a git subcommand, skipping option values."""
-    ops, vals, i, takes = [], {}, 0, GIT_VALUE_OPTS.get(sub, set())
+def _git_operands(sub, rest, extra=()):
+    """(operands, {option: value}) of a git subcommand, skipping option values (`extra`: more value options)."""
+    ops, vals, i, takes = [], {}, 0, GIT_VALUE_OPTS.get(sub, set()) | set(extra)
     while i < len(rest):
         a = rest[i]
         if a in takes and i + 1 < len(rest):
@@ -1678,12 +2046,12 @@ def _git_paths(root, *args):
     return None if out is None else [p for p in out.split("\0") if p]
 
 
-GIT_RUNS_RE = re.compile(  # git -c keys whose value git runs as a command (0005 review rounds 3-4)
-    r"^(core\.(editor|pager|sshcommand|fsmonitor|askpass|hookspath)|sequence\.editor|pager\.[^=]+|"
+GIT_RUNS_KEYS = (  # git -c keys whose value git runs as a command (0005 review rounds 3-4)
+    r"core\.(editor|pager|sshcommand|fsmonitor|askpass|hookspath)|sequence\.editor|pager\.[^=]+|"
     r"diff\.[^=]*(external|textconv|command)|credential\.[^=]*helper|(merge|diff)tool\.[^=]+|gpg\.[^=]*program|"
-    r"filter\.[^=]+\.(clean|smudge|process)|uploadpack\.packobjectshook|alias\.[^=]+|merge\.[^=]+\.driver)=(?P<cmd>.+)$",
-    re.I,
+    r"filter\.[^=]+\.(clean|smudge|process)|uploadpack\.packobjectshook|alias\.[^=]+|merge\.[^=]+\.driver"
 )
+GIT_RUNS_RE = re.compile(rf"^({GIT_RUNS_KEYS})=(?P<cmd>.+)$", re.I)
 SAFE_READ_COMMANDS = {
     "ls",
     "cat",
@@ -1771,12 +2139,472 @@ GIT_READONLY_SUBS = {
 }
 
 
-def _incoming_git(sub, rest, root, on_main, args=(), refs_moved=False):
+HEAD_MOVERS = {"switch", "checkout", "reset", "revert", "symbolic-ref", "update-ref"}  # 0026 R-2
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+NEW_BRANCH_OPTS = ("-b", "-B", "-c", "-C", "--create", "--force-create", "--orphan")
+
+
+REFS_DELETED = "deleted"  # an earlier segment only deleted branches other than main (0026 S15)
+
+
+def _main_refs(root):
+    """The names of the main refs (0026 resolved question 1: the main refs only, no ancestry). A name alone is not
+    trusted: `_main_commits` is (0026 S15, review round 1 M-3)."""
+    main = config(root)["main_branch"]
+    return {main, f"origin/{main}", f"refs/heads/{main}", f"refs/remotes/origin/{main}"}
+
+
+def _main_commits(root, word):
+    """The commits of `refs/heads/<main>` and `refs/remotes/origin/<main>`: a target is trusted as main when it resolves
+    to one of them, not by its name (0026 S15, review round 1 M-3: after `git tag main other`, `main` names the tag).
+    One strict lookup: a failure or a timeout is G-FAIL-03; a missing ref is simply absent."""
+    main = config(root)["main_branch"]
+    want = (f"refs/heads/{main}", f"refs/remotes/origin/{main}")
+    out = _git_bounded(root, "for-each-ref", "--format=%(refname) %(objectname)", *want, word=word, strict=True)
+    pairs = (line.partition(" ") for line in (out or "").splitlines())
+    return {sha for name, _sep, sha in pairs if name in want}  # exact names: a pattern also matches below a slash
+
+
+REPLACE_REFS = "refs/replace/"
+BRANCH_LIST_OPTS = {"-l", "--list", "--contains", "--no-contains", "--merged", "--no-merged", "--points-at", "--with",
+                    "--without", "--show-current", "--edit-description", "--unset-upstream", "-u",
+                    "--set-upstream-to"}  # fmt: skip
+
+
+def _hits_main_ref(root, ref):
+    """True when writing `ref` (a refspec destination, a branch or a ref name) could write `refs/heads/<main>`,
+    `refs/remotes/origin/<main>` or a replace ref (0026 S20, review round 2 M-8). A short name is read every way git
+    may complete it (`main`, `heads/main`, `origin/main`), case-folded (one loose ref file on a case-insensitive
+    filesystem); a `*` pattern counts when it can match one of them."""
+    main = config(root)["main_branch"]
+    mains = (f"refs/heads/{main}".casefold(), f"refs/remotes/origin/{main}".casefold())
+    r = ref.lstrip("+").casefold()
+    forms = {r} if r.startswith("refs/") else {r, f"refs/{r}", f"refs/heads/{r}", f"refs/remotes/{r}"}
+    for f in forms:
+        if "*" not in f:
+            if f in mains or f.startswith(REPLACE_REFS):
+                return True
+            continue
+        pat = re.compile(".*".join(re.escape(part) for part in f.split("*")), re.S)
+        pre = f.split("*", 1)[0]
+        if any(pat.fullmatch(m) for m in mains) or REPLACE_REFS.startswith(pre) or pre.startswith(REPLACE_REFS):
+            return True
+    return False
+
+
+def _git_flags(rest):
+    """The options of a subcommand's words, a short cluster split into its letters (`-fq` → `-f`, `-q`), up to `--`."""
+    flags = set()
+    for a in rest:
+        if a in ("--", "--end-of-options"):
+            break
+        if a.startswith("--"):
+            flags.add(a.split("=", 1)[0])
+        elif a.startswith("-") and len(a) > 1:
+            flags |= {f"-{ch}" for ch in a[1:]}
+    return flags
+
+
+def _long_is(word, full):
+    """True if word spells the long option `full`, or a prefix of it git reads as it (the caller knows it unique)."""
+    name = word.split("=", 1)[0]
+    return name == full or (len(name) > 3 and full.startswith(name))
+
+
+def _worktree_branch(rest):
+    """The branch `git worktree add` creates (0026 S21, review round 3 R3-1): `-b|-B <name>`, or, with neither,
+    no `--detach` and no commit (or `--orphan`), the one git names after the new directory (`add ../main`). None if
+    it creates none. A prefix of `--orphan` or `--detach` is read as git reads it."""
+    ops, vals = _git_operands("worktree", rest)
+    if ops[:1] != ["add"]:
+        return None
+    for o in ("-b", "-B"):
+        if o in vals:
+            return vals[o]
+    words = [a for a in rest if a.startswith("--")]
+    if any(_long_is(a, "--detach") for a in words) or len(ops) < 2:
+        return None
+    if len(ops) == 2 or any(_long_is(a, "--orphan") for a in words):
+        return os.path.basename(ops[1].rstrip("/")) or None
+    return None
+
+
+def _ref_destinations(sub, rest, args=(), current=None):
+    """(refs a git command writes, why it can't be inspected) for the commands that can write a main ref or a replace
+    ref (0026 S20): `update-ref`/`symbolic-ref` (their ref), `branch` (create, `-f`, `-m|-M|-c|-C`: the new name;
+    since S21 `-d|-D` too: the names it deletes), `switch -c|-C`/`checkout -b|-B` and `worktree add` (the new branch),
+    and the destinations of `fetch`/`push` refspecs (with `--refmap` and `-c remote.*.fetch`; since S21
+    `-c remote.*.push` for a push and `-c remote.*.fetch` for `remote update`). `fetch --stdin` reads its refspecs
+    from input. Since S27: the old name of `branch -m|-M|--move` (`current()`, HEAD's branch, when only the new name
+    is given), the branch `stash branch <name>` creates, and the branch `worktree add <dir> <branch>` checks out."""
+    ops, vals = _git_operands(sub, rest)
+    if sub == "stash":
+        return (ops[1:2] if ops[:1] == ["branch"] else []), None
+    if sub in ("update-ref", "symbolic-ref"):
+        return (ops[:1] if len(ops) >= 2 or any(a in ("-d", "--delete") for a in rest) else []), None
+    if sub in ("switch", "checkout"):
+        return [vals[o] for o in NEW_BRANCH_OPTS if o in vals], None
+    if sub == "worktree":
+        branch = _worktree_branch(rest)
+        if branch:
+            return [branch], None
+        detached = any(_long_is(a, "--detach") for a in rest if a.startswith("--")) or "-d" in _git_flags(rest)
+        checked_out = ops[:1] == ["add"] and len(ops) >= 3 and not detached  # a commit there moves that branch
+        return (ops[2:3] if checked_out else []), None
+    if sub == "branch":
+        flags = _git_flags(rest)
+        if flags & {"-d", "-D", "--delete"}:
+            return ops, None  # deleting main lets a later command create it anew (0026 S21)
+        if flags & BRANCH_LIST_OPTS or not ops:
+            return [], None
+        if flags & {"-m", "-M", "--move"}:  # a rename deletes its old name (0026 S27, review round 4 R4-1)
+            old = ops[:1] if len(ops) >= 2 else [current() or ""] if current else []
+            return [o for o in old if o] + ops[-1:], None
+        if flags & {"-c", "-C", "--copy"}:
+            return ops[-1:], None
+        return ops[:1], None
+    configured = {"fetch": "fetch", "push": "push", "remote": "fetch"}
+    if sub not in configured or sub == "remote" and ops[:1] != ["update"]:
+        return [], None
+    if sub == "fetch" and "--stdin" in rest:
+        return [], "`git fetch --stdin` reads its refspecs from input, so their destinations can't be inspected"
+    multi = sub == "remote" or sub == "fetch" and any(a in ("--all", "--multiple") for a in rest)
+    specs = [] if multi else ops[1:]
+    specs += [a.split("=", 1)[1] for a in rest if a.startswith("--refmap=")]
+    specs += [rest[i + 1] for i, a in enumerate(rest[:-1]) if a == "--refmap"]
+    key = re.compile(rf"^remote\.[^=]+\.{configured[sub]}=", re.I)
+    specs += [args[i + 1].split("=", 1)[1] for i, a in enumerate(args[:-1]) if a == "-c" and key.match(args[i + 1])]
+    return [s.split(":", 1)[1] for s in specs if ":" in s and not s.startswith("^")], None
+
+
+REMOTE_REFSPEC_KEY_RE = re.compile(r"^(remote\..+\.(fetch|push|mirror)|rebase\.updaterefs)$", re.I)  # S21, S27
+REF_WRITERS = {  # write refs they name nowhere on the command line (0026 S21, review round 3 R3-1)
+    "send-pack": "pushes refs into the repository it names, `.` included",
+    "receive-pack": "updates this repository's refs from what it reads on input",
+    "fast-import": "writes the refs its input stream names",
+}
+
+
+def _refspecs_unseen(sub, rest, args):
+    """Why a git command is refused for moving refs through refspecs that aren't on its command line (0026 S21,
+    review round 3 R3-1): a `git config` write of `remote.*.fetch|push|mirror` (a later plain `git fetch`/`git push`
+    follows it into any ref), `git remote add --mirror[=fetch|push]` (it writes `+refs/*:refs/*`), `-c
+    remote.*.mirror` on a push, and the plumbing that writes refs named on its input. None if fine."""
+    if sub in REF_WRITERS:
+        return f"`git {sub}` {REF_WRITERS[sub]}, so their destinations can't be inspected"
+    if sub == "config":
+        write, words, _files = _git_config_write(_norm_git_config(rest))
+        if write and words and REMOTE_REFSPEC_KEY_RE.match(words[0]):
+            return (
+                f"`git config` writes '{words[0]}', a remote's refspecs or mirror setting or a rebase's ref updates: "
+                "a later plain `git fetch`, `git push` or `git rebase` follows it into any ref, main's and "
+                "refs/replace/ included, unseen on its command line"
+            )
+    if sub == "remote" and rest[:1] == ["add"] and any(_long_is(a, "--mirror") for a in rest if a.startswith("--")):
+        return "`git remote add --mirror` sets the refspec `+refs/*:refs/*`, so a later fetch can rewrite main's refs"
+    if sub == "push" and any(
+        a == "-c" and re.match(r"^remote\.[^=]+\.mirror(=|$)", args[i + 1], re.I) for i, a in enumerate(args[:-1])
+    ):
+        return "`-c remote.*.mirror` makes a push mirror every ref, so its destinations can't be inspected"
+    return None
+
+
+FALSE_WORDS = {"false", "no", "off", "0"}
+CONFIG_ENV_UNREAD_RE = re.compile(  # keys the guard reads in `-c` (0026 S27): their `--config-env` value is unread
+    rf"^(remote\..+|branch\..+|url\..+|rebase\.updaterefs|{GIT_RUNS_KEYS})$", re.I
+)
+
+
+def _update_refs(sub, rest, args):
+    """Why a rebase is refused for updating the branches inside what it rewrites (0026 S27, review round 4 R4-1c):
+    `--update-refs` (any prefix git reads as it, whatever follows it) or `-c rebase.updateRefs` not false moves every
+    branch, main's included, that points into the rebased commits. None if fine."""
+    if sub not in ("rebase", "pull"):
+        return None
+    if sub == "rebase" and any(_long_is(a, "--update-refs") for a in rest if a.startswith("--")):
+        return "`git rebase --update-refs` moves every branch that points into the rebased commits, main's included"
+    for i, a in enumerate(args[:-1]):
+        key, eq, value = args[i + 1].partition("=")
+        if a == "-c" and key.lower() == "rebase.updaterefs" and (not eq or value.lower() not in FALSE_WORDS):
+            return f"`-c {args[i + 1]}` makes a rebase move every branch that points into the rebased commits"
+    return None
+
+
+def _main_ref_write(sub, rest, root, args=()):
+    """Why a git command is refused for writing a main ref or a replace ref (G-FILE-06, 0026 S20, review round 2 M-8):
+    main is trusted by the commit `refs/heads/<main>` and `refs/remotes/origin/<main>` point to, and a replace ref
+    changes what any object reads as, so the agent writes neither. `git replace` is refused but for its read forms
+    (bare, `-l`/`--list`, `--format`). None if fine."""
+    if sub == "replace":
+        flags = _git_flags(rest)
+        ops = _git_operands(sub, rest)[0]
+        reads = {"-l", "--list", "--format"}
+        if flags <= reads and (not ops or flags & {"-l", "--list"}):
+            return None
+        return "`git replace` writes a ref under refs/replace/, which changes what an object reads as"
+    why = _refspecs_unseen(sub, rest, args)
+    if why:
+        return why
+    dests, why = _ref_destinations(sub, rest, args, lambda: current_branch(root))
+    if why:
+        return why
+    hit = next((d for d in dests if _hits_main_ref(root, d)), None)
+    if hit is None:
+        return None
+    main = config(root)["main_branch"]
+    if "refs/replace" in hit.casefold() or hit.casefold().startswith("replace/"):
+        return f"`git {sub}` writes '{hit}' under refs/replace/, which changes what an object reads as"
+    flags = _git_flags(rest) if sub == "branch" else set()
+    renamed = flags & {"-m", "-M", "--move"} and dests.index(hit) < len(dests) - 1  # the old name (0026 S27)
+    if flags & {"-d", "-D", "--delete"} or renamed:  # 0026 S21
+        return (
+            f"`git branch` {'renames away, so deletes,' if renamed else 'deletes'} '{hit}' (refs/heads/{main} or "
+            f"refs/remotes/origin/{main}): main is trusted by the commit those refs point to, and without it a later "
+            "command can create main at another commit"
+        )
+    what = (
+        "`git stash branch` creates the branch"
+        if sub == "stash"
+        else ("`git worktree add` creates the branch" if _worktree_branch(rest) else "`git worktree add` checks out")
+        if sub == "worktree"
+        else f"`git {sub}` writes"
+    )
+    return (
+        f"{what} '{hit}' (refs/heads/{main} or refs/remotes/origin/{main}), and main is trusted by the "
+        "commit those refs point to"
+    )
+
+
+def _deletes_branches(sub, rest, root):
+    """True for a `git branch -d|-D|--delete <names>` that deletes local branches other than main and does nothing
+    else (0026 S15, review round 1 M-1): it moves no ref a later main target resolves to, so after it a target spelled
+    as a main ref that resolves to main's commit is still trusted. Anything else in it counts as a moved ref."""
+    if sub != "branch" or not any(a in ("-d", "-D", "--delete") or re.match(r"^-[dDfq]*[dD][dDfq]*$", a) for a in rest):
+        return False
+    names = [a for a in rest if not a.startswith("-")]
+    opts = [a for a in rest if a.startswith("-")]
+    if not names or not all(a in ("--delete", "--force", "--quiet") or re.match(r"^-[dDfq]+$", a) for a in opts):
+        return False
+    main = config(root)["main_branch"].casefold()
+    return not any(n.casefold() in (main, f"refs/heads/{main}") for n in names)
+
+
+def _is_path(root, op, cwd):
+    """True if op names an existing path, or a tracked one (a file deleted on disk), from where git runs."""
+    if os.path.lexists(Path(cwd) / Path(op).expanduser()):
+        return True
+    rel = _rel(root, op, cwd)
+    if rel is None:
+        return False
+    return bool(_git_bounded(root, "ls-files", "-z", "--", rel or ".", word=op, strict=True))
+
+
+def _head_target(sub, rest, root, cwd):
+    """(target, why, paths, sha) for a switch/checkout/reset that moves HEAD, the index or the tree to another commit;
+    all None for its path forms (judged as today) and for no move. A target the guard can't resolve is `why`. `paths`
+    limits the move to a pathspec (read from git's cwd): `-p` with a revision, `reset <rev> <paths>` (0026 S11). A bare
+    trailing `--` is git's ref form, not a path form (review round 1 H-1). `sha` is the commit git moves to: `switch`
+    and `checkout <branch>` read `refs/heads/<name>` first, as git does, so a tag can't stand in for a branch (S15)."""
+    none = None, None, None, None
+    if any(a.startswith("--pathspec-from-file") for a in rest):
+        return none  # the path form
+    patch = sub != "switch" and any(a in ("-p", "--patch") for a in rest)
+    paths, dashdash = None, "--" in rest
+    if dashdash:
+        rest, paths = rest[: rest.index("--")], rest[rest.index("--") + 1 :] or None
+        if paths and not (sub == "reset" or patch):
+            return none  # `checkout [<rev>] -- <paths>`: judged by the tree checks
+    ops, vals = _git_operands(sub, ["@{-1}" if a == "-" else a for a in rest])
+    new = next((k for k in NEW_BRANCH_OPTS if k in vals), None)
+    if new and not ops:  # a new branch at HEAD; `switch --orphan` empties the tree, `checkout --orphan` keeps it
+        return (EMPTY_TREE, None, None, EMPTY_TREE) if sub == "switch" and new == "--orphan" else none
+    if not ops:
+        return none  # `git reset`, `git checkout`, `git reset -- <paths>`: HEAD
+    if not paths and not new and len(ops) > 1 and sub != "switch":
+        if sub != "reset" and not patch:
+            return none  # `checkout <rev> <paths>`
+        paths = ops[1:]  # `reset <rev> <paths>`, `checkout -p <rev> <paths>` (or a path list: not a commit below)
+    op = ops[0]
+    if paths and op in ("HEAD", "@"):
+        return none  # from HEAD: no other revision
+    sha = None
+    if sub != "reset" and not new and not paths and "@{" not in op:  # `switch x`, `checkout x`: the branch first
+        sha = _git_bounded(root, "rev-parse", "-q", "--verify", f"refs/heads/{op}^{{commit}}", word=op)
+    if sha is None:
+        sha = _git_bounded(root, "rev-parse", "-q", "--verify", f"{op}^{{commit}}", word=op)
+    if sha is not None:
+        return op, None, paths, sha  # non-strict: a miss is None, a timeout raises
+    if not new and sub != "switch" and (paths and not dashdash or not paths and _is_path(root, op, cwd)):
+        return none  # a path list, or an existing or tracked path
+    if not new and sub != "reset":  # git's DWIM: `checkout x` with only `<remote>/x`
+        out = _git_bounded(
+            root, "for-each-ref", "--format=%(refname) %(objectname)", f"refs/remotes/*/{op}", word=op, strict=True
+        )
+        refs = (out or "").splitlines()
+        if len(refs) == 1:
+            ref, _sep, sha = refs[0].partition(" ")
+            return ref, None, paths, sha
+    return None, f"`git {sub} {op}` can't be inspected (unknown ref: fetch it first)", None, None
+
+
+FORCE_CREATE_OPTS = ("-B", "-C", "--force-create")
+
+
+def _force_resets_branch(sub, rest, root):
+    """True for `switch -C|--force-create <name>` or `checkout -B <name>` with no start point when `<name>` already
+    exists: git resets that branch to HEAD, so a later segment can't trust what it resolved to before the command ran
+    (0026 S16, review round 2 N-1). `-c`/`-b` refuse an existing branch, so they move nothing. A non-strict probe of
+    `refs/heads/<name>`: a missing branch is False, a timeout raises (`_git_bounded`)."""
+    if sub not in ("switch", "checkout"):
+        return False
+    ops, vals = _git_operands(sub, rest[: rest.index("--")] if "--" in rest else rest)
+    name = next((vals[k] for k in FORCE_CREATE_OPTS if k in vals), None)
+    if not name or ops:
+        return False  # not a force-create, or one with a start point (`_head_target` inspects it)
+    return _git_bounded(root, "rev-parse", "-q", "--verify", f"refs/heads/{name}", word=name) is not None
+
+
+def _listed_commits(ops, lookup):
+    """The commits a cherry-pick or revert lists (ranges through `rev-list`, else each operand), or None if one
+    doesn't resolve. `lookup(*args)` runs git: `machine.git` for cherry-pick (0027's), `_git_bounded` for revert."""
+    if any(".." in o or o.startswith("^") for o in ops):
+        listed = lookup("rev-list", *ops)
+        return listed.split() if listed else None
+    commits = [lookup("rev-parse", "-q", "--verify", f"{o}^{{commit}}") for o in ops]
+    return None if None in commits else commits
+
+
+def _incoming_revert(rest, root, refs_moved):
+    """Why a `git revert` is refused (G-FILE-06, 0026 R-2): a reverted commit's change touches human-owned config or a
+    protected path. No commit is trusted as "from main" (resolved question 1). Lookups are bounded and fail closed."""
+    if any(a in ("--abort", "--continue", "--skip", "--quit") for a in rest):
+        return None
+    if "--stdin" in rest:
+        return "`git revert --stdin` reads its commits from input, so they can't be inspected"
+    ops, vals = _git_operands("revert", rest)
+    if refs_moved:
+        return "an earlier part of this command moves a ref, so `git revert` can't be inspected before it runs"
+    mainline = vals.get("-m") or vals.get("--mainline") or "1"
+    commits = _listed_commits(ops, lambda *a: _git_bounded(root, *a, word=" ".join(ops)[:80] or "revert"))
+    if not commits:
+        return "`git revert` can't be inspected (unknown commit: fetch it first)"
+    for c in commits:
+        parents = (_git_bounded(root, "rev-list", "--parents", "-n", "1", c, word=c, strict=True) or "").split()[1:]
+        if parents:
+            base = f"{c}^{mainline}" if len(parents) > 1 else f"{c}^"
+            out = _git_bounded(root, "diff", "-z", "--name-only", "--no-renames", base, c, "--", word=c, strict=True)
+        else:  # a root commit
+            out = _git_bounded(root, "show", "-z", "--name-only", "--no-renames", "--format=", c, word=c, strict=True)
+        hit = _incoming_problem(root, [p for p in (out or "").split("\0") if p])
+        if hit:
+            return f"`git revert {c[:10]}` would bring in '{hit}', which is human-owned or protected"
+    return None
+
+
+def _ref_move(sub, rest, root):
+    """(moves, new, why) for `git symbolic-ref` / `git update-ref` (0026 R-2, resolved question 8): `moves` when it
+    repoints HEAD or the branch HEAD names (`symbolic-ref -q HEAD`, a non-strict probe: detached, only HEAD counts),
+    `new` the commit-ish HEAD would then be. `update-ref --stdin` can't be inspected (`why`). The `-d` forms delete a
+    ref and bring nothing in: a Known gap, they pass. Any other ref passes (a later switch to it is inspected)."""
+    if sub not in ("symbolic-ref", "update-ref"):
+        return False, None, None
+    if sub == "update-ref" and "--stdin" in rest:
+        return True, None, "`git update-ref --stdin` reads its updates from input, so they can't be inspected"
+    if any(a in ("-d", "--delete") for a in rest):
+        return False, None, None
+    ops, _vals = _git_operands(sub, rest)
+    if len(ops) < 2:
+        return False, None, None  # the read forms: `symbolic-ref [-q] [--short] HEAD`
+    if ops[0] not in ("HEAD", "@"):
+        branch = _git_bounded(root, "symbolic-ref", "-q", "HEAD", word=ops[0])
+        if not branch or ops[0] != branch:
+            return False, None, None
+    return True, ops[1], None
+
+
+def _ref_writes(sub, rest):
+    """True for a `symbolic-ref`/`update-ref` that writes or deletes some ref (not a read form): the segments after
+    it can't trust what a ref resolved to before the command ran (0026 S15)."""
+    if "--stdin" in rest or any(a in ("-d", "--delete") for a in rest):
+        return True
+    return len(_git_operands(sub, rest)[0]) >= 2
+
+
+def _moves_head(sub, rest, root):
+    """True for the HEAD-moving `symbolic-ref` and `update-ref` forms: locked in states 1-3 (0026 spec correction 1)."""
+    return _ref_move(sub, rest, root)[0]
+
+
+def _incoming_head(sub, rest, root, refs_moved, cwd=None, moved=None):
+    """Why a switch, checkout <branch>, reset <ref>, revert, `symbolic-ref HEAD <ref>` or `update-ref` of HEAD is
+    refused (G-FILE-06, 0026 R-2): the commit it moves HEAD, the index or the tree to (or the reverted change) changes
+    human-owned config or a protected path (lockfiles included, as for merges), and it doesn't resolve to main's commit
+    (a revert never counts as main). `--soft`, `--mixed`, `--keep`, `--merge` and `--hard` all count. An unresolvable
+    target is refused; a failed or timed-out lookup is G-FAIL-03 (`_git_bounded`). None if fine. `moved` (a list)
+    gets True when this segment moves HEAD or writes a ref, so the segments after it can't be inspected (0026 S15:
+    not for a path form, a bare reset or checkout, or a new branch at HEAD; a force-create of an existing branch
+    counts, S16)."""
+    mark = moved.append if moved is not None else (lambda _x: None)
+    if sub == "revert":
+        mark(True)
+        return _incoming_revert(rest, root, refs_moved)
+    if sub in ("symbolic-ref", "update-ref"):
+        if _ref_writes(sub, rest):
+            mark(True)
+        moves, new, why = _ref_move(sub, rest, root)
+        if why or not moves:
+            return why
+        target, paths = new, None
+        sha = _git_bounded(root, "rev-parse", "-q", "--verify", f"{new}^{{commit}}", word=new)
+        if sha is None:
+            target, why = None, f"`git {sub} {new}` can't be inspected (unknown ref: fetch it first)"
+    elif sub in ("switch", "checkout", "reset"):
+        target, why, paths, sha = _head_target(sub, rest, root, cwd or root)
+        if target is not None or why or _force_resets_branch(sub, rest, root):
+            mark(True)
+    else:
+        return None
+    if refs_moved and (target or why):
+        if (  # only branches other than main were deleted: a main ref still resolves as it did (0026 S15, M-1)
+            refs_moved == REFS_DELETED
+            and not why
+            and target in _main_refs(root)
+            and sha in _main_commits(root, target)
+        ):
+            return None
+        return f"an earlier part of this command moves a ref, so `git {sub}` can't be inspected before it runs"
+    if why or target is None:
+        return why
+    out = _git_bounded(  # a pathspec is read from git's cwd; the names come back relative to the top
+        cwd or root if paths else root,
+        "diff",
+        "-z",
+        "--name-only",
+        "--no-renames",
+        "HEAD",
+        sha,  # the commit git moves to, not the name: a tag `main` resolves before the branch (0026 S15)
+        "--",
+        *(paths or ()),
+        word=target,
+        strict=True,
+    )
+    hit = _incoming_problem(root, [p for p in (out or "").split("\0") if p])
+    if not hit or sha in _main_commits(root, target):  # main, by its commit (0026 S15, review round 1 M-3)
+        return None
+    shown = "--orphan" if target == EMPTY_TREE else target
+    return f"`git {sub} {shown}` would bring in '{hit}', which is human-owned or protected"
+
+
+def _incoming_git(sub, rest, root, on_main, args=(), refs_moved=False, cwd=None, moved=None):
     """Why a stash pop/apply, merge, rebase, cherry-pick or pull is refused (G-FILE-06): it would bring in
     human-owned config or a protected path from somewhere a human didn't merge. The main branch (and origin/<main>)
-    is trusted; intent folders (approval commits) always pass. Every operand is inspected. None if fine."""
+    is trusted when the name resolves to its commit (0026 S15); intent folders (approval commits) always pass. Every
+    operand is inspected. None if fine. A HEAD mover (switch, checkout, reset, …) is judged by `_incoming_head`
+    (0026 R-2), which reports into `moved`."""
+    if sub in HEAD_MOVERS:
+        return _incoming_head(sub, rest, root, refs_moved, cwd, moved)
     main = config(root)["main_branch"]
-    trusted = {main, f"origin/{main}", f"refs/heads/{main}", f"refs/remotes/origin/{main}"}
+    trusted = _main_refs(root)
     if any(a in ("--abort", "--continue", "--skip", "--quit") for a in rest):
         return None
     if sub not in ("pull", "stash", "merge", "rebase", "cherry-pick"):
@@ -1811,8 +2639,10 @@ def _incoming_git(sub, rest, root, on_main, args=(), refs_moved=False):
                 return None  # no upstream: git refuses on its own
             refs = ["@{u}"]
         for n, ref in enumerate(refs):
-            if ref in trusted:
-                continue
+            if ref in trusted:  # by the commit it resolves to, not the name: a tag `main` comes first (0026 S15)
+                sha = _git_bounded(root, "rev-parse", "-q", "--verify", f"{ref}^{{commit}}", word=ref)
+                if sha is not None and sha in _main_commits(root, ref):
+                    continue
             paths = _git_paths(root, "diff", "-z", "--name-only", f"HEAD...{ref}")
             if paths is not None and sub == "rebase" and n == 1:  # `rebase <upstream> <branch>` checks out <branch>
                 more = _git_paths(root, "diff", "-z", "--name-only", "HEAD", ref)
@@ -1827,12 +2657,7 @@ def _incoming_git(sub, rest, root, on_main, args=(), refs_moved=False):
         if "--stdin" in rest:
             return "`git cherry-pick --stdin` reads its commits from input, so they can't be inspected"
         mainline = vals.get("-m") or vals.get("--mainline") or "1"
-        if any(".." in o or o.startswith("^") for o in ops):
-            listed = git(root, "rev-list", *ops)
-            commits = listed.split() if listed else None
-        else:
-            commits = [git(root, "rev-parse", "-q", "--verify", f"{o}^{{commit}}") for o in ops]
-            commits = None if None in commits else commits
+        commits = _listed_commits(ops, lambda *a: git(root, *a))
         if commits is None:
             return "`git cherry-pick` can't be inspected (unknown commit: fetch it first)"
         for c in commits:
@@ -1872,9 +2697,10 @@ GIT_CONFIG_VALUE_OPTS = {"-f", "--file", "--blob", "--type", "--default", "--com
 GIT_CONFIG_SUB_WRITES = {"set", "unset", "rename-section", "remove-section", "edit"}
 
 
-def _git_config_writes_signing(rest, cwd, root):
-    """`git config …` that sets or removes a key able to run code or change signing, or writes a file under
-    `.git/` (`-f .git/config`). Reads stay allowed. Knows the `git config set|unset|get` subcommand form."""
+def _git_config_write(rest):
+    """(writes, its words, its files) of a `git config …` whose options `_norm_git_config` spelled out: writes is
+    True when it sets or removes a key (`--add`, `--unset`, `set|unset …`, `key value`); words starts at the key.
+    Knows the `git config set|unset|get` subcommand form."""
     opts, words, files, i = [], [], [], 0
     while i < len(rest):
         a = rest[i]
@@ -1891,11 +2717,19 @@ def _git_config_writes_signing(rest, cwd, root):
     if words and words[0] in GIT_CONFIG_SUB_WRITES:
         write, words = True, words[1:]
     elif words and words[0] in ("get", "list"):
-        return False
+        return False, words[1:], files
     if not write and any(o in GIT_CONFIG_READS for o in opts):
+        return False, words, files
+    return write or len(words) >= 2, words, files  # `git config key value`
+
+
+def _git_config_writes_signing(rest, cwd, root):
+    """`git config …` that sets or removes a key able to run code or change signing, or writes a file under
+    `.git/` (`-f .git/config`). Reads stay allowed."""
+    write, words, files = _git_config_write(rest)
+    if not write:
         return False
-    write = write or len(words) >= 2  # `git config key value`
-    in_git_dir = any((r := _rel(root, f, cwd)) is not None and (r == ".git" or r.startswith(".git/")) for f in files)
+    in_git_dir = any((r := _rel(root, f, cwd)) is not None and _in_git_dir(r) for f in files)
     if write and (in_git_dir or (not words and not files)):  # `git config -e` / `git config edit` opens .git/config
         return True
     return write and bool(words) and bool(SIGNING_CONFIG_RE.match(words[0]))
@@ -1936,7 +2770,7 @@ def _toolchain_path(p, root):
     homebin = _realpath(str(Path.home() / "bin"))
     dirs = _writable_path_dirs() + [homebin]
     return any(
-        glob_hit(q, globs(root, "toolchain-paths")) or any(q == d or q.startswith(d + "/") for d in dirs)
+        glob_hit(q, globs(root, "toolchain-paths")) or any(q == d or q.startswith(d.rstrip("/") + "/") for d in dirs)
         for q in probes
     )
 
@@ -1945,15 +2779,24 @@ WHOLE_TREE_RE = re.compile(r"^(\.|\./|:/.*|:\(.*|.*[*?\[].*)$")
 
 
 def _rewrites_tree_from_rev(sub, rest):
-    """`git checkout <rev> -- .` / `git restore -s <rev> ':/'`: older versions of everything, protected files included."""
+    """`git checkout <rev> -- .` / `git restore -s <rev> ':/'` / `git reset <rev> .`: older versions of everything,
+    protected files included. `git restore -p -s <rev>` with no path is the whole tree; `reset` from HEAD (`git reset
+    HEAD .`, unstaging) isn't another revision (0026 S11)."""
     if sub == "restore":
         rev = any(
             a in ("-s", "--source") or a.startswith("--source=") or (a.startswith("-s") and len(a) > 2) for a in rest
         )
-    elif sub == "checkout" and "--" in rest:
-        rev = any(not a.startswith("-") for a in rest[: rest.index("--")])
-    elif sub == "checkout":  # `git checkout HEAD~1 .`: a rev, then paths
+        if rev and any(a in ("-p", "--patch") for a in rest):
+            values = {i + 1 for i, a in enumerate(rest) if a in ("-s", "--source")}
+            if all(a.startswith("-") or i in values for i, a in enumerate(rest)):
+                return True
+    elif sub in ("checkout", "reset") and "--" in rest:
+        before = [a for a in rest[: rest.index("--")] if not a.startswith("-")]
+        rev = bool(before) and (sub == "checkout" or before[0] not in ("HEAD", "@"))
+    elif sub in ("checkout", "reset"):  # `git checkout HEAD~1 .`: a rev, then paths
         operands = [a for a in rest if not a.startswith("-")]
+        if sub == "reset" and operands[:1] in (["HEAD"], ["@"]):
+            return False
         return len(operands) >= 2 and any(WHOLE_TREE_RE.match(p) for p in operands[1:])
     else:
         return False
@@ -1972,6 +2815,47 @@ def _in_plugin(target, cwd, root):
         return True
     except ValueError:
         return False
+
+
+def _write_safety_problem(t, words, cwd, root, gates):
+    """The checks a write target gets in every repo, before the gated ones: the installed plugin (G-TOOL-02) and,
+    outside the repo or in a repo without gates, secret material (G-SEC-01) and what runs when the human approves
+    (G-TOOL-04). Shared by the shell write targets and `checkout-index --prefix` (0026 S13). Returns (the block
+    message or None, the target's repo-relative path or None)."""
+    if _in_plugin(t, cwd, root):
+        return (
+            _block(
+                "G-TOOL-02",
+                f"`{' '.join(words)[:80]}` writes into the installed plugin ({t}).",
+                "the plugin's code is what the human runs to approve; change it through its own repo.",
+            ),
+            None,
+        )
+    rel = _rel(root, t, cwd)
+    if rel is not None and gates:  # inside an initialized repo: the gated checks name it
+        return None, rel
+    p = Path(t).expanduser()  # outside the repo: never secret material, nor what runs inside the human's approval
+    p = p if p.is_absolute() else Path(cwd) / p
+    if glob_hit_ci(str(p), globs(root, "secret-paths")) and not _secret_template(p.name):
+        return (
+            _block(
+                "G-SEC-01",
+                f"'{p}' is secret material; shell writes count too.",
+                "ask the human to change credentials themselves.",
+            ),
+            rel,
+        )
+    if _toolchain_path(p, root) or _holds_toolchain(p, root):
+        return (
+            _block(
+                "G-TOOL-04",
+                f"'{p}' is part of what runs when the human approves (PATH, shell "
+                "startup, git config, installed plugins).",
+                "ask the human to change it themselves.",
+            ),
+            rel,
+        )
+    return None, rel
 
 
 DELETERS = {"rm", "rmdir", "unlink", "shred"}
@@ -2015,9 +2899,9 @@ def delete_targets(words):
     if (name == "cp" and any(a in ("-l", "--link") or re.match(r"^-[a-zA-Z]*l", a) for a in args)) or (
         name == "ln" and not any(re.match(r"^-[a-zA-Z]*s", a) or a == "--symbolic" for a in args)
     ):
-        return ops[:-1] if not _target_directory(args) else ops
+        return ops[:-1] if not (_target_directory(args, name) or _main_target_directory(args)) else ops
     if name == "mv":
-        return ops if _target_directory(args) else ops[:-1]
+        return ops if (_target_directory(args, name) or _main_target_directory(args)) else ops[:-1]
     if name == "rsync":
         rops = _rsync_operands(args)
         linkdest = [a.split("=", 1)[1] for a in args if a.startswith("--link-dest=")] + [
@@ -2171,6 +3055,18 @@ def _find_name_filters(args):
 GIT_FAILED = "a failed git lookup"
 
 
+PATHSPEC_ENV = ("GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS")
+
+
+def _git_env():
+    """The environment of the guard's own git (0026 S20, review round 2 M-8 and LOW): objects are read as they are, not
+    through replace refs (`GIT_NO_REPLACE_OBJECTS=1`), and the pathspec-reading variables are dropped, so the guard's
+    `:(icase)` pathspecs are read as magic whatever the hook's environment holds."""
+    env = {k: v for k, v in os.environ.items() if k not in PATHSPEC_ENV}
+    env["GIT_NO_REPLACE_OBJECTS"] = "1"
+    return env
+
+
 def _git_bounded(root, *args, word="git", strict=False):
     """stdout of `git args` in root under the call's deadline (0025 R-1): the time left is git's timeout (10 s outside a
     call, as machine.git), and running out raises ScanBounded naming `word`. Any other failure is None, machine.git's
@@ -2181,7 +3077,7 @@ def _git_bounded(root, *args, word="git", strict=False):
     if left <= 0:
         raise errors.ScanBounded(word, secret_scan.TIME_LIMIT)
     try:
-        r = subprocess.run([GIT, *args], cwd=root, capture_output=True, text=True, timeout=left)
+        r = subprocess.run([GIT, *args], cwd=root, capture_output=True, text=True, timeout=left, env=_git_env())
     except subprocess.TimeoutExpired:
         raise errors.ScanBounded(word, secret_scan.TIME_LIMIT) from None
     except OSError:
@@ -2197,11 +3093,11 @@ def _protected_files_under(root, rel):
     """Existing protected files (protected-paths globs) and git-tracked protected or secret files under rel. Every
     listing is bounded (0025 R-1): a glob by the walker, its literal prefix by one tree walk (65,536 entries, no
     2,000-directory cut), git by the call's deadline."""
-    prefix = "" if rel in ("", ".") else rel.rstrip("/") + "/"
+    prefix = "" if rel in ("", ".") else rel.rstrip("/").casefold() + "/"  # folded (0026 R-4)
     pglobs, sglobs = globs(root, "protected-paths"), globs(root, "secret-paths")
     found = set()
     for g, why in pglobs:
-        if not (g.startswith(prefix) or not prefix):
+        if not (g.casefold().startswith(prefix) or not prefix):
             continue
         full = str(Path(root) / g)
         if not GLOB_CHARS.search(g):
@@ -2218,16 +3114,19 @@ def _protected_files_under(root, rel):
         if lit and base.is_dir():  # a bash-style * crosses /: walk the literal prefix
             for r, is_dir in secret_scan._tree(base, None, _deadline(), word=g):
                 rel_f = f"{lit}/{r}"
-                if glob_hit(rel_f, flat) and (not is_dir or "**" in g):
+                if glob_hit_ci(rel_f, flat) and (not is_dir or "**" in g):
                     found.add(rel_f)
         elif not lit and "**" in g:  # `**/x`: glob's `**` at any depth, from the root (0025 S11), as glob(recursive)
             for r, _is_dir in secret_scan._tree(Path(root), None, _deadline(), word=g, globbing=True):
-                if glob_hit(r, flat):
+                if glob_hit_ci(r, flat):
                     found.add(r)
     for f in filter(
-        None, (_git_bounded(root, "ls-files", "-z", "--", rel or ".", word=rel or ".", strict=True) or "").split("\0")
+        None,
+        (
+            _git_bounded(root, "ls-files", "-z", "--", ICASE + (rel or "."), word=rel or ".", strict=True) or ""
+        ).split("\0"),
     ):
-        if glob_hit(f, pglobs) or (not _secret_template(f) and glob_hit(f, sglobs)):
+        if glob_hit_ci(f, pglobs) or (not _secret_template(f) and glob_hit_ci(f, sglobs)):
             found.add(f)
     return sorted(found)
 
@@ -2257,16 +3156,20 @@ def _find_hits_protected(args, cwd, root):
     return None
 
 
-def _via_links(target, cwd, links):
-    """target rewritten through a symlink made earlier in the same command (`ln -s .github q && rm -rf q/x`)."""
+def _via_links_all(target, cwd, links):
+    """target as written, plus its rewrite through every destination of every symlink made earlier in the same
+    command that it is under (`ln -s .github q && rm -rf q/x`). `links` maps a link to the set of every destination
+    given to it in the command (chains resolved when it was made), so no later link can hide an earlier one: each
+    candidate is judged (0026 S33, R8-1, R8-4)."""
     if not links:
-        return target
+        return [target]
+    out = [target]
     t = os.path.normpath(str(Path(target) if Path(target).is_absolute() else Path(cwd) / target))
-    for name, dest in links.items():
+    trail = "/" if target.endswith("/") else ""
+    for name, dests in links.items():
         if t == name or t.startswith(name + "/"):
-            rewritten = dest + t[len(name) :]
-            return rewritten + ("/" if target.endswith("/") else "")
-    return target
+            out += [dest + t[len(name) :] + trail for dest in sorted(dests)]
+    return list(dict.fromkeys(out))
 
 
 def _dir_rel(root, target, cwd):
@@ -2293,33 +3196,33 @@ def _dir_rel(root, target, cwd):
 SUBSTITUTED_LIMIT = f"{MAX_COMMAND_BYTES:,} bytes of substituted variables"
 PATHSPEC_MAGIC_RE = re.compile(r"[*?\[]|^:")
 LS_FILES_CHUNK = secret_scan.SCAN_ENTRIES  # one glob's expansion fits in one lookup (0025 S4)
+ICASE = ":(icase)"  # git's case-insensitive pathspec magic, before every tracked-file lookup's path (0026 R-4)
 LS_FILES_BYTES = 65536  # and its pathspecs in 64 KB, far under ARG_MAX (0025 S11: E2BIG was read as nothing tracked)
 
 
 def _tracked_under(root, rels):
-    """{rel: the tracked files under it, in git's order} for directory rels, from one `git ls-files` per 1,024 of them
-    under the call's deadline (0025 R-1). A rel with pathspec magic is looked up alone, as before."""
+    """{rel: the tracked files under it, in casefolded order} for directory rels, from one `git ls-files` per 1,024 of
+    them under the call's deadline (0025 R-1). A rel with pathspec magic is looked up alone, as before. Each rel is an
+    `:(icase)` pathspec and owns the files whose folded name is under its folded name (0026 R-4)."""
     import bisect
 
     plain = sorted({r for r in rels if not PATHSPEC_MAGIC_RE.search(r)})
     out, chunks = {}, []
     for r in plain:  # at most 1,024 rels and 65,536 bytes of them per call, far under ARG_MAX (0025 S11)
-        size = len(r.encode("utf-8", "surrogateescape")) + 1
+        size = len(ICASE) + len(r.encode("utf-8", "surrogateescape")) + 1
         if not chunks or len(chunks[-1][0]) >= LS_FILES_CHUNK or chunks[-1][1] + size > LS_FILES_BYTES:
             chunks.append(([], 0))
         chunks[-1] = (chunks[-1][0] + [r], chunks[-1][1] + size)
-    for chunk, _size in chunks:
-        files = [
-            f
-            for f in (_git_bounded(root, "ls-files", "-z", "--", *chunk, word=chunk[0], strict=True) or "").split("\0")
-            if f
-        ]
-        files.sort()  # code point order is UTF-8 byte order, git's
+    for chunk, _size in chunks:  # `:(icase)` (0026 R-4): `.GITHUB` holds the tracked `.github/…` files
+        listing = _git_bounded(root, "ls-files", "-z", "--", *(ICASE + r for r in chunk), word=chunk[0], strict=True)
+        files = sorted((f.casefold(), f) for f in (listing or "").split("\0") if f)  # attributed by the folded name
+        keys = [k for k, _f in files]
         for r in chunk:
-            lo, hi = bisect.bisect_left(files, r + "/"), bisect.bisect_left(files, r + "0")  # "0" follows "/"
-            out[r] = files[lo:hi]
+            folded = r.casefold()
+            lo, hi = bisect.bisect_left(keys, folded + "/"), bisect.bisect_left(keys, folded + "0")  # "0" follows "/"
+            out[r] = [f for _k, f in files[lo:hi]]
     for r in set(rels) - set(plain):
-        found = _git_bounded(root, "ls-files", "-z", "--", r, word=r, strict=True) or ""
+        found = _git_bounded(root, "ls-files", "-z", "--", ICASE + r, word=r, strict=True) or ""
         out[r] = [f for f in found.split("\0") if f]
     return out
 
@@ -2332,32 +3235,562 @@ def _contains_protected(root, target, cwd, tracked=None):
     why, rel = _dir_rel(root, target, cwd)
     if why or rel is None:
         return why
-    prefix = rel.rstrip("/") + "/"
+    prefix = rel.rstrip("/").casefold() + "/"  # folded (0026 R-4): `.GitHub/` holds `.github/workflows/…`
     pglobs, sglobs = globs(root, "protected-paths"), globs(root, "secret-paths")
-    hit = next((g for g, _ in pglobs if g.startswith(prefix)), None)
+    hit = next((g for g, _ in pglobs if g.casefold().startswith(prefix)), None)
     if hit:
         return f"'{rel}' contains a protected path ({hit})"
     if tracked is not None and rel in tracked:
         files = tracked[rel]
     else:
-        files = (_git_bounded(root, "ls-files", "-z", "--", rel, word=rel, strict=True) or "").split("\0")
+        files = (_git_bounded(root, "ls-files", "-z", "--", ICASE + rel, word=rel, strict=True) or "").split("\0")
     for f in filter(None, files):
-        if glob_hit(f, pglobs):
+        if glob_hit_ci(f, pglobs):
             return f"'{rel}' contains the protected file '{f}'"
-        if not _secret_template(f) and glob_hit(f, sglobs):
+        if not _secret_template(f) and glob_hit_ci(f, sglobs):
             return f"'{rel}' contains the tracked secret '{f}'"
     return None
 
 
-def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=True):
+PLUMBING = {"update-index", "checkout-index", "read-tree", "hash-object"}  # 0026 R-1
+
+
+def _short_flags(a, letter):
+    """`a` is a short-option cluster (`-fa`, not `--all`) that holds `letter`."""
+    return a.startswith("-") and not a.startswith("--") and letter in a[1:]
+
+
+def _git_top(gcwd):
+    """The work-tree top git finds from `gcwd`: the nearest directory, lexically upward, holding `.git` (a directory
+    or a worktree's file); `gcwd` itself when there is none (0026 S18)."""
+    d = Path(os.path.normpath(str(gcwd)))
+    for c in (d, *d.parents):
+        if (c / ".git").exists():
+            return c
+    return d
+
+
+def _index_path(word, gcwd, top):
+    """`word` as git reads a path argument: from git's directory `gcwd`, as a path relative to the work-tree top
+    (lexical, as git's own prefixing is). A word starting with `~` or `$` is left as it is (0026 S18)."""
+    if word.startswith(("~", "$")):
+        return word
+    full = os.path.normpath(os.path.join(str(gcwd), word))
+    return os.path.relpath(full, str(top))
+
+
+def _checkout_index_args(rest):
+    """(prefix, names, whole, opaque) of a `checkout-index` command line."""
+    prefix, names, whole, opaque, i = "", [], False, False, 0
+    while i < len(rest):
+        a = rest[i]
+        if a == "--":
+            names.extend(rest[i + 1 :])
+            break
+        if a in ("--prefix", "--stage") and i + 1 < len(rest):
+            prefix = rest[i + 1] if a == "--prefix" else prefix
+            i += 2
+            continue
+        if a.startswith("--prefix="):
+            prefix = a.split("=", 1)[1]
+        elif a == "--stdin":
+            opaque = True
+        elif a == "--all" or _short_flags(a, "a"):
+            whole = True
+        elif not a.startswith("-"):
+            names.append(a)
+        i += 1
+    return prefix, names, whole, opaque
+
+
+def _prefix_dir(prefix):
+    """The directory an unnamed `checkout-index --prefix` write (`-a`, `--stdin`) lands in, relative to the work-tree
+    top: the prefix up to its last `/` (`.` when it has none, `/` for a root-level one); None for no prefix, which
+    writes inside the work tree. It is judged as `<dir>/*` (anything under it, with no glob expansion: secret
+    material, a toolchain directory) and as the directory itself (home, or a directory above a toolchain one)
+    (0026 S18, N-6)."""
+    if not prefix:
+        return None
+    return (prefix[: prefix.rfind("/")] or "/") if "/" in prefix else "."
+
+
+def _plumbing_targets(sub, rest, gcwd=".", top=None):
+    """(paths, whole, opaque) a plumbing command stages or writes (0026 R-1): the paths it names, relative to the
+    work-tree top `top` (or absolute) as git reads them (0026 S18): `update-index`/`hash-object` path arguments from
+    git's directory `gcwd`, `--cacheinfo` paths from the top, and a `checkout-index` name from `gcwd` to its index
+    path, written to `<prefix><index path>` from the top. `whole` when it writes any path of the index or tree
+    (`checkout-index -a`, `read-tree -u`, `update-index -g`), `opaque` when it reads its paths from input
+    (`--stdin`, `--index-info`, `--stdin-paths`). A read-only form (`--refresh`, `hash-object` without `-w`,
+    `read-tree` without `-u`) names nothing."""
+    top = gcwd if top is None else top
+    paths, whole, opaque = [], False, False
+    if sub == "read-tree":
+        return [], any(a == "-u" or _short_flags(a, "u") for a in rest if a != "--"), False
+    if sub == "hash-object":
+        write, i = False, 0
+        while i < len(rest):
+            a = rest[i]
+            if a in ("-t", "--path"):
+                i += 2
+                continue
+            if a in ("--stdin", "--stdin-paths"):
+                opaque = True
+            elif a == "--":
+                paths.extend(rest[i + 1 :])
+                break
+            elif a.startswith("-") and not a.startswith("--") and not a.startswith("-t"):
+                write |= "w" in a[1:]
+            elif not a.startswith("-"):
+                paths.append(a)
+            i += 1
+        paths = [_index_path(w, gcwd, top) for w in paths]
+        return (paths, False, opaque) if write else ([], False, False)
+    if sub == "checkout-index":
+        prefix, names, whole, opaque = _checkout_index_args(rest)
+        return [prefix + _index_path(n, gcwd, top) for n in names], whole, opaque
+    i = 0  # update-index: a path argument is read from git's directory, a `--cacheinfo` path from the top
+    while i < len(rest):
+        a = rest[i]
+        if a == "--":
+            paths.extend(_index_path(w, gcwd, top) for w in rest[i + 1 :])
+            break
+        if a == "--index-version":
+            i += 2
+            continue
+        if a in ("--stdin", "--index-info"):
+            opaque = True
+        elif a in ("-g", "--again"):
+            whole = True
+        elif a == "--cacheinfo" or a.startswith("--cacheinfo="):
+            value = a.split("=", 1)[1] if "=" in a else (rest[i + 1] if i + 1 < len(rest) else "")
+            if value.count(",") >= 2:  # <mode>,<sha>,<path>
+                paths.append(value.split(",", 2)[2])
+                i += 1 if "=" in a else 2
+            else:  # the old form: <mode> <sha> <path>
+                paths.extend(rest[i + 3 : i + 4])
+                i += 4
+            continue
+        elif not a.startswith("-"):
+            paths.append(_index_path(a, gcwd, top))
+        i += 1
+    return paths, whole, opaque
+
+
+def _substituted(sub, rest):
+    """A writing plumbing command (`update-index`, `checkout-index`, `hash-object -w`) one of whose words holds a
+    command substitution: the tokenizer cuts a word at `$(` (leaving a word that ends in `$`), keeps a quoted
+    `"$(…)"` whole and leaves a backtick in the word, so the path git gets can't be read (0026 S24, R3-4)."""
+    if sub == "hash-object":
+        if not any(_short_flags(a, "w") for a in rest):
+            return False
+    elif sub not in ("update-index", "checkout-index"):
+        return False
+    return any(a.endswith("$") or "$(" in a or "`" in a for a in rest)
+
+
+def _tree_write_problem(sub, rels, root, verb=None):
+    """The block for a git command that writes or stages `rels` (repo-relative), else None: an artifact or engine
+    file → G-ART-08, a protected path or a directory above one → G-FILE-03. The porcelain (`GIT_TREE_WRITERS`) keeps
+    its messages (verb None); plumbing passes its own verb (0026 R-1)."""
+    hit = next((r for r in rels if _aiops_protected(r)), None)
+    if hit:
+        return _block(
+            "G-ART-08",
+            f"`git {sub}` on '{hit}' would {verb or 'delete or rewrite'} an artifact outside the gate guard.",
+            "edit artifacts with the Edit/Write tools; ask the human to remove one.",
+        )
+    pglobs = globs(root, "protected-paths")
+    prot = next(
+        (
+            r
+            for r in rels
+            if glob_hit_ci(r, pglobs)
+            or any(g.casefold().startswith(r.rstrip("/").casefold() + "/") for g, _ in pglobs)
+        ),
+        None,
+    )  # a directory
+    if prot:
+        return _block(
+            "G-FILE-03",
+            f"`git {sub}` would {verb or 'rewrite'} '{prot}', a protected path.",
+            "propose the change in chat; a human edits protected files.",
+        )
+    return None
+
+
+# 0026 S28 (review round 4 R4-4): git path words the guard can't read as a path. The tokenizer drops quotes, so a
+# word's glob may be the shell's (it expands to files that exist) or git's own pathspec glob (`*` crosses `/` and
+# matches a leading dot): both are judged as git's, a superset of the shell's.
+GLOB_STAR, GLOB_ANY = 0, 1  # tokens of a glob; any other token is a (casefolded) literal character
+UNREAD_WORD_RE = re.compile(r"\$\{|\$\(|`|\$$")  # `${x:-…}`, a substitution, a word the tokenizer cut at `$(`
+PATH_WORD_VALUE_OPTS = {"stash": {"-m", "--message"}, "restore": {"-s", "--source"}, "clean": {"-e", "--exclude"}}
+ARTIFACT_PROBES = (".aiops", ".aiops/config.json", ".aiops/config/x", ".aiops/state/x", ".aiops/install-state.json") + tuple(
+    f".aiops/0000-x/{a}" for a in ("intent.md", "spec.md", "plan.md", "review.md")
+)
+AIOPS_LISTING_ENTRIES = 4096  # the `.aiops` tree's names read as probes
+
+
+def _glob_tokens(pattern):
+    """A git glob's tokens, casefolded: `*` (runs of it one), `?`, a bracket expression read as any one character (a
+    superset), a backslash escaping the next character, and literal characters."""
+    p, out, i = pattern.casefold(), [], 0
+    while i < len(p):
+        c = p[i]
+        if c == "\\" and i + 1 < len(p):
+            out.append(p[i + 1])
+            i += 2
+            continue
+        if c == "*":
+            if not out or out[-1] != GLOB_STAR:
+                out.append(GLOB_STAR)
+        elif c == "?":
+            out.append(GLOB_ANY)
+        elif c == "[" and p.find("]", i + 2) > 0:
+            out.append(GLOB_ANY)
+            i = p.find("]", i + 2)
+        else:
+            out.append(c)
+        i += 1
+    return out
+
+
+def _glob_states(tokens, text):
+    """The token positions alive after the glob reads `text` (casefolded); `len(tokens)` among them is a full match."""
+
+    def close(states):
+        out, stack = set(states), list(states)
+        while stack:
+            k = stack.pop()
+            if k < len(tokens) and tokens[k] == GLOB_STAR and k + 1 not in out:
+                out.add(k + 1)
+                stack.append(k + 1)
+        return out
+
+    states = close({0})
+    for ch in text.casefold():
+        nxt = set()
+        for k in states:
+            if k < len(tokens):
+                t = tokens[k]
+                if t == GLOB_STAR:
+                    nxt.add(k)
+                elif t == GLOB_ANY or t == ch:
+                    nxt.add(k + 1)
+        states = close(nxt)
+        if not states:
+            break
+    return states
+
+
+def _aiops_names(root):
+    """The repo-relative names in the `.aiops` tree on disk, bounded (AIOPS_LISTING_ENTRIES, the call's deadline)."""
+    out, stack = [], [Path(root) / ".aiops"]
+    while stack:
+        d = stack.pop()
+        try:
+            entries = list(os.scandir(d))
+        except OSError:
+            continue
+        for e in entries:
+            secret_scan._check_time(_deadline(), ".aiops")
+            if len(out) >= AIOPS_LISTING_ENTRIES:
+                raise errors.ScanBounded(".aiops", f"{AIOPS_LISTING_ENTRIES:,} .aiops entries")
+            rel = os.path.relpath(e.path, root).replace(os.sep, "/")
+            out.append(rel)
+            if e.is_dir(follow_symlinks=False):
+                stack.append(Path(e.path))
+    return out
+
+
+def _glob_reach(root, pattern):
+    """A guarded path (an artifact, engine state or config, a protected path) the git glob `pattern` (repo-relative)
+    could match, else None. A pattern that starts with a literal is read against each guarded tree's literal prefix
+    (`.aiop?/…` reaches `.aiops`); every pattern is also matched against probe names (the `.aiops` tree on disk, an
+    intent's artifact names, each protected glob with its wildcards filled) and against the tracked files git lists
+    for it."""
+    tokens = _glob_tokens(pattern)
+    pglobs = globs(root, "protected-paths")
+    if not tokens:
+        return "the whole tree"
+    if tokens[0] not in (GLOB_STAR, GLOB_ANY):
+        for g in [".aiops"] + [re.split(r"[*?\[]", g, maxsplit=1)[0] for g, _ in pglobs]:
+            if g and _glob_states(tokens, g):
+                return g
+    probes = list(ARTIFACT_PROBES) + [re.sub(r"[*?]", "x", re.sub(r"\[[^\]]*\]", "x", g)) for g, _ in pglobs]
+    for probe in probes + _aiops_names(root):
+        secret_scan._check_time(_deadline(), pattern)
+        if len(tokens) in _glob_states(tokens, probe):
+            return probe
+    listing = _git_bounded(root, "ls-files", "-z", "--", ":(top,icase)" + pattern, word=pattern, strict=True)
+    for f in filter(None, (listing or "").split("\0")):
+        if _aiops_protected(f) or glob_hit_ci(f, pglobs):
+            return f
+    return None
+
+
+def _pathspec_magic(word):
+    """(from the top, an exclusion, the pattern) of a git pathspec: `:/x`, `:!x`, `:(top,glob)x`; magic makes git
+    read the pattern as a glob (or a literal), which the guard reads as a glob either way."""
+    if not word.startswith(":"):
+        return False, False, word
+    if word.startswith(":("):
+        end = word.find(")")
+        if end < 0:
+            return True, False, word[2:]
+        magic = {m.split(":", 1)[0].strip() for m in word[2:end].split(",")}
+        return "top" in magic, "exclude" in magic, word[end + 1 :]
+    i, top, excl = 1, False, False
+    while i < len(word) and word[i] in "/!^":
+        top, excl = top or word[i] == "/", excl or word[i] in "!^"
+        i += 1
+    return top, excl, word[i + 1 :] if word[i : i + 1] == ":" else word[i:]
+
+
+GIT_READS = {  # subcommands that write neither the tree, the index nor a ref (`-C $(…)` keeps today's decision)
+    "status", "log", "diff", "show", "rev-parse", "ls-files", "ls-tree", "cat-file", "describe", "shortlog", "blame",
+    "grep", "rev-list", "name-rev", "for-each-ref", "show-ref", "merge-base", "help", "version",
+}  # fmt: skip
+
+
+def _git_dir_unread(args):
+    """The `-C`, `--work-tree` or `--git-dir` value (before the subcommand) the guard can't read as a directory: a
+    substitution or `${…}` (0026 S28, R4-4), else None."""
+    i = 0
+    while i < len(args):
+        a, value = args[i], None
+        if a in ("-C", "--work-tree", "--git-dir") and i + 1 < len(args):
+            value, i = args[i + 1], i + 2
+        elif a.startswith(("--work-tree=", "--git-dir=")):
+            value, i = a.split("=", 1)[1], i + 1
+        elif a in ("-c", "--config-env"):
+            i += 2
+            continue
+        elif a.startswith("-"):
+            i += 1
+            continue
+        else:
+            return None
+        if UNREAD_WORD_RE.search(value):
+            return value
+    return None
+
+
+def _unexpanded_problem(sub, words, root, verb=None, links=None):
+    """The block for a git command that writes the tree or the index (0026 S28, R4-4) when one of its path words
+    `words` ([(word, the directory git reads it from)]) can't be read as a path: `${…}` or a substitution, or a brace
+    list, glob or pathspec magic that could reach a guarded path. A brace list is expanded as bash does; each
+    literal alternative is judged as a named path, each glob by `_glob_reach`; each alternative also through every
+    destination of a link made in the command (`links`; `--prefix={r,q}/` after `ln -s .aiops q`, 0026 S35). Else
+    None."""
+    for word, base in words:
+        if UNREAD_WORD_RE.search(word):
+            return _block(
+                "G-ART-08",
+                f"`git {sub}` names '{word[:80]}', a path the guard can't expand (a variable's default or a "
+                "substitution), so it could stage or write `.aiops/` or a protected path.",
+                "name the path literally.",
+            )
+        top, excl, pattern = _pathspec_magic(word)
+        if excl or not (pattern != word or BRACE_RE.search(word) or GLOB_CHARS.search(word)):
+            continue
+        alts = _braces(pattern, deadline=_deadline(), name=word)
+        for alt in [v for a in alts for v in _via_links_all(a, root if top else base, links or {})]:
+            rel = _rel(root, alt, root if top else base)
+            if rel is None:
+                continue
+            if pattern == word and not GLOB_CHARS.search(alt):  # a literal alternative of a brace list
+                msg = _tree_write_problem(sub, [rel], root, verb)
+                if msg:
+                    return msg
+                continue
+            hit = _glob_reach(root, "" if rel == "." else rel)
+            if hit:
+                return _block(
+                    "G-ART-08",
+                    f"`git {sub}` names '{word[:80]}', a path the guard can't expand, and git could match "
+                    f"'{hit}' with it (an artifact, engine state or a protected path).",
+                    "name the path literally (outside .aiops/ and protected paths).",
+                )
+    return None
+
+
+DEVICE_RE = re.compile(r"/dev/(?:null|stdout|stderr|stdin|tty|fd/[0-9]+)")
+
+
+def _device(p):
+    """A standard device path, compared as written: `/dev/null`, `/dev/stdout`, `/dev/stderr`, `/dev/stdin`,
+    `/dev/tty`, `/dev/fd/N`. Any other `/dev/…` word (`/dev/..$HOME/bin`, `/dev/shm/x`) is judged as a path
+    (0026 S38, R13-3)."""
+    return bool(DEVICE_RE.fullmatch(p))
+
+
+FD_DEVICE_RE = re.compile(r"/dev/(?:stdout|stderr|stdin|fd/[0-9]+)")
+
+
+def _dev_proc_target(t, cwd):
+    """How a write target reaches a descriptor or /proc (0026 S40, R15-1), read as written: joined to the tracked cwd
+    when relative, repeated slashes collapsed, `.` and `..` folded one component at a time, no file system call.
+    None: it never passes through `/dev/fd`, `/dev/std…` or `/proc` (judged as any target). "fd": it is exactly
+    `/dev/stdin`, `/dev/stdout`, `/dev/stderr` or `/dev/fd/<digits>` as written (S39's rule). "refuse": any other
+    form that passes through one of them at any step (`/dev//stdin`, relative `fd/3` after `cd /dev`, `/dev/fd/$fd`,
+    `/dev/fd/3/../x`, `/proc/self/cwd/x`): what it reaches depends on the shell's descriptors or process."""
+    full = t if t.startswith("/") else f"{cwd}/{t}"
+    stack, hit = [], False
+    for part in re.sub(r"/+", "/", full).split("/"):
+        if part in ("", "."):
+            continue
+        if part == "..":
+            stack = stack[:-1]
+            continue
+        stack.append(part)
+        if stack[0] == "proc" or (
+            stack[0] == "dev" and len(stack) > 1 and (stack[1] == "fd" or stack[1].startswith("std"))
+        ):
+            hit = True
+    if not hit:
+        return None
+    return "fd" if FD_DEVICE_RE.fullmatch(t) else "refuse"
+
+
+def _opens_fd_from_file(cmd):
+    """The command text opens a descriptor from a file: a `<` or `<>` token in any reading (`< f`, `3< f`, `exec 3< f`,
+    `3<> f`); not a heredoc, a here-string `<<<`, a duplication `<&` or a process substitution `<(`. Every such token
+    counts, in `[[ ]]`, `(( ))` and comments too: S40's filter hid real ones (0026 S39, S41: R14-1, R16-1)."""
+    return any(t in ("<", "<>") for t in tokenize(cmd))
+
+
+def _exact_operand(o):
+    """The operand names a file itself, as written: no trailing `/`, no `.` or `..` component but a leading `./`
+    (`q`, `./q`, `d/q`; not `q/`, `q/.`, `q/../q`), so the kernel can't follow a link inside it (0026 S38, R13-2)."""
+    parts = o.split("/")
+    if parts[:1] == ["."]:
+        parts = parts[1:]
+    return bool(parts) and parts[-1] != "" and not any(x in (".", "..") for x in parts)
+
+
+def _sed_inplace(name, args):
+    """`sed`/`gsed` edit in place: `-i` in a short cluster, or `--in-place` or a prefix of it of 3 characters or
+    more (`--i`, `--in`, `--in-pl=.bak`; GNU takes any unique prefix). 0026 S38 (R13-8)."""
+    return name in ("sed", "gsed") and any(
+        re.match(r"^-[a-zA-Z]*i", a) or (len(a.split("=", 1)[0]) >= 3 and "--in-place".startswith(a.split("=", 1)[0]))
+        for a in args
+    )
+
+
+def _ln_symbolic(args):
+    """`ln` makes a symbolic link: `-s` in a short cluster, or `--symbolic` or a prefix of it of 4 characters or more
+    (`--sy`, `--sym`, …; GNU accepts any unique prefix). 0026 S37 (R12-7)."""
+    return any(re.match(r"^-[a-zA-Z]*s", a) or (len(a) >= 4 and "--symbolic".startswith(a)) for a in args)
+
+
+def _segment_write(words, redirs, cwd, git_dirs=()):
+    """The first thing a segment writes, as the guard reads it, for the symlink-command rule (0026 S37): a redirect
+    (not to a standard device), a `GIT_WORK_TREE=`/`GIT_DIR=` directory (`git_dirs`, 0026 S38), a write or delete
+    target, an extract directory (`tar -x`, `unzip`), or an in-place editor run (`sed -i`, `sed --in`, `perl -i`,
+    `awk -i inplace`), whether its file exists or not. Else None."""
+    for r in list(redirs) + list(git_dirs):
+        if not _device(r):
+            return r
+    if not words:
+        return None
+    name, args = Path(words[0]).name, words[1:]
+    for w in write_targets(words, cwd) + delete_targets(words) + _extract_dirs(name, args):
+        if not _device(w):
+            return w
+    if name == "unzip" and not any(a in ("-l", "-t", "-v", "-Z", "-p", "-z") for a in args):
+        return " ".join(words)[:80]
+    if (
+        _sed_inplace(name, args)
+        or (name == "perl" and any(re.match(r"^-[anlpswtTuU0]*i", a) for a in args))
+        or (name in ("awk", "gawk") and (_awk_inplace(args) or any(_awk_inplace_value(a) for a in args)))
+    ):  # any `inplace` argument, as at ddb4f6a, for the symlink rule (0026 S40, R15-2)
+        return " ".join(words)[:80]
+    return None
+
+
+def _judge_targets(targets, words, cwd, root, gates, locked, reason, st, made=None):
+    """The block for a segment's write targets (already expanded and taken through the link map), else None: the
+    safety checks in every repo, then `.git/`, `.aiops/`, protected, secret and lock checks where the gates run.
+    Shared by every segment and, since 0026 S37 (R12-6), by the redirects of `cd`/`pushd`/`popd` and of a
+    nested-command segment."""
+    for t in targets:
+        secret_scan._check_time(_deadline(), t)  # per target, after its walk (0025 S10)
+        how = _dev_proc_target(t, cwd)  # before any resolving: not in the guard's own process (0026 S40, R15-1)
+        if how == "refuse":  # in every repo
+            return _block(
+                "G-FAIL-05",
+                f"'{t[:80]}' is reached through the shell's descriptors or /proc, so what it writes can't be told.",
+                "write to the file by its name.",
+            )
+        if how == "fd" and made is not None and made.get("fd_dev") is None:
+            made["fd_dev"] = t  # judged at the top level against a descriptor opened from a file (0026 S39)
+        if _device(t):  # a standard device only, as written (0026 S38, R13-3)
+            continue
+        msg, rel = _write_safety_problem(t, words, cwd, root, gates)
+        if msg:
+            return msg
+        if rel is None or not gates:  # outside the repo, or an uninitialized repo: the safety checks are all
+            continue
+        if _in_git_dir(rel):
+            return _block(
+                "G-TOOL-03",
+                f"shell writes to '{rel}' (git config, hooks) can hijack signing.",
+                "use git commands; ask the human for config or hook changes.",
+            )
+        if _aiops_protected(rel):
+            return _block(
+                "G-ART-05",
+                f"shell writes to '{rel}' bypass the gate guard.",
+                "edit artifacts with the Edit/Write tools; engine state changes go through `sdlc`.",
+            )
+        prot_hit = glob_hit_ci(rel, globs(root, "protected-paths"))
+        hit = prot_hit or (not _secret_template(rel) and glob_hit_ci(rel, globs(root, "secret-paths")))
+        if prot_hit:
+            return _block(
+                "G-FILE-01",
+                f"'{rel}' is protected ({hit[1] or hit[0]}); shell writes count too.",
+                "propose the change in chat; a human edits protected files.",
+            )
+        if hit:
+            return _block(
+                "G-SEC-02",
+                f"'{rel}' is secret material ({hit[1] or hit[0]}); shell writes count too.",
+                "use .env.example for names; ask the human to change real secrets.",
+            )
+        if locked and _code_paths(root, [rel]):
+            return _block("G-LOCK-02", f"`{' '.join(words)[:80]}` writes '{rel}': {reason}.", lock_procedure(st))
+    return None
+
+
+def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=True, links=None, made=None):
     """The first block for cmd, else None. gates=False (a repo without .aiops/) runs only the safety checks: writes
     into the installed plugin, writes outside the repo to secrets or the approval toolchain, `git config --global`
-    of signing keys, and nesting."""
+    of signing keys, and nesting. `links` is the same-command link map, shared with every nested reading so it
+    sees the outer links and adds its own (0026 S35, R10-2); a new reading (`RESET`) starts it afresh. `made` records
+    whether the command makes a symlink, its one `ln -s` invocation and link names, and the first other write the
+    guard reads; shared with every nested reading and never reset, a symlink plus a write is refused at the top
+    level when nothing else blocks (0026 S37)."""
     assigned = {}
-    dirstack, links, written, refs_moved, sticky_config_env, opaque = [], {}, set(), False, False, False
-    tar_env, seen_segment = False, False
+    dirstack, written, refs_moved, sticky_config_env, opaque = [], set(), False, False, False
+    links = {} if links is None else links
+    made = {"symlink": False, "ln": None, "names": set(), "writes": None} if made is None else made
+    made.setdefault("fd_in", False)
+    made.setdefault("fd_dev", None)
+
+    def note(what):  # the first write the guard reads, for the symlink-command rule (0026 S37)
+        if what is not None and made["writes"] is None:
+            made["writes"] = what
+
+    tar_env, seen_segment, head_moved, refs_deleted = False, False, False, False
+    replace_env = False  # GIT_REPLACE_REF_BASE, in this segment or an earlier one (0026 S20)
+    config_vars = ""  # the first GIT_CONFIG_* variable set, in this segment or an earlier one (0026 S27)
     start_cwd = cwd
-    for words, redirs in scoped_segments(tokenize(PWD_RE.sub(lambda _m: shlex.quote(str(cwd)), cmd))):
+    tokens = tokenize(PWD_RE.sub(lambda _m: shlex.quote(str(cwd)), cmd))
+    made["fd_in"] = made["fd_in"] or _opens_fd_from_file(cmd)  # in any reading (0026 S39, S40)
+    exported_git = []  # GIT_WORK_TREE=/GIT_DIR= exported in an earlier segment (0026 S39, R14-2)
+    for words, redirs in scoped_segments(tokens):
+        refs_moved |= head_moved  # a switch, checkout or reset in an earlier segment moved HEAD (0026 S2)
+        head_moved = False  # set again only by a segment that moves one (0026 S15)
         if redirs is None:  # subshell scopes are not applied: cd and assignments persist, as on main (a `)`
             if words == RESET:  # bash keeps inside a word fooled every scoped reading; 0005 review round 9).
                 cwd, dirstack, assigned, links = start_cwd, [], {}, {}  # A new reading starts afresh: state that
@@ -2385,8 +3818,10 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
             return out
 
         words, redirs = ([substituted(w) for w in ws] for ws in (words, redirs))
-        extra_targets, prior_written = [], set(written)  # only earlier segments count for time of check
+        extra_targets, git_dirs, prior_written = [], [], set(written)  # only earlier segments count for time of check
         seg_tar_env = any(w.startswith("TAR_OPTIONS=") for w in words)
+        replace_env |= any(w.startswith("GIT_REPLACE_REF_BASE=") for w in words)
+        config_vars = config_vars or next((m[1] for m in map(GIT_CONFIG_VARS_RE.match, words) if m), "")
         for w in words:  # GIT_EDITOR=… git commit: the variable runs a command
             m = re.match(
                 r"^(GIT_EDITOR|GIT_SEQUENCE_EDITOR|GIT_PAGER|GIT_SSH_COMMAND|GIT_EXTERNAL_DIFF|GIT_ASKPASS|"
@@ -2394,18 +3829,56 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                 w,
             )
             if m:
-                msg = _check_command(m.group(2), cwd, root, locked, reason, st, on_main, depth + 1, gates)
+                msg = _check_command(m.group(2), cwd, root, locked, reason, st, on_main, depth + 1, gates, links=links, made=made)
                 if msg:
                     return msg
             if w.startswith("GIT_WORK_TREE="):
                 extra_targets.append(w.split("=", 1)[1] + "/")
+            if w.startswith(("GIT_WORK_TREE=", "GIT_DIR=")):
+                git_dirs.append(w.split("=", 1)[1])  # writes, for the symlink-command rule (0026 S38, R13-1)
         bare = [w for w in (words[1:] if words[:1] and words[0] in DECLARERS else words) if not w.startswith("-")]
         if bare and not redirs and all(ASSIGN_RE.match(w) for w in bare):  # `d=.aiops; rm -rf $d`
             assigned.update(w.split("=", 1) for w in bare)
             tar_env |= any(w.startswith("TAR_OPTIONS=") for w in bare)
             sticky_config_env |= any(GIT_CONFIG_ENV_RE.match(w) for w in bare)  # `export GIT_CONFIG=…; git config`
+            if words[0] == "export" or (
+                words[0] in ("declare", "typeset") and any(re.match(r"^-[a-zA-Z]*x", w) for w in words[1:])
+            ):
+                exported_git += [w.split("=", 1)[1] for w in bare if w.startswith(("GIT_WORK_TREE=", "GIT_DIR="))]
             continue
         words = _strip_prefix(words)
+        if exported_git and words and Path(words[0]).name == "git":  # as if they were its prefix (0026 S39)
+            git_dirs += exported_git
+            extra_targets += [v + "/" for v in exported_git]
+        if not (words and Path(words[0]).name == "ln" and _ln_symbolic(words[1:])):  # the ln itself: below
+            rm_link = (  # `rm q`/`unlink q`: only exact link names as written, not recursive, no redirect (0026 S37,
+                bool(words)  # S38)
+                and not git_dirs
+                and Path(words[0]).name in ("rm", "unlink")
+                and not any(not _device(r) for r in redirs)
+                and not any(a in ("-r", "-R", "--recursive") or re.match(r"^-[a-zA-Z]*[rR]", a) for a in words[1:])
+                and bool(delete_targets(words))
+                and all(
+                    _exact_operand(o) and os.path.normpath(str(cwd / o)) in made["names"]
+                    for o in delete_targets(words)
+                )
+            )
+            if not rm_link:
+                note(_segment_write(words, redirs, cwd, git_dirs))
+        if words and words[0] in ("cd", "pushd", "popd") and redirs:  # judged in the old directory (0026 S37, R12-6)
+            msg = _judge_targets(
+                [e for t in redirs for v in _via_links_all(t, cwd, links) for e in _expand(v, cwd)],
+                words,
+                cwd,
+                root,
+                gates,
+                locked,
+                reason,
+                st,
+                made,
+            )
+            if msg:
+                return msg
         if words and words[0] in ("cd", "pushd"):
             dest = next((a for a in words[1:] if not a.startswith("-")), "~")
             if len(os.fsencode(str(cwd))) + 1 + len(os.fsencode(dest)) >= PATH_BYTES:  # before the join (0025 S16)
@@ -2418,29 +3891,67 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
             cwd = dirstack.pop() if dirstack else cwd
             continue
         pending_links = {}
-        if (
-            words
-            and Path(words[0]).name == "ln"
-            and any(re.match(r"^-[a-zA-Z]*s", a) or a == "--symbolic" for a in words[1:])
-        ):
-            tdir = _target_directory(words[1:])
-            lops = [a for a in words[1:] if not a.startswith("-") and a not in tdir]
-            pairs = (
-                [(src, os.path.join(tdir[0], Path(src).name)) for src in lops]
-                if tdir
-                else ([(lops[0], lops[-1] if len(lops) > 1 else Path(lops[0]).name)] if lops else [])
+        if words and Path(words[0]).name == "ln" and _ln_symbolic(words[1:]):
+            pairs = []
+            for tdir in (_target_directory(words[1:], "ln"), _main_target_directory(words[1:])):  # 0026 S32: both
+                lops = [a for a in words[1:] if not a.startswith("-") and a not in tdir]
+                pairs += (
+                    [(src, os.path.join(tdir[0], Path(src).name)) for src in lops]
+                    if tdir
+                    else ([(lops[0], lops[-1] if len(lops) > 1 else Path(lops[0]).name)] if lops else [])
+                )
+            pairs = list(dict.fromkeys(pairs))
+            relative = any(  # -r/--relative: a relative source is read from the current directory (0026 S35, R10-3)
+                re.match(r"^-[a-zA-Z]*r", a) or (len(a) > 2 and "--relative".startswith(a)) for a in words[1:]
             )
+            direct = {}
             for src, name in pairs:  # registered after this segment's own write checks
                 link = os.path.normpath(str(cwd / name))
                 src = os.path.expanduser(src)
-                dest = src if os.path.isabs(src) else os.path.join(os.path.dirname(link), src)  # relative to the link
-                pending_links[link] = _via_links(os.path.normpath(dest), cwd, links).rstrip("/")  # chains
+                dests = (
+                    [src]
+                    if os.path.isabs(src)
+                    else [os.path.join(os.path.dirname(link), src)]  # relative to the link
+                    + ([os.path.join(str(cwd), src)] if relative else [])  # both: the reading only adds
+                )
+                direct.setdefault(link, set()).add(os.path.normpath(dests[0]))
+                for dest in dests:
+                    for d in _via_links_all(os.path.normpath(dest), cwd, links):  # chains: every candidate
+                        pending_links.setdefault(link, set()).add(d.rstrip("/"))
+            made["symlink"] = True  # 0026 S37: the command's one `ln -s` invocation, by its words
+            relink = not (_target_directory(words[1:], "ln") or _main_target_directory(words[1:])) and any(
+                a in ("--no-dereference", "--no-target-directory") or re.match(r"^-[a-zA-Z]*[nT]", a) for a in words[1:]
+            )
+            if made["ln"] in (None, tuple(words)):
+                made["ln"] = tuple(words)
+                made["names"] |= set(direct)
+            elif not (  # `ln -sfn x q` remakes q: not a write; the name as written only (0026 S38, R13-2)
+                relink
+                and direct
+                and set(direct) <= made["names"]
+                and all(_exact_operand(a) for a in [a for a in words[1:] if not a.startswith("-")][-1:])
+            ):
+                note(next(iter(sorted(direct)), "ln"))
+            note(next((r for r in redirs if not _device(r)), None))
+            note(git_dirs[0] if git_dirs else None)
+            two = next((k for k, v in direct.items() if len(v) > 1), None)
+            if two:  # 0026 S33 (R8-1, R8-4): `ln` itself refuses the second link ("will not overwrite just-created")
+                return _block(
+                    "G-FAIL-05",
+                    f"`{' '.join(words)[:80]}`: this `ln` names two destinations for one link name "
+                    f"('{_rel(root, two, cwd) or two}'), so what a later path reaches can't be told.",
+                    "make one link per `ln` call, with an explicit link name.",
+                )
         if words and Path(words[0]).name == "git":  # a ref moved here makes a later merge's check stale
             gsub, grest, _g = _git_sub(words[1:], cwd)
             inspected = gsub in ("merge", "rebase", "cherry-pick", "pull") or (
                 gsub == "stash" and grest[:1] in (["pop"], ["apply"], ["branch"])
             )
-            if not inspected:  # any git command outside the read-only set may move a ref a later merge relies on
+            inspected |= gsub in HEAD_MOVERS  # judged on their own, then a moved ref for later segments (0026 S2)
+            head_moved = gsub in HEAD_MOVERS  # until the inspection below finds no move (0026 S15)
+            if not inspected and _deletes_branches(gsub, grest, root):
+                refs_deleted = True  # `git branch -D old`: a main ref still resolves as it did (0026 S15)
+            elif not inspected:  # any git command outside the read-only set may move a ref a later merge relies on
                 refs_moved |= (
                     gsub not in GIT_READONLY_SUBS
                     or (gsub == "fetch" and any(":" in a for a in grest))
@@ -2452,7 +3963,7 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                 m = GIT_RUNS_RE.match(words[i + 1]) if a == "-c" else None
                 if m:
                     msg = _check_command(
-                        m.group("cmd").lstrip("!"), cwd, root, locked, reason, st, on_main, depth + 1, gates
+                        m.group("cmd").lstrip("!"), cwd, root, locked, reason, st, on_main, depth + 1, gates, links=links, made=made
                     )
                     if msg:
                         return msg
@@ -2474,6 +3985,8 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                     on_main,
                     depth + 1,
                     gates,
+                    links=links,
+                    made=made,
                 )
                 if msg:
                     return msg
@@ -2481,7 +3994,14 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
             for i, a in enumerate(words[:-1]):  # git -c alias.x='!cmd' x: the alias runs a shell command
                 if a == "-c" and re.match(r"^alias\.[^=]+=!", words[i + 1]):
                     msg = _check_command(
-                        words[i + 1].split("=!", 1)[1], cwd, root, locked, reason, st, on_main, depth + 1, gates
+                        words[i + 1].split("=!", 1)[1], cwd, root, locked, reason, st, on_main, depth + 1, gates, links=links, made=made
+                    )
+                    if msg:
+                        return msg
+                m = re.match(r"^alias\.([^=]+)=(.+)$", words[i + 1]) if a == "-c" else None
+                if m and m[1].lower() == gsub.lower() and not m[2].startswith("!"):  # -c alias.x=update-index x …:
+                    msg = _check_command(  # judged as the git command it expands to, one level down (0026 R-1)
+                        f"git {m[2]} {shlex.join(grest)}", _g, root, locked, reason, st, on_main, depth + 1, gates, links=links, made=made
                     )
                     if msg:
                         return msg
@@ -2497,21 +4017,34 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                         else None
                     )
                     if script:
-                        msg = _check_command(script, cwd, root, locked, reason, st, on_main, depth + 1, gates)
+                        msg = _check_command(script, cwd, root, locked, reason, st, on_main, depth + 1, gates, links=links, made=made)
                         if msg:
                             return msg
         if words and Path(words[0]).name == "find":  # -exec <shell or wrapper> …: check what it runs
             for ew in _find_exec_commands(words[1:]):
                 inner_find = _nested_command(ew)
                 if inner_find:
-                    msg = _check_command(inner_find, cwd, root, locked, reason, st, on_main, depth + 1, gates)
+                    msg = _check_command(inner_find, cwd, root, locked, reason, st, on_main, depth + 1, gates, links=links, made=made)
                     if msg:
                         return msg
         inner = _nested_command(words)
         if inner is not None:
             if depth >= 3:
                 return _block("G-BASH-01", "nested shells are too deep to inspect.", "run the command directly.")
-            msg = _check_command(inner, cwd, root, locked, reason, st, on_main, depth + 1, gates)
+            msg = _judge_targets(  # the segment's own redirects (`sh -c '…' > f`), before the `continue` (0026 S37)
+                [e for t in redirs for v in _via_links_all(t, cwd, links) for e in _expand(v, cwd)],
+                words,
+                cwd,
+                root,
+                gates,
+                locked,
+                reason,
+                st,
+                made,
+            )
+            if msg:
+                return msg
+            msg = _check_command(inner, cwd, root, locked, reason, st, on_main, depth + 1, gates, links=links, made=made)
             if msg:
                 return msg
             opaque = True  # what it wrote isn't tracked: later reads can't trust it
@@ -2526,10 +4059,12 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                 )
         if gates:
             judged = []
-            for t in (e for t in delete_targets(words) for e in _expand(_via_links(t, cwd, links), cwd)):
+            for t in (
+                e for t in delete_targets(words) for v in _via_links_all(t, cwd, links) for e in _expand(v, cwd)
+            ):
                 secret_scan._check_time(_deadline(), t)  # per target, after its walk (0025 S10)
                 rel = _rel(root, t, cwd)
-                if rel is not None and (_aiops_protected(rel) or rel == ".git" or rel.startswith(".git/")):
+                if rel is not None and (_aiops_protected(rel) or _in_git_dir(rel)):
                     continue  # the .aiops / .git rules below name it more precisely
                 judged.append(t)
             dir_rels = []
@@ -2559,7 +4094,8 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
         targets = [
             e
             for t in redirs + write_targets(words, cwd) + extra_targets
-            for e in _expand(_via_links(t, cwd, links), cwd)
+            for v in _via_links_all(t, cwd, links)
+            for e in _expand(v, cwd)
         ]
         if gates and words and Path(words[0]).name == "find" and _find_hits_aiops(words[1:], cwd, root):
             return _block(
@@ -2568,83 +4104,16 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                 "narrow it (e.g. `-not -path './.aiops/*'`), or ask the human to remove artifacts.",
             )
         if words:
-            targets += [_via_links(d, cwd, links) for d in _extract_dirs(Path(words[0]).name, words[1:])]
-        for t in targets:
-            secret_scan._check_time(_deadline(), t)  # per target, after its walk (0025 S10)
-            if t.startswith("/dev/"):
-                continue
-            if _in_plugin(t, cwd, root):
-                return _block(
-                    "G-TOOL-02",
-                    f"`{' '.join(words)[:80]}` writes into the installed plugin ({t}).",
-                    "the plugin's code is what the human runs to approve; change it through its own repo.",
-                )
-            rel = _rel(root, t, cwd)
-            if not gates and rel is not None:  # an uninitialized repo: no gates, but the safety checks still apply
-                p = Path(t).expanduser()
-                p = p if p.is_absolute() else Path(cwd) / p
-                if glob_hit(str(p), globs(root, "secret-paths")) and not _secret_template(p.name):
-                    return _block(
-                        "G-SEC-01",
-                        f"'{p}' is secret material; shell writes count too.",
-                        "ask the human to change credentials themselves.",
-                    )
-                if _toolchain_path(p, root) or _holds_toolchain(p, root):
-                    return _block(
-                        "G-TOOL-04",
-                        f"'{p}' is part of what runs when the human approves (PATH, shell "
-                        "startup, git config, installed plugins).",
-                        "ask the human to change it themselves.",
-                    )
-                continue
-            if rel is not None and (rel == ".git" or rel.startswith(".git/")):
-                return _block(
-                    "G-TOOL-03",
-                    f"shell writes to '{rel}' (git config, hooks) can hijack signing.",
-                    "use git commands; ask the human for config or hook changes.",
-                )
-            if rel is None:  # outside the repo: never secret material, nor what runs inside the human's approval
-                p = Path(t).expanduser()
-                p = p if p.is_absolute() else Path(cwd) / p
-                if glob_hit(str(p), globs(root, "secret-paths")) and not _secret_template(p.name):
-                    return _block(
-                        "G-SEC-01",
-                        f"'{p}' is secret material; shell writes count too.",
-                        "ask the human to change credentials themselves.",
-                    )
-                if _toolchain_path(p, root) or _holds_toolchain(p, root):
-                    return _block(
-                        "G-TOOL-04",
-                        f"'{p}' is part of what runs when the human approves (PATH, shell "
-                        "startup, git config, installed plugins).",
-                        "ask the human to change it themselves.",
-                    )
-                continue
-            if _aiops_protected(rel):
-                return _block(
-                    "G-ART-05",
-                    f"shell writes to '{rel}' bypass the gate guard.",
-                    "edit artifacts with the Edit/Write tools; engine state changes go through `sdlc`.",
-                )
-            prot_hit = glob_hit(rel, globs(root, "protected-paths"))
-            hit = prot_hit or (not _secret_template(rel) and glob_hit(rel, globs(root, "secret-paths")))
-            if prot_hit:
-                return _block(
-                    "G-FILE-01",
-                    f"'{rel}' is protected ({hit[1] or hit[0]}); shell writes count too.",
-                    "propose the change in chat; a human edits protected files.",
-                )
-            if hit:
-                return _block(
-                    "G-SEC-02",
-                    f"'{rel}' is secret material ({hit[1] or hit[0]}); shell writes count too.",
-                    "use .env.example for names; ask the human to change real secrets.",
-                )
-            if locked and _code_paths(root, [rel]):
-                return _block("G-LOCK-02", f"`{' '.join(words)[:80]}` writes '{rel}': {reason}.", lock_procedure(st))
+            targets += [
+                v for d in _extract_dirs(Path(words[0]).name, words[1:]) for v in _via_links_all(d, cwd, links)
+            ]
+        msg = _judge_targets(targets, words, cwd, root, gates, locked, reason, st, made)
+        if msg:
+            return msg
         written |= {os.path.normpath(str(t if Path(t).is_absolute() else Path(cwd) / t)) for t in targets}
         written |= set(pending_links)
-        links.update(pending_links)  # after this segment's own checks (review round 3)
+        for k, v in pending_links.items():  # after this segment's own checks (review round 3); merged, never
+            links.setdefault(k, set()).update(v)  # replaced, so a later link can't hide an earlier one (0026 S33)
         if words and Path(words[0]).name not in SAFE_READ_COMMANDS | {"git", "tar", "unzip"}:
             opaque = True  # an arbitrary command may have rewritten an archive or a ref
         if not words:
@@ -2656,6 +4125,19 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                 "TAR_OPTIONS changes how tar extracts, so the archive can't be inspected.",
                 "unset TAR_OPTIONS and pass the options on the command line.",
             )
+        if name == "tar":  # `-P` writes where its members say, in every repo (0026 S28, R4-4)
+            why, abs_targets = _tar_absolute_members(args, cwd, links, prior_written, opaque)
+            if why:
+                return _block(
+                    "G-FILE-06" if gates else "G-TOOL-04",
+                    f"{why}.",
+                    "extract without `-P` (tar then drops leading `/` and `..`), into a directory of your own.",
+                )
+            for t in abs_targets:
+                secret_scan._check_time(_deadline(), t)
+                msg = _write_safety_problem(t, words, cwd, root, gates)[0]
+                if msg:
+                    return msg
         if gates and name in ("tar", "unzip"):
             why = _incoming_archive(name, args, cwd, root, links, prior_written, opaque)
             if why:
@@ -2664,6 +4146,22 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                     f"{why}.",
                     "extract outside the repo and copy what you need, or ask the human to change human-owned config.",
                 )
+        if name == "git":  # `checkout-index --prefix` writes where its prefix says, in every repo (0026 S13, H-3)
+            sub, rest, gcwd = _git_sub(args, cwd)
+            if sub == "checkout-index":  # written as `<top>/<prefix><index path>` (0026 S18, N-4)
+                top = _git_top(gcwd)
+                ppaths, pwhole, popaque = _plumbing_targets(sub, rest, gcwd, top)
+                ci_targets = [e for w in ppaths for v in _via_links_all(w, top, links) for e in _expand(v, top)]
+                note(ppaths[0] if ppaths else "git checkout-index")  # 0026 S37
+                if pwhole or popaque:  # nothing named: the prefix directory itself is judged (0026 S18, N-6)
+                    pdir = _prefix_dir(_checkout_index_args(rest)[0])
+                    for e in (e for v in _via_links_all(pdir, top, links) for e in _expand(v, top)) if pdir else ():
+                        ci_targets += [e.rstrip("/") + "/*", e]  # anything under it, then the directory itself
+                for t in ci_targets:
+                    secret_scan._check_time(_deadline(), t)  # per target, after its walk, as the shell targets
+                    msg = _write_safety_problem(t, words, top, root, gates)[0]
+                    if msg:
+                        return msg
         if not gates:
             if name == "git":
                 sub, rest, gcwd = _git_sub(args, cwd)
@@ -2697,7 +4195,72 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
             )
         if name == "git":
             sub, rest, gcwd = _git_sub(args, cwd)
-            why = _incoming_git(sub, rest, root, on_main, args, refs_moved or opaque)
+            msg = _ambiguous_option(sub, rest) or _pathspec_file(sub, rest)  # before any parser reads them (S19, S22)
+            if msg:
+                return msg
+            gdir = _git_dir_unread(args)
+            if gdir is not None and sub not in GIT_READS:  # 0026 S28, review round 4 R4-4
+                return _block(
+                    "G-ART-08",
+                    f"`git -C {gdir[:80]}` names its directory by a substitution or a variable's default, so the paths "
+                    f"`git {sub or '…'}` stages or writes can't be inspected (`.aiops/` included).",
+                    "name the directory literally.",
+                )
+            if replace_env:  # git would read other refs as replacements (0026 S20, review round 2 M-8)
+                return _block(
+                    "G-FILE-06",
+                    "GIT_REPLACE_REF_BASE makes git read other refs as object replacements, so what a commit holds "
+                    "can't be inspected.",
+                    "unset GIT_REPLACE_REF_BASE; ask the human to move main; merge or fetch from the remote instead.",
+                )
+            if config_vars and sub != "config":  # `git config` itself is judged by its key (G-TOOL-05, S21)
+                # 0026 S27, review round 4 R4-1a
+                return _block(
+                    "G-FILE-06",
+                    f"{config_vars} hands git settings that aren't on its command line (a remote's refspecs, "
+                    "a rebase's ref updates), so where this command writes refs can't be inspected.",
+                    f"unset {config_vars} (and the other GIT_CONFIG_* variables); pass a setting as `git -c "
+                    "key=value`, which the guard reads.",
+                )
+            key = next((k for k in _git_config_env_keys(args) if CONFIG_ENV_UNREAD_RE.match(k)), None)
+            if key:
+                # 0026 S27, review round 4 R4-1a: read as `-c`, its value unread
+                return _block(
+                    "G-FILE-06",
+                    f"`--config-env` sets '{key}' from a variable the guard doesn't read, and that setting decides "
+                    "which refs git writes or what it runs.",
+                    f"pass it as `git -c {key}=<value>`, which the guard reads, or leave it out.",
+                )
+            if sub == "stash" and rest[:1] == ["store"]:
+                # 0026 S27, review round 4 R4-3
+                return _block(
+                    "G-FILE-06",
+                    "`git stash store` records a commit as a stash the guard can't judge: a later `git stash "
+                    "branch`, `apply` or `pop` brings its trees in.",
+                    "save work with `git stash` (push), which stashes your own changes; ask the human to bring in a "
+                    "commit made elsewhere.",
+                )
+            why = _update_refs(sub, rest, args)
+            if why:
+                # 0026 S27, review round 4 R4-1c
+                return _block(
+                    "G-FILE-06",
+                    f"{why}, and main is trusted by the commit its refs point to.",
+                    "rebase without `--update-refs` (or with `-c rebase.updateRefs=false`); move other branches one "
+                    "at a time.",
+                )
+            why = _main_ref_write(sub, rest, root, args)
+            if why:
+                return _block(
+                    "G-FILE-06",
+                    f"{why}.",
+                    "ask the human to move main or set a remote's refspecs; merge or fetch from the remote instead.",
+                )
+            seg_moved = []
+            earlier = refs_moved or opaque or (REFS_DELETED if refs_deleted else False)
+            why = _incoming_git(sub, rest, root, on_main, args, earlier, gcwd, seg_moved)
+            if sub in HEAD_MOVERS:
+                head_moved = bool(seg_moved)  # a path form, a bare reset or a new branch at HEAD moves nothing
             rest = _norm_git_config(rest) if sub == "config" else rest
             if why:
                 return _block(
@@ -2713,6 +4276,19 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                     "(they decide who signs approvals, and what runs inside an approval).",
                     "ask the human to change git config themselves (globally).",
                 )
+            if sub in ("apply", "am"):  # a patch file named by `${…}` can't be read; a glob or brace list is the
+                msg = _unexpanded_problem(sub, [(a, gcwd) for a in rest if UNREAD_WORD_RE.search(a)], root)
+                if msg:  # shell's: its files are the patches (0026 S28, R4-4)
+                    return msg
+                rest = [
+                    e
+                    for a in rest
+                    for e in (
+                        _expand(a, gcwd)
+                        if not a.startswith("-") and (GLOB_CHARS.search(a) or BRACE_RE.search(a))
+                        else [a]
+                    )
+                ]
             why = _patch_check(rest, gcwd, root, git_am=sub == "am") if sub in ("apply", "am") else None
             if why:
                 return _block(
@@ -2731,28 +4307,41 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                         "name the paths you need (outside protected paths and .aiops/).",
                     )
                 rels = [r for r in (_rel(root, a, gcwd) for a in rest if not a.startswith("-")) if r]
-                hit = next((r for r in rels if _aiops_protected(r)), None)
-                if hit:
+                msg = _tree_write_problem(sub, rels, root)
+                if msg:
+                    return msg
+                ops = _git_operands(sub, rest, PATH_WORD_VALUE_OPTS.get(sub, ()))[0]
+                msg = _unexpanded_problem(sub, [(a, gcwd) for a in ops], root)  # 0026 S28, R4-4
+                if msg:
+                    return msg
+            plumbing_rels = []
+            if sub in PLUMBING:  # judged like the porcelain it bypasses (0026 R-1)
+                top = _git_top(gcwd)  # paths as git reads them, from the work-tree top (0026 S18, N-4)
+                ppaths, whole, popaque = _plumbing_targets(sub, rest, gcwd, top)
+                if whole or popaque:
                     return _block(
                         "G-ART-08",
-                        f"`git {sub}` on '{hit}' would delete or rewrite an artifact outside the gate guard.",
-                        "edit artifacts with the Edit/Write tools; ask the human to remove one.",
+                        f"`git {sub}` "
+                        + ("reads the paths it writes from input" if popaque else "writes the whole index or tree")
+                        + ", so it writes paths it can't name (`.aiops/` included).",
+                        "name the paths through porcelain: `git restore <path>` for files, `git switch <branch>` "
+                        "for a tree.",
                     )
-                pglobs = globs(root, "protected-paths")
-                prot = next(
-                    (
-                        r
-                        for r in rels
-                        if glob_hit(r, pglobs) or any(g.startswith(r.rstrip("/") + "/") for g, _ in pglobs)
-                    ),
-                    None,
-                )  # a directory
-                if prot:
+                if _substituted(sub, rest):
                     return _block(
-                        "G-FILE-03",
-                        f"`git {sub}` would rewrite '{prot}', a protected path.",
-                        "propose the change in chat; a human edits protected files.",
+                        "G-ART-08",
+                        f"`git {sub}`: a path built by a substitution can't be inspected (`.aiops/` included).",
+                        "name the path literally.",
                     )
+                note(ppaths[0] if ppaths else None)  # 0026 S37
+                plumbing_rels = [  # through every destination of a link made in the command (0026 S34, R9-1)
+                    r for p in ppaths for v in _via_links_all(p, top, links) for r in [_rel(root, v, top)] if r
+                ]
+                msg = _tree_write_problem(sub, plumbing_rels, root, "stage or write") or _unexpanded_problem(
+                    sub, [(p, top) for p in ppaths], root, "stage or write", links
+                )  # 0026 S28, R4-4; through every destination of a same-command link (0026 S35, R10-1)
+                if msg:
+                    return msg
             if on_main and sub in GIT_MAIN_FORBIDDEN:
                 return _block(
                     "G-MERGE-02",
@@ -2777,11 +4366,18 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                         )
             if not locked:
                 continue
+            if bad := _code_paths(root, plumbing_rels):
+                return _block(
+                    "G-LOCK-03",
+                    f"`git {sub}` would stage or write code ({', '.join(bad[:3])}): {reason}.",
+                    lock_procedure(st),
+                )
             checkout_paths = sub == "checkout" and _code_paths(
                 root,
                 [r for r in (_rel(root, a, gcwd) for a in rest if not a.startswith("-") and (gcwd / a).is_file()) if r],
             )
-            if sub in GIT_LOCKED or (sub == "checkout" and "--" in rest) or checkout_paths:
+            moves = sub in GIT_LOCKED or (sub == "checkout" and "--" in rest) or checkout_paths
+            if moves or _moves_head(sub, rest, root):
                 return _block("G-LOCK-03", f"`git {sub}` changes the working tree: {reason}.", lock_procedure(st))
             if sub == "add":
                 paths = [a for a in rest if not a.startswith("-")]
@@ -2816,6 +4412,20 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
             return _block("G-LOCK-07", f"`make {' '.join(args)}` rewrites code: {reason}.", lock_procedure(st))
         if name in ("patch", "unzip") or (name == "tar" and _extract_dirs(name, args)):
             return _block("G-LOCK-08", f"`{name}` writes files: {reason}.", lock_procedure(st))
+    if depth == 0 and made["fd_in"] and made["fd_dev"]:  # last, as the symlink rule (0026 S39, R14-1)
+        return _block(
+            "G-FAIL-05",
+            f"the command opens a descriptor from a file and writes to '{made['fd_dev']}', which reopens that file, "
+            "so what it writes can't be told.",
+            "write to the file by its name, or read and write the device in separate commands.",
+        )
+    if depth == 0 and made["symlink"] and made["writes"] is not None:  # last: a form blocked already keeps its rule
+        return _block(
+            "G-FAIL-05",  # 0026 S36, S37
+            f"the command makes a symlink and also writes ('{str(made['writes'])[:80]}'), so what the write reaches "
+            "can't be told.",
+            "make the link in its own command, then write.",
+        )
     return None
 
 

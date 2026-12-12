@@ -100,6 +100,13 @@ def glob_hit(rel, patterns):
     return next(((g, r) for g, r in patterns if fnmatchcase(rel, g)), None)
 
 
+def glob_hit_ci(rel, patterns):
+    """glob_hit, literal first, then casefolded on both sides (0026 R-4, ADR 0005): folding only adds a match.
+    For the protected-paths and secret-paths lists only; allowances (readonly-exempt) stay literal."""
+    folded = rel.casefold()
+    return next(((g, r) for g, r in patterns if fnmatchcase(rel, g) or fnmatchcase(folded, g.casefold())), None)
+
+
 def intent_dirs(root):
     base = root / ".aiops"
     return sorted(d for d in base.iterdir() if d.is_dir() and DIR_RE.match(d.name)) if base.is_dir() else []

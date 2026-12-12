@@ -22,6 +22,7 @@ MAX_BYTES = 1048576
 EXTGLOB = ("?(", "*(", "+(", "@(", "!(")
 DEADLINE = 10.0  # seconds of matching per call, well under the hook's 60 s timeout (0022 S11)
 MAX_PATTERN = 256  # bytes: a longer pattern makes the list unusable, so no segment is wide enough to stall (0022 S11)
+FOLDED = frozenset({"secret-paths", "protected-paths"})  # ADR 0005; test-paths and toolchain-paths stay literal
 PUNCT = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
 POSIX = {
     "alpha": str.isalpha,
@@ -324,7 +325,7 @@ class ListSet:
         self.started = time.monotonic()  # the call's clock: the secret scan's 5 s ends on it too (0023 R-8)
         self._stop = self.started + deadline
         self._lines = {}  # (name, source) -> [(glob, reason)]
-        self._globs = {}  # (name, source, index) -> Glob
+        self._globs = {}  # (name, source, index) -> Glob; (name, source, index, "ci") -> its casefolded Glob
 
     def _source(self, name, source):
         key = (name, source)
@@ -341,14 +342,22 @@ class ListSet:
         return [entry for source in self.SOURCES for entry in self._source(name, source)]
 
     def match(self, name, rel):
-        """(glob, reason) of the first matching line, plugin list first, else None."""
+        """(glob, reason) of the first matching line, plugin list first, else None. In the FOLDED lists a line matches
+        literally or, failing that, casefolded on both sides, so folding only adds a match (0026 R-4, ADR 0005)."""
+        folded = rel.casefold() if name in FOLDED else None
         for source in self.SOURCES:
             for k, (glob, reason) in enumerate(self._source(name, source)):
-                if time.monotonic() > self._stop:  # before every entry, compiling included (0022 S11, S15)
+                if time.monotonic() > self._stop:  # before every entry, both compilings included (0022 S11, S15)
                     raise errors.ListUnusable(name, "matching it took too long to finish before the hook's timeout")
                 g = self._globs.get((name, source, k))
                 if g is None:
                     g = self._globs[(name, source, k)] = Glob(glob)
                 if g.match(rel):
                     return glob, reason
+                if folded is not None and (folded != rel or glob.casefold() != glob):  # else the same match again
+                    ci = self._globs.get((name, source, k, "ci"))
+                    if ci is None:  # compiled once, on first use; the folded text may outgrow MAX_PATTERN, not its cost
+                        ci = self._globs[(name, source, k, "ci")] = Glob(glob.casefold())
+                    if ci.match(folded):
+                        return glob, reason
         return None

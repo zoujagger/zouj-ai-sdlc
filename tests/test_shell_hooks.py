@@ -606,7 +606,7 @@ class ShellHooks(RepoCase):
         import re
 
         version = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text())["version"]
-        self.assertEqual(version, "0.4.1")  # 0025, bounds hardening, a patch release
+        self.assertEqual(version, "0.4.2")  # 0026, the 0006 parser gaps, a patch release
         log = (ROOT / "CHANGELOG.md").read_text()
         released = re.findall(r"^## \[(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)\]", log, re.M)
         self.assertEqual(released[0], version, "the newest CHANGELOG release must match plugin.json")
@@ -3187,6 +3187,31 @@ class RealPath(PluginCopyCase):
             code = [ln.split(" #", 1)[0] for ln in f.read_text().splitlines() if not ln.lstrip().startswith("#")]
             hits = [ln for ln in code if re.search(r"\brealpath\b", ln)]
             self.assertEqual(hits, [], f.name)
+
+
+class EnvDumps(PluginCopyCase):
+    """0026 R-3 (AC-3): guard-bash refuses the environment dumps by `export`, `declare`, `typeset`, `set` and `ps e`
+    with G-ENV-03 in every repo, and lets the everyday forms through."""
+
+    def test_guard_bash_blocks_dumps(self):
+        import shutil
+
+        def bash(cmd):
+            return self.guard("guard-bash.sh", {"tool_name": "Bash", "tool_input": {"command": cmd}})
+
+        for initialized in (True, False):
+            if not initialized:
+                shutil.rmtree(self.root / ".aiops")
+            # 0026 S17: a newline separates commands; S25 (review R3-5): `#` after a subshell's `)` is a comment;
+            # S26 (review R4-2): a `<<` in arithmetic opens no heredoc
+            for cmd in ("export -p", "set", "ps -E", "true\nset", "(true)#<<'E'\nset\nE", "echo $((1<<2))\nset"):
+                with self.subTest(cmd, initialized=initialized):
+                    self.assertId(bash(cmd), "guard-bash", "G-ENV-03")
+            commit = "git commit -m \"$(cat <<'EOF'\nfix(core): refuse a bare `set`, `export -p` and `ps e`\nEOF\n)\""
+            for cmd in ("set -euo pipefail", 'git commit -m "fix: handle the (set) case"', commit):  # S14, S17: text
+                with self.subTest(cmd, initialized=initialized):
+                    r = bash(cmd)
+                    self.assertEqual(r.returncode, 0, r.stderr)
 
 
 if __name__ == "__main__":

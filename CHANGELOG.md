@@ -5,6 +5,223 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-07
+
+A patch that closes five of the shell-parser gaps carried from the 0006 draft (`.aiops/0026-shell-parser-gaps/`):
+git plumbing, the git commands that move HEAD, environment dumps, case variants of guarded names, and the human-only
+checks in repos without `.aiops/`. It makes no interface change: no CLI command, hook, config key or artifact format
+changed. Every change is a stricter decision, named below with its rule id; what stays open (`update-ref -d`,
+`read-tree` without `-u` then `git commit`, aliases in your git config, `git bisect`, dynamic command words,
+filesystem folding beyond `casefold()`) is listed in the Known gaps of `docs/architecture.md`, for 0027.
+
+### Changed
+- **Git plumbing is judged like the porcelain it bypasses** (`G-ART-08`, `G-FILE-03`, `G-LOCK-03`): `git update-index`
+  (`--add`, `--cacheinfo` in both forms, `--remove`), `git checkout-index` (paths and `--prefix`), `git read-tree -u`
+  and `git hash-object -w` that write an artifact, an engine file or a protected path are refused like `git add` or
+  `git checkout -- <path>`. Forms that write paths the guard can't name (`update-index --stdin`/`--index-info`/
+  `--again`, `checkout-index --stdin`/`-a`, `read-tree -u`, `hash-object -w --stdin-paths`) are refused as a whole
+  (`G-ART-08`). A `-c alias.NAME=VALUE` run as NAME is judged as `git VALUE`. In states 1-3 their code paths get
+  `G-LOCK-03`. Read-only forms (`hash-object` without `-w`, `update-index --refresh`, `read-tree` without `-u`) pass.
+- **`git switch`, `git checkout <branch>`, `git reset <ref>` and `git revert` are inspected like a merge**
+  (`G-FILE-06`): one that brings in a change to `.aiops/config*`, install-state, `.claude/settings.json` or a
+  protected path is refused unless its target resolves to a main ref's commit (`<main>`, `origin/<main>`). Only the main refs are
+  trusted, not a commit merely reachable from main, so switching between two feature branches cut from different
+  main commits is refused when those files differ: merge main into the branch, or let the human switch. The
+  protected lockfiles count, as they do for merges. `reset` counts in every mode (`--soft`, `--mixed`, `--keep`,
+  `--merge`, `--hard`), `switch --orphan` as the empty tree, `checkout -` as `@{-1}`, a remote-tracking DWIM name as
+  its remote ref; a new branch with a start point (`checkout -b x <ref>`, `switch -c y <ref>`) is judged by that
+  point. A ref the guard can't resolve is refused ("unknown ref: fetch it first"); a git lookup that fails or times
+  out blocks (`G-FAIL-03`). `git revert` is judged commit by commit against its parent (`-m` honoured), with no main
+  trust. `git symbolic-ref HEAD <ref>` and `git update-ref` of HEAD or of its branch count as a switch
+  (`G-FILE-06`), `update-ref --stdin` is refused, and both forms join the read-only lock (`G-LOCK-03`) in states
+  1-3. The path forms (`git checkout -- <path>`, `git checkout <path>`, `git reset -- <path>`) are judged as before.
+- **Environment dumps are refused by guard-bash in every repo** (`G-ENV-03`): `export` and `export -p`, `declare`/
+  `typeset` bare or with `-x`/`-p`, a bare `set`, and `ps e` (the BSD `e` letter, as in `ps eww`, `ps aeux`) or
+  `ps -E`, in any command position (after `;`, `|`, `&&`, `then`, `do`, inside `bash -c`, behind `builtin`,
+  `command`, `eval` or an assignment; not yet behind an assignment holding a substitution, `x=$(true) export -p`,
+  a Known gap). No allowance in `.aiops/config/allowed-commands` lifts these forms (the other
+  `G-ENV-03` forms keep theirs). `export FOO=1`, `declare -a arr`, `set -euo pipefail`, `set -o`, `ps aux`, `ps -ef`
+  and the `set`/`export` subcommands of other tools (`npm config set`, `poetry export`, `docker export`) pass. The
+  scan is one linear token walk.
+- **Guarded names compare case-insensitively on every filesystem** (ADR 0005): the gate guard (`engine.sh pre-bash`
+  and `pre-edit`, the agent's `upgrade`/`repair`) and the core's `secret-paths` and `protected-paths` lists match
+  literally first, then with `casefold()` on both sides, so `rm -rf .AIOPS` is `G-ART-05`,
+  `echo x > .GitHub/workflows/aiops-gates.yml` and `.Claude/settings.json` are `G-FILE-01`, `Write .AIOPS/config.json`
+  is `G-ART-01`, `Read .ENV` is `G-SEC-06`, `Write .Claude/settings.json` is `G-FILE-04` and `cat ~/.SSH/config` is
+  `G-SEC-03`. Folding only adds a block: allowances (`readonly-exempt`, the `.aiops/` lock exemption, template names,
+  `test-paths`, `toolchain-paths`) stay literal. **Two consequences on Linux**, where the filesystem is
+  case-sensitive: a literal `.AIOPS`, `.GitHub`, `Secrets/` or `X.KEY` is now refused there too, and a project
+  `protected-paths` glob such as `Docs/*` also protects `docs/x`.
+- **The human-only checks run in every repo** (ADR 0004): `G-GATE-06` (an `AIOps-Approval:` trailer), `G-ENV-02`
+  (changing `CLAUDECODE`/`CLAUDE_CODE_CHILD_SESSION`, `env -i`) and `G-GATE-07` (`sdlc approve`,
+  `sdlc close`, `sdlc unlock`, `sdlc uninstall`, `sdlc hook`) now refuse in a repo without `.aiops/` as they do in an
+  initialized one, since what they protect may be another repo's gate. The text forms now refused there that 0.4.1
+  allowed: **any command naming `sdlc close`, `sdlc approve` or `sdlc unlock`**, a commit message included
+  (`git commit -m "docs: the sdlc close step"`), a search piped to the engine (`git ls-files | xargs grep -l sdlc`),
+  and **an agent-run `env -i` build** (`env -i PATH=/usr/bin make`). `sdlc status`, `sdlc where`,
+  `sdlc uninstall --dry-run` and `unset FOO` still pass.
+- **Review round 1 fixes** (S11-S15), each stricter than the first cut but one false positive removed:
+  - a bare trailing `--` is git's ref form, so `git checkout other --`, `git switch other --` and
+    `git reset --soft other --` (`<ref> --`) are inspected like the ref form (`G-FILE-06`); `-p`/`--patch` with a
+    revision and `git reset <rev> <pathspec>` are inspected by the diff limited to that pathspec, and a whole-tree
+    pathspec from another revision (`git reset clean .`, `git restore -p -s other`) is `G-FILE-02`;
+  - a case variant of an artifact under a lower-case `.aiops/` (`Write .aiops/0001-csv-export/PLAN.md`,
+    `.aiops/0001-CSV-EXPORT/plan.md`) is `G-ART-01`;
+  - `git checkout-index --prefix=$HOME/.ssh/ …` (or `~/bin`, the installed plugin) is judged like a shell write
+    outside the repo (`G-SEC-01`, `G-TOOL-04`, `G-TOOL-02`), with and without `.aiops/`;
+  - the dump scan reads command positions outside quotes only, so quoted text (`echo 'step one; set'`,
+    `git commit -m "fix: handle the (set) case"`, `python3 -c "print(set([1, 2]))"`) passes, while a stuck
+    redirection (`set>/tmp/f`), `time set`, `coproc set`, a case arm, `command -p set`, `sh -c -- set` and wrappers
+    (`nohup`, `nice -n 5`, `timeout 5`, `xargs`) before a dump are `G-ENV-03`;
+  - only a segment that moves HEAD or writes a ref marks refs moved for the rest of the command, so
+    `git reset --hard && git switch main`, `git checkout -- src/app.py && git checkout main` and
+    `git branch -D old && git switch main` pass again (`git switch -C b HEAD~1 && git merge b` stays refused);
+  - main is trusted by the resolved commit of `refs/heads/<main>` or `refs/remotes/origin/<main>`, not by the name,
+    so after `git tag main other`, `git reset --keep main`, `git update-ref HEAD main` and `git merge main` are
+    `G-FILE-06`; `git switch <name>` and `git checkout <name>` read the branch before a tag of that name, as git
+    does. The leftovers (`git bisect`, a case-variant branch ref, `GIT_LITERAL_PATHSPECS`, chained aliases, a `..`
+    pathspec from a subdirectory, Edit/Write into another repo's `.aiops/`, `watch 'ps e'`) are Known gaps for 0027.
+- **Review round 2 fixes** (S16-S20), each stricter than the first cut:
+  - a force-create of an existing branch (`git switch -C side`, `git checkout -B side`, `--force-create`) counts as a
+    ref move, so a revert or reset of that branch later in the same command is refused (`G-FILE-06`);
+  - the dump scan reads the raw command, so a dump on its own line (`true` then `set` on the next) is `G-ENV-03` (not
+    yet after a line ending in an escaped backslash, `echo a\\⏎set`, a Known gap), the bodies of quoted heredocs
+    (`git commit -m "$(cat <<'EOF' …)"`) are skipped, and `se\t`, `expor\t -p` are read as bash reads them;
+  - plumbing paths are resolved from the work-tree top, as git resolves them (`cd src && git checkout-index
+    --prefix=.aiops/ ../config.json` is `G-ART-08`), and the prefix of `checkout-index -a`/`--stdin` is judged
+    itself (`--prefix=$HOME/.ssh/` is `G-SEC-01`, with and without `.aiops/`);
+  - an abbreviated long option is read as its full spelling, as git reads it (`git switch --force-c clean other`,
+    `git checkout-index --pre=$HOME/.ssh/`), and an ambiguous prefix of an option that takes a value or reads input
+    is refused ("can't tell which option");
+  - writes to main's refs and replace refs are refused in the forms the guard reads (`G-FILE-06`): a write whose
+    destination is
+    `refs/heads/main`, `refs/remotes/origin/main` (for the configured main branch) or `refs/replace/*`
+    (`git update-ref`, `git symbolic-ref`, `git branch -f|-M|-m|-C|-c` onto main, `git switch -C main`, a `fetch` or
+    `push` refspec, `--refmap` or `-c remote.*.fetch` with such a destination, `git fetch --stdin`), any
+    `git replace` but its read forms, and `GIT_REPLACE_REF_BASE` are refused, with the procedure "ask the human to
+    move main or set a remote's refspecs; merge or fetch from the remote instead". So are the routes that move
+    main's refs without a refspec on the command line (review round 3): `git worktree add -b|-B main` (and
+    `git worktree add ../main`, which names its new branch after the directory), deleting main
+    (`git branch -d|-D main`, `-dr origin/main`), a `git config` write of `remote.*.fetch`, `remote.*.push` or
+    `remote.*.mirror` (any spelling: `set`, `--add`, `--replace-all`, `--file`), `git remote add --mirror`,
+    `-c remote.*.push=` on a push and `-c remote.*.mirror`, and `git send-pack`, `git receive-pack` and
+    `git fast-import`, whose refs can't be read from the command line. `git fetch`, `git fetch origin`,
+    `git fetch origin main`, `git remote add up <url>`, `git worktree add <dir> <branch>`, config reads and
+    branch operations on other branches pass as before. What stays open: refspecs a remote already had before the
+    session (the human's configuration) are followed by a plain `git fetch` unread. The guard's own git reads objects as they are
+    (`GIT_NO_REPLACE_OBJECTS=1`) and drops `GIT_LITERAL_PATHSPECS`, `GIT_GLOB_PATHSPECS`, `GIT_NOGLOB_PATHSPECS` and
+    `GIT_ICASE_PATHSPECS` from its environment. The leftovers (whole-tree pathspecs such as `.//` and `"$PWD"`,
+    Windows trailing dots and 8.3 names, dump wrappers such as `setsid` and `readonly -p`, git writers with an output
+    path such as `git diff --output=` and `git merge-file`, `git remote set-url origin`) are Known gaps for 0027.
+- **Review round 3 fixes** (S21-S25), each stricter than the second cut but one false positive removed:
+  - the routes that move main's refs without a refspec on the command line (`git worktree add -b main`,
+    `git worktree add ../main`, deleting main, a `git config` write of `remote.*.fetch`, `git send-pack`) are
+    `G-FILE-06`, as listed above;
+  - `--pathspec-from-file` on `git add`, `rm`, `commit`, `stash push`, `checkout`, `restore` and `reset` is refused
+    while the gates are on (`G-ART-08`, "name the paths on the command line"), since the paths it names can't be
+    read from the command line; `git commit -m --pathspec-from-file=x` is a message and passes;
+  - writes into the root directory (`cp -r stage/. /`, `tar -C /`, `rsync … /`,
+    `git checkout-index -a --prefix=/`) reach the home directory and the toolchain, and are `G-TOOL-04`, with and
+    without `.aiops/`;
+  - a git plumbing path built by a substitution (`--cacheinfo 100644,$(git hash-object -w …),.aiops/config.json`, or
+    a backtick form) can't be inspected and is `G-ART-08` ("name the path literally");
+  - the dump scan reads `#` as bash does: no comment inside an unquoted heredoc body, a `${…}` or a `[[ … =~ ]]`
+    regex's parentheses, and a comment after a subshell's or a case arm's `)` (`(true)#<<'E'` then `set` on the next
+    line is `G-ENV-03`); an unquoted heredoc body is scanned for `$(…)` and backticks only, so `# $(set)` or
+    `it's $(set)` in it is `G-ENV-03`, while a body line that is just `set` or `export` passes again (bash runs
+    nothing there). The leftovers (G-GATE-06's commit-message file forms such as `git commit -Fmsg.txt` and `-F -`,
+    quoted heredoc bodies a shell runs such as `sh -s <<'E'`, a case variant of an existing branch before `-C`/`-B`)
+    are Known gaps for 0027.
+- **Review round 4 fixes** (S26-S29), each stricter than the third cut:
+  - the dump scan reads arithmetic as bash does: a `<<` inside `$((1<<2))`, `((x<<1))` or `$[1<<2]` marks no
+    heredoc, `$$` is one word before `${`, and a backslash-newline is joined in an unquoted heredoc body, a double
+    quote and on the command line, so a `set` on the line after any of them is `G-ENV-03` again (round 3's cut let
+    it pass);
+  - more routes that move main's refs are `G-FILE-06` while the gates are on: `--config-env` of a key the guard reads
+    in `-c` (`remote.*`, `branch.*`, `url.*`, `rebase.updateRefs`, aliases, editors, pagers), `GIT_CONFIG`,
+    `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`, `GIT_CONFIG_PARAMETERS` and `GIT_CONFIG_COUNT`/`KEY_*`/`VALUE_*` set by
+    a `NAME=` word on a git command (not `${GIT_CONFIG_COUNT:=1}` or `printf -v`, and not a config file named by
+    `-c include.path`, `--config-env=include.path`, `includeIf.*`, `HOME=` or `XDG_CONFIG_HOME=`: those are Known gaps),
+    a rename of main (`git branch -m main x`, or `-m|-M|--move` on main), `git stash store` and `git stash branch main`,
+    `git worktree add <dir> main` without `--detach`, and `git rebase --update-refs` or `rebase.updateRefs` set by
+    `-c` or `git config`; `git worktree add --detach <dir> main`, `git rebase --no-update-refs` and `git stash push`
+    pass;
+  - `cp -rt ~/bin x` (a cluster ending in `t`, for `cp`, `mv`, `ln` and `install`) and `tar -P`/`--absolute-names`
+    members are judged where they land, in every repo (`G-TOOL-04` for `~/bin`; an archive the guard can't read is
+    refused); an option's value or a `--` before the cluster (`cp -S -rt git ~/bin`, `cp -- -rt git ~/bin`, which S28
+    first read as a cluster naming `git`) no longer hides the destination (S31): main's reading of the target is kept
+    beside the cluster reading, which only adds targets, so neither can an abbreviated value option (`cp --suf -rt git
+    ~/bin`), install's `--strip-program` or a value before `--` (S32); a link made in the command keeps every
+    destination given to it, a later path is judged as written and through each, and an `ln` that names two destinations
+    for one link name is `G-FAIL-05` (S33), and `git checkout-index --prefix=q/` through such a link is judged as well
+    (S34), its brace words included; an `ln -r`/`--relative` source is read from the current directory too, and nested
+    readings (`sh -c`, `eval`, git aliases) share the link map both ways (S35); with main's reading kept, the last
+    operand of `cp -rt DIR … src` is judged as a written path again, as on main (`cp -rt out .aiops/config.json` is
+    `G-ART-05`), which rounds 4 to 7 allowed; a command that makes a symlink (`ln -s`, `--sy…`) may write nothing else
+    the guard reads, in any reading or order, nested and second readings included: a redirect, a write, delete or
+    extract target, `tar -x`/`unzip`, `sed -i`/`perl -i`/`awk -i inplace`, a `checkout-index` or plumbing path is
+    `G-FAIL-05` when nothing else blocks it (S36, S37), which covers the link forms the map doesn't model; only
+    `rm`/`unlink` of the exact link name as written (no trailing `/`, no `.` or `..` component) after the `ln`, and `ln
+    -sfn`/`-sfT` remaking it, pass, and `rm q` can still be refused by the link map's reading of the target (`ln -s
+    .aiops q && rm q` is `G-ART-05`); a `GIT_WORK_TREE=`/`GIT_DIR=` directory counts as a write (S38); its trade-off:
+    `ln -s x q && echo y > log` in one command is refused (make the link in its own command), and so are everyday forms
+    like `rm -f q && ln -s x q` (use `ln -sfn`), `mkdir -p d && ln -s ../x d/q`, `touch x && ln -s x q`, `ln -s x q 2>
+    err.log` and `ln -s x q && chmod +x q`; only the standard devices are exempt from the write checks, so `echo x >
+    /dev/..$HOME/bin/zz` is `G-TOOL-04` (S38): `/dev/null` and `/dev/tty` always, `/dev/stdin`, `/dev/stdout`,
+    `/dev/stderr` and `/dev/fd/N`, written exactly so, only while the command has no `<` or `<>` token (a `<` in quotes
+    or after a backslash counts too, S44; a heredoc or `<<<` aside; in `[[ ]]`, `(( ))` and comments too, S41), since
+    the device reopens the file it opened (`exec 3< ~/bin/tool; echo x > /dev/fd/3` is `G-FAIL-05`, and so are the
+    trade-offs `sort < in.txt > /dev/stdout`, `while read -r l; do echo "$l" > /dev/stderr; done < in.txt` and `[[ 1 < 2
+    ]] && echo x > /dev/stderr`: write to the file by name), and any other redirect or write target whose written form
+    goes through `/dev/fd`, `/dev/std…` or `/proc/`, read lexically and folded (`/dev//stdin`, `cd /dev && echo x >
+    fd/3`, `/proc/self/cwd/x`), is refused (S39, S40); a link into them made by an earlier command, a git path under
+    `git -C /proc/self/cwd` and a `<` inside text that `.`, `source` or `eval` runs later aren't seen (Known gaps);
+    `export GIT_WORK_TREE=…` and `declare -x`/ `typeset -x NAME=value` (`GIT_DIR` too) apply to the later git commands
+    (not export by name, `set -a` or a child shell: Known gaps), an exported `GIT_DIR` is judged as a written directory
+    (`export GIT_DIR=.git; git log -1` is refused), and a stray `GIT_WORK_TREE=`/`GIT_DIR=` word counts as a write for
+    the symlink rule (`ln -s src q && git commit -m 'GIT_WORK_TREE=x fix'` is refused) (S38, S39); `sed --in` and `--i=`
+    are read as `--in-place` (S38), gawk `-i inplace`, `-bi inplace`, `--i inplace`, `--incl=inplace` and a path to
+    `inplace.awk` as in-place (S39, S40); a redirect on a `cd`, `pushd`, `popd` or nested-command segment (`sh -c '…' >
+    ~/bin/zz`) is judged like any other write (S37); `git -C <link>`, the cost of relinking one name many times, a
+    quoted `watch '…'` or `parallel '…'`, `find -exec <command>`, process substitution and links made by other tools are
+    Known gaps for 0027; an abbreviated `--target-directory` (`cp --target-dir ~/bin x`, `mv --target-dir=$HOME/bin`)
+    and `tar -C $HOME` aren't read yet;
+  - gated git path words the guard can't expand are refused (`G-ART-08`): `${…}`, substitutions, a `-C`, `--work-tree`
+    or `--git-dir` built by one (`git -C $(…)`; a `cd $(…)`, `` cd `…` `` or `pushd $(…)` before the command, and
+    `GIT_WORK_TREE=$(…)` or `GIT_DIR=$(…)`, still aren't read), and a glob of `*`, `?` or `[` that could reach
+    `.aiops/` or a protected path (`git rm .aiop?/0001-csv-export/plan.md`, `'*plan.md'`; an exclusion-only pathspec
+    such as `':!src'` and a backslash such as `'\.aiops/…'` aren't read yet); a brace list is expanded as bash does,
+    and `src/*.py` or `git add '*.md'` pass;
+  - the docs no longer claim the agent can't write main's refs: for them the local guard is a deterrent, and the
+    signed-approval audit, which reads signers and config from the base branch, is the guarantee. The leftovers (a
+    commit on main made in a clone or another worktree and pushed or fetched back, `rebase -i` with a scripted editor
+    such as `GIT_SEQUENCE_EDITOR`, `stash apply --index` and `stash branch` of an existing stash, R4-5's shell forms,
+    `git stage --pathspec-from-file`, `xargs git rm`, `--config-env` in a repo without `.aiops/`) are Known gaps for
+    0027, and so is what review round 5 found, each also on main or in an earlier round: `-c include.path` and
+    `HOME`/`XDG_CONFIG_HOME` on a git command, exclusion-only pathspecs, `cd $(…)`, `` cd `…` ``, `pushd $(…)` and
+    `GIT_WORK_TREE=$(…)`, `--target-dir`, a backslash in a git path word, a quoted heredoc after an `((`,
+    `tar -C $HOME`, `GIT_CONFIG_*` set without a `NAME=` word, and the false block on a word holding `GIT_CONFIG…=`
+    (`git commit -m 'GIT_CONFIG_COUNT=2 was the bug'`); and review round 6's two dump-scan forms, also in every
+    earlier round (`x=$(true) export -p`, `echo a\\⏎set`), and review round 7's `ln -S -s` (an `ln` value read as
+    `-s`, also on main).
+- **A quoted or escaped operator character is a word** (S43, review round 18; also on main): the shell tokenizer read
+  `'>'`, `"<>"` or `\>` as the operator itself, so a quoted operator word before a real redirect hid its target from
+  every write check (`echo '>' > ~/bin/tool` passed where `echo x > ~/bin/tool` is `G-TOOL-04`, and so did `.aiops/`,
+  `.git/hooks` and `.claude/settings.json` targets in state 4). A command holding one is now read both ways (S43, S44):
+  with the word as `\>`, so the real redirect is judged, and, in an extra reading, as before, so the decision is the
+  union and never laxer than 0.4.1 (a first version that read it one way only hid every operator after a `"$(…)"`
+  holding a nested `")"`, and a quoted operator handed to `eval`, `watch` or `parallel`: review round 19). The extra
+  reading keeps these fail-closed refusals: `echo '<' > /dev/stdout` (a quoted `<` still counts as a descriptor opener),
+  `echo x \| tee ~/bin/tool`, `trap 'echo x' '>' ~/bin/tool` and `bash -c 'echo x' '>' ~/bin/tool`, none of which writes
+  in bash; and the extra reading draws on the same 1 MiB of substituted variables per call (`G-FAIL-03`), so such a
+  command holds half as much. The commands of a double-quoted `$(…)` are still not read (Known gaps).
+- Docs: `docs/architecture.md` (the threat model and Known gaps), CLAUDE.md rule 3, `defaults/rules` and
+  `defaults/rules.md` (G-GATE-06 and G-ENV-02 are staged `every-repo`), `docs/install.md`, and ADRs 0004 and 0005
+  (Accepted) say what changed and what stays open.
+- Tests: `Coverage.test_only_heuristic_rules_consult_allowances` exempts exactly one direct `G-ENV-03` block (the
+  environment dump, never allowable) and still checks every other heuristic id; the 911-entry guard corpus replays
+  unchanged.
+
 ## [0.4.1] - 2026-12-07
 
 A security and DoS hardening patch (`.aiops/0025-guard-bounds-hardening/`): the Bash hooks' command, parsing, brace
@@ -895,7 +1112,8 @@ First release as a Claude Code plugin. Earlier history is the `ai-native-sdlc-te
 - `scripts/bootstrap.sh`, `new-intent.sh`, `doctor.sh`, `validate-template.sh` and `run-evals.py` (replaced by `sdlc init`,
   `sdlc new`, `sdlc doctor`, `make check` and `claude plugin eval`). The template-only workflows have moved to the scaffold.
 
-[Unreleased]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.4.2...HEAD
+[0.4.2]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.2.1...v0.3.0

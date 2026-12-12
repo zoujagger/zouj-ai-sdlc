@@ -10,9 +10,11 @@ one cubic in `re` (re_cred_print's gcloud alternative) is scanned in linear time
 bytes is G-FAIL-05 before any pattern (0023 S16; the script had no bound).
 """
 
+import bisect
 import os
 import re
 
+from ... import shell
 from .. import errors, paths
 from ..lists import ListSet
 from ..model import ALLOW, Decision, short
@@ -109,6 +111,543 @@ def gcloud_scan(s):
                 return True
     return False
 
+
+# Environment dumps (0026 R-3, S14): `export`, `declare`, `typeset`, `set` and `ps e` that print the whole environment.
+# A scanner of its own, not a REGEXES entry (those are bash's proven values). It reads the raw command (0026 S17: not
+# the folded one, so a newline separates commands; S14 read that): a lexer cuts it into words (quotes removed and escapes read, so a quoted run is one word whatever it holds),
+# redirections and operators, and a walk finds the command positions. Quoted text is a command only as the argument of
+# a shell's -c or of eval: that text is walked again as a command of its own, and all such text together may be at most
+# NEST_FACTOR times the command (plus NEST_SLACK), or the scan stops (NESTED). Linear: the lexer reads each character
+# once, the walk each token once (a dump word's operands are skipped after it reads them), and the nested text is
+# bounded by the budget.
+_DUMP_HINT = re.compile(r"\b(export|declare|typeset|set|ps)\b")
+_ARITH = re.compile(r"\(\(|\$\[")  # arithmetic, where `<<` is a shift (0026 S17)
+_PLAIN = re.compile(r"[^ \t\n;|&()<>`'\"\\$]+")
+_DQ_PLAIN = re.compile(r'[^"\\$`]+')
+_ANSI_PLAIN = re.compile(r"[^'\\]+")
+_BODY_PLAIN = re.compile(r"[^\\$`]+")  # an unquoted heredoc body's text (0026 S25)
+_REDIR = re.compile(r"\d*(&>>|&>|>>|>&|>\||<>|<<<|<<-|<<|<&|>|<)")
+_CASE_END = re.compile(r";;&|;;|;&")
+
+
+def _join(s, j, lim):
+    """The index past the backslash-newlines at `j` (bash removes them before reading `$(`, `${`, `$$`; 0026 S26)."""
+    while s.startswith("\\\n", j, lim):
+        j += 2
+    return j
+_ASSIGN = re.compile(r"[A-Za-z_]\w*(\[[^]]*\])?\+?=")
+_SHELL_C = re.compile(r"-\w*c")  # a shell's -c (`bash -c`, `sh -lc`): the next word is a command
+_SHELLS = frozenset(("sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "yash", "fish", "busybox", "su", "runuser", "flock"))
+_COND_AFTER = frozenset((w, False) for w in ("if", "elif", "while", "until", "then", "do", "else", "!", "time", "{"))
+_PREFIXES = frozenset(("then", "do", "else", "if", "elif", "while", "until", "!", "builtin", "eval", "exec"))
+# words whose command follows their options: (options taking the next word, operands before the command, the only
+# options allowed or None for any); `command -v set` looks a name up, so `command` allows `-p` only
+_WRAPPERS = {
+    "time": (frozenset(("-f", "-o", "--format", "--output")), 0, None),
+    "coproc": (frozenset(), 0, None),
+    "nohup": (frozenset(), 0, None),
+    "nice": (frozenset(("-n", "--adjustment")), 0, None),
+    "stdbuf": (frozenset(("-i", "-o", "-e", "--input", "--output", "--error")), 0, None),
+    "xargs": (frozenset((
+        "-a", "-d", "-E", "-I", "-L", "-n", "-P", "-s", "--arg-file", "--delimiter", "--max-args", "--max-procs",
+        "--max-chars", "--max-lines", "--process-slot-var",
+    )), 0, None),  # fmt: skip
+    "watch": (frozenset(("-n", "--interval")), 0, None),
+    "timeout": (frozenset(("-s", "-k", "--signal", "--kill-after")), 1, None),
+    "command": (frozenset(), 0, frozenset(("-p",))),
+}
+NEST_FACTOR, NEST_SLACK = 4, 4096
+NESTED = "nested"  # _env_dump's answer when the -c and eval text passes the budget
+PS_VALUE = frozenset((
+    "-o", "-O", "-p", "-q", "-u", "-U", "-g", "-G", "-t", "-C", "-s", "--format", "--sort", "--pid", "--ppid", "--user",
+    "--group", "--tty", "--sid", "--cols", "--rows", "--quick-pid",
+))  # fmt: skip
+PS_BSD_VALUE = frozenset("oOpqtU")  # BSD letters taking the next word (`ps o user`); BSD `u` takes none
+
+
+def _lex(s):
+    """[(kind, text, quoted)]: "w" a word (quotes removed, escapes read), "r" a redirection operator, "o" an operator
+    (`;`, `|`, `&`, `(`, `)`, a backtick, `;;`, `;&`, `;;&`; a newline is `;`). A `$(…)` or backtick inside double
+    quotes is lexed as a command between its operators, the quoted text around it as words of its own. An unterminated
+    quote runs to the end as one word: bash runs nothing after it. 0026 S17: a backslash-newline joins; the body of a
+    heredoc with a quoted delimiter is dropped, through its delimiter line (`_Docs`). 0026 S25 (review R3-5, R3-6), as
+    bash reads `#`: an unquoted `#` at the start of a word is a comment to the end of the line after a blank, a newline,
+    `;&|(`, or a `)` that closes a subshell, `((…))`, a function's `()` or a case arm (after `$(…)`, `$((…))`, `<(…)`,
+    `>(…)` or `a=(…)` it continues the word); never inside `${…}` or inside the parentheses of a `[[ … =~ ]]` regex.
+    The body of an unquoted heredoc is text but for its `$(…)` and backticks, which are lexed as commands, up to its
+    delimiter line (a substitution still open there ends with it), so a quote or a `#` in it hides nothing. 0026 S26
+    (review R4-2): no heredoc inside `$((…))`, `((…))` or `$[…]`, where `<<` is a shift (`ar`, `sq`); `$$` is one
+    token, read before `${`, `$[` and `$'`; and a backslash-newline joins before `$(`, `${`, `$$`, `$[` and `$'` are
+    looked for, in every mode, as bash removes it first."""
+    out, word = [], []
+    quoted = inword = False
+    mode = "c"  # "c" commands, "d" inside a double quote, "b" inside an unquoted heredoc body
+    frames = []  # each `$(` (with its open-paren depth) or backtick entered from a double quote or a body, and that mode
+    parens = []  # each open `(` outside those frames: "$" `$(`, "<" `<(`/`>(`, "=" `a=(`, else "(" (a subshell)
+    bodies = []  # the unquoted bodies being read, innermost last: their end, the state to restore after them
+    brace = rx = 0  # open `${`; open parentheses of a `[[ … =~ ]]` regex
+    cond = False  # inside `[[ … ]]`
+    after = -1  # a `#` here starts a comment: right after the `)` of a subshell or a case arm
+    depth = 0  # every open `(` in command mode, the `$(` of a frame included (0026 S26)
+    ar = []  # the depths at which an arithmetic `((` or `$((` opened: a `<<` inside is a shift, never a heredoc
+    sq = 0  # open brackets inside `$[…]` (its own included): arithmetic too
+    opened = -2  # the index of the last `(` that a second `(` would make arithmetic: a `$(`'s or a subshell's
+    cont = (-1, -1)  # the last run of backslash-newlines read in command mode: (start, end)
+    i, n = 0, len(s)
+    lim, lim_line = n, None  # where the text being read ends: the innermost body's delimiter line (index, line)
+    docs = _Docs(s)  # the heredocs whose bodies start after the next unquoted newline
+
+    def flush():
+        nonlocal word, quoted, inword, cond
+        if inword:
+            t = "".join(word)
+            if not quoted and t == "[[" and (not out or out[-1][0] == "o" or out[-1][1:] in _COND_AFTER):
+                cond = True
+            elif not quoted and t == "]]" and not rx:
+                cond = False
+            out.append(("w", t, quoted))
+        word, quoted, inword = [], False, False
+
+    def enter(nxt):
+        """The index to lex on from: `nxt` itself, or the start of the unquoted body it names (`_Docs.resume`)."""
+        nonlocal lim, lim_line, mode, brace, rx, cond, ar, sq
+        if isinstance(nxt, int):
+            return nxt
+        start, end, line, resume, rest = nxt
+        bodies.append((end, line, resume, rest, len(frames), len(parens), brace, rx, cond, depth, ar, sq))
+        lim, lim_line, mode = end, line, "b"
+        brace = rx = sq = 0
+        cond, ar = False, []
+        return start
+
+    def frame(ch, j, back):
+        """Enter the `$(` whose `(` is at `j`, or the backtick at `j`, from a double quote or a body (`back`)."""
+        nonlocal mode, depth, opened
+        out.append(("o", "(" if ch == "$" else "`", False))
+        frames.append([ch, 0, back])
+        mode = "c"
+        if ch == "$":
+            depth += 1
+            opened = j
+        return j + 1
+
+    while True:
+        if i >= lim:
+            if not bodies:
+                break
+            flush()  # the body ends at its delimiter line, and what opened in it ends with it
+            _end, _line, resume, rest, nf, npar, brace, rx, cond, depth, ar, sq = bodies.pop()
+            out.extend(("o", ")" if f[0] == "$" else "`", False) for f in reversed(frames[nf:]))
+            del frames[nf:], parens[npar:]
+            out.append(("o", ";", False))
+            mode, docs.pending = "c", []
+            lim, lim_line = (bodies[-1][0], bodies[-1][1]) if bodies else (n, None)
+            i = enter(docs.resume(resume, rest, lim_line))
+            continue
+        ch = s[i]
+        if mode == "b":
+            if ch == "\\":
+                i += 2  # `\$`, `` \` ``, `\\` and a backslash-newline are text, as is any other escaped character
+            elif ch == "`":
+                i = frame(ch, i, "b")
+            elif ch == "$" and s.startswith("(", _join(s, i + 1, lim), lim):  # `$\⏎(` too, as bash joins it
+                i = frame(ch, _join(s, i + 1, lim), "b")
+            else:
+                m = _BODY_PLAIN.match(s, i, lim)
+                i = m.end() if m else i + 1
+        elif mode == "d":
+            if ch == '"':
+                mode = "c"
+                i += 1
+            elif ch == "\\":
+                nxt = s[i + 1 : i + 2]
+                word.append("" if nxt == "\n" else nxt if nxt and nxt in '"\\$`' else "\\" + nxt)
+                i += 2
+            elif ch == "`":
+                flush()
+                i = frame(ch, i, "d")
+            elif ch == "$" and s.startswith("(", _join(s, i + 1, lim), lim):
+                flush()
+                i = frame(ch, _join(s, i + 1, lim), "d")
+            else:
+                m = _DQ_PLAIN.match(s, i, lim)
+                word.append(m.group() if m else ch)
+                i = m.end() if m else i + 1
+        elif ch in " \t":
+            flush()
+            i += 1
+        elif ch == "\n":
+            flush()
+            out.append(("o", ";", False))
+            i = enter(docs.skip(i, lim_line))
+        elif ch == "#" and not inword and not brace and not rx and (i == 0 or i == after or s[i - 1] in " \t\n;&|("):
+            j = s.find("\n", i, lim)  # a comment: bash reads nothing up to the newline, an apostrophe included
+            i = lim if j < 0 else j
+        elif ch == "'":
+            j = s.find("'", i + 1, lim)
+            j = lim if j < 0 else j
+            word.append(s[i + 1 : j])
+            quoted = inword = True
+            i = j + 1
+        elif ch == '"':
+            mode = "d"
+            quoted = inword = True
+            i += 1
+        elif ch == "\\":
+            if s.startswith("\\\n", i):  # a line continuation: nothing, the word goes on
+                cont = (cont[0] if cont[1] == i else i, i + 2)
+                i += 2
+                continue
+            word.append(s[i + 1 : i + 2])
+            quoted = inword = True
+            i += 2
+        elif ch == "$" and s.startswith("'", _join(s, i + 1, lim), lim):
+            i = _join(s, i + 1, lim) + 1
+            while i < lim and s[i] != "'":
+                if s[i] == "\\":
+                    nxt = s[i + 1 : i + 2]
+                    word.append({"n": "\n", "t": "\t"}.get(nxt, nxt))
+                    i += 2
+                else:
+                    m = _ANSI_PLAIN.match(s, i, lim)
+                    word.append(m.group())
+                    i = m.end()
+            quoted = inword = True
+            i += 1
+        elif ch in "()`":
+            kind = None
+            back = cont[0] - 1 if cont[1] == i else i - 1  # the character before, backslash-newlines removed
+            prev = s[back] if back >= 0 else " "
+            if ch == "(":
+                depth += 1
+                if back == opened:
+                    ar.append(depth)  # `((` or `$((`: arithmetic up to the `)` that closes this `(`
+                opened = i if prev == "$" else -2
+            elif ch == ")":
+                if ar and ar[-1] == depth:
+                    ar.pop()
+                depth -= 1 if depth else 0
+            if ch == "(" and cond:
+                if rx or inword or out and out[-1] == ("w", "=~", False):
+                    rx += 1  # a regex's parenthesis: `#`, blanks and `]]` up to its `)` are the regex's
+            elif ch == "(" and not brace:
+                regular = "=" if inword and _ASSIGN.fullmatch("".join(word)) else "("
+                kind = "$" if prev == "$" else "<" if prev in "<>" else regular
+                if kind == "(":
+                    opened = i  # a subshell's, or the first of an arithmetic command's `((`
+            flush()
+            out.append(("o", ch, False))
+            i += 1
+            top = frames[-1] if frames else None
+            if top is not None and top[0] == "$" and ch in "()":
+                if ch == "(":
+                    top[1] += 1
+                elif top[1]:
+                    top[1] -= 1
+                else:
+                    frames.pop()
+                    mode = top[2]  # back in the double quote or the body the `$(` was in
+                    quoted = inword = mode == "d"
+                    continue
+            elif top is not None and ch == "`" and top[0] == "`":
+                frames.pop()
+                mode = top[2]
+                quoted = inword = mode == "d"
+                continue
+            if kind is not None:
+                parens.append(kind)
+            elif ch == ")" and cond:
+                rx -= 1 if rx else 0
+            elif ch == ")" and not brace and (parens.pop() if parens else "(") == "(":
+                after = i  # a subshell's, `((…))`'s, a function's or a case arm's: `#` next is a comment
+        elif ch in "<>" or ch == "&" and s.startswith("&>", i) or not inword and ch in "0123456789" and _REDIR.match(s, i, lim):
+            flush()
+            m = _REDIR.match(s, i, lim)
+            out.append(("r", m.group(), False))
+            if m.group(1) in ("<<", "<<-") and not ar and not sq:  # in arithmetic a shift (0026 S26)
+                docs.mark(m.start(1), lim)
+            i = m.end()
+        elif ch in ";|&":
+            flush()
+            m = _CASE_END.match(s, i, lim) if ch == ";" else None
+            tok = m.group() if m else ch
+            out.append(("o", tok, False))
+            i += len(tok)
+        elif ch == "$":
+            j = _join(s, i + 1, lim)
+            nxt = s[j] if j < lim else ""
+            if nxt == "$":  # `$$` is one token, so `$${` opens no `${` (0026 S26)
+                word.append("$$")
+                i = j + 1
+            elif nxt == "{":
+                word.append("${")
+                brace += 1
+                i = j + 1
+            elif nxt == "[":
+                word.append("$[")
+                sq += 1
+                i = j + 1
+            else:
+                word.append(ch)
+                i += 1
+            inword = True
+        else:
+            m = _PLAIN.match(s, i, lim)
+            if brace:  # each `}` closes one `${` (bash counts no bare `{`)
+                brace = max(0, brace - m.group().count("}"))
+            if sq:  # `$[a[1]<<2]`: brackets nest inside `$[…]`
+                sq = max(0, sq + m.group().count("[") - m.group().count("]"))
+            word.append(m.group())
+            inword = True
+            i = m.end()
+    flush()
+    return out
+
+
+class _Docs:
+    """The heredocs of one text (0026 S17, review N-3). `mark` records each `<<WORD` the lexer meets; at the next
+    unquoted newline `skip` drops the bodies of the quoted ones and names the unquoted one the lexer reads next as a
+    body (0026 S25); `resume` goes on after that body. Linear: each body's end is found in O(log n) through
+    `shell._Bodies` (0025's index of the lines, built once per text, on first use), never by rescanning the lines, and
+    a body inside another must end before the outer one's delimiter line. Fail closed, so a quoted body is dropped only
+    when it is surely text: its delimiter quoted, with no `$` or backtick in it; its end found (none: the rest is read
+    as commands); and no `((` or `$[` (where `<<` is a shift) before its marker, nor an unquoted heredoc before it in
+    the text. An unquoted body with no delimiter line runs to the end, as bash reads it. `_Bodies` compares stripped
+    lines, so a body never ends after bash's end."""
+
+    def __init__(self, s):
+        self.s, self.pending, self.bodies, self.nls = s, [], None, None
+        m = _ARITH.search(s)
+        self.keep_from = m.start() if m else len(s)  # quoted bodies after this point are read as commands
+
+    def mark(self, at, lim):
+        m = shell.HEREDOC_MARK_RE.match(self.s, at, lim)
+        if m is None:
+            return
+        raw = m.group(2)
+        delim, quoted = shell._delimiter(raw)
+        drop = quoted and at < self.keep_from and "$" not in raw and "`" not in raw
+        if not quoted:
+            self.keep_from = min(self.keep_from, at)
+        self.pending.append((delim, quoted, drop))
+
+    def _start(self, line):
+        return 0 if line == 0 else self.nls[line - 1] + 1 if line <= len(self.nls) else len(self.s)
+
+    def skip(self, i, lim_line):
+        """Where to lex on from after the unquoted newline at `i` (`resume`); lim_line None is the text's end."""
+        pending, self.pending = self.pending, []
+        if not pending:
+            return i + 1
+        if self.nls is None:
+            self.nls = [m.start() for m in re.finditer("\n", self.s)]
+            self.bodies = shell._Bodies(self.s.split("\n"))
+        return self.resume(bisect.bisect_right(self.nls, i), pending, lim_line)
+
+    def resume(self, line, pending, lim_line):
+        """From the start of `line`, past the quoted bodies in `pending`: the index to lex on from, or, for an unquoted
+        body, (its start, its end, its delimiter's line, the line after that, the bodies after it)."""
+        if not pending:
+            return self._start(line)
+        top = len(self.nls) + 1 if lim_line is None else lim_line
+        for k, (delim, quoted, drop) in enumerate(pending):
+            if quoted and not drop:
+                break  # read on as commands
+            end = self.bodies.end(line, delim, quoted)
+            if end is not None and end > top:
+                end = None  # its delimiter is past the body it sits in
+            if quoted:
+                if end is None:
+                    break  # no delimiter line: read on (fail closed)
+                line = end
+                continue
+            if end is None:  # no delimiter line: the body runs to the end
+                return self._start(line), self._start(top), top, top, []
+            dline = max(line, self.bodies.first[end - 1])
+            return self._start(line), self._start(dline), dline, end, pending[k + 1 :]
+        return self._start(line)
+
+
+def _operands(toks):
+    """The words after the command word, without redirections and their targets (`> f`, `2>&1`)."""
+    out, skip = [], False
+    for kind, t, _q in toks:
+        if kind == "r":
+            skip = True
+        elif skip:
+            skip = False
+        else:
+            out.append(t)
+    return out
+
+
+def _ps_dumps(ops):
+    """`ps` with the BSD `e` letter (`ps e`, `ps aeux`) or `-E`; option values (`-o user`, `ps o user`) are skipped."""
+    skip = False
+    for a in ops:
+        if skip:
+            skip = False
+        elif a.startswith("--"):
+            skip = a in PS_VALUE
+        elif a.startswith("-"):
+            for k, ch in enumerate(a[1:], 1):
+                if ch == "E":
+                    return True
+                if "-" + ch in PS_VALUE:  # the rest of the word is its value, or else the next word is
+                    skip = k == len(a) - 1
+                    break
+        elif a.isascii() and a.isalpha():
+            for k, ch in enumerate(a):
+                if ch == "e":
+                    return True
+                if ch in PS_BSD_VALUE:
+                    skip = k == len(a) - 1
+                    break
+    return False
+
+
+def _dumps(word, ops):
+    if word == "set":
+        return not ops
+    if word == "export":
+        return all(a.startswith("-") for a in ops)  # no name: `export`, `export -p`
+    if word in ("declare", "typeset"):
+        if any(not a.startswith(("-", "+")) for a in ops):
+            return False  # a name: `declare -p FOO`, `declare -a arr`
+        opts = [a for a in ops if a != "--"]
+        return not opts or any("p" in a[1:] or "x" in a[1:] for a in opts)
+    return _ps_dumps(ops)
+
+
+def _walk(toks, nested):
+    """True for a dump in a command word's position: the start; after `;&|(`, an opening backtick, a `{`, a case arm's
+    `)`, a keyword, `!`, `builtin`, `eval`, `exec` or an assignment; after a wrapper (`_WRAPPERS`) and its options; or
+    an unquoted word after a shell's -c (and an optional `--`). Appends to `nested` the quoted text a shell's -c or eval
+    runs. A word directly followed by `(` defines a function: never a dump."""
+    n, i = len(toks), 0
+    pos, backtick = True, False
+    wrap = None  # [options taking a value, operands left, the only options, skip the next word, options ended]
+    shell = pending = False  # a shell in this simple command; its -c seen
+    ev = None  # eval's argument words, and whether one was quoted
+    cases, head, arm = 0, False, False  # open `case`s; between `case` and `in`; reading an arm's patterns
+    while i < n:
+        kind, t, q = toks[i]
+        i += 1
+        if kind == "r":  # a redirection and its target word
+            if i < n and toks[i][0] == "w":
+                i += 1
+            continue
+        if kind == "o":
+            if ev is not None and ev[1]:
+                nested.append(" ".join(ev[0]))
+            ev, wrap, shell, pending = None, None, False, False
+            if arm:
+                if t == ")":
+                    arm, pos = False, True
+            elif t in (";;", ";&", ";;&"):
+                arm, pos = cases > 0, cases == 0
+            elif t == ")":
+                pos = False  # the words after `$(…)` belong to the outer command
+            elif t == "`":
+                backtick = not backtick
+                pos = backtick  # an opening backtick starts a command, a closing one doesn't
+            else:
+                pos = True
+            continue
+        if arm:
+            if t == "esac" and not q:
+                cases, arm, pos = cases - 1, False, False
+            continue
+        if head:
+            if t == "in" and not q:
+                head, arm = False, True
+            continue
+        if ev is not None:
+            ev[0].append(t)
+            ev[1] = ev[1] or q
+        if pending:
+            if t == "--" and not q:
+                continue
+            pending = False
+            if q:
+                nested.append(t)
+                continue
+            pos = True
+        if t.rsplit("/", 1)[-1] in _SHELLS:
+            shell = True
+        if not pos:
+            if shell and not q and _SHELL_C.fullmatch(t):
+                pending = True
+            continue
+        if wrap is not None:
+            if wrap[3]:
+                wrap[3] = False
+                continue
+            if not wrap[4] and t.startswith("-") and t != "-":
+                if t == "--":
+                    wrap[4] = True
+                elif wrap[2] is not None and t not in wrap[2]:
+                    wrap, pos = None, False
+                elif t in wrap[0]:
+                    wrap[3] = True
+                continue
+            if wrap[1]:
+                wrap[1] -= 1
+                continue
+            wrap = None
+        if t == "{" and not q:
+            continue
+        if t in _PREFIXES or _ASSIGN.match(t):
+            if t == "eval":
+                ev = [[], False]
+            continue
+        if t in _WRAPPERS:
+            vals, operands, only = _WRAPPERS[t]
+            wrap = [vals, operands, only, False, False]
+            continue
+        if t == "case" and not q:
+            cases, head, pos = cases + 1, True, False
+            continue
+        pos = False
+        base = t.rsplit("/", 1)[-1]
+        if t in ("export", "declare", "typeset", "set") or base == "ps":
+            j = i
+            while j < n and toks[j][0] != "o" and toks[j][1:] != ("{", False):
+                j += 1
+            if not (i < n and toks[i] == ("o", "(", False)) and _dumps("ps" if base == "ps" else t, _operands(toks[i:j])):
+                return True
+            if ev is not None:
+                ev[0].extend(w for k, w, _q in toks[i:j] if k == "w")
+                ev[1] = ev[1] or any(k == "w" and wq for k, _w, wq in toks[i:j])
+            i = j
+    if ev is not None and ev[1]:
+        nested.append(" ".join(ev[0]))
+    return False
+
+
+def _env_dump(c):
+    """True for a command that prints the whole environment: `export`/`export -p` (options only), `declare`/`typeset`
+    bare or with only options holding p or x, a bare `set`, `ps` with the BSD `e` letter or `-E`, each in a command
+    word's position (`_walk`), in `c` or in the text a shell's -c or eval runs; NESTED when that text passes the budget;
+    else False. Linear: one lexer and walk pass per text, the texts bounded by the budget."""
+    h = c.replace("\\\n", "")  # the hint only: a line continuation joins (the lexer reads it itself, 0026 S17)
+    if not (
+        _DUMP_HINT.search(h.translate(_UNQUOTE))  # `se\t`, `\typeset`, as bash reads them (0026 S17, review M-6)
+        or _DUMP_HINT.search(h.replace("\\n", " ").replace("\\t", " ").translate(_UNQUOTE))  # `$'a\nset'`
+    ):
+        return False
+    budget = NEST_FACTOR * len(c) + NEST_SLACK
+    work = [c]
+    while work:
+        nested = []
+        if _walk(_lex(work.pop()), nested):
+            return True
+        budget -= sum(len(s) + 1 for s in nested)
+        if budget < 0:
+            return NESTED
+        work.extend(nested)
+    return False
+
 DEFAULT_PROCEDURE = "explain why this is needed and ask the human to run it themselves."
 ENV_PROCEDURE = (
     "read the one variable you need by a name that isn't secret, or check that it's set ([ -n \"$VAR\" ])."
@@ -141,6 +680,23 @@ def _m(name, text):
 
 def _block(rule, reason, procedure=DEFAULT_PROCEDURE):
     return Decision.block(rule, HOOK, reason, procedure)
+
+
+def _dump_block(c):
+    """G-ENV-03 for an environment dump (0026 R-3), never `heuristic`: no allowance lifts it (ADR 0002). G-FAIL-05 when
+    a shell's -c or eval text nests past the scan's budget (0026 S14). `c` is the raw command, after the 65,536-byte cap
+    (0026 S17)."""
+    found = _env_dump(c)
+    if found == NESTED:
+        return _block(
+            "G-FAIL-05",
+            f"the command nests shell -c or eval text over {NEST_FACTOR} times its length, too deep to check for an "
+            "environment dump, so it fails closed.",
+            "run the inner command directly, or write it to a script with the Write tool first.",
+        )  # fmt: skip
+    if found:
+        return _block("G-ENV-03", "dumping the environment can print secrets", ENV_PROCEDURE)
+    return None
 
 
 def _allowed(root, rule, cmd):
@@ -279,7 +835,7 @@ def decide(call):
             "a CODEOWNER approves and merges the PR (state 5 is the human's decision); the agent never approves its own work.",
         )  # fmt: skip
     if not enabled:
-        return ALLOW
+        return _dump_block(cmd) or ALLOW
     # the test lock: released only by the Stop hook (make check green) or a human
     if _m("re_lock", c) and _m("re_write_op", c):
         return _block("G-TEST-01", "modifying the test lock", "fix the code until make check passes; the Stop hook releases the lock.")
@@ -289,4 +845,4 @@ def decide(call):
         d = _lock_words(root, ListSet(call.plugin_root, root), u)
         if d is not None:
             return d
-    return ALLOW
+    return _dump_block(cmd) or ALLOW

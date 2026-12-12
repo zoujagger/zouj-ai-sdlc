@@ -1455,22 +1455,241 @@ class Docs(unittest.TestCase):
         for piece in ("glob expansion", "shell tokenizer"):
             self.assertNotIn(piece, not_covered, piece)
 
+    def test_docs_describe_0026(self):
+        """0026 S8 (R-6, AC-1..AC-5): the docs say what 0026 closed (git plumbing, the branch moves, the dumps, case
+        folding, the human-only checks in every repo) and what stays open for 0027 (stress-test decision 3)."""
+        arch = self.text("docs/architecture.md")
+        known = arch.split("## Known gaps", 1)[1].split("\n## ", 1)[0]
+
+        def entry(head):
+            return " ".join(known.split(f"- **{head}", 1)[1].split("\n- **", 1)[0].split())
+
+        git_cmds = entry("Git commands")
+        for piece in ("update-index", "checkout-index", "`switch`", "revert", "`reset`"):
+            self.assertNotIn(piece, git_cmds, piece)
+        for piece in ("update-ref -d", "symbolic-ref -d", "read-tree", "without `-u`", "git co other", "0027",
+                      "clone's default directory"):  # fmt: skip
+            self.assertIn(piece, git_cmds, piece)
+        files = entry("File forms")
+        self.assertNotIn(".AIOPS", files)
+        self.assertIn("casefold()", files)
+        for piece in ("APFS", "NTFS"):
+            self.assertIn(piece, files, piece)
+        dumps = entry("Environment dumps")
+        for piece in ("`export`", "ps e", "`declare`"):
+            self.assertNotIn(piece, dumps, piece)
+        for piece in ("dynamic command words", "$x -p", "G-ENV-05"):
+            self.assertIn(piece, dumps, piece)
+        incoming = entry("Archive members and incoming git")
+        for piece in ("rename", "non-strict", "0027"):
+            self.assertIn(piece, incoming, piece)
+        quadratic = entry("The guards' quadratic regexes")
+        self.assertIn("every repo", quadratic)  # R-5: the human-only text checks run there now
+        flat = " ".join(known.split())  # 0026 S15: review round 1's leftovers, for 0027
+        for piece in ("bisect", "GIT_LITERAL_PATHSPECS", "another repo's .aiops/", "--prefix=.aiops/", "FEAT/",
+                      "one alias level", "symbolic-ref -q HEAD", "declare -fx", "git restore -s other ..",
+                      "watch 'ps e'", "case arm"):  # fmt: skip
+            self.assertIn(piece, flat, piece)
+        for piece in ("merge-file", "setsid", ".//", "8.3", "readonly -p", "--output"):
+            self.assertIn(piece, flat, piece)  # 0026 S20: review round 2's M-7 and LOW items, for 0027
+        for piece in ("-Fmsg.txt", "sh -s", "switch -C Side", "os.environ"):
+            self.assertIn(piece, flat, piece)  # 0026 S25: review round 3's LOW items, for 0027
+        self.assertIn("- **Left open by 0026's review round 4** (for 0027)", known)  # 0026 S29: round 4's leftovers
+        round4 = entry("Left open by 0026's review round 4")
+        for piece in ("pushed or fetched back", "GIT_SEQUENCE_EDITOR", "-c sequence.editor", "core.editor",
+                      "stash apply", "stash branch", "case arm", "time -p", " EOF", "git stage", "_long_is",
+                      "xargs git rm", "--config-env", "another ref", "$x"):  # fmt: skip
+            self.assertIn(piece, round4, piece)
+        self.assertNotIn("read-only to the agent", arch)  # 0026 S29: R4-1 showed main's refs still move
+        self.assertIn("- **Left open by 0026's review round 5** (for 0027)", known)  # 0026 S30: round 5's leftovers
+        round5 = entry("Left open by 0026's review round 5")
+        for piece in ("include.path", "includeIf", "XDG_CONFIG_HOME", "':!src'", "':(exclude)", "cd $(", "pushd $(",
+                      "GIT_WORK_TREE=$(", "--target-dir", "'\\.aiops/config.json'", "keep_from", "-C $HOME",
+                      "${GIT_CONFIG_COUNT:=1}", "printf -v", "@{-1}", "GIT_CONFIG_COUNT=2", "restore --staged :/",
+                      "TMPDIR", "DeprecationWarning"):  # fmt: skip
+            self.assertIn(piece, round5, piece)
+        self.assertIn("include.path", entry("Git config keys and variables"))  # 0026 S30: R5-1 cross-listed
+        self.assertIn("':!src'", entry("Left open by 0026's review round 2"))  # 0026 S30: R5-2 beside M-7
+        self.assertIn("- **Left open by 0026's review round 6** (for 0027)", known)  # 0026 S31: R6-3, R6-4
+        round6 = entry("Left open by 0026's review round 6")
+        for piece in ("x=$(true) export -p", "echo a\\\\"):
+            self.assertIn(piece, round6, piece)
+        self.assertIn("mv --target-dir=", round5)  # 0026 S31: the `=` form of R5-4
+        self.assertNotIn("except three spellings", arch)  # 0026 S31 (R6-2): the `.aiops/` row's list wasn't closed
+        self.assertIn("- **Left open by 0026's review round 7** (for 0027)", known)  # 0026 S32: R7-3
+        self.assertIn("ln -S -s", entry("Left open by 0026's review round 7"))
+        self.assertIn("- **Left open by 0026's review round 9** (for 0027)", known)  # 0026 S34: R9-2 to R9-6
+        round9 = entry("Left open by 0026's review round 9")
+        for piece in ("git -C q", "N = 100"):
+            self.assertIn(piece, round9, piece)
+        self.assertNotIn("ln -s SRC DIR", round9)  # 0026 S36: refused by the made-link rule
+        self.assertIn("- **Left open by 0026's review round 11** (for 0027)", known)  # 0026 S36: R11-2
+        for piece in ("watch -n1", "parallel"):
+            self.assertIn(piece, entry("Left open by 0026's review round 11"), piece)
+        self.assertIn("- **Left open by 0026's review round 13** (for 0027)", known)  # 0026 S38
+        for piece in ("<(", "find out -maxdepth 0 -exec cp", "cp -P", "GIT_WORK_TREE=.claude", "sort -o"):
+            self.assertIn(piece, entry("Left open by 0026's review round 13"), piece)
+        self.assertIn("- **Left open by 0026's review round 14** (for 0027)", known)  # 0026 S39
+        self.assertIn("GIT_INDEX_FILE", entry("Left open by 0026's review round 14"))
+        self.assertNotIn("a redirect other than to `/dev/`", arch)  # 0026 S39 (R14-5)
+        self.assertIn("- **Left open by 0026's review round 15** (for 0027)", known)  # 0026 S40
+        for piece in ("export GIT_WORK_TREE;", "set -a", "flock", "@include"):
+            self.assertIn(piece, entry("Left open by 0026's review round 15"), piece)
+        self.assertIn("- **Left open by 0026's review round 16** (for 0027)", known)  # 0026 S41
+        for piece in ("pfd", "sed -n w/dev/fd/3", "~-"):
+            self.assertIn(piece, entry("Left open by 0026's review round 16"), piece)
+        self.assertNotIn("not in `[[ ]]`", arch)  # 0026 S41 (R16-1)
+        self.assertIn("- **Left open by 0026's review round 17** (for 0027)", known)  # 0026 S42
+        for piece in ("git -C /proc/self/cwd", ". /dev/stdin <<<"):
+            self.assertIn(piece, entry("Left open by 0026's review round 17"), piece)
+        self.assertNotIn("rounds 1 to 11", " ".join(arch.split()))  # 0026 S42: the Known-gaps lead
+        self.assertIn("a quoted or escaped operator character is a word", " ".join(arch.split()))  # 0026 S43
+        self.assertIn("read both ways", " ".join(arch.split()))  # 0026 S44
+        self.assertNotIn("`echo '<' > /dev/stdout` passes", " ".join(arch.split()))
+        self.assertIn("- **Left open by 0026's review round 18** (for 0027)", known)
+        self.assertIn('echo "$(echo x > ~/bin/tool)"', entry("Left open by 0026's review round 18"))
+        self.assertNotIn("a quoted `<`, a heredoc", " ".join(arch.split()))
+        self.assertIn("- **Left open by 0026's review round 10** (for 0027)", known)  # 0026 S35: R10-5
+        self.assertIn(".github/workflows/ci.yml", entry("Left open by 0026's review round 10"))
+        self.assertNotIn("none for Edit/Write", arch)  # 0026 S32: round 2's Windows names reach an artifact
+
+        def row(start):
+            return next(x for x in arch.splitlines() if x.startswith(f"| {start}"))
+
+        human = row("The agent runs a human-only engine command")
+        for piece in ("every repo", "ADR 0004"):
+            self.assertIn(piece, human, piece)
+        edits = row("The agent edits `status:`/`approved-*`/`id`")
+        self.assertIn("case variant", edits)  # 0026 S12 (H-2)
+        for piece in ("8.3", "NTFS"):
+            self.assertIn(piece, edits, piece)  # 0026 S32: the edits row names round 2's Windows names
+        self.assertIn("ln -S -s", row("The agent deletes a protected tree"))  # 0026 S32: R7-3's exception
+        for piece in ("every destination", "G-FAIL-05"):
+            self.assertIn(piece, row("The agent deletes a protected tree"), piece)  # 0026 S33: the link map
+        self.assertIn("R9-3", row("The agent deletes a protected tree"))  # 0026 S34: both `ln` value forms
+        for piece in ("ln -r", "nested"):
+            self.assertIn(piece, row("The agent deletes a protected tree"), piece)  # 0026 S35: R10-3, R10-2
+        self.assertIn("makes a symlink", row("The agent deletes a protected tree"))  # 0026 S37
+        self.assertNotIn("a link name the command makes", row("The agent deletes a protected tree"))  # S36's text
+        self.assertNotIn("`watch`", row("The agent deletes a protected tree"))  # 0026 S36 (R11-2)
+        aiops = row("The agent removes or rewrites `.aiops/`")
+        for piece in (".AIOPS", "ADR 0005", "casefold"):
+            self.assertIn(piece, aiops, piece)
+        tree = row("The agent deletes a protected tree")
+        for piece in ("switch", "reset", "revert", "update-ref", "symbolic-ref", "update-index", "checkout-index",
+                      "read-tree -u", "G-ART-08", "refs/replace", "GIT_NO_REPLACE_OBJECTS"):  # fmt: skip
+            self.assertIn(piece, tree, piece)  # 0026 S20 (M-8): writes to main's refs and replace refs are refused
+        for piece in ("--config-env", "GIT_CONFIG_COUNT", "branch -m", "stash branch", "worktree add <dir> <main>",
+                      "--update-refs", "deterrent", "signed-approval audit", "base branch"):  # fmt: skip
+            self.assertIn(piece, tree, piece)  # 0026 S29: the forms S27 refuses, and what the guarantee is
+        self.assertIn("include.path", tree)  # 0026 S30: R5-1, a route S27 doesn't read
+        for piece in ("':!src'", "cd $(", "'\\.aiops/"):
+            self.assertIn(piece, aiops, piece)  # 0026 S30: R5-2, R5-3, R5-5 in the .aiops/ row's residual
+        for piece in (".//", "GIT_WORK_TREE=$(", "Known gaps"):
+            self.assertIn(piece, aiops, piece)  # 0026 S31 (R6-2): the residual points to every form
+        self.assertIn("set by a `NAME=` word", tree)  # 0026 S31: R5-8 in the deletes row
+        self.assertIn("cd $(", row("Static shell parsing misses a form"))  # 0026 S30: R5-3
+        secrets = row("Secrets read into the session")
+        for piece in ("G-ENV-03", "ps e", ".ENV"):
+            self.assertIn(piece, secrets, piece)
+        safety = row("Safety off in unrelated repos")
+        for piece in ("G-ENV-03", "G-GATE-06", "G-ENV-02", "G-GATE-07", "ADR 0004"):
+            self.assertIn(piece, safety, piece)
+        dormant = " ".join(arch.split("- **Gates dormant by default.**", 1)[1].split("\n- **", 1)[0].split())
+        for piece in ("G-GATE-06", "G-ENV-02", "G-GATE-07", "ADR 0004"):
+            self.assertIn(piece, dormant, piece)
+        rule3 = " ".join(self.text("CLAUDE.md").split("\n3. ", 1)[1].split("\n4. ", 1)[0].split())
+        for piece in ("G-GATE-06", "G-ENV-02", "G-GATE-07"):
+            self.assertIn(piece, rule3, piece)
+        for adr in ("0004", "0005"):
+            path = next((self.root / "docs" / "adr").glob(f"{adr}-*.md"))
+            self.assertIn("- Status: Accepted\n", path.read_text(), adr)
+        rules_md = self.text("defaults/rules.md")
+
+        def section(rid):
+            return " ".join(rules_md.split(f"## {rid}\n", 1)[1].split("\n## ", 1)[0].split())
+
+        self.assertNotIn("only the hook-feeding forms are refused", section("G-GATE-07"))
+        for rid in ("G-GATE-06", "G-GATE-07", "G-ENV-02"):
+            self.assertIn("every repo", section(rid), rid)
+        for piece in ("`export`", "`set`", "`ps e`", "never"):
+            self.assertIn(piece, section("G-ENV-03"), piece)
+        for piece in ("switch", "reset", "revert", "update-ref"):
+            self.assertIn(piece, section("G-FILE-06"), piece)
+        for piece in ("plumbing", "update-index", "read-tree -u"):
+            self.assertIn(piece, section("G-ART-08"), piece)
+        self.assertIn("one link name", section("G-FAIL-05"))  # 0026 S33: the `ln` refusal
+        self.assertIn("makes a symlink", section("G-FAIL-05"))  # 0026 S37: the symlink-command rule
+        for piece in ("update-ref", "update-index"):
+            self.assertIn(piece, section("G-LOCK-03"), piece)
+        for rid in ("G-ART-05", "G-FILE-01", "G-SEC-06"):
+            self.assertIn("case", section(rid), rid)
+        registry = next(x for x in self.text("defaults/rules").splitlines() if x.startswith("G-FILE-06 "))
+        for piece in ("switch", "reset", "revert", "ref"):
+            self.assertIn(piece, registry, piece)
+        install = " ".join(self.text("docs/install.md").split("safety guards are on in", 1)[1].split("\n## ", 1)[0]
+                           .split())  # fmt: skip
+        for piece in ("environment dumps", "human-only engine commands"):
+            self.assertIn(piece, install, piece)
+
     def test_changelog_has_the_release(self):
         """0007 AC-19: the release section names both intents, and every pin in the shipped docs matches plugin.json."""
         import re
 
         version = json.loads(self.text(".claude-plugin/plugin.json"))["version"]
-        self.assertEqual(version, "0.4.1")  # 0025: bounds hardening, a patch release
+        self.assertEqual(version, "0.4.2")  # 0026: the 0006 parser gaps, a patch release
         manifest = json.loads(self.text(".claude-plugin/plugin.json"))
         self.assertEqual(manifest["license"], "AGPL-3.0-or-later")  # the LICENSE file since PR #36
         self.assertIn(version, json.loads(self.text("defaults/scaffold-history.json")))
         log = self.text("CHANGELOG.md")
         section = " ".join(log.split(f"## [{version}]", 1)[1].split("\n## [", 1)[0].split())
+        for piece in (".aiops/0026-shell-parser-gaps/", "G-FILE-06", "G-ART-08", "G-ENV-03", "G-ENV-02", "G-GATE-07",
+                      "G-GATE-06", "update-index", "switch", "revert", "export", "ps e", ".AIOPS", "Linux",
+                      "casefold", "ADR 0004", "ADR 0005", "sdlc close", "no interface change"):  # fmt: skip (0026 S9)
+            self.assertIn(piece, section, piece)
+        for piece in ("<ref> --", "case variant", "--prefix=$HOME", "quoted", "resolved commit", "bisect"):
+            self.assertIn(piece, section, piece)  # 0026 S15: the review round 1 fixes (S11-S15) and the new gaps
+        for piece in ("refs/replace", "GIT_NO_REPLACE_OBJECTS", "refs/heads/main", "--force-c", "merge-file"):
+            self.assertIn(piece, section, piece)  # 0026 S20: the review round 2 fixes (S16-S20) and the new gaps
+        for piece in ("pathspec-from-file", "worktree add", "Review round 3 fixes", "heredoc", "-Fmsg.txt"):
+            self.assertIn(piece, section, piece)  # 0026 S25: the review round 3 fixes (S21-S25) and the new gaps
+        for piece in ("--config-env", "update-refs", "Review round 4 fixes", "stash store", "tar -P", "$((1<<2))",
+                      "deterrent", "GIT_SEQUENCE_EDITOR", "git stage"):  # fmt: skip
+            self.assertIn(piece, section, piece)  # 0026 S29: the review round 4 fixes (S26-S28) and the new gaps
+        self.assertNotIn("read-only to the agent", section)  # 0026 S29: R4-1 showed main's refs still move
+        for piece in ("include.path", "XDG_CONFIG_HOME", "exclusion-only", "--target-dir", "cd $(", "-C $HOME",
+                      "set by a `NAME=` word", "GIT_CONFIG_COUNT=2"):  # fmt: skip
+            self.assertIn(piece, section, piece)  # 0026 S30: round 4's bullets narrowed, round 5's gaps named
+        for piece in ("cp -S", "x=$(true)", "GIT_WORK_TREE=$("):
+            self.assertIn(piece, section, piece)  # 0026 S31: R6-1's fix, round 6's gaps, the cd forms
+        for piece in ("--strip-program", "--suf", "ln -S -s"):
+            self.assertIn(piece, section, piece)  # 0026 S32: the union reading and round 7's gap
+        for piece in ("one link name", "every destination"):
+            self.assertIn(piece, section, piece)  # 0026 S33: the link map
+        self.assertIn("--prefix=q/", section)  # 0026 S34: R9-1's fix
+        for piece in ("cp -rt out .aiops/config.json", "--relative"):
+            self.assertIn(piece, section, piece)  # 0026 S35: R8-3's example shows its claim (R10-4); R10-3
+        self.assertIn("ln -s x q && echo y > log", section)  # 0026 S37: the trade-off
+        self.assertIn("rm -f q && ln -s x q", section)  # 0026 S38: the everyday refusals
+        self.assertIn("[[ 1 < 2 ]] && echo x > /dev/stderr", section)  # 0026 S41: any `<` counts
+        self.assertNotIn("outside `[[ ]]`", section)
+        self.assertIn("no `<` or `<>` token", " ".join(section.split()))  # 0026 S42 (R17-3)
+        self.assertNotIn("no `<` or `<>` at all", " ".join(section.split()))
+        self.assertIn("echo '>' > ~/bin/tool", " ".join(section.split()))  # 0026 S43 (R18-1)
+        self.assertIn("echo x \\| tee ~/bin/tool", " ".join(section.split()))  # 0026 S44: the trade-offs
+        self.assertNotIn("`echo '<' > /dev/stdout` passes", " ".join(section.split()))
+        self.assertNotIn("a quoted `<`, a heredoc", " ".join(section.split()))
+        for piece in ("sort < in.txt > /dev/stdout", "GIT_WORK_TREE=x fix", "done < in.txt", "export GIT_DIR=.git"):
+            self.assertIn(piece, section, piece)
+        self.assertNotIn("ln -s x q && echo y > q/z", section)  # S36's narrower trade-off
+        self.assertNotIn("cp -rt out src/app.py", section)  # 0026 S35 (R10-4): blocked for `out`, not the operand
+        self.assertNotIn("cp -rt /tmp src/app.py", section)  # 0026 S34 (R9-5): held only in the tests' layout
+        v041 = " ".join(log.split("## [0.4.1]", 1)[1].split("\n## [", 1)[0].split())  # 0025's release keeps its checks
         for piece in (".aiops/0025-guard-bounds-hardening/", "G-FAIL-03", "G-FAIL-05", "65,536", "1,024", "5 s",
                       "folded", "no interface change", "brace", "1 MiB", "failed git lookup", "Known gaps",
                       "4,096 bytes per path", "1,024 find tests", "node_modules"):  # fmt: skip (0025 S13, S14)
-            self.assertIn(piece, section, piece)
-        self.assertNotIn("no command can", section)  # 0025 S12: the lead claimed more than the Known gaps allow
+            self.assertIn(piece, v041, piece)
+        self.assertNotIn("no command can", v041)  # 0025 S12: the lead claimed more than the Known gaps allow
         v040 = log.split("## [0.4.0]", 1)[1].split("\n## [", 1)[0]  # 0024's release keeps its checks
         for piece in (".aiops/0022-hook-governance-core/", ".aiops/0023-remaining-guards-onto-core/",
                       ".aiops/0024-governance-engine-release-0-4-0/", "### Upgrading from 0.3.0", "jq",
@@ -1527,6 +1746,7 @@ class Docs(unittest.TestCase):
         self.assertIn("stable within 0.4.x", readme)
         self.assertNotIn("v0.3.0", readme)
         self.assertNotIn("v0.4.0", readme)
+        self.assertNotIn("v0.4.1", readme)
         license_ = readme.split("\n## License", 1)[1].split("\n## ", 1)[0]
         for piece in ("AGPL-3.0-or-later", "MIT", "LICENSE"):
             self.assertIn(piece, license_, piece)

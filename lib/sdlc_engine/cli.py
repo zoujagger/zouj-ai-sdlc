@@ -25,7 +25,7 @@ from .machine import (
     evaluate,
     find_dir,
     git,
-    glob_hit,
+    glob_hit_ci,
     globs,
     initialized,
     intent_dirs,
@@ -623,9 +623,9 @@ def _agent_blocked(root, rel):
     """True if the guards would block the agent's own Write of root/rel: `init --force` run by the agent may not reset
     more than the agent could write itself. That is two hooks' rules: check_edit (engine paths, artifacts, the
     read-only lock) and guard-files.sh (protected-paths, default and the repo's, and secret-paths)."""
-    if glob_hit(rel, globs(root, "protected-paths")):
+    if glob_hit_ci(rel, globs(root, "protected-paths")):  # casefolded too, as the guards compare (0026 R-4)
         return True
-    if not guards._secret_template(rel) and glob_hit(rel, globs(root, "secret-paths")):
+    if not guards._secret_template(rel) and glob_hit_ci(rel, globs(root, "secret-paths")):
         return True
     return (
         guards.check_edit(

@@ -25,18 +25,23 @@ Instead: stop and ask the human to type the approval phrase (e.g. `Plan Approved
 
 ## G-GATE-06
 Why: an approval commit (trailer `AIOps-Approval:`) is the proof CI audits; only the human's approval creates one.
+The trailer in the command text is refused in every repo, `.aiops/` or not (0026, ADR 0004): the commit may land in
+another repo's history.
 Instead: ask the human to approve in the prompt or in their own terminal (`sdlc approve NNNN intent|spec|plan`).
 
 ## G-GATE-07
 Why: `approve`, `close`, `unlock`, `hook` and `legacy-approvals` decide gates, and a real `uninstall` removes the
 workflow's files; they are run by the human (or by Claude Code's hooks), never by the agent. The plugin's
-`hooks/engine.sh` feeds `sdlc hook`, so running it is hook-only too. In a repo without `.aiops/` only the
-hook-feeding forms are refused (the prompt hook acts there on the typed setup command).
+`hooks/engine.sh` feeds `sdlc hook`, so running it is hook-only too. These are refused in every repo, `.aiops/` or
+not (0026, ADR 0004): a session started in an unrelated repo can name another repo's gate (`cd <repo> && sdlc close
+NNNN`). The command text is matched, so a commit message naming `sdlc close` and `xargs grep sdlc` are refused
+too.
 Instead: ask the human: they type `Intent|Spec|Plan Approved NNNN`, or run the command in their own terminal.
 
 ## G-ENV-02
 Why: the engine refuses human-only commands when it sees `CLAUDECODE` / `CLAUDE_CODE_CHILD_SESSION`; changing or
-clearing them would let the agent pass as the human.
+clearing them (`unset`, `env -u`, `env -i`) would let the agent pass as the human. Refused in every repo, `.aiops/` or
+not (0026, ADR 0004).
 Instead: leave the environment alone; human-only steps are run by the human.
 
 ## G-LOCK-01
@@ -48,7 +53,10 @@ Why: states 1-3 are read-only, and shell writes (redirects, `sed -i`, `cp`, `rm`
 Instead: finish the current artifact and ask for its approval; read-only commands stay allowed.
 
 ## G-LOCK-03
-Why: states 1-3 are read-only; `git restore`, `stash`, `reset`, `merge`, ... change code in the working tree.
+Why: states 1-3 are read-only; `git restore`, `stash`, `reset`, `merge`, ... change code in the working tree, and so
+do `git symbolic-ref HEAD <ref>` and `git update-ref` of HEAD or its branch (they move HEAD as `reset --soft` does) and
+the plumbing `update-index`, `checkout-index` and `hash-object -w` on code (0026). `update-ref` of another branch
+stays allowed.
 Instead: wait for `Plan Approved NNNN`; `git status`, `log` and `diff` stay allowed.
 
 ## G-LOCK-04
@@ -88,7 +96,9 @@ Why: `find -delete` / `-exec` on `.aiops/` would remove artifacts outside the ga
 Instead: narrow it (e.g. `-not -path './.aiops/*'`), or ask the human to remove artifacts.
 
 ## G-ART-05
-Why: artifacts are checked by the Edit/Write guard (status and approval fields); shell writes would skip it.
+Why: artifacts are checked by the Edit/Write guard (status and approval fields); shell writes would skip it. Names
+compare without case (0026, ADR 0005): `.AIOPS` or `.Aiops/0001-x` is the same tree on macOS and Windows, so it is
+refused on every filesystem, Linux included.
 Instead: edit artifacts with the Edit/Write tools; engine state changes go through `sdlc`.
 
 ## G-ART-06
@@ -100,8 +110,12 @@ Why: `git apply` / `git am` can rewrite artifacts outside the gate guard, and st
 Instead: edit artifacts with the Edit/Write tools, or apply a patch file by name.
 
 ## G-ART-08
-Why: `git rm|mv|checkout|restore|...` on an artifact deletes or rewrites it outside the gate guard.
-Instead: edit artifacts with the Edit/Write tools; ask the human to remove one.
+Why: `git rm|mv|checkout|restore|...` on an artifact deletes or rewrites it outside the gate guard, and so does git
+plumbing (0026): `update-index` (`--cacheinfo`, `--add`, `--remove`), `checkout-index` and `hash-object -w` naming an
+artifact or engine file, and the forms that write paths they can't name: `checkout-index -a`, `read-tree -u`,
+`update-index -g`, and the ones reading their paths from input (`--stdin`, `--index-info`, `--stdin-paths`).
+Instead: edit artifacts with the Edit/Write tools; ask the human to remove one; name the paths through porcelain
+(`git restore <path>`, `git switch <branch>`).
 
 ## G-ART-09
 Why: an artifact must validate against its schema (front matter, sections, AC ids) before anyone approves it.
@@ -109,7 +123,8 @@ Instead: fix the listed errors; `sdlc validate NNNN` shows them.
 
 ## G-FILE-01
 Why: protected paths (`.claude/settings.json`, the CI audit and deploy workflows, lockfiles, `governance/`, the
-repo's own `protected-paths`) are human-owned in every state; shell writes count too.
+repo's own `protected-paths`) are human-owned in every state; shell writes count too. Names compare without case,
+literal first (0026, ADR 0005): `.GitHub/workflows/aiops-gates.yml` and `.Claude/settings.json` are refused too.
 Instead: propose the change in chat; a human edits protected files.
 
 ## G-FILE-02
@@ -132,10 +147,14 @@ Instead: name the paths you mean (`rm -rf build/`, `rm src/old.py`), outside `.a
 
 ## G-FILE-06
 Why: extracting an archive, popping a stash, or merging, rebasing, cherry-picking or pulling from another branch can
-write `.aiops/config*`, `.claude/settings.json` or a protected path without either guard seeing a write. Changes
-from the main branch (human-merged) and to intent folders (approval commits) are allowed.
-Instead: extract outside the repo and copy what you need; `git fetch`, then `git merge <ref>` (inspected); ask the
-human to change human-owned config.
+write `.aiops/config*`, `.claude/settings.json` or a protected path without either guard seeing a write. So can the
+commands that move HEAD (0026): `git switch`, `git checkout <branch>`, `git reset <ref>` (`--soft` to `--hard`),
+`git revert`, `git symbolic-ref HEAD <ref>` and `git update-ref` of HEAD or its branch, each judged by the diff to its
+target. Changes from the main branch (human-merged) and to intent folders (approval commits) are allowed; a revert is
+judged by its commits' own diffs, wherever they are. An unknown ref, or a target read from input (`--stdin`), can't be
+inspected and is refused.
+Instead: extract outside the repo and copy what you need; `git fetch`, then `git merge <ref>` (inspected); merge main
+into the branch first; ask the human to change human-owned config, or to switch branches themselves.
 
 ## G-MERGE-01
 Why: merging is the final human gate (state 5); the GitHub API is the same merge by another route.
@@ -199,7 +218,8 @@ Why: the content looks like a credential (a private key, cloud key or token); it
 Instead: use environment variables or the secret manager instead.
 
 ## G-SEC-06
-Why: real secrets never enter the session.
+Why: real secrets never enter the session. `secret-paths` compare without case, literal first (0026, ADR 0005):
+`.ENV` or `~/.SSH/config` is refused like `.env`; a template name stays literal (`.ENV.EXAMPLE` is refused).
 Instead: use `.env.example` or the docs for variable names.
 
 ## G-ENV-04
@@ -290,14 +310,17 @@ python3, or a crash inside the engine, `G-FAIL-05`), so it can't loop the stops.
 Instead: tell the human; they fix the plugin (python3 >= 3.9) or run `/plugin disable zouj-ai-sdlc`.
 
 ## G-FAIL-05
-Why: the core failed internally (the message names the exception), HOME is not an absolute path, the
-project directory (`CLAUDE_PROJECT_DIR`) isn't an existing absolute directory, a path holds a NUL byte, an input is
-over a bound (a word of a command over 4096 bytes under the test lock in `guard-bash`, a command over 65536 bytes in `guard-bash` and `guard-deploy`; a command over 65536 bytes as received, raw, before any parsing, in `guard-bash` and `engine.sh pre-bash`, 0025), the hook input isn't valid UTF-8 (except under the `C`,
-`POSIX` and `C.UTF-8` locales, where its bytes are kept), a path can't be resolved (a symlink loop, a parent that isn't a searchable directory, a newline, a
-link under `/proc` whose target depends on the process that reads it, a path whose resolved form reaches 1024 bytes, an
-input of more than 4096 bytes, or a path whose link targets make the walk exceed 8192 bytes), or the hook script was
-stopped by a signal (TERM, INT, HUP). Claude Code would let the call through on any exit other than 2, so the hook
-blocks.
+Why: the core failed internally (the message names the exception), HOME is not an absolute path, the project directory
+(`CLAUDE_PROJECT_DIR`) isn't an existing absolute directory, a path holds a NUL byte, an input is over a bound (a word
+of a command over 4096 bytes under the test lock in `guard-bash`, a command over 65536 bytes in `guard-bash` and
+`guard-deploy`; a command over 65536 bytes as received, raw, before any parsing, in `guard-bash` and
+`engine.sh pre-bash`, 0025), the hook input isn't valid UTF-8 (except under the `C`, `POSIX` and `C.UTF-8` locales,
+where its bytes are kept), an `ln` names two destinations for one link name, so what a later path reaches can't be told
+(0026 S33), the command makes a symlink and also writes, in any reading of it (0026 S36, S37), a path can't be
+resolved (a symlink loop, a parent that isn't a searchable directory, a newline, a link under `/proc` whose target
+depends on the process that reads it, a path whose resolved form reaches 1024 bytes, an input of more than 4096 bytes,
+or a path whose link targets make the walk exceed 8192 bytes), or the hook script was stopped by a signal (TERM, INT,
+HUP). Claude Code would let the call through on any exit other than 2, so the hook blocks.
 Instead: tell the human; the message shows the signal, the path or the exception, and the reason above it. For a
 path, check it; otherwise they repair or reinstall the plugin, or fix the environment.
 
@@ -338,5 +361,8 @@ Instead: explain why it's needed and ask the human to run it themselves.
 ## G-ENV-03
 Why: dumping the environment (`env`, `printenv`) can print secrets into the session. The pattern also catches
 `env` as a plain word (`ls env`, `python -m venv env`). Those can be allowed; a command that prints the whole
-environment (`env`, `printenv` with no variable name) never can.
+environment (`env`, `printenv` with no variable name) never can. Since 0026 the builtins that print it are refused
+too, never allowable, in any command position (after `;`, `|`, a keyword, `bash -c`, `builtin`, an assignment):
+`export` or `export -p`, `declare`/`typeset` bare or with only `-p`/`-x`, a bare `set`, and `ps e`/`ps -E`.
+`export FOO=1`, `declare -p FOO`, `set -euo pipefail`, `set -o` and `ps aux` pass.
 Instead: read the one variable you need by a name that isn't secret, or check that it's set (`[ -n "$VAR" ]`).

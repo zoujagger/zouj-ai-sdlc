@@ -136,8 +136,14 @@ class Coverage(unittest.TestCase):
         via_helper = set(re.findall(r'\bheuristic\("(G-[A-Z]+-\d\d)"', src))
         heur = {rid for rid, r in rules.load().items() if r.cls == "heuristic"}
         self.assertEqual(via_helper, heur)
+        # the one exception (0026 R-3): the environment dumps by export/declare/typeset/set/ps e are G-ENV-03 that no
+        # allowance lifts, blocked directly in `_dump_block` and nowhere else
+        dump = re.search(r"\ndef _dump_block\(\w+\):\n(?:    .*\n|\n)*?(?=\S)", src)
+        self.assertIsNotNone(dump)
+        self.assertEqual(len(re.findall(r'_block\("G-ENV-03"', dump.group(0))), 1)
+        rest = src[: dump.start()] + src[dump.end() :]
         for rid in heur:
-            self.assertNotRegex(src, rf'_block\("{rid}"', rid)
+            self.assertNotRegex(rest, rf'_block\("{rid}"', rid)
 
     def test_every_block_call_names_an_id(self):
         for f in (ROOT / "hooks").glob("*.sh"):
@@ -384,6 +390,15 @@ class Stages0005(unittest.TestCase):
         for rid in ("G-SEC-01", "G-TOOL-02", "G-TOOL-04", "G-TOOL-05", "G-BASH-01", "G-ENV-05"):
             self.assertIn("in every repo", why(rid).stdout, rid)
         self.assertIn("class: secret", why("G-ENV-05").stdout)
+
+
+class Stages0026(unittest.TestCase):
+    def test_human_only_text_checks_every_repo(self):
+        # 0026 R-5, ADR 0004: the human-only text checks run in every repo and stay gate rules (no allowance)
+        for rid in ("G-GATE-06", "G-ENV-02"):
+            out = why(rid).stdout
+            self.assertIn("in every repo", out, rid)
+            self.assertIn("class: gate", out, rid)
 
 
 if __name__ == "__main__":

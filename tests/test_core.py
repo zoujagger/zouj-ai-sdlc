@@ -209,6 +209,38 @@ class Lists(unittest.TestCase):
         (self.plugin / "defaults" / "secret-paths").write_text("a now-a-secret\n")
         self.assertIsNone(s.match("secret-paths", "a"))  # the first read is kept for the whole call
 
+    def test_secret_and_protected_fold(self):
+        """0026 S5 (R-4, AC-4, ADR 0005): secret-paths and protected-paths match a name literally or, failing that,
+        casefolded on both sides, so folding only adds a match; every other list stays literal."""
+        d = self.plugin / "defaults"
+        (d / "protected-paths").write_text(".claude/settings.json guardrails\n.aiops/config* guardrails\n")
+        (d / "test-paths").write_text("tests/* tests\n")
+        (d / "toolchain-paths").write_text("bin/* toolchain\n")
+        self.project("Docs/* project docs\n[[:upper:]]* capitals\n" + "ΐ" * 100 + " greek\n")
+        s = self.lset()
+        self.assertEqual(s.match("secret-paths", ".ENV"), (".env", "dotenv file"))
+        self.assertEqual(s.match("secret-paths", "A.PEM"), ("*.pem", "key file"))
+        self.assertEqual(s.match("secret-paths", "keys/X.Pem"), ("*.pem", "key file"))
+        self.assertEqual(s.match("protected-paths", ".Claude/settings.json"), (".claude/settings.json", "guardrails"))
+        self.assertEqual(s.match("protected-paths", ".AIOPS/config.json"), (".aiops/config*", "guardrails"))
+        self.assertEqual(s.match("secret-paths", "docs/x"), ("Docs/*", "project docs"))  # a project glob folds too
+        self.assertEqual(s.match("secret-paths", "DOCS/x"), ("Docs/*", "project docs"))
+        # literal first: a POSIX class that folding would break still matches as written
+        self.assertEqual(s.match("secret-paths", "A"), ("[[:upper:]]*", "capitals"))
+        # a folded pattern may outgrow the 256-byte cap (U+0390: 2 bytes, folds to 6): compiled, cached, matched
+        self.assertEqual(len(("ΐ" * 100).casefold().encode()), 600)
+        decomposed = "ΐ" * 100  # no literal match; equal once both sides fold
+        self.assertEqual(s.match("secret-paths", decomposed), ("ΐ" * 100, "greek"))
+        self.assertIsNone(s.match("secret-paths", "src/App.py"))
+        # other lists stay literal
+        self.assertEqual(s.match("test-paths", "tests/x"), ("tests/*", "tests"))
+        self.assertIsNone(s.match("test-paths", "Tests/x"))
+        self.assertIsNone(s.match("toolchain-paths", "BIN/x"))
+        # the deadline still comes before every entry, the folded compile included
+        late = self.lists.ListSet(str(self.plugin), str(self.repo), deadline=0)
+        with self.assertRaises(self.lists.errors.ListUnusable):
+            late.match("secret-paths", ".ENV")
+
     def test_matcher_agrees_with_bash(self):
         """Differential: generated patterns and strings, judged by bash `[[ $s == $g ]]` (C.UTF-8) and the matcher."""
         import os
@@ -540,6 +572,25 @@ class Rules(unittest.TestCase):
             self.assertRule(self.write(allowed), None)
         self.assertRule(self.write(None), None)  # NotebookEdit has no file_path: only the content is scanned
         self.assertRule(self.write(None, content=f"{self.AWS}"), "G-SEC-05")
+
+    def test_case_variants(self):
+        """0026 S5 (R-4, AC-4, ADR 0005): guard-read and guard-files fold secret-paths and protected-paths through
+        ListSet.match; the template names stay literal, so `.ENV.EXAMPLE` is not a template."""
+        self.assertRule(self.read(".ENV"), "G-SEC-06")
+        self.assertIn("'.ENV' is secret material (secrets/env files)", self.read(".ENV").message())
+        self.assertRule(self.read(".ENV.EXAMPLE"), "G-SEC-06")
+        self.assertRule(self.read(f"{self.home}/.SSH/config"), "G-SEC-06")
+        self.assertRule(self.write(".ENV"), "G-SEC-04")
+        self.init()
+        d = self.write(".Claude/settings.json")
+        self.assertRule(d, "G-FILE-04")
+        self.assertIn("'.Claude/settings.json' is protected (guardrails are human-owned", d.message())
+        self.assertRule(self.write(".AIOPS/config.json"), "G-FILE-04")
+        self.assertRule(self.write("LEGACY/old.py"), "G-FILE-04")  # the project's own list folds too
+        for allowed in ("README.md", ".env.example"):
+            self.assertRule(self.read(allowed), None)
+        for allowed in ("src/App.py", "src/app.py", ".env.example"):
+            self.assertRule(self.write(allowed), None)
 
     def test_tilde_user_roots_reach_the_scan(self):
         """0022 S12 (review round 1 MAJOR): a `~someone` search root reaches the secret scan as `expanduser` reads it
@@ -1948,6 +1999,20 @@ class BashRule(helpers.LockWork, unittest.TestCase):
                 self.assertRule(self.decide(fi, cmd), init)
                 self.assertRule(self.decide(fp, cmd), plain)
 
+    def test_scan_folds_case(self):
+        """0026 S5 (R-4, AC-4, ADR 0005): the shell scan matches secret-paths through ListSet.match, so a case variant
+        of a secret name reads as secret in every repo; the template names stay literal."""
+        fi, fp = self.fx("init"), self.fx("plain")
+        for cmd in ("cat .ENV", "cat ~/.SSH/id_ed25519", "cat ~/.SSH/config", "cat ~/.AWS/credentials",
+                    "cat .ENV.EXAMPLE", "cat SECRETS/x"):  # fmt: skip
+            for setup, fx in (("init", fi), ("plain", fp)):
+                with self.subTest(cmd=cmd, setup=setup):
+                    self.assertRule(self.decide(fx, cmd), "G-SEC-03")
+        for cmd in ("cat .env.example", "cat README.md", "cat src/App.py"):
+            for setup, fx in (("init", fi), ("plain", fp)):
+                with self.subTest(cmd=cmd, setup=setup):
+                    self.assertRule(self.decide(fx, cmd), None)
+
     def test_first_match_order(self):
         cases = (  # every command matches two rules; the script's earlier one reports (guard-bash.sh:86-102)
             ("sudo rm -rf /", "G-BASH-02", "G-BASH-02"),
@@ -2053,6 +2118,217 @@ class BashRule(helpers.LockWork, unittest.TestCase):
                     capture_output=True, text=True, check=True,
                 )  # fmt: skip
                 self.assertEqual(r.stdout.strip(), want, r.stderr)
+
+    # environment dumps (0026 R-3, AC-3)
+
+    ENV_DUMPS = (
+        "export", "export -p", "declare -x", "declare -p", "declare", "typeset -x", "typeset -p", "set", "ps eww $$",
+        "ps aeux", "ps e", "ps -E", "export -p | grep TOKEN",
+        # 0026 S14 (review M-4): stuck redirections, keywords, wrappers, a case arm, a shell's -c after `--`, and the
+        # quoted argument of a shell's -c or of eval
+        "set>/tmp/f", "export>f", "ps e>f", "time set", "time export -p", "coproc set", "case x in x) set;; esac",
+        "command -p set", "sh -c -- set", "bash -c 'set'", "eval \"export -p\"", "nohup export -p", "nice ps e",
+        "timeout 5 ps e", "stdbuf -oL ps e", "xargs ps e", "watch ps e",
+        # 0026 S17 (review N-2, M-6): the raw command, so a newline separates commands; `\t` read as bash does
+        "true\nset", "echo hi\nexport -p", "cd /tmp\nps eww 1", "true\n  declare -x", "se\\t | grep KEY",
+        "expor\\t -p", "\\typeset -x", "cat <<EOF\n$(set)\nEOF", "cat <<EOF\nrun `set` now\nEOF",
+        # a quoted heredoc body ends at its delimiter line, or (none found) reads on as commands, fail closed; a
+        # backslash-newline joins; a comment ends at the newline, an apostrophe in it included; a `<<` in a comment,
+        # in arithmetic or in an unquoted heredoc's body never hides the lines after it
+        "cat <<'EOF'\nx\nEOF\nset", "cat <<'EOF'\nset", "se\\\nt", "echo hi # don't\nset",
+        "echo hi # <<'E'\nset\nE", "echo $((1<<'E'))\nset\nE", "cat <<A\n$(cat <<'B'\nA\nset\nB\n)\nA",
+        "cat <<A <<'B'\nA\nset\nB", "bash -c \"cat <<'E'\nx\nE\nset\"",
+        # 0026 S25 (review R3-5, R3-6): `#` as bash reads it. No comment inside an unquoted heredoc body (bash runs its
+        # `$(…)` and backticks, an apostrophe there is text), a `${…}` or a `[[ … ]]`; `#` after a subshell's `)` is one
+        "cat <<EOF\n# $(set)\nEOF", "cat <<EOF\nx #`export -p`\nEOF", "cat <<EOF\nit's $(set)\nEOF",
+        "(true)#<<'E'\nset\nE", "true&&(:)#<<'E'\nps eww 1\nE", ": ${x/ #/}; set", "echo ${x:-a #}; export -p",
+        "[[ a =~ ( #) ]]; set",
+        # beyond the plan's list: an arithmetic command's and a case arm's `)` (bash reads a comment after both), a
+        # second unquoted body, a substitution inside `${…}` in a body
+        "((1))#<<'E'\nset\nE", "case x in x)#<<'E'\nset\nE\n;; esac", "cat <<A <<B\nA\n$(set)\nB",
+        "cat <<EOF\n${x:-$(export -p)}\nEOF",
+        # 0026 S26 (review R4-2): no heredoc inside `((…))`, `$((…))` or `$[…]` (a `<<` there is a shift); `$$` is one
+        # token, so `$${` opens no `${`; a backslash-newline in an unquoted body joins before `$(` is looked for
+        "echo $((1<<2))\nset", "((x<<1))\nset", "echo $[1<<2]\nset", "((x<<1))\nexport -p", "echo $((1<<2))\nps e",
+        "echo $${ # <<'E'\nset\nE", "echo $${ # it's\nset", "cat <<EOF\n$\\\n(set)\nEOF", "cat <<EOF\n`\\\nset`\nEOF",
+        # beyond the plan's list: arithmetic in a double quote, in `[[ … ]]`, nested, with a substitution, after a
+        # continuation, an array subscript in `$[…]`; `$$'…'` (a plain quote after `$$`); a continuation before `(`,
+        # `{` or `'` after `$` in a double quote and on the command line, two in a body
+        "echo \"$((1<<2))\"\nset", "[[ $((1<<2)) == 4 ]]\nset", "echo $(( (1<<2) ))\nset",
+        "echo $(( $(echo 1)<<2 ))\nset", "echo $(\\\n(1<<2))\nset", "a=(1 2); echo $[a[1]<<2]\nset",
+        "echo $[ $[1] <<2 ]\nset", "echo $$'\\'; set; echo ''", "echo \"$\\\n(set)\"", ": $\\\n{x/ #/}; set",
+        "echo $\\\n'\\''\nset", "cat <<EOF\n$\\\n\\\n(set)\nEOF",
+    )  # fmt: skip
+    ENV_EVERYDAY = (
+        "export FOO=1", "export FOO", "declare -a arr", "declare -p FOO", "set -e", "set -euo pipefail", "set -o",
+        "set +o", "set -- a b", "ps aux", "ps -ef", "ps -e", "ps -C chrome", "ps -o user,etime", "ps o user",
+        "ps -p 1 -o comm=", "npm config set x y", "gcloud config set project p", "poetry export -f requirements.txt",
+        "docker export c", "echo set", "git commit -m export",
+        # 0026 S14 (review H-5): quoted text is one word, never a command position; a function definition isn't a dump
+        "echo 'step one; set'", "git commit -m \"fix: handle the (set) case\"", "python3 -c \"print(set([1, 2]))\"",
+        "python3 -c 'import sys; print(len(set(sys.argv)))'", "wc -c set", "echo \"a (export) b\"", "set() { :; }",
+        # 0026 S17 (review N-3): a quoted heredoc's body is text, never a command
+        "git commit -m \"$(cat <<'EOF'\nfix(core): refuse a bare `set` and `export -p`\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\nfix: handle the (set) case\nEOF\n)\"",
+        "gh pr create --body \"$(cat <<'EOF'\n- refuse `ps e` dumps\nEOF\n)\"", "cat > notes.md <<'EOF'\nRun `set`\nEOF",
+        "cat <<\"EOF\"\n(set)\nEOF", "cat <<-'EOF'\n\tset\n\tEOF", "cat <<\\EOF\nexport\nEOF",
+        "cat <<'A' <<'B'\nset\nA\nexport -p\nB\necho done", "echo hi\n# then set\ntrue", "echo $#\nls",
+        # 0026 S25 (review R3-5, R3-6): an unquoted body is text but for its substitutions; `#` after `$((…))` and
+        # `a=(…)` continues the word, after a blank it is a comment
+        "cat <<EOF\nset\nEOF", "cat <<EOF\nexport\nEOF", "cat <<EOF\nit's fine\nEOF", "echo $(( 1 )) # set",
+        "x=(a) # set",
+        # beyond the plan's list: an escaped `$` in a body is text, and a body inside a double-quoted `$(…)`
+        "cat <<EOF\n\\$(set)\nEOF", "echo \"$(cat <<EOF\nset\nEOF\n)\"",
+        # 0026 S26 (review R4-2): a shift, `$$` and `$${x}`; beyond the plan's list: arithmetic in a body and in a
+        # double quote, `$[…]`, and a heredoc after the arithmetic ends
+        "echo $((1<<2))", "((x<<=1))", "echo $$", "echo $${x}", "cat <<EOF\n$((1<<2))\nset\nEOF", "echo \"$((1<<2))\"",
+        "echo $[1<<2]", "echo $((1<<2)); cat <<EOF\nset\nEOF",
+    )  # fmt: skip
+
+    def assertEnvDump(self, d):
+        self.assertRule(d, "G-ENV-03")
+        self.assertEqual(d.message(), self.msg("G-ENV-03", "dumping the environment can print secrets", self.bash.ENV_PROCEDURE))
+
+    def test_env_dumps(self):
+        for setup in ("init", "plain"):
+            fx = self.fx(setup)
+            for cmd in self.ENV_DUMPS:
+                with self.subTest(cmd, setup=setup):
+                    self.assertEnvDump(self.decide(fx, cmd))
+            for cmd in self.ENV_EVERYDAY:
+                with self.subTest(cmd, setup=setup):
+                    self.assertRule(self.decide(fx, cmd), None)
+
+    def test_env_dump_positions(self):
+        cases = (
+            "builtin export -p", "command declare -x", "eval set", "bash -c 'export -p'", "x; set",
+            "if true; then set; fi", "(set -o posix; set)", "FOO=1 export", "{ export; }",
+        )  # fmt: skip
+        for setup in ("init", "plain"):
+            fx = self.fx(setup)
+            for cmd in cases:
+                with self.subTest(cmd, setup=setup):
+                    self.assertEnvDump(self.decide(fx, cmd))
+
+    def test_env_dump_not_allowable(self):
+        fx = self.fx("init", files={".aiops/config/allowed-commands": "G-ENV-03 export -p\nG-ENV-03 set\nG-ENV-03 ls env\n"})
+        for cmd in ("export -p", "set"):
+            with self.subTest(cmd):
+                self.assertEnvDump(self.decide(fx, cmd))
+        self.assertRule(self.decide(fx, "ls env"), None)  # the allowance itself still works
+
+    def test_env_dump_nesting_is_bounded(self):
+        """0026 S14: a shell's -c or eval argument is scanned as a command, level by level; past 4 times the command's
+        length (plus 4 KB) of nested text the scan stops and blocks with G-FAIL-05 rather than read on. Shallow
+        nesting is read to the end."""
+        import shlex
+
+        for setup in ("init", "plain"):
+            fx = self.fx(setup)
+            for cmd in ("bash -c \"sh -c 'export -p'\"", "nohup bash -c 'eval \"set\"'", "eval 'bash -c set'"):
+                with self.subTest(cmd, setup=setup):
+                    self.assertEnvDump(self.decide(fx, cmd))
+            deep = "echo " + "x" * 12000 + "; set"
+            for _ in range(6):  # each level carries the payload: the levels below the top read 72 KB, past 4 x 13.5 + 4
+                deep = "bash -c " + shlex.quote(deep)
+            self.assertLess(len(deep), self.bash.MAX_BYTES)
+            with self.subTest("deep", setup=setup):
+                d = self.decide(fx, deep)
+                self.assertRule(d, "G-FAIL-05")
+                self.assertIn("nests", d.message())
+            with self.subTest("unterminated quote", setup=setup):
+                self.assertRule(self.decide(fx, "echo 'step one; set"), None)  # bash runs nothing after it
+
+    def test_env_dump_scan_is_linear(self):
+        """The scanner's CPU time per doubling (16, 32 and 64 KB, under the cap), best of three in a child: each doubling
+        under 3x, as Prescan's growth tests. Before the scanner exists this times nothing (it pins the scanner)."""
+        import json
+        import subprocess
+
+        def fit(make, size):
+            n = size
+            while len(make(n)) > size:
+                n -= max(1, (len(make(n)) - size) // 8)
+            return make(n)
+
+        makers = (
+            lambda n: "export" + " -p" * (n // 3) + " x",
+            lambda n: "ps " + "a" * n,
+            lambda n: "x=1 " * (n // 4) + "export",
+            lambda n: "set -e; " * (n // 8) + "set",
+            lambda n: "bash -c " * (n // 8) + "set",
+            lambda n: "x=;" * (n // 3) + " export",
+            # 0026 S14: quoted text, a shell's -c and eval arguments, and unbalanced quotes
+            lambda n: "echo '" + "a; set " * (n // 7) + "'",
+            lambda n: "bash -c '" + "x; " * (n // 3) + "set'",
+            lambda n: "eval \"eval " * (n // 11) + "set",
+            lambda n: "echo 'step; set " + "x " * (n // 2),
+            lambda n: "echo \"" + "$(" * (n // 2) + "set",
+            lambda n: "'\"" * (n // 2) + " set",
+            lambda n: "\\" * n + " set",
+            lambda n: "set " + "$'\\'" * (n // 4),
+            # 0026 S17: many lines, many quoted heredocs (closed, and each with a delimiter never found), comments
+            lambda n: "true\n" * (n // 5) + "set",
+            lambda n: "cat <<'E'\nx\nE\n" * (n // 14) + "set",
+            lambda n: "".join(f"cat <<'E{k}'\n" for k in range(n // 14)) + "set",
+            lambda n: "# don't\n" * (n // 8) + "set",
+            lambda n: "cat <<A\n" + "$(cat <<'B'\n" * (n // 12) + "A\nset",
+            # 0026 S25: nested `${…}` and `[[ … ]]` (no comment inside), subshells closed before a `#`, unquoted
+            # bodies with substitutions, and unquoted bodies nested under an unquoted one (none of them ends)
+            lambda n: ": " + "${x:-" * (n // 6) + " #" + "}" * (n // 6) + "; set",
+            lambda n: "[[ a =~ ( #) ]] && " * (n // 19) + "set",
+            lambda n: "(true)#<<'E'\n" * (n // 14) + "set",
+            lambda n: "cat <<A\n" + "x # $(echo x) `x`\n" * (n // 18) + "A\nset",
+            lambda n: "cat <<A\n" + "$(cat <<B\n" * (n // 10) + "A\nset",
+            # 0026 S26: arithmetic shifts (opened and closed, and nested without an end), `$$` runs, continuations
+            lambda n: "echo $((1<<2)) $[1<<2]\n" * (n // 22) + "set",
+            lambda n: "echo " + "$((" * (n // 6) + "1<<2\n" + "set",
+            lambda n: "echo " + "$$" * (n // 2) + "\nset",
+            lambda n: "cat <<A\n" + "$\\\n" * (n // 3) + "(set)\nA",
+        )
+        sizes = (16000, 32000, 64000)
+        cmds = [[fit(m, s) for m in makers] for s in sizes]
+        self.assertLessEqual(max(len(c) for row in cmds for c in row), self.bash.MAX_BYTES)
+        child = (
+            "import json, sys, time\n"
+            "a = json.load(sys.stdin)\n"
+            "sys.path.insert(0, a['lib'])\n"
+            "from sdlc_engine.core.rules import bash\n"
+            "scan = getattr(bash, '_env_dump', lambda u: None)\n"
+            "out = []\n"
+            "for cmds in a['cmds']:\n"
+            "    row = []\n"
+            "    for cmd in cmds:\n"
+            "        c = bash.forms(cmd)[0]\n"  # the raw command, newlines kept (0026 S17; S14 passed the folded one)
+            "        best, said = None, None\n"
+            "        for _ in range(3):\n"
+            "            t = time.process_time()\n"
+            "            said = scan(c)\n"
+            "            took = time.process_time() - t\n"
+            "            best = took if best is None else min(best, took)\n"
+            "        row.append([best, said])\n"
+            "    out.append(row)\n"
+            "print(json.dumps(out))\n"
+        )
+        bad = []
+        for _attempt in range(3):  # a noisy host gets two retries; a quadratic cost fails all three
+            r = subprocess.run(
+                [sys.executable, "-I", "-c", child], input=json.dumps({"lib": str(ROOT / "lib"), "cmds": cmds}),
+                capture_output=True, text=True, timeout=60,
+            )  # fmt: skip
+            self.assertEqual(r.returncode, 0, r.stderr)
+            out = json.loads(r.stdout)
+            for k in range(len(makers)):
+                self.assertEqual(len({out[s][k][1] for s in range(len(sizes))}), 1, [row[k] for row in out])
+            bad = []
+            for k in range(len(makers)):
+                took = [max(out[s][k][0], 0.002) for s in range(len(sizes))]
+                ratios = [b / a for a, b in zip(took, took[1:])]
+                if any(x >= 3 for x in ratios):
+                    bad.append((k, ratios))
+            if not bad:
+                return
+        self.fail(f"a doubling cost 3x or more (shape, ratios): {bad}")
 
     # the secret scan, in-process
 
