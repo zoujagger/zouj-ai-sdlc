@@ -1,10 +1,14 @@
 ---
 id: 0027
 title: Close four of 0026's Known gaps under a two-round review limit
-status: Draft          # Draft → Approved (human types `Spec Approved 0027`)
+status: Approved
 risk: medium           # low | medium | high (high: involve the tech lead before approving)
 intent: ./intent.md
 created: 2026-12-12
+approved-by: zoujagger <ulrichjagger@gmail.com>
+approved-at: 2026-12-12T20:04:46Z
+approved-via: cli
+approved-sha256: cd562d2e2fac76d636a2fbf597a77dc9e1c3a7f4e3a6fdfe62195404924b6da4
 ---
 
 # Spec: Close four of 0026's Known gaps under a two-round review limit
