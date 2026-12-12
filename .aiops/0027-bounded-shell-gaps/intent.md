@@ -50,13 +50,14 @@ the local deterrent matters for the toolchain forms.
   guard's own.
 - **The release says exactly what was closed, and no more:** each AC is a table of pinned inputs and expected
   decisions; the threat model, Known gaps and CHANGELOG name only the pinned forms, and whatever stays open is named in
-  Known gaps for 0028. The `[0.4.2]` heading reads 2026-12-12.
+  Known gaps for 0028. The `[0.4.2]` heading reads 2026-12-12, and the change ships as **0.4.3**.
 
 ## Users & systems affected
 - Users: every team relying on the local guards, including users with the plugin installed user-wide (the forms in
   Problems 1, 2 and 4 reach `~/bin` in every repo).
 - Systems: `lib/sdlc_engine/guards.py` and `lib/sdlc_engine/shell.py` (the gate guard), `docs/architecture.md`,
-  `CHANGELOG.md`, `tests/`. No hook, CLI, config or artifact-format change.
+  `CHANGELOG.md`, `.claude-plugin/plugin.json` (version 0.4.3), `tests/`. No hook, CLI, config or artifact-format
+  change.
 
 ## Constraints
 - **Additive only:** every new reading or check is an extra reading or an extra refusal (the union of readings, never a
@@ -79,11 +80,12 @@ the local deterrent matters for the toolchain forms.
 - Round 20's LOW follow-ups of 0026 (the shared 5 s deadline in the CHANGELOG, private-use characters, rule ids of
   doubled readings): next intent.
 - Interpreter writes (`python -c`) and any form static parsing can't see.
+- `xargs <writer>` with paths read from input (`xargs git rm`, `xargs rm -rf`): for 0028, so everyday `xargs rm` isn't
+  false-blocked (zoujagger, 2026-12-12).
 
 ## Open questions
-- [ ] `xargs <writer>` with paths from input (`xargs git rm`, `xargs rm -rf`, round 4's entry): include a refusal of
-  `xargs` feeding a git path writer, or leave it to 0028? The paths aren't on the command line, so a refusal would be
-  of the form, not the paths, with a false-positive risk on everyday `xargs rm`. Proposed: out of scope, named for
-  0028. (zoujagger)
-- [ ] Release: ship 0027 as **0.4.3** in this intent (plugin.json version, a `[0.4.3]` CHANGELOG entry), as 0026 did
-  for 0.4.2, or leave the version for a separate release intent? Proposed: 0.4.3 in this intent. (zoujagger)
+- [x] `xargs <writer>` with paths from input (`xargs git rm`, `xargs rm -rf`, round 4's entry): **out of scope, for
+  0028** (zoujagger, 2026-12-12), so everyday `xargs rm` isn't false-blocked.
+- [x] Release: **0027 ships as 0.4.3 in this intent** (zoujagger, 2026-12-12), with the same release workflow as 0.4.2:
+  the plugin manifest's version, a `[0.4.3]` CHANGELOG entry, and an annotated tag `v0.4.3` with a GitHub release after
+  the merge.
