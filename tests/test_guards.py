@@ -2077,8 +2077,13 @@ class HumanOnlyEveryRepo(RepoCase):
                 ("cat <(rm -rf .aiops/0001-csv-export)", "init", "rm -rf .aiops/0001-csv-export"),
                 ("tee >(cp evil ~/bin/tool) < in.txt", "both", "cp evil ~/bin/tool"),
                 ("diff <(echo a) <(echo x > ~/bin/tool)", "both", "echo x > ~/bin/tool"),
+                # 0027 S6 (review round 1, R1-1): a substitution that is a redirect's target
+                ("echo x > >(rm -rf .aiops/0001-csv-export)", "init", "rm -rf .aiops/0001-csv-export"),
+                ("make 2> >(tee ~/bin/tool >&2)", "both", "tee ~/bin/tool"),
+                ("echo x >> >(cp evil ~/bin/tool)", "both", "cp evil ~/bin/tool"),
             ),
             (
+                ("exec > >(tee -a build.log) 2>&1", "both"),
                 ("diff <(ls) <(ls -a)", "both"),
                 ("paste <(cut -f1 in.txt) <(cut -f2 in.txt)", "both"),
             ),
@@ -2086,7 +2091,10 @@ class HumanOnlyEveryRepo(RepoCase):
 
     def test_0027_git_directories(self):
         """0027 S3 (spec R-3, AC-3): GIT_WORK_TREE=<dir> on a git command is also read as `git -C <dir> …`;
-        GIT_INDEX_FILE=<path> and a prefix GIT_DIR=<dir> are write targets (every GIT_DIR= prefix, as S39's export)."""
+        GIT_INDEX_FILE=<path> and a prefix GIT_DIR=<dir> are write targets (every GIT_DIR= prefix, as S39's export).
+        S6 (review round 1, R1-2 to R1-4): read from the command's prefix, wrappers included, and nowhere else; a
+        relative GIT_INDEX_FILE also from the repo top, where git resolves it."""
+        rel_home = f"../{self.root.name}.home/bin/tool"  # the fake HOME's tool, from the repo top
         self.table_0027(
             (
                 (
@@ -2101,10 +2109,18 @@ class HumanOnlyEveryRepo(RepoCase):
                 ),
                 ("GIT_INDEX_FILE=$HOME/bin/tool git add in.txt", "both", "echo x > ~/bin/tool"),
                 ("GIT_DIR=$HOME/bin git init", "both", "echo x > ~/bin/tool"),
+                (
+                    "env GIT_WORK_TREE=.claude git checkout HEAD -- settings.json",
+                    "init",
+                    "git checkout HEAD -- .claude/settings.json",
+                ),
+                (f"cd src && GIT_INDEX_FILE={rel_home} git add app.py", "init", "echo x > ~/bin/tool"),
             ),
             (
                 ("GIT_INDEX_FILE=/tmp/0027.idx git add in.txt", "init"),
                 ("GIT_WORK_TREE=src git status", "init"),
+                ("grep -rn GIT_DIR= src", "both"),
+                ("git log --grep GIT_DIR=.git", "init"),
             ),
         )
 
@@ -2125,6 +2141,7 @@ class HumanOnlyEveryRepo(RepoCase):
             (
                 ("git -C /proc/self/cwd status", "both"),
                 ("cd src && git -C /proc/self/cwd add a.py", "init"),
+                ("cd /tmp && git -C /proc/self/cwd status", "both"),  # S6: the two readings' cwds differ
             ),
         )
 
@@ -3595,6 +3612,9 @@ class ProcessSubstitutions(unittest.TestCase):
         self.assertEqual(flat("diff <(ls) <(echo x > f)"), ["diff ; ls ; ; echo x > f ;"])
         self.assertEqual(flat("cat <(sort <(rm x))"), ["cat ; sort ; rm x ; ;"])
         self.assertEqual(flat("cat <(echo 'a b' $(rm x))"), ["cat ; echo 'a b' $ ( rm x ) ;"])
+        self.assertEqual(flat("echo x > >(rm y)"), ["echo x > /dev/null ; rm y ;"])  # S6 (R1-1): a target kept
+        self.assertEqual(flat("make 2> >(tee t >&2)"), ["make 2> /dev/null ; tee t >&2 ;"])
+        self.assertEqual(flat("cat < <(rm y)"), ["cat < /dev/null ; rm y ;"])
         self.assertEqual(flat("echo x > f"), [])
         self.assertEqual(flat("echo '<(rm x)'"), [])
 
