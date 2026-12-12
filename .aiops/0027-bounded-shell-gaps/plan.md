@@ -38,6 +38,11 @@ docs-only step narrows the docs to what the passing tests pin and names the resi
 goes to merge. A regression found in round 2 is undone by reverting the step that made it, not narrowed. There is no
 round 3.
 
+**Stress test (zoujagger, 2026-12-12):** S3 keeps the additive `git -C <dir>` reading of `GIT_WORK_TREE=<dir>`, the
+cwd-outside-the-work-tree case named for 0028; an S6 fix step, if round 1 needs one, waits for a signed `Plan Approved
+0027`; S4 rewrites only the literal `/proc/self/cwd`, with `/proc/$$/cwd`, `/proc/thread-self/cwd` and
+`/dev/fd/../../proc/self/cwd` named in Known gaps for 0028.
+
 ## Steps
 - [ ] **S1**: Judge the command `find -exec`, `-execdir`, `-ok` or `-okdir` runs, when it isn't a shell (R-1).
   - Files: `tests/test_guards.py` (modify: `HumanOnlyEveryRepo.test_0027_find_exec`, AC-1's table with controls);
