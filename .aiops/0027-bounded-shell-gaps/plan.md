@@ -91,7 +91,7 @@ cwd-outside-the-work-tree case named for 0028; an S6 fix step, if round 1 needs 
   - Covers: AC-5
   - Then: `make check` (the 911-call corpus unchanged; a changed decision is stricter and logged), `make validate`,
     `sdlc validate 0027`, results in the Deviation log; review round 1 under the rule in Approach.
-- [ ] **S6**: Fix review round 1's findings in one bounded step (R-7; review.md R1-1 to R1-6).
+- [x] **S6**: Fix review round 1's findings in one bounded step (R-7; review.md R1-1 to R1-6).
   - Files: `tests/test_guards.py` (modify: rows added to `test_0027_process_substitution` and
     `test_0027_git_directories`, a row to `test_0027_proc_self_cwd`, cases to `ProcessSubstitutions`);
     `lib/sdlc_engine/shell.py` (modify: `flatten_substitutions` keeps a redirect's target, `/dev/null`, when `<(`/`>(`
@@ -149,3 +149,7 @@ cwd-outside-the-work-tree case named for 0028; an S6 fix step, if round 1 needs 
 | 2026-12-12 | S5 | `README.md` (the status line and four install pins) and `defaults/scaffold-history.json` (`scripts/scaffold-history.py`: a 0.4.3 entry) changed too, as in 0026's release commit 23b4d24 | the release workflow of 0.4.2, which the intent's answer asked for | this commit |
 | 2026-12-12 | S5 | `test_changelog_has_the_release` reads 0026's checks from the `[0.4.2]` section by name; the round-13 Known-gaps entry keeps the forms 0026's test pins (`find out -maxdepth 0 -exec cp`, `<(`, `GIT_WORK_TREE=.claude`), now written as closed by 0027, so `test_docs_describe_0026` passes unchanged | the version moved to 0.4.3; the closed forms stay named as examples of what 0027 closed | this commit |
 | 2026-12-12 | S5 (Then) | `make check`: 930 tests OK (921 + 9 of 0027), 598 s, the 911-call corpus unchanged; `make validate` passed with the known warnings; `sdlc validate 0027` no errors; `scaffold-history.py --check` up to date | review round 1 next | this commit |
+| 2026-12-12 | S1 | Correction of S1's row: from `find .`, `find . -maxdepth 0 -exec rm -rf .aiops/0001-csv-export \;` was already refused (G-FILE-05) in the initialized repo; `find . -maxdepth 0 -ok tee ~/bin/tool \;` was refused there (G-FILE-05) but allowed in the plain repo at 4ff515b, not refused in both | review round 1 (verifier) | f1f0109 |
+| 2026-12-12 | S3 | R-3's "a prefix" held for `GIT_WORK_TREE=` but S3 read `GIT_INDEX_FILE=` and `GIT_DIR=` from any word of the segment (`grep -rn GIT_DIR= src` was G-TOOL-04); S6 reads all three from the command's prefix, wrappers included | review round 1, R1-4 | 003f032 |
+| 2026-12-12 | S6 | Two commits each for the code (f1f0109 red, 003f032 green) and the docs (red, then this commit); one expectation in `test_flattened_readings` fixed (`tokenize` splits `2>` into `2` and `>`) | the docs tests pin R1-5's names, written after the code was green | this commit |
+| 2026-12-12 | S6 (Then) | `make check` at 003f032: 930 tests OK, the corpus unchanged; docs tests (81) OK at this commit | review round 2, the last, next | this commit |

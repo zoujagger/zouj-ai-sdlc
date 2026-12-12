@@ -448,7 +448,10 @@ in the "Git commands" entry and the entries below it.
   - `GIT_WORK_TREE=<dir>` with a cwd outside the work tree it names, where git reads paths from its top; and
     `GIT_WORK_TREE=` set other than as a prefix of the git command (R15-3).
   - other spellings of the shell's cwd: `/proc/$$/cwd`, `/proc/<pid>/cwd`, `/proc/thread-self/cwd`,
-    `/dev/fd/../../proc/self/cwd`, and `/proc/self/cwd` after a variable or inside quotes.
+    `/dev/fd/../../proc/self/cwd`, `/proc/self/./cwd`, `/proc//self/cwd`, `//proc/self/cwd`,
+    `/proc/self/root/proc/self/cwd`, and `/proc/self/cwd` after a variable or inside quotes.
+  - git directories set other than in the command's prefix (wrappers such as `env` are read since 0027 S6):
+    `export GIT_INDEX_FILE=…` before `git add`, and the option forms `git --git-dir=$HOME/bin init`, `--work-tree=`.
   - `xargs` feeding a writer the paths it reads from input (`xargs git rm`, `xargs rm -rf`, round 4's entry), left so
     that everyday `xargs rm` isn't refused.
 
