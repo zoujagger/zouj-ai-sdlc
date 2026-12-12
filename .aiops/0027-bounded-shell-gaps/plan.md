@@ -48,7 +48,7 @@ cwd-outside-the-work-tree case named for 0028; an S6 fix step, if round 1 needs 
 `/dev/fd/../../proc/self/cwd` named in Known gaps for 0028.
 
 ## Steps
-- [ ] **S1**: Judge the command `find -exec`, `-execdir`, `-ok` or `-okdir` runs, when it isn't a shell (R-1).
+- [x] **S1**: Judge the command `find -exec`, `-execdir`, `-ok` or `-okdir` runs, when it isn't a shell (R-1).
   - Files: `tests/test_guards.py` (modify: `HumanOnlyEveryRepo.test_0027_find_exec`, AC-1's table with controls);
     `lib/sdlc_engine/guards.py` (modify: in the `find` branch, `_check_command(shlex.join(ew), …, depth + 1)` for each
     `_find_exec_commands` entry whose `_nested_command` is None; `{}` stays a literal word).
@@ -115,3 +115,5 @@ cwd-outside-the-work-tree case named for 0028; an S6 fix step, if round 1 needs 
 ## Deviation log
 | Date | Step | Deviation from plan | Reason | Commit |
 |---|---|---|---|---|
+| 2026-12-12 | S1 | AC-1's rows `find . -maxdepth 0 -exec rm -rf .aiops/0001-csv-export \;` and `find . -maxdepth 0 -ok tee ~/bin/tool \;` run from `find out` instead of `find .`; the allowed row `find . -type f -exec grep -l x {} +` is `find src …` | the red run on 4ff515b's guard: from `.` both refused rows were already refused, with G-FILE-05 (`.` is the repo itself) instead of their control's id, and the allowed row is G-ART-04 on main (`.aiops/` is under `.`); 0027 can't make it laxer (R-5), so the row names a root without `.aiops/` | this commit |
+| 2026-12-12 | S1 (Then) | `make check`: 922 tests OK (921 + S1's), 588 s; the 911-call corpus unchanged | | this commit |

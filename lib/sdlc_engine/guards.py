@@ -4023,6 +4023,10 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
         if words and Path(words[0]).name == "find":  # -exec <shell or wrapper> …: check what it runs
             for ew in _find_exec_commands(words[1:]):
                 inner_find = _nested_command(ew)
+                if inner_find is None and ew:  # any other command, judged as run on its own (0027 S1, R13-4)
+                    if depth >= 3:
+                        return _block("G-BASH-01", "nested shells are too deep to inspect.", "run the command directly.")
+                    inner_find = shlex.join(ew)
                 if inner_find:
                     msg = _check_command(inner_find, cwd, root, locked, reason, st, on_main, depth + 1, gates, links=links, made=made)
                     if msg:
