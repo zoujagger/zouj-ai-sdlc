@@ -78,7 +78,7 @@ cwd-outside-the-work-tree case named for 0028; an S6 fix step, if round 1 needs 
     a block from either refuses).
   - Test first: AC-4's four refused rows exit 0 at 4ff515b; the two allowed rows pass.
   - Covers: AC-4
-- [ ] **S5**: Release 0.4.3 and the docs, naming only the pinned forms (R-6).
+- [x] **S5**: Release 0.4.3 and the docs, naming only the pinned forms (R-6).
   - Files: `.claude-plugin/plugin.json` (and `marketplace.json` if it carries a version) → `0.4.3`; `CHANGELOG.md`
     (modify: a `[0.4.3] - 2026-12-12` entry naming AC-1 to AC-4's refused rows, the `GIT_DIR=.git git log -1`
     trade-off and the rule propagation under `find -exec` and `<(…)`; the `[0.4.2]` heading dated `2026-12-12`);
@@ -127,3 +127,6 @@ cwd-outside-the-work-tree case named for 0028; an S6 fix step, if round 1 needs 
 | 2026-12-12 | S3 (Then) | `make check`: every test but S4's committed red one passes (4 subtests, `test_0027_proc_self_cwd`); the 911-call corpus unchanged | S4's green follows | this commit |
 | 2026-12-12 | S4 | The rewritten text is checked in `_check_bash_bounded` after the original, in both the gated and the ungated call (one loop over the texts), under the call's one deadline and watchdog | as planned; the two `_check_command` calls became one loop so the ungated repo reads it too | this commit |
 | 2026-12-12 | S4 (Then) | `make check`: 929 tests OK (921 + 8 of 0027), 598 s; the 911-call corpus unchanged | | this commit |
+| 2026-12-12 | S5 | `README.md` (the status line and four install pins) and `defaults/scaffold-history.json` (`scripts/scaffold-history.py`: a 0.4.3 entry) changed too, as in 0026's release commit 23b4d24 | the release workflow of 0.4.2, which the intent's answer asked for | this commit |
+| 2026-12-12 | S5 | `test_changelog_has_the_release` reads 0026's checks from the `[0.4.2]` section by name; the round-13 Known-gaps entry keeps the forms 0026's test pins (`find out -maxdepth 0 -exec cp`, `<(`, `GIT_WORK_TREE=.claude`), now written as closed by 0027, so `test_docs_describe_0026` passes unchanged | the version moved to 0.4.3; the closed forms stay named as examples of what 0027 closed | this commit |
+| 2026-12-12 | S5 (Then) | `make check`: 930 tests OK (921 + 9 of 0027), 598 s, the 911-call corpus unchanged; `make validate` passed with the known warnings; `sdlc validate 0027` no errors; `scaffold-history.py --check` up to date | review round 1 next | this commit |

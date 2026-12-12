@@ -5,7 +5,50 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 ## [Unreleased]
 
-## [0.4.2] - 2026-12-07
+## [0.4.3] - 2026-12-12
+
+A patch that closes four of the Known gaps 0026 left open, in the exact forms its tests pin
+(`.aiops/0027-bounded-shell-gaps/`). It makes no interface change: no CLI command, hook, config key or artifact format
+changed. Each change is an extra reading of the command beside the existing ones, so a decision can only become
+stricter; the 921 earlier tests and the 911-call guard corpus pass unchanged. What stays open is listed in the Known
+gaps of `docs/architecture.md` ("Left open by 0027"), for 0028.
+
+### Changed
+- **The command `find` runs is judged like that command run on its own**: `find out -maxdepth 0 -exec cp evil
+  ~/bin/tool \;`, its `-execdir` and `-ok tee ~/bin/tool` forms are refused in every repo, and `find out -maxdepth 0
+  -exec rm -rf .aiops/0001-csv-export \;` in an initialized one, each with the rule the command gets without `find`.
+  Before, only a shell under `-exec` was read. `find . -name '*.pyc' -exec rm {} +` and `find src -type f -exec grep
+  -l x {} +` pass.
+- **The command inside a process substitution is judged like that command run on its own**: `cat <(cp evil
+  ~/bin/tool)` is refused in every repo, and `cat <(rm -rf .aiops/0001-csv-export)` in an initialized one. Before, the
+  text inside `<(…)` and `>(…)` was read as words. `diff <(ls) <(ls -a)` and `paste <(cut -f1 in.txt) <(cut -f2
+  in.txt)` pass.
+- **Git directories given before a git command are judged**: `GIT_WORK_TREE=.claude git checkout HEAD --
+  settings.json` and `GIT_WORK_TREE=.github git rm --cached workflows/aiops-gates.yml` are also read as `git -C <dir>
+  …`, so they are refused as their paths under that directory are; `GIT_INDEX_FILE=$HOME/bin/tool git add in.txt` and
+  `GIT_DIR=$HOME/bin git init` are refused as writes to `~/bin` in every repo. `GIT_INDEX_FILE=/tmp/0027.idx git add
+  in.txt` and `GIT_WORK_TREE=src git status` pass.
+- **Git paths under `/proc/self/cwd` are judged from the shell's cwd**: `cd .aiops && git -C /proc/self/cwd rm
+  config.json`, its `checkout HEAD --` form, and `cd /proc/self/cwd` or `pushd /proc/self/cwd` before `git rm` are
+  refused as `git rm .aiops/config.json` is. The guard also reads the command with each word-initial `/proc/self/cwd`
+  as `.`. `git -C /proc/self/cwd status` passes.
+
+### Trade-offs
+- A command refused on its own is now refused under `find -exec` and inside `<(…)` too: in states 1-3 a write to code
+  there gets `G-LOCK-02`, as the command alone does.
+- Every `GIT_DIR=<dir>` before a git command is a written directory, as `export GIT_DIR=<dir>` has been since 0.4.2:
+  `GIT_DIR=.git git log -1` is refused (a write under `.git/`). Drop the prefix; git finds `.git` itself.
+
+### Still open (Known gaps, for 0028)
+- `-execdir`'s own directory (each found file's) isn't known: its command is judged from the cwd of the `find`.
+- A process substitution inside a double-quoted `$(…)`, whose commands aren't read (as in 0.4.2).
+- `GIT_WORK_TREE=` with a cwd outside that work tree, where git reads paths from the work tree's top.
+- Other spellings of the shell's cwd: `/proc/$$/cwd`, `/proc/<pid>/cwd`, `/proc/thread-self/cwd`,
+  `/dev/fd/../../proc/self/cwd`. Only the literal `/proc/self/cwd` prefix is read.
+- `xargs` feeding a writer the paths it reads from input (`xargs git rm`, `xargs rm -rf`), left so that everyday
+  `xargs rm` isn't refused.
+
+## [0.4.2] - 2026-12-12
 
 A patch that closes five of the shell-parser gaps carried from the 0006 draft (`.aiops/0026-shell-parser-gaps/`):
 git plumbing, the git commands that move HEAD, environment dumps, case variants of guarded names, and the human-only
@@ -1112,7 +1155,8 @@ First release as a Claude Code plugin. Earlier history is the `ai-native-sdlc-te
 - `scripts/bootstrap.sh`, `new-intent.sh`, `doctor.sh`, `validate-template.sh` and `run-evals.py` (replaced by `sdlc init`,
   `sdlc new`, `sdlc doctor`, `make check` and `claude plugin eval`). The template-only workflows have moved to the scaffold.
 
-[Unreleased]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.4.2...HEAD
+[Unreleased]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.4.3...HEAD
+[0.4.3]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.3.0...v0.4.0
