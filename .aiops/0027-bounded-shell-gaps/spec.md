@@ -28,8 +28,8 @@ threat model naming only the pinned forms (AC-5). Review is limited to two round
   command at depth + 1, from the cwd the guard tracks for the `find`. `{}` stays a literal word. The existing
   nested-shell check and `_find_deletes` are unchanged.
 - **R-2 (process substitution)** [AC-2]: for each `<(` or `>(` token, the tokens up to its matching `)` are also
-  checked, joined, as a nested command at depth + 1, from the segment's cwd. A pure helper in `shell.py` returns the inner token
-  lists; it reads tokens only.
+  checked, joined, as a nested command at depth + 1, from the segment's cwd. A pure helper in `shell.py` returns the
+  inner token lists; it reads tokens only.
 - **R-3 (git directories)** [AC-3]: on a git command with a prefix `GIT_WORK_TREE=<dir>`, the guard also checks the
   same git command as `git -C <dir> …` (its pathspecs judged under `<dir>`); a prefix `GIT_INDEX_FILE=<path>` adds
   `<path>` as a write target; a prefix `GIT_DIR=<dir>` adds `<dir>/` as a written directory, as an exported `GIT_DIR`
