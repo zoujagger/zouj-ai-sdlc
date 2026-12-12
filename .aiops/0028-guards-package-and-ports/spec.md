@@ -1,10 +1,14 @@
 ---
 id: 0028
 title: Split guards.py into a package and define the port contracts (0.4.4)
-status: Draft          # Draft → Approved (human types `Spec Approved 0028`)
+status: Approved
 risk: medium           # low | medium | high (high: involve the tech lead before approving)
 intent: ./intent.md
 created: 2026-12-12
+approved-by: zoujagger <ulrichjagger@gmail.com>
+approved-at: 2026-12-12T22:52:55Z
+approved-via: cli
+approved-sha256: 2483a1ceaa337d5920350a99b3cbfde9072b8becff7e0f0c0bda74d6b8edfc4f
 ---
 
 # Spec: Split guards.py into a package and define the port contracts (0.4.4)
