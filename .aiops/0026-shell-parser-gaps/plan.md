@@ -5,9 +5,9 @@ status: Approved
 spec: ./spec.md
 created: 2026-12-07
 approved-by: zoujagger <ulrichjagger@gmail.com>
-approved-at: 2026-12-12T10:39:01Z
+approved-at: 2026-12-12T11:03:04Z
 approved-via: cli
-approved-sha256: 44c954571b7ef933b4646be4e2bf14f719d63d2a5549693a024eb8b693a4e374
+approved-sha256: 97372b6c9da8b0d252eb807431626bfc96015473a96e69dfbe5b939f0d4138ff
 ---
 
 # Plan: Close the shell-parser gaps carried from the 0006 draft
