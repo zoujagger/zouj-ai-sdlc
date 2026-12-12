@@ -2021,6 +2021,54 @@ class HumanOnlyEveryRepo(RepoCase):
         "echo '<>'; echo x > /dev/stdout",
     )
 
+    def table_0027(self, refused, allowed):
+        """0027 (spec AC-1 to AC-4): each refused row gets its control's rule id with a procedure, in the repos the row
+        names ("both": the plain repo and the initialized one, state 4; "init": the initialized one); each allowed
+        row exits 0 there. A fake HOME holds bin/tool. The guard is only asked."""
+        import shutil
+
+        home = self.root.parent / f"{self.root.name}.home"
+        self.addCleanup(shutil.rmtree, home, True)
+        (home / "bin").mkdir(parents=True)
+        (home / "bin" / "tool").write_text("a\n")
+        self.env = {**self.env, "HOME": str(home)}
+        repos = {"both": (self.root, self.plain), "init": (self.root,)}
+        for cmd, where, control in refused:
+            for session in repos[where]:
+                with self.subTest(cmd=cmd, session=session.name):
+                    c = self.engine(control, session)
+                    self.assertEqual(c.returncode, 2, f"control {control}: {c.stderr}")
+                    rid = re.search(r"\[(G-[A-Z]+-\d+)\]", c.stderr).group(1)
+                    r = self.engine(cmd, session)
+                    self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
+                    self.assertIn(f"[{rid}]", r.stderr, cmd)
+                    self.assertIn("Procedure:", r.stderr, cmd)
+        for cmd, where in allowed:
+            for session in repos[where]:
+                with self.subTest(cmd=cmd, session=session.name):
+                    r = self.engine(cmd, session)
+                    self.assertEqual(r.returncode, 0, f"{cmd}: {r.stderr}")
+
+    def test_0027_find_exec(self):
+        """0027 S1 (spec R-1, AC-1): the command find runs with -exec, -execdir, -ok or -okdir is judged like that
+        command run on its own, not only when it is a shell."""
+        self.table_0027(
+            (
+                (r"find out -maxdepth 0 -exec cp evil ~/bin/tool \;", "both", "cp evil ~/bin/tool"),
+                (r"find out -maxdepth 0 -execdir cp evil ~/bin/tool \;", "both", "cp evil ~/bin/tool"),
+                (
+                    r"find out -maxdepth 0 -exec rm -rf .aiops/0001-csv-export \;",
+                    "init",
+                    "rm -rf .aiops/0001-csv-export",
+                ),
+                (r"find out -maxdepth 0 -ok tee ~/bin/tool \;", "both", "tee ~/bin/tool"),
+            ),
+            (
+                ("find . -name '*.pyc' -exec rm {} +", "both"),
+                ("find src -type f -exec grep -l x {} +", "both"),  # `find .` is G-ART-04 on main (.aiops is under it)
+            ),
+        )
+
     def test_round18_fixes(self):
         """0026 S43 (review round 18, R18-1, R18-2): a quoted or escaped operator character is a word, never an
         operator, so the real redirect after `'>'` is judged as the unquoted form is. The guard is only asked."""
