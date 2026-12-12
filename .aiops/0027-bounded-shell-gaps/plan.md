@@ -110,7 +110,7 @@ cwd-outside-the-work-tree case named for 0028; an S6 fix step, if round 1 needs 
   - Covers: AC-2, AC-3, AC-4, AC-5
   - Then: `make check`, `make validate`, `sdlc validate 0027`; review round 2, the last (Approach): a finding then is
     narrowed in the docs and named for 0028, except a regression, which is reverted.
-- [ ] **S7**: Narrow the docs to what the passing tests pin and name review round 2's residuals for 0028 (R-7: round
+- [x] **S7**: Narrow the docs to what the passing tests pin and name review round 2's residuals for 0028 (R-7: round
   2 found no decision laxer than v0.4.2, so no code is written).
   - Files: `CHANGELOG.md`, `docs/architecture.md` (modify: the redirect-target sentence names the operators read, `>`,
     `>>`, `2>`, `&>`, `&>>`, `>|`, `<>`, `<`; the relative `GIT_INDEX_FILE` sentence says the session repo's top; the
@@ -168,3 +168,6 @@ cwd-outside-the-work-tree case named for 0028; an S6 fix step, if round 1 needs 
 | 2026-12-12 | S3 | R-3's "a prefix" held for `GIT_WORK_TREE=` but S3 read `GIT_INDEX_FILE=` and `GIT_DIR=` from any word of the segment (`grep -rn GIT_DIR= src` was G-TOOL-04); S6 reads all three from the command's prefix, wrappers included | review round 1, R1-4 | 003f032 |
 | 2026-12-12 | S6 | Two commits each for the code (f1f0109 red, 003f032 green) and the docs (red, then this commit); one expectation in `test_flattened_readings` fixed (`tokenize` splits `2>` into `2` and `>`) | the docs tests pin R1-5's names, written after the code was green | this commit |
 | 2026-12-12 | S6 (Then) | `make check` at 003f032: 930 tests OK, the corpus unchanged; docs tests (81) OK at this commit | review round 2, the last, next | this commit |
+| 2026-12-12 | S6 | S6's prefix-only reading of `GIT_INDEX_FILE=`/`GIT_DIR=` (R1-4) lost round 1's block of `find … -exec env GIT_INDEX_FILE=$HOME/bin/tool git add in.txt \;` (S1 judges the words `find` runs after `_strip_prefix`, and the any-word scan that caught it is gone); v0.4.2 allowed it too, so under R-7 it is named for 0028, not fixed in round 2 | review round 2 (code-reviewer F-1) | this commit |
+| 2026-12-12 | S7 | The `[0.4.3]` entry was rewritten whole (its paragraphs re-wrapped), not edited sentence by sentence | three sentences changed and four residuals were added; one rewrite kept the wrapping even | this commit |
+| 2026-12-12 | S7 (Then) | `make check`: 930 tests OK, 618 s, the corpus unchanged; `make validate` passed with the known warnings; `sdlc validate 0027` no errors; no round 3 (R-7) | | this commit |

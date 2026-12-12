@@ -442,9 +442,18 @@ in the "Git commands" entry and the entries below it.
   ~/bin/tool \;`), the command inside `<(…)` or `>(…)` (`cat <(cp evil ~/bin/tool)`), a leading `GIT_WORK_TREE=`,
   `GIT_INDEX_FILE=` or `GIT_DIR=` on a git command (`GIT_INDEX_FILE=$HOME/bin/tool git add in.txt`), and git paths
   under `git -C /proc/self/cwd` or after `cd /proc/self/cwd`. Still open:
-  - `-execdir`'s own directory: its command is judged from the cwd of the `find`, not from each found file's.
+  - `-execdir`'s own directory: its command is judged from the cwd of the `find`, not from each found file's. An
+    `env NAME=` prefix under `-exec` isn't read (`find … -exec env GIT_INDEX_FILE=$HOME/bin/tool git add in.txt \;`;
+    review round 1's build refused it by reading the name anywhere in the segment, which S6 narrowed to the prefix).
+  - a process substitution after `>&` or `N>&` (`echo x >& >(cp evil ~/bin/tool)`), or glued to its operator
+    (`>&>(`, `2>&>(`, `<&<(`, `>|>(`, `&>>>(`, `<<<<(`): one token to the tokenizer, or a redirect that takes the
+    reading's `;` as its target. Only `>`, `>>`, `2>`, `&>`, `&>>`, `>|`, `<>` and `<` written apart are read.
+  - `env -S '…'` (`--split-string`): its string isn't read as a command.
   - a process substitution inside a double-quoted `$(…)` (round 18's entry), and a `)` that bash keeps in a case arm
     inside one, which ends its reading early.
+  - a relative `GIT_INDEX_FILE` when the command names another work tree (`GIT_WORK_TREE=src`, `git -C src/inner`,
+    `--git-dir`/`--work-tree`): judged from the cwd and the session repo's top, where git resolves it from that
+    tree's top.
   - `GIT_WORK_TREE=<dir>` with a cwd outside the work tree it names, where git reads paths from its top; and
     `GIT_WORK_TREE=` set other than as a prefix of the git command (R15-3).
   - other spellings of the shell's cwd: `/proc/$$/cwd`, `/proc/<pid>/cwd`, `/proc/thread-self/cwd`,
