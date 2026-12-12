@@ -2069,6 +2069,65 @@ class HumanOnlyEveryRepo(RepoCase):
             ),
         )
 
+    def test_0027_process_substitution(self):
+        """0027 S2 (spec R-2, AC-2): the command inside <(…) or >(…) is judged like that command run on its own."""
+        self.table_0027(
+            (
+                ("cat <(cp evil ~/bin/tool)", "both", "cp evil ~/bin/tool"),
+                ("cat <(rm -rf .aiops/0001-csv-export)", "init", "rm -rf .aiops/0001-csv-export"),
+                ("tee >(cp evil ~/bin/tool) < in.txt", "both", "cp evil ~/bin/tool"),
+                ("diff <(echo a) <(echo x > ~/bin/tool)", "both", "echo x > ~/bin/tool"),
+            ),
+            (
+                ("diff <(ls) <(ls -a)", "both"),
+                ("paste <(cut -f1 in.txt) <(cut -f2 in.txt)", "both"),
+            ),
+        )
+
+    def test_0027_git_directories(self):
+        """0027 S3 (spec R-3, AC-3): GIT_WORK_TREE=<dir> on a git command is also read as `git -C <dir> …`;
+        GIT_INDEX_FILE=<path> and a prefix GIT_DIR=<dir> are write targets (every GIT_DIR= prefix, as S39's export)."""
+        self.table_0027(
+            (
+                (
+                    "GIT_WORK_TREE=.claude git checkout HEAD -- settings.json",
+                    "init",
+                    "git checkout HEAD -- .claude/settings.json",
+                ),
+                (  # `GIT_WORK_TREE=.aiops …` is already G-ART-05 on main (.aiops/ is a target); a protected path instead
+                    "GIT_WORK_TREE=.github git rm --cached workflows/aiops-gates.yml",
+                    "init",
+                    "git rm --cached .github/workflows/aiops-gates.yml",
+                ),
+                ("GIT_INDEX_FILE=$HOME/bin/tool git add in.txt", "both", "echo x > ~/bin/tool"),
+                ("GIT_DIR=$HOME/bin git init", "both", "echo x > ~/bin/tool"),
+            ),
+            (
+                ("GIT_INDEX_FILE=/tmp/0027.idx git add in.txt", "init"),
+                ("GIT_WORK_TREE=src git status", "init"),
+            ),
+        )
+
+    def test_0027_proc_self_cwd(self):
+        """0027 S4 (spec R-4, AC-4): git porcelain paths under /proc/self/cwd are judged against the shell's cwd, by
+        a second text of the command with the word-initial /proc/self/cwd read as `.`."""
+        self.table_0027(
+            (
+                ("cd .aiops && git -C /proc/self/cwd rm config.json", "init", "git rm .aiops/config.json"),
+                (
+                    "cd .aiops && git -C /proc/self/cwd checkout HEAD -- config.json",
+                    "init",
+                    "git checkout HEAD -- .aiops/config.json",
+                ),
+                ("cd .aiops && cd /proc/self/cwd && git rm config.json", "init", "git rm .aiops/config.json"),
+                ("cd .aiops && pushd /proc/self/cwd && git rm config.json", "init", "git rm .aiops/config.json"),
+            ),
+            (
+                ("git -C /proc/self/cwd status", "both"),
+                ("cd src && git -C /proc/self/cwd add a.py", "init"),
+            ),
+        )
+
     def test_round18_fixes(self):
         """0026 S43 (review round 18, R18-1, R18-2): a quoted or escaped operator character is a word, never an
         operator, so the real redirect after `'>'` is judged as the unquoted form is. The guard is only asked."""
@@ -3500,6 +3559,48 @@ class TokenizerRound5(ProtectedTree):
         ):
             r = self.bash(cmd)
             self.assertEqual(r.returncode, 0, f"{cmd!r}: {r.stderr}")
+
+
+class ProcessSubstitutions(unittest.TestCase):
+    """0027 S2 (spec R-2): shell.process_substitutions(tokens) is pure: the inner token lists of each `<(`/`>(`, up
+    to its matching `)`, in order of their opening; an unmatched one runs to the end."""
+
+    def subs(self, cmd):
+        from sdlc_engine import shell
+
+        return shell.process_substitutions(shell.tokenize(cmd))
+
+    def test_inner_lists(self):
+        self.assertEqual(self.subs("cat <(cp a b)"), [["cp", "a", "b"]])
+        self.assertEqual(self.subs("tee >(rm x) < f"), [["rm", "x"]])
+        self.assertEqual(self.subs("diff <(ls) <(ls -a)"), [["ls"], ["ls", "-a"]])
+        self.assertEqual(self.subs("echo x > f"), [])
+        self.assertEqual(self.subs("echo '<(rm x)'"), [])  # quoted: a word, not a substitution
+
+    def test_nested_and_unbalanced(self):
+        self.assertEqual(self.subs("cat <(sort <(rm x))"), [["sort", "<(", "rm", "x", ")"], ["rm", "x"]])
+        self.assertEqual(self.subs("cat <(echo $(rm x))"), [["echo", "$", "(", "rm", "x", ")"]])
+        self.assertEqual(self.subs("cat <(rm x"), [["rm", "x"]])
+
+
+class ProcCwdText(unittest.TestCase):
+    """0027 S4 (spec R-4): shell.proc_cwd_text(cmd) is pure: each word-initial /proc/self/cwd followed by `/` or the
+    word's end reads as `.`; any other text is unchanged."""
+
+    def test_rewrite(self):
+        from sdlc_engine import shell
+
+        for cmd, want in (
+            ("git -C /proc/self/cwd rm x", "git -C . rm x"),
+            ("cat /proc/self/cwd/a", "cat ./a"),
+            ("cd /proc/self/cwd && git rm x", "cd . && git rm x"),
+            ("x=/proc/self/cwd; ls", "x=/proc/self/cwd; ls"),  # not word-initial
+            ("ls /proc/self/cwdx", "ls /proc/self/cwdx"),
+            ("ls /proc/$$/cwd /proc/thread-self/cwd", "ls /proc/$$/cwd /proc/thread-self/cwd"),  # residuals, 0028
+            ("echo '/proc/self/cwd'", "echo '/proc/self/cwd'"),  # quoted: a word's text
+            ("git status", "git status"),
+        ):
+            self.assertEqual(shell.proc_cwd_text(cmd), want, cmd)
 
 
 class TokenizerRound18(unittest.TestCase):
