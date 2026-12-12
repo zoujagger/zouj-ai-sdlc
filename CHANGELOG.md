@@ -169,11 +169,13 @@ filesystem folding beyond `casefold()`) is listed in the Known gaps of `docs/arc
     ../x d/q`, `touch x && ln -s x q`, `ln -s x q 2> err.log` and `ln -s x q && chmod +x q`; only the standard
     devices are exempt from the write checks, so `echo x > /dev/..$HOME/bin/zz` is `G-TOOL-04` (S38): `/dev/null`
     and `/dev/tty` always, `/dev/stdin`, `/dev/stdout`, `/dev/stderr` and `/dev/fd/N`, written exactly so, only
-    while the command has no `<` or `<>` (outside `[[ ]]`, `(( ))` and comments), since the device reopens the file
-    it opened (`exec 3< ~/bin/tool; echo x > /dev/fd/3` is `G-FAIL-05`, and so are the trade-offs `sort < in.txt >
-    /dev/stdout` and `while read -r l; do echo "$l" > /dev/stderr; done < in.txt`: write to the file by name), and
-    any other target through `/dev/fd`, `/dev/std…` or `/proc/`, read as written and folded (`/dev//stdin`, `cd /dev
-    && echo x > fd/3`, `/proc/self/cwd/x`), is refused (S39, S40); `export GIT_WORK_TREE=…` and `declare -x`/
+    while the command has no `<` or `<>` at all (in `[[ ]]`, `(( ))` and comments too, S41), since the device
+    reopens the file it opened (`exec 3< ~/bin/tool; echo x > /dev/fd/3` is `G-FAIL-05`, and so are the trade-offs
+    `sort < in.txt > /dev/stdout`, `while read -r l; do echo "$l" > /dev/stderr; done < in.txt` and `[[ 1 < 2 ]] &&
+    echo x > /dev/stderr`: write to the file by name), and any other target whose written form goes through
+    `/dev/fd`, `/dev/std…` or `/proc/`, read lexically and folded (`/dev//stdin`, `cd /dev && echo x > fd/3`,
+    `/proc/self/cwd/x`), is refused (S39, S40); a link into them made by an earlier command isn't seen (Known
+    gaps); `export GIT_WORK_TREE=…` and `declare -x`/
     `typeset -x NAME=value` (`GIT_DIR` too) apply to the later git commands (not export by name, `set -a` or a
     child shell: Known gaps), an exported `GIT_DIR` is judged as a written directory (`export GIT_DIR=.git; git log
     -1` is refused), and a stray `GIT_WORK_TREE=`/`GIT_DIR=` word counts as a write for the symlink rule (`ln -s src

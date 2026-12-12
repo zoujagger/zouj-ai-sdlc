@@ -3652,27 +3652,11 @@ def _dev_proc_target(t, cwd):
     return "fd" if FD_DEVICE_RE.fullmatch(t) else "refuse"
 
 
-ARITH_RE = re.compile(r"\$?\(\([^()\"'`\n]*\)\)")
-DBRACKET_RE = re.compile(r"\[\[[^\]\"'`\n]*\]\]")
-
-
 def _opens_fd_from_file(cmd):
-    """The command text opens a descriptor from a file: a `<` or `<>` token (`< f`, `3< f`, `exec 3< f`, `3<> f`);
-    not a heredoc, a here-string `<<<`, a duplication `<&` or a process substitution `<(`. A `<` inside `(( … ))`,
-    `$(( … ))` or `[[ … ]]` (one line, no quote or parenthesis inside, else it counts) or in a comment (after a `#`
-    word in a later reading: the tokenizer's reading of the line without the comment comes first) opens nothing
-    (0026 S39, S40: R14-1, R15-4)."""
-    tokens = tokenize(DBRACKET_RE.sub(" ", ARITH_RE.sub(" ", cmd)))
-    reading, comment = 0, False
-    for tok in tokens:
-        if tok.startswith("\x00"):
-            reading, comment = reading + 1, False
-            continue
-        if reading and tok == "#":
-            comment = True
-        if tok in ("<", "<>") and not comment:
-            return True
-    return False
+    """The command text opens a descriptor from a file: a `<` or `<>` token in any reading (`< f`, `3< f`, `exec 3< f`,
+    `3<> f`); not a heredoc, a here-string `<<<`, a duplication `<&` or a process substitution `<(`. Every such token
+    counts, in `[[ ]]`, `(( ))` and comments too: S40's filter hid real ones (0026 S39, S41: R14-1, R16-1)."""
+    return any(t in ("<", "<>") for t in tokenize(cmd))
 
 
 def _exact_operand(o):
