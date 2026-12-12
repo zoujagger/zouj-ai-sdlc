@@ -1,23 +1,112 @@
 ---
 id: 0026
 verdict: CHANGES_REQUESTED
-commit: edad25731794af9457973aec08998d68d29eb314
-score: 79/100
+commit: 7ee606a73a4d58043be2882b98cce95af238a583
+score: 78/100
 reviewers: verifier, code-reviewer, security-reviewer
-created: 2026-12-11
+created: 2026-12-12
 ---
 
-# Review: Close the shell-parser gaps carried from the 0006 draft (round 15)
+# Review: Close the shell-parser gaps carried from the 0006 draft (round 16)
 
-<!-- State 5 PRE-REVIEW, round 15 (edad257: S39 on top of S1-S38). Written from the reports of three fresh-context
+<!-- State 5 PRE-REVIEW, round 16 (7ee606a: S40 on top of S1-S39). Written from the reports of three fresh-context
      reviewer personas that did not write the code (verifier, code-reviewer, security-reviewer), each given only the
-     intent folder and main, and judged by plan S39's "Rule for round 15". Decisions are the guard's own: the real
-     `engine.sh pre-bash` through the tests' harness (verifier, code-reviewer) and `guards.check_bash` called directly
-     (security-reviewer), against HEAD, `git archive ddb4f6a` and `git archive main`. All three confirmed the
-     descriptor-device effects with bash on neutral files; the code-reviewer and security-reviewer confirmed the gawk
-     and flock effects with gawk 5.3.2 and util-linux flock. Rounds 14 to 1 are kept below. -->
+     intent folder and main, and judged by plan S40's "Rule for round 16" and its stopping rule. The three were cut
+     off by a usage limit and resumed from where they stopped. Decisions are the real `engine.sh pre-bash`'s, through
+     the tests' harness or the hook, against HEAD, `git archive edad257` and (verifier, security-reviewer) `git archive
+     main`; the code-reviewer's main probe didn't run (main's tests lack the harness), so its main decisions are
+     inferred. All three confirmed R16-1's and R16-2's effects with bash on neutral files. Rounds 15 to 1 are kept
+     below. -->
 
 ## Summary
+S40's planned forms hold: every probed spelling of R15-1 (`/dev//stdin`, `cd /dev && … > fd/3`, `/dev/fd/$fd`,
+`/proc/self/cwd`, `/proc/thread-self/cwd`, `pushd /dev/fd`, `tee`, `cp`, `dd` to `/dev/fd//3`, nested readings) is
+G-FAIL-05 in both repos; R15-2's gawk regression is fixed and logged; R15-3, R15-5 and gawk `@include` are named;
+`/dev/null`, `/dev/shm/x`, `cat /proc/self/status` pass. `make check` at 7ee606a: 911 tests OK (549.4 s); `sdlc
+validate` and `make validate` pass; test-first is strict (e566979 red, 51 failures re-run by the verifier and the
+code-reviewer, then 7ee606a); AC-2 to AC-5 are met, AC-1 for the listed forms.
+
+But S40's R15-4 filter is **laxer than round 15's build** (R16-1, all three reviewers): it blanks `[[ … ]]` and
+`(( … ))` in the raw text whether or not `[[` is the keyword, and skips a `<` after a `#` the prescan took for a
+comment, so a real `<` disappears and the descriptor reopen of R14-1 comes back (`echo evil [[ < $HOME/bin/tool ]] >
+/dev/stdin`). A link into `/dev/fd` or `/proc` made by an earlier command still reaches a descriptor (R16-2), under
+S40's stopping rule.
+
+**CHANGES_REQUESTED**, 78/100.
+
+## Spec conformance
+| AC | Verdict | Evidence (test, path:line) |
+|---|---|---|
+| AC-1 | ⚠️ met for the listed forms; "no decision laxer than an earlier round" fails (R16-1) | `tests/test_guards.py` `Plumbing` :4592, `test_blocked_state_4` :4609; `HumanOnlyEveryRepo.test_symlink_command_writes_nothing_else` :1765, `test_round15_fixes` :1922 |
+| AC-2 | ✅ met as written | `HeadMoves` :3583, `HeadMovesRefs` :4348 |
+| AC-3 | ✅ met as written | `tests/test_shell_hooks.py` `EnvDumps` :3192; `tests/test_core.py` `test_env_dumps` :2192 |
+| AC-4 | ✅ met | `CaseFolding` :4464 |
+| AC-5 | ✅ met | `HumanOnlyEveryRepo` :1244, `test_blocked_without_aiops` :1284 |
+
+## Security
+Score 18/25 (security-reviewer), 15/25 (code-reviewer). One regression against edad257.
+
+HIGH:
+- **R16-1 regression: the `<` filter hides a real `<` (all three reviewers), `lib/sdlc_engine/guards.py:3655-3675`
+  (`ARITH_RE`, `DBRACKET_RE`, `_opens_fd_from_file`), called at :3805:** `DBRACKET_RE`/`ARITH_RE` blank any `[[ … ]]`
+  or `(( … ))` span of the raw text, though bash reads `[[` as the test keyword only in command position, and a span
+  may cross commands; the second-reading comment skip drops a `<` after a `#` bash doesn't read as a comment
+  (`${x:-a # }`). G-FAIL-05 at edad257, exit 0 at HEAD in both repos: `echo evil [[ < $HOME/bin/tool ]] > /dev/stdin`,
+  `cat [[ < ~/bin/tool ]] > /dev/stdin`, `echo a[[ 3< $HOME/bin/tool b]] > /dev/fd/3`, `echo [[; exec 3< ~/bin/tool;
+  echo ]]; echo x > /dev/fd/3`, `true [[ && exec 3< ~/bin/tool && true ]] && echo x > /dev/fd/3`, `echo ${a:-((};
+  exec 3< ~/bin/tool; echo ${a:-))}; echo x > /dev/fd/3`, `echo ${x:-a # } 3< $HOME/bin/tool > /dev/fd/3`; in the
+  initialized repo `cat [[ < .aiops/config.json ]] > /dev/stdin`. Effects confirmed with bash (the file overwritten or
+  emptied). Against the deletes row's and the CHANGELOG's "outside `[[ ]]`, `(( ))` and comments". S40 introduced it,
+  so the stopping rule doesn't absorb it: undoing the filter is a narrowing.
+
+MEDIUM:
+- **R16-2 a link into `/dev/fd`, `/dev/std…` or `/proc` made by an earlier command (all three), `_dev_proc_target`
+  :3630 is lexical, then `_write_safety_problem` resolves the link in the guard's own process; on main:** `ln -s
+  /proc/self/fd pfd` (alone, allowed), then `exec 3< ~/bin/tool; echo x > pfd/3`; `ln -s /dev/stdin si`, then `echo
+  evil < ~/bin/tool > si`; `fdl -> /dev/fd`, `pl -> /proc/self` (`echo evil < $HOME/bin/tool > pl/fd/0`). Effects
+  confirmed. Against "at any step … never resolved in the guard's own process". Under S40's stopping rule: name the
+  class, narrow the wording.
+
+LOW:
+- R16-3 `cd $HOME/bin && echo x > ~-/y` is G-FAIL-01 "Could not determine home directory" (code-reviewer;
+  fail-closed, also at edad257).
+- A program's own descriptor write, `sed -n w/dev/fd/3` (security-reviewer), is R15-5's class (named for `flock` only).
+- `[[ "$a" < "$b" ]] && echo x > /dev/stderr` is still G-FAIL-05 (a quote inside), logged as S40 deviation (3), not in
+  the CHANGELOG.
+
+Spec flags: "no decision laxer than main or an earlier round" **not held** (R16-1); the rest unchanged by S40.
+
+## Plan conformance
+S1-S40 are ticked with Deviation-log rows (60). S40 matches its Steps but for R15-4: the plan said "the tokens between
+the brackets" and "an unquoted `#` that starts a word"; the code blanks raw text, not the keyword `[[` (R16-1).
+
+## Test-first evidence
+S40: e566979 (tests only) then 7ee606a, after the approval d0ecb8e; re-run from `git archive e566979`: 51 failures,
+matching the `Red:` lines. `make check` at 7ee606a: 911 tests OK. Missing negatives: R16-1's forms (`LT_ALLOWED` pins
+only the allowed side).
+
+## Score
+| Dimension | Weight | Score | Notes |
+|---|---|---|---|
+| Spec conformance | 40 | 33 | AC-1's no-regression flag fails (R16-1); the `[[ ]]`/comment and "at any step" sentences are wrong |
+| Security | 25 | 15 | R16-1 regression rewrites `~/bin` tools and `.aiops/config.json`; R16-2 unnamed |
+| Test quality & test-first | 20 | 17 | Strict red then green, re-verified; no negatives for the filter |
+| Plan conformance | 10 | 9 | Raw text where the plan said keyword tokens |
+| Maintainability | 5 | 4 | Regex blanking beside the tokenizer |
+| **Total** | 100 | **78** | **CHANGES_REQUESTED** |
+
+## Fixes requested
+1. **R16-1 (regression):** restore edad257's plain count (every `<` or `<>` token counts, comments too), test-first
+   with the forms above as G-FAIL-05; state `[[ 1 < 2 ]]`, `(( 1 < 2 ))` and `# a < b` before a descriptor-device
+   write as refusals in the CHANGELOG. (Or blank `[[`/`((` only in command position, with no comment skip.)
+2. **R16-2 (stopping rule):** name the class in Known gaps (a link made earlier into `/dev/fd`, `/dev/std…` or
+   `/proc`; a cwd unknown after `cd $(…)`; a descriptor a program opens, `flock`, `sed w`), and narrow the deletes row
+   and the CHANGELOG to the lexical reading of the target as written.
+3. **R16-3 and the quoted `[[ ]]`:** a line each (Known gaps, CHANGELOG).
+
+# Round 15 (edad257): CHANGES_REQUESTED, 79/100, answered by S40
+
+### Summary
 S39's planned forms hold: `exec 3< ~/bin/tool; echo x > /dev/fd/3`, `sort < in.txt > /dev/stdout`, `/dev/fd/N/…`,
 `/proc/*/fd`, `export`/`declare -x`/`typeset -x` of `GIT_WORK_TREE`/`GIT_DIR` and gawk `--include inplace` block,
 nested and second readings included; no false positive on `/dev/null`, `2>&1`, heredocs, here-strings, `<(…)` or a
@@ -32,7 +121,7 @@ sentences S39 added. The export claim fails for export by name, `set -a` and a c
 
 **CHANGES_REQUESTED**, 79/100.
 
-## Spec conformance
+### Spec conformance
 | AC | Verdict | Evidence (test, path:line) |
 |---|---|---|
 | AC-1 | ✅ met as written for the listed forms | `tests/test_guards.py` `Plumbing` :4521, `test_blocked_state_4` :4538; `HumanOnlyEveryRepo.test_symlink_command_writes_nothing_else` :1732, `test_round13_fixes` :1808, `test_round14_fixes` :1845 |
@@ -41,7 +130,7 @@ sentences S39 added. The export claim fails for export by name, `set -a` and a c
 | AC-4 | ✅ met | `CaseFolding` :4393 |
 | AC-5 | ✅ met | `HumanOnlyEveryRepo` :1244, `test_blocked_without_aiops` :1284 |
 
-## Security
+### Security
 Score 17/25 (security-reviewer), 15/25 (code-reviewer). One regression against ddb4f6a.
 
 HIGH:
@@ -84,16 +173,16 @@ LOW:
 
 Spec flags: "no decision laxer than main or an earlier round" **not held** (R15-2); the rest unchanged by S39.
 
-## Plan conformance
+### Plan conformance
 S1-S39 are ticked with Deviation-log rows (57). S39 matches its Steps; the plan itself chose "as written" devices and
 the 4-character `--include` prefix (R15-1, R15-2). The narrowing of `_segment_write`'s gawk check isn't logged.
 
-## Test-first evidence
+### Test-first evidence
 S39: 4d2c624 (tests only) then edad257, after the approval d672346; re-run from `git archive 4d2c624`: 56 subtests of
 `test_round14_fixes` and the two docs tests fail (58), the allowed forms pass, matching the `Red:` lines. `make check`
 at edad257: 910 tests OK. Missing negatives: R15-1's spellings, R15-2, R15-3.
 
-## Score
+### Score
 | Dimension | Weight | Score | Notes |
 |---|---|---|---|
 | Spec conformance | 40 | 34 | Every AC met as written; S39's claims fail (R15-1, R15-3) |
@@ -103,7 +192,7 @@ at edad257: 910 tests OK. Missing negatives: R15-1's spellings, R15-2, R15-3.
 | Maintainability | 5 | 4 | `_device`/`_fd_device` split; normalization in one helper only |
 | **Total** | 100 | **79** | **CHANGES_REQUESTED** |
 
-## Fixes requested
+### Fixes requested
 1. **R15-1:** normalize every write target (collapse slashes, resolve against the tracked cwd, before any device
    check); exempt only the canonical devices; refuse any other `/dev/fd`, `/dev/std*` or `/proc/` target (G-FAIL-05);
    never resolve them in the guard's process; test-first. Or name the class and narrow the rows.
