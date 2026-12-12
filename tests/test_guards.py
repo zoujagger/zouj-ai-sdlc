@@ -1932,7 +1932,7 @@ class HumanOnlyEveryRepo(RepoCase):
     def test_round15_fixes(self):
         """0026 S40 (review round 15): R15-1 (a descriptor or /proc target is read as written, joined to the cwd and
         folded; only the canonical devices are exempt), R15-2 (gawk in-place, the symlink rule's reading restored),
-        R15-4 (a `<` in `[[ ]]`, `(( ))` or a comment opens nothing). The guard is only asked for its decision."""
+        R15-4, undone by S41 (R16-1): any `<` token counts, so `LT_REFUSED` is G-FAIL-05. The guard is only asked."""
         import shutil
 
         home = self.root.parent / f"{self.root.name}.home"

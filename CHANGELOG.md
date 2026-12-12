@@ -150,43 +150,41 @@ filesystem folding beyond `casefold()`) is listed in the Known gaps of `docs/arc
     members are judged where they land, in every repo (`G-TOOL-04` for `~/bin`; an archive the guard can't read is
     refused); an option's value or a `--` before the cluster (`cp -S -rt git ~/bin`, `cp -- -rt git ~/bin`, which S28
     first read as a cluster naming `git`) no longer hides the destination (S31): main's reading of the target is kept
-    beside the cluster reading, which only adds targets, so neither can an abbreviated value option
-    (`cp --suf -rt git ~/bin`), install's `--strip-program` or a value before `--` (S32); a link made in the command
-    keeps every destination given to it, a later path is judged as written and through each, and an `ln` that names
-    two destinations for one link name is `G-FAIL-05` (S33), and `git checkout-index --prefix=q/` through such a link
-    is judged as well (S34), its brace words included; an `ln -r`/`--relative` source is read from the current
-    directory too, and nested readings (`sh -c`, `eval`, git aliases) share the link map both ways (S35); with main's
-    reading kept, the last operand of `cp -rt DIR … src` is judged as a written path again, as on main
-    (`cp -rt out .aiops/config.json` is `G-ART-05`), which rounds 4 to 7 allowed; a command that makes a symlink
-    (`ln -s`, `--sy…`) may write nothing else the guard reads, in any reading or order, nested and second readings
-    included: a redirect, a write, delete or extract target, `tar -x`/`unzip`, `sed -i`/`perl -i`/`awk -i inplace`,
-    a `checkout-index` or plumbing path is `G-FAIL-05` when nothing else blocks it (S36, S37), which covers the link
-    forms the map doesn't model; only `rm`/`unlink` of the exact link name as written (no trailing `/`, no `.` or `..`
-    component) after the `ln`, and `ln -sfn`/`-sfT` remaking it, pass, and `rm q` can still be refused by the link
-    map's reading of the target (`ln -s .aiops q && rm q` is `G-ART-05`); a `GIT_WORK_TREE=`/`GIT_DIR=` directory
-    counts as a write (S38); its trade-off: `ln -s x q && echo y > log` in one command is refused (make the link in
-    its own command), and so are everyday forms like `rm -f q && ln -s x q` (use `ln -sfn`), `mkdir -p d && ln -s
-    ../x d/q`, `touch x && ln -s x q`, `ln -s x q 2> err.log` and `ln -s x q && chmod +x q`; only the standard
-    devices are exempt from the write checks, so `echo x > /dev/..$HOME/bin/zz` is `G-TOOL-04` (S38): `/dev/null`
-    and `/dev/tty` always, `/dev/stdin`, `/dev/stdout`, `/dev/stderr` and `/dev/fd/N`, written exactly so, only
-    while the command has no `<` or `<>` at all (in `[[ ]]`, `(( ))` and comments too, S41), since the device
-    reopens the file it opened (`exec 3< ~/bin/tool; echo x > /dev/fd/3` is `G-FAIL-05`, and so are the trade-offs
-    `sort < in.txt > /dev/stdout`, `while read -r l; do echo "$l" > /dev/stderr; done < in.txt` and `[[ 1 < 2 ]] &&
-    echo x > /dev/stderr`: write to the file by name), and any other target whose written form goes through
-    `/dev/fd`, `/dev/std…` or `/proc/`, read lexically and folded (`/dev//stdin`, `cd /dev && echo x > fd/3`,
-    `/proc/self/cwd/x`), is refused (S39, S40); a link into them made by an earlier command isn't seen (Known
-    gaps); `export GIT_WORK_TREE=…` and `declare -x`/
-    `typeset -x NAME=value` (`GIT_DIR` too) apply to the later git commands (not export by name, `set -a` or a
-    child shell: Known gaps), an exported `GIT_DIR` is judged as a written directory (`export GIT_DIR=.git; git log
-    -1` is refused), and a stray `GIT_WORK_TREE=`/`GIT_DIR=` word counts as a write for the symlink rule (`ln -s src
-    q && git commit -m 'GIT_WORK_TREE=x fix'` is refused) (S38, S39); `sed --in` and `--i=` are read as
-    `--in-place` (S38), gawk `-i inplace`, `-bi inplace`, `--i inplace`, `--incl=inplace` and a path to
-    `inplace.awk` as in-place (S39, S40); a
+    beside the cluster reading, which only adds targets, so neither can an abbreviated value option (`cp --suf -rt git
+    ~/bin`), install's `--strip-program` or a value before `--` (S32); a link made in the command keeps every
+    destination given to it, a later path is judged as written and through each, and an `ln` that names two destinations
+    for one link name is `G-FAIL-05` (S33), and `git checkout-index --prefix=q/` through such a link is judged as well
+    (S34), its brace words included; an `ln -r`/`--relative` source is read from the current directory too, and nested
+    readings (`sh -c`, `eval`, git aliases) share the link map both ways (S35); with main's reading kept, the last
+    operand of `cp -rt DIR … src` is judged as a written path again, as on main (`cp -rt out .aiops/config.json` is
+    `G-ART-05`), which rounds 4 to 7 allowed; a command that makes a symlink (`ln -s`, `--sy…`) may write nothing else
+    the guard reads, in any reading or order, nested and second readings included: a redirect, a write, delete or
+    extract target, `tar -x`/`unzip`, `sed -i`/`perl -i`/`awk -i inplace`, a `checkout-index` or plumbing path is
+    `G-FAIL-05` when nothing else blocks it (S36, S37), which covers the link forms the map doesn't model; only
+    `rm`/`unlink` of the exact link name as written (no trailing `/`, no `.` or `..` component) after the `ln`, and `ln
+    -sfn`/`-sfT` remaking it, pass, and `rm q` can still be refused by the link map's reading of the target (`ln -s
+    .aiops q && rm q` is `G-ART-05`); a `GIT_WORK_TREE=`/`GIT_DIR=` directory counts as a write (S38); its trade-off:
+    `ln -s x q && echo y > log` in one command is refused (make the link in its own command), and so are everyday forms
+    like `rm -f q && ln -s x q` (use `ln -sfn`), `mkdir -p d && ln -s ../x d/q`, `touch x && ln -s x q`, `ln -s x q 2>
+    err.log` and `ln -s x q && chmod +x q`; only the standard devices are exempt from the write checks, so `echo x >
+    /dev/..$HOME/bin/zz` is `G-TOOL-04` (S38): `/dev/null` and `/dev/tty` always, `/dev/stdin`, `/dev/stdout`,
+    `/dev/stderr` and `/dev/fd/N`, written exactly so, only while the command has no `<` or `<>` token (a quoted `<`, a
+    heredoc or `<<<` aside; in `[[ ]]`, `(( ))` and comments too, S41), since the device reopens the file it opened
+    (`exec 3< ~/bin/tool; echo x > /dev/fd/3` is `G-FAIL-05`, and so are the trade-offs `sort < in.txt > /dev/stdout`,
+    `while read -r l; do echo "$l" > /dev/stderr; done < in.txt` and `[[ 1 < 2 ]] && echo x > /dev/stderr`: write to the
+    file by name), and any other redirect or write target whose written form goes through `/dev/fd`, `/dev/std…` or
+    `/proc/`, read lexically and folded (`/dev//stdin`, `cd /dev && echo x > fd/3`, `/proc/self/cwd/x`), is refused
+    (S39, S40); a link into them made by an earlier command, a git path under `git -C /proc/self/cwd` and a `<` inside
+    text that `.`, `source` or `eval` runs later aren't seen (Known gaps); `export GIT_WORK_TREE=…` and `declare -x`/
+    `typeset -x NAME=value` (`GIT_DIR` too) apply to the later git commands (not export by name, `set -a` or a child
+    shell: Known gaps), an exported `GIT_DIR` is judged as a written directory (`export GIT_DIR=.git; git log -1` is
+    refused), and a stray `GIT_WORK_TREE=`/`GIT_DIR=` word counts as a write for the symlink rule (`ln -s src q && git
+    commit -m 'GIT_WORK_TREE=x fix'` is refused) (S38, S39); `sed --in` and `--i=` are read as `--in-place` (S38), gawk
+    `-i inplace`, `-bi inplace`, `--i inplace`, `--incl=inplace` and a path to `inplace.awk` as in-place (S39, S40); a
     redirect on a `cd`, `pushd`, `popd` or nested-command segment (`sh -c '…' > ~/bin/zz`) is judged like any other
     write (S37); `git -C <link>`, the cost of relinking one name many times, a quoted `watch '…'` or `parallel '…'`,
-    `find -exec <command>`, process substitution and links made by other tools are Known gaps for 0027; an
-    abbreviated `--target-directory` (`cp --target-dir ~/bin x`, `mv --target-dir=$HOME/bin`) and `tar -C $HOME`
-    aren't read yet;
+    `find -exec <command>`, process substitution and links made by other tools are Known gaps for 0027; an abbreviated
+    `--target-directory` (`cp --target-dir ~/bin x`, `mv --target-dir=$HOME/bin`) and `tar -C $HOME` aren't read yet;
   - gated git path words the guard can't expand are refused (`G-ART-08`): `${…}`, substitutions, a `-C`, `--work-tree`
     or `--git-dir` built by one (`git -C $(…)`; a `cd $(…)`, `` cd `…` `` or `pushd $(…)` before the command, and
     `GIT_WORK_TREE=$(…)` or `GIT_DIR=$(…)`, still aren't read), and a glob of `*`, `?` or `[` that could reach
