@@ -91,6 +91,25 @@ cwd-outside-the-work-tree case named for 0028; an S6 fix step, if round 1 needs 
   - Covers: AC-5
   - Then: `make check` (the 911-call corpus unchanged; a changed decision is stricter and logged), `make validate`,
     `sdlc validate 0027`, results in the Deviation log; review round 1 under the rule in Approach.
+- [ ] **S6**: Fix review round 1's findings in one bounded step (R-7; review.md R1-1 to R1-6).
+  - Files: `tests/test_guards.py` (modify: rows added to `test_0027_process_substitution` and
+    `test_0027_git_directories`, a row to `test_0027_proc_self_cwd`, cases to `ProcessSubstitutions`);
+    `lib/sdlc_engine/shell.py` (modify: `flatten_substitutions` keeps a redirect's target, `/dev/null`, when `<(`/`>(`
+    follows a redirect operator, R1-1); `lib/sdlc_engine/guards.py` (modify: `GIT_WORK_TREE=`, `GIT_INDEX_FILE=` and
+    `GIT_DIR=` for S3's new readings taken from the assignments among the words `_strip_prefix` skips, wrappers such
+    as `env` and `nice` included, deduplicated, R1-2, R1-4, R1-6; a relative `GIT_INDEX_FILE` also judged from the
+    repo top, R1-3; the existing `GIT_WORK_TREE=` target of any word is kept); `CHANGELOG.md`, `docs/architecture.md`,
+    `tests/test_cli.py` (modify: R1-5's residuals and trade-offs named, the "921 tests" wording); this plan's S1
+    Deviation row corrected by a new row.
+  - Test first, refused (their control's id): `echo x > >(rm -rf .aiops/0001-csv-export)` (init), `make 2> >(tee
+    ~/bin/tool >&2)` (both), `echo x >> >(cp evil ~/bin/tool)` (both), `env GIT_WORK_TREE=.claude git checkout HEAD --
+    settings.json` (init), `cd src && GIT_INDEX_FILE=../<home from the repo top>/bin/tool git add app.py` (init);
+    allowed: `exec > >(tee -a build.log) 2>&1` (both), `grep -rn GIT_DIR= src` (both), `git log --grep GIT_DIR=.git`
+    (init), and `cd /tmp && git -C /proc/self/cwd status` (both, the original reading and the rewrite disagree on the
+    cwd and both pass). The refused rows exit 0 and `grep -rn GIT_DIR= src` is G-TOOL-04 at 9b6cd38.
+  - Covers: AC-2, AC-3, AC-4, AC-5
+  - Then: `make check`, `make validate`, `sdlc validate 0027`; review round 2, the last (Approach): a finding then is
+    narrowed in the docs and named for 0028, except a regression, which is reverted.
 
 ## Risks
 | Risk | Likelihood | Impact | Mitigation |
