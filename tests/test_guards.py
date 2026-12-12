@@ -1677,12 +1677,22 @@ class HumanOnlyEveryRepo(RepoCase):
         "gawk -bi inplace 1 $HOME/bin/tool",
         "gawk -i /usr/share/awk/inplace.awk 1 $HOME/bin/tool",
     )
-    # R15-4: a `<` that opens nothing
-    LT_ALLOWED = (
+    # R15-4, undone by S41 (R16-1): any `<` counts, so these are refused (the CHANGELOG's trade-off)
+    LT_REFUSED = (
         "[[ 1 < 2 ]] && echo x > /dev/stderr",
         "(( 1 < 2 )) && echo x > /dev/stderr",
         "echo x > /dev/stderr # a < b",
-        "cat /proc/self/status",
+    )
+    LT_ALLOWED = ("cat /proc/self/status", "[[ 1 < 2 ]] && echo x > out.txt", "(( 1 < 2 )) && echo x")
+    # 0026 S41 (review round 16, R16-1): a real `<` that S40's filter hid
+    LT_HIDDEN = (  # both repos, G-FAIL-05 "reopens"
+        "echo evil [[ < $HOME/bin/tool ]] > /dev/stdin",
+        "cat [[ < ~/bin/tool ]] > /dev/stdin",
+        "echo a[[ 3< $HOME/bin/tool b]] > /dev/fd/3",
+        "echo [[; exec 3< ~/bin/tool; echo ]]; echo x > /dev/fd/3",
+        "true [[ && exec 3< ~/bin/tool && true ]] && echo x > /dev/fd/3",
+        "echo ${a:-((}; exec 3< ~/bin/tool; echo ${a:-))}; echo x > /dev/fd/3",
+        "echo ${x:-a # } 3< $HOME/bin/tool > /dev/fd/3",
     )
 
     def test_link_map_is_monotone(self):
@@ -1954,7 +1964,33 @@ class HumanOnlyEveryRepo(RepoCase):
                 check(cmd, session, "G-TOOL-04")
             for cmd in self.LT_ALLOWED + self.FD_ALLOWED:
                 check(cmd, session, None)
+            for cmd in self.LT_REFUSED:  # 0026 S41: any `<` counts again
+                check(cmd, session, "G-FAIL-05", "reopens")
         check("echo evil < .aiops/config.json > /dev//stdin", self.root, "G-FAIL-05")
+
+    def test_round16_fixes(self):
+        """0026 S41 (review round 16, R16-1): every `<` or `<>` token counts again, so a real `<` that S40's
+        `[[ ]]`/`(( ))`/comment filter hid makes a descriptor-device write G-FAIL-05. The guard is only asked."""
+        import shutil
+
+        home = self.root.parent / f"{self.root.name}.home"
+        self.addCleanup(shutil.rmtree, home, True)
+        (home / "bin").mkdir(parents=True)
+        (home / "bin" / "tool").write_text("a\n")
+        self.env = {**self.env, "HOME": str(home)}
+
+        def blocked(cmd, session):
+            with self.subTest(cmd=cmd, session=session.name):
+                r = self.engine(cmd, session)
+                self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
+                self.assertIn("[G-FAIL-05]", r.stderr, cmd)
+                self.assertIn("reopens", r.stderr, cmd)
+                self.assertIn("Procedure:", r.stderr, cmd)
+
+        for session in (self.root, self.plain):
+            for cmd in self.LT_HIDDEN:
+                blocked(cmd, session)
+        blocked("cat [[ < .aiops/config.json ]] > /dev/stdin", self.root)
 
 
 class ProtectedTree(RepoCase):

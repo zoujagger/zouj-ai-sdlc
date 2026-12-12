@@ -1535,6 +1535,10 @@ class Docs(unittest.TestCase):
         self.assertIn("- **Left open by 0026's review round 15** (for 0027)", known)  # 0026 S40
         for piece in ("export GIT_WORK_TREE;", "set -a", "flock", "@include"):
             self.assertIn(piece, entry("Left open by 0026's review round 15"), piece)
+        self.assertIn("- **Left open by 0026's review round 16** (for 0027)", known)  # 0026 S41
+        for piece in ("pfd", "sed -n w/dev/fd/3", "~-"):
+            self.assertIn(piece, entry("Left open by 0026's review round 16"), piece)
+        self.assertNotIn("not in `[[ ]]`", arch)  # 0026 S41 (R16-1)
         self.assertIn("- **Left open by 0026's review round 10** (for 0027)", known)  # 0026 S35: R10-5
         self.assertIn(".github/workflows/ci.yml", entry("Left open by 0026's review round 10"))
         self.assertNotIn("none for Edit/Write", arch)  # 0026 S32: round 2's Windows names reach an artifact
@@ -1657,6 +1661,8 @@ class Docs(unittest.TestCase):
             self.assertIn(piece, section, piece)  # 0026 S35: R8-3's example shows its claim (R10-4); R10-3
         self.assertIn("ln -s x q && echo y > log", section)  # 0026 S37: the trade-off
         self.assertIn("rm -f q && ln -s x q", section)  # 0026 S38: the everyday refusals
+        self.assertIn("[[ 1 < 2 ]] && echo x > /dev/stderr", section)  # 0026 S41: any `<` counts
+        self.assertNotIn("outside `[[ ]]`", section)
         for piece in ("sort < in.txt > /dev/stdout", "GIT_WORK_TREE=x fix", "done < in.txt", "export GIT_DIR=.git"):
             self.assertIn(piece, section, piece)
         self.assertNotIn("ln -s x q && echo y > q/z", section)  # S36's narrower trade-off
