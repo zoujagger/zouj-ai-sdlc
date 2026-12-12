@@ -1584,6 +1584,50 @@ command line; S10's end-to-end probes read their payloads from files in the scra
     `pr.md`. **Stopping rule (kept):** another route of the descriptor or `/proc` class, or of the export class, is
     named, not fixed.
   - Covers: AC-1
+- [ ] **S43**: A quoted or escaped operator character is a word, never an operator (R18-1, R18-2): `shell.tokenize`
+  no longer hands the guards `>` for `'>'`, so the real redirect after it is judged.
+  - Files:
+    - `tests/test_guards.py` (modify) a new `TokenizerRound18` class beside `TokenizerRound5`, the tokenizer: `echo
+      '>' > t`, `echo \> > t`, `echo "<>" > t`, `echo '>>' >> t` give the quoted word as `\>`, `\>`, `\<\>`, `\>\>` and the real operator as `>`/`>>` with `t` after it; `echo
+      ';' x` and `echo '(' x` keep `\;` and `\(` as words (no separator, no scope); `find . -exec rm {} ';'` ends
+      `-exec` as `\;` does today; a word with other characters keeps its text (`'a>b'` is `a>b`, `"x|y"` is `x|y`);
+      operators inside a `$(…)` or backticks, in double quotes too (`echo "$(echo x > t)"`), stay operators; the
+      second reading (`RESET`) behaves the same.
+    - `tests/test_guards.py` (modify) `HumanOnlyEveryRepo.test_round18_fixes`, a fake HOME holding `bin/tool`, the guard
+      only asked, `Procedure:` checked on each block:
+      - refused in both repos, with the rule the unquoted form gets (G-TOOL-04, or G-FAIL-05 for the device and
+        `/proc` forms): `echo '>' > ~/bin/tool`, `echo \> > ~/bin/tool`, `echo '<>' > ~/bin/tool`, `echo '>&' >
+        ~/bin/tool`, `cat in.txt '>' > ~/bin/tool`, `bash -c "echo '>' > ~/bin/tool"`, `echo '>' >
+        /proc/self/cwd/x`, `exec 3< ~/bin/tool; echo '>' > /dev/fd/3`, `echo "$(echo x > ~/bin/tool)"`;
+      - refused in the initialized repo with the lock off (an active intent in state 4), with the unquoted form's rule:
+        `echo '>' > .aiops/config.json` (G-ART-05), `echo '>>' >> .aiops/config.json`, `echo '>|' >| …`, `echo '&>'
+        &> …`, `echo '>' > .git/hooks/pre-commit` (G-TOOL-03), `echo '>' > .claude/settings.json` (G-FILE-01);
+      - allowed in both repos (R18-2): `echo '<' > /dev/stdout`, `echo "<" > /dev/stderr`, `echo \< > /dev/stderr`,
+        `grep -c '<' in.txt > /dev/stderr`, `echo '<>' > /dev/stdout`, `echo '<>'; echo x > /dev/stdout`.
+    - `lib/sdlc_engine/shell.py` (modify) `_mark_escapes`/`_tokens`: each `<`, `>`, `&`, `|`, `;`, `(`, `)` inside
+      single quotes, double quotes (outside a `$(…)` or backticks there), `$'…'`, or after an unquoted backslash is
+      replaced by a mark before `shlex`; after it, a token made only of operator characters and marks gets each marked
+      character back as `\` plus the character (so it never equals an operator token; `\;`, `\(`, `\)` stay as today),
+      and in any other token a mark becomes its character again (the word's text is unchanged).
+    - `lib/sdlc_engine/guards.py` (modify) only if a reader of the old quoted forms needs it (find's `-exec` end, the
+      dump scan's `;`); each such change in the Deviation log.
+    - `docs/architecture.md` (modify): the threat model's "Static shell parsing" row says a quoted or escaped operator
+      character is a word (0026 S43); the deletes row's device sentence says a `<` in quotes or after a backslash is a
+      word, not a `<` token (`echo '<' > /dev/stdout` passes), replacing "a quoted `<`".
+    - `CHANGELOG.md` (modify) `## [0.4.2]`: a bullet for R18-1 (a quoted `>` word before a redirect hid its target from
+      every write check, also on main); the device sentence says a `<` in quotes or after a backslash is a word.
+    - `tests/test_cli.py` (modify) `Docs`: the CHANGELOG names `echo '>' > ~/bin/tool`; the docs say "a quoted or
+      escaped operator character is a word".
+  - Test first: the tokenizer tests, the refused forms (exit 0 at 6e80aa5) and the R18-2 allowed forms (G-FAIL-05 at
+    6e80aa5) fail; the docs tests lack the words.
+  - Then: `make check` (the 911-call guard corpus must replay unchanged; a changed decision is either a fix logged as
+    stricter in the Deviation log or a bug to fix), `make validate`, `sdlc validate 0026`; review round 19. **Rule for
+    round 19**, as for rounds 5 to 18: a finding also present on `main` or in an earlier round of 0026 and named in
+    Known gaps doesn't return the intent to execution; a regression, an AC not met as written, or a claim in the docs
+    the code doesn't hold does. If nothing of the latter kind is found, round 19 records PASS and writes `pr.md`.
+    **Stopping rule (kept):** another route of the descriptor or `/proc` class, or of the export class, is named, not
+    fixed; so is another quoting form of R18-1 that S43's marking misses, unless it is a regression.
+  - Covers: AC-1
 
 ## Risks
 | Risk | Likelihood | Impact | Mitigation |
