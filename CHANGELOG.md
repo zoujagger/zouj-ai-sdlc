@@ -168,23 +168,24 @@ filesystem folding beyond `casefold()`) is listed in the Known gaps of `docs/arc
     like `rm -f q && ln -s x q` (use `ln -sfn`), `mkdir -p d && ln -s ../x d/q`, `touch x && ln -s x q`, `ln -s x q 2>
     err.log` and `ln -s x q && chmod +x q`; only the standard devices are exempt from the write checks, so `echo x >
     /dev/..$HOME/bin/zz` is `G-TOOL-04` (S38): `/dev/null` and `/dev/tty` always, `/dev/stdin`, `/dev/stdout`,
-    `/dev/stderr` and `/dev/fd/N`, written exactly so, only while the command has no `<` or `<>` token (a quoted `<`, a
-    heredoc or `<<<` aside; in `[[ ]]`, `(( ))` and comments too, S41), since the device reopens the file it opened
-    (`exec 3< ~/bin/tool; echo x > /dev/fd/3` is `G-FAIL-05`, and so are the trade-offs `sort < in.txt > /dev/stdout`,
-    `while read -r l; do echo "$l" > /dev/stderr; done < in.txt` and `[[ 1 < 2 ]] && echo x > /dev/stderr`: write to the
-    file by name), and any other redirect or write target whose written form goes through `/dev/fd`, `/dev/std…` or
-    `/proc/`, read lexically and folded (`/dev//stdin`, `cd /dev && echo x > fd/3`, `/proc/self/cwd/x`), is refused
-    (S39, S40); a link into them made by an earlier command, a git path under `git -C /proc/self/cwd` and a `<` inside
-    text that `.`, `source` or `eval` runs later aren't seen (Known gaps); `export GIT_WORK_TREE=…` and `declare -x`/
-    `typeset -x NAME=value` (`GIT_DIR` too) apply to the later git commands (not export by name, `set -a` or a child
-    shell: Known gaps), an exported `GIT_DIR` is judged as a written directory (`export GIT_DIR=.git; git log -1` is
-    refused), and a stray `GIT_WORK_TREE=`/`GIT_DIR=` word counts as a write for the symlink rule (`ln -s src q && git
-    commit -m 'GIT_WORK_TREE=x fix'` is refused) (S38, S39); `sed --in` and `--i=` are read as `--in-place` (S38), gawk
-    `-i inplace`, `-bi inplace`, `--i inplace`, `--incl=inplace` and a path to `inplace.awk` as in-place (S39, S40); a
-    redirect on a `cd`, `pushd`, `popd` or nested-command segment (`sh -c '…' > ~/bin/zz`) is judged like any other
-    write (S37); `git -C <link>`, the cost of relinking one name many times, a quoted `watch '…'` or `parallel '…'`,
-    `find -exec <command>`, process substitution and links made by other tools are Known gaps for 0027; an abbreviated
-    `--target-directory` (`cp --target-dir ~/bin x`, `mv --target-dir=$HOME/bin`) and `tar -C $HOME` aren't read yet;
+    `/dev/stderr` and `/dev/fd/N`, written exactly so, only while the command has no `<` or `<>` token (a `<` in quotes
+    or after a backslash is a word, S43; a heredoc or `<<<` aside; in `[[ ]]`, `(( ))` and comments too, S41), since the
+    device reopens the file it opened (`exec 3< ~/bin/tool; echo x > /dev/fd/3` is `G-FAIL-05`, and so are the
+    trade-offs `sort < in.txt > /dev/stdout`, `while read -r l; do echo "$l" > /dev/stderr; done < in.txt` and `[[ 1 < 2
+    ]] && echo x > /dev/stderr`: write to the file by name), and any other redirect or write target whose written form
+    goes through `/dev/fd`, `/dev/std…` or `/proc/`, read lexically and folded (`/dev//stdin`, `cd /dev && echo x >
+    fd/3`, `/proc/self/cwd/x`), is refused (S39, S40); a link into them made by an earlier command, a git path under
+    `git -C /proc/self/cwd` and a `<` inside text that `.`, `source` or `eval` runs later aren't seen (Known gaps);
+    `export GIT_WORK_TREE=…` and `declare -x`/ `typeset -x NAME=value` (`GIT_DIR` too) apply to the later git commands
+    (not export by name, `set -a` or a child shell: Known gaps), an exported `GIT_DIR` is judged as a written directory
+    (`export GIT_DIR=.git; git log -1` is refused), and a stray `GIT_WORK_TREE=`/`GIT_DIR=` word counts as a write for
+    the symlink rule (`ln -s src q && git commit -m 'GIT_WORK_TREE=x fix'` is refused) (S38, S39); `sed --in` and `--i=`
+    are read as `--in-place` (S38), gawk `-i inplace`, `-bi inplace`, `--i inplace`, `--incl=inplace` and a path to
+    `inplace.awk` as in-place (S39, S40); a redirect on a `cd`, `pushd`, `popd` or nested-command segment (`sh -c '…' >
+    ~/bin/zz`) is judged like any other write (S37); `git -C <link>`, the cost of relinking one name many times, a
+    quoted `watch '…'` or `parallel '…'`, `find -exec <command>`, process substitution and links made by other tools are
+    Known gaps for 0027; an abbreviated `--target-directory` (`cp --target-dir ~/bin x`, `mv --target-dir=$HOME/bin`)
+    and `tar -C $HOME` aren't read yet;
   - gated git path words the guard can't expand are refused (`G-ART-08`): `${…}`, substitutions, a `-C`, `--work-tree`
     or `--git-dir` built by one (`git -C $(…)`; a `cd $(…)`, `` cd `…` `` or `pushd $(…)` before the command, and
     `GIT_WORK_TREE=$(…)` or `GIT_DIR=$(…)`, still aren't read), and a glob of `*`, `?` or `[` that could reach
@@ -203,6 +204,12 @@ filesystem folding beyond `casefold()`) is listed in the Known gaps of `docs/arc
     (`git commit -m 'GIT_CONFIG_COUNT=2 was the bug'`); and review round 6's two dump-scan forms, also in every
     earlier round (`x=$(true) export -p`, `echo a\\⏎set`), and review round 7's `ln -S -s` (an `ln` value read as
     `-s`, also on main).
+- **A quoted or escaped operator character is a word** (S43, review round 18; also on main): the shell tokenizer
+  read `'>'`, `"<>"` or `\>` as the operator itself, so a quoted operator word before a real redirect hid its target
+  from every write check (`echo '>' > ~/bin/tool` passed where `echo x > ~/bin/tool` is `G-TOOL-04`, and so did
+  `.aiops/`, `.git/hooks` and `.claude/settings.json` targets in state 4). Such a word is now `\>`, never `>`, and the
+  real redirect is judged; a lone quoted `<` no longer counts as a descriptor opener (`echo '<' > /dev/stdout`
+  passes). The commands of a double-quoted `$(…)` are still not read (Known gaps).
 - Docs: `docs/architecture.md` (the threat model and Known gaps), CLAUDE.md rule 3, `defaults/rules` and
   `defaults/rules.md` (G-GATE-06 and G-ENV-02 are staged `every-repo`), `docs/install.md`, and ADRs 0004 and 0005
   (Accepted) say what changed and what stays open.

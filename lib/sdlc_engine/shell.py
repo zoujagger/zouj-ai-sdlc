@@ -138,6 +138,13 @@ def strip_heredocs(cmd):
 
 
 ESCAPE_MARK = {"(": "\x01", ")": "\x02", ";": "\x03"}
+# 0026 S43 (R18-1): an operator character in quotes or after a backslash is a word to bash; shlex drops the quotes, so
+# `'>'` would come back as the operator `>` and hide the real redirect after it. It is marked before shlex and
+# restored after: alone (a word made only of operator characters) as `\` plus the character, so it never equals an
+# operator token (`\;` as find's `-exec` end, as today); in any other word as the character, its text unchanged
+QUOTED_OP = {c: chr(0xE000 + i) for i, c in enumerate("<>&|;()")}
+QUOTED_OP_TEXT = {m: c for c, m in QUOTED_OP.items()}
+OPERATOR_CHARS = set("<>&|;()") | set(QUOTED_OP_TEXT)
 # the `case` keywords as bash sees them: unquoted, unescaped, whole words. shlex removes quotes, so `\case` or
 # `"case"` (an ordinary command in bash) must not start a case (0005 review round 7)
 KEYWORD_MARK = {"case": "\x04", "esac": "\x05", "in": "\x06"}
@@ -347,20 +354,44 @@ def _ansi_c(body):
 def _mark_escapes(cmd):
     r"""cmd with each unquoted, unescaped `\(`, `\)` or `\;` replaced by its mark. A backslash escapes exactly one
     character, so `\\;` is a literal backslash and a real separator (0005 review round 4); quotes are honoured."""
-    out, i, quote = [], 0, None
+    out, i, quote, code = [], 0, None, []  # code: the `$(`/backtick nesting inside double quotes (its text is code)
     while i < len(cmd):
         c = cmd[i]
         if quote == "'":
-            out.append(c)
+            out.append(QUOTED_OP.get(c, c))
             quote = None if c == "'" else quote
             i += 1
+            continue
+        if quote == '"' and code:  # inside "$(…)" or "`…`": copied as it is, its operators stay operators
+            if c == "\\" and i + 1 < len(cmd):
+                out.append(cmd[i : i + 2])
+                i += 2
+                continue
+            if code[-1] == "`" and c == "`" or code[-1] == ")" and c == ")":
+                code.pop()
+            elif cmd.startswith("$(", i):
+                code.append(")")
+                out.append("$")
+                i += 1
+                c = "("
+            elif c == "(" and code[-1] == ")":
+                code.append(")")
+            elif c == "`" and code[-1] != "`":
+                code.append("`")
+            out.append(c)
+            i += 1
+            continue
+        if quote == '"' and (cmd.startswith("$(", i) or c == "`"):
+            code.append(")" if c == "$" else "`")
+            out.append(cmd[i : i + 2] if c == "$" else c)
+            i += 2 if c == "$" else 1
             continue
         if quote is None and cmd.startswith("$'", i):  # $'…': backslash escapes inside; re-quote it plainly for shlex
             j, body = i + 2, []
             while j < len(cmd) and cmd[j] != "'":
                 body.append(cmd[j : j + 2] if cmd[j] == "\\" else cmd[j])
                 j += 2 if cmd[j] == "\\" else 1
-            out.append(shlex.quote(_ansi_c("".join(body))))
+            out.append(shlex.quote("".join(QUOTED_OP.get(ch, ch) for ch in _ansi_c("".join(body)))))
             i = j + 1
             continue
         if quote is None and (i == 0 or cmd[i - 1] in " \t\n;&|()") and (m := KEYWORD_RE.match(cmd, i)):
@@ -369,16 +400,31 @@ def _mark_escapes(cmd):
             continue
         if c == "\\" and i + 1 < len(cmd):
             nxt = cmd[i + 1]
-            out.append(ESCAPE_MARK[nxt] if quote is None and nxt in ESCAPE_MARK else c + nxt)
+            if quote is None and nxt in ESCAPE_MARK:
+                out.append(ESCAPE_MARK[nxt])
+            elif quote is None and nxt in QUOTED_OP:  # `\>`, `\|`, `\&`, `\<`: a word (0026 S43)
+                out.append(QUOTED_OP[nxt])
+            else:
+                out.append(c + QUOTED_OP.get(nxt, nxt) if quote == '"' else c + nxt)
             i += 2
             continue
         if c == '"':
             quote = None if quote == '"' else ('"' if quote is None else quote)
         elif c == "'" and quote is None:
             quote = "'"
-        out.append(c)
+        out.append(QUOTED_OP.get(c, c) if quote == '"' and c != '"' else c)
         i += 1
     return "".join(out)
+
+
+def _restore_quoted_ops(tok):
+    r"""A token after shlex with its quoted operator marks restored (0026 S43): `\` plus the character in a word made only
+    of operator characters, the character itself in any other word."""
+    if not any(m in tok for m in QUOTED_OP_TEXT):
+        return tok
+    if set(tok) <= OPERATOR_CHARS | set(ESCAPED):
+        return "".join("\\" + QUOTED_OP_TEXT[ch] if ch in QUOTED_OP_TEXT else ch for ch in tok)
+    return "".join(QUOTED_OP_TEXT.get(ch, ch) for ch in tok)
 
 
 OPERATORS = (";;", "&&", "||", "|&", ";", "&", "|", "(", ")")
@@ -419,6 +465,7 @@ def _tokens(cmd):
         toks = list(lex)
     except ValueError:  # unbalanced quotes ($'…' confuses shlex): split crudely but keep command boundaries
         toks = re.findall(r"[;&|]+|[^\s;&|]+", cmd.replace("\n", " ; "))
+    toks = [_restore_quoted_ops(t) for t in toks]
     for mark, text in ESCAPED.items():
         toks = [t.replace(mark, text) for t in toks]
     return [p for t in toks for p in _split_punct(t)]
