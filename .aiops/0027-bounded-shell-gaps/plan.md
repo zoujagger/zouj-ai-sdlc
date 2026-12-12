@@ -110,6 +110,21 @@ cwd-outside-the-work-tree case named for 0028; an S6 fix step, if round 1 needs 
   - Covers: AC-2, AC-3, AC-4, AC-5
   - Then: `make check`, `make validate`, `sdlc validate 0027`; review round 2, the last (Approach): a finding then is
     narrowed in the docs and named for 0028, except a regression, which is reverted.
+- [ ] **S7**: Narrow the docs to what the passing tests pin and name review round 2's residuals for 0028 (R-7: round
+  2 found no decision laxer than v0.4.2, so no code is written).
+  - Files: `CHANGELOG.md`, `docs/architecture.md` (modify: the redirect-target sentence names the operators read, `>`,
+    `>>`, `2>`, `&>`, `&>>`, `>|`, `<>`, `<`; the relative `GIT_INDEX_FILE` sentence says the session repo's top; the
+    `find` sentence says an `env NAME=` prefix under `-exec` isn't read; "nowhere else" applies to `GIT_INDEX_FILE=`
+    and `GIT_DIR=`; "Still open" and "Left open by 0027" name `>&`/`N>&` and the glued forms (`>&>(`, `2>&>(`,
+    `<&<(`, `>|>(`, `&>>>(`, `<<<<(`), `env -S`, a relative `GIT_INDEX_FILE` under `GIT_WORK_TREE=`, `git -C` or
+    `--git-dir`/`--work-tree` of another tree, `find … -exec env GIT_INDEX_FILE=… git add`; the trade-offs name an
+    empty `GIT_DIR=` read as `/` and many distinct `GIT_WORK_TREE=` prefixes reaching G-FAIL-03); `tests/test_cli.py`
+    (modify: pin those names and the narrowed sentences); this plan's Deviation log (S6's prefix-only reading lost
+    round 1's block of `find … -exec env GIT_INDEX_FILE=… git add`, which v0.4.2 didn't have).
+  - Test first: `Docs.test_docs_describe_0027` and `test_changelog_has_the_release` fail on the missing names.
+  - Covers: AC-5
+  - Then: `make check`, `make validate`, `sdlc validate 0027`; review.md round 2 written at S7's commit, and no round 3
+    (Approach).
 
 ## Risks
 | Risk | Likelihood | Impact | Mitigation |
