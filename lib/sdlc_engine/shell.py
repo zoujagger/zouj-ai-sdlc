@@ -483,6 +483,8 @@ def flatten_substitutions(tokens):
         for tok in r:
             if tok in ("<(", ">("):
                 stack.append(True)
+                if flat and REDIR_OP_RE.match(flat[-1]):  # `> >(…)`: the redirect keeps a target (0027 S6, R1-1)
+                    flat.append("/dev/null")
                 flat.append(";")
             elif tok == "(":
                 stack.append(False)
@@ -495,6 +497,7 @@ def flatten_substitutions(tokens):
     return out
 
 
+REDIR_OP_RE = re.compile(r"^(?:[0-9]*(?:<|>|>>|>\||<>)|&>>?)$")  # a redirection operator token
 RAW_TOKEN_RE = re.compile(r"^[0-9]*[<>&|;()$]+[0-9-]*$")  # an operator or a redirection
 PLAIN_WORD_RE = re.compile(r"""^[^\s'"\\;&|<>()#`]+$""")  # a word that reads the same unquoted
 

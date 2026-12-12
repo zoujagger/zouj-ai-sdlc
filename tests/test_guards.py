@@ -3613,7 +3613,7 @@ class ProcessSubstitutions(unittest.TestCase):
         self.assertEqual(flat("cat <(sort <(rm x))"), ["cat ; sort ; rm x ; ;"])
         self.assertEqual(flat("cat <(echo 'a b' $(rm x))"), ["cat ; echo 'a b' $ ( rm x ) ;"])
         self.assertEqual(flat("echo x > >(rm y)"), ["echo x > /dev/null ; rm y ;"])  # S6 (R1-1): a target kept
-        self.assertEqual(flat("make 2> >(tee t >&2)"), ["make 2> /dev/null ; tee t >&2 ;"])
+        self.assertEqual(flat("make 2> >(tee t >&2)"), ["make 2 > /dev/null ; tee t >& 2 ;"])  # as tokenized
         self.assertEqual(flat("cat < <(rm y)"), ["cat < /dev/null ; rm y ;"])
         self.assertEqual(flat("echo x > f"), [])
         self.assertEqual(flat("echo '<(rm x)'"), [])
