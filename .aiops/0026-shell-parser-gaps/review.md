@@ -1,21 +1,100 @@
 ---
 id: 0026
 verdict: CHANGES_REQUESTED
-commit: 6e80aa5e8c52bcc56493bbde5d5c4b9463d8983a
-score: 84/100
+commit: 1860e364b26df3b060fdb2d2c6b2ce2f6d357425
+score: 62/100
 reviewers: verifier, code-reviewer, security-reviewer
 created: 2026-12-12
 ---
 
-# Review: Close the shell-parser gaps carried from the 0006 draft (round 18)
+# Review: Close the shell-parser gaps carried from the 0006 draft (round 19)
 
-<!-- State 5 PRE-REVIEW, round 18 (6e80aa5: S42, docs only, on top of S1-S41). Written from the reports of three
-     fresh-context reviewer personas that did not write the code (verifier, code-reviewer, security-reviewer), each given
-     only the intent folder and main, and judged by plan S42's "Rule for round 18" and its stopping rule. All three
-     recorded CHANGES_REQUESTED. Decisions are the real `engine.sh pre-bash`'s and guard-bash's and guard-deploy's core
-     adapter, in scratch repos with a fake HOME, against HEAD and `git archive main`. Rounds 17 to 1 are kept below. -->
+<!-- State 5 PRE-REVIEW, round 19 (1860e36: S43 on top of S1-S42). Written from the reports of three fresh-context
+     reviewer personas that did not write the code (verifier, code-reviewer, security-reviewer), each given only the
+     intent folder and main, and judged by plan S43's "Rule for round 19" and its stopping rule. All three recorded
+     CHANGES_REQUESTED (FAIL on security). Decisions are each revision's own `engine.sh pre-bash` through
+     `tests/helpers.py` RepoCase, from `git archive` copies of HEAD, 6e80aa5, e46a913 and main, with a fake HOME; no probe
+     was refused. Rounds 18 to 1 are kept below. -->
 
 ## Summary
+S43 fixes what it was asked to: `echo '>' > ~/bin/tool` and the gated quoted forms get the unquoted form's rule, a lone
+quoted `<` is a word, and the double-quoted `$(…)` deviation is accurate. `make check` at 1860e36: 917 tests OK (571.7
+s); test-first is strict (b989bce red, 43 failures re-run, then 1860e36).
+
+But S43 replaced the tokenizer's reading instead of adding one, and two regressions follow, both laxer than main and
+than 6e80aa5, not named, and outside the stopping rule:
+- **R19-1 (HIGH, all three):** `_mark_escapes`'s code mode inside `"$(…)"` doesn't track nested quotes and ends at the
+  first `)`, so after `"$(echo ")")"` its double-quote state is out of step with bash's and every later `;`, `&&`, `>`,
+  `|` is marked as a word: `echo "$(echo ")")"; echo x > ~/bin/tool`, `git commit -m "$(printf "fix: smile :)")" &&
+  echo x > ~/bin/tool`, `… ; rm -rf .aiops/0001-csv-export` pass at HEAD in both repos.
+- **R19-2 (HIGH, code-reviewer):** a lone quoted operator word now arrives as `\>`/`\;` in the words `eval`, `watch` and
+  `parallel` join and read again, where bash hands them a bare operator: `eval true ';' echo x '>' ~/bin/tool` and
+  `watch -n1 true ';' …` (refused on main), `eval echo x '>' ~/bin/tool`, `parallel echo x '>' ~/bin/tool ::: a`
+  (refused at 6e80aa5) pass at HEAD.
+
+The docs' new claims (the "Static shell parsing" row, the CHANGELOG bullet) don't hold for these shapes.
+
+**CHANGES_REQUESTED**, 62/100.
+
+## Spec conformance
+| AC | Verdict | Evidence (test, path:line) |
+|---|---|---|
+| AC-1 | ❌ the tests pass, but redirects, deletes and plumbing after a nested `")"` or in an `eval` join aren't judged (R19-1, R19-2, regressions) | `tests/test_guards.py` `Plumbing` :4744, `test_blocked_state_4` :4761, `test_round18_fixes` :2018 |
+| AC-2 | ✅ met (a git command after R19-1's prefix isn't segmented: not probed) | `HeadMoves` :3735, `HeadMovesRefs` :4500 |
+| AC-3 | ✅ met (guard-bash's own lexer) | `tests/test_shell_hooks.py` `EnvDumps` :3192; `tests/test_core.py` `test_env_dumps` :2192 |
+| AC-4 | ⚠️ the tests pass; R19-1 skips the folded targets too | `CaseFolding` :4616 |
+| AC-5 | ✅ met (`echo "$(echo ")")"; sdlc close 0001` is G-GATE-07) | `HumanOnlyEveryRepo` :1244, `test_blocked_without_aiops` :1284 |
+
+## Security
+Score 14/25 (security-reviewer), 10/25 (code-reviewer).
+
+HIGH:
+- **R19-1 (all three), `lib/sdlc_engine/shell.py:365-383` (`_mark_escapes`, the code mode), `:415`; a regression
+  (6e80aa5, e46a913 and main refuse each form with G-TOOL-04, G-ART-05 or G-ART-08):** the rows above, also `echo "$(echo
+  "x" ")")" > ~/bin/tool`, `x="$(printf "%s)" a)"; echo x > ~/bin/tool`, `… ; cp in.txt ~/bin/tool`, `… ; git checkout
+  other -- .aiops/config.json`, `… ; exec 3< ~/bin/tool ; echo x > /dev/fd/3` (G-FAIL-05 at 6e80aa5). bash runs each
+  write (checked in scratch). Still refused: the human-only text checks (G-GATE-07), the secret scan (G-SEC-03), the dump
+  scan (G-ENV-03), force-push (G-BASH-03).
+- **R19-2 (code-reviewer), `shell.py:420-427` (`_restore_quoted_ops`) with `guards.py:613-614` (`_nested_command` joins
+  `eval`'s words) and `:642`, `:650` (`watch`, `parallel`); a regression:** the rows above, and `eval echo x '>'
+  /proc/self/cwd/x` (G-FAIL-05 at 6e80aa5), `eval 'echo x' '>' .aiops/config.json` (G-ART-05 at 6e80aa5).
+
+LOW:
+- The plan's "the second reading (`RESET`) behaves the same" has no test (verifier); its `>` is marked after a comment
+  with an apostrophe, the first reading keeps it.
+- Allowed at HEAD, refused before, and correct in bash: `trap 'echo x' '>' ~/bin/tool`, `bash -c 'echo x' '>' …`, `echo
+  x \| tee ~/bin/tool` (old false blocks).
+
+Spec flags: "no decision laxer than main or an earlier round" **not held** (R19-1, R19-2).
+
+## Plan conformance
+S1-S43 are ticked with Deviation-log rows (67). S43's files match; its `$(…)` deviation is accurate; `guards.py` was
+left unchanged though `_nested_command`'s joins needed a change (R19-2), which the plan anticipated.
+
+## Test-first evidence
+S43: b989bce (tests only, 43 failures re-run by the verifier) then 1860e36, after the approval 4153f11. No test covered
+a `"$(…)"` with nested quotes followed by a real operator, or an `eval`/`watch`/`parallel` join.
+
+## Score
+| Dimension | Weight | Score | Notes |
+|---|---|---|---|
+| Spec conformance | 40 | 28 | AC-1 not held: R19-1, R19-2 |
+| Security | 25 | 12 | Two HIGH regressions |
+| Test quality & test-first | 20 | 15 | Strict red then green; the regression shapes untested |
+| Plan conformance | 10 | 8 | `_nested_command` needed the change the plan allowed |
+| Maintainability | 5 | 4 | A replaced reading where the tokenizer's rule is an added one |
+| **Total** | 100 | **62** | **CHANGES_REQUESTED** |
+
+## Fixes requested
+1. **R19-1, R19-2 (code, test-first):** the marked reading must never be the only one: whenever a mark was applied,
+   `tokenize` also returns the unmarked reading after a `RESET` (the tokenizer's own rule, "an extra reading, never a
+   replacement"), so no quoting state the marker misjudges is laxer than 6e80aa5; and the code mode goes (mark what
+   shlex reads as quoted). Pin every row above as refused with 6e80aa5's rule, in both repos.
+2. The docs say a quoted operator word is read both ways, and state what that refuses again (R18-2's lone quoted `<`).
+
+# Round 18 (6e80aa5): CHANGES_REQUESTED, 84/100, answered by S43
+
+### Summary
 No regression: `git diff e46a913..HEAD -- lib hooks` is empty, so the decisions are round 17's. `make check` at
 6e80aa5: 912 tests OK (558.7 s); `sdlc validate` and `make validate` pass; test-first is strict (f78b4a4 red, 2
 failures re-run by the verifier, then 6e80aa5); every AC is met; R17-1, R17-2 and R17-3 are named or fixed as S42
@@ -32,7 +111,7 @@ made only of operator characters:
 
 **CHANGES_REQUESTED**, 84/100.
 
-## Spec conformance
+### Spec conformance
 | AC | Verdict | Evidence (test, path:line) |
 |---|---|---|
 | AC-1 | ⚠️ the tests pass, but redirects behind a quoted operator word aren't judged (R18-1, on main) | `tests/test_guards.py` `Plumbing` :4628, `test_blocked_state_4` :4645; `HumanOnlyEveryRepo.test_round15_fixes` :1932, `test_round16_fixes` :1971 |
@@ -41,7 +120,7 @@ made only of operator characters:
 | AC-4 | ✅ met | `CaseFolding` :4500 |
 | AC-5 | ✅ met (regexes on the command text, not affected by R18-1) | `HumanOnlyEveryRepo` :1244, `test_blocked_without_aiops` :1284 |
 
-## Security
+### Security
 Score 15/25 (security-reviewer), 25/25 (code-reviewer, which didn't probe quoted `>`). No regression.
 
 HIGH:
@@ -65,14 +144,14 @@ LOW:
 Spec flags: "no decision laxer than main or an earlier round" **held**; quote-aware parsing **not held** for operator
 words (R18-1, on main).
 
-## Plan conformance
+### Plan conformance
 S1-S42 are ticked with Deviation-log rows (65). S42 matches its Steps; the CHANGELOG reflow is logged.
 
-## Test-first evidence
+### Test-first evidence
 S42: f78b4a4 (tests only, 2 failures re-run from `git archive f78b4a4`) then 6e80aa5, after the approval e14889a. The
 docs tests pin wording only, so the over-claim in R18-2 wasn't caught by a behaviour test.
 
-## Score
+### Score
 | Dimension | Weight | Score | Notes |
 |---|---|---|---|
 | Spec conformance | 40 | 34 | A docs claim not held (R18-2); quote-aware parsing not held for operator words (R18-1) |
@@ -82,7 +161,7 @@ docs tests pin wording only, so the over-claim in R18-2 wasn't caught by a behav
 | Maintainability | 5 | 5 | |
 | **Total** | 100 | **84** | **CHANGES_REQUESTED** |
 
-## Fixes requested
+### Fixes requested
 1. **R18-1 (code, test-first):** keep a quoted or escaped `<`, `>`, `&` or `|` a plain word in `shell.tokenize`, as
    `_mark_escapes` does for `\(`, `\)`, `\;`, so it never reaches the redirect branch; pin the reviewer's forms in both
    repos and under `bash -c`.
