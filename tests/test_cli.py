@@ -1472,6 +1472,9 @@ class Docs(unittest.TestCase):
         for piece in ("/proc/self/./cwd", "/proc//self/cwd", "/proc/self/root/proc/self/cwd", "export GIT_INDEX_FILE=",
                       "--git-dir="):  # fmt: skip (0027 S6, review round 1 R1-5)
             self.assertIn(piece, left, piece)
+        for piece in ("`>&`", ">&>(", "<<<<(", "env -S", "--work-tree", "git -C src/inner",
+                      "-exec env GIT_INDEX_FILE="):  # fmt: skip (0027 S7, review round 2, for 0028)
+            self.assertIn(piece, left, piece)
         for gone in ("R13-4: `find -exec`/`-execdir` running anything but a shell isn't judged",
                      "R13-5: process substitution is read as words, not as a command"):  # fmt: skip
             self.assertNotIn(gone, known, gone)
@@ -1679,6 +1682,12 @@ class Docs(unittest.TestCase):
                       "GIT_INDEX_FILE=.git/tmp-index", "in an initialized repo", "G-BASH-01", '"/proc/self/cwd"',
                       "/proc/self/./cwd", "export GIT_INDEX_FILE="):  # fmt: skip (0027 S6, review round 1)
             self.assertIn(piece, v043, piece)
+        for piece in ("`>&`", ">&>(", "env -S", "-exec env GIT_INDEX_FILE=", "git -C src/inner", "empty `GIT_DIR=`",
+                      "G-FAIL-03", "after `>`, `>>`"):  # fmt: skip (0027 S7, review round 2)
+            self.assertIn(piece, v043, piece)
+        for piece in ("A substitution that is a redirect's target is read too", "where git resolves it.",
+                      "and nowhere else (`grep"):  # fmt: skip (0027 S7: narrowed to what the tests pin)
+            self.assertNotIn(piece, v043, piece)
         section = " ".join(log.split("## [0.4.2]", 1)[1].split("\n## [", 1)[0].split())  # 0026's release keeps its
         for piece in (".aiops/0026-shell-parser-gaps/", "G-FILE-06", "G-ART-08", "G-ENV-03", "G-ENV-02", "G-GATE-07",
                       "G-GATE-06", "update-index", "switch", "revert", "export", "ps e", ".AIOPS", "Linux",
