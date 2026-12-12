@@ -93,47 +93,20 @@ Facts checked at v0.4.3 that shape the work:
 - Raising the Python floor.
 
 ## Open questions
-- [ ] **The cold-start bar.** The request asks for under 15 ms, but a bare `python3 -I -c pass` already takes about
-  15 ms here, importing `guards` about 66 ms, and a guard hook about 24 ms. Proposed: no regression against v0.4.3,
-  measured by one script (median of 20 runs). The guard adapters and `sdlc hook pre-bash` stay within +2 ms of their
-  v0.4.3 median, and the adapter path still never imports `typing` or `guards`. (zoujagger)
-- [ ] **Module layout.** The request names `shell_parser.py`, `path_matcher.py`, `git_ops.py`, `env_secrets.py` and
-  `archives_bounds.py`. What guards.py actually holds:
-  - git handling, about 41 functions;
-  - paths, links and globs, about 29;
-  - command semantics (`find`, `tar`, `patch`, `ln`, write and delete targets, wrappers, nested shells), about 24;
-  - the human-only text checks, a few;
-  - bounds, a few;
-  - the two entry points and their orchestration: `check_edit` and `check_artifact`, `check_bash`, `_check_command`.
-
-  Secret reading lives in `secret_scan.py` and environment dumps in `core/rules/bash.py`, so `env_secrets.py` would
-  hold almost nothing, and `shell_parser.py` would be confused with `shell.py`, the tokenizer.
-
-  Proposed layout:
-  - `git_ops.py`
-  - `paths.py`
-  - `commands.py` (command semantics on tokens)
-  - `human_only.py` (G-GATE-06, G-ENV-02, G-GATE-07)
-  - `bounds.py` (deadlines, the watchdog, byte and entry budgets)
-  - `edit.py` (`check_edit`, `check_artifact`)
-  - `bash.py` (`check_bash`, `_check_command`)
-  - `__init__.py` (the facade)
-
-  Or keep your five names as given. (zoujagger)
-- [ ] **Tests that patch guards' internals** (about 17 `mock.patch.object(guards, …)` calls). Proposed: each patch
-  moves to the module that defines the name (`mock.patch.object(guards.paths, "_rel", …)`), a one-line mechanical
-  change logged per test, with no expected decision changed. The alternative is to route every internal call through
-  the package facade so patches keep working, which adds an attribute lookup to every call and hides where code lives.
-  (zoujagger)
-- [ ] **Where the contracts live and how.** `typing.Protocol` in `core/port.py` would load `typing` (about 8 ms) on
-  every guard hook. Proposed:
-  - the three contracts as `typing.Protocol` classes in a new `core/contracts.py`, which nothing on a hook path
-    imports;
-  - a test that checks `adapters/claude_code.py`'s module interface against `AgentAdapter` structurally;
-  - `port.py` keeps `decide()` unchanged.
-
-  Or plain `abc.ABC` classes in `port.py`, since `abc` is already loaded. (zoujagger)
-- [ ] **The intent numbers in the request** (0029 GitLab forge, 0030 Gemini/Codex adapters, 0031 audit log) and
-  0027's Known gaps, which name their residuals "for 0028". `sdlc new` numbers intents in creation order. Proposed: the
-  roadmap names these as planned work without numbers, and this intent renames "for 0028" in `docs/architecture.md`
-  and the CHANGELOG to "for a later intent". (zoujagger)
+All five answered by zoujagger on 2026-12-12:
+- [x] **The cold-start bar:** no slower than v0.4.3. One script takes the median of 20 runs before the first move and
+  after the last. Each guard adapter and `sdlc hook pre-bash` stays within +2 ms of its v0.4.3 median, and the hook
+  paths never import `typing` or `guards`.
+- [x] **Python:** ≥ 3.9 compatibility is kept, untouched.
+- [x] **Module layout:** `guards/git_ops.py`, `paths.py`, `commands.py`, `human_only.py`, `bounds.py`, `edit.py`,
+  `bash.py`, plus the `__init__.py` facade. Code moves verbatim.
+- [x] **Numbering:** the roadmap names the forge, adapter and audit-log work without intent numbers. "for 0028" in
+  0027's docs (`docs/architecture.md`, `CHANGELOG.md`) becomes "for a later intent".
+- [x] **Tests and contracts:**
+  - Each `mock.patch.object(guards, …)` moves to the submodule that defines the name: logged per test, no expected
+    decision changed.
+  - `AgentAdapter`, `ForgeAdapter` and `AuditSink` are `typing.Protocol` classes in `lib/sdlc_engine/core/contracts.py`,
+    which no hook imports.
+  - A conformance test checks the Claude Code adapter against `AgentAdapter`. The adapter is a module of functions
+    today (`adapters/claude_code.py`, no class), so the test checks that module structurally. The spec says whether a
+    thin `ClaudeCodeAdapter` class is worth adding.
