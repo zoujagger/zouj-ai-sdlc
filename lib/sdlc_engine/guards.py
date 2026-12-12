@@ -26,7 +26,7 @@ from . import artifacts as A
 from . import secret_scan
 from .core import errors
 from .core.model import short as _short
-from .shell import RESET, scoped_segments, segments, tokenize
+from .shell import RESET, flatten_substitutions, join_tokens, scoped_segments, segments, tokenize
 from .machine import (
     GIT,
     PLUGIN_ROOT,
@@ -3788,6 +3788,14 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
     tokens = tokenize(PWD_RE.sub(lambda _m: shlex.quote(str(cwd)), cmd))
     made["fd_in"] = made["fd_in"] or _opens_fd_from_file(cmd)  # in any reading (0026 S39, S40)
     exported_git = []  # GIT_WORK_TREE=/GIT_DIR= exported in an earlier segment (0026 S39, R14-2)
+    for flat in flatten_substitutions(tokens):  # <(…), >(…): their commands as commands, an extra reading
+        if depth >= 3:  # (0027 S2, R13-5)
+            return _block("G-BASH-01", "nested shells are too deep to inspect.", "run the command directly.")
+        msg = _check_command(
+            join_tokens(flat), cwd, root, locked, reason, st, on_main, depth + 1, gates, links=links, made=made
+        )
+        if msg:
+            return msg
     for words, redirs in scoped_segments(tokens):
         refs_moved |= head_moved  # a switch, checkout or reset in an earlier segment moved HEAD (0026 S2)
         head_moved = False  # set again only by a segment that moves one (0026 S15)

@@ -3582,6 +3582,22 @@ class ProcessSubstitutions(unittest.TestCase):
         self.assertEqual(self.subs("cat <(echo $(rm x))"), [["echo", "$", "(", "rm", "x", ")"]])
         self.assertEqual(self.subs("cat <(rm x"), [["rm", "x"]])
 
+    def test_flattened_readings(self):
+        """The guard's extra reading: each reading (split at RESET) that holds a substitution, with every `<(`/`>(`
+        and its matching `)` read as `;`, so the commands before it keep their cwd; joined back to a command text."""
+        from sdlc_engine import shell
+
+        def flat(cmd):
+            return [shell.join_tokens(r) for r in shell.flatten_substitutions(shell.tokenize(cmd))]
+
+        self.assertEqual(flat("cd src && cat <(cp evil ~/bin/zz) x"), ["cd src && cat ; cp evil ~/bin/zz ; x"])
+        self.assertEqual(flat("tee >(rm x) < f"), ["tee ; rm x ; < f"])
+        self.assertEqual(flat("diff <(ls) <(echo x > f)"), ["diff ; ls ; ; echo x > f ;"])
+        self.assertEqual(flat("cat <(sort <(rm x))"), ["cat ; sort ; rm x ; ;"])
+        self.assertEqual(flat("cat <(echo 'a b' $(rm x))"), ["cat ; echo 'a b' $ ( rm x ) ;"])
+        self.assertEqual(flat("echo x > f"), [])
+        self.assertEqual(flat("echo '<(rm x)'"), [])
+
 
 class ProcCwdText(unittest.TestCase):
     """0027 S4 (spec R-4): shell.proc_cwd_text(cmd) is pure: each word-initial /proc/self/cwd followed by `/` or the

@@ -54,7 +54,7 @@ cwd-outside-the-work-tree case named for 0028; an S6 fix step, if round 1 needs 
     `_find_exec_commands` entry whose `_nested_command` is None; `{}` stays a literal word).
   - Test first: AC-1's four refused rows exit 0 at 4ff515b; the two allowed rows pass before and after.
   - Covers: AC-1
-- [ ] **S2**: Judge the command inside `<(…)` and `>(…)` (R-2).
+- [x] **S2**: Judge the command inside `<(…)` and `>(…)` (R-2).
   - Files: `tests/test_guards.py` (modify: `HumanOnlyEveryRepo.test_0027_process_substitution`, AC-2's table; a unit
     test of the helper: `cat <(cp a b)` gives `[['cp', 'a', 'b']]`, nested and unbalanced forms, no `<(` gives `[]`);
     `lib/sdlc_engine/shell.py` (modify: a pure `process_substitutions(tokens)` returning the inner token lists, an
@@ -117,3 +117,8 @@ cwd-outside-the-work-tree case named for 0028; an S6 fix step, if round 1 needs 
 |---|---|---|---|---|
 | 2026-12-12 | S1 | AC-1's rows `find . -maxdepth 0 -exec rm -rf .aiops/0001-csv-export \;` and `find . -maxdepth 0 -ok tee ~/bin/tool \;` run from `find out` instead of `find .`; the allowed row `find . -type f -exec grep -l x {} +` is `find src …` | the red run on 4ff515b's guard: from `.` both refused rows were already refused, with G-FILE-05 (`.` is the repo itself) instead of their control's id, and the allowed row is G-ART-04 on main (`.aiops/` is under `.`); 0027 can't make it laxer (R-5), so the row names a root without `.aiops/` | this commit |
 | 2026-12-12 | S1 (Then) | `make check`: 922 tests OK (921 + S1's), 588 s; the 911-call corpus unchanged | | this commit |
+| 2026-12-12 | S2-S4 | One red commit for S2, S3 and S4 (7a3e13a), each step's failing tests named in it | the three were written while S1's `make check` ran (10 min); each step's green is its own commit | 7a3e13a |
+| 2026-12-12 | S2 | AC-2's rows `tee >(cp evil ~/bin/tool) < in.txt` and `diff <(echo a) <(echo x > ~/bin/tool)` were already refused at 4ff515b with their control's id (tee's word target, the bare `>`); kept as regression rows | the red run | 7a3e13a |
+| 2026-12-12 | S2 | The guard checks one extra reading per reading of the command, with each `<(`/`>(` and its matching `)` read as `;` (`shell.flatten_substitutions`, `shell.join_tokens`), not each inner list on its own; `process_substitutions` stays as the tested helper of the inner lists | `scoped_segments` splits a segment at the substitution's `)`, so a per-segment check reads garbled words; the flattened text keeps the commands before the substitution, so it is judged from their cwd, as R-2 says | this commit |
+| 2026-12-12 | S2 | `shell.proc_cwd_text` (S4's pure helper) lands in this commit, unused until S4 | written with S4's red test; S4 wires it | this commit |
+| 2026-12-12 | S2 (Then) | `make check`: every test but S3's and S4's committed red ones passes (10 subtests, `test_0027_git_directories`, `test_0027_proc_self_cwd`) | their greens follow | this commit |
