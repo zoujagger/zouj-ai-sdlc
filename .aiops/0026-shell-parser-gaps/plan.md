@@ -1587,12 +1587,12 @@ command line; S10's end-to-end probes read their payloads from files in the scra
 - [ ] **S43**: A quoted or escaped operator character is a word, never an operator (R18-1, R18-2): `shell.tokenize`
   no longer hands the guards `>` for `'>'`, so the real redirect after it is judged.
   - Files:
-    - `tests/test_guards.py` (modify) a new `TokenizerRound18` class beside `TokenizerRound5`, the tokenizer: `echo
-      '>' > t`, `echo \> > t`, `echo "<>" > t`, `echo '>>' >> t` give the quoted word as `\>`, `\>`, `\<\>`, `\>\>` and the real operator as `>`/`>>` with `t` after it; `echo
-      ';' x` and `echo '(' x` keep `\;` and `\(` as words (no separator, no scope); `find . -exec rm {} ';'` ends
-      `-exec` as `\;` does today; a word with other characters keeps its text (`'a>b'` is `a>b`, `"x|y"` is `x|y`);
-      operators inside a `$(…)` or backticks, in double quotes too (`echo "$(echo x > t)"`), stay operators; the
-      second reading (`RESET`) behaves the same.
+    - `tests/test_guards.py` (modify) a new `TokenizerRound18` class beside `TokenizerRound5`, the tokenizer: `echo '>'
+      > t`, `echo \> > t`, `echo "<>" > t`, `echo '>>' >> t` give the quoted word as `\>`, `\>`, `\<\>`, `\>\>` and the
+      real operator as `>`/`>>` with `t` after it; `echo ';' x` and `echo '(' x` keep `\;` and `\(` as words (no
+      separator, no scope); `find . -exec rm {} ';'` ends `-exec` as `\;` does today; a word with other characters keeps
+      its text (`'a>b'` is `a>b`, `"x|y"` is `x|y`); operators inside a `$(…)` or backticks, in double quotes too (`echo
+      "$(echo x > t)"`), stay operators; the second reading (`RESET`) behaves the same.
     - `tests/test_guards.py` (modify) `HumanOnlyEveryRepo.test_round18_fixes`, a fake HOME holding `bin/tool`, the guard
       only asked, `Procedure:` checked on each block:
       - refused in both repos, with the rule the unquoted form gets (G-TOOL-04, or G-FAIL-05 for the device and
