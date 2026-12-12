@@ -1562,8 +1562,9 @@ command line; S10's end-to-end probes read their payloads from files in the scra
         open nothing; a `<` inside text a shell runs later isn't read: round 17's Known gaps).
       - Known gaps: the lead's "what its review rounds 1 to 11 left in the 'Git commands' entry and the last eleven"
         becomes "rounds 1 to 17" and "the entries below" (no count to keep in step).
-      - A "Left open by 0026's review round 17 (for 0027)" entry: R17-1 git porcelain paths under `git -C /proc/self/cwd`
-        or after `cd`/`pushd /proc/self/cwd` (`cd .aiops && git -C /proc/self/cwd rm config.json`, also `checkout`,
+      - A "Left open by 0026's review round 17 (for 0027)" entry: R17-1 git porcelain paths under `git -C
+        /proc/self/cwd` or after `cd`/`pushd /proc/self/cwd` (`cd .aiops && git -C /proc/self/cwd rm config.json`, also
+        `checkout`,
         `clean`, `mv`, `add`): the guard resolves `/proc/self/cwd` in its own process and judges the paths against the
         repo root; R17-2 a `<` inside text that `.`, `source` or `eval "$c"` runs (`. /dev/stdin <<<'exec 3<
         ~/bin/tool'; echo x > /dev/fd/3`, `source <(echo '…')`, `read -r c <<<'…'; eval "$c"`).
