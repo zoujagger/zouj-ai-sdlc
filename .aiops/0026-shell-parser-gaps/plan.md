@@ -1628,6 +1628,55 @@ command line; S10's end-to-end probes read their payloads from files in the scra
     **Stopping rule (kept):** another route of the descriptor or `/proc` class, or of the export class, is named, not
     fixed; so is another quoting form of R18-1 that S43's marking misses, unless it is a regression.
   - Covers: AC-1
+- [ ] **S44**: The marked reading is an extra reading, never a replacement (R19-1, R19-2): whenever S43 marks an
+  operator character, `tokenize` also returns the plain pre-S43 reading after a `RESET`, so decisions are the union of
+  both and never laxer than 6e80aa5 or main; the `$(…)` code mode goes.
+  - Files:
+    - `tests/test_guards.py` (modify):
+      - `TokenizerRound18`: `echo "$(echo ")")"; echo x > t` has the plain reading's `;`, `>`, `t` after a `RESET`; the
+        first reading marks only what shlex reads as quoted (no code mode); a command with nothing quoted is one
+        reading, as before; a comment's second reading (`echo x # it's⏎echo y > t`) keeps its `>` in some reading.
+      - `HumanOnlyEveryRepo.test_round19_fixes`, a fake HOME holding `bin/tool`, the guard only asked, each form refused
+        with its unquoted control's rule (the rule 6e80aa5 gives), `Procedure:` checked:
+        - R19-1, both repos: `echo "$(echo ")")"; echo x > ~/bin/tool`, `echo "$(sed "s/)//" in.txt)"; echo x >
+          ~/bin/tool`, `echo "$(echo "a)")"; echo x > ~/bin/tool`, `x="$(printf "%s)" a)"; echo x > ~/bin/tool`, `echo
+          "$(echo ")")" > ~/bin/tool`, `echo "$(echo "x" ")")" > ~/bin/tool`, `git commit -m "$(printf "fix: smile
+          :)")" && echo x > ~/bin/tool`, `echo "$(echo ")")"; cp in.txt ~/bin/tool`, `echo "$(echo "$(echo ")")")";
+          echo x > ~/bin/tool`, `echo "$(echo ")")"; exec 3< ~/bin/tool; echo x > /dev/fd/3`; the initialized repo:
+          `echo "$(echo ")")"; echo x > .aiops/config.json`, `echo "$(echo ")")" && rm -rf .aiops/0001-csv-export`,
+          `echo "$(echo ")")"; git checkout HEAD -- .aiops/config.json`;
+        - R19-2, both repos: `eval true ';' echo x '>' ~/bin/tool`, `watch -n1 true ';' echo x '>' ~/bin/tool`, `eval
+          echo x '>' ~/bin/tool`, `eval "echo x" ">" ~/bin/tool`, `parallel echo x '>' ~/bin/tool ::: a`, `eval echo x
+          '>' /proc/self/cwd/x`; the initialized repo: `eval 'echo x' '>' .aiops/config.json`;
+        - S43's `QUOTED_OP_BOTH` and `QUOTED_OP_GATED` stay refused (R18-1 holds).
+      - `test_round18_fixes`: `QUOTED_LT_ALLOWED` becomes refused (G-FAIL-05, the plain reading's `<`), as at 6e80aa5;
+        the trade-off is stated in the CHANGELOG.
+    - `lib/sdlc_engine/shell.py` (modify): `_tokens` marks only what shlex reads as quoted (single quotes, double quotes
+      as shlex reads them, `$'…'`, an unquoted backslash; the `code` stack and its branches are removed); `tokenize`
+      returns, after the marked reading (and its comment reading), a `RESET` and the plain reading (and its comment
+      reading) whenever a mark was applied; a command with no mark is tokenized as at 6e80aa5.
+    - `lib/sdlc_engine/guards.py` (modify) only if a test needs it: R19-2's joins (`_nested_command` for `eval`,
+      `watch`, `parallel`) are judged through the plain reading, where the joined word is the bare operator bash hands
+      them; any change is logged in the Deviation log.
+    - `docs/architecture.md` (modify): the "Static shell parsing" row says a quoted or escaped operator character is
+      read both ways, as a word (S43) and, in an extra reading, as shlex returns it (S44), so the decision is the union
+      and never laxer than before S43; the deletes row's device sentence says a `<` in quotes still counts (the plain
+      reading); round 18's Known-gaps entry drops "S43 leaves that word's text unchanged" for what holds.
+    - `CHANGELOG.md` (modify) `## [0.4.2]`: the S43 bullet says both readings are judged and lists the fail-closed
+      refusals the plain reading brings back: `echo '<' > /dev/stdout`, `echo x \| tee ~/bin/tool`, `trap 'echo x' '>'
+      …`, `bash -c 'echo x' '>' …`.
+    - `tests/test_cli.py` (modify) `Docs`: the docs say "read both ways"; the CHANGELOG names `echo x \| tee
+      ~/bin/tool` and doesn't say `echo '<' > /dev/stdout` passes.
+  - Test first: `test_round19_fixes`' forms exit 0 at 1860e36; the tokenizer tests fail (no plain reading; the code
+    mode's marks); `QUOTED_LT_ALLOWED` passes at 1860e36 and must be refused; the docs tests lack the words.
+  - Then: `make check` (the 911-call guard corpus replays unchanged), `make validate`, `sdlc validate 0026`, results in
+    the Deviation log; review round 20. **Rule for round 20**, as for rounds 5 to 19: a finding also present on `main`
+    or in an earlier round of 0026 and named in Known gaps doesn't return the intent to execution; a regression, an AC
+    not met as written, or a claim in the docs the code doesn't hold does. If nothing of the latter kind is found,
+    round 20 records PASS and writes `pr.md`. **Stopping rule (kept):** another route of the descriptor or `/proc`
+    class, of the export class, or another quoting form of R18-1 that the marked reading misses, is named, not fixed,
+    unless it is a regression.
+  - Covers: AC-1
 
 ## Risks
 | Risk | Likelihood | Impact | Mitigation |
