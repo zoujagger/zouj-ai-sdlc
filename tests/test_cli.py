@@ -1469,6 +1469,9 @@ class Docs(unittest.TestCase):
         for piece in ("-execdir", "double-quoted `$(…)`", "outside the work tree", "/proc/$$/cwd",
                       "/proc/thread-self/cwd", "/dev/fd/../../proc/self/cwd", "xargs git rm"):  # fmt: skip
             self.assertIn(piece, left, piece)
+        for piece in ("/proc/self/./cwd", "/proc//self/cwd", "/proc/self/root/proc/self/cwd", "export GIT_INDEX_FILE=",
+                      "--git-dir="):  # fmt: skip (0027 S6, review round 1 R1-5)
+            self.assertIn(piece, left, piece)
         for gone in ("R13-4: `find -exec`/`-execdir` running anything but a shell isn't judged",
                      "R13-5: process substitution is read as words, not as a command"):  # fmt: skip
             self.assertNotIn(gone, known, gone)
@@ -1670,8 +1673,12 @@ class Docs(unittest.TestCase):
                       "GIT_DIR=$HOME/bin git init", "git -C /proc/self/cwd", "GIT_DIR=.git git log -1", "0028",
                       "no interface change", "G-LOCK-02", "/proc/thread-self/cwd"):  # fmt: skip (0027 S5)
             self.assertIn(piece, v043, piece)
-        for piece in ("every nested command", "complete", "all process substitutions"):
-            self.assertNotIn(piece, v043, piece)  # 0027 R-6: only the pinned forms
+        for piece in ("every nested command", "complete", "all process substitutions", "921 earlier tests"):
+            self.assertNotIn(piece, v043, piece)  # 0027 R-6: only the pinned forms; S6 (R1-5): two tests changed
+        for piece in ("echo x > >(rm -rf .aiops/0001-csv-export)", "env GIT_WORK_TREE=.claude",
+                      "GIT_INDEX_FILE=.git/tmp-index", "in an initialized repo", "G-BASH-01", '"/proc/self/cwd"',
+                      "/proc/self/./cwd", "export GIT_INDEX_FILE="):  # fmt: skip (0027 S6, review round 1)
+            self.assertIn(piece, v043, piece)
         section = " ".join(log.split("## [0.4.2]", 1)[1].split("\n## [", 1)[0].split())  # 0026's release keeps its
         for piece in (".aiops/0026-shell-parser-gaps/", "G-FILE-06", "G-ART-08", "G-ENV-03", "G-ENV-02", "G-GATE-07",
                       "G-GATE-06", "update-index", "switch", "revert", "export", "ps e", ".AIOPS", "Linux",
