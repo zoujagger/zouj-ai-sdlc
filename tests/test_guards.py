@@ -1992,6 +1992,66 @@ class HumanOnlyEveryRepo(RepoCase):
                 blocked(cmd, session)
         blocked("cat [[ < .aiops/config.json ]] > /dev/stdin", self.root)
 
+    # 0026 S43 (review round 18, R18-1): (quoted form, its unquoted control); the quoted operator word hid the real
+    # redirect's target, so the quoted form must get the control's rule
+    QUOTED_OP_BOTH = (
+        ("echo '>' > ~/bin/tool", "echo x > ~/bin/tool"),
+        ("echo \\> > ~/bin/tool", "echo x > ~/bin/tool"),
+        ("echo '<>' > ~/bin/tool", "echo x > ~/bin/tool"),
+        ("echo '>&' > ~/bin/tool", "echo x > ~/bin/tool"),
+        ("cat in.txt '>' > ~/bin/tool", "cat in.txt > ~/bin/tool"),
+        ("bash -c \"echo '>' > ~/bin/tool\"", "bash -c \"echo x > ~/bin/tool\""),
+        ("echo '>' > /proc/self/cwd/x", "echo x > /proc/self/cwd/x"),
+        ("exec 3< ~/bin/tool; echo '>' > /dev/fd/3", "exec 3< ~/bin/tool; echo x > /dev/fd/3"),
+    )
+    QUOTED_OP_GATED = (  # the initialized repo in state 4 (the lock is off)
+        ("echo '>' > .aiops/config.json", "echo x > .aiops/config.json"),
+        ("echo '>>' >> .aiops/config.json", "echo x >> .aiops/config.json"),
+        ("echo '>|' >| .aiops/config.json", "echo x >| .aiops/config.json"),
+        ("echo '&>' &> .aiops/config.json", "echo x &> .aiops/config.json"),
+        ("echo '>' > .git/hooks/pre-commit", "echo x > .git/hooks/pre-commit"),
+        ("echo '>' > .claude/settings.json", "echo x > .claude/settings.json"),
+    )
+    QUOTED_LT_ALLOWED = (  # R18-2: a `<` in quotes or after a backslash is a word, not a `<` token
+        "echo '<' > /dev/stdout",
+        'echo "<" > /dev/stderr',
+        "echo \\< > /dev/stderr",
+        "grep -c '<' in.txt > /dev/stderr",
+        "echo '<>' > /dev/stdout",
+        "echo '<>'; echo x > /dev/stdout",
+    )
+
+    def test_round18_fixes(self):
+        """0026 S43 (review round 18, R18-1, R18-2): a quoted or escaped operator character is a word, never an
+        operator, so the real redirect after `'>'` is judged as the unquoted form is. The guard is only asked."""
+        import shutil
+
+        home = self.root.parent / f"{self.root.name}.home"
+        self.addCleanup(shutil.rmtree, home, True)
+        (home / "bin").mkdir(parents=True)
+        (home / "bin" / "tool").write_text("a\n")
+        self.env = {**self.env, "HOME": str(home)}
+
+        def same_rule(cmd, control, session):
+            with self.subTest(cmd=cmd, session=session.name):
+                c = self.engine(control, session)
+                self.assertEqual(c.returncode, 2, f"control {control}: {c.stderr}")
+                rid = re.search(r"\[(G-[A-Z]+-\d+)\]", c.stderr).group(1)
+                r = self.engine(cmd, session)
+                self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
+                self.assertIn(f"[{rid}]", r.stderr, cmd)
+                self.assertIn("Procedure:", r.stderr, cmd)
+
+        for session in (self.root, self.plain):
+            for cmd, control in self.QUOTED_OP_BOTH:
+                same_rule(cmd, control, session)
+            for cmd in self.QUOTED_LT_ALLOWED:
+                with self.subTest(cmd=cmd, session=session.name):
+                    r = self.engine(cmd, session)
+                    self.assertEqual(r.returncode, 0, f"{cmd}: {r.stderr}")
+        for cmd, control in self.QUOTED_OP_GATED:
+            same_rule(cmd, control, self.root)
+
 
 class ProtectedTree(RepoCase):
     """0005 S5 (gap 1): deleting or moving a directory that holds the repo, .aiops/.git, a protected path or a
@@ -3328,6 +3388,62 @@ class TokenizerRound5(ProtectedTree):
         ):
             r = self.bash(cmd)
             self.assertEqual(r.returncode, 0, f"{cmd!r}: {r.stderr}")
+
+
+class TokenizerRound18(unittest.TestCase):
+    """0026 S43 (review round 18, R18-1): a quoted or escaped operator character is a word. A word made only of such
+    characters comes back with a backslash before each one, so it never equals an operator token; any other word
+    keeps its text."""
+
+    def tok(self, cmd):
+        from sdlc_engine import shell
+
+        return shell.tokenize(cmd)
+
+    def test_operator_words(self):
+        for cmd, want in [
+            ("echo '>' > t", ["echo", "\\>", ">", "t"]),
+            ("echo \\> > t", ["echo", "\\>", ">", "t"]),
+            ('echo "<>" > t', ["echo", "\\<\\>", ">", "t"]),
+            ("echo '>>' >> t", ["echo", "\\>\\>", ">>", "t"]),
+            ("echo ';' x", ["echo", "\\;", "x"]),
+            ("echo '(' x", ["echo", "\\(", "x"]),
+            ("echo '|' x", ["echo", "\\|", "x"]),
+            ("echo '&&' x", ["echo", "\\&\\&", "x"]),
+        ]:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.tok(cmd), want)
+
+    def test_other_words_keep_their_text(self):
+        for cmd, want in [
+            ("echo 'a>b'", ["echo", "a>b"]),
+            ('echo "x|y"', ["echo", "x|y"]),
+            ("echo 'a < b' > t", ["echo", "a < b", ">", "t"]),
+            ("echo $'a;b'", ["echo", "a;b"]),
+        ]:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.tok(cmd), want)
+
+    def test_unchanged_forms(self):
+        for cmd, want in [
+            ("find . -exec rm {} ';'", ["find", ".", "-exec", "rm", "{}", "\\;"]),
+            ("find . -exec rm {} \\;", ["find", ".", "-exec", "rm", "{}", "\\;"]),
+            ("echo x > t; ls", ["echo", "x", ">", "t", ";", "ls"]),
+        ]:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.tok(cmd), want)
+
+    def test_substitutions_unchanged(self):
+        """An unquoted `$(…)` keeps its operators; a double-quoted one stays one word whose text S43 doesn't change
+        (its commands aren't read: round 18's Known gaps)."""
+        self.assertIn(">", self.tok("echo $(echo x > t)"))
+        for cmd, want in [
+            ('echo "$(echo x > t)"', ["echo", "$(echo x > t)"]),
+            ('echo "$(echo \'>\' > t)"', ["echo", "$(echo '>' > t)"]),
+            ('echo "`echo x > t`"', ["echo", "`echo x > t`"]),
+        ]:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.tok(cmd), want)
 
 
 class TokenizerRecheck(ProtectedTree):
