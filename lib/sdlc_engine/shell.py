@@ -441,6 +441,83 @@ def tokenize(cmd):
     return out
 
 
+def process_substitutions(tokens):
+    """The inner token lists of each `<(`/`>(` in tokens (tokenize's output), up to its matching `)`, in order of
+    their opening; a nested one is in its outer list too, and an unmatched one runs to the end of its reading (a
+    RESET). Pure: it reads the tokens only (0027 S2, R-2). A `)` that bash keeps in a case arm can end one early: the
+    caller adds its reading to the others, so an early end only reads less of that one."""
+    out, stack = [], []  # stack: None for a plain `(`, else the open substitution's list
+    for tok in tokens:
+        if tok == RESET:
+            stack = []
+            continue
+        if tok == ")" and stack:
+            stack.pop()
+        for lst in stack:
+            if lst is not None:
+                lst.append(tok)
+        if tok in ("<(", ">("):
+            stack.append([])
+            out.append(stack[-1])
+        elif tok == "(":
+            stack.append(None)
+    return out
+
+
+def flatten_substitutions(tokens):
+    """The readings of tokens (split at RESET) that hold a `<(` or `>(`, each with every such opening and its
+    matching `)` read as `;`: the substituted command becomes a command of its own, after the ones before it, so it
+    is judged from their cwd. Pure (0027 S2, R-2); the guard checks each beside the original reading."""
+    readings, cur = [], []
+    for tok in tokens + [RESET]:
+        if tok == RESET:
+            readings.append(cur)
+            cur = []
+        else:
+            cur.append(tok)
+    out = []
+    for r in readings:
+        if not any(t in ("<(", ">(") for t in r):
+            continue
+        flat, stack = [], []  # stack: True for an open substitution, False for a plain `(`
+        for tok in r:
+            if tok in ("<(", ">("):
+                stack.append(True)
+                if flat and REDIR_OP_RE.match(flat[-1]):  # `> >(…)`: the redirect keeps a target (0027 S6, R1-1)
+                    flat.append("/dev/null")
+                flat.append(";")
+            elif tok == "(":
+                stack.append(False)
+                flat.append(tok)
+            elif tok == ")" and stack:
+                flat.append(";" if stack.pop() else tok)
+            else:
+                flat.append(tok)
+        out.append(flat)
+    return out
+
+
+REDIR_OP_RE = re.compile(r"^(?:[0-9]*(?:<|>|>>|>\||<>)|&>>?)$")  # a redirection operator token
+RAW_TOKEN_RE = re.compile(r"^[0-9]*[<>&|;()$]+[0-9-]*$")  # an operator or a redirection
+PLAIN_WORD_RE = re.compile(r"""^[^\s'"\\;&|<>()#`]+$""")  # a word that reads the same unquoted
+
+
+def join_tokens(tokens):
+    """A command text whose tokenize() gives tokens back: operators, redirections and plain words raw, other words
+    quoted (0027 S2)."""
+    return " ".join(t if RAW_TOKEN_RE.match(t) or PLAIN_WORD_RE.match(t) else shlex.quote(t) for t in tokens)
+
+
+PROC_CWD_RE = re.compile(r"(?<![^\s;&|()<>])/proc/self/cwd(?=/|$|[\s;&|()<>])")
+
+
+def proc_cwd_text(cmd):
+    """cmd with each word-initial `/proc/self/cwd` (followed by `/`, an operator, a space or the end) read as `.`,
+    which is what the shell's own /proc/self/cwd names; the caller checks it beside cmd, never instead (0027 S4,
+    R-4). Only that literal prefix: `/proc/$$/cwd`, `/proc/<pid>/cwd` and `/proc/thread-self/cwd` are unchanged."""
+    return PROC_CWD_RE.sub(".", cmd)
+
+
 def _tokens(cmd, quoted_ops=True):
     cmd = _mark_escapes(cmd, quoted_ops)  # keep escaped ( ) ; as words, not separators
     lex = shlex.shlex(cmd.replace("\n", " ; "), posix=True, punctuation_chars=True)

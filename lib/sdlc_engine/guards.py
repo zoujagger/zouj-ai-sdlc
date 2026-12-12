@@ -26,7 +26,7 @@ from . import artifacts as A
 from . import secret_scan
 from .core import errors
 from .core.model import short as _short
-from .shell import RESET, scoped_segments, segments, tokenize
+from .shell import RESET, flatten_substitutions, join_tokens, proc_cwd_text, scoped_segments, segments, tokenize
 from .machine import (
     GIT,
     PLUGIN_ROOT,
@@ -1499,11 +1499,21 @@ def _check_bash(data, cmd):
     blocked = _human_only(cmd, plain, hook_sh, human_only, initialized_)
     if blocked:
         return blocked
+    # the command, then (0027 S4, R-4) its text with a word-initial /proc/self/cwd read as `.`, the shell's own cwd:
+    # an extra reading, never instead of the first; a block from either refuses
+    texts = [cmd] + [x for x in (proc_cwd_text(cmd),) if x != cmd]
     if not initialized_:  # SDLC gates dormant; the safety checks run in every repo (0005, gap 2)
-        return _check_command(cmd, Path(cwd), root, False, "", None, False, depth=0, gates=False)
-    locked, reason, st = lock(root)
-    on_main = current_branch(root) == config(root)["main_branch"]
-    return _check_command(cmd, Path(cwd), root, locked, reason, st, on_main, depth=0)
+        args = (False, "", None, False)
+        kw = {"gates": False}
+    else:
+        locked, reason, st = lock(root)
+        args = (locked, reason, st, current_branch(root) == config(root)["main_branch"])
+        kw = {}
+    for text in texts:
+        msg = _check_command(text, Path(cwd), root, *args, depth=0, **kw)
+        if msg:
+            return msg
+    return None
 
 
 def _human_only(cmd, plain, hook_sh, human_only, initialized_):
@@ -3788,6 +3798,14 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
     tokens = tokenize(PWD_RE.sub(lambda _m: shlex.quote(str(cwd)), cmd))
     made["fd_in"] = made["fd_in"] or _opens_fd_from_file(cmd)  # in any reading (0026 S39, S40)
     exported_git = []  # GIT_WORK_TREE=/GIT_DIR= exported in an earlier segment (0026 S39, R14-2)
+    for flat in flatten_substitutions(tokens):  # <(…), >(…): their commands as commands, an extra reading
+        if depth >= 3:  # (0027 S2, R13-5)
+            return _block("G-BASH-01", "nested shells are too deep to inspect.", "run the command directly.")
+        msg = _check_command(
+            join_tokens(flat), cwd, root, locked, reason, st, on_main, depth + 1, gates, links=links, made=made
+        )
+        if msg:
+            return msg
     for words, redirs in scoped_segments(tokens):
         refs_moved |= head_moved  # a switch, checkout or reset in an earlier segment moved HEAD (0026 S2)
         head_moved = False  # set again only by a segment that moves one (0026 S15)
@@ -3836,6 +3854,18 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                 extra_targets.append(w.split("=", 1)[1] + "/")
             if w.startswith(("GIT_WORK_TREE=", "GIT_DIR=")):
                 git_dirs.append(w.split("=", 1)[1])  # writes, for the symlink-command rule (0026 S38, R13-1)
+        # 0027 S3, S6: the assignments of the command's prefix, wrappers included (`env`, `nice`; R1-2), and only
+        # those (R1-4): GIT_INDEX_FILE= is where git writes its index (R14-4), from the repo top too when relative,
+        # as git resolves it (R1-3); GIT_DIR= a written directory, as an exported one is since 0026 S39
+        prefix_env = [w for w in words[: len(words) - len(_strip_prefix(words))] if ASSIGN_RE.match(w)]
+        for w in prefix_env:
+            name, value = w.split("=", 1)
+            if name == "GIT_INDEX_FILE":
+                extra_targets.append(value)
+                if not value.startswith(("/", "~", "$")):
+                    extra_targets.append(os.path.join(str(root), value))
+            elif name == "GIT_DIR":
+                extra_targets.append(value + "/")
         bare = [w for w in (words[1:] if words[:1] and words[0] in DECLARERS else words) if not w.startswith("-")]
         if bare and not redirs and all(ASSIGN_RE.match(w) for w in bare):  # `d=.aiops; rm -rf $d`
             assigned.update(w.split("=", 1) for w in bare)
@@ -3846,7 +3876,27 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
             ):
                 exported_git += [w.split("=", 1)[1] for w in bare if w.startswith(("GIT_WORK_TREE=", "GIT_DIR="))]
             continue
+        prefix_trees = list(dict.fromkeys(w.split("=", 1)[1] for w in prefix_env if w.startswith("GIT_WORK_TREE=")))
         words = _strip_prefix(words)
+        if prefix_trees and words and Path(words[0]).name == "git":  # pathspecs under the work tree given: also
+            if depth >= 3:  # read as `git -C <dir> …`, an extra reading (0027 S3, R13-7)
+                return _block("G-BASH-01", "nested shells are too deep to inspect.", "run the command directly.")
+            for tree in prefix_trees:
+                msg = _check_command(
+                    join_tokens(["git", "-C", tree] + words[1:]),
+                    cwd,
+                    root,
+                    locked,
+                    reason,
+                    st,
+                    on_main,
+                    depth + 1,
+                    gates,
+                    links=links,
+                    made=made,
+                )
+                if msg:
+                    return msg
         if exported_git and words and Path(words[0]).name == "git":  # as if they were its prefix (0026 S39)
             git_dirs += exported_git
             extra_targets += [v + "/" for v in exported_git]
@@ -4023,6 +4073,10 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
         if words and Path(words[0]).name == "find":  # -exec <shell or wrapper> …: check what it runs
             for ew in _find_exec_commands(words[1:]):
                 inner_find = _nested_command(ew)
+                if inner_find is None and ew:  # any other command, judged as run on its own (0027 S1, R13-4)
+                    if depth >= 3:
+                        return _block("G-BASH-01", "nested shells are too deep to inspect.", "run the command directly.")
+                    inner_find = shlex.join(ew)
                 if inner_find:
                     msg = _check_command(inner_find, cwd, root, locked, reason, st, on_main, depth + 1, gates, links=links, made=made)
                     if msg:

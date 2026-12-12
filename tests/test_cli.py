@@ -1455,6 +1455,32 @@ class Docs(unittest.TestCase):
         for piece in ("glob expansion", "shell tokenizer"):
             self.assertNotIn(piece, not_covered, piece)
 
+    def test_docs_describe_0027(self):
+        """0027 S5 (R-6, AC-5): the threat model and Known gaps name the four pinned classes as closed and each
+        residual as open for 0028; nothing claims more than the AC tables pin."""
+        arch = self.text("docs/architecture.md")
+        known = " ".join(arch.split("## Known gaps", 1)[1].split("\n## ", 1)[0].split())
+        flat = " ".join(arch.split())
+        for piece in ("`find out -maxdepth 0 -exec cp evil ~/bin/tool \\;`", "`cat <(cp evil ~/bin/tool)`",
+                      "`GIT_INDEX_FILE=$HOME/bin/tool git add in.txt`", "`git -C /proc/self/cwd`", "(0027)"):  # fmt: skip
+            self.assertIn(piece, flat, piece)
+        self.assertIn("- **Left open by 0027** (for 0028)", arch)
+        left = " ".join(arch.split("- **Left open by 0027** (for 0028)", 1)[1].split("\n- **", 1)[0].split())
+        for piece in ("-execdir", "double-quoted `$(…)`", "outside the work tree", "/proc/$$/cwd",
+                      "/proc/thread-self/cwd", "/dev/fd/../../proc/self/cwd", "xargs git rm"):  # fmt: skip
+            self.assertIn(piece, left, piece)
+        for piece in ("/proc/self/./cwd", "/proc//self/cwd", "/proc/self/root/proc/self/cwd", "export GIT_INDEX_FILE=",
+                      "--git-dir="):  # fmt: skip (0027 S6, review round 1 R1-5)
+            self.assertIn(piece, left, piece)
+        for piece in ("`>&`", ">&>(", "<<<<(", "env -S", "--work-tree", "git -C src/inner",
+                      "-exec env GIT_INDEX_FILE="):  # fmt: skip (0027 S7, review round 2, for 0028)
+            self.assertIn(piece, left, piece)
+        for gone in ("R13-4: `find -exec`/`-execdir` running anything but a shell isn't judged",
+                     "R13-5: process substitution is read as words, not as a command"):  # fmt: skip
+            self.assertNotIn(gone, known, gone)
+        for piece in ("every nested command", "all process substitutions", "complete Bash"):
+            self.assertNotIn(piece, flat, piece)
+
     def test_docs_describe_0026(self):
         """0026 S8 (R-6, AC-1..AC-5): the docs say what 0026 closed (git plumbing, the branch moves, the dumps, case
         folding, the human-only checks in every repo) and what stays open for 0027 (stress-test decision 3)."""
@@ -1637,12 +1663,32 @@ class Docs(unittest.TestCase):
         import re
 
         version = json.loads(self.text(".claude-plugin/plugin.json"))["version"]
-        self.assertEqual(version, "0.4.2")  # 0026: the 0006 parser gaps, a patch release
+        self.assertEqual(version, "0.4.3")  # 0027: four of 0026's Known gaps, a patch release
         manifest = json.loads(self.text(".claude-plugin/plugin.json"))
         self.assertEqual(manifest["license"], "AGPL-3.0-or-later")  # the LICENSE file since PR #36
         self.assertIn(version, json.loads(self.text("defaults/scaffold-history.json")))
         log = self.text("CHANGELOG.md")
-        section = " ".join(log.split(f"## [{version}]", 1)[1].split("\n## [", 1)[0].split())
+        self.assertIn("## [0.4.3] - 2026-12-12", log)  # 0027 S5
+        self.assertIn("## [0.4.2] - 2026-12-12", log)  # 0027 S5: the release date, not 2026-12-07
+        v043 = " ".join(log.split(f"## [{version}]", 1)[1].split("\n## [", 1)[0].split())
+        for piece in (".aiops/0027-bounded-shell-gaps/", "find out -maxdepth 0 -exec cp evil ~/bin/tool",
+                      "cat <(cp evil ~/bin/tool)", "GIT_WORK_TREE=.claude", "GIT_INDEX_FILE=$HOME/bin/tool",
+                      "GIT_DIR=$HOME/bin git init", "git -C /proc/self/cwd", "GIT_DIR=.git git log -1", "0028",
+                      "no interface change", "G-LOCK-02", "/proc/thread-self/cwd"):  # fmt: skip (0027 S5)
+            self.assertIn(piece, v043, piece)
+        for piece in ("every nested command", "complete", "all process substitutions", "921 earlier tests"):
+            self.assertNotIn(piece, v043, piece)  # 0027 R-6: only the pinned forms; S6 (R1-5): two tests changed
+        for piece in ("echo x > >(rm -rf .aiops/0001-csv-export)", "env GIT_WORK_TREE=.claude",
+                      "GIT_INDEX_FILE=.git/tmp-index", "in an initialized repo", "G-BASH-01", '"/proc/self/cwd"',
+                      "/proc/self/./cwd", "export GIT_INDEX_FILE="):  # fmt: skip (0027 S6, review round 1)
+            self.assertIn(piece, v043, piece)
+        for piece in ("`>&`", ">&>(", "env -S", "-exec env GIT_INDEX_FILE=", "git -C src/inner", "empty `GIT_DIR=`",
+                      "G-FAIL-03", "after `>`, `>>`"):  # fmt: skip (0027 S7, review round 2)
+            self.assertIn(piece, v043, piece)
+        for piece in ("A substitution that is a redirect's target is read too", "where git resolves it.",
+                      "and nowhere else (`grep"):  # fmt: skip (0027 S7: narrowed to what the tests pin)
+            self.assertNotIn(piece, v043, piece)
+        section = " ".join(log.split("## [0.4.2]", 1)[1].split("\n## [", 1)[0].split())  # 0026's release keeps its
         for piece in (".aiops/0026-shell-parser-gaps/", "G-FILE-06", "G-ART-08", "G-ENV-03", "G-ENV-02", "G-GATE-07",
                       "G-GATE-06", "update-index", "switch", "revert", "export", "ps e", ".AIOPS", "Linux",
                       "casefold", "ADR 0004", "ADR 0005", "sdlc close", "no interface change"):  # fmt: skip (0026 S9)
