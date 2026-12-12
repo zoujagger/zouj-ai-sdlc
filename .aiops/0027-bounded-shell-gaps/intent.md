@@ -1,11 +1,15 @@
 ---
 id: 0027
 title: Close four of 0026's Known gaps under a two-round review limit
-status: Draft          # Draft → Approved (human types `Intent Approved 0027`) · Closed
+status: Approved
 owner: zoujagger
 initiator: zoujagger
 source: zoujagger's request of 2026-12-12 after the v0.4.2 release; docs/architecture.md Known gaps, entries "Left open by 0026's review round 13" (R13-4, R13-5, R13-7), "round 14" (R14-4), "round 17" (R17-1) and "round 4" (`xargs git rm`); .aiops/0026-shell-parser-gaps/review.md (rounds 13-20)
 created: 2026-12-12
+approved-by: zoujagger <ulrichjagger@gmail.com>
+approved-at: 2026-12-12T19:58:34Z
+approved-via: cli
+approved-sha256: 97e86b2a9827f48c26b2b2d697c5de40aae4c61d41633c222a64ce23944307ed
 ---
 
 # Intent: Close four of 0026's Known gaps under a two-round review limit
