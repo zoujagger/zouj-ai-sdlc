@@ -1552,6 +1552,37 @@ command line; S10's end-to-end probes read their payloads from files in the scra
     export class, isn't fixed: the next step names it in Known gaps and narrows the rows and the CHANGELOG to what the
     code holds. A regression S41 itself makes is undone, not named.
   - Covers: AC-1
+- [ ] **S42**: Docs only, under the stopping rule: round 17's two routes named and the sentences that over-claim
+  narrowed (R17-1 to R17-3); no change to `lib/` or `hooks/`.
+  - Files:
+    - `docs/architecture.md` (modify):
+      - The deletes row's device sentence says the `/proc`, `/dev/fd` and `/dev/std…` rule applies to redirect and
+        write targets (not to git porcelain paths read from `-C` or the cwd), and that the descriptor devices are exempt
+        while the command has no `<` or `<>` token the guard reads (a quoted `<`, a heredoc and a here-string `<<<`
+        open nothing; a `<` inside text a shell runs later isn't read: round 17's Known gaps).
+      - Known gaps: the lead's "what its review rounds 1 to 11 left in the 'Git commands' entry and the last eleven"
+        becomes "rounds 1 to 17" and "the entries below" (no count to keep in step).
+      - A "Left open by 0026's review round 17 (for 0027)" entry: R17-1 git porcelain paths under `git -C /proc/self/cwd`
+        or after `cd`/`pushd /proc/self/cwd` (`cd .aiops && git -C /proc/self/cwd rm config.json`, also `checkout`,
+        `clean`, `mv`, `add`): the guard resolves `/proc/self/cwd` in its own process and judges the paths against the
+        repo root; R17-2 a `<` inside text that `.`, `source` or `eval "$c"` runs (`. /dev/stdin <<<'exec 3<
+        ~/bin/tool'; echo x > /dev/fd/3`, `source <(echo '…')`, `read -r c <<<'…'; eval "$c"`).
+    - `CHANGELOG.md` (modify) `## [0.4.2]`: "no `<` or `<>` at all" becomes "no `<` or `<>` token (a quoted `<`, a
+      heredoc or `<<<` aside)"; the `/proc` sentence says "redirect and write targets"; git paths under
+      `/proc/self/cwd` and a `<` in text run later are named as Known gaps.
+    - `tests/test_guards.py` (modify) `test_round15_fixes`'s docstring: R15-4 is described as undone by S41 (any `<`
+      counts); no test logic changes.
+    - `tests/test_cli.py` (modify) `Docs.test_docs_describe_0026`: the round-17 Known-gaps entry names `git -C
+      /proc/self/cwd` and `. /dev/stdin <<<`; the Known-gaps lead doesn't say "rounds 1 to 11";
+      `Docs.test_changelog_has_the_release`: "no `<` or `<>` token" and not "no `<` or `<>` at all".
+  - Test first: the docs tests fail on the new words (a test-only commit), then the docs make them pass.
+  - Then: `make check`, `make validate`, `sdlc validate 0026`, results in the Deviation log; review round 18. **Rule
+    for round 18**, as for rounds 5 to 17: a finding also present on `main` or in an earlier round of 0026 and named
+    in Known gaps doesn't return the intent to execution; a regression, an AC not met as written, or a claim in the
+    docs the code doesn't hold does. If nothing of the latter kind is found, round 18 records PASS and writes
+    `pr.md`. **Stopping rule (kept):** another route of the descriptor or `/proc` class, or of the export class, is
+    named, not fixed.
+  - Covers: AC-1
 
 ## Risks
 | Risk | Likelihood | Impact | Mitigation |
