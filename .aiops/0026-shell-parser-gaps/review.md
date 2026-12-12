@@ -1,24 +1,105 @@
 ---
 id: 0026
 verdict: CHANGES_REQUESTED
-commit: 7ee606a73a4d58043be2882b98cce95af238a583
-score: 78/100
+commit: e46a913f319267381eb5857986032b67a7c67d52
+score: 93/100
 reviewers: verifier, code-reviewer, security-reviewer
 created: 2026-12-12
 ---
 
-# Review: Close the shell-parser gaps carried from the 0006 draft (round 16)
+# Review: Close the shell-parser gaps carried from the 0006 draft (round 17)
 
-<!-- State 5 PRE-REVIEW, round 16 (7ee606a: S40 on top of S1-S39). Written from the reports of three fresh-context
+<!-- State 5 PRE-REVIEW, round 17 (e46a913: S41 on top of S1-S40). Written from the reports of three fresh-context
      reviewer personas that did not write the code (verifier, code-reviewer, security-reviewer), each given only the
-     intent folder and main, and judged by plan S40's "Rule for round 16" and its stopping rule. The three were cut
-     off by a usage limit and resumed from where they stopped. Decisions are the real `engine.sh pre-bash`'s, through
-     the tests' harness or the hook, against HEAD, `git archive edad257` and (verifier, security-reviewer) `git archive
-     main`; the code-reviewer's main probe didn't run (main's tests lack the harness), so its main decisions are
-     inferred. All three confirmed R16-1's and R16-2's effects with bash on neutral files. Rounds 15 to 1 are kept
-     below. -->
+     intent folder and main, and judged by plan S41's "Rule for round 17" and its stopping rule. Decisions are the real
+     `engine.sh pre-bash`'s, against HEAD and `git archive` copies of 7ee606a, edad257 and main (the code-reviewer swept
+     297 commands across all four). The verifier and the code-reviewer recorded PASS; the security-reviewer recorded
+     PASS on security (21/25) and CHANGES_REQUESTED under the rule, for two docs claims. Its attempt to run F1's
+     commands for real was refused by the session's classifier, so F1's effect is stated from git's behaviour. Rounds 16
+     to 1 are kept below. -->
 
 ## Summary
+**No reviewer found a regression**: S41's one code change counts every `<`/`<>` token again, stricter than 7ee606a
+and deciding as edad257 does (it tokenizes the raw command where edad257 used the `$PWD`-substituted one, which can't
+make or lose a `<`); across 297 commands no command HEAD allows is blocked by 7ee606a, edad257 or main, and HEAD
+blocks 204 main allows. R16-1's forms are G-FAIL-05 in both repos; R16-2, R16-3 and `sed w` are named. `make check` at
+e46a913: 912 tests OK (577.0 s); `sdlc validate` and `make validate` pass; test-first is strict (b34b424 red, 23
+failures re-run by the verifier and the code-reviewer, then e46a913); every AC is met as written. The verifier and the
+code-reviewer find nothing that returns the intent.
+
+The security-reviewer found two routes of the descriptor and `/proc` class, both on main and under the stopping rule,
+where a docs sentence S40 and S41 wrote says more than the code holds: git's paths under `git -C /proc/self/cwd` or
+after `cd /proc/self/cwd` (R17-1), and a `<` inside text that `.`, `source` or `eval "$c"` runs (R17-2). The rule
+returns a docs claim the code doesn't hold; the stopping rule says the step names them. So the next step is docs only.
+
+**CHANGES_REQUESTED** (docs only), 93/100.
+
+## Spec conformance
+| AC | Verdict | Evidence (test, path:line) |
+|---|---|---|
+| AC-1 | ✅ met as written; "no decision laxer than main or an earlier round" holds again | `tests/test_guards.py` `Plumbing` :4628, `test_blocked_state_4` :4645; `HumanOnlyEveryRepo.test_symlink_command_writes_nothing_else` :1775, `test_round15_fixes` :1932, `test_round16_fixes` :1971 |
+| AC-2 | ✅ met as written | `HeadMoves` :3619, `HeadMovesRefs` :4384 |
+| AC-3 | ✅ met as written | `tests/test_shell_hooks.py` `EnvDumps` :3192; `tests/test_core.py` `test_env_dumps` :2192 |
+| AC-4 | ✅ met | `CaseFolding` :4500 |
+| AC-5 | ✅ met | `HumanOnlyEveryRepo` :1244, `test_blocked_without_aiops` :1284 |
+
+## Security
+Score 21/25 (security-reviewer), 22/25 (code-reviewer). No regression.
+
+MEDIUM:
+- **R17-1 git paths under `/proc/self/cwd` (security-reviewer), `lib/sdlc_engine/guards.py:1101-1115` (`_git_sub`
+  takes `-C /proc/self/cwd` as a path the guard resolves in its own process); `_dev_proc_target` (:3718) judges write
+  targets only; on main, at 7ee606a and edad257:** in the initialized repo `cd .aiops && git -C /proc/self/cwd rm
+  config.json`, `… checkout HEAD -- config.json`, `… clean -fdx`, `… mv`, `… add`, `cd .aiops && cd /proc/self/cwd &&
+  git rm config.json`, `pushd /proc/self/cwd`, `sh -c '…'`, `git -C /dev/fd/../../proc/self/cwd rm …` exit 0, where
+  `git -C .aiops rm config.json` is G-ART-08 (`--work-tree=/proc/self/cwd`, `GIT_WORK_TREE=` and a plain `rm` there are
+  G-FAIL-05). Against the deletes row's and the CHANGELOG's "any other target whose written form passes through …
+  `/proc/` … is G-FAIL-05 … never resolved in the guard's own process". Under the stopping rule.
+
+LOW:
+- **R17-2 a `<` inside text a shell runs later (security-reviewer), `_opens_fd_from_file` :3655 counts tokens; on
+  main:** `. /dev/stdin <<<'exec 3< ~/bin/tool'; echo x > /dev/fd/3`, `source <(echo 'exec 3< ~/bin/tool'); …`,
+  `read -r c <<<'exec 3< ~/bin/tool'; eval "$c"; …` exit 0 (the direct `eval 'exec 3< …'` is G-FAIL-05). Against the
+  CHANGELOG's "no `<` or `<>` at all". Under the stopping rule.
+- R17-3 docs wording (verifier, code-reviewer): "no `<` or `<>` at all" is also broader than the code the other way (a
+  quoted `<`, a heredoc and `<<<` pass, correctly); the Known-gaps lead still says "rounds 1 to 11 … the last eleven";
+  `test_round15_fixes`'s docstring still describes the filter S41 removed; the G-FAIL-05 message for `[[ 1 < 2 ]] &&
+  echo x > /dev/stderr` says a descriptor was opened and could suggest `>&2`; `for ((i=0; i<3; i++)); do … >
+  /dev/stderr; done` and `grep x < in.txt | tee /dev/stderr` are refused (covered by "any `<`", not given as examples).
+- `bash <<'E'⏎exec 3<~/bin/tool; echo x > /dev/fd/3⏎E` passes (code-reviewer): the threat model's `bash < file` class.
+
+Spec flags: "no decision laxer than main or an earlier round" **held**; `_git_sub`'s `-C` handling partly (R17-1, on
+main).
+
+## Plan conformance
+S1-S41 are ticked with Deviation-log rows (63). S41 matches its Steps; its Deviation row ("none") is accurate.
+
+## Test-first evidence
+S41: b34b424 (tests only) then e46a913, after the approval b28f447; re-run from `git archive b34b424`: 23 failures (15
+in `test_round16_fixes`, 6 in `test_round15_fixes`, the two docs tests), matching the `Red:` lines. `make check` at
+e46a913: 912 tests OK.
+
+## Score
+| Dimension | Weight | Score | Notes |
+|---|---|---|---|
+| Spec conformance | 40 | 38 | Every AC met; two docs sentences say more than the code (R17-1, R17-2) |
+| Security | 25 | 22 | No regression; R17-1 on main, under the stopping rule |
+| Test quality & test-first | 20 | 19 | Strict red then green, re-verified; one stale docstring |
+| Plan conformance | 10 | 10 | As planned |
+| Maintainability | 5 | 4 | Stale Known-gaps lead; the message wording |
+| **Total** | 100 | **93** | **CHANGES_REQUESTED** (docs only) |
+
+## Fixes requested
+Docs only, under the stopping rule (no code change):
+1. **R17-1, R17-2:** a "Left open by 0026's review round 17" entry naming git's paths under `-C /proc/…` or a cwd under
+   `/proc`, and a `<` inside text that `.`, `source` or `eval "$c"` runs; narrow the deletes row and the CHANGELOG to
+   redirect and write targets (not git porcelain paths) and to the `<`/`<>` tokens the guard reads.
+2. **R17-3:** "no `<` token" (a quoted `<`, heredocs and `<<<` aside); the Known-gaps lead ("rounds 1 to 17");
+   `test_round15_fixes`'s docstring.
+
+# Round 16 (7ee606a): CHANGES_REQUESTED, 78/100, answered by S41
+
+### Summary
 S40's planned forms hold: every probed spelling of R15-1 (`/dev//stdin`, `cd /dev && … > fd/3`, `/dev/fd/$fd`,
 `/proc/self/cwd`, `/proc/thread-self/cwd`, `pushd /dev/fd`, `tee`, `cp`, `dd` to `/dev/fd//3`, nested readings) is
 G-FAIL-05 in both repos; R15-2's gawk regression is fixed and logged; R15-3, R15-5 and gawk `@include` are named;
@@ -34,7 +115,7 @@ S40's stopping rule.
 
 **CHANGES_REQUESTED**, 78/100.
 
-## Spec conformance
+### Spec conformance
 | AC | Verdict | Evidence (test, path:line) |
 |---|---|---|
 | AC-1 | ⚠️ met for the listed forms; "no decision laxer than an earlier round" fails (R16-1) | `tests/test_guards.py` `Plumbing` :4592, `test_blocked_state_4` :4609; `HumanOnlyEveryRepo.test_symlink_command_writes_nothing_else` :1765, `test_round15_fixes` :1922 |
@@ -43,7 +124,7 @@ S40's stopping rule.
 | AC-4 | ✅ met | `CaseFolding` :4464 |
 | AC-5 | ✅ met | `HumanOnlyEveryRepo` :1244, `test_blocked_without_aiops` :1284 |
 
-## Security
+### Security
 Score 18/25 (security-reviewer), 15/25 (code-reviewer). One regression against edad257.
 
 HIGH:
@@ -76,16 +157,16 @@ LOW:
 
 Spec flags: "no decision laxer than main or an earlier round" **not held** (R16-1); the rest unchanged by S40.
 
-## Plan conformance
+### Plan conformance
 S1-S40 are ticked with Deviation-log rows (60). S40 matches its Steps but for R15-4: the plan said "the tokens between
 the brackets" and "an unquoted `#` that starts a word"; the code blanks raw text, not the keyword `[[` (R16-1).
 
-## Test-first evidence
+### Test-first evidence
 S40: e566979 (tests only) then 7ee606a, after the approval d0ecb8e; re-run from `git archive e566979`: 51 failures,
 matching the `Red:` lines. `make check` at 7ee606a: 911 tests OK. Missing negatives: R16-1's forms (`LT_ALLOWED` pins
 only the allowed side).
 
-## Score
+### Score
 | Dimension | Weight | Score | Notes |
 |---|---|---|---|
 | Spec conformance | 40 | 33 | AC-1's no-regression flag fails (R16-1); the `[[ ]]`/comment and "at any step" sentences are wrong |
@@ -95,7 +176,7 @@ only the allowed side).
 | Maintainability | 5 | 4 | Regex blanking beside the tokenizer |
 | **Total** | 100 | **78** | **CHANGES_REQUESTED** |
 
-## Fixes requested
+### Fixes requested
 1. **R16-1 (regression):** restore edad257's plain count (every `<` or `<>` token counts, comments too), test-first
    with the forms above as G-FAIL-05; state `[[ 1 < 2 ]]`, `(( 1 < 2 ))` and `# a < b` before a descriptor-device
    write as refusals in the CHANGELOG. (Or blank `[[`/`((` only in command position, with no comment skip.)
