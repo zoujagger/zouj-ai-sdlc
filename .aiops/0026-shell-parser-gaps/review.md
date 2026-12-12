@@ -1,22 +1,106 @@
 ---
 id: 0026
-verdict: CHANGES_REQUESTED
-commit: 1860e364b26df3b060fdb2d2c6b2ce2f6d357425
-score: 62/100
+verdict: PASS
+commit: 02e9c4192a16917276b93560c996dfb9727096ed
+score: 92/100
 reviewers: verifier, code-reviewer, security-reviewer
 created: 2026-12-12
 ---
 
-# Review: Close the shell-parser gaps carried from the 0006 draft (round 19)
+# Review: Close the shell-parser gaps carried from the 0006 draft (round 20)
 
-<!-- State 5 PRE-REVIEW, round 19 (1860e36: S43 on top of S1-S42). Written from the reports of three fresh-context
+<!-- State 5 PRE-REVIEW, round 20 (02e9c41: S44 on top of S1-S43). Written from the reports of three fresh-context
      reviewer personas that did not write the code (verifier, code-reviewer, security-reviewer), each given only the
-     intent folder and main, and judged by plan S43's "Rule for round 19" and its stopping rule. All three recorded
-     CHANGES_REQUESTED (FAIL on security). Decisions are each revision's own `engine.sh pre-bash` through
-     `tests/helpers.py` RepoCase, from `git archive` copies of HEAD, 6e80aa5, e46a913 and main, with a fake HOME; no probe
-     was refused. Rounds 18 to 1 are kept below. -->
+     intent folder and main, and judged by plan S44's "Rule for round 20" and its stopping rule. All three recorded
+     PASS. Decisions are each revision's own `engine.sh pre-bash` and guard-bash through `tests/helpers.py` RepoCase, or
+     its in-process `guards.check_bash`, from `git archive` copies of HEAD, 1860e36, 6e80aa5, e46a913 and main, with a
+     fake HOME. The three were cut off by the usage limit and resumed. Each saw one probe refused by the session's
+     permission system and didn't retry it. Rounds 19 to 1 are kept below. -->
 
 ## Summary
+S44 closes round 19's two regressions. The quote marker tracks quotes as shlex does, so the `$(…)` code mode is gone.
+Whenever a mark applies, the plain pre-S43 reading follows after a `RESET`, so the decision is the union of both. All
+three reviewers checked the union structurally:
+- `_mark_escapes(cmd, quoted_ops=False)` is 6e80aa5's text, byte for byte.
+- `RESET` resets only cwd, dirstack, assignments and links.
+- The state kept across readings (`written`, `opaque`, `refs_moved`, `exported_git`, `made`, …) only adds refusals.
+- `_check_command`'s only allow is its last line.
+- Every bound blocks.
+
+The evidence:
+- **Probes:** about 140 targeted probes across the revisions, and a 12,000-command differential fuzz (security-
+  reviewer). None found a command that main, 6e80aa5 or e46a913 refuse and HEAD allows.
+- **Round 19:** R19-1 and R19-2 are refused with their controls' rules, and R18-1 stays fixed.
+- **Trade-offs:** the four the CHANGELOG names are refused again, as at 6e80aa5.
+- **Checks:** `make check` at 02e9c41: 921 tests OK (613.0 s). `sdlc validate` and `make validate` pass.
+- **Test-first:** strict. da99642 is red (54 failures, re-run), then 02e9c41.
+
+Every AC is met as written. No docs claim fails.
+
+**PASS**, 92/100.
+
+## Spec conformance
+| AC | Verdict | Evidence (test, path:line) |
+|---|---|---|
+| AC-1 | ✅ met as written; R19-1, R19-2 and R18-1 refused with their controls' rules | `tests/test_guards.py` `Plumbing` :4841, `HumanOnlyEveryRepo.test_round19_fixes` :2087, `test_round18_fixes` :2024, `TokenizerRound18` :3457 |
+| AC-2 | ✅ met | `HeadMoves` :3832, `HeadMovesRefs` :4597 |
+| AC-3 | ✅ met (guard-bash's own lexer; dumps after `"$(…)"` refused) | `tests/test_shell_hooks.py` `EnvDumps` :3192; `tests/test_core.py` `test_env_dumps` :2192 |
+| AC-4 | ✅ met | `CaseFolding` :4713 |
+| AC-5 | ✅ met (`echo "$(echo ")")"; sdlc close 0001` is G-GATE-07 in both repos) | `HumanOnlyEveryRepo` :1244, `test_blocked_without_aiops` :1284 |
+
+## Security
+Score 24/25 (security-reviewer), 23/25 (code-reviewer). No regression, no CRITICAL or HIGH.
+
+LOW (none returns the intent):
+- **F-1 (code-reviewer): the extra reading also spends the shared 5 s deadline.** The CHANGELOG names only the 1 MiB
+  budget. A 2,000-segment `echo ";" > out.txt && …` (44 KB) is G-FAIL-03 at HEAD in the initialized repo, allowed at
+  6e80aa5. It fails closed.
+- **F-2 (code-reviewer): `_restore_quoted_ops` rewrites literal U+E000–U+E006 in a command as operator characters.**
+  The result is always inside one word and no decision changes; S43.
+- **F-3 (code-reviewer): the first reading's block wins, so a rule id can differ from 6e80aa5's.** `tar -xf x.tar '>'
+  -C ~/bin` is now G-TOOL-04, not G-FILE-06; it is still refused.
+- **Plan wording (verifier, security-reviewer):** round 18's Known-gaps entry keeps "S43 leaves that word's text
+  unchanged", where S44's plan said to drop it, and adds S44's clause. Both parts hold. The line runs past the wrap
+  width.
+
+INFO:
+- **The code mode's removal (security-reviewer).** `true && "$( '<' ` )" \; cp in.txt ~/bin/tool` was G-TOOL-04 at
+  1860e36 and is allowed at HEAD, as on main and at 6e80aa5. The old refusal came from the code mode misreading the
+  backtick; bash runs nothing (a syntax error, and `\;` is an argument).
+
+Not new (named, on main): writes inside a double-quoted `$(…)` (round 18's Known gaps), `watch '…'` (R11-2).
+
+Spec flags: "no decision laxer than main or an earlier round" **held**.
+
+## Plan conformance
+S1-S44 are ticked with Deviation-log rows (69). S44 matches its Steps. `guards.py` is unchanged, as the plan allowed.
+Both deviations are logged: the CHANGELOG trade-offs pinned after the red commit, and `test_cd_chain_is_bounded`
+halved under the shared budget.
+
+## Test-first evidence
+S44: da99642 (tests only) then 02e9c41, after the approval 8b83a77. The verifier re-ran the red commit: 54 failures
+(`test_round19_fixes` 36, `test_round18_fixes` 12, `TokenizerRound18` 4, the docs tests 2). Green: `make check` at
+02e9c41 has 921 tests OK.
+
+## Score
+| Dimension | Weight | Score | Notes |
+|---|---|---|---|
+| Spec conformance | 40 | 38 | Every AC met; R19-1 and R19-2 closed; no laxer form found |
+| Security | 25 | 23 | The union holds structurally, by probe and by fuzz; F-1 to F-3 LOW |
+| Test quality & test-first | 20 | 18 | Strict red then green, re-run; one bound test halved (logged) |
+| Plan conformance | 10 | 9 | As planned; both deviations logged; the Known-gaps wording varies from the plan |
+| Maintainability | 5 | 4 | A small change; a command holding a quoted operator costs two readings |
+| **Total** | 100 | **92** | **PASS** |
+
+## Follow-ups (not blocking, for 0027)
+- F-1: name the shared 5 s deadline beside the 1 MiB budget in the CHANGELOG.
+- F-2: a docstring note on private-use characters.
+- F-3: pin rule ids for more of the doubled-reading forms.
+- Read the commands of a double-quoted `$(…)` (round 18's Known gaps).
+
+# Round 19 (1860e36): CHANGES_REQUESTED, 62/100, answered by S44
+
+### Summary
 S43 fixes what it was asked to: `echo '>' > ~/bin/tool` and the gated quoted forms get the unquoted form's rule, a lone
 quoted `<` is a word, and the double-quoted `$(…)` deviation is accurate. `make check` at 1860e36: 917 tests OK (571.7
 s); test-first is strict (b989bce red, 43 failures re-run, then 1860e36).
@@ -36,7 +120,7 @@ The docs' new claims (the "Static shell parsing" row, the CHANGELOG bullet) don'
 
 **CHANGES_REQUESTED**, 62/100.
 
-## Spec conformance
+### Spec conformance
 | AC | Verdict | Evidence (test, path:line) |
 |---|---|---|
 | AC-1 | ❌ the tests pass, but redirects, deletes and plumbing after a nested `")"` or in an `eval` join aren't judged (R19-1, R19-2, regressions) | `tests/test_guards.py` `Plumbing` :4744, `test_blocked_state_4` :4761, `test_round18_fixes` :2018 |
@@ -45,7 +129,7 @@ The docs' new claims (the "Static shell parsing" row, the CHANGELOG bullet) don'
 | AC-4 | ⚠️ the tests pass; R19-1 skips the folded targets too | `CaseFolding` :4616 |
 | AC-5 | ✅ met (`echo "$(echo ")")"; sdlc close 0001` is G-GATE-07) | `HumanOnlyEveryRepo` :1244, `test_blocked_without_aiops` :1284 |
 
-## Security
+### Security
 Score 14/25 (security-reviewer), 10/25 (code-reviewer).
 
 HIGH:
@@ -67,15 +151,15 @@ LOW:
 
 Spec flags: "no decision laxer than main or an earlier round" **not held** (R19-1, R19-2).
 
-## Plan conformance
+### Plan conformance
 S1-S43 are ticked with Deviation-log rows (67). S43's files match; its `$(…)` deviation is accurate; `guards.py` was
 left unchanged though `_nested_command`'s joins needed a change (R19-2), which the plan anticipated.
 
-## Test-first evidence
+### Test-first evidence
 S43: b989bce (tests only, 43 failures re-run by the verifier) then 1860e36, after the approval 4153f11. No test covered
 a `"$(…)"` with nested quotes followed by a real operator, or an `eval`/`watch`/`parallel` join.
 
-## Score
+### Score
 | Dimension | Weight | Score | Notes |
 |---|---|---|---|
 | Spec conformance | 40 | 28 | AC-1 not held: R19-1, R19-2 |
@@ -85,7 +169,7 @@ a `"$(…)"` with nested quotes followed by a real operator, or an `eval`/`watch
 | Maintainability | 5 | 4 | A replaced reading where the tokenizer's rule is an added one |
 | **Total** | 100 | **62** | **CHANGES_REQUESTED** |
 
-## Fixes requested
+### Fixes requested
 1. **R19-1, R19-2 (code, test-first):** the marked reading must never be the only one: whenever a mark was applied,
    `tokenize` also returns the unmarked reading after a `RESET` (the tokenizer's own rule, "an extra reading, never a
    replacement"), so no quoting state the marker misjudges is laxer than 6e80aa5; and the code mode goes (mark what
