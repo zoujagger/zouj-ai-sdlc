@@ -176,6 +176,7 @@ flowchart LR
   corpus and `make evals` on CI.
 
 ## Open questions
-- [ ] AC-3's `GIT_DIR=$HOME/bin git init` row: is refusing every prefix `GIT_DIR=<dir>` that the guard reads as a
-  written directory acceptable, including `GIT_DIR=.git git log -1` (the S39 trade-off), or should R-3 judge
-  `GIT_DIR=` only on git subcommands that write? Proposed: every prefix, consistent with S39. (zoujagger)
+- [x] AC-3's `GIT_DIR=` rows: **every prefix `GIT_DIR=<dir>` is a written directory**, `GIT_DIR=.git git log -1`
+  included, consistent with `export GIT_DIR=` since 0026 S39 (zoujagger, 2026-12-12). Also confirmed: R-7's
+  regression-revert exception, the accepted rule propagation under `find -exec` and `<(…)`, and the residuals named
+  for 0028, as written.
