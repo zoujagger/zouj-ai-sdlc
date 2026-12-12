@@ -2111,6 +2111,10 @@ class HumanOnlyEveryRepo(RepoCase):
                 same_rule(cmd, control, session)
         for cmd, control in self.R19_1_GATED + self.R19_2_GATED + self.QUOTED_OP_GATED:
             same_rule(cmd, control, self.root)
+        # the CHANGELOG's trade-offs: refused again through the plain reading, as at 6e80aa5 (none writes in bash)
+        for session in (self.root, self.plain):
+            for cmd in ("echo x \\| tee ~/bin/tool", "trap 'echo x' '>' ~/bin/tool", "bash -c 'echo x' '>' ~/bin/tool"):
+                same_rule(cmd, "echo x > ~/bin/tool", session)
 
 
 class ProtectedTree(RepoCase):
@@ -5819,8 +5823,12 @@ class ExpansionBound(RepoCase):
         said = self.decide(f"{big}; " + "echo $b; " * 40 + "true")
         self.assertIn("[G-FAIL-03]", said)
         self.assertIn("1 MiB of substituted variables per call", said)
-        said = self.decide(f"{big}; " + "bash -c 'echo $b; " * 1 + "'; " + "echo $b; " * 20 + "true")
+        # 0026 S44: the quoted `;` adds the plain reading, which draws on the same 1 MiB per call, so the form under
+        # the cap is half as long as before (32 KiB x 11 a reading); 20 echoes now block (stricter, fail-closed)
+        said = self.decide(f"{big}; " + "bash -c 'echo $b; " * 1 + "'; " + "echo $b; " * 10 + "true")
         self.assertEqual(said, "")
+        said = self.decide(f"{big}; " + "bash -c 'echo $b; " * 1 + "'; " + "echo $b; " * 20 + "true")
+        self.assertIn("1 MiB of substituted variables per call", said)
 
     def test_dir_rels_pass_reads_the_deadline(self):
         """0025 S14 (review round 2): the `dir_rels` pass reads the deadline per judged target."""

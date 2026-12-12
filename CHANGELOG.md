@@ -169,8 +169,8 @@ filesystem folding beyond `casefold()`) is listed in the Known gaps of `docs/arc
     err.log` and `ln -s x q && chmod +x q`; only the standard devices are exempt from the write checks, so `echo x >
     /dev/..$HOME/bin/zz` is `G-TOOL-04` (S38): `/dev/null` and `/dev/tty` always, `/dev/stdin`, `/dev/stdout`,
     `/dev/stderr` and `/dev/fd/N`, written exactly so, only while the command has no `<` or `<>` token (a `<` in quotes
-    or after a backslash is a word, S43; a heredoc or `<<<` aside; in `[[ ]]`, `(( ))` and comments too, S41), since the
-    device reopens the file it opened (`exec 3< ~/bin/tool; echo x > /dev/fd/3` is `G-FAIL-05`, and so are the
+    or after a backslash counts too, S44; a heredoc or `<<<` aside; in `[[ ]]`, `(( ))` and comments too, S41), since
+    the device reopens the file it opened (`exec 3< ~/bin/tool; echo x > /dev/fd/3` is `G-FAIL-05`, and so are the
     trade-offs `sort < in.txt > /dev/stdout`, `while read -r l; do echo "$l" > /dev/stderr; done < in.txt` and `[[ 1 < 2
     ]] && echo x > /dev/stderr`: write to the file by name), and any other redirect or write target whose written form
     goes through `/dev/fd`, `/dev/std…` or `/proc/`, read lexically and folded (`/dev//stdin`, `cd /dev && echo x >
@@ -204,12 +204,17 @@ filesystem folding beyond `casefold()`) is listed in the Known gaps of `docs/arc
     (`git commit -m 'GIT_CONFIG_COUNT=2 was the bug'`); and review round 6's two dump-scan forms, also in every
     earlier round (`x=$(true) export -p`, `echo a\\⏎set`), and review round 7's `ln -S -s` (an `ln` value read as
     `-s`, also on main).
-- **A quoted or escaped operator character is a word** (S43, review round 18; also on main): the shell tokenizer
-  read `'>'`, `"<>"` or `\>` as the operator itself, so a quoted operator word before a real redirect hid its target
-  from every write check (`echo '>' > ~/bin/tool` passed where `echo x > ~/bin/tool` is `G-TOOL-04`, and so did
-  `.aiops/`, `.git/hooks` and `.claude/settings.json` targets in state 4). Such a word is now `\>`, never `>`, and the
-  real redirect is judged; a lone quoted `<` no longer counts as a descriptor opener (`echo '<' > /dev/stdout`
-  passes). The commands of a double-quoted `$(…)` are still not read (Known gaps).
+- **A quoted or escaped operator character is a word** (S43, review round 18; also on main): the shell tokenizer read
+  `'>'`, `"<>"` or `\>` as the operator itself, so a quoted operator word before a real redirect hid its target from
+  every write check (`echo '>' > ~/bin/tool` passed where `echo x > ~/bin/tool` is `G-TOOL-04`, and so did `.aiops/`,
+  `.git/hooks` and `.claude/settings.json` targets in state 4). A command holding one is now read both ways (S43, S44):
+  with the word as `\>`, so the real redirect is judged, and, in an extra reading, as before, so the decision is the
+  union and never laxer than 0.4.1 (a first version that read it one way only hid every operator after a `"$(…)"`
+  holding a nested `")"`, and a quoted operator handed to `eval`, `watch` or `parallel`: review round 19). The extra
+  reading keeps these fail-closed refusals: `echo '<' > /dev/stdout` (a quoted `<` still counts as a descriptor opener),
+  `echo x \| tee ~/bin/tool`, `trap 'echo x' '>' ~/bin/tool` and `bash -c 'echo x' '>' ~/bin/tool`, none of which writes
+  in bash; and the extra reading draws on the same 1 MiB of substituted variables per call (`G-FAIL-03`), so such a
+  command holds half as much. The commands of a double-quoted `$(…)` are still not read (Known gaps).
 - Docs: `docs/architecture.md` (the threat model and Known gaps), CLAUDE.md rule 3, `defaults/rules` and
   `defaults/rules.md` (G-GATE-06 and G-ENV-02 are staged `every-repo`), `docs/install.md`, and ADRs 0004 and 0005
   (Accepted) say what changed and what stays open.
