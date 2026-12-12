@@ -11,6 +11,7 @@ Rules (only in repos initialized with `.aiops/`):
 import bisect
 import contextvars
 import fnmatch
+import itertools
 import os
 import posixpath
 import re
@@ -3844,6 +3845,10 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                 extra_targets.append(w.split("=", 1)[1] + "/")
             if w.startswith(("GIT_WORK_TREE=", "GIT_DIR=")):
                 git_dirs.append(w.split("=", 1)[1])  # writes, for the symlink-command rule (0026 S38, R13-1)
+            if w.startswith("GIT_INDEX_FILE="):  # where git writes its index (0027 S3, R14-4)
+                extra_targets.append(w.split("=", 1)[1])
+            if w.startswith("GIT_DIR="):  # a written directory, as an exported one is since 0026 S39 (0027 S3)
+                extra_targets.append(w.split("=", 1)[1] + "/")
         bare = [w for w in (words[1:] if words[:1] and words[0] in DECLARERS else words) if not w.startswith("-")]
         if bare and not redirs and all(ASSIGN_RE.match(w) for w in bare):  # `d=.aiops; rm -rf $d`
             assigned.update(w.split("=", 1) for w in bare)
@@ -3854,7 +3859,31 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
             ):
                 exported_git += [w.split("=", 1)[1] for w in bare if w.startswith(("GIT_WORK_TREE=", "GIT_DIR="))]
             continue
+        prefix_trees = [
+            w.split("=", 1)[1]
+            for w in itertools.takewhile(lambda w: ASSIGN_RE.match(w), words)
+            if w.startswith("GIT_WORK_TREE=")
+        ]
         words = _strip_prefix(words)
+        if prefix_trees and words and Path(words[0]).name == "git":  # pathspecs under the work tree given: also
+            if depth >= 3:  # read as `git -C <dir> …`, an extra reading (0027 S3, R13-7)
+                return _block("G-BASH-01", "nested shells are too deep to inspect.", "run the command directly.")
+            for tree in prefix_trees:
+                msg = _check_command(
+                    join_tokens(["git", "-C", tree] + words[1:]),
+                    cwd,
+                    root,
+                    locked,
+                    reason,
+                    st,
+                    on_main,
+                    depth + 1,
+                    gates,
+                    links=links,
+                    made=made,
+                )
+                if msg:
+                    return msg
         if exported_git and words and Path(words[0]).name == "git":  # as if they were its prefix (0026 S39)
             git_dirs += exported_git
             extra_targets += [v + "/" for v in exported_git]

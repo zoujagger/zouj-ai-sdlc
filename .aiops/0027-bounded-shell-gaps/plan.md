@@ -62,7 +62,7 @@ cwd-outside-the-work-tree case named for 0028; an S6 fix step, if round 1 needs 
     + 1 from the segment's cwd, beside the segment's own reading).
   - Test first: AC-2's four refused rows exit 0 at 4ff515b; the helper doesn't exist.
   - Covers: AC-2
-- [ ] **S3**: Judge `GIT_WORK_TREE=`, `GIT_INDEX_FILE=` and a prefix `GIT_DIR=` on a git command (R-3).
+- [x] **S3**: Judge `GIT_WORK_TREE=`, `GIT_INDEX_FILE=` and a prefix `GIT_DIR=` on a git command (R-3).
   - Files: `tests/test_guards.py` (modify: `HumanOnlyEveryRepo.test_0027_git_directories`, AC-3's table);
     `lib/sdlc_engine/guards.py` (modify, the prefix loop: `GIT_WORK_TREE=<dir>` on a git command adds a check of
     `git -C <dir> <args>` at depth + 1; `GIT_INDEX_FILE=<path>` adds `<path>` and `GIT_DIR=<dir>` adds `<dir>/` to
@@ -122,3 +122,6 @@ cwd-outside-the-work-tree case named for 0028; an S6 fix step, if round 1 needs 
 | 2026-12-12 | S2 | The guard checks one extra reading per reading of the command, with each `<(`/`>(` and its matching `)` read as `;` (`shell.flatten_substitutions`, `shell.join_tokens`), not each inner list on its own; `process_substitutions` stays as the tested helper of the inner lists | `scoped_segments` splits a segment at the substitution's `)`, so a per-segment check reads garbled words; the flattened text keeps the commands before the substitution, so it is judged from their cwd, as R-2 says | this commit |
 | 2026-12-12 | S2 | `shell.proc_cwd_text` (S4's pure helper) lands in this commit, unused until S4 | written with S4's red test; S4 wires it | this commit |
 | 2026-12-12 | S2 (Then) | `make check`: every test but S3's and S4's committed red ones passes (10 subtests, `test_0027_git_directories`, `test_0027_proc_self_cwd`) | their greens follow | this commit |
+| 2026-12-12 | S3 | AC-3's row `GIT_WORK_TREE=.aiops git rm --cached config.json` (control `git rm --cached .aiops/config.json`) is `GIT_WORK_TREE=.github git rm --cached workflows/aiops-gates.yml` (control `git rm --cached .github/workflows/aiops-gates.yml`) | at 4ff515b the `.aiops` row was already refused, with G-ART-05 (`.aiops/` itself is a write target) where its control gets G-ART-08; the `.github` row exits 0 there and its control is refused | 7a3e13a |
+| 2026-12-12 | S3 | The `git -C <dir>` reading takes only the leading `GIT_WORK_TREE=` assignments of the segment (before its command word), joined back with `shell.join_tokens` | a `GIT_WORK_TREE=` word after the command word is an argument, not git's environment; the existing `extra_targets` reading of any such word is kept | this commit |
+| 2026-12-12 | S3 (Then) | `make check`: every test but S4's committed red one passes (4 subtests, `test_0027_proc_self_cwd`); the 911-call corpus unchanged | S4's green follows | this commit |
