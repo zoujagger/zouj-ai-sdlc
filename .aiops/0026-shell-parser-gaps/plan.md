@@ -1509,6 +1509,49 @@ command line; S10's end-to-end probes read their payloads from files in the scra
     the export class, the next step doesn't fix it: it names the whole class in Known gaps and narrows the rows and
     the CHANGELOG to what the code holds.
   - Covers: AC-1
+- [ ] **S41**: Every `<` counts again (R16-1, undoing S40's filter), and the descriptor and `/proc` class named
+  (R16-2, under S40's stopping rule); no new route of the class is fixed.
+  - Files:
+    - `tests/test_guards.py` (modify) `HumanOnlyEveryRepo.test_round16_fixes`, `Procedure:` checked on each block; the
+      guard is only asked for its decision, nothing is run; a fake HOME holds `bin/tool`:
+      - `LT_HIDDEN` (R16-1), `G-FAIL-05` ("reopens") in both repos: `echo evil [[ < $HOME/bin/tool ]] > /dev/stdin`,
+        `cat [[ < ~/bin/tool ]] > /dev/stdin`, `echo a[[ 3< $HOME/bin/tool b]] > /dev/fd/3`, `echo [[; exec 3<
+        ~/bin/tool; echo ]]; echo x > /dev/fd/3`, `true [[ && exec 3< ~/bin/tool && true ]] && echo x > /dev/fd/3`,
+        `echo ${a:-((}; exec 3< ~/bin/tool; echo ${a:-))}; echo x > /dev/fd/3`, `echo ${x:-a # } 3< $HOME/bin/tool >
+        /dev/fd/3`; in the initialized repo `cat [[ < .aiops/config.json ]] > /dev/stdin`.
+      - S40's `LT_ALLOWED` becomes `LT_REFUSED`, `G-FAIL-05` in both repos (the trade-off, stated in the CHANGELOG):
+        `[[ 1 < 2 ]] && echo x > /dev/stderr`, `(( 1 < 2 )) && echo x > /dev/stderr`, `echo x > /dev/stderr # a < b`;
+        `cat /proc/self/status` moves to the allowed forms, which stay allowed (`FD_ALLOWED`, and `[[ 1 < 2 ]] && echo
+        x > out.txt`, `(( 1 < 2 )) && echo x`, which write no descriptor device).
+    - `lib/sdlc_engine/guards.py` (modify): `_opens_fd_from_file` returns to edad257's reading: any `<` or `<>` token
+      of the command's tokens, in any reading, counts (no `[[ ]]`/`(( ))` blanking, no comment skip); `ARITH_RE` and
+      `DBRACKET_RE` are removed. Nothing else changes; `_dev_proc_target` stays as S40 made it.
+    - `docs/architecture.md` (modify): the deletes row's device sentence drops "not in `[[ ]]`, `(( ))` or a comment"
+      and says the target is read lexically as written (joined to the tracked cwd, `//`, `.`, `..` folded), so "at any
+      step" and "never resolved in the guard's own process" hold only for that written form. Known gaps, a "Left open
+      by 0026's review round 16 (for 0027)" entry naming the descriptor and `/proc` class as a whole: a target that
+      reaches `/dev/fd`, `/dev/std…` or `/proc` by a route its written form doesn't show (a link made by an earlier
+      command, `ln -s /proc/self/fd pfd` then `exec 3< ~/bin/tool; echo x > pfd/3`; a cwd the guard can't know after
+      `cd $(…)`, R5-3; a descriptor a program opens or writes, `flock f`, `sed -n w/dev/fd/3`, R15-5); and R16-3, `~-`
+      in a target (`echo x > ~-/y`) blocks with `G-FAIL-01` (fail-closed).
+    - `CHANGELOG.md` (modify) `## [0.4.2]`: "(outside `[[ ]]`, `(( ))` and comments)" goes; the trade-off adds `[[ 1
+      < 2 ]] && echo x > /dev/stderr` and a `<` in a comment (any `<` in the command counts) and says the descriptor
+      targets are read as written; links into `/dev/fd` or `/proc` made earlier are named as a Known gap.
+    - `.aiops/0026-shell-parser-gaps/plan.md` (modify) a Deviation-log row records that S40's R15-4 filter worked on
+      raw text, not on the keyword `[[` the plan named, and was laxer than edad257 (R16-1).
+    - `tests/test_cli.py` (modify) `Docs.test_docs_describe_0026`: the round-16 Known-gaps entry names `pfd`, `sed -n
+      w/dev/fd/3`, `~-`; the deletes row doesn't say "not in `[[ ]]`"; `Docs.test_changelog_has_the_release`: `[[ 1 < 2
+      ]] && echo x > /dev/stderr`, and not "outside `[[ ]]`".
+  - Test first: `LT_HIDDEN`, `LT_REFUSED` and the docs tests fail (exit 0 at 7ee606a, or lack the words); the allowed
+    forms pass.
+  - Then: `make check`, `make validate`, `sdlc validate 0026`, results in the Deviation log; review round 17. **Rule
+    for round 17**, as for rounds 5 to 16: a finding also present on `main` or in an earlier round of 0026 and named
+    in Known gaps doesn't return the intent to execution; a regression, an AC not met as written, or a claim in the
+    docs the code doesn't hold does. If nothing of the latter kind is found, round 17 records PASS and writes
+    `pr.md`. **Stopping rule (S40's, kept):** another spelling or route of the descriptor or `/proc` class, or of the
+    export class, isn't fixed: the next step names it in Known gaps and narrows the rows and the CHANGELOG to what the
+    code holds. A regression S41 itself makes is undone, not named.
+  - Covers: AC-1
 
 ## Risks
 | Risk | Likelihood | Impact | Mitigation |
