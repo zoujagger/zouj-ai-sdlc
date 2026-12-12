@@ -1,9 +1,13 @@
 ---
 id: 0027
 title: Close four of 0026's Known gaps under a two-round review limit
-status: Draft          # Draft → Approved (human types `Plan Approved 0027`: unlocks code)
+status: Approved
 spec: ./spec.md
 created: 2026-12-12
+approved-by: zoujagger <ulrichjagger@gmail.com>
+approved-at: 2026-12-12T20:16:48Z
+approved-via: cli
+approved-sha256: 1804bd74a49c13328e6d5dd457a8e903c5444c9f85be069b6aaab10af3376053
 ---
 
 # Plan: Close four of 0026's Known gaps under a two-round review limit
