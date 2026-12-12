@@ -1544,6 +1544,8 @@ class Docs(unittest.TestCase):
             self.assertIn(piece, entry("Left open by 0026's review round 17"), piece)
         self.assertNotIn("rounds 1 to 11", " ".join(arch.split()))  # 0026 S42: the Known-gaps lead
         self.assertIn("a quoted or escaped operator character is a word", " ".join(arch.split()))  # 0026 S43
+        self.assertIn("read both ways", " ".join(arch.split()))  # 0026 S44
+        self.assertNotIn("`echo '<' > /dev/stdout` passes", " ".join(arch.split()))
         self.assertIn("- **Left open by 0026's review round 18** (for 0027)", known)
         self.assertIn('echo "$(echo x > ~/bin/tool)"', entry("Left open by 0026's review round 18"))
         self.assertNotIn("a quoted `<`, a heredoc", " ".join(arch.split()))
@@ -1674,6 +1676,8 @@ class Docs(unittest.TestCase):
         self.assertIn("no `<` or `<>` token", " ".join(section.split()))  # 0026 S42 (R17-3)
         self.assertNotIn("no `<` or `<>` at all", " ".join(section.split()))
         self.assertIn("echo '>' > ~/bin/tool", " ".join(section.split()))  # 0026 S43 (R18-1)
+        self.assertIn("echo x \\| tee ~/bin/tool", " ".join(section.split()))  # 0026 S44: the trade-offs
+        self.assertNotIn("`echo '<' > /dev/stdout` passes", " ".join(section.split()))
         self.assertNotIn("a quoted `<`, a heredoc", " ".join(section.split()))
         for piece in ("sort < in.txt > /dev/stdout", "GIT_WORK_TREE=x fix", "done < in.txt", "export GIT_DIR=.git"):
             self.assertIn(piece, section, piece)

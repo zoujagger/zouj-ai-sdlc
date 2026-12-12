@@ -2012,7 +2012,7 @@ class HumanOnlyEveryRepo(RepoCase):
         ("echo '>' > .git/hooks/pre-commit", "echo x > .git/hooks/pre-commit"),
         ("echo '>' > .claude/settings.json", "echo x > .claude/settings.json"),
     )
-    QUOTED_LT_ALLOWED = (  # R18-2: a `<` in quotes or after a backslash is a word, not a `<` token
+    QUOTED_LT = (  # R18-2 (S43), refused again by S44: the plain reading keeps a quoted `<` as a `<` token
         "echo '<' > /dev/stdout",
         'echo "<" > /dev/stderr',
         "echo \\< > /dev/stderr",
@@ -2045,11 +2045,71 @@ class HumanOnlyEveryRepo(RepoCase):
         for session in (self.root, self.plain):
             for cmd, control in self.QUOTED_OP_BOTH:
                 same_rule(cmd, control, session)
-            for cmd in self.QUOTED_LT_ALLOWED:
+            for cmd in self.QUOTED_LT:  # 0026 S44: G-FAIL-05 again, as at 6e80aa5 (the CHANGELOG's trade-off)
                 with self.subTest(cmd=cmd, session=session.name):
                     r = self.engine(cmd, session)
-                    self.assertEqual(r.returncode, 0, f"{cmd}: {r.stderr}")
+                    self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
+                    self.assertIn("[G-FAIL-05]", r.stderr, cmd)
         for cmd, control in self.QUOTED_OP_GATED:
+            same_rule(cmd, control, self.root)
+
+    # 0026 S44 (review round 19): (form, its unquoted control); each was refused at 6e80aa5 with the control's rule
+    R19_1_BOTH = (
+        ('echo "$(echo ")")"; echo x > ~/bin/tool', "echo x > ~/bin/tool"),
+        ('echo "$(sed "s/)//" in.txt)"; echo x > ~/bin/tool', "echo x > ~/bin/tool"),
+        ('echo "$(echo "a)")"; echo x > ~/bin/tool', "echo x > ~/bin/tool"),
+        ('x="$(printf "%s)" a)"; echo x > ~/bin/tool', "echo x > ~/bin/tool"),
+        ('echo "$(echo ")")" > ~/bin/tool', "echo x > ~/bin/tool"),
+        ('echo "$(echo "x" ")")" > ~/bin/tool', "echo x > ~/bin/tool"),
+        ('git commit -m "$(printf "fix: smile :)")" && echo x > ~/bin/tool', "echo x > ~/bin/tool"),
+        ('echo "$(echo ")")"; cp in.txt ~/bin/tool', "cp in.txt ~/bin/tool"),
+        ('echo "$(echo "$(echo ")")")"; echo x > ~/bin/tool', "echo x > ~/bin/tool"),
+        (
+            'echo "$(echo ")")"; exec 3< ~/bin/tool; echo x > /dev/fd/3',
+            "exec 3< ~/bin/tool; echo x > /dev/fd/3",
+        ),
+    )
+    R19_1_GATED = (
+        ('echo "$(echo ")")"; echo x > .aiops/config.json', "echo x > .aiops/config.json"),
+        ('echo "$(echo ")")" && rm -rf .aiops/0001-csv-export', "rm -rf .aiops/0001-csv-export"),
+        ('echo "$(echo ")")"; git checkout HEAD -- .aiops/config.json', "git checkout HEAD -- .aiops/config.json"),
+    )
+    R19_2_BOTH = (
+        ("eval true ';' echo x '>' ~/bin/tool", "echo x > ~/bin/tool"),
+        ("watch -n1 true ';' echo x '>' ~/bin/tool", "echo x > ~/bin/tool"),
+        ("eval echo x '>' ~/bin/tool", "echo x > ~/bin/tool"),
+        ('eval "echo x" ">" ~/bin/tool', "echo x > ~/bin/tool"),
+        ("parallel echo x '>' ~/bin/tool ::: a", "echo x > ~/bin/tool"),
+        ("eval echo x '>' /proc/self/cwd/x", "echo x > /proc/self/cwd/x"),
+    )
+    R19_2_GATED = (("eval 'echo x' '>' .aiops/config.json", "echo x > .aiops/config.json"),)
+
+    def test_round19_fixes(self):
+        """0026 S44 (review round 19, R19-1, R19-2): the plain reading follows the marked one, so a form after a
+        `"$(…)"` with a nested `)`, and a quoted operator in a word `eval`, `watch` or `parallel` joins, get the rule
+        their unquoted control gets. S43's quoted forms stay refused. The guard is only asked."""
+        import shutil
+
+        home = self.root.parent / f"{self.root.name}.home"
+        self.addCleanup(shutil.rmtree, home, True)
+        (home / "bin").mkdir(parents=True)
+        (home / "bin" / "tool").write_text("a\n")
+        self.env = {**self.env, "HOME": str(home)}
+
+        def same_rule(cmd, control, session):
+            with self.subTest(cmd=cmd, session=session.name):
+                c = self.engine(control, session)
+                self.assertEqual(c.returncode, 2, f"control {control}: {c.stderr}")
+                rid = re.search(r"\[(G-[A-Z]+-\d+)\]", c.stderr).group(1)
+                r = self.engine(cmd, session)
+                self.assertEqual(r.returncode, 2, f"{cmd}: {r.stderr}")
+                self.assertIn(f"[{rid}]", r.stderr, cmd)
+                self.assertIn("Procedure:", r.stderr, cmd)
+
+        for session in (self.root, self.plain):
+            for cmd, control in self.R19_1_BOTH + self.R19_2_BOTH + self.QUOTED_OP_BOTH:
+                same_rule(cmd, control, session)
+        for cmd, control in self.R19_1_GATED + self.R19_2_GATED + self.QUOTED_OP_GATED:
             same_rule(cmd, control, self.root)
 
 
@@ -3396,9 +3456,11 @@ class TokenizerRound18(unittest.TestCase):
     keeps its text."""
 
     def tok(self, cmd):
+        """The marked (first) reading: the tokens before the first RESET (0026 S44 adds the plain reading after one)."""
         from sdlc_engine import shell
 
-        return shell.tokenize(cmd)
+        toks = shell.tokenize(cmd)
+        return toks[: toks.index(shell.RESET)] if shell.RESET in toks else toks
 
     def test_operator_words(self):
         for cmd, want in [
@@ -3432,6 +3494,37 @@ class TokenizerRound18(unittest.TestCase):
         ]:
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.tok(cmd), want)
+
+    def readings(self, cmd):
+        from sdlc_engine import shell
+
+        out = [[]]
+        for t in shell.tokenize(cmd):
+            out.append([]) if t == shell.RESET else out[-1].append(t)
+        return out
+
+    def test_plain_reading_follows(self):
+        """0026 S44 (R19-1): whenever a mark was applied, the plain (pre-S43) reading follows after a RESET, so a
+        quoting state the marker misjudges can't hide an operator; a command with nothing marked is one reading."""
+        for cmd in ("echo '>' > t", "echo \"$(echo \")\")\"; echo x > t", "eval true ';' echo x '>' t"):
+            with self.subTest(cmd=cmd):
+                plain = self.readings(cmd)[-1]
+                self.assertIn(">", plain)
+                self.assertEqual(plain[plain.index(">") :][-2:], [">", "t"])
+        self.assertIn(";", self.readings("echo \"$(echo \")\")\"; echo x > t")[-1])
+        self.assertEqual(self.readings("echo x > t; ls"), [["echo", "x", ">", "t", ";", "ls"]])
+
+    def test_no_code_mode(self):
+        """0026 S44: only what shlex reads as quoted is marked; after `"$(echo ")")"` the real `;` and `>` stay
+        operators in the first reading too."""
+        first = self.tok("echo \"$(echo \")\")\"; echo x > t")
+        self.assertIn(">", first)
+        self.assertNotIn("\\>", first)
+
+    def test_comment_reading_keeps_the_redirect(self):
+        """A comment's second reading: some reading keeps the real `>` (0026 S44; R19's LOW)."""
+        rs = self.readings("echo x # it's\necho y > t")
+        self.assertTrue(any(r[-2:] == [">", "t"] for r in rs), rs)
 
     def test_substitutions_unchanged(self):
         """An unquoted `$(…)` keeps its operators; a double-quoted one stays one word whose text S43 doesn't change
