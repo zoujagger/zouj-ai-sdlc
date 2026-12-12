@@ -69,7 +69,7 @@ cwd-outside-the-work-tree case named for 0028; an S6 fix step, if round 1 needs 
     `extra_targets`; the existing `git_dirs` handling is kept).
   - Test first: AC-3's four refused rows exit 0 at 4ff515b; the two allowed rows pass.
   - Covers: AC-3
-- [ ] **S4**: Judge git porcelain paths under `/proc/self/cwd` against the shell's cwd (R-4).
+- [x] **S4**: Judge git porcelain paths under `/proc/self/cwd` against the shell's cwd (R-4).
   - Files: `tests/test_guards.py` (modify: `HumanOnlyEveryRepo.test_0027_proc_self_cwd`, AC-4's table; a unit test of
     the rewrite: `git -C /proc/self/cwd rm x` → `git -C . rm x`, `/proc/self/cwd/a` → `./a`, `/proc/self/cwdx` and a
     quoted mention unchanged); `lib/sdlc_engine/shell.py` (modify: a pure `proc_cwd_text(cmd)` rewriting each
@@ -125,3 +125,5 @@ cwd-outside-the-work-tree case named for 0028; an S6 fix step, if round 1 needs 
 | 2026-12-12 | S3 | AC-3's row `GIT_WORK_TREE=.aiops git rm --cached config.json` (control `git rm --cached .aiops/config.json`) is `GIT_WORK_TREE=.github git rm --cached workflows/aiops-gates.yml` (control `git rm --cached .github/workflows/aiops-gates.yml`) | at 4ff515b the `.aiops` row was already refused, with G-ART-05 (`.aiops/` itself is a write target) where its control gets G-ART-08; the `.github` row exits 0 there and its control is refused | 7a3e13a |
 | 2026-12-12 | S3 | The `git -C <dir>` reading takes only the leading `GIT_WORK_TREE=` assignments of the segment (before its command word), joined back with `shell.join_tokens` | a `GIT_WORK_TREE=` word after the command word is an argument, not git's environment; the existing `extra_targets` reading of any such word is kept | this commit |
 | 2026-12-12 | S3 (Then) | `make check`: every test but S4's committed red one passes (4 subtests, `test_0027_proc_self_cwd`); the 911-call corpus unchanged | S4's green follows | this commit |
+| 2026-12-12 | S4 | The rewritten text is checked in `_check_bash_bounded` after the original, in both the gated and the ungated call (one loop over the texts), under the call's one deadline and watchdog | as planned; the two `_check_command` calls became one loop so the ungated repo reads it too | this commit |
+| 2026-12-12 | S4 (Then) | `make check`: 929 tests OK (921 + 8 of 0027), 598 s; the 911-call corpus unchanged | | this commit |

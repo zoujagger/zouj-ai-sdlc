@@ -27,7 +27,7 @@ from . import artifacts as A
 from . import secret_scan
 from .core import errors
 from .core.model import short as _short
-from .shell import RESET, flatten_substitutions, join_tokens, scoped_segments, segments, tokenize
+from .shell import RESET, flatten_substitutions, join_tokens, proc_cwd_text, scoped_segments, segments, tokenize
 from .machine import (
     GIT,
     PLUGIN_ROOT,
@@ -1500,11 +1500,21 @@ def _check_bash(data, cmd):
     blocked = _human_only(cmd, plain, hook_sh, human_only, initialized_)
     if blocked:
         return blocked
+    # the command, then (0027 S4, R-4) its text with a word-initial /proc/self/cwd read as `.`, the shell's own cwd:
+    # an extra reading, never instead of the first; a block from either refuses
+    texts = [cmd] + [x for x in (proc_cwd_text(cmd),) if x != cmd]
     if not initialized_:  # SDLC gates dormant; the safety checks run in every repo (0005, gap 2)
-        return _check_command(cmd, Path(cwd), root, False, "", None, False, depth=0, gates=False)
-    locked, reason, st = lock(root)
-    on_main = current_branch(root) == config(root)["main_branch"]
-    return _check_command(cmd, Path(cwd), root, locked, reason, st, on_main, depth=0)
+        args = (False, "", None, False)
+        kw = {"gates": False}
+    else:
+        locked, reason, st = lock(root)
+        args = (locked, reason, st, current_branch(root) == config(root)["main_branch"])
+        kw = {}
+    for text in texts:
+        msg = _check_command(text, Path(cwd), root, *args, depth=0, **kw)
+        if msg:
+            return msg
+    return None
 
 
 def _human_only(cmd, plain, hook_sh, human_only, initialized_):
