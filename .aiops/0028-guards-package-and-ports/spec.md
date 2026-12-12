@@ -183,9 +183,8 @@ flowchart BT
 - **Watch:** CI's `make check` and corpus; `scripts/cold-start.py` on CI's runner, informational.
 
 ## Open questions
-- [ ] **`ForgeAdapter`'s members.** The request also names "PR/MR metadata". The engine reads no PR metadata today:
-  CI passes the base as `--base`. Proposed: `ForgeAdapter` describes only what the audit uses (`trust`,
-  `signature`), so `approvals.py` conforms today, and PR/MR metadata is added by the GitLab intent, which will have a
-  second implementation to shape it. (zoujagger)
-- [ ] **A `ClaudeCodeAdapter` class.** Proposed: none. The module conforms to `AgentAdapter` structurally (R-5), and
-  a class would add code to the hook path with no caller. (zoujagger)
+Both answered by zoujagger on 2026-12-12:
+- [x] **`ForgeAdapter`'s members:** only what the audit uses today (`trust`, `signature`), so `approvals.py` conforms
+  now. PR/MR metadata is left to the GitLab CI intent.
+- [x] **A `ClaudeCodeAdapter` class:** none. The module `adapters/claude_code.py` conforms to `AgentAdapter` as it
+  is, with no extra code on the hook path.
