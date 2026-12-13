@@ -5,9 +5,9 @@ status: Approved
 spec: ./spec.md
 created: 2026-12-12
 approved-by: zoujagger <ulrichjagger@gmail.com>
-approved-at: 2026-12-13T10:14:09Z
+approved-at: 2026-12-13T10:54:59Z
 approved-via: cli
-approved-sha256: 1c7590ff7f43a6c356868c2a60661b11676c64b042fb09e9bb05a340cd20e017
+approved-sha256: 07da2101957494932f460dada7b5418096a8b23ca0bc64603b76ce2635f020b9
 ---
 
 # Plan: Split guards.py into a package and define the port contracts (0.4.4)
