@@ -142,6 +142,32 @@ review round 1 with the three personas.
     - `make check`, `make validate`, `sdlc validate 0028`;
     - `scripts/cold-start.py` on the final commit, in the Deviation log: (a) and (b) within +2 ms of S1's baseline;
     - review round 1 under the rule in Approach.
+- [ ] **S5**: Answer review round 1 (R1-1 to R1-7, `review.md`), the one bounded step the Approach allows.
+  - Files:
+    - `tests/test_guards.py` (modify `patch_guards`): it derives the modules that look a name up from the live
+      package's sources (`scripts/guards-names.py`'s `uses` over `guards/*.py`), not the v0.4.3 fixture (R1-2).
+    - `tests/test_guards_package.py` (modify):
+      - `test_layout` checks each definition's module against `guards-layout.json` (R1-1);
+      - `test_layers` refuses every import of the package inside it except `from .<lower layer> import`, so
+        `from ..guards…`, `from .. import guards` and `import sdlc_engine.guards…` fail (R1-5);
+      - `test_patch_targets` (new): `patch_guards`' modules for each of the 14 patched names equal the modules whose
+        functions name it (R1-2);
+      - `test_verbatim`'s docstring says a later intent that edits a definition updates its hash in the fixture and
+        logs it (R1-6).
+    - `scripts/guards-split.py` (modify, R1-3):
+      - the comment lines after a definition, up to the next statement, travel with it, so the three dropped v0.4.3
+        comments are back;
+      - the concern regexes match whole name parts (`proc` not inside `procedure`, `ref` not inside `prefix`);
+      - the facade's docstring says a module-level value is set on its defining module (R1-7).
+    - `lib/sdlc_engine/guards/*.py`, `tests/fixtures/guards-layout.json` (regenerated from v0.4.3's file).
+    - `CHANGELOG.md` `[0.4.4]` (R1-4): the gate guard is covered by `tests/test_guards.py`, AC-2's hashes and the
+      reviewers' decision comparison, and the corpus covers the `core/rules` guards; the tests' changes are named.
+    - `lib/sdlc_engine/shell.py` (docstring only) and `defaults/toolchain-paths` (comment only): `guards/` (R1-4).
+    - `tests/test_cli.py` (modify `Docs.test_changelog_has_the_release`): pins R1-4's wording.
+  - Test first: `test_layout` fails on the moved names; `test_layers` fails on a planted upward import in a scratch
+    copy; `test_patch_targets` and the CHANGELOG pin fail before the change.
+  - Covers: AC-1, AC-2, AC-3, AC-5
+  - Then: `make check`, `sdlc validate 0028`, the moves re-logged, review round 2 (the last).
 
 ## Risks
 | Risk | Likelihood | Impact | Mitigation |
