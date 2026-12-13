@@ -77,7 +77,7 @@ review round 1 with the three personas.
 - There is no round 3.
 
 ## Steps
-- [ ] **S1**: Record v0.4.3's names and definitions, add the structural tests, and measure the baseline.
+- [x] **S1**: Record v0.4.3's names and definitions, add the structural tests, and measure the baseline.
   - Files:
     - `scripts/guards-names.py` (create): from a `guards.py` path, writes `tests/fixtures/guards-v0.4.3.json`. That
       is `dir()` of the module, plus each top-level definition's name, sha256 of its `ast.get_source_segment`, and
@@ -165,3 +165,7 @@ review round 1 with the three personas.
 ## Deviation log
 | Date | Step | Deviation from plan | Reason | Commit |
 |---|---|---|---|---|
+| 2026-12-13 | S1 | v0.4.3's `guards.py` has 265 defining statements, not 264: `GLOB_STAR, GLOB_ANY = 0, 1` binds two names in one statement, which the plan's name count skipped. The fixture keys each definition by the names it binds. | AC-2 counts statements, so the tuple stays one definition, moved whole | this commit |
+| 2026-12-13 | S1 | v0.4.3 defines its own `__all__` (`check_edit`, `check_bash`, `check_artifact`, `lock_procedure`, `active_dir`, `evaluate`). It moves verbatim into `__init__.py`, and the facade imports every other name explicitly (`from .bash import check_bash, …`) instead of star imports with a generated `__all__` per module (spec, Architecture). | a generated `__all__` in each module would be added text (R-2), and v0.4.3's `__all__` must keep its value | this commit |
+| 2026-12-13 | S1 | Baseline on c1df8b6, `scripts/cold-start.py`, two back-to-back runs (median of 20 each, WSL2, Python 3.14.6): (a) adapters.claude_code 24.4 / 23.7 ms; (b) cli 74.8 / 71.1 ms; (c) guards 66.1 / 66.3 ms; bare 14.9 / 15.3 ms. Run-to-run spread on (b) is 3.7 ms, above the +2 ms margin, so S4 compares interleaved runs of both trees. | spec R-6 | this commit |
+| 2026-12-13 | S1 | S1's five package tests are committed red; S2's generated package turns them green. Four existing tests read `lib/sdlc_engine/guards.py` as a file (`test_core.py` `test_no_broad_base_exception_handlers` and `test_guards_resolve_through_the_cap`, `test_rules.py` `test_every_block_call_names_an_id`, `test_shell_hooks.py`'s signing-text check): S2 points them at the package's files, the same checks over the same text. | R-4 names patch targets only; these reads must follow the moved text or they fail on a missing file | this commit |
