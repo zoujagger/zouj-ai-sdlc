@@ -1395,6 +1395,42 @@ class HumanOnlyEveryRepo(RepoCase):
                 r = self.engine(cmd, session)
                 self.assertEqual(r.returncode, 0, (session, cmd, r.stderr))
 
+    def test_0029_forge_approval_round1(self):
+        """0029 S9 (R1-1, R1-3): G-GATE-08 reads what G-GATE-07 reads: a dynamic command word for `gh`, and the
+        indirect forms (a GraphQL query from a file or stdin, an alias defined to approve, a percent-encoded path)."""
+        blocked = (
+            "$(which gh) pr review 1 --approve",  # R1-1: dynamic command words
+            "`command -v gh` pr review 1 -a",
+            "G=gh; $G pr review 1 --approve",
+            "${G} api repos/o/r/pulls/1/reviews -f event=APPROVE",
+            "(gh pr review 2 --approve)",
+            "gh api graphql -F query=@q.graphql",  # R1-3: the query from a file or stdin
+            "gh api graphql -F query=@-",
+            "gh api graphql --input q.json",
+            "gh alias set ap 'pr review --approve'",  # R1-3: an alias, then its name
+            "printf 'ap: pr review --approve' | gh alias import -",
+            "gh alias import aliases.yml",
+            "gh api repos/o/r/pulls/1/%72eviews -f event=APPROVE",  # R1-3: percent-encoded
+        )
+        allowed = (
+            "gh alias list",
+            "gh alias delete co",
+            "which gh",
+            "$(which gh) pr view 1",
+            "G=gh; $G pr list",
+            "gh api graphql -f query='query{viewer{login}}'",
+            "gh api repos/o/r/pulls/1/%72eviews",  # a GET
+        )
+        for session in (self.plain, self.root):
+            for cmd in blocked:
+                r = self.engine(cmd, session)
+                self.assertEqual(r.returncode, 2, (session, cmd, r.stderr))
+                self.assertIn("[G-GATE-08]", r.stderr, cmd)
+                self.assertIn("ask a member of the gate's role to review the PR in the forge", r.stderr)
+            for cmd in allowed:
+                r = self.engine(cmd, session)
+                self.assertEqual(r.returncode, 0, (session, cmd, r.stderr))
+
     def test_0029_setup_hint_names_two_profiles(self):
         r = self.engine("sdlc approve 0001 plan", self.plain)
         self.assertIn("[G-GATE-07]", r.stderr)

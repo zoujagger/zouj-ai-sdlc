@@ -58,7 +58,7 @@ class Forge(unittest.TestCase):
                 raise answer
             return answer if isinstance(answer, Response) else Response(answer)
 
-        return mock.patch.object(github.urllib.request, "urlopen", urlopen)
+        return mock.patch.object(github, "_open", urlopen)  # 0029 S9: the no-redirect opener (R1-2)
 
     def forge(self, **env):
         return github.GitHubForge({**self.env, **env})
@@ -112,6 +112,26 @@ class Forge(unittest.TestCase):
     def test_change_from_the_event(self):
         self.assertEqual(self.forge().change(), 12)
         self.assertIsNone(self.forge(GITHUB_EVENT_NAME="push").change())
+
+    def test_pull_request_target_is_not_a_change(self):
+        """0029 S9 (R1-5): R-3(a) names `pull_request` only; any other event reads as a push (merged PRs only)."""
+        self.assertIsNone(self.forge(GITHUB_EVENT_NAME="pull_request_target").change())
+
+    def test_redirect_refused(self):
+        """0029 S9 (R1-2): a redirect is never followed, so the token goes to the first URL only, never to another
+        host or over http; and the Authorization header is one urllib never copies to a redirect."""
+        self.assertTrue(any(isinstance(h, github._NoRedirect) for h in github._OPENER.handlers))
+        req = github.urllib.request.Request("https://api.github.com/repos/octo/repo/pulls/12/reviews")
+        for target in ("https://evil.example/x", "http://api.github.com/x", "https://api.github.com/other"):
+            with self.assertRaises(github.ForgeError) as cm:
+                github._NoRedirect().redirect_request(req, None, 302, "Found", {}, target)
+            self.assertIn("redirect", cm.exception.reason)
+            self.assertNotIn(TOKEN, str(cm.exception))
+        with self.serve([]):
+            self.forge().reviews(12)
+        sent = self.requests[0][0]
+        self.assertEqual(sent.unredirected_hdrs.get("Authorization"), f"Bearer {TOKEN}")
+        self.assertNotIn("Authorization", sent.headers)
 
     def test_enterprise_api_url(self):
         with self.serve([]):

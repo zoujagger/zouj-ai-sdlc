@@ -3401,6 +3401,18 @@ class Contracts(unittest.TestCase):
         env = {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": "o/r"}
         self.assertIsInstance(github.GitHubForge(env), contracts.ForgeAdapter)
         self.assertNotIsInstance(approvals, contracts.ForgeAdapter)
+
+        class NoChange:  # 0029 S9 (R1-5): `change` is part of the contract
+            def trust(self, root, base=None, warnings=None):
+                return {}, {}
+
+            def reviews(self, change):
+                return []
+
+            def pulls_for(self, sha):
+                return []
+
+        self.assertNotIsInstance(NoChange(), contracts.ForgeAdapter)
         self.assertIs(github.Review, contracts.Review)
         self.assertEqual(contracts.Review._fields, ("login", "state", "commit"))
 

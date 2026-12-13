@@ -1990,6 +1990,31 @@ class Migration0029(RepoCase):
             self.assertFalse((self.root / ".aiops" / "config" / name).exists(), name)
         self.assertNotIn("no longer read", self.run_sdlc("doctor").stdout)
 
+    def test_docs_example_passes_the_audit(self):
+        """0029 S9 (R1-6, AC-6): the worked example, approved by a human in a repo, passes the 0.5.0 audit. As
+        shipped its stamps are placeholders (`<stamped by the engine>`), which read as stale under any engine, so
+        each artifact is set back to Draft and approved through the engine, gate by gate, as a human would."""
+        import re
+        import shutil
+
+        from helpers import ROOT
+
+        shutil.rmtree(self.d)
+        shutil.copytree(ROOT / "docs" / "examples" / "0001-csv-export", self.d)
+        for name in ("allowed-signers", "legacy-approvals"):
+            (self.root / ".aiops" / "config" / name).unlink()
+        (self.root / ".aiops" / "config.json").write_text(json.dumps({"profile": "solo"}))
+        for kind in ("intent", "spec", "plan"):
+            f = self.d / f"{kind}.md"
+            text = re.sub(r"(?m)^approved-[a-z0-9-]+:.*\n", "", f.read_text())
+            f.write_text(text.replace("status: Approved", "status: Draft", 1))
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "the worked example")
+        for kind in ("intent", "spec", "plan"):
+            self.approve(kind)
+        r = self.run_sdlc("validate", "--all", "--ci", "--base", "HEAD")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
     def test_this_repos_done_intents_still_pass(self):
         """The approvals already on this repo's history pass the 0.5.0 audit with the base at HEAD."""
         import subprocess
