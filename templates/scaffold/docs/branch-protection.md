@@ -23,6 +23,27 @@ Apply to `main` under Settings → Rules → Rulesets:
   history" off). A rebase or squash merge rewrites each approval commit, and the push audit on `main` finds no
   review for the new sha.
 
+## GitLab
+For a GitLab project (GitLab.com or self-managed), add the audit with `sdlc init --with gitlab` and include
+`.gitlab/aiops-gates.gitlab-ci.yml` from `.gitlab-ci.yml`. It sets `GIT_DEPTH: "0"`, since GitLab clones 20 commits by
+default and the audit needs the target branch and each approval commit's ancestry. Then, in the project:
+- **Settings → Repository → Protected branches:** protect the default branch; allowed to push: no one.
+- **Settings → Merge requests:**
+  - Merge method: **Merge commit** under `team`. Squash commits "Do not allow": a squash or fast-forward rebase
+    rewrites the approval commits, and the push audit finds no approval for the new sha.
+  - "Pipelines must succeed", so the `aiops-gates` job is required.
+  - Approval settings: "Prevent approval by author", "Prevent approvals by users who add commits", and
+    "Remove all approvals when commits are added to the source branch". The audit refuses the author's approval itself and
+    takes each approval's head from the merge request's pushes, but these keep GitLab's own view in step.
+- **Settings → CI/CD → Variables:** `GITLAB_TOKEN`, masked, **not** protected (merge request pipelines run on
+  unprotected branches), holding a **project** access token with `read_api` only, the Reporter role and an expiry.
+  A leaked `read_api` token reads the project; it can't approve.
+- **CODEOWNERS** (GitLab reads it from `/`, `docs/` or `.gitlab/`): cover `/.aiops/`, `/.gitlab/` and
+  `/.gitlab-ci.yml`, and require Code Owner approval on Premium/Ultimate.
+- The merge request's own pipeline runs the audit, so a change could drop the job; on Premium/Ultimate a pipeline
+  execution policy that runs the audit from another project closes that.
+- Merge requests from forks get no CI/CD variables, so their `team` audit fails closed.
+
 ## Environments (production gate)
 Settings → Environments:
 - `staging`: no reviewers. `deploy.yml` deploys automatically on `main`.

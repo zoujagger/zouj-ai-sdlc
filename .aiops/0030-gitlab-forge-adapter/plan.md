@@ -114,7 +114,7 @@ commits, merged with a merge commit.
     `GITLAB_TOKEN` without echoing it; `tests/test_guards.py` `test_0030_gitlab_pipeline_protected` (a shell write to
     it is refused in a gated repo).
   - Covers: AC-8
-- [ ] **S6**: Docs and ADR 0007 (R-8).
+- [x] **S6**: Docs and ADR 0007 (R-8).
   - Files (modify): `docs/architecture.md` (the forge layer, threat model rows for the GitLab token and the
     merge request's own pipeline, "Left open by 0030"), `docs/approver-setup.md`, `docs/adoption.md`,
     `docs/governance.md`, `docs/install.md`, `docs/roadmap.md`, `COMMANDS-QUICK-REF.md`, `README.md`,
@@ -160,3 +160,4 @@ commits, merged with a merge commit.
 | 2026-12-13 | S3 | The audit's messages add "(merge request on GitLab)" and "(GitLab usernames on GitLab)" rather than rewording, so v0.5.0's `TeamAudit` assertions hold unchanged | AC-7 | (S3) |
 | 2026-12-13 | S4 | G-GATE-08's reason and procedure keep v0.5.0's phrases and add "(a merge request on GitLab)" / "(approve the merge request on GitLab)", so `test_0029_forge_approval` and `_round1` hold unchanged; `test_0030_glab_scan_is_linear` passed at the red commit 67bf88c (it pins that the `glab` reading keeps R2-3's linear scan). The guards fixture records `_human_only`, `_forge_approval`, `_gh_word` and `_api_approves`; no new definition | AC-7 | (S4) |
 | 2026-12-13 | S5 | Three v0.5.0 assertions that enumerate the scaffold change, as any new scaffold file makes them: `InstallState.test_init_records_every_file` installs `all,dsl,gitlab`, `test_core_is_fourteen_files` counts 23 opt-in files, `test_parse_parts` reads `all,dsl,gitlab` and `PARTS - LEGACY_PARTS == {dsl, gitlab}` (spec AC-7 named only R-4's changes). `HUMAN_OWNED_RE` gains `.gitlab/`; the "Not installed" line, `sdlc` help and setup's text name `gitlab` beside `dsl`; `CHANGELOG.md` opens `[Unreleased]`, since the scaffold changed after 0.5.0 (`scaffold-history.json`'s `unreleased`) | a new scaffold part; 0009's release rule | (S5) |
+| 2026-12-13 | S6 | The roadmap marks the GitLab item done without an intent number (`test_docs_describe_0028` keeps roadmap items unnumbered) | an existing rule | (S6) |

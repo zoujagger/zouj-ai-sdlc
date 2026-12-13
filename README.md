@@ -157,11 +157,12 @@ and type `/zouj-ai-sdlc:setup solo`. Commit the scaffold with the command the re
 | Profile | Approval proof | For |
 |---|---|---|
 | `solo` | the typed phrase + its approval commit | one developer, trying it out |
-| `team` | the same, plus a pull request review by a member of the gate's role, read by CI ([approver setup](docs/approver-setup.md)) | teams, regulated or high-risk repos |
+| `team` | the same, plus a pull request review (or a GitLab merge request approval) by a member of the gate's role, read by CI ([approver setup](docs/approver-setup.md)) | teams, regulated or high-risk repos |
 
 **Good to know:**
 - **Profiles:** they change only how an approval is proven; every gate is the same. Choose with
-  `/zouj-ai-sdlc:setup solo|team`. Under `team`, list each gate's approvers (GitHub logins) in `team.roles` in
+  `/zouj-ai-sdlc:setup solo|team`. Under `team`, list each gate's approvers (GitHub logins, or GitLab usernames on
+  GitLab, where `sdlc init --with gitlab` adds the pipeline) in `team.roles` in
   `.aiops/config.json`; a role member then reviews the pull request that brings the approval commit
   ([approver setup](docs/approver-setup.md), [ADR 0006](docs/adr/0006-two-profiles-and-forge-attested-approvals.md)).
   No signing key is needed since 0.5.0. Under either profile you can also approve from your own terminal:

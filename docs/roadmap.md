@@ -100,8 +100,10 @@ guard-gap backlog.
 ### Next: the ports (planned after 0.4.4, agreed with zoujagger on 2026-12-12)
 0.4.4 wrote down the governance core's port contracts (`lib/sdlc_engine/core/contracts.py`). Each item below is a
 later intent that implements one; none is numbered yet, since intents take their number when they start.
-- **A second forge: GitLab CI.** A `ForgeAdapter` beside today's git-based audit, and a GitLab pipeline for
-  `sdlc validate --ci --base`. PR or MR metadata joins the contract here, shaped by two implementations.
+- ~~**A second forge: GitLab CI.**~~ Done in 0.5.1 ([ADR 0007](adr/0007-gitlab-approvals.md)):
+  `GitLabForge`, a second `ForgeAdapter`, reads merge request approvals on GitLab.com and self-managed GitLab, `forges.select` picks the forge,
+  and the opt-in `gitlab` part ships the pipeline. The contract kept its signatures; GitLab's approval head is
+  derived from the merge request's versions.
 - **More coding agents: Gemini CLI and Codex CLI.** One `AgentAdapter` per agent, turning its hook payload into a
   `ToolCall`, so the rules stay one copy (see Phase 4's item 13 on asking users first).
 - **A decision audit log.** An `AuditSink` that appends each decision to `.git/aiops-audit.jsonl`, outside the work

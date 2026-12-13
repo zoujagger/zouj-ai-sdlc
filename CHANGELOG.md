@@ -15,6 +15,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 - G-GATE-08 refuses the agent's `glab` approvals.
 - The opt-in scaffold part `gitlab` (`sdlc init --with gitlab`): `.gitlab/aiops-gates.gitlab-ci.yml`, with
   `GIT_DEPTH: "0"`, a protected path; `--with all` leaves it out.
+- Docs: [ADR 0007](docs/adr/0007-gitlab-approvals.md) (GitLab approvals as the `team` proof), GitLab setup in
+  `branch-protection.md` (merge commits, approval settings, `GITLAB_TOKEN`, "Pipelines must succeed"),
+  `approver-setup.md`, `install.md` (`AIOPS_FORGE`, `SSL_CERT_FILE` for a private CA), and the threat model's GitLab
+  row and "Left open by 0030".
 
 ## [0.5.0] - 2026-12-13
 
