@@ -1356,6 +1356,51 @@ class HumanOnlyEveryRepo(RepoCase):
             r = self.engine(cmd, self.plain)
             self.assertEqual(r.returncode, 0, (cmd, r.stderr))
 
+    def test_0029_forge_approval(self):
+        """0029 S6 (R-5, AC-5): G-GATE-08 refuses the agent's forge approval of a pull request, in every repo."""
+        blocked = (
+            "gh pr review 12 --approve",
+            "gh pr review --approve 12",
+            "gh pr review -a",
+            "gh pr review 3 -ab LGTM",  # a short-flag cluster
+            "gh -R o/r pr review 3 --approve",
+            "bash -c 'gh pr review 1 --approve'",
+            "echo ok && /usr/bin/gh pr review 1 --approve",
+            "gh api -X POST repos/o/r/pulls/1/reviews -f event=APPROVE",
+            "gh api --method=PUT repos/o/r/pulls/1/reviews/9/events -f event=APPROVE",
+            "gh api repos/o/r/pulls/1/reviews -f event=APPROVE",  # -f implies POST
+            "gh api repos/o/r/pulls/1/reviews --input body.json",
+            "gh api graphql -f query='mutation{addPullRequestReview(input:{}){clientMutationId}}'",
+            "gh api graphql -f query='mutation{submitPullRequestReview(input:{event: APPROVE}){clientMutationId}}'",
+        )
+        allowed = (
+            "gh pr review 1 --comment -b x",
+            "gh pr review 1 --request-changes -b 'needs work'",
+            "gh pr view 1",
+            "gh pr list --search approve",
+            "gh api repos/o/r/pulls/1/reviews",  # a GET
+            "gh api -X GET repos/o/r/pulls/1/reviews -f per_page=100",
+            "gh api graphql -f query='query{viewer{login}}'",
+            "echo gh pr review is human-only",
+        )
+        for session, cd in ((self.plain, ""), (self.root, "")):
+            for cmd in blocked:
+                r = self.engine(cd + cmd, session)
+                self.assertEqual(r.returncode, 2, (session, cmd, r.stderr))
+                self.assertIn("[G-GATE-08]", r.stderr, cmd)
+                self.assertIn("approving a pull request is a human decision under the team profile", r.stderr)
+                self.assertIn("ask a member of the gate's role to review the PR in the forge", r.stderr)
+                self.assertIn("sdlc why G-GATE-08", r.stderr, cmd)
+            for cmd in allowed:
+                r = self.engine(cmd, session)
+                self.assertEqual(r.returncode, 0, (session, cmd, r.stderr))
+
+    def test_0029_setup_hint_names_two_profiles(self):
+        r = self.engine("sdlc approve 0001 plan", self.plain)
+        self.assertIn("[G-GATE-07]", r.stderr)
+        self.assertIn("solo|team)", r.stderr)
+        self.assertNotIn("strict", r.stderr)
+
     # 0026 S23 (R3-3): the root directory holds the home directory, the toolchain and the plugin. The guard is only
     # asked for its decision: nothing here is run.
     ROOT_WRITES = (
