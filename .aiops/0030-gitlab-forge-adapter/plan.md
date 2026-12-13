@@ -1,0 +1,153 @@
+---
+id: 0030
+title: GitLab CI ForgeAdapter for GitLab.com and self-managed instances
+status: Draft          # Draft → Approved (human types `Plan Approved 0030`: unlocks code)
+spec: ./spec.md
+created: 2026-12-13
+---
+
+# Plan: GitLab CI ForgeAdapter for GitLab.com and self-managed instances
+
+<!-- State 3 PLAN, produced read-only: no source or test file was edited to write it. Code facts from the branch at
+     the spec approval (main v0.5.0, 6a39c6f). -->
+
+## Approach
+Bottom-up, each step test-first: a red commit holding only tests, then a green commit whose body carries `Red:` and
+`Green:` lines.
+
+1. **Usernames** (S1): the smallest change, in the audit both forges share.
+2. **`GitLabForge`** (S2): the adapter alone, every HTTP call stubbed through its own `_open`, as `test_forges`
+   stubs `github._open`.
+3. **The forge choice and the audit through GitLab** (S3): `forges.select`, `cli.forge()`, and scratch-repo audits
+   with a stubbed GitLab, merge request and push pipelines.
+4. **G-GATE-08 for `glab`** (S4).
+5. **The pipeline part** (S5).
+6. **Docs and ADR 0007** (S6).
+7. **The release, 0.5.1** (S7), with the cold-start comparison.
+
+**Existing code to reuse:**
+- `forges/github.py`: `_NoRedirect`, `_OPENER`, `_open`, `_get`'s budget and error mapping, `_pages`, `_number`:
+  copied into `gitlab.py` with GitLab's header (`PRIVATE-TOKEN`) and procedures; `ForgeError` imported from
+  `github.py`, so `approvals.team_problems` (`lib/sdlc_engine/approvals.py:302`) sees one type.
+- `approvals.trust` (`:201`): the target branch's config and roles, for `GitLabForge.trust`.
+- `approvals._review_verdict` (`:337`): unchanged; `AUTHOR` and `BOT` aren't `APPROVED`.
+- `cli.cmd_validate`'s lazy `forge()` (`lib/sdlc_engine/cli.py:277`): it calls `forges.select(os.environ)`.
+- `guards/human_only.py`: `_forge_approval` (`:286`), `_gh_word` (`:318`), `_pr_subcommand` (`:325`),
+  `_graphql_path` (`:338`), `_api_approves` (`:347`): `glab` reuses the segment scan, the dynamic-word test, the
+  option skipping and the GraphQL path test.
+- `lifecycle.PARTS` (`lib/sdlc_engine/lifecycle.py:103`): `gitlab` joins as an opt-in part that, like `dsl`, `all`
+  doesn't include (a forge is a choice, not a missing part).
+- `scripts/guards-names.py` (`record()`), `scripts/scaffold-history.py`, `scripts/cold-start.py`.
+
+**Tests of the GitLab side** never reach the network: `GitLabForge` is tested through a patched `gitlab._open`
+(a queue of stubbed responses, the requests recorded, as `test_forges.Forge.serve`), and the audits through
+`approvals.audit(..., forge=lambda: fake)` and through `cli` with `gitlab._open` patched.
+
+**Existing tests.** No v0.5.0 test drives `cli.forge()` from the environment (the team audit tests pass a fake forge,
+`tests/test_engine.py:767`), so R-4 is expected to change none; any that does is logged.
+
+**This PR's own audit.** Main's v0.5.0 engine audits it under `solo` (this repo's profile): unsigned approval
+commits, merged with a merge commit.
+
+**Review.** Two rounds at most: round 1's findings → one fix step (plan re-approved); round 2 → zoujagger's call.
+
+## Steps
+- [ ] **S1**: GitHub logins or GitLab usernames in role lists (R-5).
+  - Files: `lib/sdlc_engine/approvals.py` (modify): `LOGIN_RE` becomes R-5's pattern plus the `.`/`.git`/`.atom`
+    endings check (`_login_ok(name)`), and the refusal says "isn't a GitHub or GitLab username".
+  - Test first: `tests/test_engine.py` `TeamAudit.test_gitlab_usernames_in_roles` (AC-5's lists; red: `jane.doe` and
+    `j_doe` are refused) and `test_bad_usernames_refused` (`-x`, `a.`, `x.git`, `a b`, a non-string; `x.git` red).
+  - Covers: AC-5
+- [ ] **S2**: `GitLabForge` (R-1, R-2, R-3).
+  - Files: `lib/sdlc_engine/forges/gitlab.py` (create); `lib/sdlc_engine/core/contracts.py` (modify: docstrings name
+    merge requests and the `AUTHOR`/`BOT` states, no signature change).
+  - Test first: `tests/test_forges.py` `GitLab` (new class; red: no module):
+    - `test_reviews_map_each_approval_to_its_head` (versions strictly before `approved_at`; an approval older than
+      every version gives `""`);
+    - `test_author_and_bots_are_not_approvals` (`AUTHOR`, `BOT` for `project_1_bot_ab12`, `group_9_bot`, any case);
+    - `test_pulls_for_reads_merged_state`, `test_change_by_pipeline_source` (`merge_request_event` → iid, `push` →
+      None, a bad iid → ForgeError);
+    - `test_fails_closed` (AC-3's list: no token, `http://` API, bad project id, HTTP 401/404/500, timeout, non-JSON,
+      101 pages, equal and unordered `created_at`, an unreadable timestamp, no author, a bad `head_commit_sha`);
+    - `test_redirect_refused` (a 302 served through `_open` raises, the target never requested; the token in
+      `unredirected_hdrs` only) and `test_token_never_in_messages`;
+    - `test_timestamps` (`Z`, `+02:00`, 0 to 9 fraction digits, on Python 3.9's API);
+    - `tests/test_core.py` `Contracts.test_gitlab_conforms` (`GitLabForge` is a `ForgeAdapter`).
+  - Covers: AC-1, AC-3, AC-7
+- [ ] **S3**: The forge choice and the audit through GitLab (R-4).
+  - Files: `lib/sdlc_engine/forges/__init__.py` (modify: `select(env)`), `lib/sdlc_engine/cli.py` (modify:
+    `forge()` calls it).
+  - Test first:
+    - `tests/test_forges.py` `Select`: `AIOPS_FORGE=gitlab|github` wins, `GITLAB_CI=true` → GitLab,
+      `GITHUB_ACTIONS=true` → GitHub; both, neither, and `AIOPS_FORGE=bitbucket` → ForgeError naming the variables
+      (red: no `select`).
+    - `tests/test_engine.py` `GitLabAudit` (scratch repos, a fake forge built on `GitLabForge` with `_open` stubbed):
+      `test_merge_request_passes` and `test_merge_request_fails` (AC-1's list), `test_base_commits_not_consulted`,
+      `test_push_merged_only` (AC-2).
+    - `tests/test_cli.py` `GitLabCli.test_validate_ci_under_gitlab` (`validate --all --ci --base` with
+      `GITLAB_CI=true` and `gitlab._open` patched: passes, then fails without `GITLAB_TOKEN`, the token absent from the
+      output) and `test_solo_needs_no_forge` (`GITLAB_CI=true`, no token, `solo`: passes, `sdlc_engine.forges` not in
+      `sys.modules` of that process).
+  - Covers: AC-1, AC-2, AC-3, AC-4
+- [ ] **S4**: G-GATE-08 reads `glab` (R-6).
+  - Files: `lib/sdlc_engine/guards/human_only.py` (modify: `glab` words beside `gh`, `mr approve` past options,
+    `merge_requests/<iid>/approve` paths, GraphQL `mutation` + `approv`, the block text naming merge requests);
+    `lib/sdlc_engine/guards/__init__.py` (re-exports); `tests/fixtures/guards-v0.4.3.json` and `guards-layout.json`
+    (each changed or new definition, `scripts/guards-names.py`); `defaults/rules` and `defaults/rules.md`
+    (G-GATE-08 names `glab`).
+  - Test first: `tests/test_guards.py` `HumanOnlyEveryRepo.test_0030_glab_approval` (AC-6's blocked and allowed
+    lists, plus `glab mr --repo=o/r approve 1`, `$G mr approve`, `/usr/bin/gl?b mr approve 1`,
+    `glab api projects/1/merge_requests/2/%61pprove -X POST`, `glab api /graphql -F query=@-`, with and without
+    `.aiops/`; red: each `glab` form passes), and `test_0030_glab_scan_is_linear` (60 KB of `mr mr … $x` in under
+    1 s). The existing `test_0029_*` G-GATE-08 tests pass unchanged.
+  - Covers: AC-6, AC-7
+- [ ] **S5**: The GitLab pipeline part (R-7).
+  - Files: `templates/scaffold/.gitlab/aiops-gates.gitlab-ci.yml` (create); `defaults/scaffold-parts` and
+    `lib/sdlc_engine/lifecycle.py` (`gitlab` part, outside `all`); `defaults/protected-paths` (the file);
+    `templates/scaffold/.github/CODEOWNERS` (`/.gitlab/` and `/.gitlab-ci.yml`); `scaffold-history.json`.
+  - Test first: `tests/test_lifecycle.py` `GitLabPart`: `init --with gitlab` writes the file and never over an existing
+    one, `--with all` doesn't add it, the file sets `GIT_DEPTH: "0"`, both pipeline sources, the base checks and
+    `GITLAB_TOKEN` without echoing it; `tests/test_guards.py` `test_0030_gitlab_pipeline_protected` (a shell write to
+    it is refused in a gated repo).
+  - Covers: AC-8
+- [ ] **S6**: Docs and ADR 0007 (R-8).
+  - Files (modify): `docs/architecture.md` (the forge layer, threat model rows for the GitLab token and the
+    merge request's own pipeline, "Left open by 0030"), `docs/approver-setup.md`, `docs/adoption.md`,
+    `docs/governance.md`, `docs/install.md`, `docs/roadmap.md`, `COMMANDS-QUICK-REF.md`, `README.md`,
+    `templates/scaffold/docs/branch-protection.md` (GitLab settings), `docs/adr/0007-gitlab-approvals.md` (create),
+    the `ForgeAdapter` line in `docs/adr/0006-…` ("GitLab is a later intent" → 0030).
+  - Test first: `tests/test_cli.py` `Docs.test_docs_describe_0030` (each R-8 file names GitLab; ADR 0007 exists;
+    branch-protection names `GIT_DEPTH`, "Prevent approval by author", merge commits and `GITLAB_TOKEN`;
+    install.md names `SSL_CERT_FILE` and no switch disabling certificate checks).
+  - Covers: AC-8
+- [ ] **S7**: Release 0.5.1.
+  - Files: `.claude-plugin/plugin.json`, `README.md` pins, `CHANGELOG.md` `[0.5.1]`, `scaffold-history.json`.
+  - Test first: `tests/test_cli.py` `test_changelog_has_the_release` and the version pins move to 0.5.1 (red).
+  - Then: `scripts/cold-start.py --runs 20` against the v0.5.0 tree, back to back, logged; `make check`; review.
+  - Covers: AC-7, AC-8
+
+## Risks
+| Risk | Likelihood | Impact | Mitigation |
+|---|---|---|---|
+| Versions' `created_at` isn't per push on some instance | low | an approval mapped to a wrong head | R-3's ordering check fails closed; spec Open question asks zoujagger to check a real MR before release |
+| The token leaks from a merge request pipeline | medium | reads of the project | `read_api` project token, Reporter role, expiry (spec flags, docs) |
+| A `glab` form the scan misses | medium | the agent approves a merge request | S4's dynamic-word reading as for `gh`; residuals named in "Left open by 0030" |
+| `glab` reading changes a `gh` or corpus decision | low | decision drift | the 911-call corpus, `test_core_parity` and the `test_0029_*` tests replay unchanged |
+| Cold start grows | low | AC-7 | `forges` stays lazy; S7 measures against v0.5.0 |
+| `LOGIN_RE` widening accepts a GitHub-invalid login | certain, harmless | a role member who can't exist on GitHub never matches a review | documented; the refusal stays for malformed names |
+
+## Test definitions
+| AC | Test (file::name) | Type | Proves |
+|---|---|---|---|
+| AC-1 | `tests/test_engine.py::GitLabAudit::test_merge_request_passes`, `::test_merge_request_fails`, `::test_base_commits_not_consulted`; `tests/test_forges.py::GitLab::test_reviews_map_each_approval_to_its_head`, `::test_author_and_bots_are_not_approvals` | integration, unit | a member's approval at a head containing the commit passes; author, bot, non-member, stale, too-old and empty-role fail |
+| AC-2 | `tests/test_engine.py::GitLabAudit::test_push_merged_only`; `tests/test_forges.py::GitLab::test_pulls_for_reads_merged_state` | integration, unit | push pipelines accept only merged, approved merge requests |
+| AC-3 | `tests/test_forges.py::GitLab::test_fails_closed`, `::test_redirect_refused`, `::test_token_never_in_messages`, `::test_timestamps`; `tests/test_cli.py::GitLabCli::test_validate_ci_under_gitlab` | unit, CLI | every read failure fails the audit; the token stays out of output and redirects |
+| AC-4 | `tests/test_forges.py::Select`; `tests/test_cli.py::GitLabCli::test_solo_needs_no_forge`; existing hook-import tests | unit, CLI | forge choice per R-4; `solo` and hooks load no forge |
+| AC-5 | `tests/test_engine.py::TeamAudit::test_gitlab_usernames_in_roles`, `::test_bad_usernames_refused` | unit | GitLab usernames accepted, GitHub lists still, malformed refused |
+| AC-6 | `tests/test_guards.py::HumanOnlyEveryRepo::test_0030_glab_approval`, `::test_0030_glab_scan_is_linear` | integration | `glab` approvals blocked in every repo; reads pass; linear |
+| AC-7 | `tests/test_core_parity.py` (corpus), `tests/test_guards.py::HumanOnlyEveryRepo::test_0029_*`, `tests/test_forges.py::Forge` unchanged, `tests/test_core.py::Contracts::test_gitlab_conforms`, `make check`, cold start (S7 log) | regression | no decision drift; contract; latency |
+| AC-8 | `tests/test_lifecycle.py::GitLabPart`, `tests/test_guards.py::HumanOnlyEveryRepo::test_0030_gitlab_pipeline_protected`, `tests/test_cli.py::Docs::test_docs_describe_0030`, `::test_changelog_has_the_release` | integration, docs | the part, its protection, the docs and 0.5.1 |
+
+## Deviation log
+| Date | Step | Deviation from plan | Reason | Commit |
+|---|---|---|---|---|
