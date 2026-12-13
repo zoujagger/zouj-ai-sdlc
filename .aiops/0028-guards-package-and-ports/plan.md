@@ -106,7 +106,7 @@ review round 1 with the three personas.
   - Test first: S1's package tests fail before the split. After it, they pass, and so do `make check` (every test)
     and the corpus. A patch that no longer reaches its target fails its own "was called" assertion.
   - Covers: AC-1, AC-2, AC-3
-- [ ] **S3**: Write the port contracts and check today's conformance.
+- [x] **S3**: Write the port contracts and check today's conformance.
   - Files:
     - `lib/sdlc_engine/core/contracts.py` (create): `AgentAdapter`, `ForgeAdapter`, `AuditSink`, as
       `@runtime_checkable` `typing.Protocol` classes with spec R-5's members.
@@ -173,3 +173,4 @@ review round 1 with the three personas.
 | 2026-12-13 | S2 | `scripts/guards-names.py` reads a definition's uses by scope (`symtable`), not every `ast.Name`: a function's local `import bisect` had counted as a use of the module's `bisect`, so the generator imported it unused (ruff F401, F811). The fixture's `uses` was regenerated; one definition lost `bisect`, every hash is unchanged. | S1's script over-counted | this commit |
 | 2026-12-13 | S2 | The 14 `mock.patch.object(guards, NAME, …)` sites call a helper, `patch_guards(NAME, …)` in `tests/test_guards.py`, which patches NAME, with one object, in every module whose definitions use it (from the two fixtures): `_rel` in bash, commands, edit, git_ops; `tokenize` in bash, commands, human_only; `_git_bounded` in commands, git_ops; `_strip_prefix` and `_dir_rel` in bash, git_ops; the others in one module. The watchdog child script sets `guards.bounds.WATCHDOG_SECONDS` and `guards.bash._check_bash`. 13 function-level imports (`mock`, `guards`) the change left unused were removed (`ruff --fix --select F401`). No expected decision changed. | R-4 (a patch per site would need up to four lines per site, and drift as the map changes) | this commit |
 | 2026-12-13 | S2 | The four source-reading tests named at S1 read `lib/sdlc_engine/guards/*.py`. The generator gives each module a docstring (its concern and "Moved verbatim from v0.4.3's guards.py") and two blank lines around each def. `make check`: 935 tests OK (930 + S1's 5), the three corpus replays included. `cold-start.py` after the split: (a) 23.7, (b) 74.7, (c) 68.8, bare 14.8 ms (S4 compares interleaved). | R-2 allows a docstring and blank lines | this commit |
+| 2026-12-13 | S3 | `ForgeAdapter.signature` returns git's `%G?` letter (`str`), as `approvals.signature` does; the members' types are annotations only (a runtime check reads the names). `test_conformance` also checks that the module defines exactly the three classes, and an object missing a member conforms to none. Checked on Python 3.12 and 3.14 locally; 3.9 by CI. | spec R-5's table names members, not types | this commit |

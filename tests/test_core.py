@@ -3419,8 +3419,9 @@ class Contracts(unittest.TestCase):
         self.assertNotIsInstance(Partial(), contracts.AgentAdapter)
         self.assertNotIsInstance(object(), contracts.ForgeAdapter)
         self.assertNotIsInstance(object(), contracts.AuditSink)
-        self.assertEqual(sorted(n for n in dir(contracts) if n[0].isupper() and n != "Protocol"),
-                         ["AgentAdapter", "AuditSink", "ForgeAdapter"])  # fmt: skip
+        defined = sorted(n for n, v in vars(contracts).items()
+                         if isinstance(v, type) and v.__module__ == contracts.__name__)  # fmt: skip
+        self.assertEqual(defined, ["AgentAdapter", "AuditSink", "ForgeAdapter"])
 
     def test_hook_path_imports(self):
         """The guard hooks' path loads neither typing, nor the gate guard, nor the contracts."""
