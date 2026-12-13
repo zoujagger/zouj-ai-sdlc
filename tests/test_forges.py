@@ -444,5 +444,33 @@ class GitLab(unittest.TestCase):
         t.assert_called_once_with("root", "base", [])
 
 
+
+class Select(unittest.TestCase):
+    """0030 S3 (AC-4, R-4): `forges.select(env)` picks the forge from AIOPS_FORGE, else GITLAB_CI / GITHUB_ACTIONS,
+    and fails closed on none, both, or an unknown name."""
+
+    GH = {"GITHUB_TOKEN": TOKEN, "GITHUB_REPOSITORY": "o/r"}
+    GL = {"GITLAB_TOKEN": TOKEN, "CI_API_V4_URL": API4, "CI_PROJECT_ID": "1"}
+
+    def kind(self, env):
+        from sdlc_engine import forges
+
+        return type(forges.select({**self.GH, **self.GL, **env})).__name__
+
+    def test_choice(self):
+        self.assertEqual(self.kind({"GITLAB_CI": "true"}), "GitLabForge")
+        self.assertEqual(self.kind({"GITHUB_ACTIONS": "true"}), "GitHubForge")
+        self.assertEqual(self.kind({"AIOPS_FORGE": "gitlab", "GITHUB_ACTIONS": "true"}), "GitLabForge")
+        self.assertEqual(self.kind({"AIOPS_FORGE": "github", "GITLAB_CI": "true"}), "GitHubForge")
+
+    def test_fails_closed(self):
+        for env in ({}, {"GITLAB_CI": "true", "GITHUB_ACTIONS": "true"}, {"AIOPS_FORGE": "bitbucket"},
+                    {"AIOPS_FORGE": "GitLab"}, {"GITLAB_CI": "1"}):
+            with self.subTest(env=env), self.assertRaises(github.ForgeError) as cm:
+                self.kind(env)
+            self.assertIn("AIOPS_FORGE", cm.exception.reason + cm.exception.procedure)
+            self.assertNotIn(TOKEN, str(cm.exception))
+
+
 if __name__ == "__main__":
     unittest.main()
