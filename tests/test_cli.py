@@ -1703,13 +1703,19 @@ class Docs(unittest.TestCase):
         import re
 
         version = json.loads(self.text(".claude-plugin/plugin.json"))["version"]
-        self.assertEqual(version, "0.5.0")  # 0029: two profiles, forge-attested approvals, no local signing
+        self.assertEqual(version, "0.5.1")  # 0030: GitLab CI as a second forge (0029: 0.5.0)
         manifest = json.loads(self.text(".claude-plugin/plugin.json"))
         self.assertEqual(manifest["license"], "AGPL-3.0-or-later")  # the LICENSE file since PR #36
         self.assertIn(version, json.loads(self.text("defaults/scaffold-history.json")))
         log = self.text("CHANGELOG.md")
+        self.assertIn("## [0.5.1] - 2026-12-13", log)  # 0030 S7
+        v051 = " ".join(log.split("## [0.5.1]", 1)[1].split("\n## [", 1)[0].split())
+        for piece in (".aiops/0030-gitlab-forge-adapter/", "`GitLabForge`", "`forges.select`", "`AIOPS_FORGE`",
+                      "`GITLAB_TOKEN`", "`CI_JOB_TOKEN`", "G-GATE-08", "`glab`", "--with gitlab", "ADR 0007",
+                      "`SSL_CERT_FILE`", "scripts/cold-start.py"):  # fmt: skip (0030 S7, AC-8)
+            self.assertIn(piece, v051, piece)
         self.assertIn("## [0.5.0] - 2026-12-13", log)  # 0029 S8
-        v050 = " ".join(log.split(f"## [{version}]", 1)[1].split("\n## [", 1)[0].split())
+        v050 = " ".join(log.split("## [0.5.0]", 1)[1].split("\n## [", 1)[0].split())
         for piece in (".aiops/0029-solo-team-forge-identity/", "**Breaking:**", "`strict`", "`team.roles`", "G-GATE-08",
                       "ADR 0006", "`GitHubForge`", "pull-requests: read", "### Migration", "allowed-signers",
                       "legacy-approvals", "scripts/cold-start.py"):  # fmt: skip (0029 S8, AC-8)
