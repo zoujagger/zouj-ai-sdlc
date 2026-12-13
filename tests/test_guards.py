@@ -577,6 +577,15 @@ class BashGuard(RepoCase):
             self.assertTrue(self.blocked(cmd), cmd)
         self.assertFalse(self.blocked("echo x > src/app.py"))
 
+    def test_0030_gitlab_pipeline_protected(self):
+        """0030 S5 (AC-8): the GitLab audit pipeline is a protected path, as aiops-gates.yml is."""
+        self.to_execution()
+        (self.root / ".gitlab").mkdir()
+        (self.root / ".gitlab" / "aiops-gates.gitlab-ci.yml").write_text("audit: {}\n")
+        for cmd in ("sed -i s/validate/status/ .gitlab/aiops-gates.gitlab-ci.yml",
+                    "echo x > .gitlab/aiops-gates.gitlab-ci.yml", "rm .gitlab/aiops-gates.gitlab-ci.yml"):
+            self.assertTrue(self.blocked(cmd), cmd)
+
     def test_signing_toolchain_is_guarded(self):
         from helpers import ROOT
 
