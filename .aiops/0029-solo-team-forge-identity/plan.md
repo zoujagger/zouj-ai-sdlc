@@ -1,0 +1,253 @@
+---
+id: 0029
+title: Two governance profiles, solo and team, with forge-attested approvals in place of SSH signing (0.5.0)
+status: Draft          # Draft → Approved (human types `Plan Approved 0029`: unlocks code)
+spec: ./spec.md
+created: 2026-12-13
+---
+
+# Plan: Two governance profiles, solo and team, with forge-attested approvals in place of SSH signing (0.5.0)
+
+<!-- State 3 PLAN, produced read-only: no source or test file was edited to write it.
+     Steps are chronological and file-by-file. Each step is one TDD cycle: proof test first (red), then code (green).
+     Ticking boxes and appending to the Deviation log keep the approval valid; any other change needs re-approval. -->
+
+## Approach
+The work runs bottom-up, each step test-first: a red commit holding only tests, then a green commit whose body carries
+`Red:` and `Green:` lines.
+
+1. **The profile model** (S1).
+2. **Signing comes out** (S2). The CI audit is left with its structural checks, which is the `solo` audit of R-4.
+3. **The contracts and the GitHub forge** (S3).
+4. **The `team` audit on top of them** (S4).
+5. **Migration** (S5).
+6. **The new guard, G-GATE-08** (S6).
+7. **Docs** (S7).
+8. **The release** (S8).
+
+This order keeps every step's `make check` green.
+
+**The forge stays out of the hook path.** `cmd_validate` imports `forges.github` only inside its `--ci` branch, and
+only when the base's profile is `team`.
+
+**The audit takes the forge as a parameter.** `approvals.audit(root, d, kind, base, warnings, forge=None)` is
+written so tests pass a fake `ForgeAdapter`, and scratch repos never reach the network. `GitHubForge` itself is tested
+with `urllib.request.urlopen` patched.
+
+**Existing code to reuse:**
+- `approvals.commit_problems` (`lib/sdlc_engine/approvals.py:384`) and `approval_commit` (`:370`): the structural
+  checks, unchanged.
+- `approvals.trust` (`:322`): reads from the base ref; it loses the signer and legacy reading.
+- `_commit_alone` (`:154`): already builds an unsigned commit when `sign` is false.
+- `_human_only` (`lib/sdlc_engine/guards/human_only.py:236`): where G-GATE-08 joins G-GATE-06/07, so it runs in every
+  repo under the same readings.
+- `scripts/scaffold-history.py` and `scripts/cold-start.py`: the release and the latency check.
+
+**Test fixtures.** `tests/helpers.py` makes every fixture repo sign its approvals (`signing_key`,
+`allowed_signer_line`, the `approval_key_policy: "any"` config, lines 144-204). S2 turns the fixture into a `solo`
+repo with no key. The tests of profiles, approvals and signing are changed or removed, and each removal is listed in
+the Deviation log with the AC that now covers it.
+
+**What the agent can't do.** This repo's own `.aiops/config.json` and `.aiops/config/*` are human-owned:
+`defaults/protected-paths` holds `.aiops/config*`, and the guard refuses the agent's writes. S5 therefore ends with
+zoujagger's terminal step:
+- `.aiops/config.json` becomes `{"profile": "solo"}`;
+- `allowed-signers` and `legacy-approvals` are deleted;
+- this is committed on this branch.
+
+The plan prints it and waits.
+
+**This PR's own audit.** Main's engine (v0.4.4) audits this PR, so its approvals are signed, as zoujagger does.
+
+**Review.** Two rounds at most, under 0028's rule:
+- If round 1 finds code issues, one bounded step fixes them, with the plan re-signed.
+- If round 2 finds residuals also on main, or a wording mismatch, a docs-only narrowing follows.
+- A regression is reverted.
+
+## Steps
+- [ ] **S1**: Two profiles and their config.
+  - Files:
+    - `lib/sdlc_engine/cli.py` (modify): `PROFILES = ("solo", "team")`; the typed command's refusal of `strict`
+      at `:1097`.
+    - `lib/sdlc_engine/setup.py` (modify):
+      - `PROFILE_CONFIG` takes R-1's keys, with `team.roles` holding four empty lists, and `PROOF` follows;
+      - the interactive prompt becomes "solo (one developer) or team (forge reviews) [team]";
+      - `--profile strict` is refused with "`strict` was removed in 0.5.0: use `team`";
+      - the `team` human step: "fill in each role's GitHub logins in `.aiops/config.json`".
+    - `lib/sdlc_engine/machine.py` (modify): `DEFAULT_CONFIG` loses `require_signed_approvals` and
+      `approval_key_policy`.
+    - `templates/scaffold/.aiops/config.json` (modify): drop `require_signed_approvals`.
+  - Test first: `tests/test_setup.py`, `tests/test_cli.py`. Before the change, these fail:
+    - `strict` is still accepted;
+    - `team` writes signing keys and no `team.roles`;
+    - the default config still has signing keys.
+  - Covers: AC-1
+- [ ] **S2**: Remove local signing, leaving the audit with the structural checks.
+  - Files:
+    - `lib/sdlc_engine/approvals.py` (modify): `approve` commits unsigned with no key check, and R-2's names are
+      removed. `audit` becomes `commit_problems` only, and `trust` returns `(config, roles)`.
+    - `lib/sdlc_engine/cli.py` (modify): `doctor` loses its signing and `allowed-signers` rows;
+      `cmd_legacy_approvals` prints the retirement and returns 1; the usage text follows.
+    - `lib/sdlc_engine/setup.py` (modify): no key step (`:684`), and no signing preflight.
+    - `lib/sdlc_engine/migrations.py` (modify): the `legacy-approvals` migration is removed.
+    - `tests/helpers.py` (modify): the fixture is `solo` with no key.
+    - `evals/_lib/repo.sh` (modify): no throwaway key, the fixture `solo`.
+  - Test first: `tests/test_engine.py`, `tests/test_cli.py`. Before the change, these fail:
+    - `approve` under `team` makes a signed commit or refuses a keyless repo;
+    - `doctor` shows signing rows;
+    - `legacy-approvals --write` still works;
+    - a test lists R-2's names and finds them in `lib/`.
+  - Covers: AC-2, AC-4 (the `solo` audit)
+- [ ] **S3**: Write the new `ForgeAdapter` and `GitHubForge`.
+  - Files:
+    - `lib/sdlc_engine/core/contracts.py` (modify): `Review(NamedTuple)` with `login`, `state` and `commit`;
+      `ForgeAdapter` with `trust`, `reviews(change)` and `pulls_for(sha)`.
+    - `lib/sdlc_engine/forges/__init__.py` and `forges/github.py` (create):
+      - `GitHubForge(env)` reads `GITHUB_TOKEN`, `GITHUB_REPOSITORY`, `GITHUB_API_URL`, `GITHUB_EVENT_NAME` and
+        `GITHUB_EVENT_PATH`;
+      - `urllib.request` with a 10 s timeout per request and 60 s per audit, at most 100 pages;
+      - `https` only; the token is never printed;
+      - every failure raises `ForgeError(reason, procedure)`.
+  - Test first: `tests/test_core.py::Contracts`, and a new `tests/test_forges.py`. Before the change, these fail:
+    - `GitHubForge` doesn't exist;
+    - `approvals` still conforms to `ForgeAdapter`.
+
+    With `urlopen` patched, the new tests cover the success cases:
+    - pagination;
+    - `reviews()` parsing;
+    - `pulls_for()` parsing.
+
+    And each failure:
+    - an HTTP 403 or 500;
+    - a timeout;
+    - non-JSON;
+    - 101 pages;
+    - a missing token or event file;
+    - an `http://` API URL.
+
+    The failure tests also check that no message contains the token.
+  - Covers: AC-3 (the forge's fail-closed half), AC-7 (contracts)
+- [ ] **S4**: The `team` audit.
+  - Files:
+    - `lib/sdlc_engine/approvals.py` (modify): `audit(…, forge=None)`. Under `team`, for an approval commit not an
+      ancestor of the base, R-3(b):
+      - each login's latest non-`COMMENTED` review decides;
+      - the review must be `APPROVED`, by a role member, not by a `[bot]`;
+      - its `commit_id` must contain the approval commit (`merge-base --is-ancestor`; an unknown commit fails).
+
+      Also:
+      - an empty or missing role is R-3(c)'s error;
+      - a `ForgeError` is an error.
+    - `lib/sdlc_engine/cli.py` (modify): `cmd_validate` builds `GitHubForge(os.environ)` lazily, only for `--ci`
+      under `team` and only when an approval commit needs it. On a push event, `pulls_for` picks the merged pull
+      request.
+  - Test first: `tests/test_engine.py`, new class `TeamAudit`, in scratch repos with a fake forge. Before the change,
+    `team` passes with no review. The class covers:
+    - the AC-3 cases;
+    - approvals on the base not consulting the forge;
+    - a PR that changes `team` to `solo` still audited as `team`.
+
+    A subprocess test shows that `sdlc validate --ci` under `solo` imports no `forges` module.
+  - Covers: AC-3, AC-4
+- [ ] **S5**: Migration.
+  - Files:
+    - `lib/sdlc_engine/machine.py` (modify): `config()` reads `profile: "strict"` as `team`.
+    - `lib/sdlc_engine/cli.py` (modify): `doctor` warns about `strict` and lists the obsolete keys and files as human
+      steps.
+    - `lib/sdlc_engine/migrations.py` (modify): the `0.5.0` migration, `human_only`, pending while any obsolete key or
+      file is present.
+    - `lib/sdlc_engine/lifecycle.py` (modify if needed): `upgrade` prints the migration and removes nothing.
+  - Test first: `tests/test_cli.py` and `tests/test_lifecycle.py`, in a fixture written as v0.4.4's `strict`
+    repo, with `allowed-signers`, `legacy-approvals` and both keys. Before the change, these fail:
+    - `doctor` doesn't warn;
+    - `upgrade` lists no `0.5.0` migration.
+
+    A test runs `validate --all --ci --base HEAD` on a copy of this repo's `.aiops/` and on `docs/examples`.
+  - Then zoujagger's terminal step for this repo (R-7, spec answer 1): `.aiops/config.json` becomes
+    `{"profile": "solo"}`, `.aiops/config/allowed-signers` and `legacy-approvals` are deleted, and this is committed
+    on this branch. The agent prints the commands and waits; it never writes these files.
+  - Covers: AC-6
+- [ ] **S6**: G-GATE-08, the forge-approval guard.
+  - Files:
+    - `lib/sdlc_engine/guards/human_only.py` (modify): `_forge_approval(cmd, plain)` called from `_human_only`
+      after G-GATE-07, with R-5's forms read on each command segment's words.
+    - `defaults/rules` and `defaults/rules.md` (modify): the G-GATE-08 entry.
+    - `tests/fixtures/guards-layout.json` (modify): the new name's module.
+  - Test first: `tests/test_guards.py`, class `HumanOnlyEveryRepo`, `test_0029_forge_approval`. Before the change,
+    AC-5's blocked forms pass. The test checks that:
+    - each blocked form is refused in a repo with `.aiops/` and in one without;
+    - the allowed forms pass;
+    - the message carries the reason and the procedure.
+
+    `tests/test_rules.py`'s registry sync fails until the rule is listed. The corpus test
+    (`tests/test_core_parity.py`) runs unchanged.
+  - Covers: AC-5, AC-7 (no drift)
+- [ ] **S7**: Docs, ADR, skills, templates and evals.
+  - Files (modify):
+    - the top-level docs: `README.md`, `COMMANDS-QUICK-REF.md`, `CLAUDE.md`, `REVIEW.md`, `TROUBLESHOOTING.md`,
+      `SECURITY.md`;
+    - `docs/{approver-setup,adoption,governance,architecture,enforcement,install,lifecycle,sdlc,state-machine,
+      roadmap}.md`;
+    - `docs/adr/0003-…` (a "Superseded in part by 0006" line);
+    - `skills/*/SKILL.md`, `templates/scaffold/`, `evals/*/`.
+
+    In `templates/scaffold/`:
+    - `aiops-gates.yml` gets `pull-requests: read` and `GITHUB_TOKEN`, and its header comment changes;
+    - the branch-protection doc recommends dismissing stale approvals;
+    - CODEOWNERS changes if it names signers.
+  - Files (create): `docs/adr/0006-two-profiles-and-forge-attested-approvals.md`.
+  - Test first: `tests/test_cli.py::Docs::test_docs_describe_0029`, which fails before the change. It checks that:
+    - every R-9 file names `solo` and `team`;
+    - ADR 0006 exists;
+    - the scaffold workflow has the permission and the token;
+    - no R-9 file outside its exceptions matches `strict` as a governance profile, `allowed-signers`, `ssh-keygen`,
+      `approval_key_policy` or `require_signed_approvals`.
+
+    The exceptions are the CHANGELOG's past releases, `docs/adr/0003` and `0006`, and the migration notes.
+    `SDLC_HOOK_PROFILE` and "hook profile" lines are allowed to say `strict`.
+  - Covers: AC-8
+- [ ] **S8**: Release 0.5.0.
+  - Files (modify):
+    - `.claude-plugin/plugin.json` and the README pins: 0.5.0;
+    - `CHANGELOG.md`: a `[0.5.0] - 2026-12-13` entry with the breaking changes and the human migration steps, and the
+      compare links;
+    - `defaults/scaffold-history.json`, regenerated by `scripts/scaffold-history.py`;
+    - `docs/architecture.md`: the module map's `forges/` and `contracts` lines.
+  - Test first: `tests/test_cli.py::test_changelog_has_the_release` and
+    `tests/test_shell_hooks.py::test_version_matches_changelog` move to 0.5.0, which fails before the bump.
+  - Then:
+    - `scripts/cold-start.py` interleaved with v0.4.4 (`git archive v0.4.4 lib schemas defaults` into scratch); its
+      numbers go in the Deviation log;
+    - `make check` passes;
+    - `scripts/scaffold-history.py --check` passes.
+
+    `make evals` isn't run (it costs money); the eval texts were updated in S7.
+  - Covers: AC-7, AC-8
+
+## Risks
+| Risk | Likelihood | Impact | Mitigation |
+|---|---|---|---|
+| Removing signing breaks many fixture-based tests (`tests/test_engine.py` has 100 signing references) | high | medium | S2 changes the fixture once in `tests/helpers.py`; each removed or changed test is logged with the AC that covers it |
+| A guard decision changes by accident | low | high | S6 touches only `human_only.py`'s new function; the 911-call corpus and every `tests/test_guards.py` case run unchanged; a reviewer compares decisions against v0.4.4 |
+| The forge call reaches the network in tests or the hook path | low | high | the audit takes the forge as a parameter; `forges/` is imported only under `--ci` and `team`; a subprocess test checks `solo`; cold start (a) is measured |
+| The typed setup command stops recognizing a v0.4.4 template config | medium | medium | `scaffold-history.json` keeps the old template hashes; a test types `/zouj-ai-sdlc:setup solo` into a repo holding v0.4.4's template |
+| The token leaks in an error | low | high | `ForgeError` messages are built from the status and path only; S3's tests assert the token's absence |
+| Docs left inconsistent across about 80 files | medium | medium | S7's grep test, with its explicit exceptions |
+| This repo's own config switch waits on the human | certain | low | S5 prints the commands; S6 to S8 don't depend on it, and the review runs after it |
+
+## Test definitions
+| AC | Test (file::name) | Type | Proves |
+|---|---|---|---|
+| AC-1 | `tests/test_setup.py::Profiles::test_two_profiles`, `::test_strict_refused`, `::test_profile_config`; `tests/test_cli.py::PromptSetup::test_typed_strict_refused` | unit, integration | only `solo` and `team`; R-1's keys; `strict` refused with the procedure; the default reads as `team` |
+| AC-2 | `tests/test_engine.py::Approve::test_unsigned_under_both_profiles`; `tests/test_cli.py::Doctor::test_no_signing_rows`, `::test_legacy_approvals_retired`; `tests/test_engine.py::Approve::test_signing_names_gone` | integration | unsigned single-file commits, no key checks, retired command, R-2's names gone |
+| AC-3 | `tests/test_engine.py::TeamAudit::*`; `tests/test_forges.py::GitHub::*` | integration, unit | every R-3 pass and fail case, fail closed, push-event lookup, base approvals not re-checked |
+| AC-4 | `tests/test_engine.py::SoloAudit::test_structure_only`, `::test_no_forge_import`; `TeamAudit::test_profile_from_base` | integration | `solo` needs no token or network; the base's profile decides |
+| AC-5 | `tests/test_guards.py::HumanOnlyEveryRepo::test_0029_forge_approval`; `tests/test_rules.py` registry sync | unit | AC-5's blocked and allowed forms in both kinds of repo |
+| AC-6 | `tests/test_cli.py::Doctor::test_migration_from_strict`; `tests/test_lifecycle.py::Upgrade::test_0_5_0_migration`; `tests/test_engine.py::Migration::test_done_intents_still_pass` | integration | warnings, human-only migration, nothing removed, old approvals still pass |
+| AC-7 | `tests/test_core_parity.py` (the corpus), `tests/test_guards.py` (unchanged cases), `tests/test_core.py::Contracts::*`; `scripts/cold-start.py` | regression, unit, measure | no drift; contracts conform; hooks import no `typing`/`guards`/`contracts`/`forges`; +2 ms |
+| AC-8 | `tests/test_cli.py::Docs::test_docs_describe_0029`, `::test_changelog_has_the_release`; `tests/test_shell_hooks.py::test_version_matches_changelog` | docs | every R-9 file in sync, ADR 0006, the workflow's permission, 0.5.0 |
+
+## Deviation log
+| Date | Step | Deviation from plan | Reason | Commit |
+|---|---|---|---|---|
+| 2026-12-13 | S0 | Baseline cold start at v0.4.4, recorded before any change: (a) 24.2 ms, (b) 72.4 ms, (c) 67.4 ms, bare 15.2 ms | the AC-7 reference | (intent) |
