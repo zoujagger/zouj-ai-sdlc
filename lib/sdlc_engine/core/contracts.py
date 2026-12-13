@@ -6,11 +6,13 @@ entry point. **No hook path imports this module**: `typing` costs about 8 ms per
 `Contracts.test_hook_path_imports`).
 
   AgentAdapter  a coding agent's hook protocol, turned into ToolCalls and back (`adapters/claude_code.py`).
-  ForgeAdapter  the trust anchor the CI audit reads from the target branch (`approvals.py`, from git).
+  ForgeAdapter  what the CI audit reads from the forge (0029): the target branch's config and roles, a change's
+                reviews and the changes a commit belongs to (`forges/github.py`; GitLab is a later intent).
+  Review        one review of a change, as a ForgeAdapter returns it.
   AuditSink     where a decision record would go (no implementation yet).
 """
 
-from typing import Any, Mapping, Optional, Protocol, Sequence, Tuple, runtime_checkable
+from typing import Any, Mapping, NamedTuple, Optional, Protocol, Sequence, Tuple, runtime_checkable
 
 from .model import Decision, ToolCall
 
@@ -29,19 +31,30 @@ class AgentAdapter(Protocol):
         """The hook process: read the payload, decide, write the result; the exit status the agent reads."""
 
 
+class Review(NamedTuple):
+    """One review of a change: the reviewer's forge login, its state (GitHub: APPROVED, CHANGES_REQUESTED,
+    COMMENTED, DISMISSED, PENDING) and the commit the change's head was at when it was made."""
+
+    login: str
+    state: str
+    commit: str
+
+
 @runtime_checkable
 class ForgeAdapter(Protocol):
-    """What the CI audit (`sdlc validate --ci --base`) reads from the forge: the trust anchor of the target branch
-    and the signature of an approval commit. Today both come from git (`approvals.py`); PR or MR metadata is for the
-    intent that adds a second forge."""
+    """What the CI audit (`sdlc validate --ci --base`) reads from the forge under the team profile (0029 R-6): the
+    target branch's config and roles, the reviews of the change being audited, and the changes a commit was merged
+    through (push events). Every failure raises rather than reads as "no review", so the audit fails closed."""
 
-    def trust(self, root: Any, base: Optional[str] = None, warnings: Optional[list] = None) -> Tuple[Any, Any, Any]:
-        """(config, allowed-signers text, legacy approval shas), from `base` when given: a change can't vouch for
+    def trust(self, root: Any, base: Optional[str] = None, warnings: Optional[list] = None) -> Tuple[Any, Any]:
+        """(config, roles): the config and its `team.roles`, from `base` when given: a change can't vouch for
         itself."""
 
-    def signature(self, root: Any, sha: str, signers: str) -> str:
-        """git's `%G?` letter for commit `sha`, verified against the allowed-signers text (`G`: a good signature by an
-        allow-listed key)."""
+    def reviews(self, change: Any) -> Sequence[Review]:
+        """Every review of the change (a pull request number on GitHub), oldest first."""
+
+    def pulls_for(self, sha: str) -> Sequence[Tuple[int, bool]]:
+        """(change number, merged) for each change the forge associates with commit `sha`."""
 
 
 @runtime_checkable
