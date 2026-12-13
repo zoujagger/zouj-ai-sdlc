@@ -1,92 +1,101 @@
 ---
 id: 0029
 verdict: CHANGES_REQUESTED   # PASS | CHANGES_REQUESTED (the human still decides the merge)
-commit: ba0d29770507b5daadad2f8d9b18f44280cc02e8
-score: 87/100
+commit: eeb195914c338d72c1c5d486b3d6459257a5ad06
+score: 89/100
 reviewers: verifier, code-reviewer, security-reviewer
 created: 2026-12-13
 ---
 
-# Review: Two governance profiles, solo and team, with forge-attested approvals in place of SSH signing (0.5.0) (round 1)
+# Review: Two governance profiles, solo and team, with forge-attested approvals in place of SSH signing (0.5.0) (round 2)
 
-<!-- State 5 PRE-REVIEW. Written by fresh-context reviewer personas that did not write the code. Round 1 of at most
-     two (plan, Approach): code issues are answered by one bounded step, S9, with the plan re-signed. -->
+<!-- State 5 PRE-REVIEW. Written by fresh-context reviewer personas that did not write the code. Round 2 of two
+     (plan, Approach). Round 1 (ba0d297): CHANGES_REQUESTED 87/100, R1-1 to R1-9, answered by S9 (d695fc5 red,
+     eeb1959 green). What follows round 2 is zoujagger's decision (as in 0028). -->
 
 ## Summary
-**CHANGES_REQUESTED, 87/100.** S1 to S8 are done and every AC has passing tests (verifier: `make check` 972 tests
-OK at ba0d297; the 911-call corpus replays unchanged). No BLOCKER and no CRITICAL/HIGH finding. Two MEDIUM security
-findings in new code, raised by both the code-reviewer and the security-reviewer, ask for one bounded fix step:
-G-GATE-08 doesn't read a dynamic `gh` command word (R1-1), and the forge client forwards the token on a redirect
-(R1-2). The rest are MINOR (R1-3 to R1-9).
+**CHANGES_REQUESTED, 89/100.** S9 answers all nine round-1 findings (verifier and code-reviewer: each ✅), every AC
+is met with passing tests, and `make check` passes at eeb1959 (976 tests; the 911-call corpus is unchanged from main,
+and the new matcher flags none of its 606 shell commands). No BLOCKER and no CRITICAL/HIGH finding. But both the
+code-reviewer and the security-reviewer found two MEDIUM ways past G-GATE-08: one **introduced by S9** (R2-1, a form
+S6 blocked), one present since S6 that round 1 missed (R2-2). Both are a few lines with tests.
 
 ## Spec conformance
 | AC | Verdict | Evidence (test, path:line) |
 |---|---|---|
-| AC-1 Two profiles | ✅ met | `tests/test_setup.py` `Profiles0029` (9 tests: strict refused with R-1's text, typed and interactive; the keys written; `team` by default; v0.4.4 configs count as setup's own) |
-| AC-2 No signing | ✅ met | `tests/test_engine.py` `NoSigning0029` (unsigned under both profiles, local-config check under both, R-2's names gone, structural audit); `tests/test_cli.py` `NoSigningCli0029` (no doctor or setup signing rows, `legacy-approvals` exits 1) |
-| AC-3 Team audit | ✅ met | `tests/test_engine.py:745` `TeamAudit` (member at the head passes; no review, non-member, bot, later CHANGES_REQUESTED, DISMISSED, older or unknown head, empty/missing/non-list roles fail; push uses the merged PR; base approvals not re-read; forge failures fail closed); `tests/test_forges.py` `Forge` (403/404/500, non-200, timeout, bad JSON, 101 pages, 60 s budget, no token, http URL; the token never in a message) |
-| AC-4 Solo audit | ✅ met | `TeamAudit.test_solo_validate_imports_no_forge` (subprocess: no `sdlc_engine.forges` module, exit 0), `TeamAudit.test_profile_comes_from_the_base` (a PR downgrading to solo is still audited as team) |
-| AC-5 G-GATE-08 | ✅ met (listed forms) | `tests/test_guards.py:1359` `test_0029_forge_approval`: every AC-5 form blocked and allowed, with and without `.aiops/`, rule id, reason, procedure and `sdlc why`; `test_rules` registry sync. Forms outside AC-5's list get through (R1-1, R1-3) |
-| AC-6 Migration | ⚠️ partial | `test_cli.py` `Migration0029` (doctor warns and removes nothing, strict reads as team, this repo's DONE intents pass `validate --all --ci --base HEAD`); `test_lifecycle.py:646` (0.5.0 migration listed, never run). The `docs/examples` half has no test (R1-6) |
-| AC-7 Invariants | ✅ met | `test_core_parity` (911 entries, unchanged from main); `test_core.Contracts` (conformance, hook path imports no `typing`, `guards`, `contracts` or `forges`); cold start (a) 24.3 ms against v0.4.4's 24.9 ms (plan Deviation log, S8; not re-measured by the verifier) |
-| AC-8 Docs and release | ✅ met | `test_cli.Docs.test_docs_describe_0029` (R-9 docs, ADR 0006, workflow permission and token, grep test); `test_changelog_has_the_release`; `test_shell_hooks.test_version_matches_changelog` |
+| AC-1 Two profiles | ✅ met | `tests/test_setup.py:1965` `Profiles0029` |
+| AC-2 No signing | ✅ met | `tests/test_engine.py:639` `NoSigning0029`; `tests/test_cli.py:1904` `NoSigningCli0029` |
+| AC-3 Team audit | ✅ met | `tests/test_engine.py:745` `TeamAudit`; `tests/test_forges.py` `Forge`, with `test_redirect_refused` (:120) and `test_pull_request_target_is_not_a_change` (:116) |
+| AC-4 Solo audit | ✅ met | `test_engine.py:859` `test_solo_validate_imports_no_forge`, `:847` `test_profile_comes_from_the_base` |
+| AC-5 G-GATE-08 | ✅ met (listed forms) | `tests/test_guards.py:1359` `test_0029_forge_approval`, `:1398` `test_0029_forge_approval_round1`. R-5's "in any argument order" is weakened by R2-1 |
+| AC-6 Migration | ✅ met | `tests/test_cli.py:1930` `Migration0029`, with `test_docs_example_passes_the_audit` (:1993, R1-6) and `test_this_repos_done_intents_still_pass` (:2018); `test_lifecycle.py:646` |
+| AC-7 Invariants | ✅ met | corpus unchanged (911); `test_core.Contracts`; cold start measured at S8 (S9 touches only `guards/` and `forges/`, outside the hook path) |
+| AC-8 Docs and release | ✅ met | `test_cli.py:943` `test_docs_describe_0029`, `:1672` `test_changelog_has_the_release`; `test_shell_hooks.py:609` |
+
+## Round 1, as answered by S9
+| Finding | Status |
+|---|---|
+| R1-1 dynamic `gh` command word | ✅ `$(which gh)`, backticks, `$G`, `${G}`, `(gh …)` blocked |
+| R1-2 token on a redirect | ✅ `_NoRedirect` and `add_unredirected_header`; a real local 302 raised ForgeError, the target never requested (code-reviewer) |
+| R1-3 GraphQL from file or stdin, alias, percent-encoding | ✅ |
+| R1-4 text-matched false blocks | ✅ `defaults/rules.md` |
+| R1-5 `change()` in the contract, `pull_request_target` | ✅ |
+| R1-6 `docs/examples` | ✅ test added; passed at red, logged |
+| R1-7 test-name mapping | ✅ logged |
+| R1-8 G-GATE-08 in the threat model | ✅ |
+| R1-9 merge commits under `team` | ✅ |
 
 ## Security
-- **[MEDIUM] R1-1 `lib/sdlc_engine/guards/human_only.py:292`: G-GATE-08 misses dynamic command words.**
-  `$(which gh) pr review 1 --approve`, `` `command -v gh` pr review 1 -a `` and `G=gh; $G pr review 1 --approve` pass
-  (`check_bash` returns None; exit 0 through the pre-bash hook in a repo without `.aiops/`), where G-GATE-07 refuses
-  the same shapes for `sdlc`. Exploit path: a role member who isn't the PR's author runs the agent under their own
-  `gh` login; the agent approves and the team audit counts it. → read a `$…`/backtick command word followed by
-  `pr review … --approve` or `api …/reviews` as G-GATE-08, with tests.
-- **[MEDIUM] R1-2 `lib/sdlc_engine/forges/github.py:132`: the token follows a redirect.** The token is a `Request`
-  header, which `HTTPRedirectHandler.redirect_request` copies to the redirect target, another host or `http://`
-  included, against the spec's Token-handling flag ("only to `GITHUB_API_URL`'s host", https only). → refuse every
-  3xx with a ForgeError (fail closed), with a test of a 302 to another host.
-- **[MINOR] R1-3 `human_only.py:302`: GraphQL and alias forms.** `gh api graphql -F query=@q.graphql`, `query=@-` and
-  `--input` carry the mutation in a file or stdin; `gh alias import -` defines an approving alias whose name is then
-  run. → refuse `gh api graphql` whose query isn't inline, and `gh alias set|import`; optionally percent-decode `api`
-  path words (`pulls/1/%72eviews`).
-- **[MINOR] R1-4 false blocks.** The command text is matched, so `gh pr review 1 --request-changes -b 'drop the -a'`
-  and a commit message naming `gh pr review --approve` are refused. Fails closed, as G-GATE-07 does; → say so in
-  `defaults/rules.md`.
-- Spec flags: the agent's forge approval, partially (R1-1, R1-3; `curl` and interpreters are the stated residual);
-  solo loses signing's evidence, mitigated (the profile comes from the base); token handling, mostly (R1-2); reviews
-  at an old head, mitigated (`merge-base --is-ancestor`); role config in the PR, mitigated (`trust` reads the base).
+- **[MEDIUM] R2-1 `lib/sdlc_engine/guards/human_only.py:305`, new in S9: `gh pr -R o/r review 1 --approve` passes.**
+  S9's `args[:1] == ["review"]` needs `review` right after `pr`; `gh pr -R o/r review …`, `--repo o/r` and
+  `--repo=o/r` were blocked at 3497ac7 and return None at HEAD (confirmed in-process). gh's CLI parser accepts the
+  flag before the subcommand. → skip `pr`'s option words and the value of `-R`/`--repo` before `review`; test the
+  spellings, with and without `.aiops/`.
+- **[MEDIUM] R2-2 `human_only.py:324`, since S6: `gh api /graphql …` and `gh api https://api.github.com/graphql …`
+  skip both GraphQL checks.** The check is the exact word `graphql`; gh sends any other path as REST, a POST of
+  `{"query": …}` with `-f`, which the GraphQL endpoint runs (per GitHub's API; not sent). Not in "Left open by
+  0029". → read as GraphQL an api path whose last segment is `graphql` (leading `/`, or a URL), with tests.
+- **[LOW] R2-3 `human_only.py:302`, new in S9: a quadratic scan.** `any(_gh_word(v) for v in raw[:j])` per
+  `pr`/`api`/`alias` word, run on any command holding `$`: 60 KB of `echo pr pr … $x` reaches the 10 s watchdog
+  (G-FAIL-03, a false block, no bypass). → a running per-segment flag.
+- **[LOW] R2-4, since S6: other spellings of the command word**, which G-GATE-07 refuses for `sdlc`: a glob
+  (`/usr/bin/g[h]`, `g?`), braces (`{gh,}`), a shell function (`g() { gh "$@"; }; g pr review …`), `hash -p`,
+  `gh${IFS}pr…`. `defaults/rules.md`'s "as with G-GATE-07" overstates. → treat glob and brace words as dynamic and
+  refuse a function body naming `gh`, or list them in "Left open by 0029" and narrow the sentence.
+- **[LOW] R2-5, documented residual with a cheap fix:** `gh api graphql -f query="$(cat q.graphql)"`. → refuse
+  `graphql` with a `$` or backtick argument.
+- Token handling: R1-2 closed, no new path (each of 301/302/303/307/308 to `http://evil/` raises before any new
+  request; errors carry the status only). `test_redirect_refused` calls the handler directly; a 302 served through
+  `_open` would pin it end to end (MINOR).
+- Spec flags: the agent's forge approval, partially (R2-1, R2-2, R2-4; `curl` and interpreters are the stated
+  residual; GitHub refuses a review by the PR's author, and CI reads only the base's roles); solo, mitigated; token
+  handling, mitigated; old heads, mitigated; roles in the PR, mitigated.
 
 ## Plan conformance
-S1 to S8 done; about 27 Deviation-log rows. Not logged (R1-5 to R1-9):
-- **R1-5** `forges/github.py:101`: `change()` also accepts `pull_request_target` (R-3(a) names `pull_request`); and
-  `approvals.py:316` reads `change()` by `hasattr`, outside the `ForgeAdapter` contract → add `change()` to the
-  contract and log `pull_request_target`, or drop it.
-- **R1-6** AC-6's `docs/examples` test (plan S5) wasn't written → add it: the example copied into a scratch repo
-  passes `validate --all --ci`.
-- **R1-7** the plan's test table names differ from the code (`Profiles0029`, `NoSigning0029`, `NoSigningCli0029`,
-  `Migration0029`, `test_forges.Forge`, `TeamAudit`) → log the mapping.
-- **R1-8** the architecture threat model's "Safety off in unrelated repos" row doesn't name G-GATE-08 (CLAUDE.md rule
-  3 does) → add it.
-- **R1-9** under `team`, a rebase merge rewrites the approval commit's sha, which no review's head contains →
-  `branch-protection.md` recommends merge commits under `team`.
-
-This PR's own approval commits (b30a054, 56844c5, 8def00a) are SSH-signed and verify against main's
-`allowed-signers`, so main's v0.4.4 engine audits them, as the plan requires.
+S1 to S9 done, 30 Deviation-log rows. Not logged: S9's narrowed `pr review` match (R2-1, a decision change). This
+PR's approval commits b30a054, 56844c5, 8def00a and fe956e7 are SSH-signed and verify against main's
+`allowed-signers` (fe956e7: the plan re-approval, signed by zoujagger's amend after the 0.5.0 engine committed it
+unsigned), so main's v0.4.4 audit holds.
 
 ## Test-first evidence
-Every step has a tests-only red commit, then a green commit whose body names it: S1 e1c30de → 11b791e, S2 5bdfa0d →
-1f2579b, S3 cfb25f6 → d4d1e17, S4 b9e445b → f6a8c2f, S5 7a7e0ac → fce94f6, S6 929ff1e → 5f58d42, S7 35afdec →
-533f644, S8 e9c287d → ba0d297. The two red expectations corrected in green (S6's hint text, S8's README pin) are
-logged.
+S1 to S8 as in round 1. S9: d695fc5 (tests only: the round-1 guard forms, the forge's redirect and `serve` through
+`_open`, `Contracts`' `change`, the docs example) → eeb1959, whose body names it. The docs-example test passed at
+red, logged. No test pinned `pr` flags before `review`, which is how R2-1 went unnoticed.
 
 ## Score
 | Dimension | Weight | Score | Notes |
 |---|---|---|---|
-| Spec conformance | 40 | 36 | AC-6 partial (`docs/examples`); `pull_request_target` outside R-3(a) |
-| Security | 25 | 19 | R1-1 dynamic-word bypass; R1-2 token on redirect; R1-3 undocumented forms. The audit itself fails closed |
-| Test quality & test-first | 20 | 19 | strict red/green; the bypass forms untested |
-| Plan conformance | 10 | 9 | thorough log; R1-5 to R1-7 unlogged |
-| Maintainability | 5 | 4 | clean `forges/` split; `hasattr` outside the contract |
-| **Total** | 100 | **87** | ≥ 80 and no BLOCKER, but two MEDIUM security findings in new code: one bounded step (S9) answers R1-1 to R1-9 |
+| Spec conformance | 40 | 38 | every AC met; R-5's "any argument order" weakened by R2-1 |
+| Security | 25 | 20 | R1-1 to R1-3 closed, the redirect verified; two MEDIUM bypasses (R2-1 new, R2-2 older) |
+| Test quality & test-first | 20 | 19 | strict red/green, good form tables; no `pr`-flag case |
+| Plan conformance | 10 | 8 | S9 as planned and logged, but R2-1's decision change unlogged |
+| Maintainability | 5 | 4 | clean `_gh_word`/`_api_approves` split; the quadratic scan |
+| **Total** | 100 | **89** | ≥ 80, no BLOCKER, no CRITICAL/HIGH; two MEDIUM bypasses in G-GATE-08, one introduced by S9 |
 
-## Fixes requested (S9)
-R1-1, R1-2 and R1-3 test-first in `guards/human_only.py` and `forges/github.py` (with the guards fixture updated);
-R1-5 `change()` in the contract and `pull_request_target` dropped; R1-6 the `docs/examples` test; R1-4, R1-8, R1-9
-in the docs; R1-7 in the Deviation log. Then round 2.
+## Decision for zoujagger
+Round 2 is the plan's last. Either:
+- **one bounded step, S10** (as 0028's S6): R2-1, R2-2 and R2-3 test-first in `guards/human_only.py` (with the guards
+  fixture), R2-5's one-line check, R2-4's glob and brace words as dynamic with the function and `hash -p` forms in
+  "Left open by 0029", a 302 through `_open` in `test_forges`; re-checked by the verifier (`make check`, corpus) only,
+  no round 3; or
+- **accept** R2-1 to R2-5 as residuals in "Left open by 0029", log R2-1's decision change, and PASS at 89.
