@@ -275,11 +275,12 @@ def cmd_validate(root, args):
     made = []
 
     def forge():
-        """The GitHub forge, built once and only when a team audit needs a review (0029: no import otherwise)."""
+        """The CI's forge (0030 R-4: AIOPS_FORGE, else GITLAB_CI / GITHUB_ACTIONS), built once and only when a team
+        audit needs a review (0029: no import otherwise)."""
         if not made:
-            from .forges.github import GitHubForge
+            from .forges import select
 
-            made.append(GitHubForge(os.environ))
+            made.append(select(os.environ))
         return made[0]
 
     dirs = (

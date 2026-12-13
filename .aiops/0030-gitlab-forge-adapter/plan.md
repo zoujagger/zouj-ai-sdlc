@@ -78,7 +78,7 @@ commits, merged with a merge commit.
     - `test_timestamps` (`Z`, `+02:00`, 0 to 9 fraction digits, on Python 3.9's API);
     - `tests/test_core.py` `Contracts.test_gitlab_conforms` (`GitLabForge` is a `ForgeAdapter`).
   - Covers: AC-1, AC-3, AC-7
-- [ ] **S3**: The forge choice and the audit through GitLab (R-4).
+- [x] **S3**: The forge choice and the audit through GitLab (R-4).
   - Files: `lib/sdlc_engine/forges/__init__.py` (modify: `select(env)`), `lib/sdlc_engine/cli.py` (modify:
     `forge()` calls it).
   - Test first:
@@ -156,3 +156,5 @@ commits, merged with a merge commit.
 | Date | Step | Deviation from plan | Reason | Commit |
 |---|---|---|---|---|
 | 2026-12-13 | S1 | The refusal reads "isn't a GitHub login or GitLab username" (spec R-5: "isn't a GitHub or GitLab username"), and `ROLE_FIX` still says "add GitHub logins" | both keep v0.5.0's `TeamAudit.test_role_problems` unchanged (it asserts those substrings), as AC-7 asks | (S1) |
+| 2026-12-13 | S3 | The CLI tests live in `tests/test_engine.py` `GitLabAudit` (`test_validate_ci_under_gitlab`, `test_forge_choice_fails_closed`, `test_solo_needs_no_forge_under_gitlab`), not `tests/test_cli.py` `GitLabCli`; `GitLabAudit` borrows `TeamAudit`'s fixture methods rather than inheriting (its tests would run twice). Four audit tests (`test_merge_request_passes`, `_fails`, `test_base_commits_not_consulted`, `test_push_merged_only`) passed at the red commit a3146e6: they cover S2's adapter in the audit; S3's red was the forge choice and the GitLab wording (`test_merge_request_messages_name_merge_requests`, `test_gitlab_empty_role`) | `TeamAudit`'s fixture is in `test_engine.py` | (S3) |
+| 2026-12-13 | S3 | The audit's messages add "(merge request on GitLab)" and "(GitLab usernames on GitLab)" rather than rewording, so v0.5.0's `TeamAudit` assertions hold unchanged | AC-7 | (S3) |

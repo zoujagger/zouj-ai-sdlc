@@ -284,7 +284,7 @@ def _login_ok(name):
     return isinstance(name, str) and bool(LOGIN_RE.match(name)) and not name.lower().endswith(LOGIN_ENDINGS)
 
 
-ROLE_FIX = "add GitHub logins to `team.roles.{kind}` in .aiops/config.json on {base}, in a change that brings no approval"
+ROLE_FIX = "add GitHub logins to `team.roles.{kind}` (GitLab usernames on GitLab) in .aiops/config.json on {base}, in a change that brings no approval"
 
 
 def audit(root, d, kind, base=None, warnings=None, forge=None):
@@ -326,7 +326,7 @@ def team_problems(root, kind, sha, roles, base, forge):
         if change is None:  # a push: the merged pull request(s) the commit came through
             changes = [n for n, merged in f.pulls_for(sha) if merged]
             if not changes:
-                return ["it wasn't merged through a pull request, so no review attests it; merge approvals by pull request"]
+                return ["it wasn't merged through a pull request (merge request on GitLab), so no review attests it; merge approvals by pull request"]
         else:
             changes = [change]
         verdicts = [_review_verdict(root, sha, members, f.reviews(n)) for n in changes]
@@ -340,7 +340,7 @@ def team_problems(root, kind, sha, roles, base, forge):
     who = ", ".join(members)
     if "stale" in verdicts:
         return [f"{kind}'s role ({who}) approved an earlier head only: re-approve at the current head"]
-    return [f"a member of {kind}'s role ({who}) must approve this pull request after {sha[:10]}"]
+    return [f"a member of {kind}'s role ({who}) must approve this pull request (merge request on GitLab) after {sha[:10]}"]
 
 
 def _review_verdict(root, sha, members, reviews):
