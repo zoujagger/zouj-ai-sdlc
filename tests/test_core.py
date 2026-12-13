@@ -3386,6 +3386,58 @@ class InnerLoopUnit(helpers.RepoCase):
                 self.assertEqual(self.run_main("stop-verify", "{}", {"CLAUDE_PROJECT_DIR": value}), (2, red))
 
 
+class Contracts(unittest.TestCase):
+    """0028 R-5 (AC-4): the port contracts in core/contracts.py describe what exists, and no hook path loads them."""
+
+    def test_conformance(self):
+        from sdlc_engine import approvals
+        from sdlc_engine.adapters import claude_code
+        from sdlc_engine.core import contracts
+
+        self.assertIsInstance(claude_code, contracts.AgentAdapter)
+        self.assertIsInstance(approvals, contracts.ForgeAdapter)
+
+        class Recording:
+            def __init__(self):
+                self.seen = []
+
+            def record(self, call, decision):
+                self.seen.append((call, decision))
+
+        sink = Recording()
+        self.assertIsInstance(sink, contracts.AuditSink)
+        call = model.ToolCall("shell", (), "ls", "/r", "/r", "/p", "/h", (), "bash", tool="Bash")
+        sink.record(call, model.Decision(True))
+        self.assertEqual(len(sink.seen), 1)
+
+        class Partial:  # a member missing: not an adapter
+            HOOKS = {}
+
+            def main(self, argv):
+                return 0
+
+        self.assertNotIsInstance(Partial(), contracts.AgentAdapter)
+        self.assertNotIsInstance(object(), contracts.ForgeAdapter)
+        self.assertNotIsInstance(object(), contracts.AuditSink)
+        self.assertEqual(sorted(n for n in dir(contracts) if n[0].isupper() and n != "Protocol"),
+                         ["AgentAdapter", "AuditSink", "ForgeAdapter"])  # fmt: skip
+
+    def test_hook_path_imports(self):
+        """The guard hooks' path loads neither typing, nor the gate guard, nor the contracts."""
+        import subprocess
+
+        code = (
+            "import sys; sys.path.insert(0, sys.argv[1])\n"
+            "import sdlc_engine.adapters.claude_code\n"
+            "print(' '.join(sorted(sys.modules)))"
+        )
+        r = subprocess.run([sys.executable, "-I", "-c", code, str(ROOT / "lib")], capture_output=True, text=True)
+        loaded = r.stdout.split()
+        self.assertIn("sdlc_engine.adapters.claude_code", loaded, r.stderr)
+        for heavy in ("typing", "sdlc_engine.guards", "sdlc_engine.core.contracts"):
+            self.assertNotIn(heavy, loaded)
+
+
 if __name__ == "__main__":
     unittest.main()
 
