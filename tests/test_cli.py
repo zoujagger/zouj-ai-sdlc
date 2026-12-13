@@ -1,6 +1,7 @@
 """`sdlc` CLI: init (non-destructive scaffold), new/draft/use/status/validate, lock/unlock."""
 
 import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -913,6 +914,53 @@ class Docs(unittest.TestCase):
 
     def text(self, rel):
         return (self.root / rel).read_text()
+
+    R9_DOCS = (
+        "README.md", "COMMANDS-QUICK-REF.md", "CLAUDE.md", "REVIEW.md", "TROUBLESHOOTING.md", "SECURITY.md",
+        "docs/approver-setup.md", "docs/adoption.md", "docs/governance.md", "docs/architecture.md",
+        "docs/enforcement.md", "docs/install.md", "docs/lifecycle.md", "docs/sdlc.md", "docs/state-machine.md",
+        "docs/roadmap.md",
+    )  # fmt: skip
+    SIGNING_RE = re.compile(r"allowed-signers|ssh-keygen|approval_key_policy|require_signed_approvals|\bstrict\b")
+    # a line naming the hook profile, or a migration note (0.5.0, v0.4.4), may still say these
+    SIGNING_EXEMPT_RE = re.compile(r"SDLC_HOOK_PROFILE|hook profile|0\.5\.0|v0\.4\.4|strict mode|`--strict`")
+
+    def r9_files(self):
+        """R-9's files: the top-level docs, docs/ (but the ADRs, which keep their history, and the legal texts),
+        skills, agents, the scaffold and the evals (but their past results)."""
+        files = [self.root / rel for rel in self.R9_DOCS]
+        for top, pattern in (("docs", "**/*.md"), ("skills", "*/SKILL.md"), ("agents", "*.md"),
+                             ("templates/scaffold", "**/*"), ("evals", "**/*")):  # fmt: skip
+            for p in sorted((self.root / top).glob(pattern)):
+                rel = p.relative_to(self.root).as_posix()
+                if p.is_file() and not rel.startswith(("docs/adr/", "docs/legal/", "evals/results/")):
+                    files.append(p)
+        return files
+
+    def test_docs_describe_0029(self):
+        """0029 S7 (AC-8): the docs describe the two profiles and forge-attested approvals, and nothing outside
+        R-9's exceptions still names the strict profile or local signing."""
+        for rel in self.R9_DOCS:
+            text = self.text(rel)
+            self.assertRegex(text, r"\bsolo\b", rel)
+            self.assertRegex(text, r"\bteam\b", rel)
+        adr = self.text("docs/adr/0006-two-profiles-and-forge-attested-approvals.md")
+        for needle in ("solo", "team", "team.roles", "G-GATE-08", "ForgeAdapter"):
+            self.assertIn(needle, adr)
+        self.assertIn("Superseded in part by [ADR 0006]", self.text("docs/adr/0003-first-profile-by-typed-setup-command.md"))
+        wf = self.text("templates/scaffold/.github/workflows/aiops-gates.yml")
+        self.assertIn("pull-requests: read", wf)
+        self.assertIn("GITHUB_TOKEN: ${{ github.token }}", wf)
+        found = []
+        for p in self.r9_files():
+            try:
+                lines = p.read_text().splitlines()
+            except UnicodeDecodeError:
+                continue
+            for n, line in enumerate(lines, 1):
+                if self.SIGNING_RE.search(line) and not self.SIGNING_EXEMPT_RE.search(line):
+                    found.append(f"{p.relative_to(self.root)}:{n}: {line.strip()[:100]}")
+        self.assertEqual(found, [], "\n".join(found))
 
     def test_scaffold_explains_auto_mode(self):
         readme = self.text("templates/scaffold/.aiops/README.md")
