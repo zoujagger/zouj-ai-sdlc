@@ -9,7 +9,8 @@ Rules (only in repos initialized with `.aiops/`):
 
 A package since intent 0028: this facade keeps every v0.4.3 name; each is defined in one module, lowest layer first:
 bounds, paths, git_ops, commands, human_only, edit, bash. A function reads its globals in its own module, so a
-module-level value (`WATCHDOG_SECONDS`, …) is set, or patched, on the module that defines it, never on this facade.
+module-level value (`WATCHDOG_SECONDS`, …) is read, and must be set or patched, in each module that imports it,
+this facade included for callers such as cli.py.
 """
 
 # ruff: noqa: F401  (the facade re-exports)

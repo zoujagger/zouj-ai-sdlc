@@ -11,11 +11,12 @@ A refactor with no behavior change (`.aiops/0028-guards-package-and-ports/`): th
 now a package of layered modules, and the governance core's port contracts are written down for the later adapters.
 No rule, rule id, message, bound, CLI command, hook, config key or artifact format changed. The gate guard
 (`check_bash`, `check_edit`) is covered by `tests/test_guards.py`, by a hash of each moved definition, and by the
-review's comparison with v0.4.3: 6,974 decisions, none different. The 911-call guard corpus, which covers the
-`core/rules` guards, replays unchanged. The earlier tests changed in three ways, each listed in the intent's plan:
-their patches of the gate guard's internals go through a helper that patches every module using the name; four
-source-reading tests read the package's files; and three pins of 0027's text follow its renaming to "for a later
-intent".
+reviews' comparisons with v0.4.3: 6,974 decisions in round 1 and 10,158 on the final module map in round 2, none
+different. The 911-call guard corpus, which covers the `core/rules` guards, replays unchanged. The earlier tests
+changed in four ways, each listed in the intent's plan: their patches of the gate guard's internals go through a
+helper that patches every module using the name, and the 13 unused imports this left in test functions were removed;
+four source-reading tests read the package's files; and three pins of 0027's text follow its renaming to "for a
+later intent".
 
 ### Changed
 - **`lib/sdlc_engine/guards.py` is the package `lib/sdlc_engine/guards/`**, its eight files layered, each module

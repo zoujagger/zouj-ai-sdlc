@@ -115,7 +115,7 @@ class GuardsPackage(unittest.TestCase):
         self.assertEqual(live, layout)
 
     def test_generator_seeds_by_name_part(self):
-        """0028 R1-3: a concern is matched by whole name parts, so `procedure` isn't `proc` and `prefix` isn't `ref`;
+        """0028 R1-3: a concern word must start a name part (R2-3), so `procedure` isn't `proc` and `prefix` isn't `ref`;
         and v0.4.3's comment lines between definitions all moved with the code."""
         seed = _split_script().seed
         self.assertNotEqual(seed("lock_procedure"), "paths")

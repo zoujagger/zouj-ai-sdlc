@@ -39,6 +39,7 @@ GIT_LOCKED = {
 }
 GIT_MAIN_FORBIDDEN = {"merge", "rebase", "cherry-pick", "am"}
 GIT_TREE_WRITERS = {"rm", "mv", "checkout", "restore", "reset", "clean", "stash"}
+# Variables that hand git settings no `-c` on its command line shows (0026 S27, review round 4 R4-1a)
 GIT_CONFIG_VARS_RE = re.compile(r"^(GIT_CONFIG(_GLOBAL|_SYSTEM|_COUNT|_PARAMETERS|_KEY_\w*|_VALUE_\w*)?)=")
 GIT_CONFIG_LONG = (
     "--global",

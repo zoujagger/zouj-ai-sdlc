@@ -475,6 +475,12 @@ in the "Git commands" entry and the entries below it.
     `export GIT_INDEX_FILE=…` before `git add`, and the option forms `git --git-dir=$HOME/bin init`, `--work-tree=`.
   - `xargs` feeding a writer the paths it reads from input (`xargs git rm`, `xargs rm -rf`, round 4's entry), left so
     that everyday `xargs rm` isn't refused.
+- **Left open by 0028** (for a later intent), in the tests of the guards package, none in what a guard decides:
+  - `patch_guards` (`tests/test_guards.py`) finds the modules that read a name by re-reading the package on every
+    call, about 0.2 s each.
+  - `test_patch_targets` checks a fixed list of the 12 names the tests patch, so a new patch target isn't
+    cross-checked; and a function's call to itself isn't counted as a lookup of its own name, so a patch of a
+    recursive function that no other function of its module calls would miss that call.
 
 ## Approval isolation
 An approval is only as strong as the human-only step behind its signature. From strongest to weakest:

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Split v0.4.3's `lib/sdlc_engine/guards.py` into the package `lib/sdlc_engine/guards/` (intent 0028, S2).
 
-Each top-level definition moves verbatim, with the comment lines just above it, into one of seven layered modules;
-nothing in a definition is edited. The map (plan.md, Approach):
+Each top-level definition moves verbatim, with its comment lines, into one of seven layered modules; nothing in a
+definition is edited. A comment run right after a definition and followed by a blank line continues that definition
+and moves with it; any other comment line moves with the statement after it (0028 R1-3, R2-1). The map (plan.md, Approach):
   1. seed each definition with its concern's module (`seed`, by name; `OVERRIDE` for the entry points and the few
      shared primitives whose name doesn't say their concern);
   2. sink a definition used from several modules to the lowest of their layers, as far as its own uses allow;
@@ -100,13 +101,14 @@ def split(src):
         elif isinstance(node, (ast.Import, ast.ImportFrom)):
             imports.append(node)
         else:
-            # Comment lines between two statements (0028 R1-3): the ones right after a definition, with no blank line
-            # between, continue it and travel with it; the rest (section headers, a comment above) go with the next.
+            # Comment lines between two statements (0028 R1-3, R2-1): a run right after a definition, with no blank line
+            # between, continues it only when a blank line follows the run (TAR_ABSOLUTE_RE's second line); a run the
+            # next statement follows directly heads that statement, as do section headers and other comments.
             gap = list(range(prev_end + 1, start))
             trailing = []
             while gap and lines[gap[0] - 1].lstrip().startswith("#"):
                 trailing.append(gap.pop(0))
-            if trailing and units and units[-1]["node"].end_lineno == prev_end:
+            if trailing and gap and not lines[gap[0] - 1].strip() and units and units[-1]["node"].end_lineno == prev_end:
                 units[-1]["text"] += "\n" + "\n".join(lines[i - 1] for i in trailing)
             elif trailing:
                 gap = trailing + gap
@@ -218,8 +220,8 @@ def render(module, doc, imports, units, where):
 def render_init(doc, imports, units, where):
     out = [doc.rstrip('"').rstrip() + "\n\nA package since intent 0028: this facade keeps every v0.4.3 name; each is"
            " defined in one module, lowest layer first:\nbounds, paths, git_ops, commands, human_only, edit, bash. A function reads its"
-           " globals in its own module, so a\nmodule-level value (`WATCHDOG_SECONDS`, …) is set, or patched, on the module"
-           " that defines it, never on this facade.\n\"\"\"",
+           " globals in its own module, so a\nmodule-level value (`WATCHDOG_SECONDS`, …) is read, and must be set or"
+           " patched, in each module that imports it,\nthis facade included for callers such as cli.py.\n\"\"\"",
            "", "# ruff: noqa: F401  (the facade re-exports)"]  # fmt: skip
     out += grouped([t for t in (import_text(n, {(a.asname or a.name).split(".")[0] for a in n.names}) for n in imports) if t])
     out += [from_text(f".{m}", [n for i, u in enumerate(units) if where[i] == m for n in u["names"]]) for m in LAYERS]

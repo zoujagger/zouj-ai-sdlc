@@ -124,6 +124,8 @@ PKG = {
     "composer": {"require", "install", "update", "remove"},
 }
 MAKE_WRITERS = {"format", "fmt", "fix", "generate", "gen", "migrate", "codegen"}
+# Commands that run their arguments as a command; any literal words (options, durations) may follow them. Shells
+# count only with -c (`sh script.sh $x hook` runs a script, not $x).
 WRAPPER_WORDS = {
     "sudo",
     "doas",
@@ -531,7 +533,6 @@ def _ambiguous_option(sub, rest):
 # `sdlc init|setup` anywhere on the line: fed to a shell (`echo … | sh`, `<<<`), behind a runner the guard doesn't know
 # (`setarch`, `uv run`) or after `find -execdir`, it still runs. A line that only mentions it is matched too.
 SCAFFOLD_RE = re.compile(r"(^|[^\w-])sdlc\s+(-\S+\s+)*(init|setup|upgrade|repair|uninstall)\b")
-# a real uninstall is human-only; its --dry-run is open to anyone (group 3: the rest of that simple command)
 RELOCATE_RE = re.compile(
     r"(^|[\s;&|(])(cd|pushd|popd)(\s|$)"
     r"|\b(GIT_[A-Z_]+|CLAUDE_PROJECT_DIR|HOME|SDLC_HOOK_PROFILE|AIOPS_INTENT)="
