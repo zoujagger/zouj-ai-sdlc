@@ -270,6 +270,99 @@ def _human_only(cmd, plain, hook_sh, human_only, initialized_):
             "or run the command in their own terminal."
             if initialized_
             else "stop and ask the human: they type the command or phrase in the prompt themselves "
-            "(`/zouj-ai-sdlc:setup solo|team|strict` sets up this repo), or run it in their own terminal.",
+            "(`/zouj-ai-sdlc:setup solo|team` sets up this repo), or run it in their own terminal.",
+        )
+    if _forge_approval(plain):  # linear (R2-3); `$G`, `g[h]`, `{gh,}` name no `gh` (R1-1, R2-4)
+        return _block(
+            "G-GATE-08",
+            "approving a pull request is a human decision under the team profile: a review is what the CI audit "
+            "reads as the gate role's approval.",
+            "ask a member of the gate's role to review the PR in the forge; comments and requested changes are "
+            "fine (`gh pr review --comment`).",
         )
     return None
+
+
+def _forge_approval(plain):
+    """G-GATE-08 (0029 R-5, S9): a `gh` call in `plain` (the command, quotes and backslashes removed, so nested
+    `bash -c '…'`, `eval` and wrapper forms show) that approves a pull request or sets one up to be approved:
+      * `gh pr review` with `--approve` or a short-flag cluster holding `a`;
+      * `gh api` of a `pulls/<n>/reviews` path (percent-decoded) whose method isn't GET (`-X`/`--method`, else POST
+        when it sends fields or `--input`);
+      * `gh api graphql` naming a review mutation or `APPROVE`, or whose query isn't inline (`=@file`, `=@-`,
+        `--input`): its text can't be read;
+      * `gh alias set|import`: an alias's name is then run with text the guard never sees.
+    As G-GATE-07 does (R1-1), the command word may be dynamic: `$(which gh)`, `` `command -v gh` ``, `$G`, `${G}`.
+    A `gh` call is a command segment's word `pr`, `api` or `alias` after a word that is `gh`, a path to it, or a
+    substitution or variable. `curl` and interpreters aren't read (the `python -c` class)."""
+    for seg in re.split(r"[;&|\n]+", plain):
+        raw = seg.split()
+        words = [v.strip("(){}`") for v in raw]  # `(gh pr review 1 --approve)`: the subshell's characters
+        seen = False  # a gh word earlier in the segment (R2-3: one pass, not a rescan per word)
+        for j, w in enumerate(words):
+            if not seen or w not in ("pr", "api", "alias"):
+                seen = seen or _gh_word(raw[j])
+                continue
+            args = words[j + 1 :]
+            if w == "pr" and _pr_subcommand(args) == "review":
+                for a in args:
+                    if a == "--approve" or a.startswith("--approve=") or re.match(r"-[A-Za-z]*a", a):
+                        return True
+            elif w == "alias" and args[:1] and args[0] in ("set", "import"):
+                return True
+            elif w == "api" and _api_approves(args):
+                return True
+    return False
+
+
+def _gh_word(word):
+    """`gh`, a path ending in `/gh`, or a word whose value the guard can't know: a substitution or variable, a glob
+    or a brace expansion (R2-4: `g[h]`, `g?`, `{gh,}`)."""
+    bare = word.strip("()`{}!")
+    return bare == "gh" or bare.endswith("/gh") or any(c in word for c in "$`*?[{")
+
+
+def _pr_subcommand(args):
+    """The subcommand of `gh pr`, past its options and the value of `-R`/`--repo` (R2-1: `gh pr -R o/r review`)."""
+    skip = False
+    for a in args:
+        if skip:
+            skip = False
+        elif a in ("-R", "--repo"):
+            skip = True
+        elif not a.startswith("-"):
+            return a
+    return None
+
+
+def _graphql_path(arg):
+    """An api path whose last segment is `graphql`: `graphql`, `/graphql`, `https://<host>[/api]/graphql` (R2-2)."""
+    bare = re.split(r"[?#]", arg, 1)[0]  # a query string or a fragment isn't part of the path
+    if arg.startswith("-") or "=" in bare:
+        return False
+    path = re.sub(r"^[A-Za-z][A-Za-z0-9+.-]*://[^/]*", "", bare).rstrip("/")
+    return path.rsplit("/", 1)[-1].lower() == "graphql"
+
+
+def _api_approves(args):
+    text = re.sub(r"%([0-9A-Fa-f]{2})", lambda m: chr(int(m.group(1), 16)), " ".join(args))
+    if any(_graphql_path(a) for a in args):
+        if re.search(r"addPullRequestReview|submitPullRequestReview|APPROVE", text):
+            return True
+        if "=@" in text or "--input" in args or any(a.startswith("--input=") for a in args):
+            return True  # the query comes from a file or stdin
+        if "$" in text or "`" in text:
+            return True  # R2-5: a query a substitution or variable builds
+    if not re.search(r"pulls/[^/\s]+/reviews", text):
+        return False
+    method, sends = None, False
+    for i, a in enumerate(args):
+        if a in ("-X", "--method") and i + 1 < len(args):
+            method = args[i + 1]
+        elif a.startswith("--method="):
+            method = a.split("=", 1)[1]
+        elif a.startswith("-X") and len(a) > 2:
+            method = a[2:]
+        elif re.match(r"(-f|-F|--field|--raw-field|--input)(=|$)|-[fF]\S", a):
+            sends = True
+    return (method or ("POST" if sends else "GET")).upper() != "GET"

@@ -6,15 +6,15 @@
 - the opt-in parts;
 - a hash of every file.
 
-The engine owns that file; the agent can't edit it, and CODEOWNERS covers it. The profile is read from
-`.aiops/config.json`, the one place that sets it.
+The engine owns that file; the agent can't edit it, and CODEOWNERS covers it. The profile (`solo` or
+`team`) and the team roles are read from `.aiops/config.json`, the one place that sets them.
 
 ## Commands
 | Command | What it does |
 |---|---|
 | `sdlc list-installed` | Read-only. Lists each installed file's status, then the profile and the parts that aren't installed. Statuses: `current`; `stale` (an older plugin wrote it); `modified` (yours now); `missing`; `unmanaged`; `dropped`; `new`; `declined` (you removed it before adoption: never re-created) |
 | `sdlc repair [--dry-run] [--yes]` | Restores missing files. Never touches one you modified |
-| `sdlc upgrade [--dry-run] [--yes]` | Run it after you update the plugin with `/plugin`. It replaces stale files (diff shown) and creates new ones. It keeps your modified files, except for the CI ref. It pins every literal `ZOUJ_SDLC_REF` and the zouj marketplace `ref` to the plugin's full commit sha (nothing else, every change shown as a diff first). It lists migrations (e.g. `legacy-approvals`, which only you run) |
+| `sdlc upgrade [--dry-run] [--yes]` | Run it after you update the plugin with `/plugin`. It replaces stale files (diff shown) and creates new ones. It keeps your modified files, except for the CI ref. It pins every literal `ZOUJ_SDLC_REF` and the zouj marketplace `ref` to the plugin's full commit sha (nothing else, every change shown as a diff first). It lists migrations (e.g. `0.5.0`, the signing leftovers only you remove) |
 | `sdlc uninstall --dry-run`, then `sdlc uninstall` | Removes the plugin's unmodified files, install-state and its `.gitignore` lines. Never `.aiops/NNNN-*`: the audit trail stays. **Human only**: refused inside Claude Code |
 
 ## Older repos

@@ -28,11 +28,20 @@ A skill is **advisory**: it makes violations rare. A hook is **deterministic**: 
 Absolute rules (gates, the read-only lock, secrets, protected paths, the test lock, merge and prod deploy) live in hooks.
 Judgement (security policy, UX, brand) lives in skills.
 
+### Governance profiles (`profile` in `.aiops/config.json`)
+How a human approval is proven ([ADR 0006](adr/0006-two-profiles-and-forge-attested-approvals.md)). Human-owned;
+CI reads it from the target branch.
+
+| Profile | An approval is | CI audits |
+|---|---|---|
+| `solo` | the typed phrase (or `sdlc approve` in your terminal) and its approval commit | each open gate traces to a single-file approval commit |
+| `team` | the same, plus an `APPROVED` pull request review by a GitHub login in the gate's role (`team.roles`) | the structural checks, and the review, read from GitHub (G-GATE-08 keeps the agent from giving it) |
+
 ### Hook profiles (`SDLC_HOOK_PROFILE`)
 | Profile | Read-only lock | `post-edit-format` | Stop (`make check`) | Use for |
 |---|---|---|---|---|
 | `standard` (default) | enforced | lint blocks, format warns | must pass | normal work |
-| `strict` | enforced | lint and format block | must pass | mature codebases, release branches |
+| `strict` (hook profile) | enforced | lint and format block | must pass | mature codebases, release branches |
 | `spike` | **lifted** | lint warns | not enforced (unless a `/fix` lock is active) | throwaway exploration that won't become a PR |
 
 Approval, merge, production, secrets, force-push and test-lock rules hold in **every** profile.

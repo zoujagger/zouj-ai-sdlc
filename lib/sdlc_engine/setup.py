@@ -73,8 +73,6 @@ def preflight(root, profile, version=None, path=None, timeout=TIMEOUT, quick=Fal
     )
     if not quick:
         rows += _warning_rows(root, path, timeout)
-    if profile in ("team", "strict"):
-        rows += _signing_rows(root, profile)
     rows += owned_json_rows(root)
     return rows
 
@@ -151,22 +149,6 @@ def owned_json_rows(root):
     return rows
 
 
-def _signing_rows(root, profile):
-    pubtext, _private = approvals._signing_key_files(root)
-    if not pubtext.strip():
-        return [("!", "no SSH signing key configured (setup prints the steps)", "see the human steps below")]
-    if profile == "strict" and not pubtext.startswith("sk-"):
-        return [("!", "strict needs a FIDO sk- key that requires a touch", "see the human steps below")]
-    weak = approvals.key_protection(root)
-    return [
-        (
-            "!" if weak else "✓",
-            f"signing key: {weak}" if weak else "signing key protected (a human per signature)",
-            "see the human steps below" if weak else "",
-        )
-    ]
-
-
 def blocking(rows):
     return any(st == "✗" for st, _, _ in rows)
 
@@ -195,21 +177,13 @@ def show(title, rows):
 PROFILE_CONFIG = {
     "solo": {
         "profile": "solo",
-        "require_signed_approvals": False,
         "commit_approvals": True,
-        "approval_key_policy": "any",
     },
     "team": {
         "profile": "team",
-        "require_signed_approvals": True,
         "commit_approvals": True,
-        "approval_key_policy": "human",
-    },
-    "strict": {
-        "profile": "strict",
-        "require_signed_approvals": True,
-        "commit_approvals": True,
-        "approval_key_policy": "sk",
+        # GitHub logins per gate, filled in by the human; CI reads them from the target branch (0029 R-3).
+        "team": {"roles": {"intent": [], "spec": [], "plan": [], "prod-deploy": []}},
     },
 }
 # Pinned to this release: enabling the plugin trusts github.com/zoujagger/zouj-ai-sdlc at that ref, and its hooks run
@@ -228,9 +202,18 @@ GATES = """Gates
   5 PRE-REVIEW, fresh-context reviewers → review.md + pr.md; only a human may merge (no merge or push to main by the agent)
   Production deploys are a human gate. The profile only sets how an approval is proven ({proof})."""
 PROOF = {
-    "solo": "typed phrase + an unsigned approval commit",
-    "team": "an SSH-signed commit, a human per signature",
-    "strict": "an SSH-signed commit with an sk- key touch",
+    "solo": "the typed phrase and an approval commit",
+    "team": "an approval commit and a pull request review by a member of the gate's role",
+}
+REMOVED_PROFILES = cli.REMOVED_PROFILES
+# What v0.2.0 to v0.4.4 wrote: their template had "require_signed_approvals": true, and each profile set these keys.
+# A config still equal to one of them counts as setup's own (lifecycle.config_written), so a repo set up before 0.5.0
+# can still take its first profile by the typed command, and isn't flagged for review (0029 S1).
+LEGACY_TEMPLATE_KEYS = {"require_signed_approvals": True}
+LEGACY_PROFILE_CONFIG = {
+    "solo": {"profile": "solo", "require_signed_approvals": False, "commit_approvals": True, "approval_key_policy": "any"},
+    "team": {"profile": "team", "require_signed_approvals": True, "commit_approvals": True, "approval_key_policy": "human"},
+    "strict": {"profile": "strict", "require_signed_approvals": True, "commit_approvals": True, "approval_key_policy": "sk"},
 }
 
 
@@ -304,17 +287,15 @@ def _as_setup_writes(root, rel):
         return True
     if rel != ".aiops/config.json":
         return False
-    try:
-        cfg = json.loads(data)
-    except ValueError:
-        return False
-    return any(cfg == {**json.loads(template), **PROFILE_CONFIG[p]} for p in PROFILES)
+    from . import lifecycle
+
+    return lifecycle.config_written(root) is not None
 
 
 def unreviewed(root):
     """Human-owned scaffold files that no commit has as they are, holding something setup doesn't write, or staged
     content that isn't on disk (git plumbing). The agent may have planted one while the guards were off (a key in
-    allowed-signers would make CI trust it), so the human reviews them and they stay out of the commit setup suggests.
+    the config would change what CI checks), so the human reviews them and they stay out of the commit setup suggests.
     "Committed" counts as reviewed: a file the agent committed before setup is a documented residual."""
     out = []
     for act, rel in cli.init_actions(root):
@@ -424,7 +405,7 @@ def parse(args):
             continue
         if name not in OPTIONS:
             return None, (
-                f"unknown option {name!r}; setup takes --profile solo|team|strict, --stack {'|'.join(stacks.CHOICES)}, "
+                f"unknown option {name!r}; setup takes --profile solo|team, --stack {'|'.join(stacks.CHOICES)}, "
                 f"--with {','.join(lifecycle.PARTS)} (or all: every part but dsl), --dry-run and --yes"
             )
         allowed = OPTIONS[name]
@@ -433,6 +414,8 @@ def parse(args):
             continue
         if i + 1 == len(args):
             return None, f"{name} needs a value ({', '.join(allowed)})"
+        if name == "--profile" and args[i + 1] in REMOVED_PROFILES:
+            return None, REMOVED_PROFILES[args[i + 1]]
         if args[i + 1] not in allowed:
             return None, f"unknown {name[2:]} {args[i + 1]!r} ({', '.join(allowed)})"
         opts[name], i = args[i + 1], i + 2
@@ -458,14 +441,14 @@ def main(root, args):
     if profile is None and not dry_run and not tty:
         print(
             "setup needs choices and there's no terminal to ask them; nothing was written. Run again with:\n"
-            "  sdlc setup --profile solo|team|strict --yes   (or --dry-run to preview)"
+            "  sdlc setup --profile solo|team --yes   (or --dry-run to preview)"
         )
         return 2
     if profile is None and dry_run:
         profile = config(root)["profile"]
         if profile not in PROFILES:
             print(
-                f".aiops/config.json has profile {profile!r}; it must be solo, team or strict. Fix it (human-owned) "
+                f".aiops/config.json has profile {profile!r}; it must be solo or team. Fix it (human-owned) "
                 "or pass --profile; nothing was written.",
                 file=sys.stderr,
             )
@@ -570,7 +553,9 @@ def _is_tty():
 
 
 def _ask_profile():
-    answer = input("Profile? solo (unsigned), team (signed, passphrase), strict (sk- key) [team]: ").strip() or "team"
+    answer = input("Profile? solo (one developer) or team (forge reviews) [team]: ").strip() or "team"
+    if answer in REMOVED_PROFILES:
+        raise SystemExit(REMOVED_PROFILES[answer])
     if answer not in PROFILES:
         raise SystemExit(f"unknown profile {answer!r}")
     return answer
@@ -638,7 +623,7 @@ def apply(root, profile, actions, det=None, review=(), parts=None, stub=False, a
 
 
 def human_steps(root, profile, pending, review=()):
-    """Print what only the human can do: install the plugin, set up signing, own .aiops/, apply changes to
+    """Print what only the human can do: install the plugin, name the team's roles, own .aiops/, apply changes to
     human-owned files, commit, and start the first intent."""
     print("Human steps")
     for i, step in enumerate(steps_for_human(root, profile, pending, review), 1):
@@ -681,25 +666,13 @@ def steps_for_human(root, profile, pending, review=(), install=True):
         if install
         else []
     )
-    if profile in ("team", "strict") and approvals.signing_problem(root):
-        key = "~/.ssh/aiops_signing_sk" if profile == "strict" else "~/.ssh/aiops_signing"
-        gen = (
-            f"ssh-keygen -t ed25519-sk -f {key}            # a FIDO key: a touch for every approval"
-            if profile == "strict"
-            else f"ssh-keygen -t ed25519 -f {key}   # set a passphrase; keep it out of ssh-agent"
-        )
+    if profile == "team":
         steps.append(
-            "In your own terminal, set up approval signing:\n"
-            f"       {gen}\n"
-            "       git config --global gpg.format ssh\n"
-            f"       git config --global user.signingkey {key}.pub\n"
-            f'       echo "$(git config user.email) namespaces=\\"git\\" $(cat {key}.pub)" >> '
-            ".aiops/config/allowed-signers"
-        )
-    if profile == "strict" and not cli.codeowners_cover_aiops(root):
-        steps.append(
-            "Give /.aiops/ a real owner (strict requires it): in .github/CODEOWNERS replace the @your-org/... "
-            "placeholders, at least:\n       /.aiops/ @<approver>"
+            "Name who approves each gate: fill in each role's GitHub logins in .aiops/config.json "
+            '("team": {"roles": {"intent": [...], "spec": [...], "plan": [...], "prod-deploy": [...]}}), in a '
+            "pull request that brings no approval. CI reads the roles from the target branch; a pull request's "
+            "author can't approve it, so each role needs someone else. prod-deploy is documented, not audited: "
+            "list the same people as the production environment's required reviewers."
         )
     # The profile. A repo with no profile yet gets it from the human's typed `/zouj-ai-sdlc:setup <profile>`, whichever
     # profile it is (the default, team, differs from the template by no key but is still recorded); a set profile
@@ -709,7 +682,7 @@ def steps_for_human(root, profile, pending, review=(), install=True):
         current = config(root)["profile"]
         command = f"{shlex.quote(str(cli.PLUGIN_ROOT / 'bin' / 'sdlc'))} setup --profile {profile}"
         # a downgrade only from a profile that is set: with none yet, `current` is just the engine default
-        if not first and current in PROFILES and PROFILES.index(profile) < PROFILES.index(current):  # solo<team<strict
+        if not first and current in PROFILES and PROFILES.index(profile) < PROFILES.index(current):  # solo<team
             steps.append(
                 f"Downgrade requested by the agent's run ({current} to {profile}): approvals would be "
                 f"proven by {PROOF[profile]} instead of {PROOF[current]}. Skip the next step unless you "
@@ -742,7 +715,7 @@ def steps_for_human(root, profile, pending, review=(), install=True):
     if review:  # unreviewed(), taken before setup wrote anything
         steps.append(
             "Review these human-owned files yourself before committing them (no commit has them yet, and they "
-            "hold something setup doesn't write; an unexpected key in allowed-signers would let CI trust it):"
+            "hold something setup doesn't write; an unexpected key in .aiops/config.json would change what CI checks):"
             "\n       " + "\n       ".join(review)
         )
     dsl_step = makefile_dsl_step(root)
@@ -899,9 +872,9 @@ def set_first_profile(root, name, cwd=None):
 
     terminal = lifecycle.human_command(f"setup --profile {name}")
     if name not in PROFILES:
+        why = REMOVED_PROFILES.get(name) or (f"unknown profile {name!r}" if name else "no profile was named")
         return False, (
-            f"profile NOT set: {f'unknown profile {name!r}' if name else 'no profile was named'}. The "
-            "human types `/zouj-ai-sdlc:setup solo`, `/zouj-ai-sdlc:setup team` or `/zouj-ai-sdlc:setup strict` "
+            f"profile NOT set: {why}. The human types `/zouj-ai-sdlc:setup solo` or `/zouj-ai-sdlc:setup team` "
             "as the whole prompt."
         )
     keys = approvals.local_config_keys(root)  # before any git command that could run one of them (core.fsmonitor)
@@ -957,7 +930,7 @@ def set_first_profile(root, name, cwd=None):
         lifecycle.record(root, [rel], profile=name, data={rel: data})  # the bytes written, as the commit (r8)
     title = f"chore(aiops): Setup Profile {name}"
     body = f"AIOps-Profile: {name}\nSet-By: {approvals.approver(root)}"
-    done = approvals._commit_alone(root, rel, title, body, [], data=data)  # the bytes written, not a re-read
+    done = approvals._commit_alone(root, rel, title, body, data=data)  # the bytes written, not a re-read
     if done is None:
         note = f"The change is in the working tree, but committing it failed: commit it yourself ({rel}, alone)."
     else:
@@ -1039,7 +1012,7 @@ def _identity_note(root):
 
 
 TRUST_LIST_CAP = 20  # lines shown per list in the setup command's reply
-TRUST_LISTS = (".aiops/config/allowed-signers", ".aiops/config/legacy-approvals", ".aiops/config/allowed-commands")
+TRUST_LISTS = (".aiops/config/allowed-commands",)  # 0029: the signer and legacy lists are no longer read
 
 
 def _trust_lists(root):

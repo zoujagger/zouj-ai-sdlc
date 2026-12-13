@@ -10,7 +10,6 @@ import pwd
 import re
 import shutil
 import stat
-import subprocess
 import sys
 from pathlib import Path
 
@@ -35,7 +34,7 @@ from .schema import validate
 
 TEMPLATES = PLUGIN_ROOT / "templates"
 APPROVE_RE = re.compile(r"^\s*(intent|spec|plan)\s+approved(?:\s+(\d{1,4}))?\s*[.!]?\s*$", re.I)
-# The human's whole prompt `/zouj-ai-sdlc:setup solo|team|strict` sets a repo's first profile (setup.set_first_profile).
+# The human's whole prompt `/zouj-ai-sdlc:setup solo|team` sets a repo's first profile (setup.set_first_profile).
 # Claude Code hands UserPromptSubmit a typed skill command as typed. Qualified only: a bare `/setup` may be another
 # plugin's skill. The name is matched in any case; the command exactly. Only spaces around it, as the engine.sh
 # pre-filter sees them (a newline or a tab arrives there JSON-escaped), so a fresh repo and an initialized one agree.
@@ -60,7 +59,7 @@ Lifecycle (any user or agent)
   init [--stack python|node|go] [--with PARTS] [--force]   scaffold this repo: the core files (.aiops/, Makefile
                              contract, CI audit, REVIEW.md), plus opt-in PARTS (review, maintain, deploy,
                              governance, issues, dsl; comma-separated, or all: every part but dsl)
-  setup [--profile solo|team|strict] [--stack S] [--with PARTS] [--dry-run] [--yes]   guided, rerunnable setup
+  setup [--profile solo|team] [--stack S] [--with PARTS] [--dry-run] [--yes]   guided, rerunnable setup
   feedback                   issue links and a doctor summary to paste (sends nothing)
   list-installed             what the plugin installed here: current, stale, modified, missing, unmanaged
   repair [--dry-run] [--yes] restore missing managed files (never a modified one)
@@ -75,7 +74,6 @@ Human only (refused inside Claude Code)
   approve <id> intent|spec|plan   open a gate (same as typing `Plan Approved NNNN` in the prompt)
   close <id>                 close an intent without implementing it
   unlock                     release the /fix test lock
-  legacy-approvals [--write [--yes]]  list (or record, confirming each) pre-signing approvals on main as legacy
 """
 
 
@@ -125,23 +123,15 @@ def card(root, st):
 def terminal_lines(root, st=None):
     """The card lines for a pending human step, [] when there is none:
     - no profile chosen yet: the command for the human's own terminal, and the typed setup command that sets it
-    - the intent waits on the human at a gate (states 1-3) and signing needs a terminal: the approve command. That is
-      a signing problem, or the `human` key policy: its key has a passphrase and stays out of ssh-agent, and the
-      prompt hook has no terminal to ask for it (0007 review r2 M1).
-    signing_problem may run ssh-keygen, so it is asked only in that second case."""
+    (0029: no signing, so an approval never needs a terminal and the card names none for a gate.)"""
     from . import lifecycle, setup
 
     if setup.no_profile_yet(root, history=False)[0]:  # files only: no history walk on every status (0007 r6)
         return [
             f"- Your terminal: {lifecycle.human_command('').rstrip()}",
-            "- No profile chosen yet: the human types `/zouj-ai-sdlc:setup solo|team|strict` as the whole prompt "
+            "- No profile chosen yet: the human types `/zouj-ai-sdlc:setup solo|team` as the whole prompt "
             "(it refuses, and says why, if a gate was ever opened here)",
         ]
-    if st is not None and st.waiting_on == "human" and st.state in (1, 2, 3):
-        cfg = config(root)
-        passphrase = cfg.get("require_signed_approvals") and cfg.get("approval_key_policy", "human") == "human"
-        if passphrase or approvals.signing_problem(root):
-            return [f"- Your terminal: {approvals.approve_command(st.id, KINDS[st.state - 1])}"]
     return []
 
 
@@ -156,9 +146,9 @@ def cmd_where(root, args):
     cmd = lifecycle.human_command("").rstrip()
     out(f"""{cmd}
 Run it in your own terminal for the human-only commands (they are refused inside Claude Code):
-  … setup --profile solo|team|strict     set or change how approvals are proven
-  … approve <id> intent|spec|plan        open a gate (when signing needs your passphrase or key)
-  … close <id>      … unlock      … legacy-approvals --write
+  … setup --profile solo|team           set or change how approvals are proven
+  … approve <id> intent|spec|plan        open a gate (as typing `Plan Approved NNNN` does)
+  … close <id>      … unlock
   … uninstall --dry-run, then … uninstall""")
     return 0
 
@@ -282,6 +272,16 @@ def cmd_validate(root, args):
             return 1
     ids = [a for i, a in enumerate(args) if not a.startswith("--") and (i == 0 or args[i - 1] != "--base")]
     trust_warnings = []
+    made = []
+
+    def forge():
+        """The GitHub forge, built once and only when a team audit needs a review (0029: no import otherwise)."""
+        if not made:
+            from .forges.github import GitHubForge
+
+            made.append(GitHubForge(os.environ))
+        return made[0]
+
     dirs = (
         intent_dirs(root)
         if "--all" in args or not ids and not active_dir(root)
@@ -294,7 +294,7 @@ def cmd_validate(root, args):
                 continue
             errors, warnings = validate(d, kind)
             if ci and kind != "review":
-                errors += approvals.audit(root, d, kind, base=base, warnings=trust_warnings)
+                errors += approvals.audit(root, d, kind, base=base, warnings=trust_warnings, forge=forge)
             for e in errors:
                 out(f"✗ .aiops/{d.name}/{kind}.md: {e}")
             for w in warnings:
@@ -338,34 +338,13 @@ def _confirm(question):
 
 
 def cmd_legacy_approvals(root, args):
-    """Human-only migration aid: unsigned approval commits that predate signing become an explicit legacy list."""
-    if approvals.running_under_agent():
-        out(HUMAN_ONLY, sys.stderr)
-        return 1
-    _need_init(root)
-    found = approvals.unsigned_approvals(root)
-    for sha, what in found:
-        who = git(root, "log", "-1", "--format=%an <%ae> %ad", "--date=short", sha)
-        out(f"{sha}  {what}  ({who})")
-    if not found:
-        out("No unsigned approvals of open gates.")
-    if "--write" in args and found:
-        f = root / approvals.LEGACY
-        f.parent.mkdir(parents=True, exist_ok=True)
-        known = (
-            f.read_text()
-            if f.is_file()
-            else "# Unsigned approval commits accepted by the audit (human-owned, append-only).\n"
-        )
-        new = [
-            f"{sha}  # {what}"
-            for sha, what in found
-            if sha not in known
-            and ("--yes" in args or _confirm(f"Record {sha[:10]} ({what}) as a legacy approval? [y/N] "))
-        ]
-        f.write_text(known.rstrip("\n") + "\n" + "".join(f"{ln}\n" for ln in new))
-        out(f"Recorded {len(new)} commit(s) in {approvals.LEGACY}. Commit it; CI reads it from the base branch.")
-    return 0
+    """Retired in 0.5.0 (0029): approvals are no longer signed, so there is no legacy list to keep."""
+    out(
+        "`sdlc legacy-approvals` was retired in 0.5.0: approvals are no longer signed, so CI keeps no legacy list. "
+        "Delete .aiops/config/legacy-approvals in a reviewed change (`sdlc doctor` lists it).",
+        sys.stderr,
+    )
+    return 1
 
 
 def cmd_approve(root, args):
@@ -527,7 +506,9 @@ def rendered_template(rel):
     """The bytes init writes for scaffold file `rel`: the template with the plugin's ref filled in."""
     data = (TEMPLATES / "scaffold" / rel).read_bytes()
     return data.replace(REF_PLACEHOLDER.encode(), f"v{plugin_version()}".encode())
-PROFILES = ("solo", "team", "strict")
+PROFILES = ("solo", "team")
+# Removed in 0.5.0 (intent 0029): refused by name, with the procedure, wherever a profile is accepted.
+REMOVED_PROFILES = {"strict": "`strict` was removed in 0.5.0: use `team`"}
 STACKS = ("python", "node", "go")  # the presets in templates/stacks/; --stack takes only these names
 
 
@@ -799,48 +780,6 @@ zouj-ai-sdlc is now active in this repo. Next:
     return 0
 
 
-def _is_ssh_identity(private):
-    cfg = Path.home() / ".ssh" / "config"
-    return cfg.is_file() and private.name in cfg.read_text(errors="replace")
-
-
-def _doctor_signing(root, row):
-    problem = approvals.signing_problem(root)
-    row(
-        problem is None,
-        "approval signing configured (ssh)" if problem is None else f"approval signing: {problem}",
-        "git config --global gpg.format ssh && git config --global user.signingkey ~/.ssh/aiops_signing.pub "
-        "(a dedicated key with a passphrase; repo-local signing settings are refused)",
-    )
-    if problem:
-        return
-    key = git(root, "config", "user.signingkey") or ""
-    pub = Path(key).expanduser()
-    pubtext = pub.read_text().split() if pub.is_file() else key.split()
-    signers = root / ".aiops" / "config" / "allowed-signers"
-    listed = len(pubtext) >= 2 and signers.is_file() and pubtext[1] in signers.read_text()
-    row(
-        listed,
-        "signing key is in .aiops/config/allowed-signers",
-        'add `<email> namespaces="git" <public key>` to .aiops/config/allowed-signers (human-owned) via a reviewed PR',
-    )
-    private = pub.with_suffix("") if pub.suffix == ".pub" else None
-    if private and private.is_file():
-        probe = subprocess.run(
-            [approvals.SSH_KEYGEN, "-y", "-P", "", "-f", str(private)], capture_output=True, text=True
-        )
-        if probe.returncode == 0:
-            out(
-                "  ! signing key has no passphrase: anything running as you could sign approvals. "
-                "Add one (ssh-keygen -p) and keep it out of ssh-agent"
-            )
-    if private and (private.name.startswith("id_") or _is_ssh_identity(private)):
-        out(
-            "  ! signing key is also an SSH login identity: ssh (AddKeysToAgent) can load it into an agent that "
-            "signs silently. Prefer a dedicated signing key"
-        )
-
-
 CODEOWNERS_FILES = (".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS")  # GitHub's lookup order
 AIOPS_PATTERNS = {
     "*",
@@ -967,36 +906,41 @@ def cmd_doctor(root, args):
     for b in ("gh", "jq"):
         out(f"  {'✓' if shutil.which(b) else '!'} {b} (optional)")
     if initialized(root):
+        from . import setup
+
         cfg = config(root)
+        if cfg.get("configured_profile") in REMOVED_PROFILES:
+            out(f"  ! `{cfg['configured_profile']}` was removed in 0.5.0: set `profile` to `team` in .aiops/config.json "
+                "(human-owned, in a reviewed change); until then it reads as team")
+        from .migrations import obsolete
+
+        for what in obsolete(root):
+            if what.startswith("`profile"):
+                continue  # the row above
+            out(f"  ! {what} is no longer read (0.5.0 has no local signing): remove it in a reviewed change "
+                "(human-owned)")
         row(
             cfg["profile"] in PROFILES,
-            f"profile: {cfg['profile']} (approval_key_policy: "
-            f"{cfg.get('approval_key_policy')}, signed approvals: {'yes' if cfg.get('require_signed_approvals') else 'no'})",
-            'set "profile" in .aiops/config.json to solo, team or strict (human-owned), or run '
+            f"profile: {cfg['profile']}" + (f" (approvals: {setup.PROOF[cfg['profile']]})" if cfg["profile"] in PROFILES else ""),
+            'set "profile" in .aiops/config.json to solo or team (human-owned), or run '
             "`sdlc setup --profile <p>` in your own terminal",
         )
         covered, msg = codeowners_cover_aiops(root), "CODEOWNERS covers /.aiops/"
         fix = "add `/.aiops/ @<approver>` to .github/CODEOWNERS (human-owned) and require CODEOWNER review on main"
-        if cfg["profile"] == "strict":  # strict: a CODEOWNER must review every change to .aiops/
-            row(covered, msg, fix)
-        else:
-            out(f"  {'✓' if covered else '!'} {msg}" + ("" if covered else f" (recommended)\n      fix: {fix}"))
-        if cfg.get("approval_key_policy") == "sk":  # strict: only touch keys may be allow-listed
-            f = root / ".aiops" / "config" / "allowed-signers"
-            weak = approvals.non_touch_signers(f.read_text() if f.is_file() else "")
-            row(
-                not weak,
-                "allowed-signers: strict accepts only sk- keys that need a touch"
-                + (f" ({len(weak)} other: {', '.join(w.split()[0] for w in weak[:3])})" if weak else ""),
-                "replace those entries with sk- keys, without no-touch-required (human-owned, via a reviewed PR)",
-            )
+        out(f"  {'✓' if covered else '!'} {msg}" + ("" if covered else f" (recommended)\n      fix: {fix}"))
+    if initialized(root):  # what `approve` refuses before any git (0029: in every profile, no signing row any more)
+        keys = approvals.local_config_keys(root)
+        row(
+            not keys,
+            f"repo-local git config sets {', '.join(keys)}" if keys else "repo-local git config holds only basics",
+            "remove them (`git config --local --unset <key>`): approvals refuse keys that can run code or change "
+            "how git behaves",
+        )
     if initialized(root) and not (root / ".github" / "workflows" / "aiops-gates.yml").is_file():
         out(
             "  ! .github/workflows/aiops-gates.yml missing: CI doesn't audit the approvals (the hard guarantee)\n"
             "      fix: `sdlc upgrade` offers it back, or copy it from the plugin's templates/scaffold/"
         )
-    if initialized(root) and config(root).get("require_signed_approvals"):
-        _doctor_signing(root, row)
     if initialized(root) and (root / ".aiops" / "config" / "allowed-commands").is_symlink():
         row(
             False,
@@ -1157,7 +1101,7 @@ def hook_session_start(data):
     if not initialized(root):
         out(
             "zouj-ai-sdlc is installed but this repo is not initialized (no .aiops/), so its gates are off here. "
-            "To use the AI-native SDLC workflow, type: /zouj-ai-sdlc:setup solo|team|strict"
+            "To use the AI-native SDLC workflow, type: /zouj-ai-sdlc:setup solo|team"
         )
         return 0
     d = active_dir(root)

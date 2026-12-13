@@ -1,6 +1,6 @@
 # zouj-ai-sdlc
 
-> **Status: 0.4.4.** The gates, the guards and the artifact formats are stable within 0.4.x; the
+> **Status: 0.5.0.** The gates, the guards and the artifact formats are stable within 0.5.x; the
 > [CHANGELOG](CHANGELOG.md) names every change. Feedback welcome.
 
 <p align="center"><img src="docs/demo/demo.gif" alt="Claude blocked before a plan, a human approves each gate, Claude runs TDD" width="900"></p>
@@ -55,8 +55,9 @@ flowchart TD
   ([ports and adapters](docs/architecture.md#the-governance-core-ports-and-adapters)).
 - **Human-in-the-loop gates.** intent → spec → plan → implement → review: a gate opens on the human's typed phrase or
   `sdlc approve`, the human merges, and code is read-only until the plan is approved
-  ([state machine](docs/state-machine.md)). Under `team` and `strict`, CI accepts an approval only with the human's
-  signature; under `solo`, a session the agent starts could type a phrase too
+  ([state machine](docs/state-machine.md)). Under `team`, CI accepts an approval only with a pull
+  request review by a member of the gate's role, and the agent can't give one (G-GATE-08); under `solo`, a session the
+  agent starts could type a phrase too
   ([known gaps](docs/architecture.md#known-gaps-intent-0006)).
 - **The test lock (TDD).** Each plan step runs proof test, see it fail, code, green. `/zouj-ai-sdlc:fix` locks the
   approved failing test, and `guard-tests` refuses edits to the locked test files until the fix is green
@@ -71,7 +72,7 @@ Start from what you're doing. Every route runs the same playbook workflow, with 
 | You want to… | Run | Playbook stage |
 |---|---|---|
 | Try the workflow first | a throwaway repo: see **Just looking?** under Quick start | (any, risk-free) |
-| Set up this repo | type `/zouj-ai-sdlc:setup solo` (or `team`, `strict`) | (once per repo, before the loop) |
+| Set up this repo | type `/zouj-ai-sdlc:setup solo` (or `team`) | (once per repo, before the loop) |
 | Build a feature or change | `/zouj-ai-sdlc:intent "<need>"` → spec → plan → implement | Plan → Design → Build |
 | Fix a bug | `/zouj-ai-sdlc:fix "<bug>"` (failing test first) | Test |
 | Act on an alert or issue | `/zouj-ai-sdlc:triage alert:<metric>` → a new intent | Maintain → Plan (a new intent) |
@@ -93,7 +94,7 @@ Install the plugin once (A or B), then configure each repo that should use it.
 **A. Marketplace (recommended).** Installs a pinned release; Claude Code keeps it in its plugin cache.
 1. Start Claude Code anywhere and add the marketplace at a release tag:
    ```text
-   /plugin marketplace add zoujagger/zouj-ai-sdlc@v0.4.4
+   /plugin marketplace add zoujagger/zouj-ai-sdlc@v0.5.0
    ```
 2. Install the plugin from it:
    ```text
@@ -101,7 +102,7 @@ Install the plugin once (A or B), then configure each repo that should use it.
    ```
    From a terminal instead:
    ```bash
-   claude plugin marketplace add zoujagger/zouj-ai-sdlc@v0.4.4
+   claude plugin marketplace add zoujagger/zouj-ai-sdlc@v0.5.0
    claude plugin install zouj-ai-sdlc@zouj
    ```
 3. Restart Claude Code and check it's enabled: `/plugin list` shows `zouj-ai-sdlc@zouj`.
@@ -110,7 +111,7 @@ Install the plugin once (A or B), then configure each repo that should use it.
 1. Clone it and check out a release tag:
    ```bash
    git clone https://github.com/zoujagger/zouj-ai-sdlc.git ~/src/zouj-ai-sdlc
-   git -C ~/src/zouj-ai-sdlc checkout v0.4.4
+   git -C ~/src/zouj-ai-sdlc checkout v0.5.0
    ```
 2. Either load it for one session, from your project:
    ```bash
@@ -127,7 +128,7 @@ Install the plugin once (A or B), then configure each repo that should use it.
 
 **Configure a repo** (with either install). In a git repo with at least one commit, start `claude`, then:
 1. Optional: type `/zouj-ai-sdlc:setup` alone to check the prerequisites and preview every change.
-2. Type the setup command as your whole prompt, with a profile (`solo`, `team` or `strict`, table below):
+2. Type the setup command as your whole prompt, with a profile (`solo` or `team`, table below):
    ```text
    /zouj-ai-sdlc:setup solo
    ```
@@ -145,7 +146,7 @@ Install the plugin once (A or B), then configure each repo that should use it.
 5. Check and start: `/zouj-ai-sdlc:status` shows the state card, then
    `/zouj-ai-sdlc:intent "add a health endpoint"` starts your first intent.
 
-Changing a profile later is a run in your own terminal: `sdlc setup --profile solo|team|strict`.
+Changing a profile later is a run in your own terminal: `sdlc setup --profile solo|team`.
 
 **Just looking?** Try it in a throwaway repo:
 `mkdir /tmp/sdlc-try && cd /tmp/sdlc-try && git init -q && git commit -q --allow-empty -m init`, start `claude` there
@@ -155,16 +156,16 @@ and type `/zouj-ai-sdlc:setup solo`. Commit the scaffold with the command the re
 
 | Profile | Approval proof | For |
 |---|---|---|
-| `solo` | the typed phrase + an unsigned approval commit | one developer, trying it out |
-| `team` | an SSH-signed commit, a human per signature ([approver setup](docs/approver-setup.md)) | most teams |
-| `strict` | an `sk-` key touch per signature, plus CODEOWNERS on `/.aiops/` | regulated or high-risk repos |
+| `solo` | the typed phrase + its approval commit | one developer, trying it out |
+| `team` | the same, plus a pull request review by a member of the gate's role, read by CI ([approver setup](docs/approver-setup.md)) | teams, regulated or high-risk repos |
 
 **Good to know:**
 - **Profiles:** they change only how an approval is proven; every gate is the same. Choose with
-  `/zouj-ai-sdlc:setup solo|team|strict`. Under `team` and `strict` you approve with a signing key, from your own
-  terminal: `/usr/bin/python3 -I <plugin>/bin/sdlc approve NNNN intent|spec|plan`
-  ([approver setup](docs/approver-setup.md)). The escape hatch `"approval_key_policy": "any"` accepts any key, at a
-  cost: anything running as you can then sign approvals.
+  `/zouj-ai-sdlc:setup solo|team`. Under `team`, list each gate's approvers (GitHub logins) in `team.roles` in
+  `.aiops/config.json`; a role member then reviews the pull request that brings the approval commit
+  ([approver setup](docs/approver-setup.md), [ADR 0006](docs/adr/0006-two-profiles-and-forge-attested-approvals.md)).
+  No signing key is needed since 0.5.0. Under either profile you can also approve from your own terminal:
+  `/usr/bin/python3 -I <plugin>/bin/sdlc approve NNNN intent|spec|plan` (`sdlc where` prints the path).
 - **The Makefile contract:** setup detects the stack at the repo top (Java/Spring Boot with Maven or Gradle, Node,
   React, Angular, Python, Go) and wires `make check` from the repo's own commands. Only a `setup` or `init` you run
   yourself wires it. Run by Claude, or as the typed `/zouj-ai-sdlc:setup`, they list the commands and the terminal
@@ -182,7 +183,7 @@ the plugin to everyone who opens the repo:
 ```json
 {
   "extraKnownMarketplaces": {
-    "zouj": { "source": { "source": "github", "repo": "zoujagger/zouj-ai-sdlc", "ref": "v0.4.4" } }
+    "zouj": { "source": { "source": "github", "repo": "zoujagger/zouj-ai-sdlc", "ref": "v0.5.0" } }
   },
   "enabledPlugins": { "zouj-ai-sdlc@zouj": true }
 }

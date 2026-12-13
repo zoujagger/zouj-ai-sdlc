@@ -1,36 +1,36 @@
 ---
 name: configure
-description: Shows how zouj-ai-sdlc is set up in this repo (profile, key policy, installed files) and previews a profile change with the same safe flow as setup, then hands the human the one terminal command that applies it. Use when someone asks to reconfigure, change the profile or key policy, or check what the plugin installed.
-argument-hint: "[solo|team|strict]"
+description: Shows how zouj-ai-sdlc is set up in this repo (profile, team roles, installed files) and previews a profile change with the same safe flow as setup, then hands the human the one terminal command that applies it. Use when someone asks to reconfigure, change the profile or team roles, or check what the plugin installed.
+argument-hint: "[solo|team]"
 disable-model-invocation: true
 ---
 
 # Reconfigure zouj-ai-sdlc
 
-Arguments: `$ARGUMENTS` (the profile the human wants: `solo`, `team` or `strict`).
+Arguments: `$ARGUMENTS` (the profile the human wants: `solo` or `team`).
 
 A profile changes only **how** a human approval is proven, never whether a gate exists or who decides:
-- `solo`: the typed phrase and an unsigned approval commit
-- `team`: an SSH-signed commit, a human per signature
-- `strict`: an `sk-` key touch, plus CODEOWNERS on `.aiops/`
+- `solo`: the typed phrase and its approval commit
+- `team`: the same, plus a pull request review by a member of the gate's role (GitHub logins in `team.roles`),
+  which CI reads from the forge
 
-The profile and key policy live in `.aiops/config.json`, which is human-owned. This skill only reads and previews.
+The profile and the team roles live in `.aiops/config.json`, which is human-owned. This skill only reads and previews.
 The human applies the change: by typing `/zouj-ai-sdlc:setup <profile>` for a repo's first profile, in their own
 terminal after that.
 
 1. **Where things stand.** Run `sdlc list-installed` and `sdlc doctor`. Show the human:
-   - the profile and key policy, from doctor's `profile:` row
+   - the profile, from doctor's `profile:` row, and under `team` the roles in `.aiops/config.json`
    - any `✗` doctor row, with its fix
    - any installed file that is `missing`, `stale` or `modified`. Say that `sdlc repair` restores missing files and
      `sdlc upgrade` brings stale ones to this plugin version. Don't run either here.
-2. **Pick the profile.** If `$ARGUMENTS` doesn't name one, ask with AskUserQuestion, offering the three profiles
+2. **Pick the profile.** If `$ARGUMENTS` doesn't name one, ask with AskUserQuestion, offering the two profiles
    above. If the human picks the current one, say so and stop.
-3. **Preview.** Run `sdlc setup --profile <profile> --dry-run`. Relay the Plan, the human steps it prints (signing
-   setup for `team` and `strict`, a real CODEOWNERS owner for `strict`) and the Gates summary, verbatim. Nothing is
+3. **Preview.** Run `sdlc setup --profile <profile> --dry-run`. Relay the Plan, the human steps it prints (for `team`,
+   naming each role's GitHub logins) and the Gates summary, verbatim. Nothing is
    written.
 4. **Hand over.** How the human applies it depends on what the preview's human steps say:
    - **No profile is set yet** (the step reads "Choose the profile"): ask them to type `/zouj-ai-sdlc:setup <profile>`
-     (one of `/zouj-ai-sdlc:setup solo|team|strict`) as their whole prompt, and wait for the `profile SET` reminder.
+     (one of `/zouj-ai-sdlc:setup solo|team`) as their whole prompt, and wait for the `profile SET` reminder.
      Never type it for them.
    - **A profile is set:** give them the command to run in their own terminal, exactly:
 
@@ -45,4 +45,5 @@ terminal after that.
 |---|---|
 | "I'll just edit `.aiops/config.json`" | It's human-owned, and a guard blocks you. Hand over the command. |
 | Running setup without `--dry-run` to save a step | The human applies the change, in their own terminal. |
-| Offering a profile without approvals, or `approval_key_policy: "any"` as a shortcut | There's no gateless profile. `"any"` is the human's own escape hatch (README), never a suggestion. |
+| Offering a profile without approvals, or `solo` to skip the reviews | There's no gateless profile. `solo` is the human's choice for one developer, never a shortcut you suggest. |
+| Approving the pull request yourself (`gh pr review --approve`) | A role member reviews it in the forge; G-GATE-08 refuses yours. |

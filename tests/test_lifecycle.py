@@ -263,7 +263,6 @@ class Adoption(RepoCase):
             ".github/CODEOWNERS",
             ".aiops/config/secret-paths",
             ".aiops/config/protected-paths",
-            ".aiops/config/allowed-signers",
         ):
             (self.root / rel).unlink()
         st = lifecycle.adopt(self.root)
@@ -273,7 +272,6 @@ class Adoption(RepoCase):
             ".github/CODEOWNERS",
             ".aiops/config/secret-paths",
             ".aiops/config/protected-paths",
-            ".aiops/config/allowed-signers",
         ):
             self.assertNotEqual(status.get(rel), "declined", rel)  # upgrade offers them back
         doctor = self.run_sdlc("doctor").stdout
@@ -645,22 +643,58 @@ class Upgrade(RepoCase):
         out = json.loads(lifecycle.pin(nested, self.SHA))
         self.assertEqual((out["ref"], out["inner"]["ref"]), (self.SHA, "keep"))  # only the object's own ref
 
-    def test_agent_lists_migrations_but_never_runs_them(self):
+    def test_0_5_0_migration_listed_never_run(self):
+        """0029 S5 (AC-6): v0.4.4's signing keys and files make the 0.5.0 migration pending, human-only; upgrade
+        lists it and removes nothing; once the human has removed them it is recorded as applied."""
         import os
         from unittest import mock
-        from sdlc_engine import approvals, lifecycle
+        from sdlc_engine import lifecycle
 
         os.chdir(self.root)
         self.addCleanup(os.chdir, str(ROOT))
+        cfg = self.root / ".aiops" / "config.json"
+        cfg.write_text(json.dumps({"profile": "strict", "require_signed_approvals": True, "approval_key_policy": "sk"}))
+        signers = self.root / ".aiops" / "config" / "allowed-signers"
+        signers.write_text("owner@example.com ssh-ed25519 AAAA\n")
+
+        def upgrade():
+            with (
+                mock.patch.object(lifecycle, "resolve_ref", return_value=(self.SHA, None)),
+                mock.patch("sdlc_engine.cli.out") as said,
+            ):
+                self.assertEqual(lifecycle.cmd_upgrade(self.root, ["--yes"]), 0)
+            return "\n".join(str(c.args[0]) for c in said.call_args_list)
+
+        text = upgrade()
+        self.assertIn("migration 0.5.0", text)
+        self.assertIn("Human-only", text)
+        for what in ("allowed-signers", "require_signed_approvals", "approval_key_policy", "strict"):
+            self.assertIn(what, text)
+        self.assertTrue(signers.is_file())  # never removed by upgrade
+        self.assertIn("strict", cfg.read_text())
+        self.assertNotIn("0.5.0", json.loads((self.root / STATE).read_text())["migrations"])
+        signers.unlink()
+        cfg.write_text(json.dumps({"profile": "team"}))
+        upgrade()
+        self.assertIn("0.5.0", json.loads((self.root / STATE).read_text())["migrations"])
+
+    def test_agent_lists_migrations_but_never_runs_them(self):
+        import os
+        from unittest import mock
+        from sdlc_engine import approvals, lifecycle, migrations
+
+        os.chdir(self.root)
+        self.addCleanup(os.chdir, str(ROOT))
+        pending = migrations.Migration("stand-in", lambda root: True, True, "sdlc stand-in --write", "a test")  # 0029
         with (
-            mock.patch.object(approvals, "unsigned_approvals", return_value=[("b" * 40, "0001-x/intent.md")]),
+            mock.patch.object(migrations, "MIGRATIONS", [pending]),
             mock.patch.object(approvals, "running_under_agent", return_value=True),
             mock.patch.object(lifecycle, "resolve_ref", return_value=(self.SHA, None)),
             mock.patch("sdlc_engine.cli.out") as said,
         ):
             self.assertEqual(lifecycle.cmd_upgrade(self.root, ["--yes"]), 0)
-        self.assertIn("legacy-approvals --write", "\n".join(str(c.args[0]) for c in said.call_args_list))
-        self.assertNotIn("legacy-approvals", json.loads((self.root / STATE).read_text())["migrations"])
+        self.assertIn("sdlc stand-in --write", "\n".join(str(c.args[0]) for c in said.call_args_list))
+        self.assertNotIn("stand-in", json.loads((self.root / STATE).read_text())["migrations"])
 
     def test_second_run_is_noop(self):
         self.assertEqual(self.upgrade("--yes").returncode, 0)
@@ -701,35 +735,6 @@ class Upgrade(RepoCase):
             st["files"][".github/workflows/aiops-gates.yml"], st0["files"][".github/workflows/aiops-gates.yml"]
         )
         self.assertEqual(st["ref"], st0["ref"])  # the human finishes the ref bump
-
-    def test_legacy_approvals_listed_never_run(self):
-        import os
-        from unittest import mock
-        from sdlc_engine import approvals, lifecycle
-
-        os.chdir(self.root)
-        self.addCleanup(os.chdir, str(ROOT))
-        pending = [("b" * 40, "0001-x/intent.md")]
-        with (
-            mock.patch.object(approvals, "unsigned_approvals", return_value=pending),
-            mock.patch.object(lifecycle, "resolve_ref", return_value=(self.SHA, None)),
-            mock.patch("sdlc_engine.cli.out") as said,
-        ):
-            self.assertEqual(lifecycle.cmd_upgrade(self.root, ["--yes"]), 0)
-        text = "\n".join(str(c.args[0]) for c in said.call_args_list)
-        self.assertIn("legacy-approvals", text)
-        self.assertIn("legacy-approvals --write", text)
-        legacy = self.root / ".aiops" / "config" / "legacy-approvals"
-        self.assertNotIn("b" * 40, legacy.read_text() if legacy.exists() else "")  # never run by upgrade
-        self.assertNotIn("legacy-approvals", json.loads((self.root / STATE).read_text())["migrations"])
-        with (
-            mock.patch.object(approvals, "unsigned_approvals", return_value=[]),
-            mock.patch.object(lifecycle, "resolve_ref", return_value=(self.SHA, None)),
-            mock.patch("sdlc_engine.cli.out"),
-        ):
-            self.assertEqual(lifecycle.cmd_upgrade(self.root, ["--yes"]), 0)
-        self.assertIn("legacy-approvals", json.loads((self.root / STATE).read_text())["migrations"])
-
 
 class Uninstall(RepoCase):
     """sdlc uninstall: human-only; removes only unmodified managed scaffold files, never artifacts (0004 S14)."""
@@ -968,8 +973,6 @@ class CoreOnly(RepoCase):
 CORE = {
     ".aiops/README.md",
     ".aiops/config.json",
-    ".aiops/config/allowed-signers",
-    ".aiops/config/legacy-approvals",
     ".aiops/config/protected-paths",
     ".aiops/config/readonly-exempt",
     ".aiops/config/secret-paths",
@@ -1014,7 +1017,7 @@ class Parts(unittest.TestCase):
         for rel in self.lc.NEVER_DECLINED:
             self.assertEqual(self.lc.part_of(rel), "core", rel)
 
-    def test_core_is_sixteen_files(self):
+    def test_core_is_fourteen_files(self):  # 0029: no signer or legacy list
         core = {rel for rel in self.lc.scaffold_paths() if self.lc.part_of(rel) == "core"}
         self.assertEqual(core, CORE)
         self.assertEqual(len(self.lc.scaffold_paths()) - len(core), 22)  # the six opt-in parts (0012: dsl)

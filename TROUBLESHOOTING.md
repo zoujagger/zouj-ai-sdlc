@@ -7,18 +7,16 @@ its fix. If you're stuck, `sdlc feedback` prints the issue links and a summary t
 - **The phrase must be the whole message:** `Plan Approved 0003`, nothing before or after it.
 - **The plugin must be loaded in that Claude Code session.** Check with `/plugin list`. A session started before
   install, or one using another plugin directory, won't see the phrase.
-- **The approval needs your key.** Under `team` (a passphrase key) the prompt can't ask for the passphrase. Claude
-  then prints the exact command to run in **your own terminal**:
-  `/usr/bin/python3 -I <plugin>/bin/sdlc approve NNNN intent|spec|plan`.
-  It refuses inside Claude Code, the `!` prefix included, because approving is a human act. Lost the path?
-  `sdlc where` prints it, and `sdlc status` shows it as `Your terminal:` while a gate waits on your key.
+- **Or approve from your own terminal:** `/usr/bin/python3 -I <plugin>/bin/sdlc approve NNNN intent|spec|plan`,
+  under `solo` and `team` alike. It refuses inside Claude Code, the `!` prefix included, because approving is a human
+  act. Lost the path? `sdlc where` prints it.
 - **Check the gate:** `sdlc status` shows `intent ✓ · spec … · plan …`.
 
-## Typing `/zouj-ai-sdlc:setup solo` (or `team`, `strict`) doesn't set the profile, or says `profile NOT set`
+## Typing `/zouj-ai-sdlc:setup solo` (or `team`) doesn't set the profile, or says `profile NOT set`
 - **Nothing happens:** type the qualified command as the whole message, `/zouj-ai-sdlc:setup solo`: a bare
   `/setup solo`, or the command with other text, sets nothing. The plugin must be loaded in that session, as for an
   approval. In a repo without `.aiops/` the command writes the core scaffold first, then sets the profile.
-- **"unknown profile":** the names are `solo`, `team` and `strict`.
+- **"unknown profile":** the names are `solo` and `team` (`strict` was removed in 0.5.0: use `team`).
 - **"acts only on the session's repo":** your prompt's working directory is in another git repo (a nested checkout,
   a submodule). Type it from the repo you opened Claude Code in.
 - **"setup's preflight stops" / "not the top of a git repository" / "your home directory":** nothing was written.
@@ -40,24 +38,24 @@ its fix. If you're stuck, `sdlc feedback` prints the issue links and a summary t
   proven is now a deliberate change: the terminal command again.
 - **"committing it failed":** the profile is in `.aiops/config.json` in your working tree. Commit that file alone.
 
-## "approval signing: …" in doctor, or an approval is refused
-- **"no passphrase" / "loaded in ssh-agent":** the `team` profile needs a human for every signature. Use a dedicated
-  key with a passphrase, kept out of ssh-agent:
-  ```bash
-  ssh-keygen -t ed25519 -f ~/.ssh/aiops_signing      # set a passphrase
-  git config --global gpg.format ssh
-  git config --global user.signingkey ~/.ssh/aiops_signing.pub
-  ssh-add -d ~/.ssh/aiops_signing 2>/dev/null
-  ```
-- **"strict … accepts only a FIDO sk- key":** create one with `ssh-keygen -t ed25519-sk -f ~/.ssh/aiops_signing_sk`.
-  It must not be allow-listed with `no-touch-required`.
-- **"repo-local git config sets …":** signing settings must come from your global config. Remove the local key with
-  `git config --local --unset <key>`.
-- **"not signed by an allow-listed signer" in CI:** add your public key to `.aiops/config/allowed-signers`, then land
-  it through a reviewed PR. CI trusts the *target* branch's list.
-- **Signing ceremony too heavy for a solo project?** In a repo with no profile yet, type `/zouj-ai-sdlc:setup solo`. If a
+## An approval is refused, or `aiops-gates / audit` fails under `team`
+- **"repo-local git config sets …":** remove the local key with `git config --local --unset <key>` and approve again.
+  Those settings could run code or change how git behaves inside the approval.
+- **"team.roles.<gate> names nobody":** fill in that gate's GitHub logins in `.aiops/config.json` and land it on the
+  target branch, in a pull request that brings no approval. CI reads the roles from the target branch.
+- **"a member of <gate>'s role (…) must approve this pull request":** a login in that role reviews the PR on GitHub
+  and approves it. A comment or a bot's review doesn't count, nor does one followed by "request changes".
+- **"approved an earlier head only: re-approve at the current head":** the review predates the approval commit.
+  Approve the PR again now that the head contains it.
+- **"GITHUB_TOKEN is not set" / "GitHub API answered 403":** the workflow needs `permissions: pull-requests: read`
+  and `GITHUB_TOKEN: ${{ github.token }}` in the audit step's env (the 0.5.0 `aiops-gates.yml`).
+- **"it wasn't merged through a pull request":** on a push to main, an approval commit pushed directly has no review.
+  Merge approvals through pull requests.
+- **`doctor` says "`strict` was removed in 0.5.0" or "… is no longer read":** see
+  [upgrading to 0.5.0](docs/install.md#upgrading-to-050).
+- **Reviews too heavy for a solo project?** In a repo with no profile yet, type `/zouj-ai-sdlc:setup solo`. If a
   profile is set, run `sdlc setup --profile solo` in your terminal (`sdlc where` prints the full command). Approvals
-  are then a typed phrase plus an unsigned commit. The workflow and the gates stay the same.
+  are then the typed phrase and its approval commit. The workflow and the gates stay the same.
 
 ## `git push` fails
 - **"could not read Username":** git has no credential helper. Run `gh auth setup-git`, or configure any helper.
@@ -114,7 +112,7 @@ Setup stops before writing anything when:
   that isn't an object. Fix the file by hand (it's human-owned).
 - **A scaffold file, or a folder above it, is a symlink** (`init` too). Setup never writes through links: remove the
   link.
-- **`config.json` names an unknown `profile`.** Set it to `solo`, `team` or `strict`, or pass `--profile`.
+- **`config.json` names an unknown `profile`.** Set it to `solo` or `team`, or pass `--profile`.
 - **The folder isn't the top of a git repository**, or it is your home directory, `~/.claude` or a folder on PATH,
   or git's `GIT_DIR`/`GIT_WORK_TREE` variables are set, or `CLAUDE_PROJECT_DIR` names another repo (`init` too).
   Run `git init` in a project folder and set up from inside it.
@@ -135,10 +133,10 @@ that aren't installed, and `sdlc setup --dry-run` names them too. `--with` only 
 before beta.1 keeps every part.
 
 ## Setup shows `!` rows in its plan and "Review before committing"
-A human-owned file (such as `.aiops/config/allowed-signers` or `.claude/settings.json`) exists, no commit has it,
+A human-owned file (such as `.aiops/config/readonly-exempt` or `.claude/settings.json`) exists, no commit has it,
 and it holds something setup doesn't write, or its staged version isn't what's on disk. Setup didn't write it and
-leaves it out of the commit command it prints. Read the diff it shows: an `allowed-signers` key you don't recognise
-must not be committed, because CI would then trust approvals signed with it. Fix or delete the file, then commit it
+leaves it out of the commit command it prints. Read the diff it shows: a `readonly-exempt` glob you don't recognise
+must not be committed, because it would lift the read-only lock for those paths. Fix or delete the file, then commit it
 yourself. If the file on disk looks fine, look at what is staged too:
 `git --no-pager diff --cached --no-textconv --no-ext-diff HEAD -- <file>`, and unstage it with
 `git restore --staged -- <file>`.
@@ -150,8 +148,8 @@ pager and hooks. Setup's checks, and any git command you run in that checkout, c
    missing or empty; `ls .git/hooks` should show only `*.sample` files. Remove anything you didn't put there.
 2. If a staged key won't unstage, run `git update-index --no-skip-worktree --no-assume-unchanged -- <file>` first.
 3. After committing, read every commit you are about to push:
-   `git --no-pager log --stat --patch --no-textconv --no-ext-diff origin/main..HEAD` (`--root` instead of the range in a repo with no remote yet). Check the profile in
-   `.aiops/config.json` and every key in `allowed-signers`.
+   `git --no-pager log --stat --patch --no-textconv --no-ext-diff origin/main..HEAD` (`--root` instead of the range in a repo with no remote yet). Check the profile and every
+   login in `team.roles` in `.aiops/config.json`.
 4. Before merging, read the adoption PR's full "Files changed" on GitHub, every file, ideally with a second person.
    CODEOWNERS doesn't cover this PR: GitHub reads it from the base branch, and the adoption PR is the one that adds
    it.

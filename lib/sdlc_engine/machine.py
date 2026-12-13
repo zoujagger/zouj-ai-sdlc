@@ -39,8 +39,6 @@ DEFAULT_CONFIG = {
     "lock_when_idle": True,
     "commit_approvals": True,
     "main_branch": "main",
-    "require_signed_approvals": True,
-    "approval_key_policy": "human",
     "profile": "team",
 }
 
@@ -70,6 +68,11 @@ def initialized(root):
     return (root / ".aiops").is_dir() or bool(git(root, "ls-files", "--", ".aiops"))
 
 
+REMOVED_PROFILE_AS = {"strict": "team"}  # a removed profile, read as the one that replaces it (0029)
+OBSOLETE_KEYS = ("require_signed_approvals", "approval_key_policy")  # v0.4.4 signing keys, no longer read (0029)
+OBSOLETE_FILES = (".aiops/config/allowed-signers", ".aiops/config/legacy-approvals")
+
+
 def config(root):
     cfg = dict(DEFAULT_CONFIG)
     f = root / ".aiops" / "config.json"
@@ -80,6 +83,9 @@ def config(root):
             data = None
         if isinstance(data, dict):  # invalid JSON, or JSON that isn't an object, reads as the defaults
             cfg.update(data)
+    if cfg.get("profile") in REMOVED_PROFILE_AS:  # 0029: v0.4.4's strict reads as team (doctor warns)
+        cfg["configured_profile"] = cfg["profile"]
+        cfg["profile"] = REMOVED_PROFILE_AS[cfg["profile"]]
     return cfg
 
 

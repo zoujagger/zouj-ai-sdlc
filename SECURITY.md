@@ -17,26 +17,27 @@ We aim to acknowledge reports within 3 business days.
   - `.aiops/` integrity
   - schema validation
 - **Gate approvals:**
-  - Each approval is a single-file commit signed by a key in `.aiops/config/allowed-signers`.
-  - `sdlc validate --ci --base <target>` verifies the signature against the *target branch's* signer list, so a change can't vouch for itself.
-  - **A human for each signature** (`approval_key_policy: "human"`, the default): `sdlc approve` and `sdlc doctor`
-    accept only an `sk-` key (touch) or a passphrase-protected key that isn't loaded in ssh-agent. An agent running
-    as you can't sign without you, whatever the shell guards miss.
-  - CI can't see how a key is protected. Keep the key protected, and keep `.aiops/config/` under CODEOWNERS.
-  - Options, strongest first: a separate OS user or clean clone for approving, an `sk-` key (without
-    `no-touch-required`), a dedicated passphrase key kept out of ssh-agent. `"approval_key_policy": "any"` is the
-    human-owned escape hatch; its cost is that anything running as you can sign approvals
-    ([approval isolation](docs/architecture.md#approval-isolation)).
-  - Approval commits are made with a pinned `ssh-keygen`, no hooks and no repo-local signing config.
+  - Each approval is a single-file commit (the artifact alone, with its digest and an `AIOps-Approval:` trailer),
+    made only by the human's typed phrase or their own terminal, never co-authored by Claude. Approval commits are
+    unsigned since 0.5.0 ([ADR 0006](docs/adr/0006-two-profiles-and-forge-attested-approvals.md)).
+  - `sdlc validate --ci --base <target>` traces each open gate to that commit under both profiles. Under `team` it
+    also needs, for each approval commit the pull request brings in, an `APPROVED` review by a GitHub login in the
+    gate's role (`team.roles` in the *target branch's* `.aiops/config.json`), so a change can't vouch for itself.
+  - The agent can't approve a pull request: G-GATE-08 refuses `gh pr review --approve`, `gh api` review writes and
+    review mutations in every repo. `curl` and interpreters with your token aren't parsed: keep the agent's session
+    away from a token that can review, and require a code owner's review in branch protection.
+  - Keep `.aiops/config*` under CODEOWNERS: the role lists decide who approves.
+  - Approval commits are built with git plumbing, no hooks, and only after the repo-local git config passes its
+    allow-list.
 - **The profile** (how an approval is proven) lives in the human-owned `.aiops/config.json`. A repo's first
-  profile is set by the human typing `/zouj-ai-sdlc:setup solo|team|strict` as their whole prompt, in the session's
+  profile is set by the human typing `/zouj-ai-sdlc:setup solo|team` as their whole prompt, in the session's
   repo, only while the config is the untouched template (or there is none) and nothing is approved (no Approved or
   Closed artifact, no approval commit on any ref). In a repo without `.aiops/` the same command first writes the core
   scaffold, missing files only; this is the one prompt the hooks act on there. The config is committed alone and
   unsigned, as `chore(aiops): Setup Profile <name>`; it opens no gate, and CI reads the config from the target
   branch. Later changes are made in the human's own terminal. Known gap: a session the agent starts can type the
-  command too ([ADR 0003](docs/adr/0003-first-profile-by-typed-setup-command.md)); under `team` and `strict` an
-  approval still needs the human's signature.
+  command too ([ADR 0003](docs/adr/0003-first-profile-by-typed-setup-command.md)); under `team` an
+  approval still needs a role member's pull request review.
 - **Trust model of the plugin itself:** enabling the plugin trusts github.com/zoujagger/zouj-ai-sdlc at that ref. Its
   hooks run as the user on every tool call, and `bin/sdlc` is what the human runs to approve. The scaffold's marketplace
   snippet (`.claude/settings.json`) and the README commands therefore pin a release tag, like the CI's

@@ -5,6 +5,65 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-13
+
+Two governance profiles, `solo` and `team`, and approvals attested by the forge instead of local SSH signatures
+(`.aiops/0029-solo-team-forge-identity/`, [ADR 0006](docs/adr/0006-two-profiles-and-forge-attested-approvals.md)).
+No guard decision changed: the 911-call corpus replays unchanged and G-GATE-08 only adds blocks. The guard hooks'
+cold start is unchanged (`scripts/cold-start.py`, interleaved with v0.4.4, median of three rounds: 24.3 ms against
+24.9 ms), and their path imports no `forges`.
+
+### Migration
+Run `sdlc doctor` (or `sdlc upgrade`, which lists the human-only migration `0.5.0`) after updating the plugin. Nothing
+is removed for you; in a reviewed change:
+- `profile: strict` reads as `team` with a warning: set `team` (or `solo`).
+- Remove `require_signed_approvals` and `approval_key_policy` from `.aiops/config.json`, and delete
+  `.aiops/config/allowed-signers` and `.aiops/config/legacy-approvals`.
+- Under `team`, fill in `team.roles` (each gate's GitHub logins) on the target branch, in a change that brings no
+  approval.
+- Take the new `aiops-gates.yml` (`sdlc upgrade`): `permissions: pull-requests: read` and
+  `GITHUB_TOKEN: ${{ github.token }}` in the audit step.
+- Approvals already on the target branch keep passing. Signing keys can be retired.
+
+### Changed
+- **Breaking:** `strict` is no longer a governance profile. `sdlc setup --profile strict`, the interactive prompt and
+  the typed `/zouj-ai-sdlc:setup strict` refuse it with "`strict` was removed in 0.5.0: use `team`". The hook profile
+  `SDLC_HOOK_PROFILE=strict` is unchanged.
+- `team` writes `"team": {"roles": {"intent": [], "spec": [], "plan": [], "prod-deploy": []}}`, and setup asks the
+  human to fill in each role's GitHub logins. Neither profile writes `require_signed_approvals` or
+  `approval_key_policy`, and the scaffold's `.aiops/config.json` no longer has `require_signed_approvals`. A config
+  that v0.4.4's setup wrote still counts as setup's own.
+- **Breaking:** approvals are no longer signed. `sdlc approve` and the typed phrase commit unsigned under both
+  profiles, with no key check; the repo-local git config check runs under both. `sdlc legacy-approvals` is retired,
+  and `doctor` and `setup` have no signing rows.
+- Under `team`, `sdlc validate --ci` needs, for each approval commit the pull request brings in, an APPROVED review by
+  a GitHub login in that gate's role (`team.roles`, read from the base branch) at a head that contains the commit;
+  push events use the merged pull request. Read through the new `ForgeAdapter` (`trust`, `reviews`, `pulls_for`) and
+  `GitHubForge` (stdlib `urllib`, https only, 10 s per request, 60 s per audit, 100 pages). Every forge failure fails
+  the audit. `solo` keeps the structural checks and reads no forge.
+- Migration: a v0.4.4 `strict` reads as `team`, with a `doctor` warning. `doctor` lists `require_signed_approvals`,
+  `approval_key_policy`, `.aiops/config/allowed-signers` and `.aiops/config/legacy-approvals` for the human to
+  remove, and `upgrade` lists the human-only migration 0.5.0; neither removes anything. The scaffold no longer ships
+  the two files (core is 14 files).
+- New guard **G-GATE-08** (every repo, `.aiops/` or not): the agent can't approve a pull request in the forge.
+  It refuses `gh pr review --approve` (`-a`), `gh api` writes to `pulls/<n>/reviews`, and `gh api graphql` review
+  mutations, nested forms included; comments and requested changes pass. Like G-GATE-07 it reads a dynamic command
+  word (`$(which gh)`, `` `command -v gh` ``, `$G`), and it also refuses `gh api graphql` with a query from a file or
+  stdin, `gh alias set|import` and a percent-encoded reviews path (review round 1); `gh pr -R o/r review`, GraphQL
+  by `/graphql` or the endpoint's URL, glob and brace command words (`g[h]`, `{gh,}`) and a query built by a
+  substitution (review round 2). Its scan is linear. Shell functions, `curl` and interpreters aren't
+  read (architecture.md, "Left open by 0029"). G-GATE-07's setup hint names `solo|team`.
+- `GitHubForge` never follows a redirect: a 3xx fails the audit, and the `Authorization` header is one urllib never
+  copies to a redirect, so the token reaches `GITHUB_API_URL` only. It reads `pull_request` events as a change
+  (`pull_request_target` reads as a push), and `change()` is part of the `ForgeAdapter` contract.
+- Under `team`, merge pull requests with merge commits: a rebase or squash merge rewrites the approval commits
+  (`templates/scaffold/docs/branch-protection.md`).
+- Docs: every doc, skill and the scaffold describe the two profiles and forge-attested approvals; new
+  [ADR 0006](docs/adr/0006-two-profiles-and-forge-attested-approvals.md) (ADR 0003 superseded in part);
+  `docs/approver-setup.md` is now about naming the team roles; `docs/install.md` has "Upgrading to 0.5.0".
+- **Breaking (scaffold):** `aiops-gates.yml` gets `permissions: pull-requests: read` and passes
+  `GITHUB_TOKEN: ${{ github.token }}` to the audit step; `sdlc upgrade` offers it.
+
 ## [0.4.4] - 2026-12-13
 
 A refactor with no behavior change (`.aiops/0028-guards-package-and-ports/`): the gate guard, one 4,486-line file, is
@@ -1209,7 +1268,8 @@ First release as a Claude Code plugin. Earlier history is the `ai-native-sdlc-te
 - `scripts/bootstrap.sh`, `new-intent.sh`, `doctor.sh`, `validate-template.sh` and `run-evals.py` (replaced by `sdlc init`,
   `sdlc new`, `sdlc doctor`, `make check` and `claude plugin eval`). The template-only workflows have moved to the scaffold.
 
-[Unreleased]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.4.4...HEAD
+[Unreleased]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.4.4...v0.5.0
 [0.4.4]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.4.1...v0.4.2

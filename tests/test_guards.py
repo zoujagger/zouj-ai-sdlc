@@ -994,7 +994,8 @@ class PromptAndSessionHooks(RepoCase):
         )
         r = self.hook("session-start", {"cwd": str(self.root)})
         self.assertIn("not initialized", r.stdout)
-        self.assertIn("/zouj-ai-sdlc:setup solo|team|strict", r.stdout)  # 0007 r4: the one-command first run
+        self.assertIn("/zouj-ai-sdlc:setup solo|team", r.stdout)  # 0007 r4: the one-command first run
+        self.assertNotIn("strict", r.stdout)  # 0029: two profiles
         self.assertNotIn("State Rules", r.stdout)
         import subprocess
         from helpers import ROOT
@@ -1003,7 +1004,8 @@ class PromptAndSessionHooks(RepoCase):
         r = subprocess.run(  # engine.sh answers before python starts: the same hint
             [str(ROOT / "hooks" / "engine.sh"), "session-start"], input="{}", capture_output=True, text=True, env=env
         )
-        self.assertIn("/zouj-ai-sdlc:setup solo|team|strict", r.stdout)
+        self.assertIn("/zouj-ai-sdlc:setup solo|team", r.stdout)
+        self.assertNotIn("strict", r.stdout)
 
     def test_post_edit_reports_schema_errors(self):
         self.write("intent", INTENT.replace("## Constraints", "## Limits"))
@@ -1353,6 +1355,134 @@ class HumanOnlyEveryRepo(RepoCase):
         ):
             r = self.engine(cmd, self.plain)
             self.assertEqual(r.returncode, 0, (cmd, r.stderr))
+
+    def test_0029_forge_approval(self):
+        """0029 S6 (R-5, AC-5): G-GATE-08 refuses the agent's forge approval of a pull request, in every repo."""
+        blocked = (
+            "gh pr review 12 --approve",
+            "gh pr review --approve 12",
+            "gh pr review -a",
+            "gh pr review 3 -ab LGTM",  # a short-flag cluster
+            "gh -R o/r pr review 3 --approve",
+            "bash -c 'gh pr review 1 --approve'",
+            "echo ok && /usr/bin/gh pr review 1 --approve",
+            "gh api -X POST repos/o/r/pulls/1/reviews -f event=APPROVE",
+            "gh api --method=PUT repos/o/r/pulls/1/reviews/9/events -f event=APPROVE",
+            "gh api repos/o/r/pulls/1/reviews -f event=APPROVE",  # -f implies POST
+            "gh api repos/o/r/pulls/1/reviews --input body.json",
+            "gh api graphql -f query='mutation{addPullRequestReview(input:{}){clientMutationId}}'",
+            "gh api graphql -f query='mutation{submitPullRequestReview(input:{event: APPROVE}){clientMutationId}}'",
+        )
+        allowed = (
+            "gh pr review 1 --comment -b x",
+            "gh pr review 1 --request-changes -b 'needs work'",
+            "gh pr view 1",
+            "gh pr list --search approve",
+            "gh api repos/o/r/pulls/1/reviews",  # a GET
+            "gh api -X GET repos/o/r/pulls/1/reviews -f per_page=100",
+            "gh api graphql -f query='query{viewer{login}}'",
+            "echo gh pr review is human-only",
+        )
+        for session, cd in ((self.plain, ""), (self.root, "")):
+            for cmd in blocked:
+                r = self.engine(cd + cmd, session)
+                self.assertEqual(r.returncode, 2, (session, cmd, r.stderr))
+                self.assertIn("[G-GATE-08]", r.stderr, cmd)
+                self.assertIn("approving a pull request is a human decision under the team profile", r.stderr)
+                self.assertIn("ask a member of the gate's role to review the PR in the forge", r.stderr)
+                self.assertIn("sdlc why G-GATE-08", r.stderr, cmd)
+            for cmd in allowed:
+                r = self.engine(cmd, session)
+                self.assertEqual(r.returncode, 0, (session, cmd, r.stderr))
+
+    def test_0029_forge_approval_round1(self):
+        """0029 S9 (R1-1, R1-3): G-GATE-08 reads what G-GATE-07 reads: a dynamic command word for `gh`, and the
+        indirect forms (a GraphQL query from a file or stdin, an alias defined to approve, a percent-encoded path)."""
+        blocked = (
+            "$(which gh) pr review 1 --approve",  # R1-1: dynamic command words
+            "`command -v gh` pr review 1 -a",
+            "G=gh; $G pr review 1 --approve",
+            "${G} api repos/o/r/pulls/1/reviews -f event=APPROVE",
+            "(gh pr review 2 --approve)",
+            "gh api graphql -F query=@q.graphql",  # R1-3: the query from a file or stdin
+            "gh api graphql -F query=@-",
+            "gh api graphql --input q.json",
+            "gh alias set ap 'pr review --approve'",  # R1-3: an alias, then its name
+            "printf 'ap: pr review --approve' | gh alias import -",
+            "gh alias import aliases.yml",
+            "gh api repos/o/r/pulls/1/%72eviews -f event=APPROVE",  # R1-3: percent-encoded
+        )
+        allowed = (
+            "gh alias list",
+            "gh alias delete co",
+            "which gh",
+            "$(which gh) pr view 1",
+            "G=gh; $G pr list",
+            "gh api graphql -f query='query{viewer{login}}'",
+            "gh api repos/o/r/pulls/1/%72eviews",  # a GET
+        )
+        for session in (self.plain, self.root):
+            for cmd in blocked:
+                r = self.engine(cmd, session)
+                self.assertEqual(r.returncode, 2, (session, cmd, r.stderr))
+                self.assertIn("[G-GATE-08]", r.stderr, cmd)
+                self.assertIn("ask a member of the gate's role to review the PR in the forge", r.stderr)
+            for cmd in allowed:
+                r = self.engine(cmd, session)
+                self.assertEqual(r.returncode, 0, (session, cmd, r.stderr))
+
+    def test_0029_forge_approval_round2(self):
+        """0029 S10 (R2-1, R2-2, R2-4, R2-5): `gh pr` options before `review`, the GraphQL endpoint by path or URL,
+        glob and brace command words, and a GraphQL query built by a substitution."""
+        blocked = (
+            "gh pr -R o/r review 1 --approve",  # R2-1: S9's regression
+            "gh pr --repo o/r review 1 --approve",
+            "gh pr --repo=o/r review 1 -a",
+            "gh api /graphql -f query='mutation{addPullRequestReview(input:{}){clientMutationId}}'",  # R2-2
+            "gh api /graphql -F query=@q.graphql",
+            "gh api https://api.github.com/graphql -F query=@q.graphql",
+            "gh api https://ghe.example.com/api/graphql?x=1 --input q.json",
+            "gh api /graphql#x -F query=@q",  # the verifier's re-check: a fragment, an upper-case path
+            "gh api graphql#x -F query=@q",
+            "gh api HTTPS://API.GITHUB.COM/GRAPHQL -F query=@q",
+            "/usr/bin/g[h] pr review 1 --approve",  # R2-4: glob and brace command words
+            "/usr/bin/g? pr review 1 --approve",
+            "{gh,} pr review 1 --approve",
+            "gh api graphql -f query=\"$(cat q.graphql)\"",  # R2-5: a query built by a substitution
+            "gh api graphql -f query=`cat q.graphql`",
+        )
+        allowed = (
+            "gh pr -R o/r view 1",
+            "gh pr --repo o/r review 1 --comment -b ok",
+            "gh api /graphql -f query='query{viewer{login}}'",
+            "gh api graphql -f query='query{viewer{login}}'",
+            "ls /usr/bin/g?",
+        )
+        for session in (self.plain, self.root):
+            for cmd in blocked:
+                r = self.engine(cmd, session)
+                self.assertEqual(r.returncode, 2, (session, cmd, r.stderr))
+                self.assertIn("[G-GATE-08]", r.stderr, cmd)
+            for cmd in allowed:
+                r = self.engine(cmd, session)
+                self.assertEqual(r.returncode, 0, (session, cmd, r.stderr))
+
+    def test_0029_forge_approval_is_linear(self):
+        """0029 S10 (R2-3): the gh-word scan is linear: 60 KB of `pr pr … $x` is decided at once (S9 took ~10 s)."""
+        import time
+
+        from sdlc_engine.guards import human_only
+
+        cmd = "echo " + "pr " * 20000 + "$x"
+        start = time.monotonic()
+        self.assertFalse(human_only._forge_approval(cmd))
+        self.assertLess(time.monotonic() - start, 1.0)
+
+    def test_0029_setup_hint_names_two_profiles(self):
+        r = self.engine("sdlc approve 0001 plan", self.plain)
+        self.assertIn("[G-GATE-07]", r.stderr)
+        self.assertIn("setup solo|team` sets up", r.stderr)
+        self.assertNotIn("strict", r.stderr)
 
     # 0026 S23 (R3-3): the root directory holds the home directory, the toolchain and the plugin. The guard is only
     # asked for its decision: nothing here is run.

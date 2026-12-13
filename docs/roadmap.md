@@ -41,8 +41,8 @@ documented:
    guards and the deploy guard stay on.
 4. **Fresh-context review before the merge.**
 
-Profiles and setup may change only *how strongly* a human decision is proven: the typed phrase alone, a signed
-commit, or a signed commit with a passphrase or `sk-` touch, plus the CI audit. They also change how much
+Profiles and setup may change only *how strongly* a human decision is proven: the typed phrase and its approval commit
+(`solo`), plus a role member's pull request review (`team`, since 0.5.0), with the CI audit. They also change how much
 ceremony comes with it. They never change *whether* a gate exists or *who* decides.
 
 ## Roadmap
@@ -65,7 +65,7 @@ From a check against the playbook and a first-run review. Each engine or hook ch
 guard-gap backlog.
 - **Release hygiene.** Every version the README pins has a pushed tag, and CI checks it.
 - **0007, first run in five minutes** (built as intent `.aiops/0007-first-run/`, 0.2.0-beta.1).
-  - A repo's first profile is set by the typed `/zouj-ai-sdlc:setup solo|team|strict`, like an approval; in a fresh
+  - A repo's first profile is set by the typed `/zouj-ai-sdlc:setup <profile>` (`solo|team` since 0.5.0), like an approval; in a fresh
     repo it writes the core scaffold too, so `solo` needs no terminal
     ([ADR 0003](adr/0003-first-profile-by-typed-setup-command.md)).
   - `sdlc where` prints the terminal command.
@@ -126,7 +126,7 @@ later intent that implements one; none is numbered yet, since intents take their
 
 ## Verification (per phase)
 - **Playbook conformance, in every phase:** a new `tests/test_playbook.py` runs for each profile × scope (`solo`,
-  `team`, `strict`) and checks that:
+  `team`; two since 0.5.0) and checks that:
   - a fresh repo walks states 1 → 6 only through the human phrases
   - code is read-only in states 1-3
   - the agent can't approve, merge, push to main or deploy

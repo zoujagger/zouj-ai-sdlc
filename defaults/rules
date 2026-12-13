@@ -15,6 +15,7 @@ G-GATE-04 gate intent-spec-plan approved-* fields are written only by a human ap
 G-GATE-05 gate intent-spec-plan setting an artifact's gate status is a human decision
 G-GATE-06 gate every-repo approval commits are created only by a human approval
 G-GATE-07 gate every-repo human-only engine commands (approve, close, unlock, hook, legacy-approvals, uninstall) and hooks/engine.sh
+G-GATE-08 gate every-repo the agent approving a pull request in the forge (gh pr review, gh api reviews, gh api graphql)
 G-ENV-02 gate every-repo changing CLAUDECODE / CLAUDE_CODE_CHILD_SESSION or clearing the environment
 
 # Read-only lock (states 1-3)

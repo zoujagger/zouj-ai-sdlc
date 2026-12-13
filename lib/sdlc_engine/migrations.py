@@ -7,8 +7,6 @@ as applied once `applies` turns false.
 
 from typing import Callable, NamedTuple
 
-from . import approvals
-
 
 class Migration(NamedTuple):
     id: str
@@ -18,22 +16,33 @@ class Migration(NamedTuple):
     why: str
 
 
-def _legacy_pending(root):
-    """Unsigned approval commits of open gates (that predate signing on main) not yet in the legacy list."""
+def obsolete(root):
+    """What v0.4.4's signing left that 0.5.0 no longer reads: the config's `strict` profile and signing keys, and
+    the signer and legacy lists. Human-owned, so only listed (`sdlc doctor`, `sdlc upgrade`), never removed."""
+    import json
+
+    from .machine import OBSOLETE_FILES, OBSOLETE_KEYS, REMOVED_PROFILE_AS
+
+    found = []
     try:
-        _, _, legacy = approvals.trust(root)
-        return [sha for sha, _ in approvals.unsigned_approvals(root) if sha not in legacy]
-    except approvals.BaseRefError:
-        return []
+        data = json.loads((root / ".aiops" / "config.json").read_text())
+    except (OSError, ValueError):
+        data = None
+    if isinstance(data, dict):
+        if data.get("profile") in REMOVED_PROFILE_AS:
+            found.append(f"`profile: {data['profile']}` (set `{REMOVED_PROFILE_AS[data['profile']]}`)")
+        found += [f"`{k}`" for k in OBSOLETE_KEYS if k in data]
+    found += [rel for rel in OBSOLETE_FILES if (root / rel).exists() or (root / rel).is_symlink()]
+    return found
 
 
 MIGRATIONS = [
     Migration(
-        "legacy-approvals",
-        lambda root: bool(_legacy_pending(root)),
+        "0.5.0",
+        lambda root: bool(obsolete(root)),
         True,
-        "sdlc legacy-approvals --write",
-        "approval commits made before signing was required: CI accepts them only once a human lists them in "
-        ".aiops/config/legacy-approvals (human-owned)",
+        "edit .aiops/config.json and delete the listed files, in a reviewed change",
+        "approvals are no longer signed (0.5.0): remove `strict`, `require_signed_approvals`, `approval_key_policy`, "
+        ".aiops/config/allowed-signers and .aiops/config/legacy-approvals where present",
     ),
 ]

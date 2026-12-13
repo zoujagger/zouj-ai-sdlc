@@ -5,23 +5,22 @@ The `sdlc` engine derives each intent's state from these files and git. Run `sdl
 
 - **Gates:** a human types `Intent Approved NNNN`, `Spec Approved NNNN` or `Plan Approved NNNN` as the whole prompt
   (or runs `sdlc approve NNNN intent|spec|plan` in a terminal). The approval is stamped (`approved-by/at/via/sha256`)
-  and committed alone, **SSH-signed**, with an `AIOps-Approval:` trailer. CI (`aiops-gates.yml`) checks the signature
-  against the target branch's `config/allowed-signers`.
-- **Approver setup:** a dedicated key (`ssh-keygen -t ed25519 -f ~/.ssh/aiops_signing`, with a passphrase), then
-  `git config --global gpg.format ssh` and `git config --global user.signingkey ~/.ssh/aiops_signing.pub` (repo-local
-  signing settings are refused). Add the key to `config/allowed-signers` (`<email> namespaces="git" <public key>`) and
-  land it through a reviewed PR. `sdlc doctor` checks the setup.
-- **Profile:** how an approval is proven: `solo` (the typed phrase and an unsigned commit), `team` (an SSH-signed
-  commit) or `strict` (an `sk-` key touch). A human sets the first one by typing `/zouj-ai-sdlc:setup solo|team|strict`
-  as the whole prompt. Changing it later is `sdlc setup --profile <name>` in your own terminal.
-- **A human for each signature** (`approval_key_policy: "human"`, the default): use a passphrase-protected key that
-  isn't loaded in ssh-agent, or an `sk-` key. Approve in your terminal with the command the refusal prints
-  (`/usr/bin/python3 -I <plugin>/bin/sdlc approve NNNN intent|spec|plan`). `sdlc where` prints that command's path.
+  and committed alone, with an `AIOps-Approval:` trailer. CI (`aiops-gates.yml`) traces every open gate to its
+  approval commit.
+- **Profile:** how an approval is proven: `solo` (the typed phrase and its approval commit) or `team` (the same, plus
+  a pull request review by a member of the gate's role). A human sets the first one by typing
+  `/zouj-ai-sdlc:setup solo|team` as the whole prompt. Changing it later is `sdlc setup --profile <name>` in your own
+  terminal.
+- **Team roles:** under `team`, `config.json`'s `team.roles` names each gate's approvers as GitHub logins
+  (`"intent": ["alice"], "spec": [...], "plan": [...]`; `prod-deploy` is documented, GitHub Environment reviewers
+  enforce it). CI reads them from the target branch and needs an `APPROVED` review by one of them, on the PR that
+  brings the approval commit, at a head that contains it. Change them in a PR that brings no approval. The agent
+  can't give that review (G-GATE-08). `sdlc doctor` shows the profile.
 - **Stale approvals:** editing an approved body re-closes its gate. Plans keep their approval when steps are ticked
   and the Deviation log grows.
 - `config/`: human-owned guard lists that extend the plugin defaults (`protected-paths`, `test-paths`, `readonly-exempt`).
 - `config.json`: `lock_when_idle` (code is read-only with no active intent), `commit_approvals`, `main_branch`,
-  `require_signed_approvals` (CI rejects approval commits that aren't GPG/SSH-signed. Recommended for teams).
+  `profile`, and under `team` the `team.roles` above.
 - `state/` (git-ignored): the active intent and the `/fix` test lock.
 - **Parts:** setup installs the core scaffold. The rest is opt-in: `sdlc setup --with review` (Claude reviews pull
   requests), `maintain` (control bands, scheduled scans), `deploy`, `governance`, `issues` or `dsl` (a validated

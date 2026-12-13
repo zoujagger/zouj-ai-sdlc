@@ -3395,7 +3395,26 @@ class Contracts(unittest.TestCase):
         from sdlc_engine.core import contracts
 
         self.assertIsInstance(claude_code, contracts.AgentAdapter)
-        self.assertIsInstance(approvals, contracts.ForgeAdapter)
+        # 0029 S3: the forge is GitHubForge (forges/github.py); approvals keeps the git side and no longer conforms
+        from sdlc_engine.forges import github
+
+        env = {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": "o/r"}
+        self.assertIsInstance(github.GitHubForge(env), contracts.ForgeAdapter)
+        self.assertNotIsInstance(approvals, contracts.ForgeAdapter)
+
+        class NoChange:  # 0029 S9 (R1-5): `change` is part of the contract
+            def trust(self, root, base=None, warnings=None):
+                return {}, {}
+
+            def reviews(self, change):
+                return []
+
+            def pulls_for(self, sha):
+                return []
+
+        self.assertNotIsInstance(NoChange(), contracts.ForgeAdapter)
+        self.assertIs(github.Review, contracts.Review)
+        self.assertEqual(contracts.Review._fields, ("login", "state", "commit"))
 
         class Recording:
             def __init__(self):
@@ -3421,7 +3440,7 @@ class Contracts(unittest.TestCase):
         self.assertNotIsInstance(object(), contracts.AuditSink)
         defined = sorted(n for n, v in vars(contracts).items()
                          if isinstance(v, type) and v.__module__ == contracts.__name__)  # fmt: skip
-        self.assertEqual(defined, ["AgentAdapter", "AuditSink", "ForgeAdapter"])
+        self.assertEqual(defined, ["AgentAdapter", "AuditSink", "ForgeAdapter", "Review"])
 
     def test_hook_path_imports(self):
         """The guard hooks' path loads neither typing, nor the gate guard, nor the contracts."""
@@ -3435,7 +3454,7 @@ class Contracts(unittest.TestCase):
         r = subprocess.run([sys.executable, "-I", "-c", code, str(ROOT / "lib")], capture_output=True, text=True)
         loaded = r.stdout.split()
         self.assertIn("sdlc_engine.adapters.claude_code", loaded, r.stderr)
-        for heavy in ("typing", "sdlc_engine.guards", "sdlc_engine.core.contracts"):
+        for heavy in ("typing", "sdlc_engine.guards", "sdlc_engine.core.contracts", "sdlc_engine.forges"):
             self.assertNotIn(heavy, loaded)
 
 

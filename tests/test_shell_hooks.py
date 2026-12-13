@@ -403,12 +403,16 @@ class ShellHooks(RepoCase):
 
     def test_docs_state_the_residuals(self):
         arch = (ROOT / "docs" / "architecture.md").read_text()
-        self.assertRegex(arch, r"\n\| The agent tampers with the signing toolchain[^\n]*gpg\.ssh\.program")
+        self.assertRegex(arch, r"\n\| The agent tampers with the approval toolchain[^\n]*no signing")  # 0029
         self.assertIn("## Approval isolation", arch)
-        self.assertRegex(arch, r"separate OS user[^\n]*clean clone")
         self.assertIn("required workflow", arch)
+        # 0029: no signing; the residual is a token that can review, used through a client G-GATE-08 doesn't parse
+        isolation = arch.split("## Approval isolation", 1)[1].split("\n## ", 1)[0]
+        for needle in ("token", "G-GATE-08", "`curl`", "team.roles"):
+            self.assertIn(needle, isolation)
         for doc in ("README.md", "SECURITY.md", "docs/architecture.md"):
-            self.assertRegex((ROOT / doc).read_text(), r'"approval_key_policy": "any"[\s\S]{0,200}?(cost|reopens)', doc)
+            self.assertIn("G-GATE-08", (ROOT / doc).read_text(), doc)
+        self.assertRegex((ROOT / "SECURITY.md").read_text(), r"`curl`[\s\S]{0,120}?aren't parsed")
         log = (ROOT / "CHANGELOG.md").read_text().split("\n## [0.1.0]")[0]
         for needle in ("no-touch-required", "brace", "--mirror", "fails closed", "--yes"):
             self.assertIn(needle, log)
@@ -420,7 +424,7 @@ class ShellHooks(RepoCase):
         sys.path.insert(0, str(ROOT / "lib"))
         from sdlc_engine import approvals as ap
 
-        texts = {"SIGNING_HELP": ap.SIGNING_HELP, "KEY_HELP": ap.KEY_HELP}
+        texts = {}  # 0029: SIGNING_HELP and KEY_HELP are gone with signing
         for rel in (
             "README.md",
             "templates/scaffold/.aiops/README.md",
@@ -606,7 +610,7 @@ class ShellHooks(RepoCase):
         import re
 
         version = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text())["version"]
-        self.assertEqual(version, "0.4.4")  # 0028, guards.py as a package and the port contracts
+        self.assertEqual(version, "0.5.0")  # 0029, two profiles and forge-attested approvals
         log = (ROOT / "CHANGELOG.md").read_text()
         released = re.findall(r"^## \[(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)\]", log, re.M)
         self.assertEqual(released[0], version, "the newest CHANGELOG release must match plugin.json")

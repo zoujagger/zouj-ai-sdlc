@@ -167,7 +167,7 @@ class Approvals(RepoCase):
         self.assertIn("Mallory", who)
         self.assertIn("\\x0a", who)
 
-    def test_signing_toolchain_is_pinned(self):
+    def test_approval_toolchain_is_pinned(self):
         from sdlc_engine import approvals as ap
 
         self.write("intent", INTENT)
@@ -199,8 +199,7 @@ class Approvals(RepoCase):
         self.assertTrue(args[0].startswith("/"), args[0])  # git by absolute path, not via PATH
         for pinned in ("core.hooksPath=/dev/null", "core.fsmonitor=false", "core.attributesFile=/dev/null"):
             self.assertIn(pinned, args)
-        self.assertTrue(any(a.startswith("gpg.ssh.program=/") and a.endswith("ssh-keygen") for a in args), args)
-        self.assertIsNone(kw.get("timeout"))  # a slow passphrase or touch isn't killed
+        self.assertFalse([a for a in args if a.startswith("gpg.") or a == "-S"], args)  # 0029: never signed
         self.assertFalse((self.root / "hook-ran").exists())
 
     def test_repo_local_config_is_allow_listed(self):
@@ -217,10 +216,12 @@ class Approvals(RepoCase):
             ("alias.ci", "!sh"),
         ):
             git(self.root, "config", "--local", key, value)
-            problem = ap.signing_problem(self.root)
-            self.assertTrue(problem and "repo-local" in problem, (key, problem))
+            self.assertTrue(ap.local_config_keys(self.root), key)
+            ok, msg = ap.approve(self.root, self.d, "intent", via="test")
+            self.assertFalse(ok, key)
+            self.assertIn("repo-local", msg, key)
             git(self.root, "config", "--local", "--unset", key)
-        self.assertIsNone(ap.signing_problem(self.root))  # name, email, core.* basics stay allowed
+        self.assertEqual(ap.local_config_keys(self.root), [])  # name, email, core.* basics stay allowed
 
     def test_approval_runs_no_monitor_or_filter(self):
         marker = self.root.parent / f"{self.root.name}.ran"
@@ -276,68 +277,6 @@ class Approvals(RepoCase):
         finally:
             machine.subprocess.run = real
         self.assertEqual(calls[0][0], machine.GIT)
-
-    def test_key_policy_requires_a_human_per_signature(self):
-        import os
-        import subprocess
-        from helpers import signing_key
-        from sdlc_engine import approvals as ap
-
-        cfg = self.root / ".aiops" / "config.json"
-        cfg.write_text('{"approval_key_policy": "human"}')
-        # 1. an unprotected key: refused before stamping
-        self.write("intent", INTENT)
-        ok, msg = approvals.approve(self.root, self.d, "intent", via="test")
-        self.assertFalse(ok)
-        self.assertIn("passphrase", msg)
-        self.assertEqual(A.parse((self.d / "intent.md").read_text()).get("status"), "Draft")
-        # 2. a passphrase key that is NOT in ssh-agent: passes the precheck (git will ask the human)
-        protected = signing_key("protected", passphrase="s3cret-pass")
-        git(self.root, "config", "--global", "user.signingkey", f"{protected}.pub")
-        self.assertIsNone(ap.signing_problem(self.root))
-        # 3. the same key loaded in ssh-agent: refused (it would sign without asking)
-        agent = subprocess.run(["ssh-agent", "-s"], capture_output=True, text=True, check=True).stdout
-        env = dict(line.split(";")[0].split("=", 1) for line in agent.splitlines() if "=" in line.split(";")[0])
-        askpass = self.root / "askpass.sh"
-        askpass.write_text("#!/bin/sh\necho s3cret-pass\n")
-        askpass.chmod(0o700)
-        try:
-            os.environ.update(env)
-            subprocess.run(
-                ["ssh-add", "-q", str(protected)],
-                check=True,
-                capture_output=True,
-                env={**os.environ, "SSH_ASKPASS": str(askpass), "SSH_ASKPASS_REQUIRE": "force", "DISPLAY": ":0"},
-            )
-            problem = ap.signing_problem(self.root)
-            self.assertTrue(problem and "ssh-agent" in problem, problem)
-        finally:
-            subprocess.run(["ssh-agent", "-k"], capture_output=True, env={**os.environ})
-            for k in env:
-                os.environ.pop(k, None)
-        # 4. a FIDO sk- key: a touch per signature, accepted
-        sk = self.root / "sk.pub"
-        sk.write_text("sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29t owner\n")
-        git(self.root, "config", "--global", "user.signingkey", str(sk))
-        self.assertIsNone(ap.signing_problem(self.root))
-        # 5. the human-owned escape hatch restores the old behaviour for an unprotected key
-        git(self.root, "config", "--global", "user.signingkey", f"{signing_key()}.pub")
-        cfg.write_text('{"approval_key_policy": "any"}')
-        self.assertIsNone(ap.signing_problem(self.root))
-
-    def test_refuses_without_signing_key_before_stamping(self):
-        git(self.root, "config", "--global", "--unset", "user.signingkey")
-        self.write("intent", INTENT)
-        ok, msg = approvals.approve(self.root, self.d, "intent", via="test")
-        self.assertFalse(ok)
-        self.assertIn("user.signingkey", msg)
-        self.assertEqual(A.parse((self.d / "intent.md").read_text()).get("status"), "Draft")
-
-    def test_approval_commit_is_signed(self):
-        self.write("intent", INTENT)
-        self.approve("intent")
-        sig = git(self.root, "-c", f"gpg.ssh.allowedSignersFile={self.signers}", "log", "-1", "--format=%G?")
-        self.assertEqual(sig, "G")
 
     def test_refuses_invalid_artifact(self):
         self.write("intent", INTENT.replace("## Out of scope", "## Nope"))
@@ -412,15 +351,6 @@ class Approvals(RepoCase):
         errors = approvals.audit(self.root, self.d, "spec")
         self.assertTrue(any("only" in e or "sha256" in e for e in errors), errors)
 
-    def test_ci_audit_can_require_signed_approval_commits(self):
-        cfg = self.root / ".aiops" / "config.json"
-        cfg.write_text('{"require_signed_approvals": false}')
-        self.write("intent", INTENT)
-        self.approve("intent")  # unsigned while signing was off
-        cfg.write_text('{"require_signed_approvals": true}')
-        errors = approvals.audit(self.root, self.d, "intent")
-        self.assertTrue(errors and "not signed" in errors[0], errors)
-
     def test_audit_rejects_multi_file_approval_commit(self):
         self.write("intent", INTENT)
         self.approve("intent")
@@ -443,220 +373,12 @@ class Approvals(RepoCase):
         errors = approvals.audit(self.root, self.d, "spec")
         self.assertTrue(errors and "must change only" in errors[0], errors)
 
-    def test_audit_requires_a_touch_key_under_strict(self):
-        cfg = self.root / ".aiops" / "config.json"
-        self.write("intent", INTENT)
-        self.approve("intent")  # signed by the ordinary (allow-listed) test key
-        self.assertEqual(approvals.audit(self.root, self.d, "intent"), [])  # team/any: accepted
-        # the matching that would accept a real sk- touch key: git's signer fingerprint equals the allow-listed entry's
-        sha = git(self.root, "log", "-1", "--format=%H")
-        fp = git(self.root, "-c", f"gpg.ssh.allowedSignersFile={self.signers}", "log", "-1", "--format=%GK", sha)
-        _line, _opts, ktype, key = approvals.signer_entries(self.signers.read_text())[0]
-        self.assertTrue(fp.startswith("SHA256:"), fp)
-        self.assertEqual(approvals._fingerprint(ktype, key), fp)
-        cfg.write_text('{"approval_key_policy": "sk", "profile": "strict"}')
-        errors = approvals.audit(self.root, self.d, "intent")  # strict: CI refuses it too
-        self.assertTrue(errors and "sk-" in errors[0], errors)
-        # the allow-list itself: ordinary keys, and sk- keys that skip the touch, are flagged under strict
-        blob = "AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29t"
-        weak = approvals.non_touch_signers(
-            self.signers.read_text()
-            + f'b@example.com namespaces="git",no-touch-required sk-ssh-ed25519@openssh.com {blob}\n'
-            f'c@example.com namespaces="git" sk-ssh-ed25519@openssh.com {blob}\n'
-        )
-        self.assertEqual([w.split()[0] for w in weak], ["owner@example.com", "b@example.com"])
-        r = self.run_sdlc("doctor")
-        self.assertIn("✗ allowed-signers: strict accepts only sk- keys", r.stdout)
-        self.assertEqual(r.returncode, 1)
-
-    def test_audit_requires_allow_listed_signer(self):
-        from helpers import allowed_signer_line, signing_key
-
-        cfg = self.root / ".aiops" / "config.json"
-        # 1. unlisted key: signed, but not by an allow-listed signer
-        git(self.root, "config", "--global", "user.signingkey", f"{signing_key('intruder')}.pub")
-        self.write("intent", INTENT)
-        self.approve("intent")
-        errors = approvals.audit(self.root, self.d, "intent")
-        self.assertTrue(errors and "allow-listed" in errors[0], errors)
-        # 2. the PR adds its own key: trusted from the working tree, rejected against the base ref
-        git(self.root, "add", ".aiops/config/allowed-signers")
-        git(self.root, "commit", "-qm", "signers (owner only)")
-        git(self.root, "branch", "base")
-        with self.signers.open("a") as f:
-            f.write(allowed_signer_line("owner@example.com", signing_key("intruder")))
-        self.assertEqual(approvals.audit(self.root, self.d, "intent"), [])
-        errors = approvals.audit(self.root, self.d, "intent", base="base")
-        self.assertTrue(errors and "allow-listed" in errors[0], errors)
-        # 3. unsigned, then listed in legacy-approvals (read from base) → accepted
-        cfg.write_text('{"require_signed_approvals": false}')
-        self.write("spec", SPEC)
-        self.approve("spec")
-        cfg.write_text('{"require_signed_approvals": true}')
-        sha = git(self.root, "log", "-1", "--format=%H")
-        self.assertTrue(approvals.audit(self.root, self.d, "spec"))
-        (self.root / ".aiops" / "config" / "legacy-approvals").write_text(f"# pre-signing approvals\n{sha}\n")
-        self.assertEqual(approvals.audit(self.root, self.d, "spec"), [])
-        self.assertTrue(approvals.audit(self.root, self.d, "spec", base="base"))  # not in the base's legacy list
-
-    def test_legacy_needs_full_sha_and_clean_commit(self):
-        cfg = self.root / ".aiops" / "config.json"
-        legacy = self.root / ".aiops" / "config" / "legacy-approvals"
-        cfg.write_text('{"require_signed_approvals": false}')
-        self.write("intent", INTENT)
-        self.approve("intent")  # clean, unsigned
-        sha = git(self.root, "log", "-1", "--format=%H")
-        # a forged spec approval: right fields, but co-authored by Claude
-        self.write("spec", SPEC)
-        text = (self.d / "spec.md").read_text()
-        digest = A.approval_hash("spec", text)
-        (self.d / "spec.md").write_text(
-            A.set_fields(text, {"status": "Approved", "approved-by": "bot", "approved-sha256": digest})
-        )
-        git(self.root, "add", "-A")
-        git(
-            self.root,
-            "commit",
-            "-qm",
-            "spec",
-            "-m",
-            f"AIOps-Approval: spec 0001 sha256={digest}",
-            "-m",
-            "Co-Authored-By: Claude <noreply@anthropic.com>",
-        )
-        forged = git(self.root, "log", "-1", "--format=%H")
-        cfg.write_text('{"require_signed_approvals": true}')
-        legacy.write_text(f"{sha[:7]}\n")  # a short sha no longer counts
-        self.assertTrue(approvals.audit(self.root, self.d, "intent"))
-        legacy.write_text(f"{sha}\n")
-        self.assertEqual(approvals.audit(self.root, self.d, "intent"), [])
-        git(self.root, "branch", "-f", "main", "HEAD")  # legacy candidates are on main
-        found = [s for s, _ in approvals.unsigned_approvals(self.root)]
-        self.assertIn(sha, found)
-        self.assertNotIn(forged, found)  # --write never legitimises a forged approval
-
-    def test_legacy_write_only_pre_signing_on_main(self):
-        cfg = self.root / ".aiops" / "config.json"
-        legacy = self.root / ".aiops" / "config" / "legacy-approvals"
-        cfg.write_text('{"require_signed_approvals": false, "approval_key_policy": "any"}')
-        self.write("intent", INTENT)
-        self.approve("intent")  # unsigned, on the feature branch only
-        intent_sha = git(self.root, "log", "-1", "--format=%H")
-        self.assertEqual(approvals.unsigned_approvals(self.root), [])
-        git(self.root, "switch", "-q", "main")
-        git(self.root, "merge", "-q", "--ff-only", "feat/0001-csv-export")
-        self.assertEqual([s for s, _ in approvals.unsigned_approvals(self.root)], [intent_sha])
-        git(self.root, "add", ".aiops/config/allowed-signers")
-        git(self.root, "commit", "-qm", "chore(aiops): approver keys")  # signing is introduced here
-        self.write("spec", SPEC)
-        self.approve("spec")  # unsigned, but after signing was introduced
-        found = [s for s, _ in approvals.unsigned_approvals(self.root)]
-        self.assertEqual(found, [intent_sha])
-        # --write confirms each entry; --yes skips the question
-        r = self.run_sdlc("legacy-approvals", "--write", stdin="n\n")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertFalse(legacy.is_file() and intent_sha in legacy.read_text())
-        r = self.run_sdlc("legacy-approvals", "--write", stdin="y\n")
-        self.assertIn(intent_sha, legacy.read_text())
-        legacy.unlink()
-        r = self.run_sdlc("legacy-approvals", "--write", "--yes")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn(intent_sha, legacy.read_text())
-
-    def test_sk_key_without_touch_rejected(self):
-        from sdlc_engine import approvals as ap
-
-        (self.root / ".aiops" / "config.json").write_text('{"approval_key_policy": "human"}')
-        blob = "AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29t"
-        sk = self.root / "sk.pub"
-        sk.write_text(f"sk-ssh-ed25519@openssh.com {blob} owner\n")
-        git(self.root, "config", "--global", "user.signingkey", str(sk))
-        self.signers.write_text(f'owner@example.com namespaces="git" sk-ssh-ed25519@openssh.com {blob}\n')
-        self.assertIsNone(ap.signing_problem(self.root))
-        self.signers.write_text(
-            f'owner@example.com namespaces="git",no-touch-required sk-ssh-ed25519@openssh.com {blob}\n'
-        )
-        problem = ap.signing_problem(self.root)
-        self.assertTrue(problem and "no-touch-required" in problem, problem)
-
-    def test_no_touch_option_matched_in_any_case(self):
-        """Review 0003 round 5: OpenSSH may match option names case-insensitively, so the checks do too."""
-        from sdlc_engine import approvals as ap
-
-        (self.root / ".aiops" / "config.json").write_text('{"approval_key_policy": "human"}')
-        blob = "AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29t"
-        sk = self.root / "sk.pub"
-        sk.write_text(f"sk-ssh-ed25519@openssh.com {blob} owner\n")
-        git(self.root, "config", "--global", "user.signingkey", str(sk))
-        for spelling in ("No-Touch-Required", "NO-TOUCH-REQUIRED"):
-            with self.subTest(spelling=spelling):
-                line = f'owner@example.com namespaces="git",{spelling} sk-ssh-ed25519@openssh.com {blob}\n'
-                self.signers.write_text(line)
-                problem = ap.signing_problem(self.root)  # local: approve and doctor
-                self.assertTrue(problem and "no-touch-required" in problem, problem)
-                self.assertEqual(len(ap.non_touch_signers(line)), 1)  # doctor's allow-list row
-                self.assertIn("no-touch-required", ap.signer_entries(line)[0][1])  # what the CI audit matches
-
-    def test_strict_policy_requires_a_touch_key(self):
-        from helpers import signing_key
-        from sdlc_engine import approvals as ap
-
-        cfg = self.root / ".aiops" / "config.json"
-        cfg.write_text('{"approval_key_policy": "sk"}')
-        # a passphrase key is a human per signature under "human", but not enough under "sk"
-        protected = signing_key("protected", passphrase="s3cret-pass")
-        git(self.root, "config", "--global", "user.signingkey", f"{protected}.pub")
-        problem = ap.signing_problem(self.root)
-        self.assertTrue(problem and "sk-" in problem, problem)
-        blob = "AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29t"
-        sk = self.root / "sk.pub"
-        sk.write_text(f"sk-ssh-ed25519@openssh.com {blob} owner\n")
-        git(self.root, "config", "--global", "user.signingkey", str(sk))
-        self.signers.write_text(
-            f'owner@example.com namespaces="git",no-touch-required sk-ssh-ed25519@openssh.com {blob}\n'
-        )
-        problem = ap.signing_problem(self.root)
-        self.assertTrue(problem and "no-touch-required" in problem, problem)
-        self.signers.write_text(f'owner@example.com namespaces="git" sk-ssh-ed25519@openssh.com {blob}\n')
-        self.assertIsNone(ap.signing_problem(self.root))  # an sk- key that needs a touch
-        # an unknown policy is refused, never treated as "any"
-        cfg.write_text('{"approval_key_policy": "bogus"}')
-        problem = ap.signing_problem(self.root)
-        self.assertTrue(problem and "approval_key_policy" in problem, problem)
-        r = self.run_sdlc("doctor")
-        self.assertIn("✗ approval signing: ", r.stdout)
-        self.assertEqual(r.returncode, 1)
-        # the profile is reported; a config without one reads as team
-        cfg.write_text('{"approval_key_policy": "any"}')
-        self.assertIn("profile: team", self.run_sdlc("doctor").stdout)
-        cfg.write_text('{"approval_key_policy": "any", "profile": "solo"}')
-        self.assertIn("profile: solo", self.run_sdlc("doctor").stdout)
-
     def test_audit_fails_closed_on_unresolvable_base(self):
         self.write("intent", INTENT)
         self.approve("intent")
         for base in ("does-not-exist", "0" * 40):
             errors = approvals.audit(self.root, self.d, "intent", base=base, warnings=[])
             self.assertTrue(errors and "does not resolve" in errors[0], (base, errors))
-
-    def test_audit_accepts_allow_listed_signer_against_base(self):
-        git(self.root, "add", ".aiops/config/allowed-signers")
-        git(self.root, "commit", "-qm", "signers")
-        git(self.root, "branch", "base")
-        self.write("intent", INTENT)
-        self.approve("intent")  # signed by the owner key, which the base lists
-        self.signers.write_text("")  # the PR even empties its own list
-        warnings = []
-        self.assertEqual(approvals.audit(self.root, self.d, "intent", base="base", warnings=warnings), [])
-        self.assertEqual(warnings, [])
-
-    def test_audit_bootstraps_when_base_has_no_signer_list(self):
-        git(self.root, "branch", "base")  # base predates allowed-signers
-        self.write("intent", INTENT)
-        self.approve("intent")
-        warnings = []
-        self.assertEqual(approvals.audit(self.root, self.d, "intent", base="base", warnings=warnings), [])
-        self.assertTrue(warnings and "bootstrap" in warnings[0], warnings)
 
     def test_closed_intent(self):
         self.write("intent", INTENT.replace("status: Draft", "status: Closed"))
@@ -912,6 +634,244 @@ class OpenQuestions(RepoCase):
         self.assertEqual(q(), 0)
         (self.d / "intent.md").write_text((self.d / "intent.md").read_text().replace("Users cannot", "Reps cannot"))
         self.assertEqual(q(), 1)  # edited after approval: the gate closed
+
+
+class NoSigning0029(RepoCase):
+    """0029 S2 (AC-2, AC-4): no local signing. An approval commit is unsigned under both profiles, with no key check;
+    the repo-local config check still runs before any git; the audit is structural, and the signing keys and files
+    of v0.4.4 are ignored."""
+
+    REMOVED = (
+        "signing_problem",
+        "key_protection",
+        "_signing_key_files",
+        "_signer_options",
+        "signature",
+        "signer_entries",
+        "non_touch_signers",
+        "_fingerprint",
+        "signer_needs_touch",
+        "unsigned_approvals",
+        "signed_required",
+    )
+
+    def no_key(self):
+        """No signing key anywhere (the 0029 fixture has none already; a v0.4.4-style one would be ignored too)."""
+        import subprocess
+
+        for key in ("user.signingkey", "gpg.format"):
+            subprocess.run(["git", "config", "--global", "--unset", key], cwd=self.root, capture_output=True)
+
+    def test_unsigned_under_both_profiles(self):
+        self.no_key()
+        for ident, profile in (("0001", "solo"), ("0002", "team")):
+            with self.subTest(profile=profile):
+                (self.root / ".aiops" / "config.json").write_text(json.dumps({"profile": profile}))
+                d = self.root / ".aiops" / f"{ident}-csv-export"
+                d.mkdir(exist_ok=True)
+                (d / "intent.md").write_text(INTENT.format(id=ident))
+                ok, msg = approvals.approve(self.root, d, "intent", via="test")
+                self.assertTrue(ok, msg)
+                self.assertEqual(git(self.root, "log", "-1", "--format=%G?"), "N")  # no signature
+                rel = f".aiops/{ident}-csv-export/intent.md"
+                self.assertEqual(git(self.root, "show", "--name-only", "--format=", "HEAD").split(), [rel])
+                self.assertIn(f"AIOps-Approval: intent {ident} sha256=", git(self.root, "log", "-1", "--format=%B"))
+
+    def test_local_config_checked_under_both_profiles(self):
+        self.write("intent", INTENT)
+        for profile in ("solo", "team"):
+            (self.root / ".aiops" / "config.json").write_text(json.dumps({"profile": profile}))
+            git(self.root, "config", "--local", "core.fsmonitor", "/tmp/planted")
+            ok, msg = approvals.approve(self.root, self.d, "intent", via="test")
+            self.assertFalse(ok, profile)
+            self.assertIn("core.fsmonitor", msg, profile)
+            self.assertIn("repo-local", msg, profile)
+            git(self.root, "config", "--local", "--unset", "core.fsmonitor")
+            self.assertEqual(A.parse((self.d / "intent.md").read_text()).get("status"), "Draft")  # nothing stamped
+
+    def test_signing_names_gone(self):
+        from sdlc_engine import migrations
+
+        for name in self.REMOVED:
+            self.assertFalse(hasattr(approvals, name), name)
+        self.assertNotIn("legacy-approvals", [m.id for m in migrations.MIGRATIONS])
+
+    def test_audit_is_structural_and_ignores_v044_signing(self):
+        self.no_key()
+        cfg = {"profile": "solo", "require_signed_approvals": True, "approval_key_policy": "sk"}
+        (self.root / ".aiops" / "config.json").write_text(json.dumps(cfg))
+        self.write("intent", INTENT)
+        self.approve("intent")
+        self.assertEqual(approvals.audit(self.root, self.d, "intent"), [])
+        self.signers.write_text("")  # an empty allow-list changes nothing either
+        self.assertEqual(approvals.audit(self.root, self.d, "intent"), [])
+
+    def test_trust_returns_config_and_roles(self):
+        roles = {"intent": ["alice"], "spec": [], "plan": ["bob"], "prod-deploy": []}
+        (self.root / ".aiops" / "config.json").write_text(json.dumps({"profile": "team", "team": {"roles": roles}}))
+        cfg, got = approvals.trust(self.root)
+        self.assertEqual(cfg["profile"], "team")
+        self.assertEqual(got, roles)
+        (self.root / ".aiops" / "config.json").write_text(json.dumps({"profile": "solo"}))
+        self.assertEqual(approvals.trust(self.root)[1], {})
+
+
+class FakeForge:
+    """A ForgeAdapter for the team audit's tests (0029 S4): canned reviews, change and pulls; never the network."""
+
+    def __init__(self, reviews=(), change=12, pulls=None, fail=None):
+        from sdlc_engine.core.contracts import Review
+
+        self.reviews_ = [Review(*r) for r in reviews]
+        self.change_, self.pulls, self.fail, self.calls = change, pulls or {}, fail, []
+
+    def trust(self, root, base=None, warnings=None):
+        return approvals.trust(root, base, warnings)
+
+    def change(self):
+        return self.change_
+
+    def reviews(self, change):
+        self.calls.append(("reviews", change))
+        if self.fail:
+            raise self.fail
+        return list(self.reviews_)
+
+    def pulls_for(self, sha):
+        self.calls.append(("pulls_for", sha))
+        return self.pulls.get(sha, [])
+
+
+class TeamAudit(RepoCase):
+    """0029 S4 (AC-3, AC-4): under team, an approval commit the change brings in needs an APPROVED review by a member
+    of the gate's role, at a head that contains it; the forge is read only for such commits, and fails closed."""
+
+    ROLES = {"intent": ["Alice"], "spec": ["bob"], "plan": ["bob"], "prod-deploy": []}
+
+    def base_with(self, cfg):
+        """Commit cfg as .aiops/config.json and make that commit the base."""
+        (self.root / ".aiops" / "config.json").write_text(json.dumps(cfg))
+        git(self.root, "add", ".aiops/config.json")
+        git(self.root, "commit", "-qm", "config")
+        git(self.root, "branch", "-f", "base", "HEAD")
+
+    def setUp(self):
+        super().setUp()
+        self.base_with({"profile": "team", "team": {"roles": self.ROLES}})
+        self.write("intent", INTENT)
+        self.approve("intent")
+        self.sha = git(self.root, "log", "-1", "--format=%H")
+        self.head = self.sha
+
+    def audit(self, forge, base="base"):
+        return approvals.audit(self.root, self.d, "intent", base=base, warnings=[], forge=lambda: forge)
+
+    def assertFails(self, errors, *needles):
+        self.assertEqual(len(errors), 1, errors)
+        for needle in ("intent.md", self.sha[:10], *needles):
+            self.assertIn(needle, errors[0])
+
+    def test_member_approval_at_the_head_passes(self):
+        forge = FakeForge([("alice", "APPROVED", self.head)])  # logins compare case-insensitively
+        self.assertEqual(self.audit(forge), [])
+        self.assertEqual(forge.calls, [("reviews", 12)])
+
+    def test_missing_or_wrong_reviews_fail(self):
+        older = git(self.root, "rev-parse", "base")
+        cases = {
+            "no review": ([], "must approve this pull request"),
+            "a non-member": ([("mallory", "APPROVED", self.head)], "must approve this pull request"),
+            "a bot": ([("Alice[bot]", "APPROVED", self.head)], "must approve this pull request"),
+            "changes requested later": (
+                [("Alice", "APPROVED", self.head), ("Alice", "CHANGES_REQUESTED", self.head)],
+                "must approve this pull request",
+            ),
+            "dismissed": ([("Alice", "DISMISSED", self.head)], "must approve this pull request"),
+            "an older head": ([("Alice", "APPROVED", older)], "re-approve at the current head"),
+            "an unknown head": ([("Alice", "APPROVED", "f" * 40)], "re-approve at the current head"),
+        }
+        for name, (reviews, says) in cases.items():
+            with self.subTest(name):
+                self.assertFails(self.audit(FakeForge(reviews)), says)
+
+    def test_a_comment_after_the_approval_keeps_it(self):
+        reviews = [("Alice", "APPROVED", self.head), ("Alice", "COMMENTED", self.head), ("x", "PENDING", self.head)]
+        self.assertEqual(self.audit(FakeForge(reviews)), [])
+
+    def test_role_problems(self):
+        first = git(self.root, "rev-parse", "base~1")
+        for roles, says in (
+            ({**self.ROLES, "intent": []}, "add GitHub logins to `team.roles.intent`"),
+            ({k: v for k, v in self.ROLES.items() if k != "intent"}, "add GitHub logins to `team.roles.intent`"),
+            ({**self.ROLES, "intent": ["dependabot[bot]"]}, "isn't a GitHub login"),
+            ({**self.ROLES, "intent": "Alice"}, "add GitHub logins to `team.roles.intent`"),
+        ):
+            with self.subTest(roles=roles):
+                git(self.root, "switch", "-q", "--detach", first)  # a base with these roles, the approval after it
+                (self.root / ".aiops" / "config.json").write_text(json.dumps({"profile": "team", "team": {"roles": roles}}))
+                git(self.root, "add", ".aiops/config.json")
+                git(self.root, "commit", "-qm", "roles")
+                git(self.root, "branch", "-f", "base", "HEAD")
+                git(self.root, "switch", "-q", "feat/0001-csv-export")
+                self.assertFails(self.audit(FakeForge([("Alice", "APPROVED", self.head)])), says)
+
+    def test_forge_failures_fail_closed(self):
+        from sdlc_engine.forges.github import ForgeError
+
+        self.assertFails(self.audit(FakeForge(fail=ForgeError("GitHub API answered 500 on /x"))), "answered 500")
+        self.assertFails(self.audit(FakeForge(fail=RuntimeError("boom"))), "couldn't be read")
+
+        def no_token():
+            raise ForgeError("GITHUB_TOKEN is not set")
+
+        errors = approvals.audit(self.root, self.d, "intent", base="base", warnings=[], forge=no_token)
+        self.assertFails(errors, "GITHUB_TOKEN is not set")
+        errors = approvals.audit(self.root, self.d, "intent", base="base", warnings=[], forge=None)
+        self.assertFails(errors, "needs a pull request review")
+
+    def test_push_event_uses_the_merged_pull_request(self):
+        merged = FakeForge([("Alice", "APPROVED", self.head)], change=None, pulls={self.sha: [(7, False), (9, True)]})
+        self.assertEqual(self.audit(merged), [])
+        self.assertIn(("reviews", 9), merged.calls)
+        self.assertNotIn(("reviews", 7), merged.calls)  # an unmerged pull request never counts
+        for pulls in ({}, {self.sha: [(7, False)]}):
+            forge = FakeForge([("Alice", "APPROVED", self.head)], change=None, pulls=pulls)
+            self.assertFails(self.audit(forge), "wasn't merged through a pull request")
+
+    def test_approvals_on_the_base_are_not_rechecked(self):
+        git(self.root, "branch", "-f", "base", "HEAD")  # the approval commit is on the base now
+        forge = FakeForge(fail=AssertionError("the forge must not be read"))
+        self.assertEqual(self.audit(forge), [])
+        self.assertEqual(forge.calls, [])
+
+    def test_profile_comes_from_the_base(self):
+        (self.root / ".aiops" / "config.json").write_text(json.dumps({"profile": "solo"}))  # the PR downgrades
+        self.assertFails(self.audit(FakeForge([])), "must approve this pull request")  # still audited as team
+        git(self.root, "branch", "-f", "base", "HEAD~2")  # a base before the config: no profile, the default team
+        self.assertFails(self.audit(FakeForge([("Alice", "APPROVED", self.head)])), "add GitHub logins")
+        self.base_with({"profile": "solo"})  # a solo base, then a new approval: structure only, no forge
+        self.write("spec", SPEC)
+        self.approve("spec")
+        forge = FakeForge(fail=AssertionError("the forge must not be read"))
+        errors = approvals.audit(self.root, self.d, "spec", base="base", warnings=[], forge=lambda: forge)
+        self.assertEqual(errors, [])
+
+    def test_solo_validate_imports_no_forge(self):
+        import subprocess
+        import sys
+
+        from helpers import ROOT
+
+        self.base_with({"profile": "solo"})
+        code = (
+            "import sys; sys.path.insert(0, sys.argv[1]); from sdlc_engine import cli; "
+            "code = cli.main(['validate', '--all', '--ci', '--base', 'base']); "
+            "print('FORGES' if any(m.startswith('sdlc_engine.forges') for m in sys.modules) else 'NONE', code)"
+        )
+        r = subprocess.run(
+            [sys.executable, "-c", code, str(ROOT / "lib")], cwd=self.root, capture_output=True, text=True, env=self.env
+        )
+        self.assertEqual(r.stdout.split()[-2:], ["NONE", "0"], r.stdout + r.stderr)
 
 
 if __name__ == "__main__":

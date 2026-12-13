@@ -1,6 +1,7 @@
 """`sdlc` CLI: init (non-destructive scaffold), new/draft/use/status/validate, lock/unlock."""
 
 import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -79,7 +80,6 @@ class Init(RepoCase):
         self.assertEqual(self.run_sdlc("init", "--with", "all").returncode, 0)
         owned = {
             ".aiops/config.json": '{"profile": "strict", "approval_key_policy": "sk", "main_branch": "trunk"}\n',
-            ".aiops/config/allowed-signers": 'owner@example.com namespaces="git" ssh-ed25519 AAAAkey\n',
             ".claude/settings.json": '{"permissions": {"deny": ["Read(./x)"]}}\n',
             ".github/CODEOWNERS": "/.aiops/ @owner\n",
             ".github/workflows/aiops-gates.yml": "# customised\n",
@@ -188,9 +188,9 @@ class Init(RepoCase):
         ]
         self.assertEqual(leftovers, [])
         cfg = json.loads((self.root / ".aiops" / "config.json").read_text())
-        self.assertIs(cfg["require_signed_approvals"], True)
-        for name in ("allowed-signers", "legacy-approvals"):
-            self.assertTrue((self.root / ".aiops" / "config" / name).is_file(), name)
+        self.assertNotIn("require_signed_approvals", cfg)  # 0029: no signing key in the scaffold
+        for name in ("allowed-signers", "legacy-approvals"):  # 0029: no longer scaffolded
+            self.assertFalse((self.root / ".aiops" / "config" / name).exists(), name)
         owners = (self.root / ".github" / "CODEOWNERS").read_text()
         self.assertRegex(owners, r"/\.aiops/config\.json\s+@your-org/maintainers")
         self.assertRegex(owners, r"(?m)^/\.github/\s+@")
@@ -218,16 +218,20 @@ class Init(RepoCase):
 
 
 class Lifecycle(RepoCase):
-    def test_prompt_approval_explains_terminal_fallback(self):
-        (self.root / ".aiops" / "config.json").write_text('{"approval_key_policy": "human"}')
+    def test_prompt_approval_refused_on_repo_local_config(self):
+        """0029: the repo-local config check runs in every profile, before any git of the approval."""
+        from helpers import git
+
         self.write("intent", INTENT)
+        git(self.root, "config", "--local", "core.fsmonitor", "/tmp/x.sh")
         payload = json.dumps(
             {"prompt": "Intent Approved 0001", "cwd": str(self.root), "hook_event_name": "UserPromptSubmit"}
         )
         r = self.run_sdlc("hook", "prompt", stdin=payload, env={"CLAUDECODE": "1"})
         ctx = json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"]
         self.assertIn("NOT opened", ctx)
-        self.assertIn("/bin/sdlc approve 0001 intent`", ctx)  # the exact command for the human's terminal
+        self.assertIn("repo-local git config sets core.fsmonitor", ctx)
+        self.assertIn("git config --local --unset", ctx)
 
     def test_validate_scope_size_exit_codes(self):
         """0011 S1: 6 ACs warn (exit 0), 9 ACs in a Draft spec fail (exit 1)."""
@@ -275,81 +279,34 @@ class Lifecycle(RepoCase):
             self.assertEqual(r.returncode, 1, (args, r.stdout, r.stderr))
             self.assertIn("--base", r.stdout + r.stderr)
 
-    def test_legacy_approvals_is_human_only(self):
-        from helpers import git
-
-        cfg = self.root / ".aiops" / "config.json"
-        cfg.write_text('{"require_signed_approvals": false}')
-        self.write("intent", INTENT)
-        self.approve("intent")  # unsigned, before signing is introduced
-        sha = git(self.root, "log", "-1", "--format=%H")
-        git(self.root, "add", ".aiops/config/allowed-signers")
-        git(self.root, "commit", "-qm", "signers")
-        git(self.root, "branch", "base")  # base: has a signer list, no legacy list
-        git(self.root, "branch", "-f", "main", "HEAD")
-        cfg.write_text('{"require_signed_approvals": true}')
-        self.assertEqual(self.run_sdlc("validate", "--all", "--ci").returncode, 1)
-        self.assertEqual(self.run_sdlc("legacy-approvals", "--write", "--yes", env={"CLAUDECODE": "1"}).returncode, 1)
-        r = self.run_sdlc("legacy-approvals", "--write", "--yes")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn(sha, (self.root / ".aiops" / "config" / "legacy-approvals").read_text())
-        self.assertEqual(self.run_sdlc("validate", "--all", "--ci").returncode, 0)
-        r = self.run_sdlc("validate", "--all", "--ci", "--base", "base")
-        self.assertEqual(r.returncode, 1, r.stdout)  # the base has no legacy list yet
-
-    def test_strict_requires_codeowners(self):
+    def test_codeowners_is_a_recommendation(self):
+        """0029: with `strict` gone, no profile requires CODEOWNERS on /.aiops/; doctor recommends it once."""
         cfg = self.root / ".aiops" / "config.json"
         owners = self.root / ".github" / "CODEOWNERS"
         owners.parent.mkdir(parents=True, exist_ok=True)
-        owners.write_text("/src/ @someone\n")  # doesn't cover /.aiops/
-        cfg.write_text('{"profile": "strict", "require_signed_approvals": false}')
-        r = self.run_sdlc("doctor")
-        self.assertIn("✗ CODEOWNERS covers /.aiops/", r.stdout)
-        self.assertIn("/.aiops/ @", r.stdout)  # the fix names the line to add
-        self.assertEqual(r.returncode, 1)
-        cfg.write_text('{"profile": "team", "require_signed_approvals": false}')
-        r = self.run_sdlc("doctor")
-        self.assertIn("! CODEOWNERS covers /.aiops/", r.stdout)  # team: a warning only
-        self.assertEqual(r.returncode, 0, r.stdout)
-        owners.write_text("/.aiops/ @owner\n")
-        cfg.write_text('{"profile": "strict", "require_signed_approvals": false}')
-        r = self.run_sdlc("doctor")
-        self.assertIn("✓ CODEOWNERS covers /.aiops/", r.stdout)
-        self.assertEqual(r.returncode, 0, r.stdout)
-        owners.write_text("/.aiops/\n")  # a pattern without an owner covers nothing
-        self.assertEqual(self.run_sdlc("doctor").returncode, 1)
-        owners.write_text("/.aiops/ @your-org/product\n")  # the scaffold's placeholder isn't an owner
-        self.assertEqual(self.run_sdlc("doctor").returncode, 1)
-        # profile and key policy hand-edited to disagree: the CODEOWNERS row still appears exactly once
-        for conf in (
-            '{"profile": "team", "approval_key_policy": "sk", "require_signed_approvals": false}',
-            '{"profile": "strict", "approval_key_policy": "human", "require_signed_approvals": false}',
-        ):
-            cfg.write_text(conf)
-            self.assertEqual(self.run_sdlc("doctor").stdout.count("CODEOWNERS covers /.aiops/"), 1, conf)
+        for profile in ("solo", "team"):
+            cfg.write_text(json.dumps({"profile": profile, "require_signed_approvals": False}))
+            owners.write_text("/src/ @someone\n")  # doesn't cover /.aiops/
+            r = self.run_sdlc("doctor")
+            self.assertIn("! CODEOWNERS covers /.aiops/ (recommended)", r.stdout, profile)
+            self.assertIn("/.aiops/ @", r.stdout)  # the fix names the line to add
+            self.assertEqual(r.returncode, 0, r.stdout)
+            self.assertEqual(r.stdout.count("CODEOWNERS covers /.aiops/"), 1, profile)
+            owners.write_text("/.aiops/ @owner\n")
+            self.assertIn("✓ CODEOWNERS covers /.aiops/", self.run_sdlc("doctor").stdout, profile)
 
-    def test_doctor_checks_signing(self):
+    def test_doctor_checks_repo_local_config(self):
+        """0029: with signing gone, doctor still flags the repo-local keys an approval refuses."""
         from helpers import git
 
-        out = self.run_sdlc("doctor").stdout
-        self.assertIn("✓ approval signing configured (ssh)", out)
-        self.assertIn("✓ signing key is in .aiops/config/allowed-signers", out)
-        self.assertIn("! signing key has no passphrase", out)  # policy "any" (fixtures): warn, don't fail
-        (self.root / ".aiops" / "config.json").write_text('{"approval_key_policy": "human"}')
-        r = self.run_sdlc("doctor")  # the default policy: the same key fails
-        self.assertIn("✗ approval signing: the signing key has no passphrase", r.stdout)
-        self.assertEqual(r.returncode, 1)
-        (self.root / ".aiops" / "config.json").write_text('{"approval_key_policy": "any"}')
-        for key, value in (("gpg.format", "openpgp"), ("core.fsmonitor", "/tmp/x.sh")):  # repo-local overrides
+        r = self.run_sdlc("doctor")
+        self.assertIn("✓ repo-local git config holds only basics", r.stdout)
+        for key, value in (("gpg.format", "openpgp"), ("core.fsmonitor", "/tmp/x.sh")):
             git(self.root, "config", "--local", key, value)
             r = self.run_sdlc("doctor")
-            self.assertIn(f"✗ approval signing: repo-local git config sets {key}", r.stdout)
+            self.assertIn(f"✗ repo-local git config sets {key}", r.stdout)
             self.assertEqual(r.returncode, 1)
             git(self.root, "config", "--local", "--unset", key)
-        git(self.root, "config", "--global", "--unset", "user.signingkey")
-        r = self.run_sdlc("doctor")
-        self.assertIn("✗ approval signing", r.stdout)
-        self.assertEqual(r.returncode, 1)
 
     def test_new_draft_status_validate(self):
         shutil.rmtree(self.d)
@@ -486,7 +443,7 @@ class InitParts(RepoCase):
     def test_fresh_init_writes_core(self):
         r = self.init()
         self.assertEqual(self.files() - self.base, self.part("core") | {STATE, ".gitignore"})
-        self.assertEqual(len(self.part("core")), 16)
+        self.assertEqual(len(self.part("core")), 14)  # 0029: no signer or legacy list
         self.assertEqual(self.parts(), [])
         self.assertIn("--with", r.stdout)  # says how to add the rest
         for name in self.lc.PARTS:
@@ -724,13 +681,14 @@ class SetupCommand(RepoCase):
         for text in ("/zouj-ai-sdlc:setup fast", "/zouj-ai-sdlc:setup none"):
             ctx = self.context(text)
             self.assertIn("profile NOT set", ctx, text)
-            for name in ("solo", "team", "strict"):
+            for name in ("solo", "team"):
                 self.assertIn(f"/zouj-ai-sdlc:setup {name}", ctx)
+            self.assertNotIn("setup strict", ctx)
             self.assertNotIn("Setup Profile", ctx)
         self.assertEqual((self.root / CONFIG).read_bytes(), self.before)
         # r7 NIT: the name is checked first, so R-6's list comes back even when the session's repo is unknown
         ctx = self.context("/zouj-ai-sdlc:setup fast", env={"CLAUDE_PROJECT_DIR": ""})
-        for name in ("solo", "team", "strict"):
+        for name in ("solo", "team"):
             self.assertIn(f"/zouj-ai-sdlc:setup {name}", ctx)
         self.assertNotIn("--profile fast", ctx)
 
@@ -792,9 +750,8 @@ class SetupCommand(RepoCase):
     def test_approval_phrases_unchanged(self):
         self.d.mkdir()
         self.write("intent", INTENT)
-        self.assertIn("NOT opened", self.context("Intent Approved 0001"))  # the default: a signature per approval
         self.assertIn("profile SET: solo", self.context("/zouj-ai-sdlc:setup solo"))
-        self.assertIn("gate OPENED", self.context("Intent Approved 0001"))  # solo: the typed phrase is the proof
+        self.assertIn("gate OPENED", self.context("Intent Approved 0001"))  # the typed phrase, as before
         self.assertIn("profile NOT set", self.context("/zouj-ai-sdlc:setup team"))  # a gate has been opened since
 
     def test_agent_setup_and_writes_still_cannot_change_config(self):
@@ -871,7 +828,6 @@ class Where(RepoCase):
                     "setup --profile",
                     "approve <id> intent|spec|plan",
                     "uninstall",
-                    "legacy-approvals",
                     "close <id>",
                     "unlock",
                 ):
@@ -903,43 +859,24 @@ class Card(RepoCase):
         self.assertEqual(self.run_sdlc("init").returncode, 0)  # the template config: no profile
         for text in (self.card(), self.session()):  # no intent yet: `sdlc status` says it too (0007 r6, AC-10)
             self.assertIn(f"- Your terminal: {terminal_command()}", text)
-            self.assertIn("types `/zouj-ai-sdlc:setup solo|team|strict`", text)
+            self.assertIn("types `/zouj-ai-sdlc:setup solo|team`", text)
         self.d.mkdir()
         self.write("intent", INTENT)
         for text in (self.card(), self.session()):
             self.assertIn(f"- Your terminal: {terminal_command()}", text)
-            self.assertIn("types `/zouj-ai-sdlc:setup solo|team|strict`", text)
+            self.assertIn("types `/zouj-ai-sdlc:setup solo|team`", text)
         payload = {"prompt": "/zouj-ai-sdlc:setup solo", "cwd": str(self.root), "hook_event_name": "UserPromptSubmit"}
         self.assertIn("profile SET", self.hook("prompt", payload, env={"CLAUDE_PROJECT_DIR": str(self.root)}).stdout)
         for text in (self.card(), self.session()):  # chosen: solo needs no terminal
             self.assertNotIn("Your terminal", text)
             self.assertNotIn("/zouj-ai-sdlc:setup solo|", text.split("## zouj-ai-sdlc", 1)[1].split("\n\n", 1)[0])
 
-    def test_terminal_line_when_a_gate_needs_the_terminal(self):
-        (self.root / ".aiops" / "config.json").write_text(
-            '{"approval_key_policy": "human"}'
-        )  # a signature per approval
+    def test_no_terminal_line_at_a_gate(self):
+        """0029: approvals are unsigned, so the typed phrase always works and the card names no terminal command."""
         self.write("intent", INTENT)  # waiting on the human at the gate
         for text in (self.card(), self.session()):
-            self.assertIn(f"- Your terminal: {terminal_command()} approve 0001 intent", text)
+            self.assertNotIn("approve 0001 intent", text)
             self.assertNotIn("/zouj-ai-sdlc:setup solo|", text.split("## zouj-ai-sdlc", 1)[1].split("\n\n", 1)[0])
-
-    def test_terminal_line_when_a_passphrase_key_signs(self):
-        # 0007 review r2 M1: the recommended team key (a passphrase, kept out of ssh-agent) has no signing problem, yet
-        # the prompt hook has no terminal to ask for the passphrase, so the gate still needs the human's terminal.
-        from unittest import mock
-
-        from sdlc_engine import approvals, cli
-        from sdlc_engine.machine import evaluate
-
-        (self.root / ".aiops" / "config.json").write_text('{"approval_key_policy": "human"}')
-        self.write("intent", INTENT)
-        with mock.patch.object(approvals, "signing_problem", return_value=None):
-            lines = cli.terminal_lines(self.root, evaluate(self.root, self.d))
-        self.assertEqual(lines, [f"- Your terminal: {approvals.approve_command('0001', 'intent')}"])
-        (self.root / ".aiops" / "config.json").write_text('{"approval_key_policy": "any"}')
-        with mock.patch.object(approvals, "signing_problem", return_value=None):
-            self.assertEqual(cli.terminal_lines(self.root, evaluate(self.root, self.d)), [])  # the phrase signs
 
     def test_card_runs_no_history_walk(self):
         # 0007 r6 LOW: the card's no-profile check reads files only; the `git log --all` walk is the command's
@@ -951,7 +888,7 @@ class Card(RepoCase):
         self.assertEqual(self.run_sdlc("init").returncode, 0)  # the template config: no profile
         with mock.patch.object(setup, "approval_in_history", side_effect=AssertionError("history walked")):
             lines = cli.terminal_lines(self.root)
-        self.assertTrue(any("/zouj-ai-sdlc:setup solo|team|strict" in line for line in lines), lines)
+        self.assertTrue(any("/zouj-ai-sdlc:setup solo|team" in line for line in lines), lines)
         # r7: the hint says the command may still refuse (the card skips the history walk the command makes)
         self.assertTrue(any("refuses" in line for line in lines), lines)
 
@@ -977,6 +914,61 @@ class Docs(unittest.TestCase):
 
     def text(self, rel):
         return (self.root / rel).read_text()
+
+    R9_DOCS = (
+        "README.md", "COMMANDS-QUICK-REF.md", "CLAUDE.md", "REVIEW.md", "TROUBLESHOOTING.md", "SECURITY.md",
+        "docs/approver-setup.md", "docs/adoption.md", "docs/governance.md", "docs/architecture.md",
+        "docs/enforcement.md", "docs/install.md", "docs/lifecycle.md", "docs/sdlc.md", "docs/state-machine.md",
+        "docs/roadmap.md",
+    )  # fmt: skip
+    SIGNING_RE = re.compile(r"allowed-signers|ssh-keygen|approval_key_policy|require_signed_approvals|\bstrict\b")
+    # a line naming the hook profile, or a migration note (0.5.0, v0.4.4), may still say these
+    SIGNING_EXEMPT_RE = re.compile(
+        r"SDLC_HOOK_PROFILE|hook profile|0\.5\.0|v0\.4\.4"
+        r"|strict TDD|strict read-only|\(strict\)|--strict|non-strict|, strict,|strict on purpose"  # plain English
+    )
+
+    def r9_files(self):
+        """R-9's files: the top-level docs, docs/ (but the ADRs, which keep their history, and the legal texts),
+        skills, agents, the scaffold and the evals (but their past results)."""
+        files = [self.root / rel for rel in self.R9_DOCS]
+        for top, pattern in (("docs", "**/*.md"), ("skills", "*/SKILL.md"), ("agents", "*.md"),
+                             ("templates/scaffold", "**/*"), ("evals", "**/*")):  # fmt: skip
+            for p in sorted((self.root / top).glob(pattern)):
+                rel = p.relative_to(self.root).as_posix()
+                if p.is_file() and not rel.startswith(("docs/adr/", "docs/legal/", "evals/results/")):
+                    files.append(p)
+        return files
+
+    def test_docs_describe_0029(self):
+        """0029 S7 (AC-8): the docs describe the two profiles and forge-attested approvals, and nothing outside
+        R-9's exceptions still names the strict profile or local signing."""
+        for rel in self.R9_DOCS:
+            text = self.text(rel)
+            self.assertRegex(text, r"\bsolo\b", rel)
+            self.assertRegex(text, r"\bteam\b", rel)
+        adr = self.text("docs/adr/0006-two-profiles-and-forge-attested-approvals.md")
+        for needle in ("solo", "team", "team.roles", "G-GATE-08", "ForgeAdapter"):
+            self.assertIn(needle, adr)
+        self.assertIn("Superseded in part by [ADR 0006]", self.text("docs/adr/0003-first-profile-by-typed-setup-command.md"))
+        wf = self.text("templates/scaffold/.github/workflows/aiops-gates.yml")
+        self.assertIn("pull-requests: read", wf)
+        self.assertIn("GITHUB_TOKEN: ${{ github.token }}", wf)
+        found = []
+        for p in self.r9_files():
+            try:
+                lines = p.read_text().splitlines()
+            except UnicodeDecodeError:
+                continue
+            notes = False  # a section whose heading names 0.5.0 is a migration note
+            for n, line in enumerate(lines, 1):
+                if line.startswith("#"):
+                    notes = "0.5.0" in line
+                if notes:
+                    continue
+                if self.SIGNING_RE.search(line) and not self.SIGNING_EXEMPT_RE.search(line):
+                    found.append(f"{p.relative_to(self.root)}:{n}: {line.strip()[:100]}")
+        self.assertEqual(found, [], "\n".join(found))
 
     def test_scaffold_explains_auto_mode(self):
         readme = self.text("templates/scaffold/.aiops/README.md")
@@ -1129,7 +1121,7 @@ class Docs(unittest.TestCase):
         self.assertRegex(skill, r"(?i)never.*(type|typing|simulat)")  # the agent doesn't type it
         self.assertNotRegex(skill, r"sdlc setup --profile <profile> --yes")  # the agent never applies a profile
         for rel in ("skills/using-zouj-ai-sdlc/SKILL.md", "skills/configure/SKILL.md", "skills/init/SKILL.md"):
-            self.assertIn("/zouj-ai-sdlc:setup solo|team|strict", self.text(rel), rel)
+            self.assertIn("/zouj-ai-sdlc:setup solo|team", self.text(rel), rel)
 
     def test_no_shipped_file_names_the_phrase(self):
         """0007 S18-S20 (AC-18): the `Setup Profile <name>` phrase is gone from everything that ships, except the
@@ -1156,7 +1148,7 @@ class Docs(unittest.TestCase):
         for part in ("review", "maintain", "deploy", "governance", "issues"):
             self.assertIn(part, setup, part)
         self.assertIn("/zouj-ai-sdlc:setup <profile>", self.text("skills/configure/SKILL.md"))  # the first profile
-        self.assertIn("/zouj-ai-sdlc:setup solo|team|strict", self.text("skills/onboard/SKILL.md"))
+        self.assertIn("/zouj-ai-sdlc:setup solo|team", self.text("skills/onboard/SKILL.md"))
 
     def test_docs_document_where_and_with(self):
         """0007 AC-18, spec R-22: the user docs name `sdlc where`, `--with` and the typed setup command; the ADR and
@@ -1317,7 +1309,7 @@ class Docs(unittest.TestCase):
         for piece in (".aiops/0022-hook-governance-core/", "python3", "3.9", "Read", "Grep", "Glob", "Edit", "Write"):
             self.assertIn(piece, unreleased, piece)
         # 0022 S14 (review round 1): the toolchain and "Safety off" rows name the core; the new limits and causes
-        rows = [ln for ln in arch.splitlines() if ln.startswith("| The agent tampers with the signing toolchain") or ln.startswith("| Safety off")]
+        rows = [ln for ln in arch.splitlines() if ln.startswith("| The agent tampers with the approval toolchain") or ln.startswith("| Safety off")]
         self.assertEqual(len(rows), 2)
         for row in rows:
             self.assertIn("core/rules/files.py", row, row[:60])
@@ -1625,7 +1617,7 @@ class Docs(unittest.TestCase):
                       "read-tree -u", "G-ART-08", "refs/replace", "GIT_NO_REPLACE_OBJECTS"):  # fmt: skip
             self.assertIn(piece, tree, piece)  # 0026 S20 (M-8): writes to main's refs and replace refs are refused
         for piece in ("--config-env", "GIT_CONFIG_COUNT", "branch -m", "stash branch", "worktree add <dir> <main>",
-                      "--update-refs", "deterrent", "signed-approval audit", "base branch"):  # fmt: skip
+                      "--update-refs", "deterrent", "CI audit", "base branch"):  # fmt: skip
             self.assertIn(piece, tree, piece)  # 0026 S29: the forms S27 refuses, and what the guarantee is
         self.assertIn("include.path", tree)  # 0026 S30: R5-1, a route S27 doesn't read
         for piece in ("':!src'", "cd $(", "'\\.aiops/"):
@@ -1682,15 +1674,21 @@ class Docs(unittest.TestCase):
         import re
 
         version = json.loads(self.text(".claude-plugin/plugin.json"))["version"]
-        self.assertEqual(version, "0.4.4")  # 0028: guards.py as a package and the port contracts, no behavior change
+        self.assertEqual(version, "0.5.0")  # 0029: two profiles, forge-attested approvals, no local signing
         manifest = json.loads(self.text(".claude-plugin/plugin.json"))
         self.assertEqual(manifest["license"], "AGPL-3.0-or-later")  # the LICENSE file since PR #36
         self.assertIn(version, json.loads(self.text("defaults/scaffold-history.json")))
         log = self.text("CHANGELOG.md")
+        self.assertIn("## [0.5.0] - 2026-12-13", log)  # 0029 S8
+        v050 = " ".join(log.split(f"## [{version}]", 1)[1].split("\n## [", 1)[0].split())
+        for piece in (".aiops/0029-solo-team-forge-identity/", "**Breaking:**", "`strict`", "`team.roles`", "G-GATE-08",
+                      "ADR 0006", "`GitHubForge`", "pull-requests: read", "### Migration", "allowed-signers",
+                      "legacy-approvals", "scripts/cold-start.py"):  # fmt: skip (0029 S8, AC-8)
+            self.assertIn(piece, v050, piece)
         self.assertIn("## [0.4.4] - 2026-12-13", log)  # 0028 S4
         self.assertIn("## [0.4.3] - 2026-12-12", log)  # 0027 S5
         self.assertIn("## [0.4.2] - 2026-12-12", log)  # 0027 S5: the release date, not 2026-12-07
-        v044 = " ".join(log.split(f"## [{version}]", 1)[1].split("\n## [", 1)[0].split())
+        v044 = " ".join(log.split("## [0.4.4]", 1)[1].split("\n## [", 1)[0].split())
         for piece in (".aiops/0028-guards-package-and-ports/", "lib/sdlc_engine/guards/", "`bounds.py`", "`paths.py`",
                       "`git_ops.py`", "`commands.py`", "`human_only.py`", "`edit.py`", "`bash.py`", "`__init__.py`",
                       "`AgentAdapter`", "`ForgeAdapter`", "`AuditSink`", "core/contracts.py", "no behavior change",
@@ -1811,7 +1809,8 @@ class Docs(unittest.TestCase):
             self.assertIn(piece, beta1, piece)
         unreleased = log.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
         self.assertNotIn("Planned as", unreleased)  # nothing is left waiting there
-        self.assertNotIn("\n### ", unreleased)  # 0024: empty at this release commit (R-6)
+        # 0024 R-6 held `[Unreleased]` empty here; since 0029 S1 it is checked with the history below: empty at a
+        # release commit, entries (and an `unreleased` scaffold) between releases.
         # 0010 also asserted no `### ` here, which held only at its release commit: between releases `[Unreleased]`
         # collects the next entries (0011), and the section checks above prove what moved into the release.
         self.assertIn(f"[Unreleased]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v{version}...HEAD", log)
@@ -1822,7 +1821,7 @@ class Docs(unittest.TestCase):
         self.assertIn(f"checkout v{version}\n", readme)
         self.assertIn(f'"ref": "v{version}"', readme)
         self.assertIn(f"**Status: {version}.**", readme)  # 0021: the status line and its stability promise
-        self.assertIn("stable within 0.4.x", readme)
+        self.assertIn("stable within 0.5.x", readme)
         self.assertNotIn("v0.3.0", readme)
         self.assertNotIn("v0.4.0", readme)
         self.assertNotIn("v0.4.1", readme)
@@ -1836,6 +1835,8 @@ class Docs(unittest.TestCase):
         # `scripts/scaffold-history.py --check` keeps the file in step with the tree either way
         if "## [Unreleased]\n\n### " not in log:
             self.assertNotIn("unreleased", history)
+        if "unreleased" not in history:  # a release commit: nothing waits in [Unreleased]
+            self.assertNotIn("\n### ", unreleased)
 
     def test_profile_eval_case_is_complete(self):
         """0007 AC-21: the behavioural case exists, is listed, and its fixture is a scaffolded repo with no profile."""
@@ -1898,6 +1899,137 @@ class Docs(unittest.TestCase):
             ("skills/deploy/SKILL.md", "deploy"),
         ):
             self.assertIn(f"sdlc setup --with {part}", self.text(rel), rel)
+
+
+class NoSigningCli0029(RepoCase):
+    """0029 S2 (AC-2): doctor and setup show no signing row or step; `sdlc legacy-approvals` is retired."""
+
+    def test_doctor_has_no_signing_rows(self):
+        out = self.run_sdlc("doctor").stdout
+        for needle in ("approval signing", "allowed-signers", "signing key", "ssh-keygen"):
+            self.assertNotIn(needle, out, needle)
+
+    def test_legacy_approvals_retired(self):
+        for args in (("legacy-approvals",), ("legacy-approvals", "--write"), ("legacy-approvals", "--write", "--yes")):
+            r = self.run_sdlc(*args)
+            self.assertEqual(r.returncode, 1, args)
+            self.assertIn("retired in 0.5.0", r.stdout + r.stderr, args)
+        self.assertNotIn("legacy-approvals", self.run_sdlc("help").stdout)
+
+    def test_setup_has_no_signing_step(self):
+        from sdlc_engine import setup
+
+        for profile in ("solo", "team"):
+            steps = "\n".join(setup.steps_for_human(self.root, profile, {}))
+            for needle in ("ssh-keygen", "user.signingkey", "allowed-signers"):
+                self.assertNotIn(needle, steps, (profile, needle))
+            rows = setup.preflight(self.root, profile, quick=True)
+            self.assertFalse([r for r in rows if "sign" in r[1]], (profile, rows))
+
+
+class Migration0029(RepoCase):
+    """0029 S5 (AC-6): a repo on v0.4.4's strict, with its signer and legacy lists and both signing keys."""
+
+    V044_STRICT = {
+        "lock_when_idle": True,
+        "commit_approvals": True,
+        "main_branch": "main",
+        "require_signed_approvals": True,
+        "profile": "strict",
+        "approval_key_policy": "sk",
+    }
+
+    def setUp(self):
+        super().setUp()
+        (self.root / ".aiops" / "config.json").write_text(json.dumps(self.V044_STRICT))
+        cfg = self.root / ".aiops" / "config"
+        (cfg / "allowed-signers").write_text('owner@example.com namespaces="git" ssh-ed25519 AAAAkey\n')
+        (cfg / "legacy-approvals").write_text(f"{'b' * 40}  # 0001/intent.md\n")
+
+    def test_doctor_warns_and_lists_the_human_steps(self):
+        r = self.run_sdlc("doctor")
+        self.assertEqual(r.returncode, 0, r.stdout)  # warnings: nothing here stops the workflow
+        self.assertIn("! `strict` was removed in 0.5.0: set `profile` to `team`", r.stdout)
+        self.assertIn("✓ profile: team", r.stdout)  # read as team
+        for what in (
+            "`require_signed_approvals`",
+            "`approval_key_policy`",
+            ".aiops/config/allowed-signers",
+            ".aiops/config/legacy-approvals",
+        ):
+            line = next((ln for ln in r.stdout.splitlines() if what in ln and "no longer read" in ln), None)
+            self.assertIsNotNone(line, (what, r.stdout))
+            self.assertTrue(line.lstrip().startswith("!"), line)
+        self.assertIn("in a reviewed change", r.stdout)
+        for rel in (".aiops/config/allowed-signers", ".aiops/config/legacy-approvals"):
+            self.assertTrue((self.root / rel).is_file(), rel)  # doctor removes nothing
+
+    def test_strict_reads_as_team(self):
+        from sdlc_engine import approvals, machine
+
+        self.assertEqual(machine.config(self.root)["profile"], "team")
+        self.write("intent", INTENT)
+        self.approve("intent")
+        errors = approvals.audit(self.root, self.d, "intent", base=None, warnings=[])
+        self.assertTrue(errors and "team.roles.intent names nobody" in errors[0], errors)  # held to team
+
+    def test_clean_config_has_no_migration_rows(self):
+        (self.root / ".aiops" / "config.json").write_text(json.dumps({"profile": "solo"}))
+        for name in ("allowed-signers", "legacy-approvals"):
+            (self.root / ".aiops" / "config" / name).unlink()
+        out = self.run_sdlc("doctor").stdout
+        self.assertNotIn("no longer read", out)
+        self.assertNotIn("was removed in 0.5.0", out)
+
+    def test_init_writes_no_signer_files(self):
+        import shutil
+
+        shutil.rmtree(self.root / ".aiops")
+        self.assertEqual(self.run_sdlc("init", "--with", "all").returncode, 0)
+        for name in ("allowed-signers", "legacy-approvals"):
+            self.assertFalse((self.root / ".aiops" / "config" / name).exists(), name)
+        self.assertNotIn("no longer read", self.run_sdlc("doctor").stdout)
+
+    def test_docs_example_passes_the_audit(self):
+        """0029 S9 (R1-6, AC-6): the worked example, approved by a human in a repo, passes the 0.5.0 audit. As
+        shipped its stamps are placeholders (`<stamped by the engine>`), which read as stale under any engine, so
+        each artifact is set back to Draft and approved through the engine, gate by gate, as a human would."""
+        import re
+        import shutil
+
+        from helpers import ROOT
+
+        shutil.rmtree(self.d)
+        shutil.copytree(ROOT / "docs" / "examples" / "0001-csv-export", self.d)
+        for name in ("allowed-signers", "legacy-approvals"):
+            (self.root / ".aiops" / "config" / name).unlink()
+        (self.root / ".aiops" / "config.json").write_text(json.dumps({"profile": "solo"}))
+        for kind in ("intent", "spec", "plan"):
+            f = self.d / f"{kind}.md"
+            text = re.sub(r"(?m)^approved-[a-z0-9-]+:.*\n", "", f.read_text())
+            f.write_text(text.replace("status: Approved", "status: Draft", 1))
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "the worked example")
+        for kind in ("intent", "spec", "plan"):
+            self.approve(kind)
+        r = self.run_sdlc("validate", "--all", "--ci", "--base", "HEAD")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_this_repos_done_intents_still_pass(self):
+        """The approvals already on this repo's history pass the 0.5.0 audit with the base at HEAD."""
+        import subprocess
+        import sys
+
+        from helpers import ROOT, SDLC
+
+        r = subprocess.run(
+            [sys.executable, SDLC, "validate", "--all", "--ci", "--base", "HEAD"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            env={k: v for k, v in self.env.items() if not k.startswith("GITHUB_")},
+        )
+        self.assertEqual(r.returncode, 0, r.stdout[-3000:] + r.stderr)
 
 
 if __name__ == "__main__":
