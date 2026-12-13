@@ -1,10 +1,14 @@
 ---
 id: 0030
 title: GitLab CI ForgeAdapter for GitLab.com and self-managed instances
-status: Draft          # Draft → Approved (human types `Spec Approved 0030`)
+status: Approved
 risk: high             # high: it adds a second way CI proves a human approved a gate
 intent: ./intent.md
 created: 2026-12-13
+approved-by: zoujagger <ulrichjagger@gmail.com>
+approved-at: 2026-12-13T18:54:33Z
+approved-via: cli
+approved-sha256: ea740b8b31f845cd3d6ce7cd6e360df3cf4d61fcfbe1c51d1961ffed103bc530
 ---
 
 # Spec: GitLab CI ForgeAdapter for GitLab.com and self-managed instances
