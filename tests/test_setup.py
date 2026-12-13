@@ -1974,5 +1974,86 @@ class Stack(SetupCase):
         self.assertNotIn("copy the recipes", r.stdout)
 
 
+class Profiles0029(SetupCase):
+    """0029 S1 (AC-1): two governance profiles, solo and team; strict is refused with the procedure."""
+
+    REMOVED = "`strict` was removed in 0.5.0: use `team`"
+
+    def test_two_profiles(self):
+        from sdlc_engine import setup
+
+        self.assertEqual(cli.PROFILES, ("solo", "team"))
+        self.assertEqual(setup.PROFILES, ("solo", "team"))
+        self.assertEqual(set(setup.PROFILE_CONFIG), {"solo", "team"})
+        self.assertEqual(set(setup.PROOF), {"solo", "team"})
+
+    def test_profile_config(self):
+        from sdlc_engine import setup
+
+        self.assertEqual(setup.PROFILE_CONFIG["solo"], {"profile": "solo", "commit_approvals": True})
+        roles = {"intent": [], "spec": [], "plan": [], "prod-deploy": []}
+        self.assertEqual(
+            setup.PROFILE_CONFIG["team"], {"profile": "team", "commit_approvals": True, "team": {"roles": roles}}
+        )
+        for name, keys in setup.PROFILE_CONFIG.items():
+            self.assertNotIn("require_signed_approvals", keys, name)
+            self.assertNotIn("approval_key_policy", keys, name)
+
+    def test_default_config(self):
+        from sdlc_engine import machine
+
+        self.assertEqual(machine.DEFAULT_CONFIG["profile"], "team")
+        self.assertNotIn("require_signed_approvals", machine.DEFAULT_CONFIG)
+        self.assertNotIn("approval_key_policy", machine.DEFAULT_CONFIG)
+        template = json.loads((cli.TEMPLATES / "scaffold" / ".aiops" / "config.json").read_text())
+        self.assertNotIn("require_signed_approvals", template)
+        self.assertNotIn("approval_key_policy", template)
+
+    def test_strict_refused(self):
+        before = self.snapshot()
+        for args in (("--profile", "strict", "--dry-run"), ("--profile", "strict", "--yes")):
+            r = self.setup_run(*args)
+            self.assertEqual(r.returncode, 1, (args, r.stdout + r.stderr))
+            self.assertIn(self.REMOVED, r.stderr, args)
+            self.assertEqual(r.stdout, "", args)  # refused before preflight
+        self.assertEqual(self.snapshot(), before)
+
+    def test_usage_names_two_profiles(self):
+        r = self.setup_run()  # no tty: prints the command to rerun
+        self.assertIn("--profile solo|team --yes", r.stdout)
+        r = self.setup_run("--bogus")
+        self.assertIn("--profile solo|team,", r.stderr)
+
+    def test_typed_strict_refused(self):
+        from sdlc_engine import setup
+
+        ok, msg = setup.set_first_profile(self.root, "strict")
+        self.assertFalse(ok)
+        self.assertIn(self.REMOVED, msg)
+        self.assertNotIn("setup strict`", msg)
+        ok, msg = setup.set_first_profile(self.root, "bogus")
+        self.assertFalse(ok)
+        self.assertIn("`/zouj-ai-sdlc:setup solo` or `/zouj-ai-sdlc:setup team`", msg)
+
+    def test_interactive_prompt(self):
+        from sdlc_engine import setup
+
+        asked = []
+        with mock.patch("builtins.input", lambda q: asked.append(q) or ""):
+            self.assertEqual(setup._ask_profile(), "team")
+        self.assertEqual(asked, ["Profile? solo (one developer) or team (forge reviews) [team]: "])
+        with mock.patch("builtins.input", lambda q: "strict"):
+            with self.assertRaises(SystemExit) as cm:
+                setup._ask_profile()
+        self.assertIn(self.REMOVED, str(cm.exception))
+
+    def test_team_step_names_the_roles(self):
+        from sdlc_engine import setup
+
+        steps = "\n".join(setup.steps_for_human(self.root, "team", {}))
+        self.assertIn("fill in each role's GitHub logins in .aiops/config.json", steps)
+        self.assertNotIn("GitHub logins", "\n".join(setup.steps_for_human(self.root, "solo", {})))
+
+
 if __name__ == "__main__":
     unittest.main()
