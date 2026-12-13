@@ -189,8 +189,8 @@ class Init(RepoCase):
         self.assertEqual(leftovers, [])
         cfg = json.loads((self.root / ".aiops" / "config.json").read_text())
         self.assertNotIn("require_signed_approvals", cfg)  # 0029: no signing key in the scaffold
-        for name in ("allowed-signers", "legacy-approvals"):
-            self.assertTrue((self.root / ".aiops" / "config" / name).is_file(), name)
+        for name in ("allowed-signers", "legacy-approvals"):  # 0029: no longer scaffolded
+            self.assertFalse((self.root / ".aiops" / "config" / name).exists(), name)
         owners = (self.root / ".github" / "CODEOWNERS").read_text()
         self.assertRegex(owners, r"/\.aiops/config\.json\s+@your-org/maintainers")
         self.assertRegex(owners, r"(?m)^/\.github/\s+@")
@@ -1864,6 +1864,86 @@ class NoSigningCli0029(RepoCase):
                 self.assertNotIn(needle, steps, (profile, needle))
             rows = setup.preflight(self.root, profile, quick=True)
             self.assertFalse([r for r in rows if "sign" in r[1]], (profile, rows))
+
+
+class Migration0029(RepoCase):
+    """0029 S5 (AC-6): a repo on v0.4.4's strict, with its signer and legacy lists and both signing keys."""
+
+    V044_STRICT = {
+        "lock_when_idle": True,
+        "commit_approvals": True,
+        "main_branch": "main",
+        "require_signed_approvals": True,
+        "profile": "strict",
+        "approval_key_policy": "sk",
+    }
+
+    def setUp(self):
+        super().setUp()
+        (self.root / ".aiops" / "config.json").write_text(json.dumps(self.V044_STRICT))
+        cfg = self.root / ".aiops" / "config"
+        (cfg / "allowed-signers").write_text('owner@example.com namespaces="git" ssh-ed25519 AAAAkey\n')
+        (cfg / "legacy-approvals").write_text(f"{'b' * 40}  # 0001/intent.md\n")
+
+    def test_doctor_warns_and_lists_the_human_steps(self):
+        r = self.run_sdlc("doctor")
+        self.assertEqual(r.returncode, 0, r.stdout)  # warnings: nothing here stops the workflow
+        self.assertIn("! `strict` was removed in 0.5.0: set `profile` to `team`", r.stdout)
+        self.assertIn("✓ profile: team", r.stdout)  # read as team
+        for what in (
+            "`require_signed_approvals`",
+            "`approval_key_policy`",
+            ".aiops/config/allowed-signers",
+            ".aiops/config/legacy-approvals",
+        ):
+            line = next((ln for ln in r.stdout.splitlines() if what in ln and "no longer read" in ln), None)
+            self.assertIsNotNone(line, (what, r.stdout))
+            self.assertTrue(line.lstrip().startswith("!"), line)
+        self.assertIn("in a reviewed change", r.stdout)
+        for rel in (".aiops/config/allowed-signers", ".aiops/config/legacy-approvals"):
+            self.assertTrue((self.root / rel).is_file(), rel)  # doctor removes nothing
+
+    def test_strict_reads_as_team(self):
+        from sdlc_engine import approvals, machine
+
+        self.assertEqual(machine.config(self.root)["profile"], "team")
+        self.write("intent", INTENT)
+        self.approve("intent")
+        errors = approvals.audit(self.root, self.d, "intent", base=None, warnings=[])
+        self.assertTrue(errors and "team.roles.intent names nobody" in errors[0], errors)  # held to team
+
+    def test_clean_config_has_no_migration_rows(self):
+        (self.root / ".aiops" / "config.json").write_text(json.dumps({"profile": "solo"}))
+        for name in ("allowed-signers", "legacy-approvals"):
+            (self.root / ".aiops" / "config" / name).unlink()
+        out = self.run_sdlc("doctor").stdout
+        self.assertNotIn("no longer read", out)
+        self.assertNotIn("was removed in 0.5.0", out)
+
+    def test_init_writes_no_signer_files(self):
+        import shutil
+
+        shutil.rmtree(self.root / ".aiops")
+        self.assertEqual(self.run_sdlc("init", "--with", "all").returncode, 0)
+        for name in ("allowed-signers", "legacy-approvals"):
+            self.assertFalse((self.root / ".aiops" / "config" / name).exists(), name)
+        self.assertNotIn("no longer read", self.run_sdlc("doctor").stdout)
+
+    def test_this_repos_done_intents_still_pass(self):
+        """The approvals already on this repo's history pass the 0.5.0 audit with the base at HEAD."""
+        import subprocess
+        import sys
+
+        from helpers import ROOT, SDLC
+
+        r = subprocess.run(
+            [sys.executable, SDLC, "validate", "--all", "--ci", "--base", "HEAD"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            env={k: v for k, v in self.env.items() if not k.startswith("GITHUB_")},
+        )
+        self.assertEqual(r.returncode, 0, r.stdout[-3000:] + r.stderr)
 
 
 if __name__ == "__main__":
