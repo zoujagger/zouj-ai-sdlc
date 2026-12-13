@@ -110,42 +110,30 @@ Facts checked at v0.5.0 that bound the work:
 - Any change to `solo`'s checks, to the GitHub audit's decisions, or to a recorded guard decision.
 
 ## Open questions
-- [ ] **Token.** `CI_JOB_TOKEN` can't read the approvals (or versions) endpoint by default, so the proposal is a
-  `read_api` project or group access token stored as a masked CI/CD variable named `GITLAB_TOKEN` (a name `glab` also
-  reads), with `CI_JOB_TOKEN` never used as a fallback (a 403 would fail closed but confuse adopters). A token with
-  `read_api` only can't approve, so a leak exposes reads, not approvals. The variable can't be "protected", because
-  merge request pipelines run on unprotected source branches. Accept? (zoujagger)
-- [ ] **The head an approval was given at.** Proposal: derive it from the merge request's versions, taking the latest
-  version created at or before `approved_at`, and require `reset_approvals_on_push` only as a recommendation; the
-  alternative, reading the project's approval settings and requiring the reset, depends on an endpoint whose tier
-  and token access are unconfirmed. To be confirmed against the API in the spec. (zoujagger, spec)
-- [ ] **Free versus Premium.** The audit reads `approved_by` from the approvals endpoint, available on every tier,
-  and ignores `approved`, `approvals_required` and approval rules (EE-only or edition-dependent), so `team` works on
-  Free; the docs tell Premium users to add a GitLab approval rule as well. Accept? (zoujagger)
-- [ ] **The author's own approval and bots.** Proposal: the audit refuses an approval by the merge request's author
-  whatever the project setting, and a bot (a project or group access token user, `bot: true` on the user record, or
-  the `project_<id>_bot…`/`group_<id>_bot…` username form): which of these the approvals response carries is to be
-  confirmed in the spec. (zoujagger, spec)
-- [ ] **`glab` in G-GATE-08 or a sibling rule.** Proposal: extend G-GATE-08 ("the agent approving a pull request or
-  merge request in the forge"), since the reason and the procedure are the same, refusing `glab mr approve` and
-  `glab api` writes to a merge request's `approve` path (POST), plus `glab api graphql` naming an approval mutation or
-  with a query from a file, stdin or a substitution, dynamic command words included as for `gh`. `glab mr unapprove`,
-  `glab mr note` and reads pass. A sibling id (G-GATE-09) would keep `sdlc why G-GATE-08` text GitHub-only. Which?
-  (zoujagger)
-- [ ] **SemVer.** Proposal: **0.6.0**, a minor bump: a new forge and a new guard form, no breaking change for GitHub
-  or `solo` adopters (0.5.1 would read as a fix release). The role-list check widening to GitLab usernames changes no
-  accepted GitHub list. Accept? (zoujagger)
-- [ ] **Forge choice outside CI.** Under `team`, `validate --ci` with neither `GITLAB_CI=true` nor
-  `GITHUB_ACTIONS=true` fails closed today only through `GitHubForge`'s missing token. Proposal: say so explicitly
-  ("no forge detected"), and refuse both set at once. An override variable (`AIOPS_FORGE=gitlab`) would help runners
-  that don't set `GITLAB_CI`; add it, or not? (zoujagger)
-- [ ] **Role list per forge.** `team.roles` holds bare usernames; a project lives on one forge, so the proposal is
-  one list validated against the detected forge's username rules (GitLab: letters, digits, `_`, `.`, `-`, up to 255,
-  not ending in `.git`/`.atom`), compared case-insensitively. Confirm GitLab's username case rule in the spec.
-  (spec)
-- [ ] **Shallow clones.** GitLab CI clones with `GIT_DEPTH` 20 by default, and the audit needs the target branch and
-  each approval commit's ancestry (`merge-base --is-ancestor`). Proposal: the template sets `GIT_DEPTH: 0` and fetches
-  the target branch; the audit fails closed, with that procedure, when a commit is missing. (spec)
-- [ ] **Self-managed with a private CA.** Python's `urllib` uses the system trust store (and `SSL_CERT_FILE`).
-  Proposal: document `SSL_CERT_FILE` for a private CA; never offer a switch that disables verification. Accept?
-  (zoujagger)
+Answered by zoujagger on 2026-12-13 (the decisions this intent is approved with):
+- [x] **Token.** Require `GITLAB_TOKEN`: a project or group access token with `read_api`, stored as a masked,
+  non-protected CI/CD variable (merge request pipelines run on unprotected branches). No fallback to `CI_JOB_TOKEN`.
+- [x] **Free versus Premium.** Read `approved_by` from the approvals endpoint, so the audit works the same on Free,
+  Premium and Ultimate; GitLab's own approval rules, `approved` and `approvals_required` are ignored.
+- [x] **`glab`.** Extend **G-GATE-08** (no G-GATE-09): one rule refuses the agent's pull request and merge request
+  approvals through `gh` and `glab`: `glab mr approve`, `glab api` writes to a merge request's `approve` path,
+  GraphQL approval mutations or queries not given inline, and the indirect forms (dynamic command words, nested
+  shells, aliases) read for `gh`. `sdlc why G-GATE-08` and `defaults/rules.md` name both forges.
+- [x] **SemVer.** Release **0.5.1**.
+- [x] **Forge choice.** `GITLAB_CI=true` selects GitLab and `GITHUB_ACTIONS=true` GitHub; `AIOPS_FORGE`
+  (`github` | `gitlab`) overrides them for a runner that sets neither. Under `team`, no forge detected, or an unknown
+  `AIOPS_FORGE`, fails closed with the reason and the procedure.
+- [x] **Self-managed with a private CA.** Document `SSL_CERT_FILE`; never offer a switch that disables certificate
+  checks.
+- [x] **Usernames.** The role-list check (`LOGIN_RE`) accepts GitLab usernames (letters, digits, `.`, `_`, `-`), and
+  the existing GitHub role lists stay accepted.
+- [x] **The author's own approval.** The engine refuses an approval by the merge request's author itself, whatever
+  the project's "Prevent approval by merge request creator" setting.
+- [x] **Shallow clones.** The `.gitlab-ci.yml` template sets `GIT_DEPTH: 0` (GitLab clones 20 commits by default);
+  the audit fails closed, with that procedure, when a commit it needs is missing.
+
+Left for the spec (confirmed against the GitLab API there):
+- [ ] **The head an approval was given at.** Proposal: the merge request's versions (`head_commit_sha`, `created_at`),
+  taking the latest version created at or before `approved_at`; `reset_approvals_on_push` recommended in the docs.
+- [ ] **Bots.** Which bot signal the approvals response carries (a `bot` field, or the `project_<id>_bot…` /
+  `group_<id>_bot…` username form), and the username case rule for comparing role members.
