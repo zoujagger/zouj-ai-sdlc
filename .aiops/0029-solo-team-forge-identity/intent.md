@@ -1,11 +1,15 @@
 ---
 id: 0029
 title: Two governance profiles, solo and team, with forge-attested approvals in place of SSH signing (0.5.0)
-status: Draft          # Draft → Approved (human types `Intent Approved 0029`) · Closed
+status: Approved
 owner: zoujagger
 initiator: zoujagger
 source: zoujagger's request of 2026-12-13 after the v0.4.4 release (Horizon 2, v0.5.0); lib/sdlc_engine/{setup,approvals,machine,cli,migrations}.py and core/contracts.py at v0.4.4 (6c85d7f); docs/architecture.md "Threat model" and "Approval isolation"
 created: 2026-12-13
+approved-by: zoujagger <ulrichjagger@gmail.com>
+approved-at: 2026-12-13T12:03:43Z
+approved-via: cli
+approved-sha256: 0fca4269d166ea829151be830778359b3b1053dffe6a2c285e85014864e0379a
 ---
 
 # Intent: Two governance profiles, solo and team, with forge-attested approvals in place of SSH signing (0.5.0)
