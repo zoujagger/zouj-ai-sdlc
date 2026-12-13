@@ -5,6 +5,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 ## [Unreleased]
 
+### Changed
+- Toward 0.5.0, intent 0029 (`.aiops/0029-solo-team-forge-identity/`): two governance profiles, `solo` and `team`.
+- **Breaking:** `strict` is no longer a governance profile. `sdlc setup --profile strict`, the interactive prompt and
+  the typed `/zouj-ai-sdlc:setup strict` refuse it with "`strict` was removed in 0.5.0: use `team`". The hook profile
+  `SDLC_HOOK_PROFILE=strict` is unchanged.
+- `team` writes `"team": {"roles": {"intent": [], "spec": [], "plan": [], "prod-deploy": []}}`, and setup asks the
+  human to fill in each role's GitHub logins. Neither profile writes `require_signed_approvals` or
+  `approval_key_policy`, and the scaffold's `.aiops/config.json` no longer has `require_signed_approvals`. A config
+  that v0.4.4's setup wrote still counts as setup's own.
+
 ## [0.4.4] - 2026-12-13
 
 A refactor with no behavior change (`.aiops/0028-guards-package-and-ports/`): the gate guard, one 4,486-line file, is

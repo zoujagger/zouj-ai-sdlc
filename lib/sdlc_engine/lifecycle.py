@@ -177,7 +177,7 @@ def config_written(root):
     """What setup or init left in .aiops/config.json: "" for the untouched scaffold template (or no file yet: a run
     that stopped before writing it), a profile name for the template with exactly that profile's keys (a human's
     `setup --profile`), and None for anything else (edited by hand, a link, unreadable)."""
-    from .setup import PROFILE_CONFIG
+    from .setup import LEGACY_PROFILE_CONFIG, LEGACY_TEMPLATE_KEYS, PROFILE_CONFIG
 
     f = root / ".aiops" / "config.json"
     if not f.exists() and not f.is_symlink():
@@ -189,9 +189,12 @@ def config_written(root):
         template = json.loads((cli.TEMPLATES / "scaffold" / ".aiops" / "config.json").read_text())
     except (OSError, ValueError):
         return None
-    if cfg == template:
+    legacy = {**template, **LEGACY_TEMPLATE_KEYS}  # v0.2.0 to v0.4.4
+    if cfg in (template, legacy):
         return ""
-    return next((name for name, keys in PROFILE_CONFIG.items() if cfg == {**template, **keys}), None)
+    written = [(name, {**base, **keys}) for base in (template, legacy) for name, keys in PROFILE_CONFIG.items()]
+    written += [(name, {**legacy, **keys}) for name, keys in LEGACY_PROFILE_CONFIG.items()]
+    return next((name for name, cfg_ in written if cfg == cfg_), None)
 
 
 def config_is_template(root):

@@ -35,7 +35,7 @@ from .schema import validate
 
 TEMPLATES = PLUGIN_ROOT / "templates"
 APPROVE_RE = re.compile(r"^\s*(intent|spec|plan)\s+approved(?:\s+(\d{1,4}))?\s*[.!]?\s*$", re.I)
-# The human's whole prompt `/zouj-ai-sdlc:setup solo|team|strict` sets a repo's first profile (setup.set_first_profile).
+# The human's whole prompt `/zouj-ai-sdlc:setup solo|team` sets a repo's first profile (setup.set_first_profile).
 # Claude Code hands UserPromptSubmit a typed skill command as typed. Qualified only: a bare `/setup` may be another
 # plugin's skill. The name is matched in any case; the command exactly. Only spaces around it, as the engine.sh
 # pre-filter sees them (a newline or a tab arrives there JSON-escaped), so a fresh repo and an initialized one agree.
@@ -60,7 +60,7 @@ Lifecycle (any user or agent)
   init [--stack python|node|go] [--with PARTS] [--force]   scaffold this repo: the core files (.aiops/, Makefile
                              contract, CI audit, REVIEW.md), plus opt-in PARTS (review, maintain, deploy,
                              governance, issues, dsl; comma-separated, or all: every part but dsl)
-  setup [--profile solo|team|strict] [--stack S] [--with PARTS] [--dry-run] [--yes]   guided, rerunnable setup
+  setup [--profile solo|team] [--stack S] [--with PARTS] [--dry-run] [--yes]   guided, rerunnable setup
   feedback                   issue links and a doctor summary to paste (sends nothing)
   list-installed             what the plugin installed here: current, stale, modified, missing, unmanaged
   repair [--dry-run] [--yes] restore missing managed files (never a modified one)
@@ -134,12 +134,12 @@ def terminal_lines(root, st=None):
     if setup.no_profile_yet(root, history=False)[0]:  # files only: no history walk on every status (0007 r6)
         return [
             f"- Your terminal: {lifecycle.human_command('').rstrip()}",
-            "- No profile chosen yet: the human types `/zouj-ai-sdlc:setup solo|team|strict` as the whole prompt "
+            "- No profile chosen yet: the human types `/zouj-ai-sdlc:setup solo|team` as the whole prompt "
             "(it refuses, and says why, if a gate was ever opened here)",
         ]
     if st is not None and st.waiting_on == "human" and st.state in (1, 2, 3):
         cfg = config(root)
-        passphrase = cfg.get("require_signed_approvals") and cfg.get("approval_key_policy", "human") == "human"
+        passphrase = approvals.signed_required(cfg) and cfg.get("approval_key_policy", "human") == "human"
         if passphrase or approvals.signing_problem(root):
             return [f"- Your terminal: {approvals.approve_command(st.id, KINDS[st.state - 1])}"]
     return []
@@ -156,7 +156,7 @@ def cmd_where(root, args):
     cmd = lifecycle.human_command("").rstrip()
     out(f"""{cmd}
 Run it in your own terminal for the human-only commands (they are refused inside Claude Code):
-  … setup --profile solo|team|strict     set or change how approvals are proven
+  … setup --profile solo|team           set or change how approvals are proven
   … approve <id> intent|spec|plan        open a gate (when signing needs your passphrase or key)
   … close <id>      … unlock      … legacy-approvals --write
   … uninstall --dry-run, then … uninstall""")
@@ -527,7 +527,9 @@ def rendered_template(rel):
     """The bytes init writes for scaffold file `rel`: the template with the plugin's ref filled in."""
     data = (TEMPLATES / "scaffold" / rel).read_bytes()
     return data.replace(REF_PLACEHOLDER.encode(), f"v{plugin_version()}".encode())
-PROFILES = ("solo", "team", "strict")
+PROFILES = ("solo", "team")
+# Removed in 0.5.0 (intent 0029): refused by name, with the procedure, wherever a profile is accepted.
+REMOVED_PROFILES = {"strict": "`strict` was removed in 0.5.0: use `team`"}
 STACKS = ("python", "node", "go")  # the presets in templates/stacks/; --stack takes only these names
 
 
@@ -971,31 +973,19 @@ def cmd_doctor(root, args):
         row(
             cfg["profile"] in PROFILES,
             f"profile: {cfg['profile']} (approval_key_policy: "
-            f"{cfg.get('approval_key_policy')}, signed approvals: {'yes' if cfg.get('require_signed_approvals') else 'no'})",
-            'set "profile" in .aiops/config.json to solo, team or strict (human-owned), or run '
+            f"{cfg.get('approval_key_policy')}, signed approvals: {'yes' if approvals.signed_required(cfg) else 'no'})",
+            'set "profile" in .aiops/config.json to solo or team (human-owned), or run '
             "`sdlc setup --profile <p>` in your own terminal",
         )
         covered, msg = codeowners_cover_aiops(root), "CODEOWNERS covers /.aiops/"
         fix = "add `/.aiops/ @<approver>` to .github/CODEOWNERS (human-owned) and require CODEOWNER review on main"
-        if cfg["profile"] == "strict":  # strict: a CODEOWNER must review every change to .aiops/
-            row(covered, msg, fix)
-        else:
-            out(f"  {'✓' if covered else '!'} {msg}" + ("" if covered else f" (recommended)\n      fix: {fix}"))
-        if cfg.get("approval_key_policy") == "sk":  # strict: only touch keys may be allow-listed
-            f = root / ".aiops" / "config" / "allowed-signers"
-            weak = approvals.non_touch_signers(f.read_text() if f.is_file() else "")
-            row(
-                not weak,
-                "allowed-signers: strict accepts only sk- keys that need a touch"
-                + (f" ({len(weak)} other: {', '.join(w.split()[0] for w in weak[:3])})" if weak else ""),
-                "replace those entries with sk- keys, without no-touch-required (human-owned, via a reviewed PR)",
-            )
+        out(f"  {'✓' if covered else '!'} {msg}" + ("" if covered else f" (recommended)\n      fix: {fix}"))
     if initialized(root) and not (root / ".github" / "workflows" / "aiops-gates.yml").is_file():
         out(
             "  ! .github/workflows/aiops-gates.yml missing: CI doesn't audit the approvals (the hard guarantee)\n"
             "      fix: `sdlc upgrade` offers it back, or copy it from the plugin's templates/scaffold/"
         )
-    if initialized(root) and config(root).get("require_signed_approvals"):
+    if initialized(root) and approvals.signed_required(config(root)):
         _doctor_signing(root, row)
     if initialized(root) and (root / ".aiops" / "config" / "allowed-commands").is_symlink():
         row(
@@ -1157,7 +1147,7 @@ def hook_session_start(data):
     if not initialized(root):
         out(
             "zouj-ai-sdlc is installed but this repo is not initialized (no .aiops/), so its gates are off here. "
-            "To use the AI-native SDLC workflow, type: /zouj-ai-sdlc:setup solo|team|strict"
+            "To use the AI-native SDLC workflow, type: /zouj-ai-sdlc:setup solo|team"
         )
         return 0
     d = active_dir(root)

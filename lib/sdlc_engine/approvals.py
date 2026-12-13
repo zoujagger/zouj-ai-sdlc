@@ -193,13 +193,18 @@ def _commit_alone(root, rel, title, body, sign, data=None):
     return sha, None
 
 
+def signed_required(cfg):
+    """v0.4.4's default (signed unless solo) for a config without the key: kept until 0029 S2 removes signing."""
+    return bool(cfg.get("require_signed_approvals", cfg.get("profile") != "solo"))
+
+
 KEY_POLICIES = ("human", "sk", "any")  # team: a human per signature · strict: a touch key only · solo/escape hatch
 
 
 def signing_problem(root):
     """Why a signed approval commit can't be made here, or None."""
     cfg = config(root)
-    if not cfg.get("require_signed_approvals"):
+    if not signed_required(cfg):
         return None
     if not cfg["commit_approvals"]:
         return "require_signed_approvals needs commit_approvals: true in .aiops/config.json"
@@ -260,7 +265,7 @@ def approve(root, d, kind, via, who=None):
             f"{kind}.md for {ident} was NOT approved: {problem.rstrip('.')}.{setup}\n"
             f"Approve in your own terminal: `{approve_command(ident, kind)}`."
         )
-    signed = bool(config(root).get("require_signed_approvals"))
+    signed = signed_required(config(root))
     who = who or approver(root)
     digest = A.approval_hash(kind, text)
     stamped = A.set_fields(
@@ -477,7 +482,7 @@ def audit(root, d, kind, base=None, warnings=None):
         cfg, signers, legacy = trust(root, base, warnings)
     except BaseRefError as exc:
         return [str(exc)]
-    if cfg.get("require_signed_approvals") and sha not in {x for x in legacy if FULL_SHA_RE.match(x)}:
+    if signed_required(cfg) and sha not in {x for x in legacy if FULL_SHA_RE.match(x)}:
         verdict = signature(root, sha, signers)
         if verdict != "G":
             return [

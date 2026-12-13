@@ -139,7 +139,7 @@ class Plan(SetupCase):
         before = self.snapshot()
         r = self.setup_run()  # no profile, no --yes, stdin is not a tty
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
-        self.assertIn("--profile solo|team|strict", r.stdout)
+        self.assertIn("--profile solo|team", r.stdout)
         self.assertIn("--yes", r.stdout)
         r = self.setup_run("--profile", "solo")  # a profile, but nobody confirmed
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
@@ -176,7 +176,7 @@ class Plan(SetupCase):
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
             self.assertNotIn("Traceback", r.stderr)
             self.assertIn(".aiops/config.json", r.stderr)
-            self.assertIn("solo, team or strict", r.stderr)
+            self.assertIn("solo or team", r.stderr)
             d = self.run_sdlc("doctor")
             self.assertEqual(d.returncode, 1, d.stdout)
             self.assertRegex(d.stdout, r"✗ profile: (bogus|None)")
@@ -235,30 +235,23 @@ class Apply(SetupCase):
         self.assertNotIn("dsl", json.loads((d / ".aiops" / "install-state.json").read_text())["parts"])
 
     def test_fresh_repo_each_profile(self):
-        expected = {"solo": (False, "any"), "team": (True, "human"), "strict": (True, "sk")}
-        for profile, (signed, policy) in expected.items():
+        from sdlc_engine import setup
+
+        for profile in ("solo", "team"):
             with self.subTest(profile=profile):
                 d = self.fresh_repo(profile)
                 r = self.sdlc_in(d, "setup", "--profile", profile, "--stack", "python", "--yes")
                 self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
                 cfg = json.loads((d / ".aiops" / "config.json").read_text())
-                self.assertEqual(
-                    (
-                        cfg["profile"],
-                        cfg["require_signed_approvals"],
-                        cfg["approval_key_policy"],
-                        cfg["commit_approvals"],
-                    ),
-                    (profile, signed, policy, True),
-                )
+                template = json.loads((cli.TEMPLATES / "scaffold" / ".aiops" / "config.json").read_text())
+                self.assertEqual(cfg, {**template, **setup.PROFILE_CONFIG[profile]})  # 0029: no signing keys
                 self.assertIn("pytest -q", (d / "Makefile").read_text())
                 self.assertIn(".aiops/state/", (d / ".gitignore").read_text())
                 steps = r.stdout.split("Human steps\n", 1)[1].split("\nDoctor\n", 1)[0]
                 self.assertIn(f"/plugin marketplace add zoujagger/zouj-ai-sdlc@v{cli.plugin_version()}", steps)
                 self.assertIn("/plugin install zouj-ai-sdlc@zouj", steps)
                 self.assertEqual("git config --global user.signingkey" in steps, profile != "solo")
-                self.assertEqual("ed25519-sk" in steps, profile == "strict")
-                self.assertEqual("/.aiops/ @" in steps, profile == "strict")  # CODEOWNERS for strict
+                self.assertEqual("each role's GitHub logins" in steps, profile == "team")  # 0029
                 self.assertIn("No intents yet", self.sdlc_in(d, "status").stdout)
                 # code is read-only until a plan is approved: the playbook gate holds right after setup
                 edit = {
@@ -322,7 +315,7 @@ class Owned(SetupCase):
             "Choose the profile: type `/zouj-ai-sdlc:setup solo` as your whole prompt", steps
         )  # 0007: no profile yet
         self.assertIn('"profile": "solo"', steps)
-        self.assertIn('"require_signed_approvals": false', steps)
+        self.assertIn('"commit_approvals": true', steps)
         cfg.write_text('{"main_branch": "trunk", "require_signed_approvals": true}\n')  # edited: not the first profile
         r = self.setup_run("--profile", "solo", "--yes", env={"CLAUDECODE": "1"})
         steps = r.stdout.split("Human steps\n", 1)[1]
@@ -346,7 +339,7 @@ class Owned(SetupCase):
             steps = r.stdout.split("Human steps\n", 1)[1]
             self.assertIn("type `/zouj-ai-sdlc:setup solo` as your whole prompt", steps, case)  # 0007: first profile
             self.assertIn("bin/sdlc setup --profile solo", steps, case)  # the terminal way, still named
-            self.assertIn('"require_signed_approvals": false', steps, case)
+            self.assertIn('"commit_approvals": true', steps, case)
             (self.root / ".aiops" / "config.json").unlink()
         human = self.setup_run("--profile", "solo", "--yes")  # a human run still applies it
         self.assertEqual(
@@ -372,7 +365,7 @@ class Owned(SetupCase):
         self.assertIn("Downgrade requested by the agent's run (team to solo)", steps)
         self.assertIn('"chore: adopt zouj-ai-sdlc (profile team)"', steps)
         self.assertNotIn("(profile solo)", steps)
-        r = self.setup_run("--profile", "strict", "--dry-run", env={"CLAUDECODE": "1"})  # stronger: no label
+        r = self.setup_run("--profile", "team", "--dry-run", env={"CLAUDECODE": "1"})  # the same: no label
         self.assertNotIn("Downgrade", r.stdout)
         shutil.rmtree(self.root / ".aiops")
         human = self.setup_run("--profile", "solo", "--yes")  # the human's own choice
@@ -407,7 +400,7 @@ class Owned(SetupCase):
         for rel in (".aiops/config.json", ".claude/settings.json"):
             self.assertIn(f"--- a/{rel}", r.stdout)
             self.assertLess(r.stdout.index(f"--- a/{rel}"), r.stdout.index("dry run: nothing was written"))
-        self.assertRegex(r.stdout, r'(?m)^\+.*"require_signed_approvals": false')
+        self.assertRegex(r.stdout, r'(?m)^\+.*"profile": "solo"')
         seen = {}
         buf = io.StringIO()
 
@@ -455,13 +448,13 @@ class Owned(SetupCase):
                 f = self.root / rel
                 good = f.read_text()
                 f.write_text('{"profile": "team",\n')  # truncated
-                r = self.setup_run("--profile", "strict", "--yes")
+                r = self.setup_run("--profile", "team", "--yes")
                 self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
                 self.assertIn(f"✗ {rel} isn't valid JSON", r.stdout)
                 self.assertIn("nothing was written", r.stdout)
                 self.assertNotIn("Already set up", r.stdout)
                 self.assertEqual(f.read_text(), '{"profile": "team",\n')  # left for the human to fix
-                self.assertEqual(self.setup_run("--profile", "strict", "--dry-run").returncode, 1)
+                self.assertEqual(self.setup_run("--profile", "team", "--dry-run").returncode, 1)
                 f.write_text(good)
 
     def test_json_that_isnt_an_object_is_refused(self):
@@ -478,7 +471,7 @@ class Owned(SetupCase):
                 f = self.root / rel
                 good = f.read_text()
                 f.write_text(bad)
-                for args in (("--profile", "strict", "--yes"), ("--dry-run",)):
+                for args in (("--profile", "team", "--yes"), ("--dry-run",)):
                     r = self.setup_run(*args)
                     self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
                     self.assertNotIn("Traceback", r.stderr)
@@ -500,9 +493,7 @@ class Owned(SetupCase):
             self.assertEqual(merged[key], value, key)
         self.assertEqual(set(merged) - set(self.CUSTOM), {"extraKnownMarketplaces", "enabledPlugins"})
         conf = json.loads(cfg.read_text())
-        self.assertEqual(
-            (conf["profile"], conf["require_signed_approvals"], conf["approval_key_policy"]), ("solo", False, "any")
-        )
+        self.assertEqual(conf["profile"], "solo")  # 0029: v0.4.4's signing key is left for the human (doctor lists it)
         self.assertEqual(conf["main_branch"], "main")  # other keys kept
         self.assertIn("--- a/.aiops/config.json", r.stdout)  # the change is shown as a diff
         self.assertRegex(r.stdout, r'(?m)^-.*"require_signed_approvals": true')
@@ -1431,7 +1422,7 @@ class FirstRun(SetupCase):
         d = self.repo("race")
         os.chdir(d)
         real = cli.write_file
-        weaker = b'{"require_signed_approvals": false, "approval_key_policy": "any", "profile": "strict"}\n'
+        weaker = b'{"profile": "solo"}\n'
 
         def racer(root, rel, data, *args, **kwargs):
             result = real(root, rel, data, *args, **kwargs)
@@ -1441,17 +1432,17 @@ class FirstRun(SetupCase):
 
         with mock.patch.object(cli, "write_file", racer):
             with mock.patch.dict(os.environ, {"PATH": f"{self.bin_with()}:/usr/bin:/bin"}):
-                ok, msg = setup.set_first_profile(d, "strict")
+                ok, msg = setup.set_first_profile(d, "team")
         self.assertTrue(ok, msg)
         template = json.loads((cli.TEMPLATES / "scaffold" / CONFIG).read_text())
         committed = git(d, "show", f"HEAD:{CONFIG}")
-        self.assertEqual(json.loads(committed), {**template, **setup.PROFILE_CONFIG["strict"]})
+        self.assertEqual(json.loads(committed), {**template, **setup.PROFILE_CONFIG["team"]})
         self.assertIn("changed on disk", msg)
         # 0007 r8 MINOR: install-state records the hook's bytes too, so the racer's file reads as modified
         import hashlib
 
         st = json.loads((d / ".aiops" / "install-state.json").read_text())
-        wrote = (json.dumps({**template, **setup.PROFILE_CONFIG["strict"]}, indent=2) + "\n").encode()
+        wrote = (json.dumps({**template, **setup.PROFILE_CONFIG["team"]}, indent=2) + "\n").encode()
         self.assertEqual(st["files"][CONFIG]["sha256"], hashlib.sha256(wrote).hexdigest())
 
     def test_set_by_from_the_repos_own_git_config_is_flagged(self):
@@ -1469,10 +1460,10 @@ class FirstRun(SetupCase):
         self.assertIn("profile SET: solo", ctx)
         self.assertNotIn("this repo's own git config", ctx)
 
-    def test_team_and_strict_steps(self):
+    def test_team_steps(self):
         from sdlc_engine import setup
 
-        for name, needles in (("team", ("ssh-keygen -t ed25519 ", "allowed-signers")), ("strict", ("CODEOWNERS",))):
+        for name, needles in (("team", ("each role's GitHub logins",)),):  # 0029: strict is gone
             d = self.repo(f"steps-{name}")
             ctx = self.typed(f"/zouj-ai-sdlc:setup {name}", d)
             self.assertIn(f"profile SET: {name}", ctx)
@@ -1706,11 +1697,11 @@ class FirstProfile(SetupCase):
         self.assertIn("commit it yourself", msg.lower())
         self.assertIn(CONFIG, msg)
 
-    def test_team_reply_has_signing_steps(self):
-        ok, msg = self.S.set_first_profile(self.root, "team")  # the test key has no passphrase
+    def test_team_reply_has_the_roles_step(self):
+        ok, msg = self.S.set_first_profile(self.root, "team")
         self.assertTrue(ok, msg)
-        self.assertEqual(self.cfg()["approval_key_policy"], "human")
-        for needle in ("profile SET: team", self.S.PROOF["team"], "ssh-keygen -t ed25519 ", "allowed-signers"):
+        self.assertEqual(self.cfg()["team"], {"roles": {"intent": [], "spec": [], "plan": [], "prod-deploy": []}})
+        for needle in ("profile SET: team", self.S.PROOF["team"], "each role's GitHub logins"):
             self.assertIn(needle, msg)
 
     def test_terminal_team_on_a_new_config_sets_the_profile(self):
@@ -1732,18 +1723,12 @@ class FirstProfile(SetupCase):
             self.assertFalse(self.S.no_profile_yet(self.root)[0], name)
             self.assertNotIn("Setup Profile", r.stdout, name)  # no step to set what was just set
 
-    def test_strict_reply_has_codeowners_step(self):
-        ok, msg = self.S.set_first_profile(self.root, "strict")
-        self.assertTrue(ok, msg)
-        self.assertEqual(self.cfg()["approval_key_policy"], "sk")
-        for needle in ("profile SET: strict", "ed25519-sk", "CODEOWNERS", "/.aiops/ @"):
-            self.assertIn(needle, msg)
-
     def test_unknown_name(self):
         ok, msg = self.S.set_first_profile(self.root, "fast")
         self.assertFalse(ok)
-        for name in ("solo", "team", "strict"):
+        for name in ("solo", "team"):
             self.assertIn(name, msg)
+        self.assertNotIn("strict", msg)
         self.assertEqual(self.cfg(), self.template)
 
 
@@ -1907,7 +1892,7 @@ class Stack(SetupCase):
         from sdlc_engine import setup
 
         self.assertEqual(self.run_sdlc("init", "--stack", "none").returncode, 0)  # a config with no profile
-        answers = iter(["strict", "y"])
+        answers = iter(["solo", "y"])
         buf = io.StringIO()
         with (
             mock.patch.object(setup, "_is_tty", return_value=True),
@@ -1917,12 +1902,13 @@ class Stack(SetupCase):
         ):
             code = setup.main(self.root, [])
         self.assertEqual(code, 0, buf.getvalue())
-        self.assertEqual(json.loads((self.root / ".aiops" / "config.json").read_text())["profile"], "strict")
+        self.assertEqual(json.loads((self.root / ".aiops" / "config.json").read_text())["profile"], "solo")
 
     def test_profile_from_config_says_changes_are_steps(self):
         self.assertEqual(self.run_sdlc("init", "--stack", "none").returncode, 0)
         cfg = self.root / ".aiops" / "config.json"
-        cfg.write_text(json.dumps({**json.loads(cfg.read_text()), "profile": "solo"}, indent=2) + "\n")
+        # 0029: team, whose role lists the config lacks (solo's keys are all in the template now)
+        cfg.write_text(json.dumps({**json.loads(cfg.read_text()), "profile": "team"}, indent=2) + "\n")
         r = self.setup_run("--dry-run")
         self.assertIn("not applied without --profile", r.stdout)
 
@@ -2046,6 +2032,24 @@ class Profiles0029(SetupCase):
             with self.assertRaises(SystemExit) as cm:
                 setup._ask_profile()
         self.assertIn(self.REMOVED, str(cm.exception))
+
+    def test_v044_configs_count_as_setup_written(self):
+        """A config v0.4.4's setup wrote (its template, or the template with one of its profiles) is still setup's
+        own: no profile yet for the template, the profile's name for the others."""
+        from sdlc_engine import lifecycle
+
+        self.assertEqual(self.run_sdlc("init").returncode, 0)
+        cfg = self.root / ".aiops" / "config.json"
+        legacy = {"lock_when_idle": True, "commit_approvals": True, "main_branch": "main"}
+        legacy["require_signed_approvals"] = True
+        cfg.write_text(json.dumps(legacy))
+        self.assertEqual(lifecycle.config_written(self.root), "")
+        for name, policy in (("solo", "any"), ("team", "human"), ("strict", "sk")):
+            keys = {"profile": name, "require_signed_approvals": name != "solo", "approval_key_policy": policy}
+            cfg.write_text(json.dumps({**legacy, **keys}))
+            self.assertEqual(lifecycle.config_written(self.root), name)
+        cfg.write_text(json.dumps({**legacy, "profile": "team", "extra": 1}))
+        self.assertIsNone(lifecycle.config_written(self.root))
 
     def test_team_step_names_the_roles(self):
         from sdlc_engine import setup

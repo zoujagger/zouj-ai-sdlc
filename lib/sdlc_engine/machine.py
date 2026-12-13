@@ -39,8 +39,6 @@ DEFAULT_CONFIG = {
     "lock_when_idle": True,
     "commit_approvals": True,
     "main_branch": "main",
-    "require_signed_approvals": True,
-    "approval_key_policy": "human",
     "profile": "team",
 }
 

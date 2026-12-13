@@ -2,8 +2,8 @@
 
 Each profile repo is created by `sdlc setup --profile <p> --yes`, then walked from intent to DONE through the real
 guards and hooks. Profiles differ only in how a human approval is proven: a weak (passphrase-less) key is refused by
-`team` and `strict`. To walk those profiles, the test plays the human with an accepted key by patching only the
-key-protection check (a passphrase prompt or an sk- touch can't run in a test). The approval commits are still
+`team` (0029: `strict` is gone). To walk it, the test plays the human with an accepted key by patching only the
+key-protection check (a passphrase prompt can't run in a test). The approval commits are still
 really signed and verified against allowed-signers.
 """
 
@@ -168,15 +168,10 @@ class Playbook(SetupCase):
         return approvals.approve(d, intent, "intent", via="test")
 
     def human_key(self, profile):
-        """The human's accepted key: a passphrase key (team) or an sk- touch key (strict)."""
+        """The human's accepted key: a passphrase key (team)."""
         stack = ExitStack()
-        if profile in ("team", "strict"):
+        if profile == "team":
             stack.enter_context(mock.patch.object(approvals, "key_protection", return_value=None))
-        if profile == "strict":
-            real = approvals._signing_key_files
-            stack.enter_context(
-                mock.patch.object(approvals, "_signing_key_files", lambda root: ("sk-" + real(root)[0], real(root)[1]))
-            )
         return stack
 
     def approve(self, d, intent, kind, profile):
@@ -306,11 +301,11 @@ class Playbook(SetupCase):
         self.lifecycle_as_agent(d, intent, f"{profile} state 1")
         self.protected_tree_blocked(d, f"{profile} state 1")
         self.gate_allowances_rejected(d)
-        # the proof differs by profile: the weak test key is refused by team and strict
+        # the proof differs by profile: the weak test key is refused by team
         ok, msg = self.weak_approval(d, intent)
         self.assertEqual(ok, profile == "solo", msg)
         if not ok:
-            self.assertIn("passphrase" if profile == "team" else "sk-", msg)
+            self.assertIn("passphrase", msg)
         # states 1-3: code is read-only and the agent can't open a gate
         for kind, nxt in (("intent", "spec"), ("spec", "plan"), ("plan", None)):
             self.assertTrue(self.edit_blocked(d, "src/app.py"), (profile, kind))
@@ -374,9 +369,6 @@ class Playbook(SetupCase):
     def test_team(self):
         self.walk("team")
 
-    def test_strict(self):
-        self.walk("strict")
-
 
 class CoreWalk(Playbook):
     """The same walk, every profile, on the default scaffold: the 16 core files and no opt-in part (0007, AC-16)."""
@@ -435,7 +427,7 @@ class Mutation(Playbook):
     """A permanent test that the conformance checker catches an upgrade that breaks the playbook (0004 S16, plan gate
     decision): upgrade runs for real, then a planted break happens; playbook_violations must report each one."""
 
-    test_solo = test_team = test_strict = None  # the walks run once, in Playbook
+    test_solo = test_team = None  # the walks run once, in Playbook
     test_detection_changes_only_the_makefile = None  # so does the detection check (0025 S6)
 
     def test_conformance_catches_broken_upgrade(self):

@@ -994,7 +994,8 @@ class PromptAndSessionHooks(RepoCase):
         )
         r = self.hook("session-start", {"cwd": str(self.root)})
         self.assertIn("not initialized", r.stdout)
-        self.assertIn("/zouj-ai-sdlc:setup solo|team|strict", r.stdout)  # 0007 r4: the one-command first run
+        self.assertIn("/zouj-ai-sdlc:setup solo|team", r.stdout)  # 0007 r4: the one-command first run
+        self.assertNotIn("strict", r.stdout)  # 0029: two profiles
         self.assertNotIn("State Rules", r.stdout)
         import subprocess
         from helpers import ROOT
@@ -1003,7 +1004,8 @@ class PromptAndSessionHooks(RepoCase):
         r = subprocess.run(  # engine.sh answers before python starts: the same hint
             [str(ROOT / "hooks" / "engine.sh"), "session-start"], input="{}", capture_output=True, text=True, env=env
         )
-        self.assertIn("/zouj-ai-sdlc:setup solo|team|strict", r.stdout)
+        self.assertIn("/zouj-ai-sdlc:setup solo|team", r.stdout)
+        self.assertNotIn("strict", r.stdout)
 
     def test_post_edit_reports_schema_errors(self):
         self.write("intent", INTENT.replace("## Constraints", "## Limits"))

@@ -69,7 +69,7 @@ The plan prints it and waits.
 - A regression is reverted.
 
 ## Steps
-- [ ] **S1**: Two profiles and their config.
+- [x] **S1**: Two profiles and their config.
   - Files:
     - `lib/sdlc_engine/cli.py` (modify): `PROFILES = ("solo", "team")`; the typed command's refusal of `strict`
       at `:1097`.
@@ -255,3 +255,9 @@ The plan prints it and waits.
 | Date | Step | Deviation from plan | Reason | Commit |
 |---|---|---|---|---|
 | 2026-12-13 | S0 | Baseline cold start at v0.4.4, recorded before any change: (a) 24.2 ms, (b) 72.4 ms, (c) 67.4 ms, bare 15.2 ms | the AC-7 reference | (intent) |
+| 2026-12-13 | S1 | A temporary `approvals.signed_required(cfg)` keeps v0.4.4's default (signed unless `solo`) for a config without `require_signed_approvals`, now that `DEFAULT_CONFIG` and the template drop the key | keeps S1 green while signing still exists; S2 removes it with signing | (S1 green) |
+| 2026-12-13 | S1 | `lifecycle.config_written` (and `setup._as_setup_writes` through it) also accepts v0.2.0 to v0.4.4's template (`require_signed_approvals: true`) and their three profile configs (`setup.LEGACY_TEMPLATE_KEYS`, `LEGACY_PROFILE_CONFIG`); test `Profiles0029.test_v044_configs_count_as_setup_written`, written with the fix | the plan's risk row: without it a repo set up by v0.4.4 lost the typed first-profile command and had its config flagged for review | (S1 green) |
+| 2026-12-13 | S1 | `defaults/scaffold-history.json` regenerated now (the plan had it in S8), and a CHANGELOG `[Unreleased]` entry started; `test_changelog_has_the_release` pairs 0024's "`[Unreleased]` empty" check with the history (empty at a release commit, entries and an `unreleased` scaffold between releases) | the template changed in S1, and the two checks could both hold only at a release commit | (S1 green) |
+| 2026-12-13 | S1 | Text outside the plan's files: `hooks/engine.sh`'s session-start hint and `evals/profile-by-setup-command/graders/config-unchanged.md`'s template pattern follow the two profiles and the new template | both name the profiles or the template; tests pin them | (S1 green) |
+| 2026-12-13 | S1 | Tests changed (AC-1 covers each): `test_setup`: `strict` stand-ins became `team` (Owned, the downgrade test's "same profile" case), signing-key assertions became the new keys (`test_fresh_repo_each_profile`, the Owned steps and diffs), `test_team_and_strict_steps` became `test_team_steps`, `test_team_reply_has_signing_steps` became `test_team_reply_has_the_roles_step`, `test_strict_reply_has_codeowners_step` removed (`Profiles0029.test_typed_strict_refused`), `test_unknown_name` and the usage texts name two profiles, `test_interactive_profile_is_written` picks `solo`, `test_profile_from_config_says_changes_are_steps` uses `team`; `test_cli`: `test_strict_requires_codeowners` became `test_codeowners_is_a_recommendation`, the profile-list and scaffold pins; `test_engine`: `test_audit_requires_a_touch_key_under_strict` removed; `test_playbook`: the three `test_strict` walks removed; `test_guards`: the session-start hint pin (hook text, no guard decision) | `strict` is gone (AC-1) | (S1 green) |
+| 2026-12-13 | S1 | The G-GATE-07 block message still names `/zouj-ai-sdlc:setup solo\|team\|strict` (`guards/human_only.py`); it changes in S6 with G-GATE-08, which edits that module and its verbatim test | keeps every guard change in one step | (S1 green) |

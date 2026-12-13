@@ -188,7 +188,7 @@ class Init(RepoCase):
         ]
         self.assertEqual(leftovers, [])
         cfg = json.loads((self.root / ".aiops" / "config.json").read_text())
-        self.assertIs(cfg["require_signed_approvals"], True)
+        self.assertNotIn("require_signed_approvals", cfg)  # 0029: no signing key in the scaffold
         for name in ("allowed-signers", "legacy-approvals"):
             self.assertTrue((self.root / ".aiops" / "config" / name).is_file(), name)
         owners = (self.root / ".github" / "CODEOWNERS").read_text()
@@ -297,36 +297,21 @@ class Lifecycle(RepoCase):
         r = self.run_sdlc("validate", "--all", "--ci", "--base", "base")
         self.assertEqual(r.returncode, 1, r.stdout)  # the base has no legacy list yet
 
-    def test_strict_requires_codeowners(self):
+    def test_codeowners_is_a_recommendation(self):
+        """0029: with `strict` gone, no profile requires CODEOWNERS on /.aiops/; doctor recommends it once."""
         cfg = self.root / ".aiops" / "config.json"
         owners = self.root / ".github" / "CODEOWNERS"
         owners.parent.mkdir(parents=True, exist_ok=True)
-        owners.write_text("/src/ @someone\n")  # doesn't cover /.aiops/
-        cfg.write_text('{"profile": "strict", "require_signed_approvals": false}')
-        r = self.run_sdlc("doctor")
-        self.assertIn("✗ CODEOWNERS covers /.aiops/", r.stdout)
-        self.assertIn("/.aiops/ @", r.stdout)  # the fix names the line to add
-        self.assertEqual(r.returncode, 1)
-        cfg.write_text('{"profile": "team", "require_signed_approvals": false}')
-        r = self.run_sdlc("doctor")
-        self.assertIn("! CODEOWNERS covers /.aiops/", r.stdout)  # team: a warning only
-        self.assertEqual(r.returncode, 0, r.stdout)
-        owners.write_text("/.aiops/ @owner\n")
-        cfg.write_text('{"profile": "strict", "require_signed_approvals": false}')
-        r = self.run_sdlc("doctor")
-        self.assertIn("✓ CODEOWNERS covers /.aiops/", r.stdout)
-        self.assertEqual(r.returncode, 0, r.stdout)
-        owners.write_text("/.aiops/\n")  # a pattern without an owner covers nothing
-        self.assertEqual(self.run_sdlc("doctor").returncode, 1)
-        owners.write_text("/.aiops/ @your-org/product\n")  # the scaffold's placeholder isn't an owner
-        self.assertEqual(self.run_sdlc("doctor").returncode, 1)
-        # profile and key policy hand-edited to disagree: the CODEOWNERS row still appears exactly once
-        for conf in (
-            '{"profile": "team", "approval_key_policy": "sk", "require_signed_approvals": false}',
-            '{"profile": "strict", "approval_key_policy": "human", "require_signed_approvals": false}',
-        ):
-            cfg.write_text(conf)
-            self.assertEqual(self.run_sdlc("doctor").stdout.count("CODEOWNERS covers /.aiops/"), 1, conf)
+        for profile in ("solo", "team"):
+            cfg.write_text(json.dumps({"profile": profile, "require_signed_approvals": False}))
+            owners.write_text("/src/ @someone\n")  # doesn't cover /.aiops/
+            r = self.run_sdlc("doctor")
+            self.assertIn("! CODEOWNERS covers /.aiops/ (recommended)", r.stdout, profile)
+            self.assertIn("/.aiops/ @", r.stdout)  # the fix names the line to add
+            self.assertEqual(r.returncode, 0, r.stdout)
+            self.assertEqual(r.stdout.count("CODEOWNERS covers /.aiops/"), 1, profile)
+            owners.write_text("/.aiops/ @owner\n")
+            self.assertIn("✓ CODEOWNERS covers /.aiops/", self.run_sdlc("doctor").stdout, profile)
 
     def test_doctor_checks_signing(self):
         from helpers import git
@@ -724,13 +709,14 @@ class SetupCommand(RepoCase):
         for text in ("/zouj-ai-sdlc:setup fast", "/zouj-ai-sdlc:setup none"):
             ctx = self.context(text)
             self.assertIn("profile NOT set", ctx, text)
-            for name in ("solo", "team", "strict"):
+            for name in ("solo", "team"):
                 self.assertIn(f"/zouj-ai-sdlc:setup {name}", ctx)
+            self.assertNotIn("setup strict", ctx)
             self.assertNotIn("Setup Profile", ctx)
         self.assertEqual((self.root / CONFIG).read_bytes(), self.before)
         # r7 NIT: the name is checked first, so R-6's list comes back even when the session's repo is unknown
         ctx = self.context("/zouj-ai-sdlc:setup fast", env={"CLAUDE_PROJECT_DIR": ""})
-        for name in ("solo", "team", "strict"):
+        for name in ("solo", "team"):
             self.assertIn(f"/zouj-ai-sdlc:setup {name}", ctx)
         self.assertNotIn("--profile fast", ctx)
 
@@ -903,12 +889,12 @@ class Card(RepoCase):
         self.assertEqual(self.run_sdlc("init").returncode, 0)  # the template config: no profile
         for text in (self.card(), self.session()):  # no intent yet: `sdlc status` says it too (0007 r6, AC-10)
             self.assertIn(f"- Your terminal: {terminal_command()}", text)
-            self.assertIn("types `/zouj-ai-sdlc:setup solo|team|strict`", text)
+            self.assertIn("types `/zouj-ai-sdlc:setup solo|team`", text)
         self.d.mkdir()
         self.write("intent", INTENT)
         for text in (self.card(), self.session()):
             self.assertIn(f"- Your terminal: {terminal_command()}", text)
-            self.assertIn("types `/zouj-ai-sdlc:setup solo|team|strict`", text)
+            self.assertIn("types `/zouj-ai-sdlc:setup solo|team`", text)
         payload = {"prompt": "/zouj-ai-sdlc:setup solo", "cwd": str(self.root), "hook_event_name": "UserPromptSubmit"}
         self.assertIn("profile SET", self.hook("prompt", payload, env={"CLAUDE_PROJECT_DIR": str(self.root)}).stdout)
         for text in (self.card(), self.session()):  # chosen: solo needs no terminal
@@ -951,7 +937,7 @@ class Card(RepoCase):
         self.assertEqual(self.run_sdlc("init").returncode, 0)  # the template config: no profile
         with mock.patch.object(setup, "approval_in_history", side_effect=AssertionError("history walked")):
             lines = cli.terminal_lines(self.root)
-        self.assertTrue(any("/zouj-ai-sdlc:setup solo|team|strict" in line for line in lines), lines)
+        self.assertTrue(any("/zouj-ai-sdlc:setup solo|team" in line for line in lines), lines)
         # r7: the hint says the command may still refuse (the card skips the history walk the command makes)
         self.assertTrue(any("refuses" in line for line in lines), lines)
 
@@ -1811,7 +1797,8 @@ class Docs(unittest.TestCase):
             self.assertIn(piece, beta1, piece)
         unreleased = log.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
         self.assertNotIn("Planned as", unreleased)  # nothing is left waiting there
-        self.assertNotIn("\n### ", unreleased)  # 0024: empty at this release commit (R-6)
+        # 0024 R-6 held `[Unreleased]` empty here; since 0029 S1 it is checked with the history below: empty at a
+        # release commit, entries (and an `unreleased` scaffold) between releases.
         # 0010 also asserted no `### ` here, which held only at its release commit: between releases `[Unreleased]`
         # collects the next entries (0011), and the section checks above prove what moved into the release.
         self.assertIn(f"[Unreleased]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v{version}...HEAD", log)
@@ -1836,6 +1823,8 @@ class Docs(unittest.TestCase):
         # `scripts/scaffold-history.py --check` keeps the file in step with the tree either way
         if "## [Unreleased]\n\n### " not in log:
             self.assertNotIn("unreleased", history)
+        if "unreleased" not in history:  # a release commit: nothing waits in [Unreleased]
+            self.assertNotIn("\n### ", unreleased)
 
     def test_profile_eval_case_is_complete(self):
         """0007 AC-21: the behavioural case exists, is listed, and its fixture is a scaffolded repo with no profile."""
