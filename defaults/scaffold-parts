@@ -46,3 +46,5 @@ issues .github/workflows/claude-issue-triage.yml
 # dsl: a validated, domain-neutral model in domain/*.dsl.json (0012); never through `all` or a fallback
 dsl domain/*
 dsl scripts/validate-dsl.py
+# gitlab: the GitLab CI gate audit (0030); never through `all`: a forge is a choice
+gitlab .gitlab/*

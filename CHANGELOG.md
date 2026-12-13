@@ -5,6 +5,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 ## [Unreleased]
 
+### Added
+- GitLab CI joins GitHub as a forge the `team` audit reads (`.aiops/0030-gitlab-forge-adapter/`).
+- `GitLabForge` (`lib/sdlc_engine/forges/gitlab.py`): the team audit on GitLab.com and self-managed GitLab, from
+  merge request approvals (`approved_by`, every tier), with `GITLAB_TOKEN` (`read_api`; never `CI_JOB_TOKEN`).
+- `forges.select`: `AIOPS_FORGE` (`github` | `gitlab`), else `GITLAB_CI` / `GITHUB_ACTIONS`; anything else fails
+  closed under `team`.
+- Role lists accept GitLab usernames.
+- G-GATE-08 refuses the agent's `glab` approvals.
+- The opt-in scaffold part `gitlab` (`sdlc init --with gitlab`): `.gitlab/aiops-gates.gitlab-ci.yml`, with
+  `GIT_DEPTH: "0"`, a protected path; `--with all` leaves it out.
+
 ## [0.5.0] - 2026-12-13
 
 Two governance profiles, `solo` and `team`, and approvals attested by the forge instead of local SSH signatures

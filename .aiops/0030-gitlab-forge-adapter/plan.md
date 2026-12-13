@@ -105,7 +105,7 @@ commits, merged with a merge commit.
     `.aiops/`; red: each `glab` form passes), and `test_0030_glab_scan_is_linear` (60 KB of `mr mr … $x` in under
     1 s). The existing `test_0029_*` G-GATE-08 tests pass unchanged.
   - Covers: AC-6, AC-7
-- [ ] **S5**: The GitLab pipeline part (R-7).
+- [x] **S5**: The GitLab pipeline part (R-7).
   - Files: `templates/scaffold/.gitlab/aiops-gates.gitlab-ci.yml` (create); `defaults/scaffold-parts` and
     `lib/sdlc_engine/lifecycle.py` (`gitlab` part, outside `all`); `defaults/protected-paths` (the file);
     `templates/scaffold/.github/CODEOWNERS` (`/.gitlab/` and `/.gitlab-ci.yml`); `scaffold-history.json`.
@@ -159,3 +159,4 @@ commits, merged with a merge commit.
 | 2026-12-13 | S3 | The CLI tests live in `tests/test_engine.py` `GitLabAudit` (`test_validate_ci_under_gitlab`, `test_forge_choice_fails_closed`, `test_solo_needs_no_forge_under_gitlab`), not `tests/test_cli.py` `GitLabCli`; `GitLabAudit` borrows `TeamAudit`'s fixture methods rather than inheriting (its tests would run twice). Four audit tests (`test_merge_request_passes`, `_fails`, `test_base_commits_not_consulted`, `test_push_merged_only`) passed at the red commit a3146e6: they cover S2's adapter in the audit; S3's red was the forge choice and the GitLab wording (`test_merge_request_messages_name_merge_requests`, `test_gitlab_empty_role`) | `TeamAudit`'s fixture is in `test_engine.py` | (S3) |
 | 2026-12-13 | S3 | The audit's messages add "(merge request on GitLab)" and "(GitLab usernames on GitLab)" rather than rewording, so v0.5.0's `TeamAudit` assertions hold unchanged | AC-7 | (S3) |
 | 2026-12-13 | S4 | G-GATE-08's reason and procedure keep v0.5.0's phrases and add "(a merge request on GitLab)" / "(approve the merge request on GitLab)", so `test_0029_forge_approval` and `_round1` hold unchanged; `test_0030_glab_scan_is_linear` passed at the red commit 67bf88c (it pins that the `glab` reading keeps R2-3's linear scan). The guards fixture records `_human_only`, `_forge_approval`, `_gh_word` and `_api_approves`; no new definition | AC-7 | (S4) |
+| 2026-12-13 | S5 | Three v0.5.0 assertions that enumerate the scaffold change, as any new scaffold file makes them: `InstallState.test_init_records_every_file` installs `all,dsl,gitlab`, `test_core_is_fourteen_files` counts 23 opt-in files, `test_parse_parts` reads `all,dsl,gitlab` and `PARTS - LEGACY_PARTS == {dsl, gitlab}` (spec AC-7 named only R-4's changes). `HUMAN_OWNED_RE` gains `.gitlab/`; the "Not installed" line, `sdlc` help and setup's text name `gitlab` beside `dsl`; `CHANGELOG.md` opens `[Unreleased]`, since the scaffold changed after 0.5.0 (`scaffold-history.json`'s `unreleased`) | a new scaffold part; 0009's release rule | (S5) |

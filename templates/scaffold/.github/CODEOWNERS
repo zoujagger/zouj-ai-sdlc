@@ -12,6 +12,8 @@
 /.github/                  @your-org/platform
 /.github/workflows/deploy.yml @your-org/sre
 /.github/workflows/aiops-gates.yml @your-org/platform
+/.gitlab/                  @your-org/platform          # GitLab CI audit (GitLab reads CODEOWNERS from /, docs/ or .gitlab/)
+/.gitlab-ci.yml            @your-org/platform
 /docs/adr/                 @your-org/architects
 /docs/ai-usage-policy.md   @your-org/maintainers
 /SECURITY.md               @your-org/security

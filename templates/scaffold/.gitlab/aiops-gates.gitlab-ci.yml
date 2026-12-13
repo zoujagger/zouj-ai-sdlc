@@ -1,0 +1,40 @@
+# Gate audit for GitLab CI (zouj-ai-sdlc 0030): every open gate in .aiops/ must come from a single-file approval
+# commit, approvals must not be stale, and artifacts must validate. Under the team profile (read from the target
+# branch), each approval commit a merge request brings in also needs an approval by a GitLab user in that gate's
+# role (team.roles), given at a head containing it, by someone other than the author and not a token bot.
+#
+# Include it from .gitlab-ci.yml:      include: [{ local: .gitlab/aiops-gates.gitlab-ci.yml }]
+# Under team, add a masked (not protected) CI/CD variable GITLAB_TOKEN: a project access token, Reporter role,
+# `read_api` scope only, with an expiry. Make this pipeline required (Settings > Merge requests > "Pipelines must
+# succeed"), and see docs/branch-protection.md for the merge method and approval settings.
+
+aiops-gates:
+  stage: test
+  image: python:3.12-alpine
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  variables:
+    GIT_DEPTH: "0"   # the audit needs the target branch and each approval commit's ancestry (GitLab clones 20 commits)
+    ZOUJ_SDLC_REPO: https://github.com/zoujagger/zouj-ai-sdlc.git
+    ZOUJ_SDLC_REF: __ZOUJ_SDLC_REF__   # set by `sdlc init`; prefer a full commit sha, bump deliberately
+  script:
+    - apk add --no-cache git >/dev/null
+    - git init -q "$CI_BUILDS_DIR/zouj-ai-sdlc"
+    - git -C "$CI_BUILDS_DIR/zouj-ai-sdlc" fetch -q --depth 1 "$ZOUJ_SDLC_REPO" "$ZOUJ_SDLC_REF"
+    - git -C "$CI_BUILDS_DIR/zouj-ai-sdlc" checkout -q FETCH_HEAD
+    # Trust anchor: the profile and the team roles come from the target branch, never from the change itself.
+    - |
+      if [ "$CI_PIPELINE_SOURCE" = "merge_request_event" ]; then
+        git fetch -q origin "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
+        BASE_SHA=$(git rev-parse FETCH_HEAD)
+      else
+        BASE_SHA="$CI_COMMIT_BEFORE_SHA"
+      fi
+      if [ -z "$BASE_SHA" ] || [ "$BASE_SHA" = "0000000000000000000000000000000000000000" ] \
+          || ! git rev-parse -q --verify "${BASE_SHA}^{commit}" >/dev/null; then
+        echo "base commit '${BASE_SHA}' does not resolve; refusing to audit against the change itself" >&2
+        exit 1
+      fi
+      # GITLAB_TOKEN reaches the engine through the environment only; the engine never prints it.
+      python3 "$CI_BUILDS_DIR/zouj-ai-sdlc/bin/sdlc" validate --all --ci --base "$BASE_SHA"

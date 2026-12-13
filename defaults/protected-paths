@@ -16,3 +16,4 @@ go.sum lockfiles are changed by the package manager, not by hand
 governance/* org policy is human-owned
 .github/workflows/deploy.yml production gate is human-owned
 .github/workflows/aiops-gates.yml gate audit is human-owned
+.gitlab/aiops-gates.gitlab-ci.yml gate audit is human-owned (GitLab CI, 0030)
