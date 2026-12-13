@@ -49,11 +49,15 @@ whose query comes from a file, stdin or a substitution (`-F query=@file`, `@-`, 
 skipped. Nested forms (`bash -c`, `eval`, wrappers) are read, and so is a command word the guard can't know: a
 substitution or variable (`$(which gh)`, `` `command -v gh` ``, `$G`), a glob or a brace (`g[h]`, `{gh,}`). Not read:
 a shell function or `hash -p` naming `gh`, `gh${IFS}…`, `curl`, interpreters and other HTTP clients.
+On GitLab (0030) a merge request approval is what CI reads, and `glab` is read the same way: `glab mr approve` (past
+`mr`'s options, `-R o/r`), `glab api` writing a `merge_requests/<iid>/approve` path (not `unapprove`), GraphQL with
+a `mutation` naming an approval or a query not given inline, and `glab alias set|import`, dynamic command words
+included (`$(which glab)`, `gl?b`).
 The command text is matched, so a body or message that quotes a refused form is refused too
 (`gh pr review 1 --request-changes -b 'drop -a'`, a commit message quoting the approve flag): write the body to a
 file (`--body-file`, `git commit -F`).
-Instead: ask a member of the gate's role to review the PR in the forge; `gh pr review --comment` and
-`--request-changes` are fine.
+Instead: ask a member of the gate's role to review the PR (approve the merge request on GitLab) in the forge;
+`gh pr review --comment`, `--request-changes`, `glab mr note` and `glab mr unapprove` are fine.
 
 ## G-ENV-02
 Why: the engine refuses human-only commands when it sees `CLAUDECODE` / `CLAUDE_CODE_CHILD_SESSION`; changing or

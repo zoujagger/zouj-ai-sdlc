@@ -93,7 +93,7 @@ commits, merged with a merge commit.
       output) and `test_solo_needs_no_forge` (`GITLAB_CI=true`, no token, `solo`: passes, `sdlc_engine.forges` not in
       `sys.modules` of that process).
   - Covers: AC-1, AC-2, AC-3, AC-4
-- [ ] **S4**: G-GATE-08 reads `glab` (R-6).
+- [x] **S4**: G-GATE-08 reads `glab` (R-6).
   - Files: `lib/sdlc_engine/guards/human_only.py` (modify: `glab` words beside `gh`, `mr approve` past options,
     `merge_requests/<iid>/approve` paths, GraphQL `mutation` + `approv`, the block text naming merge requests);
     `lib/sdlc_engine/guards/__init__.py` (re-exports); `tests/fixtures/guards-v0.4.3.json` and `guards-layout.json`
@@ -158,3 +158,4 @@ commits, merged with a merge commit.
 | 2026-12-13 | S1 | The refusal reads "isn't a GitHub login or GitLab username" (spec R-5: "isn't a GitHub or GitLab username"), and `ROLE_FIX` still says "add GitHub logins" | both keep v0.5.0's `TeamAudit.test_role_problems` unchanged (it asserts those substrings), as AC-7 asks | (S1) |
 | 2026-12-13 | S3 | The CLI tests live in `tests/test_engine.py` `GitLabAudit` (`test_validate_ci_under_gitlab`, `test_forge_choice_fails_closed`, `test_solo_needs_no_forge_under_gitlab`), not `tests/test_cli.py` `GitLabCli`; `GitLabAudit` borrows `TeamAudit`'s fixture methods rather than inheriting (its tests would run twice). Four audit tests (`test_merge_request_passes`, `_fails`, `test_base_commits_not_consulted`, `test_push_merged_only`) passed at the red commit a3146e6: they cover S2's adapter in the audit; S3's red was the forge choice and the GitLab wording (`test_merge_request_messages_name_merge_requests`, `test_gitlab_empty_role`) | `TeamAudit`'s fixture is in `test_engine.py` | (S3) |
 | 2026-12-13 | S3 | The audit's messages add "(merge request on GitLab)" and "(GitLab usernames on GitLab)" rather than rewording, so v0.5.0's `TeamAudit` assertions hold unchanged | AC-7 | (S3) |
+| 2026-12-13 | S4 | G-GATE-08's reason and procedure keep v0.5.0's phrases and add "(a merge request on GitLab)" / "(approve the merge request on GitLab)", so `test_0029_forge_approval` and `_round1` hold unchanged; `test_0030_glab_scan_is_linear` passed at the red commit 67bf88c (it pins that the `glab` reading keeps R2-3's linear scan). The guards fixture records `_human_only`, `_forge_approval`, `_gh_word` and `_api_approves`; no new definition | AC-7 | (S4) |
