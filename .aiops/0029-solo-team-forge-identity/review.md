@@ -1,13 +1,46 @@
 ---
 id: 0029
-verdict: CHANGES_REQUESTED   # PASS | CHANGES_REQUESTED (the human still decides the merge)
-commit: eeb195914c338d72c1c5d486b3d6459257a5ad06
-score: 89/100
+verdict: PASS   # PASS | CHANGES_REQUESTED (the human still decides the merge)
+commit: 37ac6afb034537c5f2e70cbbb28df259837e9d24
+score: 93/100
 reviewers: verifier, code-reviewer, security-reviewer
 created: 2026-12-13
 ---
 
-# Review: Two governance profiles, solo and team, with forge-attested approvals in place of SSH signing (0.5.0) (round 2)
+# Review: Two governance profiles, solo and team, with forge-attested approvals in place of SSH signing (0.5.0) (final)
+
+<!-- State 5 PRE-REVIEW. Round 1 (ba0d297): CHANGES_REQUESTED 87, answered by S9. Round 2 (eeb1959): CHANGES_REQUESTED
+     89, R2-1 to R2-5; zoujagger chose a bounded S10, re-checked by the verifier only, no round 3 (as 0028's S6).
+     Round 2's report follows this section unchanged. -->
+
+## Final: PASS, 93/100 at 37ac6af
+- **S10** (red c77b4d6, green 80f3e38) answers R2-1 to R2-5 in `guards/human_only.py`: `gh pr`'s options before
+  `review` are skipped (R2-1, S9's regression, now logged), GraphQL is read by `/graphql` or the endpoint's URL
+  (R2-2), the scan is linear (R2-3: 60 KB from about 25 s to milliseconds), glob and brace command words are
+  dynamic (R2-4), and a query built by a substitution is refused (R2-5); `test_forges` sends a real 302 through
+  `_open` (the MINOR).
+- **The verifier's re-check** at 80f3e38: VERIFIED, `make check` 979 tests OK, `guard-corpus.json` byte-identical to
+  main (911 entries), each R2 finding covered by S10's tests. Its probes found the same class as R2-2 still open with
+  a fragment (`gh api /graphql#x …`) or an upper-case path; closed inside S10 (red adddd1c, green 37ac6af: `#…`
+  dropped as `?…` is, the last segment compared case-insensitively), logged in the Deviation log; `make check` 979 OK,
+  corpus unchanged. `defaults/rules.md` now names `gh${IFS}…` with the forms left open.
+- **Left open, documented** ("Left open by 0029", `defaults/rules.md`): `curl`, interpreters and scripts with a
+  token; `gh` run by another program or renamed, a shell function or `hash -p` naming it, `gh${IFS}…`; a variable or
+  substitution in a REST path or argument. What bounds them: GitHub refuses a review by the PR's author, CI reads only
+  logins in the base branch's roles, and a token that can review belongs outside the agent's session.
+- **Approvals.** This PR's approval commits (b30a054, 56844c5, 8def00a, fe956e7, cc77242) are SSH-signed by
+  zoujagger and verify against main's `allowed-signers`, as main's v0.4.4 audit needs.
+
+| Dimension | Weight | Score | Notes |
+|---|---|---|---|
+| Spec conformance | 40 | 39 | every AC met; R-5's argument order restored |
+| Security | 25 | 22 | R1-1 to R1-3 and R2-1 to R2-5 closed; G-GATE-08 stays a text check (documented residuals) |
+| Test quality & test-first | 20 | 19 | red before green in every step; two coverage tests passed at red, logged |
+| Plan conformance | 10 | 8 | S9's decision change went unlogged until round 2; the verifier's fragment fix kept in S10 by a logged deviation |
+| Maintainability | 5 | 5 | small helpers, linear scan |
+| **Total** | 100 | **93** | PASS: no BLOCKER, no open finding above LOW; the merge is zoujagger's decision |
+
+# Round 2 report (eeb1959)
 
 <!-- State 5 PRE-REVIEW. Written by fresh-context reviewer personas that did not write the code. Round 2 of two
      (plan, Approach). Round 1 (ba0d297): CHANGES_REQUESTED 87/100, R1-1 to R1-9, answered by S9 (d695fc5 red,
