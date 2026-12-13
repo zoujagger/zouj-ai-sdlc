@@ -47,8 +47,15 @@ is removed for you; in a reviewed change:
   the two files (core is 14 files).
 - New guard **G-GATE-08** (every repo, `.aiops/` or not): the agent can't approve a pull request in the forge.
   It refuses `gh pr review --approve` (`-a`), `gh api` writes to `pulls/<n>/reviews`, and `gh api graphql` review
-  mutations, nested forms included; comments and requested changes pass. `curl` and interpreters aren't read.
-  G-GATE-07's setup hint names `solo|team`.
+  mutations, nested forms included; comments and requested changes pass. Like G-GATE-07 it reads a dynamic command
+  word (`$(which gh)`, `` `command -v gh` ``, `$G`), and it also refuses `gh api graphql` with a query from a file or
+  stdin, `gh alias set|import` and a percent-encoded reviews path (review round 1). `curl` and interpreters aren't
+  read (architecture.md, "Left open by 0029"). G-GATE-07's setup hint names `solo|team`.
+- `GitHubForge` never follows a redirect: a 3xx fails the audit, and the `Authorization` header is one urllib never
+  copies to a redirect, so the token reaches `GITHUB_API_URL` only. It reads `pull_request` events as a change
+  (`pull_request_target` reads as a push), and `change()` is part of the `ForgeAdapter` contract.
+- Under `team`, merge pull requests with merge commits: a rebase or squash merge rewrites the approval commits
+  (`templates/scaffold/docs/branch-protection.md`).
 - Docs: every doc, skill and the scaffold describe the two profiles and forge-attested approvals; new
   [ADR 0006](docs/adr/0006-two-profiles-and-forge-attested-approvals.md) (ADR 0003 superseded in part);
   `docs/approver-setup.md` is now about naming the team roles; `docs/install.md` has "Upgrading to 0.5.0".

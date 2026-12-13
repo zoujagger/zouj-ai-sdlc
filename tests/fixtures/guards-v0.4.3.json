@@ -148,6 +148,7 @@
   "_aiops_names",
   "_aiops_protected",
   "_ambiguous_option",
+  "_api_approves",
   "_archive_file",
   "_archive_members",
   "_arm_watchdog",
@@ -185,6 +186,7 @@
   "_fold_newline_run",
   "_force_resets_branch",
   "_forge_approval",
+  "_gh_word",
   "_git_bounded",
   "_git_changed",
   "_git_commit_pathspecs",
@@ -1362,7 +1364,7 @@
    "names": [
     "_human_only"
    ],
-   "sha256": "94eb2d274fb8f1d364937aa70e9d679aa0b4a25121d397e050f961e10bc91c20",
+   "sha256": "b618284dde0dd9840b721dfde2cef659abf2502eb990df32b0ee2360fb622316",
    "uses": [
     "ENV_RES",
     "FORMAT_TRAILER_RE",
@@ -1377,7 +1379,25 @@
    "names": [
     "_forge_approval"
    ],
-   "sha256": "a61feddbf0225d997156d5937270b00f97f8d69cda5191eaaee0b2674bbd6a65",
+   "sha256": "5698a792f76e2e833aab3cf1ca3969c89669eae4015a61f05fb094378a6982cf",
+   "uses": [
+    "_api_approves",
+    "_gh_word",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "_gh_word"
+   ],
+   "sha256": "dc183be6007ef667c2a5d0ad49278f648572f83062ae1b647a71628720ecca0f",
+   "uses": []
+  },
+  {
+   "names": [
+    "_api_approves"
+   ],
+   "sha256": "4681ff69e992721d2ccaec2b07ea6aea5a83537a605c64431ecd1b6cc0c882e9",
    "uses": [
     "re"
    ]

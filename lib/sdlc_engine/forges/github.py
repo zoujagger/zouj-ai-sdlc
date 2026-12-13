@@ -40,6 +40,24 @@ class ForgeError(Exception):
         self.procedure = procedure
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Never follow a redirect (0029 S9, R1-2): urllib copies a request's headers to the redirect target, another
+    host or `http://` included, so a 3xx fails the read instead (fail closed)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise ForgeError(
+            f"GitHub API answered {code} (a redirect); the audit never follows one, so the token goes to "
+            "GITHUB_API_URL only"
+        )
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
+def _open(req, timeout):
+    return _OPENER.open(req, timeout=timeout)
+
+
 def _git_trust(root, base=None, warnings=None):
     from .. import approvals  # the git side; imported late so this module loads without the engine's config
 
@@ -98,7 +116,7 @@ class GitHubForge:
 
     def change(self):
         """The pull request number of a pull_request event, or None for any other event (a push)."""
-        if self.event_name not in ("pull_request", "pull_request_target"):
+        if self.event_name != "pull_request":  # R-3(a); anything else reads as a push (merged PRs only)
             return None
         try:
             with open(self.event_path, encoding="utf-8") as f:
@@ -129,18 +147,21 @@ class GitHubForge:
         req = urllib.request.Request(
             self.api + rel,
             headers={
-                "Authorization": f"Bearer {self.token}",
                 "Accept": "application/vnd.github+json",
                 "X-GitHub-Api-Version": VERSION,
                 "User-Agent": "zouj-ai-sdlc-audit",
             },
             method="GET",
         )
+        req.add_unredirected_header("Authorization", f"Bearer {self.token}")  # never copied to a redirect (R1-2)
         try:
-            with urllib.request.urlopen(req, timeout=min(REQUEST_SECONDS, left)) as resp:
+            with _open(req, min(REQUEST_SECONDS, left)) as resp:
                 status = getattr(resp, "status", None) or resp.getcode()
                 body = resp.read()
+        except ForgeError:
+            raise
         except urllib.error.HTTPError as exc:
+            exc.close()
             raise ForgeError(f"GitHub API answered {exc.code} on {path}") from None
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             kind = "timed out" if isinstance(exc, TimeoutError) or "timed out" in str(exc) else "failed"

@@ -313,7 +313,7 @@ def team_problems(root, kind, sha, roles, base, forge):
         return ["under the team profile it needs a pull request review, read in CI (`sdlc validate --ci` in aiops-gates.yml)"]
     try:
         f = forge()
-        change = f.change() if hasattr(f, "change") else None
+        change = f.change()
         if change is None:  # a push: the merged pull request(s) the commit came through
             changes = [n for n, merged in f.pulls_for(sha) if merged]
             if not changes:

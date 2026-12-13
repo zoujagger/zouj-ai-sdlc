@@ -272,7 +272,7 @@ def _human_only(cmd, plain, hook_sh, human_only, initialized_):
             else "stop and ask the human: they type the command or phrase in the prompt themselves "
             "(`/zouj-ai-sdlc:setup solo|team` sets up this repo), or run it in their own terminal.",
         )
-    if "gh" in plain and _forge_approval(plain):
+    if ("gh" in plain or "$" in plain or "`" in plain) and _forge_approval(plain):  # R1-1: `$G`, `${G}`
         return _block(
             "G-GATE-08",
             "approving a pull request is a human decision under the team profile: a review is what the CI audit "
@@ -284,35 +284,58 @@ def _human_only(cmd, plain, hook_sh, human_only, initialized_):
 
 
 def _forge_approval(plain):
-    """G-GATE-08 (0029 R-5): a `gh` call in `plain` (the command, quotes and backslashes removed, so nested
-    `bash -c '…'`, `eval` and wrapper forms show) that approves a pull request: `gh pr review` with `--approve` or a
-    short-flag cluster holding `a`; `gh api` of a `pulls/<n>/reviews` path whose method isn't GET (`-X`/`--method`,
-    else POST when it sends fields or `--input`); `gh api graphql` naming a review mutation or `APPROVE`. `curl` and
-    interpreters aren't read (the `python -c` class)."""
-    for m in re.finditer(r"(?:^|[\s;&|(`/={!])gh\s+([^;&|\n)`]*)", plain):
-        words = m.group(1).split()
-        if "review" in words and "pr" in words[: words.index("review")]:
-            for w in words[words.index("review") + 1 :]:
-                if w == "--approve" or w.startswith("--approve=") or re.match(r"-[A-Za-z]*a", w):
-                    return True
-        if "api" not in words:
-            continue
-        args = words[words.index("api") + 1 :]
-        text = " ".join(args)
-        if "graphql" in args and re.search(r"addPullRequestReview|submitPullRequestReview|APPROVE", text):
-            return True
-        if not re.search(r"pulls/[^/\s]+/reviews", text):
-            continue
-        method, sends = None, False
-        for i, w in enumerate(args):
-            if w in ("-X", "--method") and i + 1 < len(args):
-                method = args[i + 1]
-            elif w.startswith("--method="):
-                method = w.split("=", 1)[1]
-            elif w.startswith("-X") and len(w) > 2:
-                method = w[2:]
-            elif re.match(r"(-f|-F|--field|--raw-field|--input)(=|$)|-[fF]\S", w):
-                sends = True
-        if (method or ("POST" if sends else "GET")).upper() != "GET":
-            return True
+    """G-GATE-08 (0029 R-5, S9): a `gh` call in `plain` (the command, quotes and backslashes removed, so nested
+    `bash -c '…'`, `eval` and wrapper forms show) that approves a pull request or sets one up to be approved:
+      * `gh pr review` with `--approve` or a short-flag cluster holding `a`;
+      * `gh api` of a `pulls/<n>/reviews` path (percent-decoded) whose method isn't GET (`-X`/`--method`, else POST
+        when it sends fields or `--input`);
+      * `gh api graphql` naming a review mutation or `APPROVE`, or whose query isn't inline (`=@file`, `=@-`,
+        `--input`): its text can't be read;
+      * `gh alias set|import`: an alias's name is then run with text the guard never sees.
+    As G-GATE-07 does (R1-1), the command word may be dynamic: `$(which gh)`, `` `command -v gh` ``, `$G`, `${G}`.
+    A `gh` call is a command segment's word `pr`, `api` or `alias` after a word that is `gh`, a path to it, or a
+    substitution or variable. `curl` and interpreters aren't read (the `python -c` class)."""
+    for seg in re.split(r"[;&|\n]+", plain):
+        raw = seg.split()
+        words = [v.strip("(){}`") for v in raw]  # `(gh pr review 1 --approve)`: the subshell's characters
+        for j, w in enumerate(words):
+            if w not in ("pr", "api", "alias") or not any(_gh_word(v) for v in raw[:j]):
+                continue
+            args = words[j + 1 :]
+            if w == "pr" and args[:1] == ["review"]:
+                for a in args[1:]:
+                    if a == "--approve" or a.startswith("--approve=") or re.match(r"-[A-Za-z]*a", a):
+                        return True
+            elif w == "alias" and args[:1] and args[0] in ("set", "import"):
+                return True
+            elif w == "api" and _api_approves(args):
+                return True
     return False
+
+
+def _gh_word(word):
+    """`gh`, a path ending in `/gh`, or a word whose value the guard can't know (a substitution or variable)."""
+    bare = word.strip("()`{}!")
+    return bare == "gh" or bare.endswith("/gh") or "$" in word or "`" in word
+
+
+def _api_approves(args):
+    text = re.sub(r"%([0-9A-Fa-f]{2})", lambda m: chr(int(m.group(1), 16)), " ".join(args))
+    if "graphql" in args:
+        if re.search(r"addPullRequestReview|submitPullRequestReview|APPROVE", text):
+            return True
+        if "=@" in text or "--input" in args or any(a.startswith("--input=") for a in args):
+            return True  # the query comes from a file or stdin
+    if not re.search(r"pulls/[^/\s]+/reviews", text):
+        return False
+    method, sends = None, False
+    for i, a in enumerate(args):
+        if a in ("-X", "--method") and i + 1 < len(args):
+            method = args[i + 1]
+        elif a.startswith("--method="):
+            method = a.split("=", 1)[1]
+        elif a.startswith("-X") and len(a) > 2:
+            method = a[2:]
+        elif re.match(r"(-f|-F|--field|--raw-field|--input)(=|$)|-[fF]\S", a):
+            sends = True
+    return (method or ("POST" if sends else "GET")).upper() != "GET"

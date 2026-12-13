@@ -56,6 +56,10 @@ class ForgeAdapter(Protocol):
     def pulls_for(self, sha: str) -> Sequence[Tuple[int, bool]]:
         """(change number, merged) for each change the forge associates with commit `sha`."""
 
+    def change(self) -> Any:
+        """The change being audited (a pull request number on GitHub), or None for a push: the audit then reads
+        the changes `pulls_for` names as merged."""
+
 
 @runtime_checkable
 class AuditSink(Protocol):

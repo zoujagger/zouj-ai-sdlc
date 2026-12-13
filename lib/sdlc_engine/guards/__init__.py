@@ -317,6 +317,8 @@ from .human_only import (
     _fold_newline_run,
     _human_only,
     _forge_approval,
+    _gh_word,
+    _api_approves,
 )
 from .edit import ARTIFACT_RE, simulate, check_edit, check_artifact
 from .bash import _scaffold_elsewhere, check_bash, _check_bash_bounded, _check_bash, _check_command
