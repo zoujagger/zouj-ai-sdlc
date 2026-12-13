@@ -274,7 +274,16 @@ def commit_problems(root, d, kind):
     return sha, []
 
 
-LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")  # a GitHub login (0029 data model)
+# A GitHub login or a GitLab username (0030 R-5): letters, digits, `_`, `.`, `-`, not led by `.` or `-`, at most 255,
+# and not ending in `.`, `.git` or `.atom` (GitLab's rule). Every GitHub login matches.
+LOGIN_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}$")
+LOGIN_ENDINGS = (".", ".git", ".atom")
+
+
+def _login_ok(name):
+    return isinstance(name, str) and bool(LOGIN_RE.match(name)) and not name.lower().endswith(LOGIN_ENDINGS)
+
+
 ROLE_FIX = "add GitHub logins to `team.roles.{kind}` in .aiops/config.json on {base}, in a change that brings no approval"
 
 
@@ -306,9 +315,9 @@ def team_problems(root, kind, sha, roles, base, forge):
     members = roles.get(kind) if isinstance(roles, dict) else None
     if not isinstance(members, list) or not members:
         return [f"team.roles.{kind} names nobody; " + ROLE_FIX.format(kind=kind, base=where)]
-    bad = [m for m in members if not isinstance(m, str) or not LOGIN_RE.match(m)]
+    bad = [m for m in members if not _login_ok(m)]
     if bad:
-        return [f"team.roles.{kind} holds {str(bad[0])[:60]!r}, which isn't a GitHub login; " + ROLE_FIX.format(kind=kind, base=where)]
+        return [f"team.roles.{kind} holds {str(bad[0])[:60]!r}, which isn't a GitHub login or GitLab username; " + ROLE_FIX.format(kind=kind, base=where)]
     if forge is None:
         return ["under the team profile it needs a pull request review, read in CI (`sdlc validate --ci` in aiops-gates.yml)"]
     try:

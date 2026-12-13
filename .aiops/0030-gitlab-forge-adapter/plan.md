@@ -56,7 +56,7 @@ commits, merged with a merge commit.
 **Review.** Two rounds at most: round 1's findings → one fix step (plan re-approved); round 2 → zoujagger's call.
 
 ## Steps
-- [ ] **S1**: GitHub logins or GitLab usernames in role lists (R-5).
+- [x] **S1**: GitHub logins or GitLab usernames in role lists (R-5).
   - Files: `lib/sdlc_engine/approvals.py` (modify): `LOGIN_RE` becomes R-5's pattern plus the `.`/`.git`/`.atom`
     endings check (`_login_ok(name)`), and the refusal says "isn't a GitHub or GitLab username".
   - Test first: `tests/test_engine.py` `TeamAudit.test_gitlab_usernames_in_roles` (AC-5's lists; red: `jane.doe` and
@@ -155,3 +155,4 @@ commits, merged with a merge commit.
 ## Deviation log
 | Date | Step | Deviation from plan | Reason | Commit |
 |---|---|---|---|---|
+| 2026-12-13 | S1 | The refusal reads "isn't a GitHub login or GitLab username" (spec R-5: "isn't a GitHub or GitLab username"), and `ROLE_FIX` still says "add GitHub logins" | both keep v0.5.0's `TeamAudit.test_role_problems` unchanged (it asserts those substrings), as AC-7 asks | (S1) |
