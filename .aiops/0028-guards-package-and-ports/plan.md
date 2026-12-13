@@ -1,0 +1,163 @@
+---
+id: 0028
+title: Split guards.py into a package and define the port contracts (0.4.4)
+status: Draft          # Draft → Approved (human types `Plan Approved 0028`: unlocks code)
+spec: ./spec.md
+created: 2026-12-12
+---
+
+# Plan: Split guards.py into a package and define the port contracts (0.4.4)
+
+<!-- State 3 PLAN, produced read-only: no source or test file was edited to write it. Written in-session, not by the
+     planner subagent; the name map below was computed from v0.4.3's guards.py with `ast` in a scratch directory.
+     Steps are chronological and file-by-file. Each step is one TDD cycle: proof test first (red), then code (green).
+     Ticking boxes and appending to the Deviation log keep the approval valid; any other change needs re-approval. -->
+
+## Approach
+Four steps:
+1. **Fixtures, structural tests and the baseline.** Record what must not change, and measure v0.4.3.
+2. **The split.** Generate the package mechanically.
+3. **The contracts.**
+4. **The release.**
+
+Every guard decision is proved unchanged by the existing suite and the 911-call corpus, and every definition's text
+by AC-2's hashes.
+
+**The name map** (spec R-1, R-2) is computed, not hand-written:
+1. `ast` lists v0.4.3's 264 top-level names and the top-level names each one uses.
+2. Each name is seeded with its concern's module, by the spec's layer table:
+   - `_block` goes to `bounds`;
+   - the entry points go to `edit` and `bash`;
+   - every other name goes by its concern: git, paths, human-only checks, budgets, otherwise commands.
+3. A name used by modules on several layers **sinks** to the lowest of them, as far as its own dependencies allow.
+4. A name that uses something on a higher layer **lifts** to that layer.
+5. Steps 3 and 4 repeat until nothing moves.
+
+On v0.4.3 a first run of this rule moves 39 of the 264 names out of their concern's module:
+- **Sunk (29):** shared constants and option helpers, for example `_long_is` and `WRAPPER_OPTS` into `git_ops`, and
+  `ICASE`, `GUARDED_RE` and `_find_negated` into `paths`.
+- **Lifted (10):** for example `_protected_files_under` and `_is_path`, which call `_git_bounded`, into `git_ops`;
+  `_glob_reach` and `_unexpanded_problem` into `commands`.
+
+The cross-concern helpers make some moves unavoidable under a linear order. S2 records the final map in
+`tests/fixtures/guards-layout.json` and lists each moved name in the Deviation log; later intents can refine it,
+since a move is cheap once the package exists. A shared ninth module of word and option helpers would only cut the
+moves to 28, and it would need a spec change, so it is not planned.
+
+**The generator** (`scripts/guards-split.py`, committed so a reviewer can rerun it) reads v0.4.3's `guards.py` and
+copies each definition's source segment, in v0.4.3's order, into its module. Each module gets:
+- v0.4.3's own imports, the ones the module uses;
+- `from .<lower> import <names>` for what it uses from lower layers;
+- `__all__`.
+
+`__init__.py` star-imports the seven modules and re-imports v0.4.3's imported names. The generator then deletes
+`guards.py`. Nothing is edited by hand except the tests' patch targets (R-4).
+
+**Patch targets** (R-4; computed from the map, final list in S2's Deviation row). `mock.patch.object(guards, NAME)`
+becomes one patch per module that looks NAME up, for example:
+- `_rel` → `bash`, `commands`, `edit`, `git_ops`;
+- `_git_bounded` → `commands`, `git_ops`;
+- `_find_hits_aiops` → `bash`;
+- `tokenize` → the modules that import it;
+- `WATCHDOG_SECONDS` and `_check_bash` (the subprocess script's assignments) → `guards.bounds` and `guards.bash`.
+
+Each test keeps its assertion that the patch ran.
+
+**Review, at most two rounds (spec R-8).** After S4, run `make check`, `make validate` and `sdlc validate 0028`, then
+review round 1 with the three personas.
+- If round 1 finds a code issue or a decision drift, one bounded step (S5, added to this plan and signed) fixes it,
+  then round 2 runs.
+- If round 2 flags something also on v0.4.3, or a docs/code wording mismatch, no code is written. A docs-only step
+  narrows the docs and names the residual for a later intent.
+- A drift found in round 2 is reverted.
+- There is no round 3.
+
+## Steps
+- [ ] **S1**: Record v0.4.3's names and definitions, add the structural tests, and measure the baseline.
+  - Files:
+    - `scripts/guards-names.py` (create): from a `guards.py` path, writes `tests/fixtures/guards-v0.4.3.json`. That
+      is `dir()` of the module, plus each top-level definition's name, sha256 of its `ast.get_source_segment`, and
+      the top-level names it uses.
+    - `tests/fixtures/guards-v0.4.3.json` (create, from v0.4.3's `guards.py`).
+    - `tests/test_guards_package.py` (create), with these tests:
+      - `test_layout`: the eight files exist and `guards.py` doesn't.
+      - `test_facade`: every `dir()` name is an attribute and the same object as in its defining submodule.
+      - `test_verbatim`: each definition sits in exactly one submodule, with the same sha256.
+      - `test_layers`: no submodule imports its own layer or a higher one.
+      - `test_names_resolve`: every fixture name a definition uses is bound in its module.
+    - `scripts/cold-start.py` (create): medians of 20 `python3 -I` process runs with warm bytecode, for three imports:
+      (a) `sdlc_engine.adapters.claude_code`, (b) `sdlc_engine.cli`, (c) `sdlc_engine.guards`.
+  - Test first: `test_layout` and the package tests fail at c1df8b6 (no `guards/`). `cold-start.py` runs on
+    c1df8b6, and its medians go in the Deviation log as the baseline.
+  - Covers: AC-1, AC-2
+- [ ] **S2**: Generate `lib/sdlc_engine/guards/` and retarget the tests' patches.
+  - Files:
+    - `scripts/guards-split.py` (create: the generator, the map rule above).
+    - `lib/sdlc_engine/guards/{bounds,paths,git_ops,commands,human_only,edit,bash,__init__}.py` (create, generated).
+    - `lib/sdlc_engine/guards.py` (delete).
+    - `tests/fixtures/guards-layout.json` (create: name → module).
+    - `tests/test_guards.py` (modify: only the `mock.patch.object(guards, …)` targets and the subprocess script's
+      two facade assignments, R-4).
+    - `tests/test_guards_package.py` (modify: `test_layout` also checks the map against `guards-layout.json`).
+  - Test first: S1's package tests fail before the split. After it, they pass, and so do `make check` (every test)
+    and the corpus. A patch that no longer reaches its target fails its own "was called" assertion.
+  - Covers: AC-1, AC-2, AC-3
+- [ ] **S3**: Write the port contracts and check today's conformance.
+  - Files:
+    - `lib/sdlc_engine/core/contracts.py` (create): `AgentAdapter`, `ForgeAdapter`, `AuditSink`, as
+      `@runtime_checkable` `typing.Protocol` classes with spec R-5's members.
+    - `tests/test_core.py` (modify: a `Contracts` class), with these tests:
+      - `isinstance(claude_code, AgentAdapter)` holds;
+      - `isinstance(approvals, ForgeAdapter)` holds;
+      - a recording sink is an `AuditSink`;
+      - an object missing a member is not an instance;
+      - a `python3 -I` process importing `sdlc_engine.adapters.claude_code` has none of `typing`,
+        `sdlc_engine.guards` and `sdlc_engine.core.contracts` in `sys.modules`.
+  - Test first: the module doesn't exist, so the conformance tests fail. The import test passes at c1df8b6 too and
+    pins the invariant.
+  - Covers: AC-4
+- [ ] **S4**: Release 0.4.4 and the docs.
+  - Files:
+    - `.claude-plugin/plugin.json` → `0.4.4`.
+    - `CHANGELOG.md`:
+      - a `[0.4.4] - <date>` entry with the package, its eight files, the three contracts and "no behavior change";
+      - `[0.4.3]`'s "for 0028" becomes "for a later intent".
+    - `docs/architecture.md`:
+      - the module map in the layout list;
+      - the contracts under "The governance core";
+      - the `guards.py` mentions;
+      - "for 0028" becomes "for a later intent".
+    - `docs/roadmap.md`: the forge (GitLab), agent-adapter (Gemini CLI, Codex CLI) and audit-log work, unnumbered.
+    - `README.md` pins.
+    - `defaults/scaffold-history.json`, via `scripts/scaffold-history.py`.
+    - `tests/test_cli.py`: `Docs.test_docs_describe_0028`, plus the version tests for 0.4.4.
+    - `tests/test_shell_hooks.py`: `test_version_matches_changelog`.
+  - Test first: the docs and version tests fail (no 0.4.4, "for 0028" still present).
+  - Covers: AC-5, AC-4 (the final cold-start medians)
+  - Then:
+    - `make check`, `make validate`, `sdlc validate 0028`;
+    - `scripts/cold-start.py` on the final commit, in the Deviation log: (a) and (b) within +2 ms of S1's baseline;
+    - review round 1 under the rule in Approach.
+
+## Risks
+| Risk | Likelihood | Impact | Mitigation |
+|---|---|---|---|
+| A name used across modules isn't imported where it's looked up: a NameError, which the guard turns into a G-FAIL block, so a drift | medium | high | `test_names_resolve` (S1) checks every cross-module name statically; the corpus and the full suite exercise the paths; the generator derives imports from the same `ast` uses |
+| A test's patch no longer reaches the code (it patches one module, another looks the name up) | medium | medium | each patch goes to every module that looks the name up (computed); each slow-path test asserts its patch was called |
+| Module-level state copied instead of shared (`_DEADLINE`, `_SUBSTITUTED`, `_PATH_DIRS`, the watchdog) | low | high | each is defined once, in `bounds`, and imported by name; a `contextvars` variable imported by name is the same object |
+| Import cost grows with eight files | low | low | measured before and after (S1, S4); the hook path doesn't import `guards` at all (S3's test); one more `stat` and `open` per file is well under 1 ms |
+| Some names sit outside their concern's module (about 39 of 264) | certain | low | listed in the Deviation log and `guards-layout.json`; refinable later without behavior risk |
+| The review loop spirals | low | medium | two rounds at most (Approach) |
+
+## Test definitions
+| AC | Test (file::name) | Type | Proves |
+|---|---|---|---|
+| AC-1 | `tests/test_guards_package.py::GuardsPackage::test_layout`, `::test_facade`, `::test_layers` | unit | the eight files, no `guards.py`, every v0.4.3 name on the facade (same object), layered imports |
+| AC-2 | `tests/test_guards_package.py::GuardsPackage::test_verbatim`, `::test_names_resolve` | unit | each of the 264 definitions in one module with v0.4.3's text; every cross-module name bound |
+| AC-3 | `tests/test_core_parity.py::Parity::test_corpus_matches`; `tests/test_core.py::Adapter::test_corpus_through_the_adapter`, `BashRule::test_corpus_through_the_rule`; the whole of `make check` | integration | the 911 calls replay with the same status, rule id and message; every test passes with only R-4's retargeting |
+| AC-4 | `tests/test_core.py::Contracts::test_conformance`, `::test_hook_path_imports` | unit, integration | the adapter and `approvals` conform; the hook path loads no `typing`, `guards` or `contracts`; cold-start medians in the Deviation log |
+| AC-5 | `tests/test_cli.py::Docs::test_docs_describe_0028`, `::test_changelog_has_the_release`; `tests/test_shell_hooks.py::ShellHooks::test_version_matches_changelog` | unit | 0.4.4, the package and contracts in the docs, the unnumbered roadmap items, no "for 0028" |
+
+## Deviation log
+| Date | Step | Deviation from plan | Reason | Commit |
+|---|---|---|---|---|
