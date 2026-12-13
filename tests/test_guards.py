@@ -1398,7 +1398,7 @@ class HumanOnlyEveryRepo(RepoCase):
     def test_0029_setup_hint_names_two_profiles(self):
         r = self.engine("sdlc approve 0001 plan", self.plain)
         self.assertIn("[G-GATE-07]", r.stderr)
-        self.assertIn("solo|team)", r.stderr)
+        self.assertIn("setup solo|team` sets up", r.stderr)
         self.assertNotIn("strict", r.stderr)
 
     # 0026 S23 (R3-3): the root directory holds the home directory, the toolchain and the plugin. The guard is only

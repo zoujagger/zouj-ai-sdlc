@@ -176,6 +176,7 @@
  "_fnmatch": "paths",
  "_fold_newline_run": "human_only",
  "_force_resets_branch": "git_ops",
+ "_forge_approval": "human_only",
  "_git_bounded": "git_ops",
  "_git_changed": "git_ops",
  "_git_commit_pathspecs": "git_ops",

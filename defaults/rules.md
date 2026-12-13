@@ -38,6 +38,16 @@ NNNN`). The command text is matched, so a commit message naming `sdlc close` and
 too.
 Instead: ask the human: they type `Intent|Spec|Plan Approved NNNN`, or run the command in their own terminal.
 
+## G-GATE-08
+Why: under the `team` profile, CI reads an APPROVED pull request review by a member of the gate's role as that gate's
+approval (0029, ADR 0006). The agent often runs `gh` with the human's login, so its review would count as the
+human's. Refused in every repo, `.aiops/` or not: `gh pr review` with `--approve` (or `-a`), `gh api` writing a
+`pulls/<n>/reviews` path (a method other than GET, set or implied by fields), and `gh api graphql` naming
+`addPullRequestReview`, `submitPullRequestReview` or `APPROVE`, nested forms (`bash -c`, `eval`, wrappers) included.
+`curl`, interpreters and other HTTP clients aren't read.
+Instead: ask a member of the gate's role to review the PR in the forge; `gh pr review --comment` and
+`--request-changes` are fine.
+
 ## G-ENV-02
 Why: the engine refuses human-only commands when it sees `CLAUDECODE` / `CLAUDE_CODE_CHILD_SESSION`; changing or
 clearing them (`unset`, `env -u`, `env -i`) would let the agent pass as the human. Refused in every repo, `.aiops/` or

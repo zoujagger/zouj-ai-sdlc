@@ -270,6 +270,49 @@ def _human_only(cmd, plain, hook_sh, human_only, initialized_):
             "or run the command in their own terminal."
             if initialized_
             else "stop and ask the human: they type the command or phrase in the prompt themselves "
-            "(`/zouj-ai-sdlc:setup solo|team|strict` sets up this repo), or run it in their own terminal.",
+            "(`/zouj-ai-sdlc:setup solo|team` sets up this repo), or run it in their own terminal.",
+        )
+    if "gh" in plain and _forge_approval(plain):
+        return _block(
+            "G-GATE-08",
+            "approving a pull request is a human decision under the team profile: a review is what the CI audit "
+            "reads as the gate role's approval.",
+            "ask a member of the gate's role to review the PR in the forge; comments and requested changes are "
+            "fine (`gh pr review --comment`).",
         )
     return None
+
+
+def _forge_approval(plain):
+    """G-GATE-08 (0029 R-5): a `gh` call in `plain` (the command, quotes and backslashes removed, so nested
+    `bash -c '…'`, `eval` and wrapper forms show) that approves a pull request: `gh pr review` with `--approve` or a
+    short-flag cluster holding `a`; `gh api` of a `pulls/<n>/reviews` path whose method isn't GET (`-X`/`--method`,
+    else POST when it sends fields or `--input`); `gh api graphql` naming a review mutation or `APPROVE`. `curl` and
+    interpreters aren't read (the `python -c` class)."""
+    for m in re.finditer(r"(?:^|[\s;&|(`/={!])gh\s+([^;&|\n)`]*)", plain):
+        words = m.group(1).split()
+        if "review" in words and "pr" in words[: words.index("review")]:
+            for w in words[words.index("review") + 1 :]:
+                if w == "--approve" or w.startswith("--approve=") or re.match(r"-[A-Za-z]*a", w):
+                    return True
+        if "api" not in words:
+            continue
+        args = words[words.index("api") + 1 :]
+        text = " ".join(args)
+        if "graphql" in args and re.search(r"addPullRequestReview|submitPullRequestReview|APPROVE", text):
+            return True
+        if not re.search(r"pulls/[^/\s]+/reviews", text):
+            continue
+        method, sends = None, False
+        for i, w in enumerate(args):
+            if w in ("-X", "--method") and i + 1 < len(args):
+                method = args[i + 1]
+            elif w.startswith("--method="):
+                method = w.split("=", 1)[1]
+            elif w.startswith("-X") and len(w) > 2:
+                method = w[2:]
+            elif re.match(r"(-f|-F|--field|--raw-field|--input)(=|$)|-[fF]\S", w):
+                sends = True
+        if (method or ("POST" if sends else "GET")).upper() != "GET":
+            return True
+    return False

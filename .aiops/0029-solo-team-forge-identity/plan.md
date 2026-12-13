@@ -171,7 +171,7 @@ The plan prints it and waits.
     `{"profile": "solo"}`, `.aiops/config/allowed-signers` and `legacy-approvals` are deleted, and this is committed
     on this branch. The agent prints the commands and waits; it never writes these files.
   - Covers: AC-6
-- [ ] **S6**: G-GATE-08, the forge-approval guard.
+- [x] **S6**: G-GATE-08, the forge-approval guard.
   - Files:
     - `lib/sdlc_engine/guards/human_only.py` (modify): `_forge_approval(cmd, plain)` called from `_human_only`
       after G-GATE-07, with R-5's forms read on each command segment's words.
@@ -273,3 +273,5 @@ The plan prints it and waits.
 | 2026-12-13 | S5 | The scaffold no longer ships `.aiops/config/allowed-signers` and `legacy-approvals` (planned for S7's template sweep), `lifecycle.NEVER_DECLINED` drops `allowed-signers`, and the core part is 14 files (tests' counts updated); `test_setup.Unreviewed` uses `readonly-exempt` as its planted human-owned file | otherwise every new repo would get files `doctor` asks the human to delete | (S5 green) |
 | 2026-12-13 | S5 | `machine.config` reads `strict` as `team` and keeps the written value as `configured_profile`; `migrations.obsolete(root)` is the one list `doctor` and the 0.5.0 migration share | one detection for both surfaces | (S5 green) |
 | 2026-12-13 | S5 | This repo's own config (`{"approval_key_policy": "any"}`, no profile) and its two signer files are left for the human's terminal step at the end of S5 | `.aiops/config*` is human-owned | (S5 green) |
+| 2026-12-13 | S6 | `tests/fixtures/guards-v0.4.3.json` records the new `_forge_approval` (name, sha256, uses) and `_human_only`'s new sha256 and its use of `_forge_approval`; `guards-layout.json` places it in `human_only`; the facade re-exports it | `test_verbatim`'s rule: each change to the gate guard's code is a visible fixture change | (S6 green) |
+| 2026-12-13 | S6 | G-GATE-08 also refuses a short-flag cluster holding `a` (`-ab LGTM`), `gh api --input` and `-X…`/`--method=` spellings, with a substring gate (`"gh" in plain`) before its scan; its test also has a `test_0029_setup_hint_names_two_profiles` case for G-GATE-07's hint, whose red expectation (`solo|team)`) was corrected in green to the message's actual `` setup solo|team` sets up `` | fail closed on gh's flag parsing; the hint's text has a backtick | (S6 green) |

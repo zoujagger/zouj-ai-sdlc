@@ -184,6 +184,7 @@
   "_fnmatch",
   "_fold_newline_run",
   "_force_resets_branch",
+  "_forge_approval",
   "_git_bounded",
   "_git_changed",
   "_git_commit_pathspecs",
@@ -1361,13 +1362,23 @@
    "names": [
     "_human_only"
    ],
-   "sha256": "1b64becf3bee2a1d23ee80bbc256ca2ae4cbe3e6a9d3ec23a5e0183c43c6327f",
+   "sha256": "94eb2d274fb8f1d364937aa70e9d679aa0b4a25121d397e050f961e10bc91c20",
    "uses": [
     "ENV_RES",
     "FORMAT_TRAILER_RE",
     "TRAILER_RE",
     "UNINSTALL_RE",
     "_block",
+    "_forge_approval",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "_forge_approval"
+   ],
+   "sha256": "a61feddbf0225d997156d5937270b00f97f8d69cda5191eaaee0b2674bbd6a65",
+   "uses": [
     "re"
    ]
   },

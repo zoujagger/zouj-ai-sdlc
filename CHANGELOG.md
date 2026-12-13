@@ -26,6 +26,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
   `approval_key_policy`, `.aiops/config/allowed-signers` and `.aiops/config/legacy-approvals` for the human to
   remove, and `upgrade` lists the human-only migration 0.5.0; neither removes anything. The scaffold no longer ships
   the two files (core is 14 files).
+- New guard **G-GATE-08** (every repo, `.aiops/` or not): the agent can't approve a pull request in the forge.
+  It refuses `gh pr review --approve` (`-a`), `gh api` writes to `pulls/<n>/reviews`, and `gh api graphql` review
+  mutations, nested forms included; comments and requested changes pass. `curl` and interpreters aren't read.
+  G-GATE-07's setup hint names `solo|team`.
 
 ## [0.4.4] - 2026-12-13
 
