@@ -3414,6 +3414,13 @@ class Contracts(unittest.TestCase):
 
         self.assertNotIsInstance(NoChange(), contracts.ForgeAdapter)
         self.assertIs(github.Review, contracts.Review)
+        # 0030 S2: GitLabForge conforms too, and shares the Review type and the error type
+        from sdlc_engine.forges import gitlab
+
+        env = {"GITLAB_TOKEN": "t", "CI_API_V4_URL": "https://gitlab.com/api/v4", "CI_PROJECT_ID": "1"}
+        self.assertIsInstance(gitlab.GitLabForge(env), contracts.ForgeAdapter)
+        self.assertIs(gitlab.Review, contracts.Review)
+        self.assertIs(gitlab.ForgeError, github.ForgeError)
         self.assertEqual(contracts.Review._fields, ("login", "state", "commit"))
 
         class Recording:
