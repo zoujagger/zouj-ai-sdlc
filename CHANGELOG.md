@@ -5,6 +5,36 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-12-13
+
+A refactor with no behavior change (`.aiops/0028-guards-package-and-ports/`): the gate guard, one 4,486-line file, is
+now a package of layered modules, and the governance core's port contracts are written down for the later adapters.
+No rule, rule id, message, bound, CLI command, hook, config key or artifact format changed. The gate guard
+(`check_bash`, `check_edit`) is covered by `tests/test_guards.py`, by a hash of each moved definition, and by the
+reviews' comparisons with v0.4.3: 6,974 decisions in round 1 and 10,158 on the final module map in round 2, none
+different. The 911-call guard corpus, which covers the `core/rules` guards, replays unchanged. The earlier tests
+changed in four ways, each listed in the intent's plan: their patches of the gate guard's internals go through a
+helper that patches every module using the name, and the 13 unused imports this left in test functions were removed;
+four source-reading tests read the package's files; and three pins of 0027's text follow its renaming to "for a
+later intent".
+
+### Changed
+- **`lib/sdlc_engine/guards.py` is the package `lib/sdlc_engine/guards/`**, its eight files layered, each module
+  importing only the ones before it: `bounds.py` (deadlines, the watchdog, budgets, the block builder), `paths.py`,
+  `git_ops.py`, `commands.py`, `human_only.py` (G-GATE-06, G-ENV-02, G-GATE-07), `edit.py` (`check_edit`), `bash.py`
+  (`check_bash`) and `__init__.py`, which keeps every name `sdlc_engine.guards` had. Each of v0.4.3's 265 definitions
+  moved verbatim, by a script (`scripts/guards-split.py`), and a test holds each to its v0.4.3 source hash
+  (`tests/test_guards_package.py`). The module of each name is in `tests/fixtures/guards-layout.json`.
+
+### Added
+- **The port contracts, `lib/sdlc_engine/core/contracts.py`**: `AgentAdapter` (what a coding agent's adapter provides;
+  `adapters/claude_code.py` conforms), `ForgeAdapter` (what the CI audit reads from the target branch; `approvals.py`
+  conforms, from git) and `AuditSink` (where a decision record would go; no implementation yet). They are
+  `typing.Protocol` classes, checked structurally, and no hook imports them.
+- **`scripts/cold-start.py`**: the median start time of the hook entry points. Against v0.4.3, interleaved on the same
+  machine: the guard hooks' path (`adapters.claude_code`) is unchanged, about 24 ms, and `sdlc_engine.cli` (the gate
+  guard's) is 1.0 to 1.7 ms slower, about 73 ms, within the intent's +2 ms.
+
 ## [0.4.3] - 2026-12-12
 
 A patch that closes four of the Known gaps 0026 left open, in the exact forms its tests pin
@@ -12,7 +42,7 @@ A patch that closes four of the Known gaps 0026 left open, in the exact forms it
 changed. Each change is an extra reading of the command beside the existing ones, so a decision can only become
 stricter; the 911-call guard corpus replays unchanged, and the earlier tests pass with only their version checks
 moved to 0.4.3. What stays open is listed below and in the Known gaps of `docs/architecture.md` ("Left open by
-0027"), for 0028.
+0027"), for a later intent.
 
 ### Changed
 - **The command `find` runs is judged like that command run on its own**, after its wrappers: `find out -maxdepth 0
@@ -52,7 +82,7 @@ moved to 0.4.3. What stays open is listed below and in the Known gaps of `docs/a
 - Each distinct `GIT_WORK_TREE=` prefix is one more reading: a command with thousands of them reaches the 10 s
   watchdog and is refused (`G-FAIL-03`).
 
-### Still open (Known gaps, for 0028)
+### Still open (Known gaps, for a later intent)
 - `-execdir`'s own directory (each found file's) isn't known: its command is judged from the cwd of the `find`. An
   `env NAME=` prefix under `-exec` isn't read: `find … -exec env GIT_INDEX_FILE=$HOME/bin/tool git add in.txt \;`
   passes (as in 0.4.2).
@@ -1179,7 +1209,8 @@ First release as a Claude Code plugin. Earlier history is the `ai-native-sdlc-te
 - `scripts/bootstrap.sh`, `new-intent.sh`, `doctor.sh`, `validate-template.sh` and `run-evals.py` (replaced by `sdlc init`,
   `sdlc new`, `sdlc doctor`, `make check` and `claude plugin eval`). The template-only workflows have moved to the scaffold.
 
-[Unreleased]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.4.3...HEAD
+[Unreleased]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.4.4...HEAD
+[0.4.4]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.4.0...v0.4.1

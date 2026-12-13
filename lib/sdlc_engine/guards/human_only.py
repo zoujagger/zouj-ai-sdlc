@@ -1,0 +1,275 @@
+"""The human-only text checks: G-GATE-06 (trailers), G-ENV-02 (env markers), G-GATE-07 (engine commands, engine.sh).
+
+Moved verbatim from v0.4.3's guards.py (intent 0028).
+"""
+
+import bisect
+import fnmatch
+import os
+import re
+from pathlib import Path
+
+from .. import secret_scan
+from ..core import errors
+from ..shell import segments, tokenize
+from ..machine import PLUGIN_ROOT
+from .bounds import _block, PATH_BYTES, PATH_LIMIT, ENGINE_MENTIONS, ENGINE_MENTIONS_LIMIT, _deadline
+from .paths import _resolved, DIR_ELSEWHERE_RE, DIR_CMD_RE, PLUGIN_DIR_RE, UNREADABLE_PATH_RE
+from .commands import WRAPPER_WORDS, CMD_POS, SHELL_FED_RE, SHELL_PREFIX, CD_OPTION_RE, SHELL_RUN_RE, SHELLS
+
+
+HUMAN_SUBS = r"(approve|close|unlock|hook|legacy-approvals)"
+HUMAN_WORD_RE = re.compile(rf"(^|[\s=;&|(]|:-){HUMAN_SUBS}(\s|$|[;&|)}}])")  # also a `${x:-approve}` default
+ENGINE_RES = (  # matched against the command with quotes and backslashes removed, so `"sdl\c"` reads `sdlc`
+    re.compile(rf"(^|[\s;&|(/])sdlc\s+(-\S+\s+)*{HUMAN_SUBS}\b"),
+    re.compile(rf"{CMD_POS}[^\s;&|]*[$`][^\s;&|]*\s+{HUMAN_SUBS}\b"),  # dynamic command word: $s, ${s}lc, $(…)
+    re.compile(rf"{CMD_POS}(\$\([^)]*\)|`[^`]*`)\S*\s+{HUMAN_SUBS}\b"),  # $(which sdlc) hook, `which sdlc` close
+    re.compile(r"(^|[\s;&|(/])sdlc\s+(-\S+\s+)*\S*[$`]"),  # dynamic subcommand: sdlc $x, sdlc $(…)
+    re.compile(r"(\bfunction\s+\w+|\b\w+\s*\(\s*\))\s*\{[^}]*\bsdlc\b"),  # a function wrapping sdlc
+    re.compile(r"\balias\s+\w+=\S*\bsdlc\b"),
+    re.compile(r"\bxargs\b[^;&|\n]*\bsdlc\b"),
+    re.compile(r"\b(cp|install|rsync|ln|mv|scp)\b[^;&|\n]*(\bbin/sdlc\b|\bsdlc_engine\b)"),  # copying the engine
+    re.compile(r"\b(cat|tee)\b[^;&|\n]*(\bbin/sdlc\b|\bsdlc_engine\b)[^;&|\n]*>"),
+    re.compile(r"-m\s+sdlc_engine\b|\bsdlc_engine\.|\b(import|from)\s+sdlc_engine\b"),
+)
+ENGINE_SH_RE = re.compile(  # 0007 r8: a run of a script named engine.sh; _plugin_engine_sh decides if it's ours
+    rf"{CMD_POS}({SHELL_PREFIX})?"
+    rf"(?P<path>[^\s;&|()<>]*(engine\.sh|[*?\[{{$])[^\s;&|()<>]*)"  # r11: a glob or variable in the name too
+)
+ENGINE_EVENTS = r"(prompt|pre-bash|pre-edit|post-edit|session-start)"
+ENGINE_EVENT_RE = re.compile(  # 0007 r12: whatever its name, a script run with an engine event as its first argument
+    rf"{CMD_POS}(?P<sh>{SHELL_PREFIX})?(?P<path>[^\s;&|()<>]+)\s+{ENGINE_EVENTS}(?=\s|$|[;&|)<>])"
+)
+TRAILER_RE = re.compile(r"AIOps-Approval\s*:")
+FORMAT_TRAILER_RE = re.compile(r"AIOps-\S*[%$]\S*:|\w+=\S*AIOps-")  # printf 'AIOps-%s:', AIOps-$x:, m=AIOps-…
+MARKERS = r"(CLAUDECODE|CLAUDE_CODE_CHILD_SESSION)"
+ENV_RES = (
+    re.compile(rf"(?<![\w$]){MARKERS}="),  # an assignment, not `[ $CLAUDECODE = 1 ]`
+    re.compile(rf"\bunset\b[^;&|\n]*\b{MARKERS}\b"),
+    re.compile(rf"(\s-u\s*|--unset[=\s]+){MARKERS}\b"),
+    re.compile(r"\benv\s+(-\S+\s+)*(-i|--ignore-environment|-)(\s|$)"),
+    re.compile(rf"\b(export|declare|typeset|readonly|local)\b[^;&|\n]*\b{MARKERS}\b"),  # export -n, declare +x, …
+    # computed marker names: `unset ${a}CODE`, `unset CLAUDE{CODE,}`, `unset CLAUDE*`, printf-built `CLAUDE%s`
+    re.compile(r"\bunset\b[^;&|\n]*\s(\$|[^\s$\[]*[{*?%])"),
+    re.compile(r"\benv\b[^;&|\n]*\s(-u\s*|--unset[=\s]+)(\$|[^\s$]*[{*?%])"),
+    re.compile(r"\b(export|declare|typeset)\b[^;&|\n]*\s(-n|\+x)\b[^;&|\n]*\s(\$|[^\s$]*[{*?%])"),
+    re.compile(r"\bexec\s+-\w*c"),  # bash's own empty-environment exec
+)
+
+
+def _plugin_engine_sh(plain, cwd):
+    """True when the command may run the plugin's hooks/engine.sh (0007 r8-r12). It fails closed. A script run with
+    an engine event as its first argument (`prompt`, `pre-bash`, …), or named engine.sh, runs only when its path is
+    literal and, from the cwd and every `cd`/`pushd` before it, resolves to an existing file that is neither the
+    plugin's nor byte-equal to it. A bare name with no `/` before an event is a PATH command (`make prompt`). The
+    plugin's directory, a variable, a glob, `popd`, `cd -`, a bare `cd`, `CDPATH`, `env -C` or an unknown home counts
+    as the plugin's; so does any name that could expand to engine.sh (`engine.s?`)."""
+    ours_path = _resolved(PLUGIN_ROOT / "hooks" / "engine.sh")
+    try:
+        ours = ours_path.read_bytes()
+    except OSError:
+        ours = None
+    home = str(Path.home())
+    if plain.count("engine.sh") > ENGINE_MENTIONS:  # 0025 S16: each mention resolves a path
+        raise errors.ScanBounded("engine.sh", ENGINE_MENTIONS_LIMIT)
+    cds, ends, bases, elsewhere = [], [], [Path(cwd)], []  # read on the first mention, once (0025 S16): one forward
+    # pass over the cds, bases[k] the directory after the first k (None once one is unknown), extended on demand
+
+    def step(base, c):
+        """The directory after cd/pushd/popd `c` from `base`; None when the parser can't know it."""
+        if base is None:
+            return None
+        args = [w for w in c.group("args").split() if w != "--" and not CD_OPTION_RE.match(w)]
+        args = [w for w in args if not re.match(r"^[0-9]*[<>]", w) and w not in ("/dev/null",)]
+        if c.group("cmd") == "popd" or not args or args[0].startswith(("-", "+")):
+            return None  # back to a directory the parser didn't see
+        d = re.sub(r"^\$(HOME\b|\{HOME\})", lambda _: home, args[0])
+        if UNREADABLE_PATH_RE.search(d):
+            return None
+        try:
+            d = Path(d).expanduser()
+        except RuntimeError:  # an unknown ~user
+            return None
+        if len(os.fsencode(str(base))) + 1 + len(os.fsencode(str(d))) >= PATH_BYTES:
+            raise errors.ScanBounded(args[0][:80], PATH_LIMIT)
+        return base / d
+
+    def base_at(start):
+        """The directory a mention at `start` runs in: every cd that ends before it, as `plain[:start]` reads them."""
+        if not elsewhere:
+            cds.extend(DIR_CMD_RE.finditer(plain))
+            ends.extend(c.end() for c in cds)
+            elsewhere.append(bool(DIR_ELSEWHERE_RE.search(plain)))
+        k = bisect.bisect_right(ends, start)
+        while len(bases) <= k:
+            bases.append(step(bases[-1], cds[len(bases) - 1]))
+        base = bases[k]
+        if k < len(cds) and cds[k].start() < start:  # a cd cut by the mention: read as plain[:start] reads it
+            cut = DIR_CMD_RE.match(plain, cds[k].start(), start)
+            if cut:
+                base = step(base, cut)
+        return base
+
+    def ours_or_unreadable(path, start):
+        secret_scan._check_time(_deadline(), path)  # per mention (0025 S16)
+        if UNREADABLE_PATH_RE.search(path):
+            return True
+        try:
+            base = base_at(start)
+            if elsewhere[0]:  # CDPATH, env -C: a directory the parser can't follow
+                return True
+            if base is None:
+                return True
+            target = _resolved(base / Path(path).expanduser())
+            return target == ours_path or not target.is_file() or same_as_ours(target)
+        except (OSError, RuntimeError):  # an unknown ~user, an unreadable file: refuse as the plugin's
+            return True
+
+    def same_as_ours(target):  # sizes first, so a large file isn't read on every Bash call (r13)
+        return ours is not None and target.stat().st_size == len(ours) and target.read_bytes() == ours
+
+    for m in SHELL_RUN_RE.finditer(plain):  # r13: every word a shell or source is given, options or not
+        words, script_seen, skip = m.group("rest").split(), False, False
+        for word in words:
+            word = re.sub(r"^[0-9]*[<>]+", "", word)
+            if skip:  # an option's own argument (`-O extglob`, `--rcfile f`)
+                skip = False
+                continue
+            if not word or word.startswith(("-", "+")) and "/" not in word:
+                skip = word in ("-o", "+o", "-O", "+O", "--rcfile", "--init-file")
+                continue
+            script = not script_seen  # r15: the first non-option word is the script (or `-c`'s command)
+            script_seen = True
+            name = word.rsplit("/", 1)[-1]
+            if name == "engine.sh":  # resolved from the cwd and any cd before it; fails closed
+                if ours_or_unreadable(word, m.start("rest")):
+                    return True
+                continue
+            if re.search(r"[$`*?\[{]", name):  # r14: a name that could expand to engine.sh
+                pattern = re.sub(r"\{[^}]*\}", "*", re.sub(r"\$\{[^}]*\}|\$\([^)]*\)|\$\w*|`[^`]*`", "*", name))
+                literal = re.sub(r"[*?]|\[[^\]]*\]", "", pattern)
+                if fnmatch.fnmatchcase("engine.sh", pattern) and (  # any length only at the script position (r15)
+                    len(literal) >= 4 or script and (PLUGIN_DIR_RE.search(word) or "$" in word[: -len(name) or None])
+                ):
+                    return True
+                continue
+            try:  # a literal path, or a bare name read from the cwd first (`bash run prompt`, run -> ours)
+                target = _resolved(Path(cwd) / Path(word).expanduser())
+                if target.is_file() and (target == ours_path or same_as_ours(target)):
+                    return True
+            except (OSError, RuntimeError):
+                continue
+    for m in ENGINE_EVENT_RE.finditer(plain):  # r12: the event decides, not the name
+        path = m.group("path")
+        if not m.group("sh") and "/" not in path and not UNREADABLE_PATH_RE.search(path) and path != "engine.sh":
+            continue  # a command found on PATH; the plugin's hooks directory is never on it (not after a shell, r13)
+        if ours_or_unreadable(path, m.start("path")):
+            return True
+    for m in ENGINE_SH_RE.finditer(plain):
+        path = m.group("path")
+        name = path.rsplit("/", 1)[-1]
+        if name != "engine.sh":  # r11: a name with a glob or variable that could expand to engine.sh is ours
+            pattern = re.sub(r"\{[^}]*\}", "*", re.sub(r"\$\{[^}]*\}|\$\([^)]*\)|\$\w*", "*", name))
+            literal = re.sub(r"[*?]|\[[^\]]*\]", "", pattern)
+            if fnmatch.fnmatchcase("engine.sh", pattern) and (  # r15: a bare `*` in the plugins directory isn't
+                len(literal) >= 4 or (PLUGIN_DIR_RE.search(path) and literal)
+            ):
+                return True
+            continue
+        if ours_or_unreadable(path, m.start("path")):
+            return True
+    return False
+
+
+def _dynamic_engine_call(cmd, plain):
+    """Per simple command: a command word the parser can't read (`$s`, `${s}lc`, a glob/brace like `bin/sdl?`, after
+    wrappers, keywords and assignments) whose first argument is a human-only subcommand, or is itself dynamic while
+    a human-only word is assigned somewhere (`x=approve; $s $x`). Also text piped or sourced into a shell."""
+    if not HUMAN_WORD_RE.search(plain):
+        return False
+    if SHELL_FED_RE.search(plain) and re.search(rf"([$`?*\[{{]\S*|sdl\S*)\s+{HUMAN_SUBS}\b", plain):
+        return True
+    human = re.compile(rf"^{HUMAN_SUBS}$")
+    assigned = re.search(rf"\w+={HUMAN_SUBS}\b", plain)
+    for words, _ in segments(tokenize(cmd)):
+        i = 0
+        while i < len(words) and (
+            words[i] in WRAPPER_WORDS
+            or re.match(r"^[A-Za-z_]\w*=", words[i])
+            or re.match(r"^python[\d.]*$", Path(words[i]).name)
+            or (  # options of a wrapper or of python (`python3 -I bin/sdl? hook`, 0007 r11)
+                i
+                and words[i].startswith("-")
+                and (
+                    words[i - 1] in WRAPPER_WORDS
+                    or re.match(r"^python[\d.]*$", Path(words[i - 1]).name)
+                    or words[i - 1].startswith("-")
+                )
+            )
+        ):
+            i += 1
+        if i + 1 < len(words) and Path(words[i]).name in SHELLS and re.search(r"[$`?*\[{]", words[i + 1]):
+            i += 1  # `sh "$(command -v sdlc)" approve`
+        head = [] if i >= len(words) else [words[i]] if re.match(r"^(\$\(|`)", words[i]) else words[i].split()
+        if not head or not re.search(r"[$`?*\[{]", head[0]):
+            continue
+        rest = head[1:] + words[i + 1 :]  # `eval "$s approve …"` keeps its words in one token
+        first = next((w for w in rest if not w.startswith("-")), "")
+        if human.match(first) or (assigned and re.search(r"[$`]", first)) or re.search(r"\$[@*]|\$\{\w+:?[-=]", first):
+            return True
+    return False
+
+
+GIT_CONFIG_ENV_RE = re.compile(r"^GIT_CONFIG(_GLOBAL|_SYSTEM)?=")
+# a real uninstall is human-only; its --dry-run is open to anyone (group 3: the rest of that simple command)
+UNINSTALL_RE = re.compile(r"(^|[\s;&|(/])sdlc\s+(-\S+\s+)*uninstall\b([^;&|\n]*)")
+
+
+def _fold_newline_run(m):
+    r"""A whitespace run with three or more newlines keeps what comes before its first and after its last, with two
+    newlines between: a single `\s` crosses neither, `\s+` crosses both, so no pattern reads them differently."""
+    run = m.group()
+    first, last = run.find("\n"), run.rfind("\n")
+    return run if run.count("\n") < 3 else run[:first] + "\n\n" + run[last + 1 :]
+
+
+def _human_only(cmd, plain, hook_sh, human_only, initialized_):
+    """G-GATE-06, G-ENV-02, G-GATE-07 on the command text, in every repo (0026 R-5, ADR 0004): what they protect
+    may be another repo's gate, so where the session started says nothing about the risk."""
+    if TRAILER_RE.search(plain) or (
+        "AIOps-" in plain  # both alternatives need it; the scan is quadratic on one long word (0025 S17)
+        and "Approval" in plain
+        and re.search(r"\bgit\b", plain)
+        and FORMAT_TRAILER_RE.search(plain)
+    ):  # also printf- or variable-built
+        return _block(
+            "G-GATE-06",
+            "approval commits are created only by a human approval.",
+            "ask the human to approve in their terminal (`<plugin>/bin/sdlc approve NNNN intent|spec|plan`, "
+            "the exact path is in the refusal message).",
+        )
+    if any(r.search(plain) for r in ENV_RES):
+        return _block(
+            "G-ENV-02",
+            "changing CLAUDECODE / CLAUDE_CODE_CHILD_SESSION (or clearing the environment) "
+            "would let human-only commands run as the agent.",
+            "leave the environment alone; human-only steps are run by the human.",
+        )
+    if any("--dry-run" not in m.group(3).split("#", 1)[0].split() for m in UNINSTALL_RE.finditer(plain)):
+        return _block(
+            "G-GATE-07",
+            "`sdlc uninstall` removes the workflow's files; it is human-only.",
+            "preview it with `sdlc uninstall --dry-run`; the human runs the real uninstall in their own terminal.",
+        )
+    if human_only:
+        return _block(
+            "G-GATE-07",
+            "`sdlc approve|close|unlock|hook|legacy-approvals` and the plugin's `hooks/engine.sh` are human-only "
+            "(or hook-only).",
+            "stop and ask the human: they type `Intent|Spec|Plan Approved NNNN` in the prompt, "
+            "or run the command in their own terminal."
+            if initialized_
+            else "stop and ask the human: they type the command or phrase in the prompt themselves "
+            "(`/zouj-ai-sdlc:setup solo|team|strict` sets up this repo), or run it in their own terminal.",
+        )
+    return None

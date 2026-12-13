@@ -1,4 +1,4 @@
-"""Static shell parsing shared by the gate guard (guards.py) and the always-on secret scan (secret_scan.py).
+"""Static shell parsing shared by the gate guard (guards/) and the always-on secret scan (secret_scan.py).
 Stdlib only and free of engine state, so a hook can import it without loading the engine."""
 
 import bisect

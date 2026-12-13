@@ -1,0 +1,3011 @@
+{
+ "source": "lib/sdlc_engine/guards.py at v0.4.3 (c1df8b6)",
+ "names": [
+  "A",
+  "AIOPS_LISTING_ENTRIES",
+  "ALL_TARGETS",
+  "AM_CONTROL",
+  "ARTIFACT_PROBES",
+  "ARTIFACT_RE",
+  "ASSIGN_RE",
+  "AWK_INPLACE_VALUES",
+  "BRACE_LIMIT",
+  "BRACE_RE",
+  "BRANCH_LIST_OPTS",
+  "CD_OPTION_RE",
+  "CLONE_VALUE_OPTS",
+  "CMD_POS",
+  "CONFIG_ENV_UNREAD_RE",
+  "DECLARERS",
+  "DELETERS",
+  "DEST_TARGET",
+  "DEVICE_RE",
+  "DIR_CMD_RE",
+  "DIR_ELSEWHERE_RE",
+  "EMPTY_TREE",
+  "ENGINE_EVENTS",
+  "ENGINE_EVENT_RE",
+  "ENGINE_MENTIONS",
+  "ENGINE_MENTIONS_LIMIT",
+  "ENGINE_RES",
+  "ENGINE_SH_RE",
+  "ENV_RES",
+  "FALSE_WORDS",
+  "FD_DEVICE_RE",
+  "FIND_ACTIONS",
+  "FIND_DELETING",
+  "FIND_FILTERS",
+  "FIND_NEGATIONS",
+  "FIND_TESTS",
+  "FIND_TESTS_LIMIT",
+  "FORCE_CREATE_OPTS",
+  "FORMAT_TRAILER_RE",
+  "GIT",
+  "GIT_COMMIT_VALUE_OPTS",
+  "GIT_CONFIG_ENV_RE",
+  "GIT_CONFIG_LONG",
+  "GIT_CONFIG_READS",
+  "GIT_CONFIG_SUB_WRITES",
+  "GIT_CONFIG_VALUE_OPTS",
+  "GIT_CONFIG_VARS_RE",
+  "GIT_CONFIG_WRITES",
+  "GIT_FAILED",
+  "GIT_INPUT_OPTS",
+  "GIT_LOCKED",
+  "GIT_LONG_OPTS",
+  "GIT_MAIN_FORBIDDEN",
+  "GIT_READONLY_SUBS",
+  "GIT_READS",
+  "GIT_RUNS_KEYS",
+  "GIT_RUNS_RE",
+  "GIT_SHORT_VALUES",
+  "GIT_TREE_WRITERS",
+  "GIT_VALUE_OPTS",
+  "GLOB_ANY",
+  "GLOB_CHARS",
+  "GLOB_STAR",
+  "GUARDED_RE",
+  "HEAD_MOVERS",
+  "HOME_VAR_RE",
+  "HUMAN_SUBS",
+  "HUMAN_WORD_RE",
+  "ICASE",
+  "INCOMING_GUARDED_RE",
+  "INPLACE",
+  "INTENT_DIR_RE",
+  "INTENT_TREE_RE",
+  "LS_FILES_BYTES",
+  "LS_FILES_CHUNK",
+  "MAKE_WRITERS",
+  "MARKERS",
+  "MAX_COMMAND_BYTES",
+  "NEW_BRANCH_OPTS",
+  "PARALLEL_VALUE_OPTS",
+  "PATCH_BYTES",
+  "PATCH_LIMIT",
+  "PATCH_PATH_LIMIT",
+  "PATCH_PATH_RE",
+  "PATCH_VALUES",
+  "PATCH_VALUES_LIMIT",
+  "PATCH_VALUE_OPTS",
+  "PATHSPEC_ENV",
+  "PATHSPEC_FILE_SUBS",
+  "PATHSPEC_MAGIC_RE",
+  "PATH_BYTES",
+  "PATH_LIMIT",
+  "PATH_WORD_VALUE_OPTS",
+  "PKG",
+  "PLUGIN_DIR_RE",
+  "PLUGIN_ROOT",
+  "PLUMBING",
+  "PREFIXES",
+  "PWD_RE",
+  "Path",
+  "REFS_DELETED",
+  "REF_WRITERS",
+  "RELOCATE_RE",
+  "REMOTE_REFSPEC_KEY_RE",
+  "REPLACE_REFS",
+  "RESET",
+  "RSYNC_VALUE_OPTS",
+  "SAFE_READ_COMMANDS",
+  "SCAFFOLD_RE",
+  "SCHEMAS",
+  "SHELLS",
+  "SHELLS_RE",
+  "SHELL_C",
+  "SHELL_FED_RE",
+  "SHELL_PREFIX",
+  "SHELL_RUN_RE",
+  "SIGNING_CONFIG_RE",
+  "SPACE_RUN_RE",
+  "SUBSTITUTED_CALL_BYTES",
+  "SUBSTITUTED_CALL_LIMIT",
+  "SUBSTITUTED_LIMIT",
+  "TARGET_DIR_CLUSTERS",
+  "TARGET_DIR_CLUSTER_RE",
+  "TARGET_DIR_VALUE_LONG",
+  "TARGET_DIR_VALUE_SHORT",
+  "TAR_ABSOLUTE_RE",
+  "TAR_LONG",
+  "TAR_REWRITE_RE",
+  "TRAILER_RE",
+  "UNINSTALL_RE",
+  "UNREADABLE_PATH_RE",
+  "UNREAD_WORD_RE",
+  "VAR_RE",
+  "WATCHDOG_SECONDS",
+  "WHOLE_TREE_RE",
+  "WRAPPERS",
+  "WRAPPER_OPERANDS",
+  "WRAPPER_OPTS",
+  "WRAPPER_WORDS",
+  "WatchdogExpired",
+  "_DEADLINE",
+  "_PATH_DIRS",
+  "_SUBSTITUTED",
+  "__all__",
+  "_aiops_names",
+  "_aiops_protected",
+  "_ambiguous_option",
+  "_archive_file",
+  "_archive_members",
+  "_arm_watchdog",
+  "_awk_inplace",
+  "_awk_inplace_value",
+  "_block",
+  "_braces",
+  "_check_bash",
+  "_check_bash_bounded",
+  "_check_command",
+  "_checkout_index_args",
+  "_code_paths",
+  "_contains_protected",
+  "_deadline",
+  "_deletes_branches",
+  "_dest_guarded",
+  "_dev_proc_target",
+  "_device",
+  "_dir_rel",
+  "_disarm_watchdog",
+  "_download_targets",
+  "_dynamic_engine_call",
+  "_exact_operand",
+  "_expand",
+  "_extract_dirs",
+  "_find_deletes",
+  "_find_exec_commands",
+  "_find_hits_aiops",
+  "_find_hits_protected",
+  "_find_name_filters",
+  "_find_negated",
+  "_find_only_empty_dirs",
+  "_find_roots",
+  "_fnmatch",
+  "_fold_newline_run",
+  "_force_resets_branch",
+  "_git_bounded",
+  "_git_changed",
+  "_git_commit_pathspecs",
+  "_git_config_env_keys",
+  "_git_config_outside",
+  "_git_config_write",
+  "_git_config_writes_signing",
+  "_git_dir_unread",
+  "_git_env",
+  "_git_flags",
+  "_git_operands",
+  "_git_paths",
+  "_git_sub",
+  "_git_top",
+  "_glob_reach",
+  "_glob_states",
+  "_glob_tokens",
+  "_head_target",
+  "_hits_main_ref",
+  "_holds_toolchain",
+  "_human_only",
+  "_in_git_dir",
+  "_in_plugin",
+  "_incoming_archive",
+  "_incoming_git",
+  "_incoming_head",
+  "_incoming_problem",
+  "_incoming_revert",
+  "_index_path",
+  "_is_path",
+  "_judge_targets",
+  "_listed_commits",
+  "_ln_symbolic",
+  "_long_is",
+  "_long_opts",
+  "_main_commits",
+  "_main_ref_write",
+  "_main_refs",
+  "_main_target_directory",
+  "_moves_head",
+  "_nested_command",
+  "_norm_git_config",
+  "_norm_tar",
+  "_opens_fd_from_file",
+  "_patch_check",
+  "_path_capped",
+  "_pathspec_file",
+  "_pathspec_magic",
+  "_plugin_engine_sh",
+  "_plumbing_targets",
+  "_prefix_dir",
+  "_protected_files_under",
+  "_realpath",
+  "_ref_destinations",
+  "_ref_move",
+  "_ref_writes",
+  "_refspecs_unseen",
+  "_rel",
+  "_resolved",
+  "_rewrites_tree_from_rev",
+  "_rsync_operands",
+  "_scaffold_elsewhere",
+  "_secret_template",
+  "_sed_inplace",
+  "_segment_write",
+  "_short",
+  "_short_flags",
+  "_strip_count",
+  "_strip_prefix",
+  "_substituted",
+  "_tar_absolute_members",
+  "_target_directory",
+  "_toolchain_path",
+  "_tracked_under",
+  "_tree_write_problem",
+  "_unexpanded_problem",
+  "_union",
+  "_update_refs",
+  "_via_links_all",
+  "_watchdog_message",
+  "_worktree_branch",
+  "_writable_path_dirs",
+  "_write_safety_problem",
+  "active_dir",
+  "bisect",
+  "check_artifact",
+  "check_bash",
+  "check_edit",
+  "config",
+  "contextvars",
+  "current_branch",
+  "delete_targets",
+  "errors",
+  "evaluate",
+  "flatten_substitutions",
+  "fnmatch",
+  "fnmatchcase",
+  "gate",
+  "git",
+  "glob_hit",
+  "glob_hit_ci",
+  "globs",
+  "initialized",
+  "join_tokens",
+  "lock",
+  "lock_procedure",
+  "os",
+  "phrase",
+  "posixpath",
+  "proc_cwd_text",
+  "project_root",
+  "re",
+  "scoped_segments",
+  "secret_scan",
+  "segments",
+  "shlex",
+  "signal",
+  "simulate",
+  "subprocess",
+  "threading",
+  "time",
+  "tokenize",
+  "write_targets"
+ ],
+ "definitions": [
+  {
+   "names": [
+    "ARTIFACT_RE"
+   ],
+   "sha256": "75e26bb341299441d5b252102d2e0f62ab38f90230723edfb19410d8b7893426",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "GUARDED_RE"
+   ],
+   "sha256": "7b1725916953d3292835f0dbc1a9480185bdc52ac45faa71939be5e6030fe34b",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "INTENT_TREE_RE"
+   ],
+   "sha256": "898213c4f039abb73b008ff9f8c1de1703c680d4d37faae4f1862cd6fdcb0b14",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "INTENT_DIR_RE"
+   ],
+   "sha256": "d925f7e174729109c2e01c2b10d32181258a72f9fce72ae2427b910abd96b59e",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "_aiops_protected"
+   ],
+   "sha256": "9dfaa889c606a619caa4e35044173862afcaea738b1f5de8aa5467323de958d9",
+   "uses": [
+    "GUARDED_RE",
+    "INTENT_TREE_RE"
+   ]
+  },
+  {
+   "names": [
+    "_in_git_dir"
+   ],
+   "sha256": "d90c73c5d1260b6f87b5264cd1f62ae70d1fe3399bdd8b14c4d03b741a23aae3",
+   "uses": []
+  },
+  {
+   "names": [
+    "_block"
+   ],
+   "sha256": "f572ca531bd05235fb99960162518f716138746ddce0b7006a010ee76bd91a6e",
+   "uses": []
+  },
+  {
+   "names": [
+    "lock_procedure"
+   ],
+   "sha256": "1a5686e5cc8bc6c93944060be9a900c9f6493e88a49189f48696eeafdbaad49c",
+   "uses": [
+    "phrase"
+   ]
+  },
+  {
+   "names": [
+    "PATH_BYTES"
+   ],
+   "sha256": "9899f6b6da04eb88da767a4f9b0a19554da0a82bb604f200745c7af7bf8696ec",
+   "uses": []
+  },
+  {
+   "names": [
+    "PATH_LIMIT"
+   ],
+   "sha256": "10150065a0ae6ea55384c84b1a3fc824863f73a9dc5a909becd96d30334d975c",
+   "uses": [
+    "PATH_BYTES"
+   ]
+  },
+  {
+   "names": [
+    "_path_capped"
+   ],
+   "sha256": "e779f14c3999de52d9940e40eb314beaf628ad04a7197b9deee402322710431f",
+   "uses": [
+    "PATH_BYTES",
+    "PATH_LIMIT",
+    "errors",
+    "os"
+   ]
+  },
+  {
+   "names": [
+    "_realpath"
+   ],
+   "sha256": "01a0ec5bc88fb1d31afdd3d61eb5c1f8b36ece12a94d53335614b7f401b12598",
+   "uses": [
+    "_path_capped",
+    "os"
+   ]
+  },
+  {
+   "names": [
+    "_resolved"
+   ],
+   "sha256": "7d721ae20eaf3e60d54f7ad5d14428a4e09641fd66b826c571d833e573dddf79",
+   "uses": [
+    "Path",
+    "_path_capped"
+   ]
+  },
+  {
+   "names": [
+    "_rel"
+   ],
+   "sha256": "11c579a075ae94ab55c9c91c15dfc93bab98a371a28a0adc316d507f5fdb56f4",
+   "uses": [
+    "Path",
+    "_resolved"
+   ]
+  },
+  {
+   "names": [
+    "simulate"
+   ],
+   "sha256": "6faaeb59d6c13643cd2dd97ff9cc097f619436906cf107a41c189250250c2002",
+   "uses": []
+  },
+  {
+   "names": [
+    "check_edit"
+   ],
+   "sha256": "3a83f0384ce2c293d36f85707cd69a9ffa00ca2cc9c77dbde3fd095e952855c2",
+   "uses": [
+    "ARTIFACT_RE",
+    "GUARDED_RE",
+    "INTENT_DIR_RE",
+    "INTENT_TREE_RE",
+    "_block",
+    "_in_plugin",
+    "_rel",
+    "check_artifact",
+    "glob_hit",
+    "globs",
+    "initialized",
+    "lock",
+    "lock_procedure",
+    "project_root",
+    "simulate"
+   ]
+  },
+  {
+   "names": [
+    "check_artifact"
+   ],
+   "sha256": "d107323df7aed2da2e49bb5e7d7d7ab80ddb50614c28598fd4c2faaa54ca7811",
+   "uses": [
+    "A",
+    "SCHEMAS",
+    "_block",
+    "gate",
+    "phrase"
+   ]
+  },
+  {
+   "names": [
+    "PREFIXES"
+   ],
+   "sha256": "7ebe771dfa4977eb4d245617fa8964258c4fae9921c80a10193b686992077dea",
+   "uses": []
+  },
+  {
+   "names": [
+    "ALL_TARGETS"
+   ],
+   "sha256": "c595eee91b12e956b6061542597e0c37585ac87ff0ad83d8dc8f8305d63fb9a0",
+   "uses": []
+  },
+  {
+   "names": [
+    "DEST_TARGET"
+   ],
+   "sha256": "5bba09f7e44086e1272877f49eb240f148038d9445427758242c0b4dbfc2ec74",
+   "uses": []
+  },
+  {
+   "names": [
+    "INPLACE"
+   ],
+   "sha256": "19275b1d80af25356eebfc499665fc41e17127dbda90c4689243138b9370e852",
+   "uses": []
+  },
+  {
+   "names": [
+    "PKG"
+   ],
+   "sha256": "a68642643a159a774440a1d0a1d62f53d85ddeb6e2d90842c0f81d1304d0476f",
+   "uses": []
+  },
+  {
+   "names": [
+    "GIT_LOCKED"
+   ],
+   "sha256": "0f5869ff9d2d1eb571af03ef73f2ef0ce6261587b0e2f1e11e235363ee328835",
+   "uses": []
+  },
+  {
+   "names": [
+    "GIT_MAIN_FORBIDDEN"
+   ],
+   "sha256": "c1e52ac8a83f2eb17da7f6bdbe4b43f5d3b53807b50286ddf52b2828a2bb2d21",
+   "uses": []
+  },
+  {
+   "names": [
+    "GIT_TREE_WRITERS"
+   ],
+   "sha256": "ce8587baa64b7d69a03e787790e8cf675479b2a672a5602f859ad3988d5e5523",
+   "uses": []
+  },
+  {
+   "names": [
+    "MAKE_WRITERS"
+   ],
+   "sha256": "de13743162cc82c871b6a8ef044d2171b948f87a3a8a872d482b08717e8f1e2b",
+   "uses": []
+  },
+  {
+   "names": [
+    "HUMAN_SUBS"
+   ],
+   "sha256": "edadb0b9903e4ccb11820b03139b9ad19de71afda7bb72a5f745f14417e2548f",
+   "uses": []
+  },
+  {
+   "names": [
+    "WRAPPER_WORDS"
+   ],
+   "sha256": "52cb8a4390b9396dd6da014788af005c9861726abf23ea90e578c4df06852184",
+   "uses": []
+  },
+  {
+   "names": [
+    "WRAPPERS"
+   ],
+   "sha256": "8545f20b6781e947a7627cc8cfe34c42b839162111e438e16ec50871add48a2e",
+   "uses": []
+  },
+  {
+   "names": [
+    "SHELLS_RE"
+   ],
+   "sha256": "db4d03b832b9a33284324592c2b443fb7612e73d57b082766d0ab034903a90b2",
+   "uses": []
+  },
+  {
+   "names": [
+    "SHELL_C"
+   ],
+   "sha256": "1c2122b352ed02322513347854e36134fee42c5dbc420f6b29d59ce9fb86d9ce",
+   "uses": [
+    "SHELLS_RE"
+   ]
+  },
+  {
+   "names": [
+    "CMD_POS"
+   ],
+   "sha256": "831d40f69c57a445caa3d2b52838cf10b89d857a3e7728ed65022021f5d0eb69",
+   "uses": [
+    "SHELL_C",
+    "WRAPPERS"
+   ]
+  },
+  {
+   "names": [
+    "SHELL_FED_RE"
+   ],
+   "sha256": "3d7074dce6f924b1ab0c2526781fadecc6d70ec8fe4e5bae76c876dbae5b2e01",
+   "uses": [
+    "SHELLS_RE",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "HUMAN_WORD_RE"
+   ],
+   "sha256": "6b438f0421544c70b9d871a960431fd2b59ac7c1bf82c5ce34287fab38f69ffe",
+   "uses": [
+    "HUMAN_SUBS",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "ENGINE_RES"
+   ],
+   "sha256": "ba5a2ccc561b51ab68704f36511207a1bd183acff45a296ca0d0610c161bc72d",
+   "uses": [
+    "CMD_POS",
+    "HUMAN_SUBS",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "SHELL_PREFIX"
+   ],
+   "sha256": "9454e60bc4bcfa169b629495e37292d9df662097f6597bc5d51f1b5ed4f83f43",
+   "uses": [
+    "SHELLS_RE"
+   ]
+  },
+  {
+   "names": [
+    "ENGINE_SH_RE"
+   ],
+   "sha256": "ade0218bd2a6597c5675932406df00ed309342c8258cd6fa225adb31a9fa25c0",
+   "uses": [
+    "CMD_POS",
+    "SHELL_PREFIX",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "ENGINE_EVENTS"
+   ],
+   "sha256": "1691b2d8be3e74c9c9d72fc24f7035676944fc230b75892b1f99cabfbe465f3b",
+   "uses": []
+  },
+  {
+   "names": [
+    "ENGINE_EVENT_RE"
+   ],
+   "sha256": "cc160c037fd68c22cf67aed3ae8f34f3629e9558151de7bc2c4055721bbd735f",
+   "uses": [
+    "CMD_POS",
+    "ENGINE_EVENTS",
+    "SHELL_PREFIX",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "DIR_ELSEWHERE_RE"
+   ],
+   "sha256": "496777e2ded5b5df65233b9164ee955d31edef8e8ee0eb62febff75b0012599b",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "DIR_CMD_RE"
+   ],
+   "sha256": "5e189475fe17cf2347357f5d40e13f6e7f7ff21197c1ddf4b2b098cd979158d7",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "CD_OPTION_RE"
+   ],
+   "sha256": "7733f0e64642af7fc13e939a0e99c45c140c4a7382fc615a8b5dbf6e98e01d5e",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "SHELL_RUN_RE"
+   ],
+   "sha256": "38755be6ebac80c1a035a541371dbd62ea8bd5bb0b615fd4f344e374658a6483",
+   "uses": [
+    "CMD_POS",
+    "SHELLS_RE",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "PLUGIN_DIR_RE"
+   ],
+   "sha256": "c9d05456f7eda826ee3e7dee7bbea2e8131b7aa1aaca27df82e8f399565a617d",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "UNREADABLE_PATH_RE"
+   ],
+   "sha256": "45c09cc1f509d388e5ba72c4283130c17445d4b367f764954cdb266931f7c374",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "TRAILER_RE"
+   ],
+   "sha256": "fb0ce6178b9a8d7488d2810325f319469023bbabee63c08e19315972a25d8a43",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "FORMAT_TRAILER_RE"
+   ],
+   "sha256": "a157175a1ebe78f777132336144c75179611be56c265b7817c69d47b3cbaf97b",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "MARKERS"
+   ],
+   "sha256": "7d62c0139cb16cd3eb2d0e4888563063edcdd28b2ccded523266e1c69a5ebb58",
+   "uses": []
+  },
+  {
+   "names": [
+    "ENV_RES"
+   ],
+   "sha256": "06a51b36a1ba5f3db3f54960756c6fe3c42c2f4c702157f8be5ab6b075026b16",
+   "uses": [
+    "MARKERS",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "SHELLS"
+   ],
+   "sha256": "c1561d3ca9d93a229a81035d290fb396a569719a50bbe0a0cfc0e04f07e2dbe1",
+   "uses": []
+  },
+  {
+   "names": [
+    "ENGINE_MENTIONS"
+   ],
+   "sha256": "286a6b0abaa1265689fe90b938eec900044b943aa5de1b9d312bb38a84fd588e",
+   "uses": []
+  },
+  {
+   "names": [
+    "ENGINE_MENTIONS_LIMIT"
+   ],
+   "sha256": "e8cc826c751c5f1eae1bed5b3f782e77b12d1270625aa850c7e4fe0f34f4ad72",
+   "uses": [
+    "ENGINE_MENTIONS"
+   ]
+  },
+  {
+   "names": [
+    "_plugin_engine_sh"
+   ],
+   "sha256": "391cf7f6051cb36bc4040abaa2c9a2b3b96f20049c0a8627b5757ebd69d4d41c",
+   "uses": [
+    "CD_OPTION_RE",
+    "DIR_CMD_RE",
+    "DIR_ELSEWHERE_RE",
+    "ENGINE_EVENT_RE",
+    "ENGINE_MENTIONS",
+    "ENGINE_MENTIONS_LIMIT",
+    "ENGINE_SH_RE",
+    "PATH_BYTES",
+    "PATH_LIMIT",
+    "PLUGIN_DIR_RE",
+    "PLUGIN_ROOT",
+    "Path",
+    "SHELL_RUN_RE",
+    "UNREADABLE_PATH_RE",
+    "_deadline",
+    "_resolved",
+    "bisect",
+    "errors",
+    "fnmatch",
+    "os",
+    "re",
+    "secret_scan"
+   ]
+  },
+  {
+   "names": [
+    "_dynamic_engine_call"
+   ],
+   "sha256": "26f863cb5dda9366ff94250a5b40aa39cee50c12dc6c86ae634c29d2050aaf78",
+   "uses": [
+    "HUMAN_SUBS",
+    "HUMAN_WORD_RE",
+    "Path",
+    "SHELLS",
+    "SHELL_FED_RE",
+    "WRAPPER_WORDS",
+    "re",
+    "segments",
+    "tokenize"
+   ]
+  },
+  {
+   "names": [
+    "PARALLEL_VALUE_OPTS"
+   ],
+   "sha256": "996092176b577508fd8c12962be6c70b32b490236fcc8500608f8961da348e07",
+   "uses": []
+  },
+  {
+   "names": [
+    "_nested_command"
+   ],
+   "sha256": "2a889129d4ae25959fd717ab48eff7715c16a7d6214190d1f0cc219192d72363",
+   "uses": [
+    "PARALLEL_VALUE_OPTS",
+    "Path",
+    "SHELLS",
+    "re",
+    "shlex"
+   ]
+  },
+  {
+   "names": [
+    "WRAPPER_OPTS"
+   ],
+   "sha256": "4fc1d3ab1d379ab8ce70eb15679059996d3397442a9556f46a87725885d12cab",
+   "uses": []
+  },
+  {
+   "names": [
+    "WRAPPER_OPERANDS"
+   ],
+   "sha256": "a631ee3740a9f04e60b087bd9e6e95930784122821cc12d684fa68b4e5d16d84",
+   "uses": []
+  },
+  {
+   "names": [
+    "_strip_prefix"
+   ],
+   "sha256": "033de6e5188d2190e7708759d56dee1d7be4bef915f176b5f44259bb3f2675e9",
+   "uses": [
+    "PREFIXES",
+    "Path",
+    "WRAPPER_OPERANDS",
+    "WRAPPER_OPTS",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "GIT_CONFIG_ENV_RE"
+   ],
+   "sha256": "544071b61d7712eb3b3a5d6e305fc08dce16e5c35ee11d90da6164c46f9da32a",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "GIT_CONFIG_VARS_RE"
+   ],
+   "sha256": "1fe5ff1743c779047798ce346c91a83b210c400a90ca44ba86021d7347a0962f",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "GIT_CONFIG_LONG"
+   ],
+   "sha256": "16846fcd0b00f8d73cdd78ef575fc4c207ab385b509b7ba7ead2de8c737d459a",
+   "uses": []
+  },
+  {
+   "names": [
+    "_norm_git_config"
+   ],
+   "sha256": "f901f0e9554ef7a49761b6a4cead8b89fa6bb5858ef45d9a5b16e46cac13d213",
+   "uses": [
+    "GIT_CONFIG_LONG",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "_git_config_outside"
+   ],
+   "sha256": "2a054e8f4187c5c69b398146c0e32d7e30acb72bafdb609cf9ee0a50add88f82",
+   "uses": [
+    "Path",
+    "_rel",
+    "_toolchain_path",
+    "os"
+   ]
+  },
+  {
+   "names": [
+    "_holds_toolchain"
+   ],
+   "sha256": "e6a1640c9b4323ab7b955e7b04b45620d5a87f0530453c4298edd86c06836c9f",
+   "uses": [
+    "PLUGIN_ROOT",
+    "Path",
+    "_realpath",
+    "_writable_path_dirs",
+    "os"
+   ]
+  },
+  {
+   "names": [
+    "CLONE_VALUE_OPTS"
+   ],
+   "sha256": "238445dc6ef9cd57ac2c24143b3753eed24d07761965b7ff875f6613341e47bf",
+   "uses": []
+  },
+  {
+   "names": [
+    "write_targets"
+   ],
+   "sha256": "342559f524709ba591174de7ddc2fb0cdf78c4912424e00dc8060462288cb3f9",
+   "uses": [
+    "ALL_TARGETS",
+    "CLONE_VALUE_OPTS",
+    "DEST_TARGET",
+    "FIND_ACTIONS",
+    "HOME_VAR_RE",
+    "INPLACE",
+    "Path",
+    "_awk_inplace",
+    "_download_targets",
+    "_main_target_directory",
+    "_sed_inplace",
+    "_target_directory",
+    "_union",
+    "os",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "_download_targets"
+   ],
+   "sha256": "0d451a0620a804dfaf8fefab7cf494fd7217382f444a71880f9f7fe6f21a2bd7",
+   "uses": [
+    "posixpath",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "FIND_ACTIONS"
+   ],
+   "sha256": "e9afea7b88be2a8110fc884f057f7b087c96c5d897a0691acb4349586c4f9cc5",
+   "uses": []
+  },
+  {
+   "names": [
+    "TARGET_DIR_CLUSTERS"
+   ],
+   "sha256": "c1fac5ae0e4a986775b133d56cd66cc4818a16cf6e089fd015c02a57aa7b2b96",
+   "uses": []
+  },
+  {
+   "names": [
+    "TARGET_DIR_CLUSTER_RE"
+   ],
+   "sha256": "b3527b8644f096d5de4ba92d78c54ed434547d8a39aaca0a280aa1a0e453abd0",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "TARGET_DIR_VALUE_SHORT"
+   ],
+   "sha256": "37cb7306011a62690e17409744929da3e78467e6437a486634fe053f585b6a27",
+   "uses": []
+  },
+  {
+   "names": [
+    "TARGET_DIR_VALUE_LONG"
+   ],
+   "sha256": "5d1b9aac6850d3c4a8f224dc90d3ab4bf14817e70e2389f72e1d5c15c23aaacd",
+   "uses": []
+  },
+  {
+   "names": [
+    "_target_directory"
+   ],
+   "sha256": "2db5a7f2e29bba66d8932fff4140004d7bb08176c32aa524612453f1d4276db9",
+   "uses": [
+    "TARGET_DIR_CLUSTERS",
+    "TARGET_DIR_CLUSTER_RE",
+    "TARGET_DIR_VALUE_LONG",
+    "TARGET_DIR_VALUE_SHORT",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "_main_target_directory"
+   ],
+   "sha256": "9472056256e469dcab779c1e1ce76b3ff64cccac1c0bf3f7886f51f02e4d2f5c",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "_union"
+   ],
+   "sha256": "ea3abc2065ce5a22e9c603c901765e13aad23f0d865b57639a75d90dc50cd8da",
+   "uses": []
+  },
+  {
+   "names": [
+    "AWK_INPLACE_VALUES"
+   ],
+   "sha256": "3728b1ce14225bf76eff49d8839273029493397b5df3fd78b24dff61bcf52130",
+   "uses": []
+  },
+  {
+   "names": [
+    "_awk_inplace_value"
+   ],
+   "sha256": "a4f349f0f9c495c38f3714c872b4785e5fed1130a8e572d85dc5e4eab5d686ee",
+   "uses": [
+    "AWK_INPLACE_VALUES"
+   ]
+  },
+  {
+   "names": [
+    "_awk_inplace"
+   ],
+   "sha256": "0b5038a7e82a4db558900f716cbde777dc0d1030a95cad35e69b2a7de03a4c69",
+   "uses": [
+    "_awk_inplace_value",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "GIT_COMMIT_VALUE_OPTS"
+   ],
+   "sha256": "74a1c18a7dba658e138269c34e2ac480b5e51a2be25bf9ae1381225e174087e3",
+   "uses": []
+  },
+  {
+   "names": [
+    "_git_commit_pathspecs"
+   ],
+   "sha256": "6b72c80638619a8f10999e9cabffb76ff1fa8d91a8e35c5bd9d7eb5c9e43d9ed",
+   "uses": [
+    "GIT_COMMIT_VALUE_OPTS",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "_git_sub"
+   ],
+   "sha256": "5b5a1cf4d3d757c1306003705bb711b4231094e5b898fa72e71ab5545a6dcc8a",
+   "uses": [
+    "Path",
+    "_long_opts"
+   ]
+  },
+  {
+   "names": [
+    "_git_config_env_keys"
+   ],
+   "sha256": "4c7be61321e51aaf3da793cf6b2aa2a1fdf16fc5dc70374e14671b2f595c5400",
+   "uses": []
+  },
+  {
+   "names": [
+    "GIT_LONG_OPTS"
+   ],
+   "sha256": "cce69f0b1fdfcd64c68f5a9ceca4054068edf0a502139c6ccc78555d6ba91022",
+   "uses": []
+  },
+  {
+   "names": [
+    "GIT_INPUT_OPTS"
+   ],
+   "sha256": "806a9f9b7fa6a8155c63818cabf46c020706ae4a196cbeafeae57e22ebaf1d0d",
+   "uses": []
+  },
+  {
+   "names": [
+    "GIT_SHORT_VALUES"
+   ],
+   "sha256": "aaf2e199f9cba038cea514bd9c9455f80ee7b5f3c6af006aa58a3dfd5f3ea538",
+   "uses": []
+  },
+  {
+   "names": [
+    "_long_opts"
+   ],
+   "sha256": "0ce58d94aec6fdf3a528b0d12f7181256ee6f6fc67c7eea6dd38779cbb0bff45",
+   "uses": [
+    "GIT_INPUT_OPTS",
+    "GIT_LONG_OPTS",
+    "GIT_SHORT_VALUES"
+   ]
+  },
+  {
+   "names": [
+    "_ambiguous_option"
+   ],
+   "sha256": "8443e4e03f8456a4744974ee58d36ac889e841c5abc9d04ea8d4046d30f29af7",
+   "uses": [
+    "PLUMBING",
+    "_block",
+    "_long_opts"
+   ]
+  },
+  {
+   "names": [
+    "PATHSPEC_FILE_SUBS"
+   ],
+   "sha256": "53445907c0b959ed355016015d9391286fe9371d8132ceeb596a8bf0ad34c67e",
+   "uses": []
+  },
+  {
+   "names": [
+    "_pathspec_file"
+   ],
+   "sha256": "d06d0b4dc1fb92dea9df2db2804fb211000e6609ae086aa4a70133735a2fcaf3",
+   "uses": [
+    "GIT_LONG_OPTS",
+    "GIT_SHORT_VALUES",
+    "PATHSPEC_FILE_SUBS",
+    "_block"
+   ]
+  },
+  {
+   "names": [
+    "_code_paths"
+   ],
+   "sha256": "5bc2349e582fb24ed4f7ffabbf8dd5544adffb7a5d3fc25eaec6fa1ce3bfd952",
+   "uses": [
+    "glob_hit",
+    "globs"
+   ]
+  },
+  {
+   "names": [
+    "_git_changed"
+   ],
+   "sha256": "ee4efd0cd7e61b6c0a641d4de2bae5342b23c7cb7cfeea56505e998732258946",
+   "uses": [
+    "git"
+   ]
+  },
+  {
+   "names": [
+    "SCAFFOLD_RE"
+   ],
+   "sha256": "9a15cb3ba244a986fd8f3e2c4a0be151dfc412a91e9f4d3fdd32052d4a1b9ba1",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "UNINSTALL_RE"
+   ],
+   "sha256": "63bf06fae60299d73bb4f5e19ebb3559ef11f4f6c181133dd109304f64eb7d91",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "RELOCATE_RE"
+   ],
+   "sha256": "edda909d62e4ec7dd67fb7163152ca1373de77bbb1f326ddef3fb38a68b8a84e",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "_scaffold_elsewhere"
+   ],
+   "sha256": "23458d848bbbdad84747ad0f951ba8c69defe00ce200abd70c681589c92260ef",
+   "uses": [
+    "RELOCATE_RE",
+    "SCAFFOLD_RE",
+    "_block",
+    "os",
+    "project_root"
+   ]
+  },
+  {
+   "names": [
+    "SPACE_RUN_RE"
+   ],
+   "sha256": "09e01d2a2efac1ce3d737ac592fcb9f74ad674a89a2d1735306d02efcd55ccec",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "_fold_newline_run"
+   ],
+   "sha256": "13cd901565b6f5efcf4abcbe7cd73b3e0f5867ac1bb1cde98cbde5bf2d4e3d47",
+   "uses": []
+  },
+  {
+   "names": [
+    "MAX_COMMAND_BYTES"
+   ],
+   "sha256": "7e8c31d3c5163d1c84182413458c2eeaf76970fff556b9ed8a7c62d941704ff2",
+   "uses": []
+  },
+  {
+   "names": [
+    "_DEADLINE"
+   ],
+   "sha256": "6178dea49b17d4c9039efcbbaf8d1f3188b0337678e2f706188981323138f2ab",
+   "uses": [
+    "contextvars"
+   ]
+  },
+  {
+   "names": [
+    "_deadline"
+   ],
+   "sha256": "62cb4ede1f4cef67cbe5232495963eab77e8f233dac867d4ac73e2d9e14ea860",
+   "uses": [
+    "_DEADLINE"
+   ]
+  },
+  {
+   "names": [
+    "WATCHDOG_SECONDS"
+   ],
+   "sha256": "77162bced4fc0f81f9974b083bafecf392218e2aab628556be8fca9281b9669c",
+   "uses": []
+  },
+  {
+   "names": [
+    "WatchdogExpired"
+   ],
+   "sha256": "87416f810141582763aa3c37e580a6aeef1320fce4e3b3af671abfbb60ab1e94",
+   "uses": []
+  },
+  {
+   "names": [
+    "_watchdog_message"
+   ],
+   "sha256": "0cef74cd0c2a7c13be3278d1cdc5cf636a667bb382b45422d54f62feda91727d",
+   "uses": [
+    "WATCHDOG_SECONDS",
+    "_block",
+    "secret_scan"
+   ]
+  },
+  {
+   "names": [
+    "_arm_watchdog"
+   ],
+   "sha256": "988cc5517f856dfed3b360a292e9617b7780825e603241be8be99e6726c582cf",
+   "uses": [
+    "WATCHDOG_SECONDS",
+    "WatchdogExpired",
+    "signal",
+    "threading",
+    "time"
+   ]
+  },
+  {
+   "names": [
+    "_disarm_watchdog"
+   ],
+   "sha256": "1c435d4a6d39b523c678426f37fc35037bdc8cf1961a61c029a48b3086621d91",
+   "uses": [
+    "signal",
+    "time"
+   ]
+  },
+  {
+   "names": [
+    "check_bash"
+   ],
+   "sha256": "61d78a1ee8e331617c146055644f240d0d439791571a6ec8b41bf9e36104f3c5",
+   "uses": [
+    "WatchdogExpired",
+    "_arm_watchdog",
+    "_check_bash_bounded",
+    "_disarm_watchdog",
+    "_watchdog_message"
+   ]
+  },
+  {
+   "names": [
+    "_check_bash_bounded"
+   ],
+   "sha256": "53cce68c2cc989ef9ca5e38845ff549c26cbe678e86446680e2cf4ec49e44606",
+   "uses": [
+    "MAX_COMMAND_BYTES",
+    "_DEADLINE",
+    "_PATH_DIRS",
+    "_SUBSTITUTED",
+    "_block",
+    "_check_bash",
+    "_short",
+    "errors",
+    "secret_scan"
+   ]
+  },
+  {
+   "names": [
+    "_check_bash"
+   ],
+   "sha256": "bd250c385550131e83b301d3e10fe27e583bb1f2ddc317616d3882aa37f4c887",
+   "uses": [
+    "ENGINE_RES",
+    "Path",
+    "SPACE_RUN_RE",
+    "_check_command",
+    "_dynamic_engine_call",
+    "_fold_newline_run",
+    "_human_only",
+    "_plugin_engine_sh",
+    "_scaffold_elsewhere",
+    "config",
+    "current_branch",
+    "initialized",
+    "lock",
+    "proc_cwd_text",
+    "project_root",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "_human_only"
+   ],
+   "sha256": "1b64becf3bee2a1d23ee80bbc256ca2ae4cbe3e6a9d3ec23a5e0183c43c6327f",
+   "uses": [
+    "ENV_RES",
+    "FORMAT_TRAILER_RE",
+    "TRAILER_RE",
+    "UNINSTALL_RE",
+    "_block",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "PWD_RE"
+   ],
+   "sha256": "75af52c4d8983911894ab7d601efdea2703b13bbeae125b89e81c611b698cfc1",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "GLOB_CHARS"
+   ],
+   "sha256": "3c4e6b5d025f8e1207943a67f072b88553c3a3b8be36b3ba2c80a507c572da32",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "BRACE_RE"
+   ],
+   "sha256": "ef0b986710d8cd2d71f6eac579352dd7ae3bc8df8d5a59962228e033390cf4df",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "ASSIGN_RE"
+   ],
+   "sha256": "6d80a2417971ff7ccb21b1265fab87180c6cdfea2bfe3912f17d4566c0fc6b18",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "VAR_RE"
+   ],
+   "sha256": "0b28773fa5a65328fa8e10b6f716a6c1e90c3e49c5975e8409fffdd78deaf210",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "DECLARERS"
+   ],
+   "sha256": "cce1276ca3169538e9a0c527c11a003652f9d3da2144971ba26f9d17471e7209",
+   "uses": []
+  },
+  {
+   "names": [
+    "BRACE_LIMIT"
+   ],
+   "sha256": "a58535a8d289f7eb6d2cda2c01db0a746d2a718f4248a7a30934c09c770e5351",
+   "uses": [
+    "secret_scan"
+   ]
+  },
+  {
+   "names": [
+    "_braces"
+   ],
+   "sha256": "8924c944706e4b1d40e7e8186264ffbd5c696b5d1a1461b0c9bb4ef828212279",
+   "uses": [
+    "BRACE_LIMIT",
+    "BRACE_RE",
+    "errors",
+    "secret_scan"
+   ]
+  },
+  {
+   "names": [
+    "HOME_VAR_RE"
+   ],
+   "sha256": "80af536fdff8a2881d489c9fb5321e7f062a5da7ae3a5a1d1c50c27512e52e30",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "_expand"
+   ],
+   "sha256": "99a264bf1014d10e5eb8dde0d85127f3327f298534b7510a9a662c2218ee8015",
+   "uses": [
+    "GLOB_CHARS",
+    "HOME_VAR_RE",
+    "PWD_RE",
+    "Path",
+    "_braces",
+    "_deadline",
+    "os",
+    "secret_scan"
+   ]
+  },
+  {
+   "names": [
+    "_find_hits_aiops"
+   ],
+   "sha256": "8d91fc53bc584a5cc23fbc63dd54e24a22899565eadc53e6ade27f50a2be576e",
+   "uses": [
+    "FIND_ACTIONS",
+    "FIND_TESTS",
+    "FIND_TESTS_LIMIT",
+    "_aiops_protected",
+    "_deadline",
+    "_find_only_empty_dirs",
+    "_fnmatch",
+    "_rel",
+    "_resolved",
+    "errors",
+    "secret_scan"
+   ]
+  },
+  {
+   "names": [
+    "FIND_TESTS"
+   ],
+   "sha256": "7b4da8fe8ca49ce7f6123b29a2c8a89845a833bb51bb54456df351198880b10e",
+   "uses": []
+  },
+  {
+   "names": [
+    "FIND_TESTS_LIMIT"
+   ],
+   "sha256": "14f1dac2c60bc2cb34934dff016e6dbd6151333f7d547f78dd5c9185a9d840f3",
+   "uses": [
+    "FIND_TESTS"
+   ]
+  },
+  {
+   "names": [
+    "_fnmatch"
+   ],
+   "sha256": "33003506ca36c7e8d43d70b6fdef2199061839271a259f91ee7c4c32cabe8cb4",
+   "uses": [
+    "fnmatchcase"
+   ]
+  },
+  {
+   "names": [
+    "PATCH_PATH_RE"
+   ],
+   "sha256": "433593826389cefc9018eb2560b8c302c3adb1e85f17ca0d7543acddb224c3be",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "PATCH_VALUE_OPTS"
+   ],
+   "sha256": "c26d7f1c01b8de92ae212eefe7da74ac663109a408ed1a1f3b126a8b7d950ca6",
+   "uses": []
+  },
+  {
+   "names": [
+    "AM_CONTROL"
+   ],
+   "sha256": "2de8a31010730c3dd8d260ae8eaa983425014e9d5f68600b6b316e7d8fe07557",
+   "uses": []
+  },
+  {
+   "names": [
+    "PATCH_BYTES"
+   ],
+   "sha256": "36e5e6e24d894547ff769fd846151a20cfd9d5cb2b4fa25cb8509bb499799070",
+   "uses": []
+  },
+  {
+   "names": [
+    "PATCH_LIMIT"
+   ],
+   "sha256": "3d5ebcd542577b0b8009b5e3fd276b48ec5db2ab74219fa49bd92649e67a5d83",
+   "uses": []
+  },
+  {
+   "names": [
+    "PATCH_PATH_LIMIT"
+   ],
+   "sha256": "f6f6462420b879935794aa0915961354be2ac8b305acb73fd50ff41d6687a2e3",
+   "uses": []
+  },
+  {
+   "names": [
+    "PATCH_VALUES"
+   ],
+   "sha256": "88aa2e468ea6659e87c795394fa63b30b9492ad1acad51cba7c75eea12f51c43",
+   "uses": []
+  },
+  {
+   "names": [
+    "PATCH_VALUES_LIMIT"
+   ],
+   "sha256": "a3a0854beec3562d672c354d3b856c5ab10a967eeb55e493e854182d446ed9ae",
+   "uses": [
+    "PATCH_VALUES"
+   ]
+  },
+  {
+   "names": [
+    "_patch_check"
+   ],
+   "sha256": "b0b8605bc3a534caeaeed464f2fa38acfdf3cdda1454072a794cf439a51d9400",
+   "uses": [
+    "AM_CONTROL",
+    "PATCH_BYTES",
+    "PATCH_LIMIT",
+    "PATCH_PATH_LIMIT",
+    "PATCH_PATH_RE",
+    "PATCH_VALUES",
+    "PATCH_VALUES_LIMIT",
+    "PATCH_VALUE_OPTS",
+    "PATH_BYTES",
+    "PATH_LIMIT",
+    "Path",
+    "_aiops_protected",
+    "_deadline",
+    "_rel",
+    "errors",
+    "os",
+    "re",
+    "secret_scan"
+   ]
+  },
+  {
+   "names": [
+    "_extract_dirs"
+   ],
+   "sha256": "4c5e14fb4e9519ed408a775ead1a6bc363ae4eabb3545ce112770142318bfe1e",
+   "uses": [
+    "_norm_tar",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "INCOMING_GUARDED_RE"
+   ],
+   "sha256": "dbdb07fbb1e2625924108069dd2bc44de47b85a77908d6471ba65d04bb87cae3",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "_incoming_problem"
+   ],
+   "sha256": "3914583c9dfc0e1be1f8914263bc08d962467044a0c6fa041f4ac4cb0f077a34",
+   "uses": [
+    "INCOMING_GUARDED_RE",
+    "glob_hit_ci",
+    "globs",
+    "posixpath"
+   ]
+  },
+  {
+   "names": [
+    "_archive_file"
+   ],
+   "sha256": "e9afc9c7940f4adc4b84146e49e7385a83a7ad78a686828ebd12b883eaa01d83",
+   "uses": []
+  },
+  {
+   "names": [
+    "_archive_members"
+   ],
+   "sha256": "838b67992a55ca311ea0bcd0b6514ad088797bfd10154c99b23cf29b6ff62093",
+   "uses": [
+    "posixpath"
+   ]
+  },
+  {
+   "names": [
+    "TAR_REWRITE_RE"
+   ],
+   "sha256": "f3a0e9b6dc2f1cd04bc6a142e58452ec7f4bdf95d84c062c6c1a24f3f7276d1e",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "TAR_LONG"
+   ],
+   "sha256": "87e21ab7e456a932a0fa880f81ceb8e3cd3d8ccd5c94363903d951ef81cdc8aa",
+   "uses": []
+  },
+  {
+   "names": [
+    "_norm_tar"
+   ],
+   "sha256": "ae65fb4e9670d222dcb486961d6b20acfbe90cb25ca8a4fe2cbf5a369c0b58bd",
+   "uses": [
+    "TAR_LONG"
+   ]
+  },
+  {
+   "names": [
+    "_strip_count"
+   ],
+   "sha256": "b2397f6e7ce6ec2693dc791af8ba21a03d11505e328a5eb1535ba34f35462cca",
+   "uses": []
+  },
+  {
+   "names": [
+    "_dest_guarded"
+   ],
+   "sha256": "60869354c2b590eb550b8c46b04c9278b18654143a6a9b58e1472d6f87f81598",
+   "uses": [
+    "globs"
+   ]
+  },
+  {
+   "names": [
+    "TAR_ABSOLUTE_RE"
+   ],
+   "sha256": "cd04b0279c35c5c1650e33c5301ca2c22a98f2501815391f944262ebc73a7992",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "_tar_absolute_members"
+   ],
+   "sha256": "c2ad3ba3e73b0b384eb6f56b1cc5326ea7680e5835cc6cf87a357d398798d7c1",
+   "uses": [
+    "Path",
+    "TAR_ABSOLUTE_RE",
+    "_archive_file",
+    "_archive_members",
+    "_extract_dirs",
+    "_norm_tar",
+    "_strip_count",
+    "_via_links_all",
+    "os"
+   ]
+  },
+  {
+   "names": [
+    "_incoming_archive"
+   ],
+   "sha256": "14a541c21f56ab4794185c28fa4d67f787a24b03093bb1eb23d324a6869c4884",
+   "uses": [
+    "Path",
+    "TAR_REWRITE_RE",
+    "_archive_file",
+    "_archive_members",
+    "_dest_guarded",
+    "_extract_dirs",
+    "_incoming_problem",
+    "_norm_tar",
+    "_realpath",
+    "_rel",
+    "_strip_count",
+    "_via_links_all",
+    "os",
+    "posixpath"
+   ]
+  },
+  {
+   "names": [
+    "GIT_VALUE_OPTS"
+   ],
+   "sha256": "0596a32e0d9829b18a10a1b7ef112955b1575f66768e83c2e725547dbd1541e7",
+   "uses": []
+  },
+  {
+   "names": [
+    "_git_operands"
+   ],
+   "sha256": "413536a70ac29e6f7d5c603c93f9d8844b3c41fdfd1d03838365c42a2375ff43",
+   "uses": [
+    "GIT_VALUE_OPTS"
+   ]
+  },
+  {
+   "names": [
+    "_git_paths"
+   ],
+   "sha256": "4372f41b82e037aad00d8e458dedc2151ca50b4aeb975dac3ea0bd11ced955ec",
+   "uses": [
+    "git"
+   ]
+  },
+  {
+   "names": [
+    "GIT_RUNS_KEYS"
+   ],
+   "sha256": "cb7695553501fb70000a5281643c38669a00b6aa80a1e8d748ccce841ca2624f",
+   "uses": []
+  },
+  {
+   "names": [
+    "GIT_RUNS_RE"
+   ],
+   "sha256": "73443895cbc51a6fa54589daa572d8cf80dd8a8d53d56e5e003c40666637daeb",
+   "uses": [
+    "GIT_RUNS_KEYS",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "SAFE_READ_COMMANDS"
+   ],
+   "sha256": "8aa1527d482f6680c231de83fea1221cb7fd6f82058717b99d2410fd9ffb1200",
+   "uses": []
+  },
+  {
+   "names": [
+    "GIT_READONLY_SUBS"
+   ],
+   "sha256": "4715d399000bc097f6712971537ff3f945aa349525b977e77e353835b6b42708",
+   "uses": []
+  },
+  {
+   "names": [
+    "HEAD_MOVERS"
+   ],
+   "sha256": "f0b6ffc7370f056632c0a2a34b2c80966de9025cc051c0f50457d0d5dc63b866",
+   "uses": []
+  },
+  {
+   "names": [
+    "EMPTY_TREE"
+   ],
+   "sha256": "4e0d7b759d10b76f7adccc5f5173c58bb6fc5ec2ba62f0b24014b281b477d6ed",
+   "uses": []
+  },
+  {
+   "names": [
+    "NEW_BRANCH_OPTS"
+   ],
+   "sha256": "64bce50b56a01f72d347254b23ad8ffbc054f227ad22ac141bcc39f61bd4e282",
+   "uses": []
+  },
+  {
+   "names": [
+    "REFS_DELETED"
+   ],
+   "sha256": "e89a906ff92b58bb94d763b486dff657c4b8f86425879a36a659a1d5d1138964",
+   "uses": []
+  },
+  {
+   "names": [
+    "_main_refs"
+   ],
+   "sha256": "e022484dbc7bd4a0fd11c0711aadde3e5a6e758055ed23aa49b99e07fdbe3c92",
+   "uses": [
+    "config"
+   ]
+  },
+  {
+   "names": [
+    "_main_commits"
+   ],
+   "sha256": "47d8f6e8d028b89314aaa51767c4f1e19a44ac18c87d57cd243978da8c0c857b",
+   "uses": [
+    "_git_bounded",
+    "config"
+   ]
+  },
+  {
+   "names": [
+    "REPLACE_REFS"
+   ],
+   "sha256": "9114594a002e60790745966599a122b032598ca4ce3d733c7092e78d80c8c863",
+   "uses": []
+  },
+  {
+   "names": [
+    "BRANCH_LIST_OPTS"
+   ],
+   "sha256": "e692673ed9bf5b9a506562523a44c84a8317af0461592641130d22bd773e54ba",
+   "uses": []
+  },
+  {
+   "names": [
+    "_hits_main_ref"
+   ],
+   "sha256": "a8aa3008598f66a913a43ea328c25dbe2f97b7683b885a8e3eaaff1fcc64bd19",
+   "uses": [
+    "REPLACE_REFS",
+    "config",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "_git_flags"
+   ],
+   "sha256": "b55d52145b54e5bf5bc1acf87172f629569e4e1311cb928829d3ac280e3c4b31",
+   "uses": []
+  },
+  {
+   "names": [
+    "_long_is"
+   ],
+   "sha256": "beebb05a91665fe23e9eccaa40495893bb62912dcb4d77a3b2864c00ae01cd52",
+   "uses": []
+  },
+  {
+   "names": [
+    "_worktree_branch"
+   ],
+   "sha256": "c1320ed1c9049e2b86feeafa918dc8df2c201738781a41287e77295877e0f36c",
+   "uses": [
+    "_git_operands",
+    "_long_is",
+    "os"
+   ]
+  },
+  {
+   "names": [
+    "_ref_destinations"
+   ],
+   "sha256": "b022a27a23d899a178664c71d1054c18f3c4ee73667c1c69e00f326265038e17",
+   "uses": [
+    "BRANCH_LIST_OPTS",
+    "NEW_BRANCH_OPTS",
+    "_git_flags",
+    "_git_operands",
+    "_long_is",
+    "_worktree_branch",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "REMOTE_REFSPEC_KEY_RE"
+   ],
+   "sha256": "5c53ccbc8f296cce35e928ad53ae12930f0405c4b4bd7d1b68beb470ddafe371",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "REF_WRITERS"
+   ],
+   "sha256": "9bae969fc29242e57a7782fc11116b8f38691c19e5ff23ae267c26fee3b612e7",
+   "uses": []
+  },
+  {
+   "names": [
+    "_refspecs_unseen"
+   ],
+   "sha256": "af906aad3900a96d28e93907271fc9165f36267bed03ebea44f1e5027db9a079",
+   "uses": [
+    "REF_WRITERS",
+    "REMOTE_REFSPEC_KEY_RE",
+    "_git_config_write",
+    "_long_is",
+    "_norm_git_config",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "FALSE_WORDS"
+   ],
+   "sha256": "2279fbcddeae4f6a342e7a7df2256229c912b653d57ec934507ae6014a8c9506",
+   "uses": []
+  },
+  {
+   "names": [
+    "CONFIG_ENV_UNREAD_RE"
+   ],
+   "sha256": "377ead718b317e72250a26ae4e89d2edcec8e972a7a44504b12375f3e137238c",
+   "uses": [
+    "GIT_RUNS_KEYS",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "_update_refs"
+   ],
+   "sha256": "2fb36c035c5e7e641fd69d973b6191c2250ae1c289a3bec6208395bdd3c52522",
+   "uses": [
+    "FALSE_WORDS",
+    "_long_is"
+   ]
+  },
+  {
+   "names": [
+    "_main_ref_write"
+   ],
+   "sha256": "6bf60b598eb6e5639c3054088d826fa23bcd250aefc95897fcc794447037656d",
+   "uses": [
+    "_git_flags",
+    "_git_operands",
+    "_hits_main_ref",
+    "_ref_destinations",
+    "_refspecs_unseen",
+    "_worktree_branch",
+    "config",
+    "current_branch"
+   ]
+  },
+  {
+   "names": [
+    "_deletes_branches"
+   ],
+   "sha256": "780c564d47a79d418d71c8c75d2786485a32b251e8327d7c92bdef7b2ad07a33",
+   "uses": [
+    "config",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "_is_path"
+   ],
+   "sha256": "66843e0ac9e5baa0540a3c47a2a8577337eccf697191fdc90d82320335412b64",
+   "uses": [
+    "Path",
+    "_git_bounded",
+    "_rel",
+    "os"
+   ]
+  },
+  {
+   "names": [
+    "_head_target"
+   ],
+   "sha256": "dc3239650c2f0a40fb408b3970f6456ff5bd641751af344164de5cd1efc5d3d6",
+   "uses": [
+    "EMPTY_TREE",
+    "NEW_BRANCH_OPTS",
+    "_git_bounded",
+    "_git_operands",
+    "_is_path"
+   ]
+  },
+  {
+   "names": [
+    "FORCE_CREATE_OPTS"
+   ],
+   "sha256": "0ae5545e84477b4dad434c7c169cce6234417ef2a8c7763db5022572b56388cc",
+   "uses": []
+  },
+  {
+   "names": [
+    "_force_resets_branch"
+   ],
+   "sha256": "0192bc8e38e71cd649e5df33294eee9201d0eb8afa41f5e8aaba2e18a5e70dd2",
+   "uses": [
+    "FORCE_CREATE_OPTS",
+    "_git_bounded",
+    "_git_operands"
+   ]
+  },
+  {
+   "names": [
+    "_listed_commits"
+   ],
+   "sha256": "87c90f8a2f00921ea830249a837ad673b6b097c11eb23e186a8ca5bb7dcba6e7",
+   "uses": []
+  },
+  {
+   "names": [
+    "_incoming_revert"
+   ],
+   "sha256": "15a423dcb4294169a2e69aca363c3d9d9eb59480d30c7a896dacd4e39b1919ac",
+   "uses": [
+    "_git_bounded",
+    "_git_operands",
+    "_incoming_problem",
+    "_listed_commits"
+   ]
+  },
+  {
+   "names": [
+    "_ref_move"
+   ],
+   "sha256": "f3be40e9798a68265ac19cfa9be88da2bc84d1e64c74f9d43eb1646450e3e6b4",
+   "uses": [
+    "_git_bounded",
+    "_git_operands"
+   ]
+  },
+  {
+   "names": [
+    "_ref_writes"
+   ],
+   "sha256": "4c583c5b45468cc6c78da722cdb0e52ad4cd2bf5254889009768fa8750058d1c",
+   "uses": [
+    "_git_operands"
+   ]
+  },
+  {
+   "names": [
+    "_moves_head"
+   ],
+   "sha256": "5692da9ddc629bf0fba936ff05e77ed1e3a4e99385c1fd372b3242209dcb46c0",
+   "uses": [
+    "_ref_move"
+   ]
+  },
+  {
+   "names": [
+    "_incoming_head"
+   ],
+   "sha256": "e31ef1bde6d23cd6beeca92a5422018bc8dde45bd79e0380fa990609ad26602b",
+   "uses": [
+    "EMPTY_TREE",
+    "REFS_DELETED",
+    "_force_resets_branch",
+    "_git_bounded",
+    "_head_target",
+    "_incoming_problem",
+    "_incoming_revert",
+    "_main_commits",
+    "_main_refs",
+    "_ref_move",
+    "_ref_writes"
+   ]
+  },
+  {
+   "names": [
+    "_incoming_git"
+   ],
+   "sha256": "0369664c612d4ecba829d5eed79cd6ec5158f663e03293533e3f6796bd956b7b",
+   "uses": [
+    "HEAD_MOVERS",
+    "_git_bounded",
+    "_git_operands",
+    "_git_paths",
+    "_incoming_head",
+    "_incoming_problem",
+    "_listed_commits",
+    "_main_commits",
+    "_main_refs",
+    "config",
+    "git"
+   ]
+  },
+  {
+   "names": [
+    "SIGNING_CONFIG_RE"
+   ],
+   "sha256": "7433ab36549dbbaa212ab7e18b32dbc4b1506f763724dc2f0ed2f3de00630225",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "GIT_CONFIG_READS"
+   ],
+   "sha256": "b0c863288d0650ff5bacfe572fd108552edeb64f8ab965d9e691e1d2011b949c",
+   "uses": []
+  },
+  {
+   "names": [
+    "GIT_CONFIG_WRITES"
+   ],
+   "sha256": "e14eaeea5171a8d5f9e5c06b260d9adca505dd9c2d3bd278c20e650621755aa7",
+   "uses": []
+  },
+  {
+   "names": [
+    "GIT_CONFIG_VALUE_OPTS"
+   ],
+   "sha256": "17fb718e2b58f27233cbd901860eae917db68878933671a0e5cc2c6ab1542227",
+   "uses": []
+  },
+  {
+   "names": [
+    "GIT_CONFIG_SUB_WRITES"
+   ],
+   "sha256": "f558c118c6cde1dd9283f012c30c914b717b3e7445e55bdb3c3f1bdfddd81b9b",
+   "uses": []
+  },
+  {
+   "names": [
+    "_git_config_write"
+   ],
+   "sha256": "9fad34a1e99ebf2d5b1a35caf921591d2873465f3aa8cb7141c46cc7d95098e8",
+   "uses": [
+    "GIT_CONFIG_READS",
+    "GIT_CONFIG_SUB_WRITES",
+    "GIT_CONFIG_VALUE_OPTS",
+    "GIT_CONFIG_WRITES"
+   ]
+  },
+  {
+   "names": [
+    "_git_config_writes_signing"
+   ],
+   "sha256": "f9bb6066173d2eb4fa6afc2d3b86cc65af9b739bd9f3b4edacf9abebff7bfe93",
+   "uses": [
+    "SIGNING_CONFIG_RE",
+    "_git_config_write",
+    "_in_git_dir",
+    "_rel"
+   ]
+  },
+  {
+   "names": [
+    "_secret_template"
+   ],
+   "sha256": "4cd213b4f63ce7fb6d0e7b3792963cf24073451311ffd7aabf4efe061f672261",
+   "uses": []
+  },
+  {
+   "names": [
+    "_SUBSTITUTED"
+   ],
+   "sha256": "9d3b9be726379e55d77e6f76bd85dd35f549a7e5c22521a3d89833e7caff30f6",
+   "uses": [
+    "contextvars"
+   ]
+  },
+  {
+   "names": [
+    "SUBSTITUTED_CALL_BYTES"
+   ],
+   "sha256": "df4228309f0fe6685af0cc3d4d6c57f2df3d7cc7da9b7a662402a8c76d6117a3",
+   "uses": []
+  },
+  {
+   "names": [
+    "SUBSTITUTED_CALL_LIMIT"
+   ],
+   "sha256": "7d52adbc7076394ae68c79548e135b54e533adbc0177472f1b86eba663cee0c9",
+   "uses": []
+  },
+  {
+   "names": [
+    "_PATH_DIRS"
+   ],
+   "sha256": "acbf191085365d0efe10714c174257e53a16bcb2cc70252cc8a9ddf8d94496c9",
+   "uses": [
+    "contextvars"
+   ]
+  },
+  {
+   "names": [
+    "_writable_path_dirs"
+   ],
+   "sha256": "0888c9dec72b8f567151d427e292109cdd583cb5bb8b166d5203775a250784a6",
+   "uses": [
+    "_PATH_DIRS",
+    "_realpath",
+    "os"
+   ]
+  },
+  {
+   "names": [
+    "_toolchain_path"
+   ],
+   "sha256": "3b1e59019d79aaa9a9511a80bafcb62426af0d5f3e7585072d9b0148628b2303",
+   "uses": [
+    "Path",
+    "_realpath",
+    "_writable_path_dirs",
+    "glob_hit",
+    "globs"
+   ]
+  },
+  {
+   "names": [
+    "WHOLE_TREE_RE"
+   ],
+   "sha256": "c4426c85c5738c8243d3bc85614a436f1695aa0cd1d8f77a724c95f214166c9e",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "_rewrites_tree_from_rev"
+   ],
+   "sha256": "8af8a43ce7114dac8a461acf64aa7e144056a854298683fa63bb0926ed7547b9",
+   "uses": [
+    "WHOLE_TREE_RE"
+   ]
+  },
+  {
+   "names": [
+    "_in_plugin"
+   ],
+   "sha256": "1dac2509148519b428e7f45413a26079dbdd54b937f598b613a6e600323ec5ff",
+   "uses": [
+    "PLUGIN_ROOT",
+    "Path",
+    "_resolved"
+   ]
+  },
+  {
+   "names": [
+    "_write_safety_problem"
+   ],
+   "sha256": "da807c9a791bac392031e571bc17d4a4a0effcd973560017a48c32c19bfb136e",
+   "uses": [
+    "Path",
+    "_block",
+    "_holds_toolchain",
+    "_in_plugin",
+    "_rel",
+    "_secret_template",
+    "_toolchain_path",
+    "glob_hit_ci",
+    "globs"
+   ]
+  },
+  {
+   "names": [
+    "DELETERS"
+   ],
+   "sha256": "ee40c72d0148383a92b6f6d6a16498b3fd68ea5e29eda1a4d08a530b6dca8884",
+   "uses": []
+  },
+  {
+   "names": [
+    "FIND_FILTERS"
+   ],
+   "sha256": "fc9bf9974227ef3011a6ed101cf16dc5ec0cffd7519878149cc1324d3ee95ea4",
+   "uses": []
+  },
+  {
+   "names": [
+    "delete_targets"
+   ],
+   "sha256": "bed0c12990437d41ece8a2468df1972f1b05f04b2815065ab2ee3ad787f0cdeb",
+   "uses": [
+    "DELETERS",
+    "Path",
+    "_find_deletes",
+    "_find_name_filters",
+    "_find_negated",
+    "_find_only_empty_dirs",
+    "_find_roots",
+    "_main_target_directory",
+    "_rsync_operands",
+    "_target_directory",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "RSYNC_VALUE_OPTS"
+   ],
+   "sha256": "916e1e749267e22c93fade79ec0447382a9b528055e2c304262c80d2f6e4c876",
+   "uses": []
+  },
+  {
+   "names": [
+    "_rsync_operands"
+   ],
+   "sha256": "13d75a846abe6094b0457cf9bd5f40216b466d34d6370c55262b6005db6c669e",
+   "uses": [
+    "RSYNC_VALUE_OPTS"
+   ]
+  },
+  {
+   "names": [
+    "FIND_DELETING"
+   ],
+   "sha256": "8d0b2ac99be152826d2f03f71e978b28f5b6df3d2d7d89139e0eac39e3a68932",
+   "uses": []
+  },
+  {
+   "names": [
+    "_find_roots"
+   ],
+   "sha256": "0cdf368f04657de85d279d7d9ef1185164590c54350b1d782ec360ed7c7303a9",
+   "uses": []
+  },
+  {
+   "names": [
+    "FIND_NEGATIONS"
+   ],
+   "sha256": "f5a8bca82678ef1c1f404d9d3db926f59e84986b6dc6d7519a51c608b33bd524",
+   "uses": []
+  },
+  {
+   "names": [
+    "_find_exec_commands"
+   ],
+   "sha256": "06e45eaccc5813119a7570867e853fcc452f085a8e35168d33ce65e501ddce54",
+   "uses": [
+    "_strip_prefix"
+   ]
+  },
+  {
+   "names": [
+    "_find_deletes"
+   ],
+   "sha256": "e63e04bf8a40beebb39972d297986a607c272a63384729f48f86542cd2fc6129",
+   "uses": [
+    "FIND_DELETING",
+    "Path",
+    "SHELLS",
+    "_find_exec_commands"
+   ]
+  },
+  {
+   "names": [
+    "_find_negated"
+   ],
+   "sha256": "9d6987c4bd7a53ceca9cb3cccd0de69c3d4a01087b5fd4bc12a3b08ddd06bd3b",
+   "uses": []
+  },
+  {
+   "names": [
+    "_find_only_empty_dirs"
+   ],
+   "sha256": "2d8a7b89d385a5b1ef6a87ca4dbf373b2c3d78d365893669711ea46d035f9f60",
+   "uses": [
+    "_find_exec_commands",
+    "_find_negated"
+   ]
+  },
+  {
+   "names": [
+    "_find_name_filters"
+   ],
+   "sha256": "c39573850c5f407beb6841637a9331173cfacba857ccc3f56503f40f4d7f71a7",
+   "uses": [
+    "FIND_TESTS",
+    "FIND_TESTS_LIMIT",
+    "errors"
+   ]
+  },
+  {
+   "names": [
+    "GIT_FAILED"
+   ],
+   "sha256": "a190fb96b8f0be17973e803860b3a56dad7f8e954cc5604b59063f8ef0b253d5",
+   "uses": []
+  },
+  {
+   "names": [
+    "PATHSPEC_ENV"
+   ],
+   "sha256": "42a6327502a27c7b42036f7c187873876e2a56a5b2e4ad84b9e9dd1cdbc1cbdf",
+   "uses": []
+  },
+  {
+   "names": [
+    "_git_env"
+   ],
+   "sha256": "764f8fd48d1d12af455579d66ea399a8807515e3cec8920a4ec0663ed8a50309",
+   "uses": [
+    "PATHSPEC_ENV",
+    "os"
+   ]
+  },
+  {
+   "names": [
+    "_git_bounded"
+   ],
+   "sha256": "a4c1449ccee0333638c72e4b9f513ed1f6ad271104efe40142e03056fb7d913b",
+   "uses": [
+    "GIT",
+    "GIT_FAILED",
+    "_deadline",
+    "_git_env",
+    "errors",
+    "secret_scan",
+    "subprocess"
+   ]
+  },
+  {
+   "names": [
+    "_protected_files_under"
+   ],
+   "sha256": "5d15cd6d5fbd29c713728b933fe139cbcc83618eaf5f57a6c3910506e4a7aeeb",
+   "uses": [
+    "GLOB_CHARS",
+    "ICASE",
+    "Path",
+    "_deadline",
+    "_git_bounded",
+    "_secret_template",
+    "glob_hit_ci",
+    "globs",
+    "os",
+    "re",
+    "secret_scan"
+   ]
+  },
+  {
+   "names": [
+    "_find_hits_protected"
+   ],
+   "sha256": "542cedc7ef0feeadc55dca56168e23aa4308e5b00e5ad4af6c9c5877d6347c3c",
+   "uses": [
+    "Path",
+    "_deadline",
+    "_find_deletes",
+    "_find_name_filters",
+    "_find_negated",
+    "_find_roots",
+    "_fnmatch",
+    "_protected_files_under",
+    "_rel",
+    "secret_scan"
+   ]
+  },
+  {
+   "names": [
+    "_via_links_all"
+   ],
+   "sha256": "569f498598136ec73fc6511261710566c0218c56148a8f0511db66ed0db938db",
+   "uses": [
+    "Path",
+    "os"
+   ]
+  },
+  {
+   "names": [
+    "_dir_rel"
+   ],
+   "sha256": "a9eeca76ba2b94dc1f6a913e02fc97c49a6daf3b5a02efd8f603b2e16d35e0ab",
+   "uses": [
+    "Path",
+    "_realpath",
+    "os"
+   ]
+  },
+  {
+   "names": [
+    "SUBSTITUTED_LIMIT"
+   ],
+   "sha256": "0c71521f4c325135995df4e87b54d28344111ad747cd90563d078cf54b840efa",
+   "uses": [
+    "MAX_COMMAND_BYTES"
+   ]
+  },
+  {
+   "names": [
+    "PATHSPEC_MAGIC_RE"
+   ],
+   "sha256": "a76116340e7ef29d90bdad585abda218e5bfb5d25b9047e1e0902371f11de118",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "LS_FILES_CHUNK"
+   ],
+   "sha256": "c1fc881fdb4dbdc116da0fdf4b323ca3564c6a4ae0081e86cead3a0b5a3b91d9",
+   "uses": [
+    "secret_scan"
+   ]
+  },
+  {
+   "names": [
+    "ICASE"
+   ],
+   "sha256": "b4b1150c933a8a4267885559f9f8cf24f19c85fa2b29defc852a4fcb1090c9d1",
+   "uses": []
+  },
+  {
+   "names": [
+    "LS_FILES_BYTES"
+   ],
+   "sha256": "9855c1a2f877a2df29e1d4157d0b1f8fcca07748670e89d135db35dd0bfb6096",
+   "uses": []
+  },
+  {
+   "names": [
+    "_tracked_under"
+   ],
+   "sha256": "30f2cad71baefa4f3ef0495a19a1a2972bcd7d1dd056555270a2c97f7ca7dbb5",
+   "uses": [
+    "ICASE",
+    "LS_FILES_BYTES",
+    "LS_FILES_CHUNK",
+    "PATHSPEC_MAGIC_RE",
+    "_git_bounded"
+   ]
+  },
+  {
+   "names": [
+    "_contains_protected"
+   ],
+   "sha256": "2f1a0a876237e904c9842f3d3cbc68d46a7c499d2769c6ac3b8ab9b49b39a447",
+   "uses": [
+    "ICASE",
+    "_dir_rel",
+    "_git_bounded",
+    "_secret_template",
+    "glob_hit_ci",
+    "globs"
+   ]
+  },
+  {
+   "names": [
+    "PLUMBING"
+   ],
+   "sha256": "fa9d811d2d480e38cf5ee62d4b578e6c3ef196aa2a621870107e57025d17d9e0",
+   "uses": []
+  },
+  {
+   "names": [
+    "_short_flags"
+   ],
+   "sha256": "13ee1e605be1c0bfe144d0c6ecaf71ec4f81179c67e7f213b1652550e00963a1",
+   "uses": []
+  },
+  {
+   "names": [
+    "_git_top"
+   ],
+   "sha256": "f885876f216eacc7d291ac56b55fdff4903067710e48617b981d7e72d7bbb2cc",
+   "uses": [
+    "Path",
+    "os"
+   ]
+  },
+  {
+   "names": [
+    "_index_path"
+   ],
+   "sha256": "dac8c374065829fda9d613b24df5df527620a0f403c8bab6b2a94d92980cc380",
+   "uses": [
+    "os"
+   ]
+  },
+  {
+   "names": [
+    "_checkout_index_args"
+   ],
+   "sha256": "84d36958c882e51d4a7116a055ae2fe5d235e8c02ca3b029aad01171d0d9f4f2",
+   "uses": [
+    "_short_flags"
+   ]
+  },
+  {
+   "names": [
+    "_prefix_dir"
+   ],
+   "sha256": "7587e5bab96a5502466946cdae5a5acf8a9cd2e3eb94d4947ea90364671b3f98",
+   "uses": []
+  },
+  {
+   "names": [
+    "_plumbing_targets"
+   ],
+   "sha256": "db131fc0206d4b2f091c6d0cde21af442dd294eac726cb130cc107643e0ec23e",
+   "uses": [
+    "_checkout_index_args",
+    "_index_path",
+    "_short_flags"
+   ]
+  },
+  {
+   "names": [
+    "_substituted"
+   ],
+   "sha256": "04a54337b6a6e4c5afa86c0f96153123e11983fc48c1bc4f657bd2496793f112",
+   "uses": [
+    "_short_flags"
+   ]
+  },
+  {
+   "names": [
+    "_tree_write_problem"
+   ],
+   "sha256": "13931c6070bfbc356acbce5071b526079776fc1c97e929be05c260c076a1a717",
+   "uses": [
+    "_aiops_protected",
+    "_block",
+    "glob_hit_ci",
+    "globs"
+   ]
+  },
+  {
+   "names": [
+    "GLOB_STAR",
+    "GLOB_ANY"
+   ],
+   "sha256": "95b2da8ef825f5b0dc4a8367813c81b74044dd6eb69bc07df790e2cee0e766f4",
+   "uses": []
+  },
+  {
+   "names": [
+    "UNREAD_WORD_RE"
+   ],
+   "sha256": "9b91d3c1848ebcb6b08641f0bedd2ddf107818b81d28b6913ba5005e8437a4c2",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "PATH_WORD_VALUE_OPTS"
+   ],
+   "sha256": "c912bdfae7aacf03745c3b8a4ae62ac5896220d0f7fef328d519a480e1ddcb2e",
+   "uses": []
+  },
+  {
+   "names": [
+    "ARTIFACT_PROBES"
+   ],
+   "sha256": "3de051f2e07f0884e7108c770f8b8b6e6c41acbff55cba4a9daae9e4546b67dd",
+   "uses": []
+  },
+  {
+   "names": [
+    "AIOPS_LISTING_ENTRIES"
+   ],
+   "sha256": "f6b854cfe6077ba9d6ecf2641c1a05b8bf98d013d1e99d7fade8729b29f16098",
+   "uses": []
+  },
+  {
+   "names": [
+    "_glob_tokens"
+   ],
+   "sha256": "227bafd948bed9e059ad4e2321877b391510f006ba3badd77d73bb6b1fcda41f",
+   "uses": [
+    "GLOB_ANY",
+    "GLOB_STAR"
+   ]
+  },
+  {
+   "names": [
+    "_glob_states"
+   ],
+   "sha256": "78cffe77fa0f99918de04c1cf24d3084c268138e0039884144763cb221ce6d06",
+   "uses": [
+    "GLOB_ANY",
+    "GLOB_STAR"
+   ]
+  },
+  {
+   "names": [
+    "_aiops_names"
+   ],
+   "sha256": "74e48540976e526fa627033f78b9704b9a66865ef8d3f8c64d115a5a31f604d1",
+   "uses": [
+    "AIOPS_LISTING_ENTRIES",
+    "Path",
+    "_deadline",
+    "errors",
+    "os",
+    "secret_scan"
+   ]
+  },
+  {
+   "names": [
+    "_glob_reach"
+   ],
+   "sha256": "38a9fed5b989e46710a49514219977795cbd648d67925f71c3e0c049e35d9e15",
+   "uses": [
+    "ARTIFACT_PROBES",
+    "GLOB_ANY",
+    "GLOB_STAR",
+    "_aiops_names",
+    "_aiops_protected",
+    "_deadline",
+    "_git_bounded",
+    "_glob_states",
+    "_glob_tokens",
+    "glob_hit_ci",
+    "globs",
+    "re",
+    "secret_scan"
+   ]
+  },
+  {
+   "names": [
+    "_pathspec_magic"
+   ],
+   "sha256": "7ba0446de28fab2a75cecc62c060a290eb635ea32a9a3c8b2e8ab2627da3f1c3",
+   "uses": []
+  },
+  {
+   "names": [
+    "GIT_READS"
+   ],
+   "sha256": "61d895e087aa94f5e67e93ac8f5367cb627b6c88a50537069850f69800f15cc1",
+   "uses": []
+  },
+  {
+   "names": [
+    "_git_dir_unread"
+   ],
+   "sha256": "0eb731c49203da508629c29d8cce6570e3d26bd4d89289fc80b30c5a9961ff4d",
+   "uses": [
+    "UNREAD_WORD_RE"
+   ]
+  },
+  {
+   "names": [
+    "_unexpanded_problem"
+   ],
+   "sha256": "a48dab763d3bc74540500e975e45ce2bd9c224b56a2e368f64834de0fe9ea9d2",
+   "uses": [
+    "BRACE_RE",
+    "GLOB_CHARS",
+    "UNREAD_WORD_RE",
+    "_block",
+    "_braces",
+    "_deadline",
+    "_glob_reach",
+    "_pathspec_magic",
+    "_rel",
+    "_tree_write_problem",
+    "_via_links_all"
+   ]
+  },
+  {
+   "names": [
+    "DEVICE_RE"
+   ],
+   "sha256": "2f98788b79cd3a176b79261a11d1d4702c248b6b0ee7b9ab4ba4ce0f6ffeaa57",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "_device"
+   ],
+   "sha256": "1736ec6cb28047f4acf040d47d3303b7e09ad5bce77587ce1f8538a8f4b0f5e8",
+   "uses": [
+    "DEVICE_RE"
+   ]
+  },
+  {
+   "names": [
+    "FD_DEVICE_RE"
+   ],
+   "sha256": "a1af56fe471c6b0ed01f7ab7697abcf2e5e429fad343d08f9e160df25ed4053d",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "_dev_proc_target"
+   ],
+   "sha256": "28f29084e909ec9caf2360b879501b338963d02e45d31b8802110613994212c9",
+   "uses": [
+    "FD_DEVICE_RE",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "_opens_fd_from_file"
+   ],
+   "sha256": "9f6642122aaa44b1e215248935e4de27c6af95e83019963a2bf3654b66d4ce77",
+   "uses": [
+    "tokenize"
+   ]
+  },
+  {
+   "names": [
+    "_exact_operand"
+   ],
+   "sha256": "98e174fd9c53b88957f70e2d9d259ae1bfe4a7be7b16a3ef536089652743cc99",
+   "uses": []
+  },
+  {
+   "names": [
+    "_sed_inplace"
+   ],
+   "sha256": "35158266def3df67e45b3b176f0bc4aeb2f6e8e42e0e696aa8c5fd4038fc3c99",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "_ln_symbolic"
+   ],
+   "sha256": "7ae33800b5b92798507126453a5d70aadccd8e810e631685a117bab64216be3d",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "_segment_write"
+   ],
+   "sha256": "e0409db5f4789d0c804d0e0054e82cb07a7015f80d5f28cb88938fb80a7107e7",
+   "uses": [
+    "Path",
+    "_awk_inplace",
+    "_awk_inplace_value",
+    "_device",
+    "_extract_dirs",
+    "_sed_inplace",
+    "delete_targets",
+    "re",
+    "write_targets"
+   ]
+  },
+  {
+   "names": [
+    "_judge_targets"
+   ],
+   "sha256": "044497cafb2250e710237c9144f899953864e671081e59ac4a7dd64bbe98a4cd",
+   "uses": [
+    "_aiops_protected",
+    "_block",
+    "_code_paths",
+    "_deadline",
+    "_dev_proc_target",
+    "_device",
+    "_in_git_dir",
+    "_secret_template",
+    "_write_safety_problem",
+    "glob_hit_ci",
+    "globs",
+    "lock_procedure",
+    "secret_scan"
+   ]
+  },
+  {
+   "names": [
+    "_check_command"
+   ],
+   "sha256": "a4d48d66f5c0f9f065512d6e041955d1faeb8bdb8e75661f213a4867523a47e8",
+   "uses": [
+    "ASSIGN_RE",
+    "BRACE_RE",
+    "CONFIG_ENV_UNREAD_RE",
+    "DECLARERS",
+    "GIT_CONFIG_ENV_RE",
+    "GIT_CONFIG_VARS_RE",
+    "GIT_LOCKED",
+    "GIT_MAIN_FORBIDDEN",
+    "GIT_READONLY_SUBS",
+    "GIT_READS",
+    "GIT_RUNS_RE",
+    "GIT_TREE_WRITERS",
+    "GLOB_CHARS",
+    "HEAD_MOVERS",
+    "MAKE_WRITERS",
+    "MAX_COMMAND_BYTES",
+    "PATH_BYTES",
+    "PATH_LIMIT",
+    "PATH_WORD_VALUE_OPTS",
+    "PKG",
+    "PLUMBING",
+    "PWD_RE",
+    "Path",
+    "REFS_DELETED",
+    "RESET",
+    "SAFE_READ_COMMANDS",
+    "SUBSTITUTED_CALL_BYTES",
+    "SUBSTITUTED_CALL_LIMIT",
+    "SUBSTITUTED_LIMIT",
+    "UNREAD_WORD_RE",
+    "VAR_RE",
+    "_SUBSTITUTED",
+    "_aiops_protected",
+    "_ambiguous_option",
+    "_block",
+    "_checkout_index_args",
+    "_code_paths",
+    "_contains_protected",
+    "_deadline",
+    "_deletes_branches",
+    "_device",
+    "_dir_rel",
+    "_exact_operand",
+    "_expand",
+    "_extract_dirs",
+    "_find_exec_commands",
+    "_find_hits_aiops",
+    "_find_hits_protected",
+    "_find_negated",
+    "_git_changed",
+    "_git_commit_pathspecs",
+    "_git_config_env_keys",
+    "_git_config_outside",
+    "_git_config_writes_signing",
+    "_git_dir_unread",
+    "_git_operands",
+    "_git_sub",
+    "_git_top",
+    "_in_git_dir",
+    "_incoming_archive",
+    "_incoming_git",
+    "_judge_targets",
+    "_ln_symbolic",
+    "_main_ref_write",
+    "_main_target_directory",
+    "_moves_head",
+    "_nested_command",
+    "_norm_git_config",
+    "_opens_fd_from_file",
+    "_patch_check",
+    "_pathspec_file",
+    "_plumbing_targets",
+    "_prefix_dir",
+    "_rel",
+    "_rewrites_tree_from_rev",
+    "_segment_write",
+    "_strip_prefix",
+    "_substituted",
+    "_tar_absolute_members",
+    "_target_directory",
+    "_tracked_under",
+    "_tree_write_problem",
+    "_unexpanded_problem",
+    "_update_refs",
+    "_via_links_all",
+    "_write_safety_problem",
+    "config",
+    "delete_targets",
+    "errors",
+    "flatten_substitutions",
+    "join_tokens",
+    "lock_procedure",
+    "os",
+    "re",
+    "scoped_segments",
+    "secret_scan",
+    "shlex",
+    "tokenize",
+    "write_targets"
+   ]
+  },
+  {
+   "names": [
+    "__all__"
+   ],
+   "sha256": "86d1f9f9719e2d9a1db32214f4cb41133f01f884b5b2a1549cdf4d67707632f2",
+   "uses": []
+  }
+ ]
+}

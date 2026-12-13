@@ -3020,7 +3020,8 @@ class Hygiene(unittest.TestCase):
         import ast
 
         broad = []
-        for name in ("guards.py", "shell.py", "secret_scan.py"):
+        package = sorted(f"guards/{p.name}" for p in (ROOT / "lib" / "sdlc_engine" / "guards").glob("*.py"))  # 0028
+        for name in (*package, "shell.py", "secret_scan.py"):
             for node in ast.walk(ast.parse((ROOT / "lib" / "sdlc_engine" / name).read_text())):
                 if isinstance(node, ast.ExceptHandler):
                     t = node.type
@@ -3034,7 +3035,7 @@ class Hygiene(unittest.TestCase):
         `_resolved`, which refuse a path over 4,096 bytes before resolving it."""
         import ast
 
-        tree = ast.parse((ROOT / "lib" / "sdlc_engine" / "guards.py").read_text())
+        package = sorted((ROOT / "lib" / "sdlc_engine" / "guards").glob("*.py"))  # 0028: guards.py is a package
         bare = []
 
         def visit(node, inside):
@@ -3046,7 +3047,8 @@ class Hygiene(unittest.TestCase):
                         bare.append(child.lineno)
                 visit(child, ok)
 
-        visit(tree, False)
+        for f in package:
+            visit(ast.parse(f.read_text()), False)
         self.assertEqual(bare, [])
 
     ALLOWED_SKIPS = {  # the reason a skip gives: each names a host condition
@@ -3382,6 +3384,59 @@ class InnerLoopUnit(helpers.RepoCase):
             with self.subTest(CLAUDE_PROJECT_DIR=value):
                 self.assertEqual(self.run_main("post-edit-format", "{}", {"CLAUDE_PROJECT_DIR": value}), (2, lint))
                 self.assertEqual(self.run_main("stop-verify", "{}", {"CLAUDE_PROJECT_DIR": value}), (2, red))
+
+
+class Contracts(unittest.TestCase):
+    """0028 R-5 (AC-4): the port contracts in core/contracts.py describe what exists, and no hook path loads them."""
+
+    def test_conformance(self):
+        from sdlc_engine import approvals
+        from sdlc_engine.adapters import claude_code
+        from sdlc_engine.core import contracts
+
+        self.assertIsInstance(claude_code, contracts.AgentAdapter)
+        self.assertIsInstance(approvals, contracts.ForgeAdapter)
+
+        class Recording:
+            def __init__(self):
+                self.seen = []
+
+            def record(self, call, decision):
+                self.seen.append((call, decision))
+
+        sink = Recording()
+        self.assertIsInstance(sink, contracts.AuditSink)
+        call = model.ToolCall("shell", (), "ls", "/r", "/r", "/p", "/h", (), "bash", tool="Bash")
+        sink.record(call, model.Decision(True))
+        self.assertEqual(len(sink.seen), 1)
+
+        class Partial:  # a member missing: not an adapter
+            HOOKS = {}
+
+            def main(self, argv):
+                return 0
+
+        self.assertNotIsInstance(Partial(), contracts.AgentAdapter)
+        self.assertNotIsInstance(object(), contracts.ForgeAdapter)
+        self.assertNotIsInstance(object(), contracts.AuditSink)
+        defined = sorted(n for n, v in vars(contracts).items()
+                         if isinstance(v, type) and v.__module__ == contracts.__name__)  # fmt: skip
+        self.assertEqual(defined, ["AgentAdapter", "AuditSink", "ForgeAdapter"])
+
+    def test_hook_path_imports(self):
+        """The guard hooks' path loads neither typing, nor the gate guard, nor the contracts."""
+        import subprocess
+
+        code = (
+            "import sys; sys.path.insert(0, sys.argv[1])\n"
+            "import sdlc_engine.adapters.claude_code\n"
+            "print(' '.join(sorted(sys.modules)))"
+        )
+        r = subprocess.run([sys.executable, "-I", "-c", code, str(ROOT / "lib")], capture_output=True, text=True)
+        loaded = r.stdout.split()
+        self.assertIn("sdlc_engine.adapters.claude_code", loaded, r.stderr)
+        for heavy in ("typing", "sdlc_engine.guards", "sdlc_engine.core.contracts"):
+            self.assertNotIn(heavy, loaded)
 
 
 if __name__ == "__main__":
