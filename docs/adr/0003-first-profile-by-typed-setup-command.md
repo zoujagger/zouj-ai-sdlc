@@ -3,6 +3,9 @@
 - Status: Accepted
 - Date: 2026-11-10, amended 2026-11-13 (a separate profile phrase replaced by the typed setup command)
 - Deciders: zoujagger (intent 0007 spec gate, and its re-approval after the PR #18 review)
+- Superseded in part by [ADR 0006](0006-two-profiles-and-forge-attested-approvals.md) (0.5.0): `strict` and
+  approval signing are gone; the profiles are `solo` and `team`, and `team` is attested by pull request reviews. The
+  profile-ownership decision below stands.
 
 ## Context
 A profile (`solo`, `team`, `strict`) decides how a human approval is proven, so `.aiops/config.json` is human-owned:

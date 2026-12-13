@@ -15,10 +15,9 @@ installed release with `/plugin list`.
 > diff.
 
 ## The typed setup command
-**You set the profile, by typing it.** Typed as your whole prompt, `/zouj-ai-sdlc:setup solo` (or `team`, or
-`strict`) writes the core scaffold into a repo that has none (missing files only: nothing you have is changed), sets
+**You set the profile, by typing it.** Typed as your whole prompt, `/zouj-ai-sdlc:setup solo` (or `team`) writes the core scaffold into a repo that has none (missing files only: nothing you have is changed), sets
 the repo's first profile, and commits `.aiops/config.json` alone. The reply lists every file it created and the steps
-only you can do (signing, CODEOWNERS, committing the rest).
+only you can do (the team roles, CODEOWNERS, committing the rest).
 
 Claude can't do this for you: a tool call can't author a prompt, and setup run by Claude never changes that file. It
 works once per repo, while the config is untouched and nothing is approved
@@ -26,7 +25,7 @@ works once per repo, while the config is untouched and nothing is approved
 
 Want to look first? Type `/zouj-ai-sdlc:setup` alone: it checks the prerequisites, previews every change and the
 gates, then asks you to type the command. Changing a profile later is a run in your own terminal:
-`sdlc setup --profile solo|team|strict [--dry-run] [--yes]`.
+`sdlc setup --profile solo|team [--dry-run] [--yes]`.
 
 ## In your own terminal
 Inside Claude Code, `sdlc` is on PATH. In your own terminal it isn't, and a few commands are yours alone:
@@ -76,18 +75,19 @@ Profiles change only how a human approval is proven. The workflow and every gate
 
 | Profile | Approval proof | For |
 |---|---|---|
-| `solo` | the typed phrase + an unsigned approval commit | one developer, trying it out |
-| `team` | an SSH-signed commit, a human per signature (passphrase key out of ssh-agent) | most teams |
-| `strict` | an `sk-` key touch per signature, plus CODEOWNERS on `/.aiops/` | regulated or high-risk repos |
+| `solo` | the typed phrase + its approval commit | one developer, trying it out |
+| `team` | the same, plus a pull request review by a member of the gate's role (`team.roles`), read by CI | teams, regulated or high-risk repos |
 
-`team` and `strict` need a signing key: see [approver setup](approver-setup.md). Not sure how far to go? The
-[adoption ladder](adoption.md) goes one step at a time, from the plugin alone to `strict` with the Maintain loop.
+`team` needs each gate's approvers named as GitHub logins: see [approver setup](approver-setup.md). Not sure how far
+to go? The [adoption ladder](adoption.md) goes one step at a time, from the plugin alone to `team` with the Maintain
+loop.
 
 Without `.aiops/`, the plugin's **SDLC gates are dormant** until you run setup or init. Its safety guards are on in
 every repo:
 - secret reads, and environment dumps (`env`, `printenv`, `export -p`, a bare `set`, `ps e`);
-- the human-only engine commands (`sdlc approve|close|unlock|hook|legacy-approvals`, a real `sdlc uninstall`),
-  approval trailers and changes to `CLAUDECODE` (ADR 0004): they may name another repo's gate;
+- the human-only engine commands (`sdlc approve|close|unlock|hook`, a real `sdlc uninstall`), approval trailers and
+  changes to `CLAUDECODE` (ADR 0004): they may name another repo's gate;
+- the agent approving a pull request in the forge (`gh pr review --approve` and the `gh api` forms, G-GATE-08);
 - force-push and history rewrites;
 - production deploys;
 - writes (Edit/Write and shell) to secrets outside the repo, your shell startup files, PATH, global git config and
@@ -101,9 +101,7 @@ Per repo, human-owned:
   - `lock_when_idle` (default true);
   - `commit_approvals`;
   - `main_branch`;
-  - `require_signed_approvals` (default **true**).
-- **`.aiops/config/allowed-signers`** (keys allowed to approve) and **`legacy-approvals`** (pre-signing approvals the
-  audit still accepts).
+  - `team.roles` under `team`: each gate's approvers as GitHub logins ([approver setup](approver-setup.md)).
 - **`.aiops/config/{readonly-exempt,protected-paths,secret-paths,test-paths}`** extend the plugin's `defaults/`.
 - **`SDLC_HOOK_PROFILE=spike`** lifts the read-only lock and `make check` for throwaway exploration. The approval and
   merge gates still hold.
@@ -114,3 +112,16 @@ Per repo, human-owned:
   - add the allow-rules from `.aiops/README.md` to `.claude/settings.json`.
 
   The guards run either way.
+
+## Upgrading to 0.5.0
+0.5.0 has two profiles, `solo` and `team`, and no local signing
+([ADR 0006](adr/0006-two-profiles-and-forge-attested-approvals.md)). After you upgrade the plugin, `sdlc doctor` and
+`sdlc upgrade` list what v0.4.4 left that is no longer read; nothing is removed for you. In a reviewed change:
+- set `profile` to `team` if it says `strict` (until then it reads as `team`, with a warning), or to `solo`;
+- remove `require_signed_approvals` and `approval_key_policy` from `.aiops/config.json`;
+- delete `.aiops/config/allowed-signers` and `.aiops/config/legacy-approvals`;
+- under `team`, fill in `team.roles` with each gate's GitHub logins;
+- give `aiops-gates.yml` `permissions: pull-requests: read` and `GITHUB_TOKEN: ${{ github.token }}` in the audit
+  step's env (`sdlc upgrade` offers the new template).
+
+Approvals already on the target branch keep passing; `sdlc legacy-approvals` is retired.

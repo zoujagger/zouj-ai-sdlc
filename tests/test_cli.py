@@ -923,7 +923,10 @@ class Docs(unittest.TestCase):
     )  # fmt: skip
     SIGNING_RE = re.compile(r"allowed-signers|ssh-keygen|approval_key_policy|require_signed_approvals|\bstrict\b")
     # a line naming the hook profile, or a migration note (0.5.0, v0.4.4), may still say these
-    SIGNING_EXEMPT_RE = re.compile(r"SDLC_HOOK_PROFILE|hook profile|0\.5\.0|v0\.4\.4|strict mode|`--strict`")
+    SIGNING_EXEMPT_RE = re.compile(
+        r"SDLC_HOOK_PROFILE|hook profile|0\.5\.0|v0\.4\.4"
+        r"|strict TDD|strict read-only|\(strict\)|--strict|non-strict|, strict,|strict on purpose"  # plain English
+    )
 
     def r9_files(self):
         """R-9's files: the top-level docs, docs/ (but the ADRs, which keep their history, and the legal texts),
@@ -957,7 +960,12 @@ class Docs(unittest.TestCase):
                 lines = p.read_text().splitlines()
             except UnicodeDecodeError:
                 continue
+            notes = False  # a section whose heading names 0.5.0 is a migration note
             for n, line in enumerate(lines, 1):
+                if line.startswith("#"):
+                    notes = "0.5.0" in line
+                if notes:
+                    continue
                 if self.SIGNING_RE.search(line) and not self.SIGNING_EXEMPT_RE.search(line):
                     found.append(f"{p.relative_to(self.root)}:{n}: {line.strip()[:100]}")
         self.assertEqual(found, [], "\n".join(found))
@@ -1113,7 +1121,7 @@ class Docs(unittest.TestCase):
         self.assertRegex(skill, r"(?i)never.*(type|typing|simulat)")  # the agent doesn't type it
         self.assertNotRegex(skill, r"sdlc setup --profile <profile> --yes")  # the agent never applies a profile
         for rel in ("skills/using-zouj-ai-sdlc/SKILL.md", "skills/configure/SKILL.md", "skills/init/SKILL.md"):
-            self.assertIn("/zouj-ai-sdlc:setup solo|team|strict", self.text(rel), rel)
+            self.assertIn("/zouj-ai-sdlc:setup solo|team", self.text(rel), rel)
 
     def test_no_shipped_file_names_the_phrase(self):
         """0007 S18-S20 (AC-18): the `Setup Profile <name>` phrase is gone from everything that ships, except the
@@ -1140,7 +1148,7 @@ class Docs(unittest.TestCase):
         for part in ("review", "maintain", "deploy", "governance", "issues"):
             self.assertIn(part, setup, part)
         self.assertIn("/zouj-ai-sdlc:setup <profile>", self.text("skills/configure/SKILL.md"))  # the first profile
-        self.assertIn("/zouj-ai-sdlc:setup solo|team|strict", self.text("skills/onboard/SKILL.md"))
+        self.assertIn("/zouj-ai-sdlc:setup solo|team", self.text("skills/onboard/SKILL.md"))
 
     def test_docs_document_where_and_with(self):
         """0007 AC-18, spec R-22: the user docs name `sdlc where`, `--with` and the typed setup command; the ADR and
@@ -1301,7 +1309,7 @@ class Docs(unittest.TestCase):
         for piece in (".aiops/0022-hook-governance-core/", "python3", "3.9", "Read", "Grep", "Glob", "Edit", "Write"):
             self.assertIn(piece, unreleased, piece)
         # 0022 S14 (review round 1): the toolchain and "Safety off" rows name the core; the new limits and causes
-        rows = [ln for ln in arch.splitlines() if ln.startswith("| The agent tampers with the signing toolchain") or ln.startswith("| Safety off")]
+        rows = [ln for ln in arch.splitlines() if ln.startswith("| The agent tampers with the approval toolchain") or ln.startswith("| Safety off")]
         self.assertEqual(len(rows), 2)
         for row in rows:
             self.assertIn("core/rules/files.py", row, row[:60])
@@ -1609,7 +1617,7 @@ class Docs(unittest.TestCase):
                       "read-tree -u", "G-ART-08", "refs/replace", "GIT_NO_REPLACE_OBJECTS"):  # fmt: skip
             self.assertIn(piece, tree, piece)  # 0026 S20 (M-8): writes to main's refs and replace refs are refused
         for piece in ("--config-env", "GIT_CONFIG_COUNT", "branch -m", "stash branch", "worktree add <dir> <main>",
-                      "--update-refs", "deterrent", "signed-approval audit", "base branch"):  # fmt: skip
+                      "--update-refs", "deterrent", "CI audit", "base branch"):  # fmt: skip
             self.assertIn(piece, tree, piece)  # 0026 S29: the forms S27 refuses, and what the guarantee is
         self.assertIn("include.path", tree)  # 0026 S30: R5-1, a route S27 doesn't read
         for piece in ("':!src'", "cd $(", "'\\.aiops/"):

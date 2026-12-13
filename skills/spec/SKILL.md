@@ -20,6 +20,6 @@ Intent: `$ARGUMENTS` (default: active). The state is **read-only**: write only `
 6. **Security & data-leak flags.** Apply `policy-security` and `policy-compliance`. Every endpoint and data flow gets a check for authz/IDOR, cross-tenant access, and leaks through logs, errors, exports, caches and third parties. Each flag reads risk → mitigation → who decides. Set `risk: high` when the triggers apply.
 7. **Validate.** Run `sdlc validate <id>`. Fix every error. A ```mermaid block longer than 12 lines is refused. With more than 5 ACs it warns that the scope may be too large; with more than 8 it refuses the Draft spec (and `approve` with it): consolidate the outcomes, or go back to the human about splitting the intent.
 8. **Stop at the gate.** Present: the ACs, the schema and API summary with their `[AC-N]` tags, the diagram if there is one, the **flags needing a decision**, open questions, and the risk. Then:
-   > Review `.aiops/NNNN-slug/spec.md`. Resolve the flags above, or type **`Spec Approved NNNN`** (or, if signing needs your passphrase, run the printed `/usr/bin/python3 -I <plugin>/bin/sdlc approve NNNN spec` command in your terminal) to move to PLAN.
+   > Review `.aiops/NNNN-slug/spec.md`. Resolve the flags above, or type **`Spec Approved NNNN`** (or run `/usr/bin/python3 -I <plugin>/bin/sdlc approve NNNN spec` in your own terminal; under `team`, a role member then reviews the pull request) to move to PLAN.
 
    For `risk: high`, say that the tech lead should review before approval. **Don't start planning until the gate opens.**

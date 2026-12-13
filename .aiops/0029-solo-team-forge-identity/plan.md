@@ -186,7 +186,7 @@ The plan prints it and waits.
     `tests/test_rules.py`'s registry sync fails until the rule is listed. The corpus test
     (`tests/test_core_parity.py`) runs unchanged.
   - Covers: AC-5, AC-7 (no drift)
-- [ ] **S7**: Docs, ADR, skills, templates and evals.
+- [x] **S7**: Docs, ADR, skills, templates and evals.
   - Files (modify):
     - the top-level docs: `README.md`, `COMMANDS-QUICK-REF.md`, `CLAUDE.md`, `REVIEW.md`, `TROUBLESHOOTING.md`,
       `SECURITY.md`;
@@ -275,3 +275,7 @@ The plan prints it and waits.
 | 2026-12-13 | S5 | This repo's own config (`{"approval_key_policy": "any"}`, no profile) and its two signer files are left for the human's terminal step at the end of S5 | `.aiops/config*` is human-owned | (S5 green) |
 | 2026-12-13 | S6 | `tests/fixtures/guards-v0.4.3.json` records the new `_forge_approval` (name, sha256, uses) and `_human_only`'s new sha256 and its use of `_forge_approval`; `guards-layout.json` places it in `human_only`; the facade re-exports it | `test_verbatim`'s rule: each change to the gate guard's code is a visible fixture change | (S6 green) |
 | 2026-12-13 | S6 | G-GATE-08 also refuses a short-flag cluster holding `a` (`-ab LGTM`), `gh api --input` and `-X…`/`--method=` spellings, with a substring gate (`"gh" in plain`) before its scan; its test also has a `test_0029_setup_hint_names_two_profiles` case for G-GATE-07's hint, whose red expectation (`solo|team)`) was corrected in green to the message's actual `` setup solo|team` sets up `` | fail closed on gh's flag parsing; the hint's text has a backtick | (S6 green) |
+| 2026-12-13 | S7 | `test_docs_describe_0029`'s grep scope is R-9's files plus `agents/` and `docs/` (but `docs/adr/`, `docs/legal/` and `evals/results/`, past run outputs), and its exemptions, besides the hook-profile and migration lines, cover a section whose heading names 0.5.0 and plain-English `strict` ("strict TDD", "strict read-only", "(strict)", `--strict`, "non-strict"), all set in green | migration notes span a section; the English uses aren't the profile | (S7 green) |
+| 2026-12-13 | S7 | Older doc pins updated to the 0.5.0 wording: `test_setup_skill_asks_for_the_command` and `test_skills_name_where_and_with` (`setup solo|team`), `test_docs_describe_0026` ("CI audit"), `test_docs_describe_the_governance_core` and `test_shell_hooks.test_docs_state_the_residuals` (the "approval toolchain" row, which names "no signing" where it named `gpg.ssh.program`); README keeps the terminal `approve` command `test_setup_hints_are_global_and_runnable` pins | the text they pinned described signing | (S7 green) |
+| 2026-12-13 | S7 | Also changed: the intent, spec, plan and using-zouj-ai-sdlc skills' passphrase hand-off, CODEOWNERS' comments, `docs/enforcement.md`'s approval row, `docs/roadmap.md`'s profile sentence, the `profile-by-setup-command` eval prompt; architecture's Approval isolation section is rewritten for the review | R-9: signing text replaced, never left dangling | (S7 green) |
+| 2026-12-13 | S7 | `test_shell_hooks.test_docs_state_the_residuals` pinned v0.4.4's signing residuals (a separate OS user, `"approval_key_policy": "any"`); it now pins 0.5.0's: Approval isolation names the token, G-GATE-08, `curl` and `team.roles`, and README, SECURITY.md and architecture.md name G-GATE-08 | those residuals went with signing | (S7 green) |

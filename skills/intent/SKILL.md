@@ -35,7 +35,7 @@ You are in a **read-only** state. Only `.aiops/` and docs can be written.
    - if the scope still can't fit in 5, a `> ⚠️ **Scope:** …` callout at the top of intent.md recommending a split before approval.
 5. **Validate.** Run `sdlc validate NNNN` and fix every error.
 6. **Stop at the gate.** Show a short summary of the intent and its open questions, then say exactly:
-   > Review `.aiops/NNNN-slug/intent.md`. Reply with corrections, or type **`Intent Approved NNNN`** (or, if signing needs your passphrase, run the printed `/usr/bin/python3 -I <plugin>/bin/sdlc approve NNNN intent` command in your terminal) to move to SPECIFICATION.
+   > Review `.aiops/NNNN-slug/intent.md`. Reply with corrections, or type **`Intent Approved NNNN`** (or run `/usr/bin/python3 -I <plugin>/bin/sdlc approve NNNN intent` in your own terminal; under `team`, a role member then reviews the pull request) to move to SPECIFICATION.
 
    **Don't continue until the approval context appears.** If the human asks for changes, edit and validate again.
 

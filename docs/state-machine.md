@@ -49,11 +49,12 @@ approved-at: 2026-10-30T14:02:11Z
 approved-via: prompt                           # prompt (UserPromptSubmit) | cli (sdlc approve in a terminal)
 approved-sha256: 3f1c…                         # body hash at approval time
 ```
-The file is committed **alone**, **SSH-signed** (`git commit -S`), as `chore(aiops): Plan Approved NNNN` with the
-trailer `AIOps-Approval: plan NNNN sha256=…`. `sdlc validate --ci --base <target>` traces each open gate to that commit.
-It fails if the commit is missing, touches other files, has a mismatched digest, is co-authored by Claude, or isn't
-signed by a key in the **target branch's** `.aiops/config/allowed-signers`. The only exception is a commit listed in
-its `legacy-approvals`.
+The file is committed **alone** (unsigned since 0.5.0), as `chore(aiops): Plan Approved NNNN` with the trailer
+`AIOps-Approval: plan NNNN sha256=…`. `sdlc validate --ci --base <target>` traces each open gate to that commit.
+It fails if the commit is missing, touches other files, has a mismatched digest or is co-authored by Claude, under
+both profiles. Under `team` (the **target branch's** profile; `solo` stops there) an approval commit the PR brings in
+also needs an `APPROVED` pull request review by a login in the gate's role, `team.roles.<gate>` read from the target
+branch, at a head that contains it ([ADR 0006](adr/0006-two-profiles-and-forge-attested-approvals.md)).
 A gate is open only if the front-matter `id` equals the folder id. Moving an approved artifact back to `Draft` is
 allowed: an agent can always close a gate, never open one.
 

@@ -43,9 +43,10 @@ is stated.
   contexts, given only the intent folder and the base branch. Nothing checks how a `review.md` was produced, so
   the human reviewing the pull request still decides.
 - **A human at every gate.** Only a human opens a gate (the typed phrase, or `sdlc approve` in their terminal) and
-  merges.
+  merges. Under the `solo` profile that approval commit is the proof; under `team` CI also needs a pull request
+  review by a member of the gate's role ([ADR 0006](adr/0006-two-profiles-and-forge-attested-approvals.md)).
 
-**Limits.** Local hooks are a deterrent, not a sandbox ([what is enforced](enforcement.md)); the signed-approval CI
+**Limits.** Local hooks are a deterrent, not a sandbox ([what is enforced](enforcement.md)); the CI approval
 audit is the hard guarantee for the gates. The practices borrow from XP (test-first, refactoring, small steps)
 without claiming all of it.
 

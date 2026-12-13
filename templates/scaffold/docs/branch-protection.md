@@ -15,6 +15,10 @@ Apply to `main` under Settings → Rules → Rulesets:
 - Block force pushes and deletions
 - Restrict who can bypass (admins only, logged)
 - The authoring agent never counts as an approver. Claude's PR review only comments (REVIEW.md).
+- Under the `team` profile, `aiops-gates / audit` needs an `APPROVED` review from a login in the gate's role
+  (`team.roles` in `.aiops/config.json`) for each approval commit the PR brings in, at a head that contains it.
+  "Dismiss stale approvals on new commits" keeps the review in step with what it approves; the role members are
+  usually the Code Owners of `.aiops/`.
 
 ## Environments (production gate)
 Settings → Environments:

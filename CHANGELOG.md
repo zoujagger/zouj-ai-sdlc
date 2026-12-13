@@ -30,6 +30,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
   It refuses `gh pr review --approve` (`-a`), `gh api` writes to `pulls/<n>/reviews`, and `gh api graphql` review
   mutations, nested forms included; comments and requested changes pass. `curl` and interpreters aren't read.
   G-GATE-07's setup hint names `solo|team`.
+- Docs: every doc, skill and the scaffold describe the two profiles and forge-attested approvals; new
+  [ADR 0006](docs/adr/0006-two-profiles-and-forge-attested-approvals.md) (ADR 0003 superseded in part);
+  `docs/approver-setup.md` is now about naming the team roles; `docs/install.md` has "Upgrading to 0.5.0".
+- **Breaking (scaffold):** `aiops-gates.yml` gets `permissions: pull-requests: read` and passes
+  `GITHUB_TOKEN: ${{ github.token }}` to the audit step; `sdlc upgrade` offers it.
 
 ## [0.4.4] - 2026-12-13
 

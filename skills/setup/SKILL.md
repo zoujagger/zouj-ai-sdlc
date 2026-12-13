@@ -6,14 +6,14 @@ disable-model-invocation: true
 
 # Set up zouj-ai-sdlc
 
-Arguments: `$ARGUMENTS` (a profile: `solo`, `team` or `strict`).
+Arguments: `$ARGUMENTS` (a profile: `solo` or `team`).
 
 The workflow is the AI-Native SDLC Playbook, the **same in every profile**: intent → spec → plan (code read-only) →
 TDD execution → fresh-context review → the human merges. Every gate is opened by the human. A profile changes only
 how an approval is proven:
-- `solo`: the typed phrase and an unsigned approval commit
-- `team`: an SSH-signed commit, a human per signature
-- `strict`: an `sk-` key touch, plus CODEOWNERS on `.aiops/`
+- `solo`: the typed phrase and its approval commit
+- `team`: the same, plus a pull request review by a member of the gate's role (GitHub logins in `team.roles`),
+  which CI reads from the forge
 
 There's no mode without the gates. Never offer one.
 
@@ -52,8 +52,8 @@ qualified form counts: a bare `/setup <profile>`, or the command with other text
 5. **The human types the command.** Ask them to type `/zouj-ai-sdlc:setup <profile>` as their whole prompt,
    whichever profile they chose, `team` included. Then wait for the next turn and start again at step 1.
    - **Never** type, quote back as done, or simulate the command, and never run `sdlc setup --yes` to set a
-     profile. Never write `.aiops/config.json`, signing keys, `allowed-signers`, CODEOWNERS owners or global git
-     config yourself.
+     profile. Never write `.aiops/config.json`, the team roles, CODEOWNERS owners or global git config
+     yourself.
 6. **Doctor.** Run `sdlc doctor` and relay its `✗` rows. Then suggest `/zouj-ai-sdlc:intent "<first need>"` once
    the human has committed the scaffold.
 

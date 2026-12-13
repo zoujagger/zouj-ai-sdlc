@@ -30,4 +30,6 @@ Spec conformance 40 · Security 25 · Test quality & test-first 20 · Plan confo
 
 ## Rules
 - The agent that wrote the code never approves or merges. Approval comes from CODEOWNERS via branch protection.
+- Under the `team` profile, a gate's approval commit also needs an `APPROVED` pull request review by a member of that
+  gate's role (`team.roles`); the agent can't give one (G-GATE-08). Under `solo` the approval commit is the proof.
 - Findings that recur go into `CLAUDE.md` → Lessons (`/zouj-ai-sdlc:learn`).
