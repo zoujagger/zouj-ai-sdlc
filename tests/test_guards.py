@@ -10,18 +10,34 @@ from helpers import INTENT, PLAN, ROOT, SPEC, RepoCase, git
 from sdlc_engine import artifacts as A
 
 
+def guard_lookups(name):
+    """The modules of the guards package whose definitions read NAME as a global, from the live sources (0028 R1-2):
+    scripts/guards-names.py's `uses` (by scope, `symtable`) over each top-level statement of `guards/*.py`."""
+    import ast
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("guards_names", ROOT / "scripts" / "guards-names.py")
+    names = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(names)
+    out = []
+    for f in sorted((ROOT / "lib" / "sdlc_engine" / "guards").glob("*.py")):
+        src = f.read_text()
+        for s in ast.parse(src).body:
+            if names.bound(s) and name not in names.bound(s) and name in names.uses(ast.get_source_segment(src, s)):
+                out.append(f.stem)
+                break
+    return out
+
+
 def patch_guards(name, new=None, **kwargs):
     """Patch NAME in every module of the guards package that looks it up (0028 R-4): `guards` is a package, and each
     function reads its globals in its own module, so a patch on the facade wouldn't reach the code. The modules come
-    from tests/fixtures/guards-v0.4.3.json's `uses` and guards-layout.json. One object replaces NAME in all of them."""
+    from the live package (`guard_lookups`, R1-2). One object replaces NAME in all of them."""
     import contextlib
     import importlib
     from unittest import mock
 
-    fixtures = ROOT / "tests" / "fixtures"
-    uses = json.loads((fixtures / "guards-v0.4.3.json").read_text())["definitions"]
-    layout = json.loads((fixtures / "guards-layout.json").read_text())
-    modules = sorted({layout[d["names"][0]] for d in uses if name in d["uses"]})
+    modules = guard_lookups(name)
     assert modules, f"no guards module looks up {name}"
     obj = mock.MagicMock(**kwargs) if new is None else new
 

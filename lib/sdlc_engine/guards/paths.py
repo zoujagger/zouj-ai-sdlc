@@ -10,8 +10,8 @@ from pathlib import Path
 
 from .. import secret_scan
 from ..core import errors
-from ..machine import PLUGIN_ROOT, glob_hit, glob_hit_ci, globs, phrase
-from .bounds import _block, PATH_BYTES, PATH_LIMIT, _deadline, BRACE_LIMIT, FIND_TESTS, FIND_TESTS_LIMIT, _PATH_DIRS
+from ..machine import PLUGIN_ROOT, glob_hit, globs
+from .bounds import PATH_BYTES, PATH_LIMIT, _deadline, BRACE_LIMIT, FIND_TESTS, FIND_TESTS_LIMIT, _PATH_DIRS
 
 
 GUARDED_RE = re.compile(r"^\.aiops/(config(/|\.json$)|state(/|$)|install-state\.json$)")
@@ -23,18 +23,6 @@ def _aiops_protected(rel):
     """`.aiops` itself, an intent folder or anything in it, or engine state/config: never a shell target. Compared
     literally and casefolded (0026 R-4, ADR 0005): `.AIOPS` is `.aiops` on a case-insensitive filesystem."""
     return any(bool(INTENT_TREE_RE.match(r) or GUARDED_RE.match(r)) for r in (rel, rel.casefold()))
-
-
-def lock_procedure(st):
-    if st is None:
-        return "start from an intent: run /zouj-ai-sdlc:intent (or `sdlc use NNNN` to resume one)."
-    if st.state in (1, 2, 3):
-        kind = ("intent", "spec", "plan")[st.state - 1]
-        return (
-            f"you are in a read-only state. Finish {kind}.md under {st.dir.name}/, then stop and ask the human "
-            f"to type `{phrase(kind, st.id)}`. Code is unlocked only after `Plan Approved`."
-        )
-    return "this intent is finished. Start a new one with /zouj-ai-sdlc:intent."
 
 
 def _path_capped(p, word):
@@ -65,6 +53,8 @@ def _rel(root, path, cwd):
         return None  # outside the project: not this repo's application code
 
 
+DIR_ELSEWHERE_RE = re.compile(r"\bCDPATH\b|\benv\b[^;&|\n]*\s(-C|--chdir\b)")  # r11: cd/pushd aren't the only ways
+DIR_CMD_RE = re.compile(r"(^|[\s;&|(])(?P<cmd>cd|pushd|popd)(?P<args>(\s+[^\s;&|)<>]+)*)")
 PLUGIN_DIR_RE = re.compile(r"CLAUDE_PLUGIN_ROOT|\.claude/plugins/")
 UNREADABLE_PATH_RE = re.compile(r"CLAUDE_PLUGIN_ROOT|\.claude/plugins/|[$`*?\[{]")  # the plugin's, or unreadable
 
@@ -271,22 +261,6 @@ def _find_name_filters(args):
     return tests
 
 
-def _via_links_all(target, cwd, links):
-    """target as written, plus its rewrite through every destination of every symlink made earlier in the same
-    command that it is under (`ln -s .github q && rm -rf q/x`). `links` maps a link to the set of every destination
-    given to it in the command (chains resolved when it was made), so no later link can hide an earlier one: each
-    candidate is judged (0026 S33, R8-1, R8-4)."""
-    if not links:
-        return [target]
-    out = [target]
-    t = os.path.normpath(str(Path(target) if Path(target).is_absolute() else Path(cwd) / target))
-    trail = "/" if target.endswith("/") else ""
-    for name, dests in links.items():
-        if t == name or t.startswith(name + "/"):
-            out += [dest + t[len(name) :] + trail for dest in sorted(dests)]
-    return list(dict.fromkeys(out))
-
-
 def _dir_rel(root, target, cwd):
     """(why, rel) for deleting `target`: `why` when it is the repo, a directory above it or above home; else `rel`,
     its path in the repo when it is a directory there (the only case `_contains_protected` lists), else None."""
@@ -320,41 +294,21 @@ def _index_path(word, gcwd, top):
     return os.path.relpath(full, str(top))
 
 
-def _tree_write_problem(sub, rels, root, verb=None):
-    """The block for a git command that writes or stages `rels` (repo-relative), else None: an artifact or engine
-    file → G-ART-08, a protected path or a directory above one → G-FILE-03. The porcelain (`GIT_TREE_WRITERS`) keeps
-    its messages (verb None); plumbing passes its own verb (0026 R-1)."""
-    hit = next((r for r in rels if _aiops_protected(r)), None)
-    if hit:
-        return _block(
-            "G-ART-08",
-            f"`git {sub}` on '{hit}' would {verb or 'delete or rewrite'} an artifact outside the gate guard.",
-            "edit artifacts with the Edit/Write tools; ask the human to remove one.",
-        )
-    pglobs = globs(root, "protected-paths")
-    prot = next(
-        (
-            r
-            for r in rels
-            if glob_hit_ci(r, pglobs)
-            or any(g.casefold().startswith(r.rstrip("/").casefold() + "/") for g, _ in pglobs)
-        ),
-        None,
-    )  # a directory
-    if prot:
-        return _block(
-            "G-FILE-03",
-            f"`git {sub}` would {verb or 'rewrite'} '{prot}', a protected path.",
-            "propose the change in chat; a human edits protected files.",
-        )
-    return None
+def _prefix_dir(prefix):
+    """The directory an unnamed `checkout-index --prefix` write (`-a`, `--stdin`) lands in, relative to the work-tree
+    top: the prefix up to its last `/` (`.` when it has none, `/` for a root-level one); None for no prefix, which
+    writes inside the work tree. It is judged as `<dir>/*` (anything under it, with no glob expansion: secret
+    material, a toolchain directory) and as the directory itself (home, or a directory above a toolchain one)
+    (0026 S18, N-6)."""
+    if not prefix:
+        return None
+    return (prefix[: prefix.rfind("/")] or "/") if "/" in prefix else "."
 
 
 # 0026 S28 (review round 4 R4-4): git path words the guard can't read as a path. The tokenizer drops quotes, so a
 # word's glob may be the shell's (it expands to files that exist) or git's own pathspec glob (`*` crosses `/` and
 # matches a leading dot): both are judged as git's, a superset of the shell's.
 GLOB_STAR, GLOB_ANY = 0, 1  # tokens of a glob; any other token is a (casefolded) literal character
-UNREAD_WORD_RE = re.compile(r"\$\{|\$\(|`|\$$")  # `${x:-…}`, a substitution, a word the tokenizer cut at `$(`
 PATH_WORD_VALUE_OPTS = {"stash": {"-m", "--message"}, "restore": {"-s", "--source"}, "clean": {"-e", "--exclude"}}
 ARTIFACT_PROBES = (".aiops", ".aiops/config.json", ".aiops/config/x", ".aiops/state/x", ".aiops/install-state.json") + tuple(
     f".aiops/0000-x/{a}" for a in ("intent.md", "spec.md", "plan.md", "review.md")
@@ -411,24 +365,6 @@ def _glob_states(tokens, text):
         if not states:
             break
     return states
-
-
-def _pathspec_magic(word):
-    """(from the top, an exclusion, the pattern) of a git pathspec: `:/x`, `:!x`, `:(top,glob)x`; magic makes git
-    read the pattern as a glob (or a literal), which the guard reads as a glob either way."""
-    if not word.startswith(":"):
-        return False, False, word
-    if word.startswith(":("):
-        end = word.find(")")
-        if end < 0:
-            return True, False, word[2:]
-        magic = {m.split(":", 1)[0].strip() for m in word[2:end].split(",")}
-        return "top" in magic, "exclude" in magic, word[end + 1 :]
-    i, top, excl = 1, False, False
-    while i < len(word) and word[i] in "/!^":
-        top, excl = top or word[i] == "/", excl or word[i] in "!^"
-        i += 1
-    return top, excl, word[i + 1 :] if word[i : i + 1] == ":" else word[i:]
 
 
 DEVICE_RE = re.compile(r"/dev/(?:null|stdout|stderr|stdin|tty|fd/[0-9]+)")

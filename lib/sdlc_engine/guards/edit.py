@@ -8,11 +8,14 @@ import re
 from .. import artifacts as A
 from ..machine import SCHEMAS, gate, glob_hit, globs, initialized, lock, phrase, project_root
 from .bounds import _block
-from .paths import GUARDED_RE, INTENT_TREE_RE, INTENT_DIR_RE, lock_procedure, _rel
-from .commands import _in_plugin
+from .paths import GUARDED_RE, INTENT_TREE_RE, INTENT_DIR_RE, _rel
+from .commands import lock_procedure, _in_plugin
 
 
 ARTIFACT_RE = re.compile(r"^\.aiops/(\d{4}-[a-z0-9-]+)/(intent|spec|plan|review)\.md$")
+
+
+# ---------------------------------------------------------------- Edit / Write / MultiEdit
 
 
 def simulate(tool, ti, path):

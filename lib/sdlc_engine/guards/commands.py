@@ -12,7 +12,7 @@ from pathlib import Path
 from .. import secret_scan
 from ..core import errors
 from ..shell import tokenize
-from ..machine import PLUGIN_ROOT, glob_hit_ci, globs
+from ..machine import PLUGIN_ROOT, glob_hit_ci, globs, phrase
 from .bounds import (
     _block,
     PATH_BYTES,
@@ -28,7 +28,6 @@ from .bounds import (
 )
 from .paths import (
     _aiops_protected,
-    lock_procedure,
     _realpath,
     _resolved,
     _rel,
@@ -46,21 +45,16 @@ from .paths import (
     _find_roots,
     _find_negated,
     _find_name_filters,
-    _via_links_all,
-    _tree_write_problem,
     GLOB_STAR,
     GLOB_ANY,
-    UNREAD_WORD_RE,
     ARTIFACT_PROBES,
     _glob_tokens,
     _glob_states,
-    _pathspec_magic,
     _device,
     _dev_proc_target,
 )
 from .git_ops import (
     _in_git_dir,
-    SHELLS_RE,
     _main_target_directory,
     _long_opts,
     _incoming_problem,
@@ -69,14 +63,48 @@ from .git_ops import (
     TAR_REWRITE_RE,
     _strip_count,
     _dest_guarded,
-    _find_exec_commands,
-    _find_only_empty_dirs,
     _git_bounded,
     _protected_files_under,
+    _via_links_all,
     PLUMBING,
+    _tree_write_problem,
+    UNREAD_WORD_RE,
+    _pathspec_magic,
 )
 
 
+def lock_procedure(st):
+    if st is None:
+        return "start from an intent: run /zouj-ai-sdlc:intent (or `sdlc use NNNN` to resume one)."
+    if st.state in (1, 2, 3):
+        kind = ("intent", "spec", "plan")[st.state - 1]
+        return (
+            f"you are in a read-only state. Finish {kind}.md under {st.dir.name}/, then stop and ask the human "
+            f"to type `{phrase(kind, st.id)}`. Code is unlocked only after `Plan Approved`."
+        )
+    return "this intent is finished. Start a new one with /zouj-ai-sdlc:intent."
+
+
+# ---------------------------------------------------------------- Bash
+
+PREFIXES = {
+    "sudo",
+    "command",
+    "env",
+    "nohup",
+    "time",
+    "exec",
+    "builtin",
+    "xargs",
+    "then",
+    "do",
+    "else",
+    "if",
+    "while",
+    "until",
+    "!",
+    "{",
+}  # a stray `!`/`{` is stripped, never the command word (0005 review round 6)
 ALL_TARGETS = {"rm", "rmdir", "touch", "mkdir", "truncate", "tee", "shred", "unlink"}
 DEST_TARGET = {"cp", "ln", "install", "rsync", "scp"}
 INPLACE = {"sed", "perl", "ruby", "gsed"}
@@ -96,8 +124,6 @@ PKG = {
     "composer": {"require", "install", "update", "remove"},
 }
 MAKE_WRITERS = {"format", "fmt", "fix", "generate", "gen", "migrate", "codegen"}
-# Commands that run their arguments as a command; any literal words (options, durations) may follow them. Shells
-# count only with -c (`sh script.sh $x hook` runs a script, not $x).
 WRAPPER_WORDS = {
     "sudo",
     "doas",
@@ -139,6 +165,7 @@ WRAPPERS = (
     r"(sudo|doas|command|exec|env|nohup|time|builtin|xargs|eval|nice|timeout|stdbuf|setsid|ionice|chrt|"
     r"taskset|unbuffer|watch|flock|trap|coproc|strace|ltrace|parallel|python[\d.]*)"
 )
+SHELLS_RE = r"(ba|z|da|k|fi|a|mk|ya|c|tc)?sh"  # one shell list (r14/r15): ash, mksh, yash, csh, tcsh too
 SHELL_C = rf"((busybox|su)\s+)?(\S*/)?{SHELLS_RE}\s+(-\S+\s+)*?-\w*c|script\s+(-\S+\s+)*?-\w*c|su\s+(-\S+\s+)*?-c"
 CMD_POS = (
     rf"(^|[;&|()`\n{{!]|\b(then|do|else|while|until|if|elif|coproc)\s)\s*"
@@ -147,8 +174,7 @@ CMD_POS = (
 SHELL_FED_RE = re.compile(
     rf"\|\s*(\S*/)?((busybox|su)\s+)?{SHELLS_RE}\b|\b(source|\.)\s+(<\(|/dev/stdin|/dev/fd|/proc/)"
 )
-DIR_ELSEWHERE_RE = re.compile(r"\bCDPATH\b|\benv\b[^;&|\n]*\s(-C|--chdir\b)")  # r11: cd/pushd aren't the only ways
-DIR_CMD_RE = re.compile(r"(^|[\s;&|(])(?P<cmd>cd|pushd|popd)(?P<args>(\s+[^\s;&|)<>]+)*)")
+SHELL_PREFIX = rf"(\S*/)?((busybox|su)\s+)?{SHELLS_RE}\s+(-o\s+\S+\s+|[-+]\S+\s+)*|(source|\.)\s+"
 CD_OPTION_RE = re.compile(r"^-[LPe@]+$")
 SHELL_RUN_RE = re.compile(  # 0007 r13: a shell or source and the rest of its simple command, whatever its options
     rf"{CMD_POS}(?P<sh>(\S*/)?((busybox|su)\s+)?{SHELLS_RE}|source|\.)(?P<rest>(\s+[^;&|\n]*)?)"
@@ -244,6 +270,97 @@ def _nested_command(words):
             if a in ("-c", "--command") and i + 1 < len(words):
                 return words[i + 1]
     return None
+
+
+# Commands that run the rest of their arguments as a command: their options that take a value, and how many plain
+# operands come before the command (`timeout 5 rm …`, `flock /tmp/l rm …`). 0005 review round 1: a wrapper must
+# never hide a write.
+WRAPPER_OPTS = {
+    "timeout": {"-s", "--signal", "-k", "--kill-after"},
+    "nice": {"-n", "--adjustment"},
+    "ionice": {"-c", "-n", "-p", "-P", "-u", "--class", "--classdata", "--pid", "--pgid", "--uid"},
+    "stdbuf": {"-i", "-o", "-e", "--input", "--output", "--error"},
+    "chrt": set(),
+    "taskset": set(),
+    "flock": {"-w", "--timeout", "-E", "--conflict-exit-code"},
+    "setsid": set(),
+    "nohup": set(),
+    "unbuffer": set(),
+    "sudo": {
+        "-u",
+        "-g",
+        "-h",
+        "-p",
+        "-C",
+        "-U",
+        "-r",
+        "-t",
+        "-T",
+        "-D",
+        "--user",
+        "--group",
+        "--host",
+        "--prompt",
+        "--chdir",
+        "--close-from",
+        "--role",
+        "--type",
+        "--command-timeout",
+    },
+    "doas": {"-u", "-C"},
+    "command": set(),
+    "builtin": set(),
+    "time": {"-f", "--format", "-o", "--output"},
+    "exec": {"-a"},
+    "xargs": {
+        "-n",
+        "-I",
+        "-P",
+        "-L",
+        "-d",
+        "-a",
+        "-E",
+        "-s",
+        "--max-args",
+        "--max-procs",
+        "--delimiter",
+        "--arg-file",
+        "--max-lines",
+        "--max-chars",
+        "--replace",
+    },
+    "env": {"-u", "--unset", "-C", "--chdir", "-S", "--split-string"},
+    "busybox": set(),
+    "runuser": {"-u", "-g", "-G", "--user", "--group", "--supp-group", "-w", "--whitelist-environment"},
+    "strace": {"-o", "-e", "-p", "-s", "-u", "-P", "-E"},
+    "ltrace": {"-o", "-e", "-p", "-s", "-u"},
+}
+WRAPPER_OPERANDS = {"timeout": 1, "chrt": 1, "taskset": 1, "flock": 1}
+
+
+def _strip_prefix(words):
+    """The words after any leading keywords, assignments and wrappers (with their options and operands)."""
+    i = 0
+    while i < len(words):
+        w = words[i]
+        name = Path(w).name
+        if name == "flock" and any(a in ("-c", "--command") or a.startswith("--command=") for a in words[i:]):
+            break  # `flock f -c '…'`: _nested_command reads the script
+        if name in WRAPPER_OPTS:
+            i += 1
+            while i < len(words) and words[i].startswith("-") and words[i] != "-":
+                if words[i] == "--":
+                    i += 1
+                    break
+                takes = words[i] in WRAPPER_OPTS[name]
+                i += 2 if takes and "=" not in words[i] else 1
+            i += WRAPPER_OPERANDS.get(name, 0)
+            continue
+        if w in PREFIXES or re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", w):
+            i += 1
+            continue
+        break
+    return words[i:]
 
 
 CLONE_VALUE_OPTS = {
@@ -414,6 +531,7 @@ def _ambiguous_option(sub, rest):
 # `sdlc init|setup` anywhere on the line: fed to a shell (`echo … | sh`, `<<<`), behind a runner the guard doesn't know
 # (`setarch`, `uv run`) or after `find -execdir`, it still runs. A line that only mentions it is matched too.
 SCAFFOLD_RE = re.compile(r"(^|[^\w-])sdlc\s+(-\S+\s+)*(init|setup|upgrade|repair|uninstall)\b")
+# a real uninstall is human-only; its --dry-run is open to anyone (group 3: the rest of that simple command)
 RELOCATE_RE = re.compile(
     r"(^|[\s;&|(])(cd|pushd|popd)(\s|$)"
     r"|\b(GIT_[A-Z_]+|CLAUDE_PROJECT_DIR|HOME|SDLC_HOOK_PROFILE|AIOPS_INTENT)="
@@ -609,6 +727,7 @@ def _norm_tar(args):
 
 
 TAR_ABSOLUTE_RE = re.compile(r"^(--absolute-names$|-[ABDEFGIJMOQRSUWYZacdehijklmnopqrstuvwxyz]*P)")  # a cluster
+# stops at a letter that takes a value (`-CPath` is a directory)
 
 
 def _tar_absolute_members(args, cwd, links=None, written=(), opaque=False):
@@ -919,11 +1038,27 @@ FIND_DELETING = {
 FIND_NEGATIONS = {"-not", "!", "-o", "-or", ","}
 
 
+def _find_exec_commands(args):
+    """[words] run by each -exec/-execdir/-ok/-okdir, wrappers stripped."""
+    out = []
+    for i, a in enumerate(args):
+        if a in ("-exec", "-execdir", "-ok", "-okdir"):
+            end = next((j for j in range(i + 1, len(args)) if args[j] in (";", "\\;", "+")), len(args))
+            out.append(_strip_prefix(args[i + 1 : end]))
+    return out
+
+
 def _find_deletes(args):
     """True if this find deletes: -delete, or an -exec running a deleting command, a shell, eval or xargs."""
     return "-delete" in args or any(
         w and (Path(w[0]).name in FIND_DELETING | SHELLS | {"eval", "xargs"}) for w in _find_exec_commands(args)
     )
+
+
+def _find_only_empty_dirs(args):
+    """`find … -type d [-empty] -delete` with no -exec and no negation: -delete removes only empty directories."""
+    pairs = list(zip(args, args[1:]))
+    return ("-type", "d") in pairs and "-delete" in args and not _find_exec_commands(args) and not _find_negated(args)
 
 
 def _find_hits_protected(args, cwd, root):

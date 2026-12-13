@@ -14,21 +14,13 @@ from ..core import errors
 from ..shell import segments, tokenize
 from ..machine import PLUGIN_ROOT
 from .bounds import _block, PATH_BYTES, PATH_LIMIT, ENGINE_MENTIONS, ENGINE_MENTIONS_LIMIT, _deadline
-from .paths import _resolved, PLUGIN_DIR_RE, UNREADABLE_PATH_RE
-from .git_ops import SHELL_PREFIX
-from .commands import (
-    WRAPPER_WORDS,
-    CMD_POS,
-    SHELL_FED_RE,
-    DIR_ELSEWHERE_RE,
-    DIR_CMD_RE,
-    CD_OPTION_RE,
-    SHELL_RUN_RE,
-    SHELLS,
-)
+from .paths import _resolved, DIR_ELSEWHERE_RE, DIR_CMD_RE, PLUGIN_DIR_RE, UNREADABLE_PATH_RE
+from .commands import WRAPPER_WORDS, CMD_POS, SHELL_FED_RE, SHELL_PREFIX, CD_OPTION_RE, SHELL_RUN_RE, SHELLS
 
 
 HUMAN_SUBS = r"(approve|close|unlock|hook|legacy-approvals)"
+# Commands that run their arguments as a command; any literal words (options, durations) may follow them. Shells
+# count only with -c (`sh script.sh $x hook` runs a script, not $x).
 HUMAN_WORD_RE = re.compile(rf"(^|[\s=;&|(]|:-){HUMAN_SUBS}(\s|$|[;&|)}}])")  # also a `${x:-approve}` default
 ENGINE_RES = (  # matched against the command with quotes and backslashes removed, so `"sdl\c"` reads `sdlc`
     re.compile(rf"(^|[\s;&|(/])sdlc\s+(-\S+\s+)*{HUMAN_SUBS}\b"),
@@ -231,7 +223,7 @@ def _dynamic_engine_call(cmd, plain):
 
 
 GIT_CONFIG_ENV_RE = re.compile(r"^GIT_CONFIG(_GLOBAL|_SYSTEM)?=")
-# a real uninstall is human-only; its --dry-run is open to anyone (group 3: the rest of that simple command)
+# Variables that hand git settings no `-c` on its command line shows (0026 S27, review round 4 R4-1a)
 UNINSTALL_RE = re.compile(r"(^|[\s;&|(/])sdlc\s+(-\S+\s+)*uninstall\b([^;&|\n]*)")
 
 

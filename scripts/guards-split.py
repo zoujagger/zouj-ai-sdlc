@@ -48,13 +48,13 @@ OVERRIDE = {
     "_check_bash": "bash",
     "_check_command": "bash",
 }
-CONCERNS = (
-    ("bounds", r"deadline|watchdog|budget|alarm|_limit$|_bytes$|^max_|substituted$|path_dirs"),
+CONCERNS = (  # each word starts a name part (after `_` or at the start): `prefix` isn't `ref` (0028 R1-3)
+    ("bounds", r"deadline|watchdog|budget|alarm|limit$|bytes$|max_|substituted$|path_dirs"),
     ("human_only", r"trailer|engine|human|env_re|marker|uninstall|hook_sh|approve|dynamic_engine|fold_newline|claude"),
     ("git_ops", r"git|ref|stash|merge|rebase|branch|worktree|config|alias|plumb|incoming|revert|reset|switch|pathspec"
                 r"|checkout|tree|commit|ls_files|tracked|head|main"),
-    ("paths", r"path|rel$|_rel|real|expand|brace|glob|fnmatch|_dir|home|toolchain|protected|device|proc|secret"
-              r"|ancestor|contains|resolved|cwd"),
+    ("paths", r"path|rel(?![a-z])|real|expand|brace|glob|fnmatch|dir|home|toolchain|protected|device|proc(?![a-z])"
+              r"|secret|ancestor|contains|resolved|cwd"),
 )  # fmt: skip
 
 
@@ -62,7 +62,7 @@ def seed(name):
     if name in OVERRIDE:
         return OVERRIDE[name]
     for module, pattern in CONCERNS:
-        if re.search(pattern, name.lower()):
+        if re.search(rf"(?:^|_)(?:{pattern})", name.lower()):
             return module
     return "commands"
 
@@ -100,9 +100,18 @@ def split(src):
         elif isinstance(node, (ast.Import, ast.ImportFrom)):
             imports.append(node)
         else:
-            head = start
-            while head - 1 > prev_end and lines[head - 2].lstrip().startswith("#"):
-                head -= 1  # the comment lines just above a definition travel with it
+            # Comment lines between two statements (0028 R1-3): the ones right after a definition, with no blank line
+            # between, continue it and travel with it; the rest (section headers, a comment above) go with the next.
+            gap = list(range(prev_end + 1, start))
+            trailing = []
+            while gap and lines[gap[0] - 1].lstrip().startswith("#"):
+                trailing.append(gap.pop(0))
+            if trailing and units and units[-1]["node"].end_lineno == prev_end:
+                units[-1]["text"] += "\n" + "\n".join(lines[i - 1] for i in trailing)
+            elif trailing:
+                gap = trailing + gap
+            comments = [i for i in gap if lines[i - 1].lstrip().startswith("#")]
+            head = comments[0] if comments else start
             units.append({"names": bound(node), "node": node, "text": "\n".join(lines[head - 1 : node.end_lineno])})
         prev_end = node.end_lineno
     imported = {(a.asname or a.name).split(".")[0] for n in imports for a in n.names}
@@ -208,7 +217,9 @@ def render(module, doc, imports, units, where):
 
 def render_init(doc, imports, units, where):
     out = [doc.rstrip('"').rstrip() + "\n\nA package since intent 0028: this facade keeps every v0.4.3 name; each is"
-           " defined in one module, lowest layer first:\nbounds, paths, git_ops, commands, human_only, edit, bash.\n\"\"\"",
+           " defined in one module, lowest layer first:\nbounds, paths, git_ops, commands, human_only, edit, bash. A function reads its"
+           " globals in its own module, so a\nmodule-level value (`WATCHDOG_SECONDS`, …) is set, or patched, on the module"
+           " that defines it, never on this facade.\n\"\"\"",
            "", "# ruff: noqa: F401  (the facade re-exports)"]  # fmt: skip
     out += grouped([t for t in (import_text(n, {(a.asname or a.name).split(".")[0] for a in n.names}) for n in imports) if t])
     out += [from_text(f".{m}", [n for i, u in enumerate(units) if where[i] == m for n in u["names"]]) for m in LAYERS]

@@ -13,17 +13,7 @@ from .. import secret_scan
 from ..core import errors
 from ..machine import GIT, config, current_branch, git, glob_hit_ci, globs
 from .bounds import _block, _deadline, LS_FILES_BYTES, _short_flags
-from .paths import (
-    _rel,
-    GLOB_CHARS,
-    _secret_template,
-    _toolchain_path,
-    _find_negated,
-    _dir_rel,
-    ICASE,
-    _index_path,
-    UNREAD_WORD_RE,
-)
+from .paths import _aiops_protected, _rel, GLOB_CHARS, _secret_template, _toolchain_path, _dir_rel, ICASE, _index_path
 
 
 def _in_git_dir(rel):
@@ -32,24 +22,6 @@ def _in_git_dir(rel):
     return folded == ".git" or folded.startswith(".git/")
 
 
-PREFIXES = {
-    "sudo",
-    "command",
-    "env",
-    "nohup",
-    "time",
-    "exec",
-    "builtin",
-    "xargs",
-    "then",
-    "do",
-    "else",
-    "if",
-    "while",
-    "until",
-    "!",
-    "{",
-}  # a stray `!`/`{` is stripped, never the command word (0005 review round 6)
 GIT_LOCKED = {
     "apply",
     "am",
@@ -67,100 +39,6 @@ GIT_LOCKED = {
 }
 GIT_MAIN_FORBIDDEN = {"merge", "rebase", "cherry-pick", "am"}
 GIT_TREE_WRITERS = {"rm", "mv", "checkout", "restore", "reset", "clean", "stash"}
-SHELLS_RE = r"(ba|z|da|k|fi|a|mk|ya|c|tc)?sh"  # one shell list (r14/r15): ash, mksh, yash, csh, tcsh too
-SHELL_PREFIX = rf"(\S*/)?((busybox|su)\s+)?{SHELLS_RE}\s+(-o\s+\S+\s+|[-+]\S+\s+)*|(source|\.)\s+"
-# Commands that run the rest of their arguments as a command: their options that take a value, and how many plain
-# operands come before the command (`timeout 5 rm …`, `flock /tmp/l rm …`). 0005 review round 1: a wrapper must
-# never hide a write.
-WRAPPER_OPTS = {
-    "timeout": {"-s", "--signal", "-k", "--kill-after"},
-    "nice": {"-n", "--adjustment"},
-    "ionice": {"-c", "-n", "-p", "-P", "-u", "--class", "--classdata", "--pid", "--pgid", "--uid"},
-    "stdbuf": {"-i", "-o", "-e", "--input", "--output", "--error"},
-    "chrt": set(),
-    "taskset": set(),
-    "flock": {"-w", "--timeout", "-E", "--conflict-exit-code"},
-    "setsid": set(),
-    "nohup": set(),
-    "unbuffer": set(),
-    "sudo": {
-        "-u",
-        "-g",
-        "-h",
-        "-p",
-        "-C",
-        "-U",
-        "-r",
-        "-t",
-        "-T",
-        "-D",
-        "--user",
-        "--group",
-        "--host",
-        "--prompt",
-        "--chdir",
-        "--close-from",
-        "--role",
-        "--type",
-        "--command-timeout",
-    },
-    "doas": {"-u", "-C"},
-    "command": set(),
-    "builtin": set(),
-    "time": {"-f", "--format", "-o", "--output"},
-    "exec": {"-a"},
-    "xargs": {
-        "-n",
-        "-I",
-        "-P",
-        "-L",
-        "-d",
-        "-a",
-        "-E",
-        "-s",
-        "--max-args",
-        "--max-procs",
-        "--delimiter",
-        "--arg-file",
-        "--max-lines",
-        "--max-chars",
-        "--replace",
-    },
-    "env": {"-u", "--unset", "-C", "--chdir", "-S", "--split-string"},
-    "busybox": set(),
-    "runuser": {"-u", "-g", "-G", "--user", "--group", "--supp-group", "-w", "--whitelist-environment"},
-    "strace": {"-o", "-e", "-p", "-s", "-u", "-P", "-E"},
-    "ltrace": {"-o", "-e", "-p", "-s", "-u"},
-}
-WRAPPER_OPERANDS = {"timeout": 1, "chrt": 1, "taskset": 1, "flock": 1}
-
-
-def _strip_prefix(words):
-    """The words after any leading keywords, assignments and wrappers (with their options and operands)."""
-    i = 0
-    while i < len(words):
-        w = words[i]
-        name = Path(w).name
-        if name == "flock" and any(a in ("-c", "--command") or a.startswith("--command=") for a in words[i:]):
-            break  # `flock f -c '…'`: _nested_command reads the script
-        if name in WRAPPER_OPTS:
-            i += 1
-            while i < len(words) and words[i].startswith("-") and words[i] != "-":
-                if words[i] == "--":
-                    i += 1
-                    break
-                takes = words[i] in WRAPPER_OPTS[name]
-                i += 2 if takes and "=" not in words[i] else 1
-            i += WRAPPER_OPERANDS.get(name, 0)
-            continue
-        if w in PREFIXES or re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", w):
-            i += 1
-            continue
-        break
-    return words[i:]
-
-
-# Variables that hand git settings no `-c` on its command line shows (0026 S27, review round 4 R4-1a)
 GIT_CONFIG_VARS_RE = re.compile(r"^(GIT_CONFIG(_GLOBAL|_SYSTEM|_COUNT|_PARAMETERS|_KEY_\w*|_VALUE_\w*)?)=")
 GIT_CONFIG_LONG = (
     "--global",
@@ -1339,22 +1217,6 @@ def _rewrites_tree_from_rev(sub, rest):
     return rev and any(WHOLE_TREE_RE.match(p) for p in paths)
 
 
-def _find_exec_commands(args):
-    """[words] run by each -exec/-execdir/-ok/-okdir, wrappers stripped."""
-    out = []
-    for i, a in enumerate(args):
-        if a in ("-exec", "-execdir", "-ok", "-okdir"):
-            end = next((j for j in range(i + 1, len(args)) if args[j] in (";", "\\;", "+")), len(args))
-            out.append(_strip_prefix(args[i + 1 : end]))
-    return out
-
-
-def _find_only_empty_dirs(args):
-    """`find … -type d [-empty] -delete` with no -exec and no negation: -delete removes only empty directories."""
-    pairs = list(zip(args, args[1:]))
-    return ("-type", "d") in pairs and "-delete" in args and not _find_exec_commands(args) and not _find_negated(args)
-
-
 GIT_FAILED = "a failed git lookup"
 PATHSPEC_ENV = ("GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS")
 
@@ -1430,6 +1292,22 @@ def _protected_files_under(root, rel):
         if glob_hit_ci(f, pglobs) or (not _secret_template(f) and glob_hit_ci(f, sglobs)):
             found.add(f)
     return sorted(found)
+
+
+def _via_links_all(target, cwd, links):
+    """target as written, plus its rewrite through every destination of every symlink made earlier in the same
+    command that it is under (`ln -s .github q && rm -rf q/x`). `links` maps a link to the set of every destination
+    given to it in the command (chains resolved when it was made), so no later link can hide an earlier one: each
+    candidate is judged (0026 S33, R8-1, R8-4)."""
+    if not links:
+        return [target]
+    out = [target]
+    t = os.path.normpath(str(Path(target) if Path(target).is_absolute() else Path(cwd) / target))
+    trail = "/" if target.endswith("/") else ""
+    for name, dests in links.items():
+        if t == name or t.startswith(name + "/"):
+            out += [dest + t[len(name) :] + trail for dest in sorted(dests)]
+    return list(dict.fromkeys(out))
 
 
 PATHSPEC_MAGIC_RE = re.compile(r"[*?\[]|^:")
@@ -1525,17 +1403,6 @@ def _checkout_index_args(rest):
     return prefix, names, whole, opaque
 
 
-def _prefix_dir(prefix):
-    """The directory an unnamed `checkout-index --prefix` write (`-a`, `--stdin`) lands in, relative to the work-tree
-    top: the prefix up to its last `/` (`.` when it has none, `/` for a root-level one); None for no prefix, which
-    writes inside the work tree. It is judged as `<dir>/*` (anything under it, with no glob expansion: secret
-    material, a toolchain directory) and as the directory itself (home, or a directory above a toolchain one)
-    (0026 S18, N-6)."""
-    if not prefix:
-        return None
-    return (prefix[: prefix.rfind("/")] or "/") if "/" in prefix else "."
-
-
 def _plumbing_targets(sub, rest, gcwd=".", top=None):
     """(paths, whole, opaque) a plumbing command stages or writes (0026 R-1): the paths it names, relative to the
     work-tree top `top` (or absolute) as git reads them (0026 S18): `update-index`/`hash-object` path arguments from
@@ -1596,6 +1463,57 @@ def _plumbing_targets(sub, rest, gcwd=".", top=None):
             paths.append(_index_path(a, gcwd, top))
         i += 1
     return paths, whole, opaque
+
+
+def _tree_write_problem(sub, rels, root, verb=None):
+    """The block for a git command that writes or stages `rels` (repo-relative), else None: an artifact or engine
+    file → G-ART-08, a protected path or a directory above one → G-FILE-03. The porcelain (`GIT_TREE_WRITERS`) keeps
+    its messages (verb None); plumbing passes its own verb (0026 R-1)."""
+    hit = next((r for r in rels if _aiops_protected(r)), None)
+    if hit:
+        return _block(
+            "G-ART-08",
+            f"`git {sub}` on '{hit}' would {verb or 'delete or rewrite'} an artifact outside the gate guard.",
+            "edit artifacts with the Edit/Write tools; ask the human to remove one.",
+        )
+    pglobs = globs(root, "protected-paths")
+    prot = next(
+        (
+            r
+            for r in rels
+            if glob_hit_ci(r, pglobs)
+            or any(g.casefold().startswith(r.rstrip("/").casefold() + "/") for g, _ in pglobs)
+        ),
+        None,
+    )  # a directory
+    if prot:
+        return _block(
+            "G-FILE-03",
+            f"`git {sub}` would {verb or 'rewrite'} '{prot}', a protected path.",
+            "propose the change in chat; a human edits protected files.",
+        )
+    return None
+
+
+UNREAD_WORD_RE = re.compile(r"\$\{|\$\(|`|\$$")  # `${x:-…}`, a substitution, a word the tokenizer cut at `$(`
+
+
+def _pathspec_magic(word):
+    """(from the top, an exclusion, the pattern) of a git pathspec: `:/x`, `:!x`, `:(top,glob)x`; magic makes git
+    read the pattern as a glob (or a literal), which the guard reads as a glob either way."""
+    if not word.startswith(":"):
+        return False, False, word
+    if word.startswith(":("):
+        end = word.find(")")
+        if end < 0:
+            return True, False, word[2:]
+        magic = {m.split(":", 1)[0].strip() for m in word[2:end].split(",")}
+        return "top" in magic, "exclude" in magic, word[end + 1 :]
+    i, top, excl = 1, False, False
+    while i < len(word) and word[i] in "/!^":
+        top, excl = top or word[i] == "/", excl or word[i] in "!^"
+        i += 1
+    return top, excl, word[i + 1 :] if word[i : i + 1] == ":" else word[i:]
 
 
 GIT_READS = {  # subcommands that write neither the tree, the index nor a ref (`-C $(…)` keeps today's decision)
