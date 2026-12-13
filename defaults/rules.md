@@ -48,7 +48,7 @@ whose query comes from a file, stdin or a substitution (`-F query=@file`, `@-`, 
 `gh alias set|import` (the alias's name would then run unseen). `gh pr`'s options before `review` (`-R o/r`) are
 skipped. Nested forms (`bash -c`, `eval`, wrappers) are read, and so is a command word the guard can't know: a
 substitution or variable (`$(which gh)`, `` `command -v gh` ``, `$G`), a glob or a brace (`g[h]`, `{gh,}`). Not read:
-a shell function or `hash -p` naming `gh`, `curl`, interpreters and other HTTP clients.
+a shell function or `hash -p` naming `gh`, `gh${IFS}…`, `curl`, interpreters and other HTTP clients.
 The command text is matched, so a body or message that quotes a refused form is refused too
 (`gh pr review 1 --request-changes -b 'drop -a'`, a commit message quoting the approve flag): write the body to a
 file (`--body-file`, `git commit -F`).

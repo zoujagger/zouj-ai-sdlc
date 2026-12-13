@@ -337,10 +337,11 @@ def _pr_subcommand(args):
 
 def _graphql_path(arg):
     """An api path whose last segment is `graphql`: `graphql`, `/graphql`, `https://<host>[/api]/graphql` (R2-2)."""
-    if arg.startswith("-") or "=" in arg.split("?", 1)[0]:
+    bare = re.split(r"[?#]", arg, 1)[0]  # a query string or a fragment isn't part of the path
+    if arg.startswith("-") or "=" in bare:
         return False
-    path = re.sub(r"^[A-Za-z][A-Za-z0-9+.-]*://[^/]*", "", arg.split("?", 1)[0]).rstrip("/")
-    return path.rsplit("/", 1)[-1] == "graphql"
+    path = re.sub(r"^[A-Za-z][A-Za-z0-9+.-]*://[^/]*", "", bare).rstrip("/")
+    return path.rsplit("/", 1)[-1].lower() == "graphql"
 
 
 def _api_approves(args):
