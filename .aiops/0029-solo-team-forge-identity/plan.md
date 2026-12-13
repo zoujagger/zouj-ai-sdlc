@@ -5,9 +5,9 @@ status: Approved
 spec: ./spec.md
 created: 2026-12-13
 approved-by: zoujagger <ulrichjagger@gmail.com>
-approved-at: 2026-12-13T12:19:46Z
+approved-at: 2026-12-13T16:58:10Z
 approved-via: cli
-approved-sha256: cb30b75ccfaedf6f763ddb57e01c0da5c42415b3826de8e8bde5683837de5baf
+approved-sha256: 978a3a0f25e8454ce8ed5ade1e052d7abfcd0509e7d637a316a08e3812836559
 ---
 
 # Plan: Two governance profiles, solo and team, with forge-attested approvals in place of SSH signing (0.5.0)
