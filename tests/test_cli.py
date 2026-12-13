@@ -1674,15 +1674,21 @@ class Docs(unittest.TestCase):
         import re
 
         version = json.loads(self.text(".claude-plugin/plugin.json"))["version"]
-        self.assertEqual(version, "0.4.4")  # 0028: guards.py as a package and the port contracts, no behavior change
+        self.assertEqual(version, "0.5.0")  # 0029: two profiles, forge-attested approvals, no local signing
         manifest = json.loads(self.text(".claude-plugin/plugin.json"))
         self.assertEqual(manifest["license"], "AGPL-3.0-or-later")  # the LICENSE file since PR #36
         self.assertIn(version, json.loads(self.text("defaults/scaffold-history.json")))
         log = self.text("CHANGELOG.md")
+        self.assertIn("## [0.5.0] - 2026-12-13", log)  # 0029 S8
+        v050 = " ".join(log.split(f"## [{version}]", 1)[1].split("\n## [", 1)[0].split())
+        for piece in (".aiops/0029-solo-team-forge-identity/", "**Breaking:**", "`strict`", "`team.roles`", "G-GATE-08",
+                      "ADR 0006", "`GitHubForge`", "pull-requests: read", "### Migration", "allowed-signers",
+                      "legacy-approvals", "scripts/cold-start.py"):  # fmt: skip (0029 S8, AC-8)
+            self.assertIn(piece, v050, piece)
         self.assertIn("## [0.4.4] - 2026-12-13", log)  # 0028 S4
         self.assertIn("## [0.4.3] - 2026-12-12", log)  # 0027 S5
         self.assertIn("## [0.4.2] - 2026-12-12", log)  # 0027 S5: the release date, not 2026-12-07
-        v044 = " ".join(log.split(f"## [{version}]", 1)[1].split("\n## [", 1)[0].split())
+        v044 = " ".join(log.split("## [0.4.4]", 1)[1].split("\n## [", 1)[0].split())
         for piece in (".aiops/0028-guards-package-and-ports/", "lib/sdlc_engine/guards/", "`bounds.py`", "`paths.py`",
                       "`git_ops.py`", "`commands.py`", "`human_only.py`", "`edit.py`", "`bash.py`", "`__init__.py`",
                       "`AgentAdapter`", "`ForgeAdapter`", "`AuditSink`", "core/contracts.py", "no behavior change",
