@@ -131,7 +131,7 @@ The plan prints it and waits.
 
     The failure tests also check that no message contains the token.
   - Covers: AC-3 (the forge's fail-closed half), AC-7 (contracts)
-- [ ] **S4**: The `team` audit.
+- [x] **S4**: The `team` audit.
   - Files:
     - `lib/sdlc_engine/approvals.py` (modify): `audit(…, forge=None)`. Under `team`, for an approval commit not an
       ancestor of the base, R-3(b):
@@ -268,3 +268,5 @@ The plan prints it and waits.
 | 2026-12-13 | S2 | Tests changed: `test_signing_toolchain_is_pinned` became `test_approval_toolchain_is_pinned` (asserts no `gpg.` or `-S`), `test_repo_local_config_is_allow_listed` reads `local_config_keys` and `approve`; `test_cli`: `test_terminal_line_when_a_gate_needs_the_terminal` became `test_no_terminal_line_at_a_gate`, `test_prompt_approval_explains_terminal_fallback` became `test_prompt_approval_refused_on_repo_local_config`, `test_doctor_checks_signing` became `test_doctor_checks_repo_local_config`, `test_approval_phrases_unchanged` and the `where` list follow; `test_lifecycle`'s migration test uses a stand-in migration; `test_shell_hooks` drops the help texts; `test_playbook` walks both profiles with the typed phrase and no key patch; `test_setup`'s three trust-list tests use `allowed-commands`, and `test_fresh_repo_each_profile` asserts no signing step; `NoSigning0029.no_key` tolerates a missing key; `tests/helpers.py`'s fixture is a `solo` repo with no key | signing is gone (AC-2) | (S2 green) |
 | 2026-12-13 | S3 | `GitHubForge` also has `change()`, the pull request number from the event file (`None` for a push), outside the `ForgeAdapter` contract; `trust` delegates to `approvals.trust` through `forges.github._git_trust`; the `Review` tuple's third field is `commit` (R-6 named it `commit`, the API `commit_id`) | the change being audited comes from the CI event, which is GitHub's, not every forge's | (S3 green) |
 | 2026-12-13 | S3 | `GitHubForge` refuses a pull request number that isn't a positive integer and a sha that isn't full, before any request, and sends `User-Agent: zouj-ai-sdlc-audit` (GitHub requires one) | no path built from bad input; the token goes only to the API | (S3 green) |
+| 2026-12-13 | S4 | `audit(..., forge=)` takes a zero-argument callable, not a forge, so `cmd_validate` builds `GitHubForge` only when an approval commit needs a review (a missing token then fails only such a commit); the team audit applies to every profile but `solo`, so a removed or unknown profile is held to `team`; without `--base` the anchor is the config's `main_branch`; a role entry that isn't a GitHub login is an error (bots can't be listed) | fail closed, and a solo audit or one with nothing new never reads the forge | (S4 green) |
+| 2026-12-13 | S4 | `test_role_problems` commits each base on a detached HEAD (the red commit force-moved a checked-out branch); fixed with the code | a test bug, not a behavior | (S4 green) |

@@ -272,6 +272,16 @@ def cmd_validate(root, args):
             return 1
     ids = [a for i, a in enumerate(args) if not a.startswith("--") and (i == 0 or args[i - 1] != "--base")]
     trust_warnings = []
+    made = []
+
+    def forge():
+        """The GitHub forge, built once and only when a team audit needs a review (0029: no import otherwise)."""
+        if not made:
+            from .forges.github import GitHubForge
+
+            made.append(GitHubForge(os.environ))
+        return made[0]
+
     dirs = (
         intent_dirs(root)
         if "--all" in args or not ids and not active_dir(root)
@@ -284,7 +294,7 @@ def cmd_validate(root, args):
                 continue
             errors, warnings = validate(d, kind)
             if ci and kind != "review":
-                errors += approvals.audit(root, d, kind, base=base, warnings=trust_warnings)
+                errors += approvals.audit(root, d, kind, base=base, warnings=trust_warnings, forge=forge)
             for e in errors:
                 out(f"✗ .aiops/{d.name}/{kind}.md: {e}")
             for w in warnings:

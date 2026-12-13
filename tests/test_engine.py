@@ -799,6 +799,7 @@ class TeamAudit(RepoCase):
         self.assertEqual(self.audit(FakeForge(reviews)), [])
 
     def test_role_problems(self):
+        first = git(self.root, "rev-parse", "base~1")
         for roles, says in (
             ({**self.ROLES, "intent": []}, "add GitHub logins to `team.roles.intent`"),
             ({k: v for k, v in self.ROLES.items() if k != "intent"}, "add GitHub logins to `team.roles.intent`"),
@@ -806,10 +807,10 @@ class TeamAudit(RepoCase):
             ({**self.ROLES, "intent": "Alice"}, "add GitHub logins to `team.roles.intent`"),
         ):
             with self.subTest(roles=roles):
-                git(self.root, "branch", "-f", "base", "HEAD~1")
-                git(self.root, "switch", "-q", "base")
+                git(self.root, "switch", "-q", "--detach", first)  # a base with these roles, the approval after it
                 (self.root / ".aiops" / "config.json").write_text(json.dumps({"profile": "team", "team": {"roles": roles}}))
-                git(self.root, "commit", "-qam", "roles")
+                git(self.root, "add", ".aiops/config.json")
+                git(self.root, "commit", "-qm", "roles")
                 git(self.root, "branch", "-f", "base", "HEAD")
                 git(self.root, "switch", "-q", "feat/0001-csv-export")
                 self.assertFails(self.audit(FakeForge([("Alice", "APPROVED", self.head)])), says)

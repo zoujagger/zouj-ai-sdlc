@@ -274,14 +274,81 @@ def commit_problems(root, d, kind):
     return sha, []
 
 
-def audit(root, d, kind, base=None, warnings=None):
-    """CI check: an open gate must come from a single-file approval commit with the right digest and trailer, never
-    from an agent-authored commit (commit_problems). 0029 S2: no signature check; the base still has to resolve."""
+LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")  # a GitHub login (0029 data model)
+ROLE_FIX = "add GitHub logins to `team.roles.{kind}` in .aiops/config.json on {base}, in a change that brings no approval"
+
+
+def audit(root, d, kind, base=None, warnings=None, forge=None):
+    """CI check for an open gate. Under every profile: a single-file approval commit with the right digest and
+    trailer, never agent-authored (commit_problems). Under `team` (the base's profile; anything but `solo`, so an
+    unknown or removed one is held to team), an approval commit the change brings in (not an ancestor of the base)
+    also needs a pull request review (team_problems). `forge` is a zero-argument callable returning the
+    ForgeAdapter, called only when such a commit exists, so a solo audit or one with nothing new reads no forge."""
     sha, problems = commit_problems(root, d, kind)
     if problems or sha is None:
         return problems
     try:
-        trust(root, base, warnings)
+        cfg, roles = trust(root, base, warnings)
     except BaseRefError as exc:
         return [str(exc)]
-    return []
+    if cfg.get("profile") == "solo":
+        return []
+    anchor = base or cfg.get("main_branch") or "main"
+    if git(root, "merge-base", "--is-ancestor", sha, anchor) is not None:
+        return []  # already on the target branch: audited when it got there
+    return [f"{kind}.md approval commit {sha[:10]}: {p}" for p in team_problems(root, kind, sha, roles, base, forge)]
+
+
+def team_problems(root, kind, sha, roles, base, forge):
+    """Why approval commit `sha` of gate `kind` isn't attested under team, as a list (empty: attested). Fails
+    closed: a role that isn't a list of logins, no forge, or any failure to read it is a problem."""
+    where = base or "the target branch"
+    members = roles.get(kind) if isinstance(roles, dict) else None
+    if not isinstance(members, list) or not members:
+        return [f"team.roles.{kind} names nobody; " + ROLE_FIX.format(kind=kind, base=where)]
+    bad = [m for m in members if not isinstance(m, str) or not LOGIN_RE.match(m)]
+    if bad:
+        return [f"team.roles.{kind} holds {str(bad[0])[:60]!r}, which isn't a GitHub login; " + ROLE_FIX.format(kind=kind, base=where)]
+    if forge is None:
+        return ["under the team profile it needs a pull request review, read in CI (`sdlc validate --ci` in aiops-gates.yml)"]
+    try:
+        f = forge()
+        change = f.change() if hasattr(f, "change") else None
+        if change is None:  # a push: the merged pull request(s) the commit came through
+            changes = [n for n, merged in f.pulls_for(sha) if merged]
+            if not changes:
+                return ["it wasn't merged through a pull request, so no review attests it; merge approvals by pull request"]
+        else:
+            changes = [change]
+        verdicts = [_review_verdict(root, sha, members, f.reviews(n)) for n in changes]
+    except Exception as exc:  # fail closed: a forge that can't be read never passes (ForgeError says why)
+        reason = getattr(exc, "reason", None)
+        if reason:
+            return [f"{reason}; {getattr(exc, 'procedure', '')}".rstrip("; ")]
+        return [f"the forge couldn't be read ({type(exc).__name__}); re-run the job, and check aiops-gates.yml's token"]
+    if "ok" in verdicts:
+        return []
+    who = ", ".join(members)
+    if "stale" in verdicts:
+        return [f"{kind}'s role ({who}) approved an earlier head only: re-approve at the current head"]
+    return [f"a member of {kind}'s role ({who}) must approve this pull request after {sha[:10]}"]
+
+
+def _review_verdict(root, sha, members, reviews):
+    """'ok' if a role member's deciding review is APPROVED at a head containing `sha`, 'stale' if one is APPROVED
+    at a head that doesn't (or that this checkout doesn't have), else 'none'. A login's deciding review is its latest
+    one that isn't COMMENTED or PENDING; bots never count; logins compare case-insensitively (as GitHub's do)."""
+    allowed = {m.lower() for m in members}
+    deciding = {}
+    for r in reviews:
+        if r.state in ("COMMENTED", "PENDING"):
+            continue
+        deciding[r.login.lower()] = r
+    verdict = "none"
+    for login, r in deciding.items():
+        if r.state != "APPROVED" or login.endswith("[bot]") or login not in allowed:
+            continue
+        if r.commit and git(root, "merge-base", "--is-ancestor", sha, r.commit) is not None:
+            return "ok"
+        verdict = "stale"
+    return verdict
