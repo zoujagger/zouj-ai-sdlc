@@ -40,8 +40,8 @@ Facts checked at v0.4.4 that shape the work:
 - **Where signing lives.**
   - The engine: `approvals.py` (66 references), `setup.py` (40) and `cli.py` (42). `DEFAULT_CONFIG` in `machine.py`
     defaults to `team` with signed approvals.
-  - The docs: `docs/approver-setup.md`, `docs/architecture.md` ("Threat model", "Approval isolation"), `docs/install.md`,
-    `README.md`, `TROUBLESHOOTING.md`, `SECURITY.md`, `docs/adr/0003-…`.
+  - The docs: `docs/approver-setup.md`, `docs/architecture.md` ("Threat model", "Approval isolation"),
+    `docs/install.md`, `README.md`, `TROUBLESHOOTING.md`, `SECURITY.md`, `docs/adr/0003-…`.
   - The skills: `skills/configure`, `setup`, `init` and others.
   - The tests: `tests/test_engine.py`, `test_setup.py`, `test_cli.py`, `test_playbook.py`.
   - About 80 files mention it in all.
