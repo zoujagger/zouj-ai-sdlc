@@ -888,5 +888,82 @@ class OpenQuestions(RepoCase):
         self.assertEqual(q(), 1)  # edited after approval: the gate closed
 
 
+class NoSigning0029(RepoCase):
+    """0029 S2 (AC-2, AC-4): no local signing. An approval commit is unsigned under both profiles, with no key check;
+    the repo-local config check still runs before any git; the audit is structural, and the signing keys and files
+    of v0.4.4 are ignored."""
+
+    REMOVED = (
+        "signing_problem",
+        "key_protection",
+        "_signing_key_files",
+        "_signer_options",
+        "signature",
+        "signer_entries",
+        "non_touch_signers",
+        "_fingerprint",
+        "signer_needs_touch",
+        "unsigned_approvals",
+        "signed_required",
+    )
+
+    def no_key(self):
+        git(self.root, "config", "--global", "--unset", "user.signingkey")
+        git(self.root, "config", "--global", "--unset", "gpg.format")
+
+    def test_unsigned_under_both_profiles(self):
+        self.no_key()
+        for ident, profile in (("0001", "solo"), ("0002", "team")):
+            with self.subTest(profile=profile):
+                (self.root / ".aiops" / "config.json").write_text(json.dumps({"profile": profile}))
+                d = self.root / ".aiops" / f"{ident}-csv-export"
+                d.mkdir(exist_ok=True)
+                (d / "intent.md").write_text(INTENT.format(id=ident))
+                ok, msg = approvals.approve(self.root, d, "intent", via="test")
+                self.assertTrue(ok, msg)
+                self.assertEqual(git(self.root, "log", "-1", "--format=%G?"), "N")  # no signature
+                rel = f".aiops/{ident}-csv-export/intent.md"
+                self.assertEqual(git(self.root, "show", "--name-only", "--format=", "HEAD").split(), [rel])
+                self.assertIn(f"AIOps-Approval: intent {ident} sha256=", git(self.root, "log", "-1", "--format=%B"))
+
+    def test_local_config_checked_under_both_profiles(self):
+        self.write("intent", INTENT)
+        for profile in ("solo", "team"):
+            (self.root / ".aiops" / "config.json").write_text(json.dumps({"profile": profile}))
+            git(self.root, "config", "--local", "core.fsmonitor", "/tmp/planted")
+            ok, msg = approvals.approve(self.root, self.d, "intent", via="test")
+            self.assertFalse(ok, profile)
+            self.assertIn("core.fsmonitor", msg, profile)
+            self.assertIn("repo-local", msg, profile)
+            git(self.root, "config", "--local", "--unset", "core.fsmonitor")
+            self.assertEqual(A.parse((self.d / "intent.md").read_text()).get("status"), "Draft")  # nothing stamped
+
+    def test_signing_names_gone(self):
+        from sdlc_engine import migrations
+
+        for name in self.REMOVED:
+            self.assertFalse(hasattr(approvals, name), name)
+        self.assertNotIn("legacy-approvals", [m.id for m in migrations.MIGRATIONS])
+
+    def test_audit_is_structural_and_ignores_v044_signing(self):
+        self.no_key()
+        cfg = {"profile": "solo", "require_signed_approvals": True, "approval_key_policy": "sk"}
+        (self.root / ".aiops" / "config.json").write_text(json.dumps(cfg))
+        self.write("intent", INTENT)
+        self.approve("intent")
+        self.assertEqual(approvals.audit(self.root, self.d, "intent"), [])
+        self.signers.write_text("")  # an empty allow-list changes nothing either
+        self.assertEqual(approvals.audit(self.root, self.d, "intent"), [])
+
+    def test_trust_returns_config_and_roles(self):
+        roles = {"intent": ["alice"], "spec": [], "plan": ["bob"], "prod-deploy": []}
+        (self.root / ".aiops" / "config.json").write_text(json.dumps({"profile": "team", "team": {"roles": roles}}))
+        cfg, got = approvals.trust(self.root)
+        self.assertEqual(cfg["profile"], "team")
+        self.assertEqual(got, roles)
+        (self.root / ".aiops" / "config.json").write_text(json.dumps({"profile": "solo"}))
+        self.assertEqual(approvals.trust(self.root)[1], {})
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1889,5 +1889,31 @@ class Docs(unittest.TestCase):
             self.assertIn(f"sdlc setup --with {part}", self.text(rel), rel)
 
 
+class NoSigningCli0029(RepoCase):
+    """0029 S2 (AC-2): doctor and setup show no signing row or step; `sdlc legacy-approvals` is retired."""
+
+    def test_doctor_has_no_signing_rows(self):
+        out = self.run_sdlc("doctor").stdout
+        for needle in ("approval signing", "allowed-signers", "signing key", "ssh-keygen"):
+            self.assertNotIn(needle, out, needle)
+
+    def test_legacy_approvals_retired(self):
+        for args in (("legacy-approvals",), ("legacy-approvals", "--write"), ("legacy-approvals", "--write", "--yes")):
+            r = self.run_sdlc(*args)
+            self.assertEqual(r.returncode, 1, args)
+            self.assertIn("retired in 0.5.0", r.stdout + r.stderr, args)
+        self.assertNotIn("legacy-approvals", self.run_sdlc("help").stdout)
+
+    def test_setup_has_no_signing_step(self):
+        from sdlc_engine import setup
+
+        for profile in ("solo", "team"):
+            steps = "\n".join(setup.steps_for_human(self.root, profile, {}))
+            for needle in ("ssh-keygen", "user.signingkey", "allowed-signers"):
+                self.assertNotIn(needle, steps, (profile, needle))
+            rows = setup.preflight(self.root, profile, quick=True)
+            self.assertFalse([r for r in rows if "sign" in r[1]], (profile, rows))
+
+
 if __name__ == "__main__":
     unittest.main()
