@@ -909,6 +909,16 @@ def cmd_doctor(root, args):
         from . import setup
 
         cfg = config(root)
+        if cfg.get("configured_profile") in REMOVED_PROFILES:
+            out(f"  ! `{cfg['configured_profile']}` was removed in 0.5.0: set `profile` to `team` in .aiops/config.json "
+                "(human-owned, in a reviewed change); until then it reads as team")
+        from .migrations import obsolete
+
+        for what in obsolete(root):
+            if what.startswith("`profile"):
+                continue  # the row above
+            out(f"  ! {what} is no longer read (0.5.0 has no local signing): remove it in a reviewed change "
+                "(human-owned)")
         row(
             cfg["profile"] in PROFILES,
             f"profile: {cfg['profile']}" + (f" (approvals: {setup.PROOF[cfg['profile']]})" if cfg["profile"] in PROFILES else ""),

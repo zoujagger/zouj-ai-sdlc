@@ -79,7 +79,6 @@ class Init(RepoCase):
         self.assertEqual(self.run_sdlc("init", "--with", "all").returncode, 0)
         owned = {
             ".aiops/config.json": '{"profile": "strict", "approval_key_policy": "sk", "main_branch": "trunk"}\n',
-            ".aiops/config/allowed-signers": 'owner@example.com namespaces="git" ssh-ed25519 AAAAkey\n',
             ".claude/settings.json": '{"permissions": {"deny": ["Read(./x)"]}}\n',
             ".github/CODEOWNERS": "/.aiops/ @owner\n",
             ".github/workflows/aiops-gates.yml": "# customised\n",
@@ -443,7 +442,7 @@ class InitParts(RepoCase):
     def test_fresh_init_writes_core(self):
         r = self.init()
         self.assertEqual(self.files() - self.base, self.part("core") | {STATE, ".gitignore"})
-        self.assertEqual(len(self.part("core")), 16)
+        self.assertEqual(len(self.part("core")), 14)  # 0029: no signer or legacy list
         self.assertEqual(self.parts(), [])
         self.assertIn("--with", r.stdout)  # says how to add the rest
         for name in self.lc.PARTS:

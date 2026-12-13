@@ -14,6 +14,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
   human to fill in each role's GitHub logins. Neither profile writes `require_signed_approvals` or
   `approval_key_policy`, and the scaffold's `.aiops/config.json` no longer has `require_signed_approvals`. A config
   that v0.4.4's setup wrote still counts as setup's own.
+- **Breaking:** approvals are no longer signed. `sdlc approve` and the typed phrase commit unsigned under both
+  profiles, with no key check; the repo-local git config check runs under both. `sdlc legacy-approvals` is retired,
+  and `doctor` and `setup` have no signing rows.
+- Under `team`, `sdlc validate --ci` needs, for each approval commit the pull request brings in, an APPROVED review by
+  a GitHub login in that gate's role (`team.roles`, read from the base branch) at a head that contains the commit;
+  push events use the merged pull request. Read through the new `ForgeAdapter` (`trust`, `reviews`, `pulls_for`) and
+  `GitHubForge` (stdlib `urllib`, https only, 10 s per request, 60 s per audit, 100 pages). Every forge failure fails
+  the audit. `solo` keeps the structural checks and reads no forge.
+- Migration: a v0.4.4 `strict` reads as `team`, with a `doctor` warning. `doctor` lists `require_signed_approvals`,
+  `approval_key_policy`, `.aiops/config/allowed-signers` and `.aiops/config/legacy-approvals` for the human to
+  remove, and `upgrade` lists the human-only migration 0.5.0; neither removes anything. The scaffold no longer ships
+  the two files (core is 14 files).
 
 ## [0.4.4] - 2026-12-13
 

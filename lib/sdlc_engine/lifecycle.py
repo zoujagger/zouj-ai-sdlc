@@ -94,7 +94,6 @@ def record(root, written, profile=None, stack=None, ref=None, parts=None, data=N
 NEVER_DECLINED = {
     ".github/workflows/aiops-gates.yml",
     ".github/CODEOWNERS",
-    ".aiops/config/allowed-signers",
     ".aiops/config/secret-paths",
     ".aiops/config/protected-paths",
 }

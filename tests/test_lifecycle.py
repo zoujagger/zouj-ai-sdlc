@@ -263,7 +263,6 @@ class Adoption(RepoCase):
             ".github/CODEOWNERS",
             ".aiops/config/secret-paths",
             ".aiops/config/protected-paths",
-            ".aiops/config/allowed-signers",
         ):
             (self.root / rel).unlink()
         st = lifecycle.adopt(self.root)
@@ -273,7 +272,6 @@ class Adoption(RepoCase):
             ".github/CODEOWNERS",
             ".aiops/config/secret-paths",
             ".aiops/config/protected-paths",
-            ".aiops/config/allowed-signers",
         ):
             self.assertNotEqual(status.get(rel), "declined", rel)  # upgrade offers them back
         doctor = self.run_sdlc("doctor").stdout
@@ -975,8 +973,6 @@ class CoreOnly(RepoCase):
 CORE = {
     ".aiops/README.md",
     ".aiops/config.json",
-    ".aiops/config/allowed-signers",
-    ".aiops/config/legacy-approvals",
     ".aiops/config/protected-paths",
     ".aiops/config/readonly-exempt",
     ".aiops/config/secret-paths",
@@ -1021,7 +1017,7 @@ class Parts(unittest.TestCase):
         for rel in self.lc.NEVER_DECLINED:
             self.assertEqual(self.lc.part_of(rel), "core", rel)
 
-    def test_core_is_sixteen_files(self):
+    def test_core_is_fourteen_files(self):  # 0029: no signer or legacy list
         core = {rel for rel in self.lc.scaffold_paths() if self.lc.part_of(rel) == "core"}
         self.assertEqual(core, CORE)
         self.assertEqual(len(self.lc.scaffold_paths()) - len(core), 22)  # the six opt-in parts (0012: dsl)

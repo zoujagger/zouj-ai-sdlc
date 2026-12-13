@@ -643,10 +643,10 @@ class Unreviewed(SetupCase):
     """Round 7 MEDIUM: a human-owned file that exists before setup and isn't committed was never reviewed (the agent
     may have planted it while the guards were off), so setup shows it and never folds it into the commit."""
 
-    PLANTED = 'agent@example.com namespaces="git" ssh-ed25519 AAAAplantedByTheAgent\n'
+    PLANTED = "src/**  AAAAplantedByTheAgent (0029: the signer list is gone; readonly-exempt is human-owned too)\n"
 
     def plant(self):
-        f = self.root / ".aiops" / "config" / "allowed-signers"
+        f = self.root / ".aiops" / "config" / "readonly-exempt"
         f.parent.mkdir(parents=True)
         f.write_text(self.PLANTED)
         return f
@@ -660,18 +660,18 @@ class Unreviewed(SetupCase):
         for env in ({}, {"CLAUDECODE": "1"}):  # a human's run, the agent's run
             with self.subTest(agent=bool(env)):
                 r = self.setup_run("--profile", "team", "--dry-run", env=env)
-                self.assertIn("! .aiops/config/allowed-signers", r.stdout)
+                self.assertIn("! .aiops/config/readonly-exempt", r.stdout)
                 self.assertIn("AAAAplantedByTheAgent", r.stdout)  # its content is shown
         r = self.setup_run("--profile", "team", "--yes")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual((self.root / ".aiops" / "config" / "allowed-signers").read_text(), self.PLANTED)
+        self.assertEqual((self.root / ".aiops" / "config" / "readonly-exempt").read_text(), self.PLANTED)
         commit, steps = self.commit_step(r.stdout)
         self.assertNotIn("git add -A", steps)
         self.assertIn("git add --", commit)
         self.assertIn(".aiops/config.json", commit)  # what setup wrote
-        self.assertNotIn("allowed-signers", commit)  # never the unreviewed file
+        self.assertNotIn("readonly-exempt", commit)  # never the unreviewed file
         self.assertIn("Review", steps)
-        self.assertIn(".aiops/config/allowed-signers", steps)
+        self.assertIn(".aiops/config/readonly-exempt", steps)
 
     def test_setup_s_own_files_are_not_flagged_on_a_rerun(self):
         """Round 8 F2: before the commit, a second run (or the human's run after the agent's) recognises setup's own
@@ -698,8 +698,8 @@ class Unreviewed(SetupCase):
         self.assertEqual(self.setup_run("--profile", "team", "--yes").returncode, 0)
         git(self.root, "add", "-A")
         git(self.root, "commit", "-qm", "scaffold")
-        signers = self.root / ".aiops" / "config" / "allowed-signers"
-        evil = signers.read_text() + 'agent@example.com namespaces="git" ssh-ed25519 AAAAagentStaged\n'
+        signers = self.root / ".aiops" / "config" / "readonly-exempt"
+        evil = signers.read_text() + "src/**  AAAAagentStaged\n"
         blob = subprocess.run(
             ["git", "hash-object", "-w", "--stdin"],
             cwd=self.root,
@@ -708,24 +708,24 @@ class Unreviewed(SetupCase):
             capture_output=True,
             env=self.env,
         ).stdout.strip()
-        git(self.root, "update-index", "--cacheinfo", f"100644,{blob},.aiops/config/allowed-signers")
+        git(self.root, "update-index", "--cacheinfo", f"100644,{blob},.aiops/config/readonly-exempt")
         r = self.setup_run("--profile", "solo", "--yes")  # a human changes the profile
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("! .aiops/config/allowed-signers", r.stdout)
+        self.assertIn("! .aiops/config/readonly-exempt", r.stdout)
         commit, _steps = self.commit_step(r.stdout)
         done = subprocess.run(
             ["bash", "-c", commit.strip()], cwd=self.root, capture_output=True, text=True, env=self.env
         )  # the human runs the step
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertNotIn("AAAAagentStaged", git(self.root, "show", "HEAD:.aiops/config/allowed-signers"))
+        self.assertNotIn("AAAAagentStaged", git(self.root, "show", "HEAD:.aiops/config/readonly-exempt"))
         self.assertIn('"solo"', git(self.root, "show", "HEAD:.aiops/config.json"))  # setup's own change is in
 
     def test_hostile_content_is_shown_safely(self):
         """Round 8: a planted file that isn't UTF-8, or carries terminal escapes, is shown escaped, never as a
         traceback or as live control sequences that could hide a line."""
-        f = self.root / ".aiops" / "config" / "allowed-signers"
+        f = self.root / ".aiops" / "config" / "readonly-exempt"
         f.parent.mkdir(parents=True)
-        f.write_bytes(b'agent@example.com namespaces="git" ssh-ed25519 AAAAhidden\r\x1b[2K\x1b[1A\n\xff\xfe\n')
+        f.write_bytes(b"src/**  AAAAhidden\r\x1b[2K\x1b[1A\n\xff\xfe\n")
         r = self.setup_run("--profile", "team", "--dry-run")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertNotIn("Traceback", r.stderr)
@@ -738,8 +738,8 @@ class Unreviewed(SetupCase):
         git(self.root, "add", "-A")
         git(self.root, "commit", "-qm", "scaffold")
         r = self.setup_run("--profile", "team", "--dry-run")
-        self.assertNotIn("! .aiops/config/allowed-signers", r.stdout)
-        self.assertIn("= .aiops/config/allowed-signers", r.stdout)
+        self.assertNotIn("! .aiops/config/readonly-exempt", r.stdout)
+        self.assertIn("= .aiops/config/readonly-exempt", r.stdout)
 
 
 class Roots(SetupCase):
@@ -1106,7 +1106,7 @@ class FirstRun(SetupCase):
         ctx = self.typed("/zouj-ai-sdlc:setup solo", d)
         self.assertIn("profile SET: solo", ctx)
         core = lifecycle.scaffold_paths([])
-        self.assertEqual(len(core), 16)
+        self.assertEqual(len(core), 14)  # 0029: no signer or legacy list
         for rel in core:
             self.assertTrue((d / rel).is_file(), rel)
             self.assertIn(rel, ctx)  # every created file is listed
@@ -1125,7 +1125,7 @@ class FirstRun(SetupCase):
         self.assertIn('"chore: adopt zouj-ai-sdlc (profile solo)"', ctx)
         self.assertIn(setup.PROOF["solo"], ctx)
         # 0007 r5: 16 core files counted on their own, the .gitignore lines named apart
-        self.assertIn("Created the core scaffold (16 files", ctx)
+        self.assertIn("Created the core scaffold (14 files", ctx)
         self.assertIn(".gitignore", ctx.split("Created the core scaffold", 1)[1])
         # 0007 r5 MEDIUM: install-state records the config as written, profile included, as a terminal run does
         recorded = json.loads((d / ".aiops" / "install-state.json").read_text())["files"][CONFIG]["sha256"]

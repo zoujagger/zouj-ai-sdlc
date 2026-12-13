@@ -674,8 +674,6 @@
  "unreleased": {
   ".aiops/README.md": "78808be3a1bcfb57c47f2e0c0a7e96218abf6ee46823bffc1a2a00a94d41e48a",
   ".aiops/config.json": "a746e4703f255c86f4c0e2bcaecfbfa77d5ce5bd1406d68569e3ded230800afc",
-  ".aiops/config/allowed-signers": "5a2eaade0ac08b2c3e9254d77bfb3dd40666d3d25f1a84037ee02f51c56853be",
-  ".aiops/config/legacy-approvals": "47694f849df5b42425d3006c88edd581e6819c17b4935d67775ed0c53b8ec217",
   ".aiops/config/protected-paths": "22bf24f48f1b24e52cb4bea144e30dcc609fd4d91df4a474b3add8341a07411c",
   ".aiops/config/readonly-exempt": "0a9d0ceea28aead6b8021f1fbcf8aca992433bc4307fd17c5d670446c8996f4a",
   ".aiops/config/secret-paths": "f5ffcae9722bbd89d602c7a4088f2ca49307bc7d6fc6761ce4f03e1c75d64c9d",

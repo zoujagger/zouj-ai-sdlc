@@ -153,7 +153,7 @@ The plan prints it and waits.
 
     A subprocess test shows that `sdlc validate --ci` under `solo` imports no `forges` module.
   - Covers: AC-3, AC-4
-- [ ] **S5**: Migration.
+- [x] **S5**: Migration.
   - Files:
     - `lib/sdlc_engine/machine.py` (modify): `config()` reads `profile: "strict"` as `team`.
     - `lib/sdlc_engine/cli.py` (modify): `doctor` warns about `strict` and lists the obsolete keys and files as human
@@ -270,3 +270,6 @@ The plan prints it and waits.
 | 2026-12-13 | S3 | `GitHubForge` refuses a pull request number that isn't a positive integer and a sha that isn't full, before any request, and sends `User-Agent: zouj-ai-sdlc-audit` (GitHub requires one) | no path built from bad input; the token goes only to the API | (S3 green) |
 | 2026-12-13 | S4 | `audit(..., forge=)` takes a zero-argument callable, not a forge, so `cmd_validate` builds `GitHubForge` only when an approval commit needs a review (a missing token then fails only such a commit); the team audit applies to every profile but `solo`, so a removed or unknown profile is held to `team`; without `--base` the anchor is the config's `main_branch`; a role entry that isn't a GitHub login is an error (bots can't be listed) | fail closed, and a solo audit or one with nothing new never reads the forge | (S4 green) |
 | 2026-12-13 | S4 | `test_role_problems` commits each base on a detached HEAD (the red commit force-moved a checked-out branch); fixed with the code | a test bug, not a behavior | (S4 green) |
+| 2026-12-13 | S5 | The scaffold no longer ships `.aiops/config/allowed-signers` and `legacy-approvals` (planned for S7's template sweep), `lifecycle.NEVER_DECLINED` drops `allowed-signers`, and the core part is 14 files (tests' counts updated); `test_setup.Unreviewed` uses `readonly-exempt` as its planted human-owned file | otherwise every new repo would get files `doctor` asks the human to delete | (S5 green) |
+| 2026-12-13 | S5 | `machine.config` reads `strict` as `team` and keeps the written value as `configured_profile`; `migrations.obsolete(root)` is the one list `doctor` and the 0.5.0 migration share | one detection for both surfaces | (S5 green) |
+| 2026-12-13 | S5 | This repo's own config (`{"approval_key_policy": "any"}`, no profile) and its two signer files are left for the human's terminal step at the end of S5 | `.aiops/config*` is human-owned | (S5 green) |
