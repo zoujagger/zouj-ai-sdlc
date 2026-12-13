@@ -272,7 +272,7 @@ def _human_only(cmd, plain, hook_sh, human_only, initialized_):
             else "stop and ask the human: they type the command or phrase in the prompt themselves "
             "(`/zouj-ai-sdlc:setup solo|team` sets up this repo), or run it in their own terminal.",
         )
-    if ("gh" in plain or "$" in plain or "`" in plain) and _forge_approval(plain):  # R1-1: `$G`, `${G}`
+    if _forge_approval(plain):  # linear (R2-3); `$G`, `g[h]`, `{gh,}` name no `gh` (R1-1, R2-4)
         return _block(
             "G-GATE-08",
             "approving a pull request is a human decision under the team profile: a review is what the CI audit "
@@ -298,12 +298,14 @@ def _forge_approval(plain):
     for seg in re.split(r"[;&|\n]+", plain):
         raw = seg.split()
         words = [v.strip("(){}`") for v in raw]  # `(gh pr review 1 --approve)`: the subshell's characters
+        seen = False  # a gh word earlier in the segment (R2-3: one pass, not a rescan per word)
         for j, w in enumerate(words):
-            if w not in ("pr", "api", "alias") or not any(_gh_word(v) for v in raw[:j]):
+            if not seen or w not in ("pr", "api", "alias"):
+                seen = seen or _gh_word(raw[j])
                 continue
             args = words[j + 1 :]
-            if w == "pr" and args[:1] == ["review"]:
-                for a in args[1:]:
+            if w == "pr" and _pr_subcommand(args) == "review":
+                for a in args:
                     if a == "--approve" or a.startswith("--approve=") or re.match(r"-[A-Za-z]*a", a):
                         return True
             elif w == "alias" and args[:1] and args[0] in ("set", "import"):
@@ -314,18 +316,42 @@ def _forge_approval(plain):
 
 
 def _gh_word(word):
-    """`gh`, a path ending in `/gh`, or a word whose value the guard can't know (a substitution or variable)."""
+    """`gh`, a path ending in `/gh`, or a word whose value the guard can't know: a substitution or variable, a glob
+    or a brace expansion (R2-4: `g[h]`, `g?`, `{gh,}`)."""
     bare = word.strip("()`{}!")
-    return bare == "gh" or bare.endswith("/gh") or "$" in word or "`" in word
+    return bare == "gh" or bare.endswith("/gh") or any(c in word for c in "$`*?[{")
+
+
+def _pr_subcommand(args):
+    """The subcommand of `gh pr`, past its options and the value of `-R`/`--repo` (R2-1: `gh pr -R o/r review`)."""
+    skip = False
+    for a in args:
+        if skip:
+            skip = False
+        elif a in ("-R", "--repo"):
+            skip = True
+        elif not a.startswith("-"):
+            return a
+    return None
+
+
+def _graphql_path(arg):
+    """An api path whose last segment is `graphql`: `graphql`, `/graphql`, `https://<host>[/api]/graphql` (R2-2)."""
+    if arg.startswith("-") or "=" in arg.split("?", 1)[0]:
+        return False
+    path = re.sub(r"^[A-Za-z][A-Za-z0-9+.-]*://[^/]*", "", arg.split("?", 1)[0]).rstrip("/")
+    return path.rsplit("/", 1)[-1] == "graphql"
 
 
 def _api_approves(args):
     text = re.sub(r"%([0-9A-Fa-f]{2})", lambda m: chr(int(m.group(1), 16)), " ".join(args))
-    if "graphql" in args:
+    if any(_graphql_path(a) for a in args):
         if re.search(r"addPullRequestReview|submitPullRequestReview|APPROVE", text):
             return True
         if "=@" in text or "--input" in args or any(a.startswith("--input=") for a in args):
             return True  # the query comes from a file or stdin
+        if "$" in text or "`" in text:
+            return True  # R2-5: a query a substitution or variable builds
     if not re.search(r"pulls/[^/\s]+/reviews", text):
         return False
     method, sends = None, False

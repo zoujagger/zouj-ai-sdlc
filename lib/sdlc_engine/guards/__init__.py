@@ -319,6 +319,8 @@ from .human_only import (
     _forge_approval,
     _gh_word,
     _api_approves,
+    _pr_subcommand,
+    _graphql_path,
 )
 from .edit import ARTIFACT_RE, simulate, check_edit, check_artifact
 from .bash import _scaffold_elsewhere, check_bash, _check_bash_bounded, _check_bash, _check_command

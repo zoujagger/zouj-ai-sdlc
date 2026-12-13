@@ -204,6 +204,7 @@
   "_glob_reach",
   "_glob_states",
   "_glob_tokens",
+  "_graphql_path",
   "_head_target",
   "_hits_main_ref",
   "_holds_toolchain",
@@ -237,6 +238,7 @@
   "_pathspec_magic",
   "_plugin_engine_sh",
   "_plumbing_targets",
+  "_pr_subcommand",
   "_prefix_dir",
   "_protected_files_under",
   "_realpath",
@@ -1364,7 +1366,7 @@
    "names": [
     "_human_only"
    ],
-   "sha256": "b618284dde0dd9840b721dfde2cef659abf2502eb990df32b0ee2360fb622316",
+   "sha256": "dc4c2279e5d3f99b41ef4c54ea2e7e2b9289122a79b4315c00c2942107f3e7d8",
    "uses": [
     "ENV_RES",
     "FORMAT_TRAILER_RE",
@@ -1379,10 +1381,11 @@
    "names": [
     "_forge_approval"
    ],
-   "sha256": "5698a792f76e2e833aab3cf1ca3969c89669eae4015a61f05fb094378a6982cf",
+   "sha256": "858502013afbd11bfda5c8c2586c99f997298e3f7fcc0bade75062829568948b",
    "uses": [
     "_api_approves",
     "_gh_word",
+    "_pr_subcommand",
     "re"
    ]
   },
@@ -1390,15 +1393,32 @@
    "names": [
     "_gh_word"
    ],
-   "sha256": "dc183be6007ef667c2a5d0ad49278f648572f83062ae1b647a71628720ecca0f",
+   "sha256": "0f5d9cfcd1ae5c743a5053f7f3ef442e01250d33f8e2da5aed15819df23a1529",
    "uses": []
+  },
+  {
+   "names": [
+    "_pr_subcommand"
+   ],
+   "sha256": "3f41cb441a6d91286992e2ae55a37584fee1dc2453491dab16ba1ac4bd88225f",
+   "uses": []
+  },
+  {
+   "names": [
+    "_graphql_path"
+   ],
+   "sha256": "7a3e006b2398722801c30d462025ed668b684283ddf4f42bb1f7429eff0f48a7",
+   "uses": [
+    "re"
+   ]
   },
   {
    "names": [
     "_api_approves"
    ],
-   "sha256": "4681ff69e992721d2ccaec2b07ea6aea5a83537a605c64431ecd1b6cc0c882e9",
+   "sha256": "785b6b9527c608d004e7063f7a8c1740b7fead39b5d40d16a3954a4e90ef08b8",
    "uses": [
+    "_graphql_path",
     "re"
    ]
   },

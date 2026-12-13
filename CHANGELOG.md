@@ -49,7 +49,9 @@ is removed for you; in a reviewed change:
   It refuses `gh pr review --approve` (`-a`), `gh api` writes to `pulls/<n>/reviews`, and `gh api graphql` review
   mutations, nested forms included; comments and requested changes pass. Like G-GATE-07 it reads a dynamic command
   word (`$(which gh)`, `` `command -v gh` ``, `$G`), and it also refuses `gh api graphql` with a query from a file or
-  stdin, `gh alias set|import` and a percent-encoded reviews path (review round 1). `curl` and interpreters aren't
+  stdin, `gh alias set|import` and a percent-encoded reviews path (review round 1); `gh pr -R o/r review`, GraphQL
+  by `/graphql` or the endpoint's URL, glob and brace command words (`g[h]`, `{gh,}`) and a query built by a
+  substitution (review round 2). Its scan is linear. Shell functions, `curl` and interpreters aren't
   read (architecture.md, "Left open by 0029"). G-GATE-07's setup hint names `solo|team`.
 - `GitHubForge` never follows a redirect: a 3xx fails the audit, and the `Authorization` header is one urllib never
   copies to a redirect, so the token reaches `GITHUB_API_URL` only. It reads `pull_request` events as a change

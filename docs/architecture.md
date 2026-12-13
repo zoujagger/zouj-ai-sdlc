@@ -488,12 +488,13 @@ in the "Git commands" entry and the entries below it.
     recursive function that no other function of its module calls would miss that call.
 - **Left open by 0029** (for a later intent), the agent approving a pull request under a role member's login,
   which G-GATE-08 reads as text (review round 1 closed the dynamic command word, the GraphQL query from a file, the
-  alias and the percent-encoded path):
+  alias and the percent-encoded path; review round 2 the `-R` option before `review`, the `/graphql` path and URL,
+  glob and brace command words and a GraphQL query built by a substitution):
   - HTTP clients and interpreters with the token: `curl -H "Authorization: …" …/reviews`, `python -c`, a script
-    the agent wrote; `gh` run by another program (`make`, a `gh` extension, `xargs gh`), or a copy of `gh` under
-    another name.
-  - A `gh api` path or argument the guard can't read: a variable in it (`gh api $P -f event=APPROVE`), or the
-    text a substitution produces.
+    the agent wrote; `gh` run by another program (`make`, a `gh` extension, `xargs gh`), a copy of `gh` under
+    another name, a shell function or `hash -p` naming it (`g() { gh "$@"; }; g pr review …`), or `gh${IFS}pr…`.
+  - A `gh api` REST path or argument the guard can't read: a variable in it (`gh api $P -f event=APPROVE`), or
+    the text a substitution produces (`A=--approve; gh pr review 1 $A`).
   - What bounds it: GitHub refuses a review by the pull request's author, and CI reads only logins in the base
     branch's roles. Keep a token that can review out of the agent's session.
 
