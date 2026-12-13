@@ -28,6 +28,37 @@ def _names_script():
     return mod
 
 
+def _split_script():
+    spec = importlib.util.spec_from_file_location("guards_split", ROOT / "scripts" / "guards-split.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def layer_problems(name, tree):
+    """The imports of package module `name` that aren't `from .<lower layer> import …` or from outside the package
+    (0028 R1-5): an upward, sideways or self import, through any spelling, would make the layers cyclic."""
+    out = []
+    for s in ast.walk(tree):
+        if isinstance(s, ast.Import):
+            out += [a.name for a in s.names if a.name == "sdlc_engine.guards" or a.name.startswith("sdlc_engine.guards.")]
+        elif isinstance(s, ast.ImportFrom):
+            mod, names = s.module or "", {a.name for a in s.names}
+            if s.level == 0:
+                if mod == "sdlc_engine.guards" or mod.startswith("sdlc_engine.guards.") or (
+                    mod == "sdlc_engine" and "guards" in names
+                ):
+                    out.append(f"from {mod} import …")
+            elif s.level == 1:
+                if not mod and names & set(LAYERS + ("__init__",)):
+                    out.append("from . import <module>")
+                elif mod and (mod.split(".")[0] not in LAYERS or LAYERS.index(mod.split(".")[0]) >= LAYERS.index(name)):
+                    out.append(f"from .{mod} import …")
+            elif s.level == 2 and (mod == "guards" or mod.startswith("guards.") or (not mod and "guards" in names)):
+                out.append(f"from ..{mod} import …")
+    return out
+
+
 def _modules():
     """{module name: (source, ast)} for every file of the package; empty while it doesn't exist."""
     out = {}
@@ -45,9 +76,26 @@ class GuardsPackage(unittest.TestCase):
         self.assertTrue(self.mods, "no lib/sdlc_engine/guards/ package")
 
     def test_layout(self):
-        """AC-1: exactly the eight files, and no guards.py beside them."""
+        """AC-1: exactly the eight files, no guards.py beside them, and each definition in the module
+        tests/fixtures/guards-layout.json names (0028 R1-1)."""
         self.assertFalse((ROOT / "lib" / "sdlc_engine" / "guards.py").exists())
         self.assertEqual({f.name for f in PKG.glob("*.py")}, FILES)
+        layout = json.loads((ROOT / "tests" / "fixtures" / "guards-layout.json").read_text())
+        live = {n: name for name, (_, tree) in self.mods.items() for s in tree.body for n in _names_script().bound(s)}
+        self.assertEqual(live, layout)
+
+    def test_generator_seeds_by_name_part(self):
+        """0028 R1-3: a concern is matched by whole name parts, so `procedure` isn't `proc` and `prefix` isn't `ref`;
+        and v0.4.3's comment lines between definitions all moved with the code."""
+        seed = _split_script().seed
+        self.assertNotEqual(seed("lock_procedure"), "paths")
+        for name in ("_strip_prefix", "PREFIXES"):
+            self.assertNotEqual(seed(name), "git_ops", name)
+        text = "".join(src for src, _ in self.mods.values())
+        for comment in ("# stops at a letter that takes a value (`-CPath` is a directory)",
+                        "# ---------------------------------------------------------------- Edit / Write / MultiEdit",
+                        "# ---------------------------------------------------------------- Bash"):  # fmt: skip
+            self.assertIn(comment, text)
 
     def test_facade(self):
         """AC-1: every v0.4.3 name is on `sdlc_engine.guards`, the same object as where it's defined."""
@@ -63,7 +111,9 @@ class GuardsPackage(unittest.TestCase):
 
     def test_verbatim(self):
         """AC-2: each v0.4.3 definition is in exactly one module of the package, with the same source; a module adds
-        only imports, its docstring and comments."""
+        only imports, its docstring and comments. The fixture is v0.4.3's: a later intent that edits a definition
+        updates that definition's `sha256` in tests/fixtures/guards-v0.4.3.json (scripts/guards-names.py on the edited
+        text) and logs it in its plan, so each change to the gate guard's code is a visible fixture change (R1-6)."""
         rec = _names_script().record
         found = {}
         for name, (src, tree) in self.mods.items():
@@ -84,13 +134,44 @@ class GuardsPackage(unittest.TestCase):
             self.assertEqual(where[0][1], want[names], f"{names} in {where[0][0]}: source changed")
 
     def test_layers(self):
-        """AC-1: a module imports only modules on lower layers (spec R-1), so the imports are acyclic."""
+        """AC-1: a module imports only modules on lower layers (spec R-1), so the imports are acyclic; every other
+        spelling of an import of the package is refused too (0028 R1-5)."""
         for name in LAYERS:
-            for s in ast.walk(self.mods[name][1]):
-                if isinstance(s, ast.ImportFrom) and s.level == 1 and s.module in LAYERS:
-                    self.assertLess(LAYERS.index(s.module), LAYERS.index(name), f"{name} imports {s.module}")
-                if isinstance(s, ast.ImportFrom) and s.level == 1 and s.module is None:
-                    self.assertFalse(set(a.name for a in s.names) & set(LAYERS), f"{name}: from . import <layer>")
+            self.assertEqual(layer_problems(name, self.mods[name][1]), [], name)
+        planted = ("from .bash import check_bash", "from . import bash", "from .bounds import _block",
+                   "from ..guards.bash import check_bash", "from ..guards import bash", "from .. import guards",
+                   "import sdlc_engine.guards.bash", "from sdlc_engine.guards import bash",
+                   "from sdlc_engine import guards")  # fmt: skip
+        for line in planted:
+            self.assertTrue(layer_problems("bounds", ast.parse(line)), line)
+        self.assertEqual(layer_problems("paths", ast.parse("from .bounds import _block\nimport re")), [])
+
+    def test_patch_targets(self):
+        """0028 R1-2: `patch_guards` patches a name in exactly the modules whose code loads it as a global, read from
+        the live package's bytecode (`dis`), so a negative patch (`side_effect=AssertionError`) can't miss a caller."""
+        import dis
+
+        sys.path.insert(0, str(ROOT / "tests"))
+        from test_guards import guard_lookups
+
+        def code_objects(co):
+            yield co
+            for c in co.co_consts:
+                if hasattr(c, "co_code"):
+                    yield from code_objects(c)
+
+        loads = {}
+        for name in LAYERS:
+            src = self.mods[name][0]
+            for co in code_objects(compile(src, name, "exec")):
+                for ins in dis.get_instructions(co):
+                    if ins.opname in ("LOAD_GLOBAL", "LOAD_NAME"):
+                        loads.setdefault(ins.argval, set()).add(name)
+        patched = ("_protected_files_under", "_find_hits_aiops", "_fnmatch", "_git_bounded", "tokenize",
+                   "FORMAT_TRAILER_RE", "_fold_newline_run", "_rel", "_find_hits_protected", "_strip_prefix",
+                   "_dir_rel", "_expand")  # fmt: skip
+        for n in patched:
+            self.assertEqual(set(guard_lookups(n)), loads[n], n)
 
     def test_names_resolve(self):
         """AC-2: every v0.4.3 top-level name a definition uses is bound in the module that holds it: a missing import

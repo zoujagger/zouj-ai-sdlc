@@ -1696,6 +1696,9 @@ class Docs(unittest.TestCase):
                       "`AgentAdapter`", "`ForgeAdapter`", "`AuditSink`", "core/contracts.py", "no behavior change",
                       "scripts/cold-start.py"):  # fmt: skip (0028 S4, AC-5)
             self.assertIn(piece, v044, piece)
+        for piece in ("`tests/test_guards.py`", "the `core/rules` guards", "6,974", "source-reading tests"):
+            self.assertIn(piece, v044, piece)  # 0028 S5 (R1-4): what covers the gate guard, and what tests changed
+        self.assertNotIn("with only their patch targets moved", v044)
         self.assertNotIn("for 0028", log)  # 0028 R-7: 0027's residuals are for a later intent
         v043 = " ".join(log.split("## [0.4.3]", 1)[1].split("\n## [", 1)[0].split())
         for piece in (".aiops/0027-bounded-shell-gaps/", "find out -maxdepth 0 -exec cp evil ~/bin/tool",
