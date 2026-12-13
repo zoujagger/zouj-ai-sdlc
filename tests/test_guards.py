@@ -1478,6 +1478,62 @@ class HumanOnlyEveryRepo(RepoCase):
         self.assertFalse(human_only._forge_approval(cmd))
         self.assertLess(time.monotonic() - start, 1.0)
 
+    def test_0030_glab_approval(self):
+        """0030 S4 (AC-6, R-6): G-GATE-08 refuses the agent's merge request approvals through `glab`, in every repo,
+        nested and dynamic forms included as for `gh`; reads, notes and unapproving pass."""
+        blocked = (
+            "glab mr approve 12",
+            "glab mr approve",
+            "glab mr -R o/r approve 1",
+            "glab mr --repo=o/r approve 1",
+            "bash -c 'glab mr approve 1'",
+            "$(which glab) mr approve 1",
+            "G=glab; $G mr approve 1",
+            "/usr/bin/gl?b mr approve 1",
+            "glab api -X POST projects/1/merge_requests/2/approve",
+            "glab api projects/1/merge_requests/2/approve -f sha=abc",
+            "glab api --method=POST projects/o%2Fr/merge_requests/2/approve",
+            "glab api projects/1/merge_requests/2/%61pprove -X POST",
+            "glab api graphql -f query='mutation{mergeRequestSetApproved(input:{}){errors}}'",
+            "glab api graphql -F query=@q.graphql",
+            "glab api /graphql -F query=@-",
+            "glab api graphql -f query=\"$(cat q.graphql)\"",
+            "glab alias set ap 'mr approve'",
+            "glab alias import aliases.yml",
+        )
+        allowed = (
+            "glab mr view 1",
+            "glab mr note 1 -m ok",
+            "glab mr unapprove 1",
+            "glab mr list --approver=me",
+            "glab api projects/1/merge_requests/2/approvals",
+            "glab api -X POST projects/1/merge_requests/2/unapprove",
+            "glab api graphql -f query='query{currentUser{username}}'",
+            "glab alias list",
+            "which glab",
+        )
+        for session in (self.plain, self.root):
+            for cmd in blocked:
+                r = self.engine(cmd, session)
+                self.assertEqual(r.returncode, 2, (session, cmd, r.stderr))
+                self.assertIn("[G-GATE-08]", r.stderr, cmd)
+                self.assertIn("merge request", r.stderr, cmd)
+            for cmd in allowed:
+                r = self.engine(cmd, session)
+                self.assertEqual(r.returncode, 0, (session, cmd, r.stderr))
+
+    def test_0030_glab_scan_is_linear(self):
+        """0030 S4 (AC-6): the `glab` reading keeps the scan linear: 60 KB of `mr mr … $x` decided at once."""
+        import time
+
+        from sdlc_engine.guards import human_only
+
+        for word in ("mr", "api", "approve"):
+            cmd = "echo " + f"{word} " * 20000 + "$x"
+            start = time.monotonic()
+            self.assertFalse(human_only._forge_approval(cmd))
+            self.assertLess(time.monotonic() - start, 1.0)
+
     def test_0029_setup_hint_names_two_profiles(self):
         r = self.engine("sdlc approve 0001 plan", self.plain)
         self.assertIn("[G-GATE-07]", r.stderr)
