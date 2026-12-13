@@ -168,6 +168,28 @@ review round 1 with the three personas.
     copy; `test_patch_targets` and the CHANGELOG pin fail before the change.
   - Covers: AC-1, AC-2, AC-3, AC-5
   - Then: `make check`, `sdlc validate 0028`, the moves re-logged, review round 2 (the last).
+- [ ] **S6**: Answer review round 2's R2-1 to R2-3 (`review.md`), the bounded step zoujagger chose on 2026-12-13.
+  - Files:
+    - `scripts/guards-split.py` (modify): comment lines right after a definition travel with it only when a blank
+      line (or the file's end) follows them; any other comment lines go with the next statement (R2-1). Its
+      docstring says so. The facade's docstring says a module-level value is read in each module that imports it,
+      the facade included for callers such as `cli.py` (R2-3).
+    - `lib/sdlc_engine/guards/*.py` (regenerated from v0.4.3's file; only comment lines and the facade's docstring
+      move; `tests/fixtures/guards-layout.json` unchanged).
+    - `tests/test_guards_package.py` (modify):
+      - `test_comments_in_place` (new): each v0.4.3 comment line has the same next statement line in the package as
+        in v0.4.3, or, for one that continues the definition above it, the same previous one (R2-1);
+      - `test_generator_seeds_by_name_part`'s docstring: a concern word starts a name part (R2-3).
+    - `CHANGELOG.md` `[0.4.4]` (R2-2): both review comparisons (6,974 decisions at round 1, 10,158 at round 2) and
+      the four ways the earlier tests changed.
+    - `tests/test_cli.py` (modify `Docs.test_changelog_has_the_release`): pins R2-2's wording.
+    - `docs/architecture.md` Known gaps (R2-5): `guard_lookups`' cost, the fixed list of `test_patch_targets` and a
+      recursive function's own call, for a later intent.
+  - Test first: `test_comments_in_place` fails on the three comments above the wrong definition; the CHANGELOG pin
+    fails before the wording.
+  - Covers: AC-2, AC-3, AC-5
+  - Then: `make check`, `sdlc validate 0028`; the verifier reruns `make check` and the byte-identical regeneration.
+    No round 3.
 
 ## Risks
 | Risk | Likelihood | Impact | Mitigation |
