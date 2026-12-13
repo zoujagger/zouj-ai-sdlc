@@ -1,9 +1,13 @@
 ---
 id: 0030
 title: GitLab CI ForgeAdapter for GitLab.com and self-managed instances
-status: Draft          # Draft → Approved (human types `Plan Approved 0030`: unlocks code)
+status: Approved
 spec: ./spec.md
 created: 2026-12-13
+approved-by: zoujagger <ulrichjagger@gmail.com>
+approved-at: 2026-12-13T18:59:51Z
+approved-via: cli
+approved-sha256: c1afb0bfbdec622f2fcc603dfec99c2e59b67ee51887a2489d7a062f814b4cdb
 ---
 
 # Plan: GitLab CI ForgeAdapter for GitLab.com and self-managed instances
