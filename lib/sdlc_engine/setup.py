@@ -73,8 +73,6 @@ def preflight(root, profile, version=None, path=None, timeout=TIMEOUT, quick=Fal
     )
     if not quick:
         rows += _warning_rows(root, path, timeout)
-    if profile == "team":
-        rows += _signing_rows(root, profile)
     rows += owned_json_rows(root)
     return rows
 
@@ -149,20 +147,6 @@ def owned_json_rows(root):
             if key in data and not isinstance(data[key], dict):
                 rows.append(("✗", f"{rel}: {key} isn't a JSON object", fix))
     return rows
-
-
-def _signing_rows(root, profile):
-    pubtext, _private = approvals._signing_key_files(root)
-    if not pubtext.strip():
-        return [("!", "no SSH signing key configured (setup prints the steps)", "see the human steps below")]
-    weak = approvals.key_protection(root)
-    return [
-        (
-            "!" if weak else "✓",
-            f"signing key: {weak}" if weak else "signing key protected (a human per signature)",
-            "see the human steps below" if weak else "",
-        )
-    ]
 
 
 def blocking(rows):
@@ -311,7 +295,7 @@ def _as_setup_writes(root, rel):
 def unreviewed(root):
     """Human-owned scaffold files that no commit has as they are, holding something setup doesn't write, or staged
     content that isn't on disk (git plumbing). The agent may have planted one while the guards were off (a key in
-    allowed-signers would make CI trust it), so the human reviews them and they stay out of the commit setup suggests.
+    the config would change what CI checks), so the human reviews them and they stay out of the commit setup suggests.
     "Committed" counts as reviewed: a file the agent committed before setup is a documented residual."""
     out = []
     for act, rel in cli.init_actions(root):
@@ -639,7 +623,7 @@ def apply(root, profile, actions, det=None, review=(), parts=None, stub=False, a
 
 
 def human_steps(root, profile, pending, review=()):
-    """Print what only the human can do: install the plugin, set up signing, own .aiops/, apply changes to
+    """Print what only the human can do: install the plugin, name the team's roles, own .aiops/, apply changes to
     human-owned files, commit, and start the first intent."""
     print("Human steps")
     for i, step in enumerate(steps_for_human(root, profile, pending, review), 1):
@@ -682,17 +666,6 @@ def steps_for_human(root, profile, pending, review=(), install=True):
         if install
         else []
     )
-    if profile == "team" and approvals.signing_problem(root):
-        key = "~/.ssh/aiops_signing"
-        gen = f"ssh-keygen -t ed25519 -f {key}   # set a passphrase; keep it out of ssh-agent"
-        steps.append(
-            "In your own terminal, set up approval signing:\n"
-            f"       {gen}\n"
-            "       git config --global gpg.format ssh\n"
-            f"       git config --global user.signingkey {key}.pub\n"
-            f'       echo "$(git config user.email) namespaces=\\"git\\" $(cat {key}.pub)" >> '
-            ".aiops/config/allowed-signers"
-        )
     if profile == "team":
         steps.append(
             "Name who approves each gate: fill in each role's GitHub logins in .aiops/config.json "
@@ -742,7 +715,7 @@ def steps_for_human(root, profile, pending, review=(), install=True):
     if review:  # unreviewed(), taken before setup wrote anything
         steps.append(
             "Review these human-owned files yourself before committing them (no commit has them yet, and they "
-            "hold something setup doesn't write; an unexpected key in allowed-signers would let CI trust it):"
+            "hold something setup doesn't write; an unexpected key in .aiops/config.json would change what CI checks):"
             "\n       " + "\n       ".join(review)
         )
     dsl_step = makefile_dsl_step(root)
@@ -957,7 +930,7 @@ def set_first_profile(root, name, cwd=None):
         lifecycle.record(root, [rel], profile=name, data={rel: data})  # the bytes written, as the commit (r8)
     title = f"chore(aiops): Setup Profile {name}"
     body = f"AIOps-Profile: {name}\nSet-By: {approvals.approver(root)}"
-    done = approvals._commit_alone(root, rel, title, body, [], data=data)  # the bytes written, not a re-read
+    done = approvals._commit_alone(root, rel, title, body, data=data)  # the bytes written, not a re-read
     if done is None:
         note = f"The change is in the working tree, but committing it failed: commit it yourself ({rel}, alone)."
     else:
@@ -1039,7 +1012,7 @@ def _identity_note(root):
 
 
 TRUST_LIST_CAP = 20  # lines shown per list in the setup command's reply
-TRUST_LISTS = (".aiops/config/allowed-signers", ".aiops/config/legacy-approvals", ".aiops/config/allowed-commands")
+TRUST_LISTS = (".aiops/config/allowed-commands",)  # 0029: the signer and legacy lists are no longer read
 
 
 def _trust_lists(root):

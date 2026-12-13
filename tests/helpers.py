@@ -176,8 +176,7 @@ class RepoCase(unittest.TestCase):
                 "SSH_AGENT_PID",
             )
         }
-        # Signing config must come from *global* git config (repo-local overrides are refused), so each test gets
-        # its own throwaway global config file.
+        # Each test gets its own throwaway global git config (repo-local keys outside an allow-list are refused).
         self.gitconfig = self.root.parent / f"{self.root.name}.gitconfig"
         self.gitconfig.write_text("")
         self.env.update({"GIT_CONFIG_GLOBAL": str(self.gitconfig), "GIT_CONFIG_NOSYSTEM": "1"})
@@ -188,8 +187,6 @@ class RepoCase(unittest.TestCase):
         git(self.root, "config", "user.name", "Human Owner")
         git(self.root, "config", "user.email", "owner@example.com")
         git(self.root, "config", "commit.gpgsign", "false")
-        git(self.root, "config", "--global", "gpg.format", "ssh")
-        git(self.root, "config", "--global", "user.signingkey", f"{signing_key()}.pub")
         (self.root / "README.md").write_text("x\n")
         (self.root / "src").mkdir()
         (self.root / "src" / "app.py").write_text("x = 1\n")
@@ -197,11 +194,9 @@ class RepoCase(unittest.TestCase):
         git(self.root, "commit", "-qm", "init")
         (self.root / ".aiops" / "state").mkdir(parents=True)
         (self.root / ".aiops" / "config").mkdir()
+        # 0029: no signing. The fixture is a solo repo; a v0.4.4 signer list stays only as an ignored file.
         self.signers = self.root / ".aiops" / "config" / "allowed-signers"
-        self.signers.write_text(allowed_signer_line("owner@example.com", signing_key()))
-        # Test keys have no passphrase (nothing could type one), so fixtures opt out of the human-per-signature
-        # policy explicitly; test_key_policy_* covers the default.
-        (self.root / ".aiops" / "config.json").write_text('{"approval_key_policy": "any"}')
+        (self.root / ".aiops" / "config.json").write_text('{"profile": "solo"}')
         self.d = self.root / ".aiops" / "0001-csv-export"
         self.d.mkdir()
         git(self.root, "switch", "-qc", "feat/0001-csv-export")

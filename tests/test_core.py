@@ -3395,7 +3395,9 @@ class Contracts(unittest.TestCase):
         from sdlc_engine.core import contracts
 
         self.assertIsInstance(claude_code, contracts.AgentAdapter)
-        self.assertIsInstance(approvals, contracts.ForgeAdapter)
+        # 0029 S2: approvals.signature is gone with signing, so approvals no longer conforms; S3 writes the new
+        # ForgeAdapter and its GitHub implementation.
+        self.assertNotIsInstance(approvals, contracts.ForgeAdapter)
 
         class Recording:
             def __init__(self):

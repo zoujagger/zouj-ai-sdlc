@@ -8,13 +8,12 @@ import json
 import os
 import re
 import shlex
-import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 
 from . import artifacts as A
-from .machine import DEFAULT_CONFIG, GIT, PLUGIN_ROOT, SCHEMAS, config, evaluate, gate, git, intent_dirs, read
+from .machine import DEFAULT_CONFIG, GIT, PLUGIN_ROOT, SCHEMAS, config, evaluate, gate, git, read
 from .schema import validate
 
 TRAILER = "AIOps-Approval"
@@ -44,37 +43,9 @@ def approve_command(ident="NNNN", kind="intent|spec|plan"):
     return f"{PYTHON} -I {shlex.quote(str(PLUGIN_ROOT / 'bin' / 'sdlc'))} approve {ident} {kind}"
 
 
-SIGNING_HELP = (
-    "Set up SSH commit signing with a dedicated key (global config: repo-local signing settings are refused), then\n"
-    "approve again:\n"
-    '  ssh-keygen -t ed25519 -f ~/.ssh/aiops_signing -C "aiops approvals"   # set a passphrase\n'
-    "  git config --global gpg.format ssh\n"
-    "  git config --global user.signingkey ~/.ssh/aiops_signing.pub\n"
-    "and make sure your key is in .aiops/config/allowed-signers (human-owned), e.g.\n"
-    '  echo "$(git config user.email) namespaces=\\"git\\" $(cat ~/.ssh/aiops_signing.pub)" >> .aiops/config/allowed-signers\n'
-    "Keep the key out of ssh-agent (or use an sk- key): `sdlc doctor` checks it."
-)
-
-
-KEY_HELP = (
-    "Approvals need a human for each signature: use a passphrase-protected key that is NOT loaded in ssh-agent\n"
-    "(add one with `ssh-keygen -p -f ~/.ssh/aiops_signing`; unload with `ssh-add -d ~/.ssh/aiops_signing`), or a FIDO\n"
-    f"`sk-` key that needs a touch. Then approve in your own terminal: `{approve_command()}`\n"
-    '(it asks for the passphrase). Escape hatch (human-owned): "approval_key_policy": "any" in .aiops/config.json.'
-)
-
-
-# The approval commit always signs with the system's ssh-keygen and without hooks, whatever the repo's config says:
-# anything an agent can write (repo git config, .git/hooks) must not sit between the human and the signature.
-SSH_KEYGEN = (
-    "/usr/bin/ssh-keygen" if Path("/usr/bin/ssh-keygen").is_file() else (shutil.which("ssh-keygen") or "ssh-keygen")
-)
-SSH_ADD = "/usr/bin/ssh-add" if Path("/usr/bin/ssh-add").is_file() else (shutil.which("ssh-add") or "ssh-add")
+# The approval commit is built without hooks, whatever the repo's config says: anything an agent can write (repo git
+# config, .git/hooks) must not run inside the human's approval. It is never signed (0029: no local signing).
 PINNED = (
-    "-c",
-    "gpg.format=ssh",
-    "-c",
-    f"gpg.ssh.program={SSH_KEYGEN}",
     "-c",
     "core.hooksPath=/dev/null",
     "-c",
@@ -92,50 +63,6 @@ LOCAL_ALLOWED_RE = re.compile(
 )
 
 
-def _signing_key_files(root):
-    """(public key text, private key path or None) for git's user.signingkey."""
-    key = git(root, "config", "user.signingkey") or ""
-    if key.startswith("key::"):
-        return key[5:], None
-    path = Path(key).expanduser()
-    if path.suffix == ".pub":
-        return (path.read_text() if path.is_file() else ""), path.with_suffix("")
-    pub = Path(f"{path}.pub")
-    return (pub.read_text() if pub.is_file() else ""), path
-
-
-def _signer_options(root, blob):
-    """The options (`namespaces=…`, `no-touch-required`, …) of the allowed-signers entry for a key blob."""
-    f = root / SIGNERS
-    for line in (f.read_text() if f.is_file() else "").splitlines():
-        words = line.split()
-        if blob in words and not line.lstrip().startswith("#"):
-            opts = words[1 : words.index(blob) - 1]  # principals [options] keytype key
-            return {o.split("=", 1)[0].strip().lower() for o in ",".join(opts).split(",") if o}  # case-insensitive
-    return set()
-
-
-def key_protection(root):
-    """Why the signing key could sign without the human, or None: an `sk-` key (a touch per signature) or a
-    passphrase-protected key that isn't cached in the reachable ssh-agent."""
-    pubtext, private = _signing_key_files(root)
-    parts = pubtext.split()
-    if parts and parts[0].startswith("sk-"):
-        if len(parts) >= 2 and _signer_options(root, parts[1]) & {"no-touch-required"}:
-            return "the sk- key is allow-listed with no-touch-required, so it would sign without a touch"
-        return None
-    if private is None or not private.is_file():
-        return "the signing key's private file can't be found, so its protection can't be checked"
-    unlocked = subprocess.run([SSH_KEYGEN, "-y", "-P", "", "-f", str(private)], capture_output=True)
-    if unlocked.returncode == 0:
-        return "the signing key has no passphrase, so anything running as you could sign approvals"
-    if os.environ.get("SSH_AUTH_SOCK") and len(parts) >= 2:
-        loaded = subprocess.run([SSH_ADD, "-L"], capture_output=True, text=True)
-        if loaded.returncode == 0 and parts[1] in loaded.stdout:
-            return "the signing key is loaded in ssh-agent, so it would sign without asking you"
-    return None
-
-
 def local_config_keys(root):
     """Repo-local or worktree config keys (includes followed) outside the allow-list."""
     listing = git(root, "config", "--list", "--show-scope", "--includes") or ""
@@ -151,9 +78,9 @@ def local_config_keys(root):
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 
-def _commit_alone(root, rel, title, body, sign, data=None):
+def _commit_alone(root, rel, title, body, data=None):
     """Commit `rel` as it is in the working tree, alone, with plumbing: the blob is hashed without filters, the
-    tree is built in a throwaway index, and `commit-tree` signs it. Attributes come from the empty tree, so no hook,
+    tree is built in a throwaway index, and `commit-tree` records it. Attributes come from the empty tree, so no hook,
     fsmonitor, filter or worktree scan runs in the human's approval. With `data` (bytes), the blob is exactly those
     bytes, not whatever is on disk by then (0007 r7: a process racing the writer can't swap the content). Returns
     (sha, fix) where fix is a command the human must run when the real index couldn't follow, or None if the commit
@@ -185,57 +112,12 @@ def _commit_alone(root, rel, title, body, sign, data=None):
         tree = run("write-tree", index=index)
     if not tree:
         return None
-    sha = run("commit-tree", tree, *(["-p", head] if head else []), *sign, "-m", title, "-m", body)
+    sha = run("commit-tree", tree, *(["-p", head] if head else []), "-m", title, "-m", body)
     if not sha or run("update-ref", "-m", title, "HEAD", sha, *([head] if head else [])) is None:
         return None
     if run("update-index", "--add", "--cacheinfo", entry) is None:  # the real index follows the commit
         return sha, f"git reset -q -- {rel}"
     return sha, None
-
-
-def signed_required(cfg):
-    """v0.4.4's default (signed unless solo) for a config without the key: kept until 0029 S2 removes signing."""
-    return bool(cfg.get("require_signed_approvals", cfg.get("profile") != "solo"))
-
-
-KEY_POLICIES = ("human", "sk", "any")  # team: a human per signature · strict: a touch key only · solo/escape hatch
-
-
-def signing_problem(root):
-    """Why a signed approval commit can't be made here, or None."""
-    cfg = config(root)
-    if not signed_required(cfg):
-        return None
-    if not cfg["commit_approvals"]:
-        return "require_signed_approvals needs commit_approvals: true in .aiops/config.json"
-    keys = local_config_keys(root)
-    if keys:
-        return (
-            f"repo-local git config sets {', '.join(keys)}: signing settings must come from your global git "
-            f"config (`git config --global …`), and the repo's own config may only hold basics (user.name/email, "
-            f"remote.*, branch.*, core file settings), never keys that run code or change signing "
-            f"(remove with `git config --local --unset <key>`)"
-        )
-    if not git(root, "config", "user.signingkey"):
-        return "git has no signing key configured (user.signingkey)"
-    if (git(root, "config", "gpg.format") or "openpgp") != "ssh":
-        return "git signing is not set to SSH (gpg.format ssh)"
-    policy = cfg.get("approval_key_policy", "human")
-    if policy not in KEY_POLICIES:
-        return (
-            f"unknown approval_key_policy {policy!r} in .aiops/config.json (use one of: "
-            f'{", ".join(KEY_POLICIES)}); an unknown value is refused, never treated as "any"'
-        )
-    if policy == "sk" and not _signing_key_files(root)[0].startswith("sk-"):
-        return (
-            'the strict profile (approval_key_policy "sk") accepts only a FIDO sk- key that needs a touch per '
-            f"signature.\n{KEY_HELP}"
-        )
-    if policy in ("human", "sk"):
-        weak = key_protection(root)
-        if weak:
-            return f"{weak}.\n{KEY_HELP}"
-    return None
 
 
 def approve(root, d, kind, via, who=None):
@@ -258,14 +140,14 @@ def approve(root, d, kind, via, who=None):
         return False, f"{kind}.md for {ident} does not validate, so it was NOT approved:\n- " + "\n- ".join(errors)
     if gate(d, kind)[0]:
         return True, f"{kind}.md for {ident} was already approved and is unchanged."
-    problem = signing_problem(root)
-    if problem:
-        setup = "" if KEY_HELP in problem else f"\n{SIGNING_HELP}"
+    keys = local_config_keys(root)  # before any git that could run one of them (0029 R-2: in every profile)
+    if keys:
         return False, (
-            f"{kind}.md for {ident} was NOT approved: {problem.rstrip('.')}.{setup}\n"
-            f"Approve in your own terminal: `{approve_command(ident, kind)}`."
+            f"{kind}.md for {ident} was NOT approved: this repo's repo-local git config sets {', '.join(keys)}, "
+            "which can run code or change how git behaves inside the approval. Remove them "
+            "(`git config --local --unset <key>`) and approve again; the repo's own config may only hold basics "
+            "(user.name/email, remote.*, branch.*, core file settings)."
         )
-    signed = signed_required(config(root))
     who = who or approver(root)
     digest = A.approval_hash(kind, text)
     stamped = A.set_fields(
@@ -285,16 +167,8 @@ def approve(root, d, kind, via, who=None):
         rel = str(path.relative_to(root))
         title = f"chore(aiops): {schema['approval_phrase']} {ident}"
         body = f"{TRAILER}: {kind} {ident} sha256={digest}\nApproved-By: {who}"
-        sign = ["-S"] if signed else []
-        sha, fix = _commit_alone(root, rel, title, body, sign) or (None, None)
+        sha, fix = _commit_alone(root, rel, title, body) or (None, None)
         if sha is None:
-            if signed:  # an unsigned stamp would never pass the audit: roll it back
-                path.write_text(text)
-                return False, (
-                    f"{kind}.md for {ident} was NOT approved: the signed commit failed (signing needs "
-                    f"you: a passphrase or touch, which needs a terminal). Approve in your own terminal: "
-                    f"`{approve_command(ident, kind)}`."
-                )
             note = "\n(The approval is in the working tree, but committing it failed. Commit it yourself.)"
         else:
             note = f"\nCommitted as `{title}`." + (
@@ -325,16 +199,13 @@ class BaseRefError(Exception):
 
 
 def trust(root, base=None, warnings=None):
-    """(config, allowed-signers text, legacy approval shas): from `base` when given, else the working tree.
-    A PR must not be able to vouch for itself, so CI passes the target branch as `base`. Only when the base has
-    no signer list at all (the change that introduces signing) does the working tree count, with a warning."""
+    """(config, roles): the config, and its `team.roles` ({} when absent), from `base` when given, else the working
+    tree. A PR must not be able to vouch for itself, so CI passes the target branch as `base` (0029: no signer list
+    and no legacy list any more; `warnings` is kept for the callers)."""
 
     def tree(rel):
         f = root / rel
         return f.read_text() if f.is_file() else None
-
-    def at_base(rel):
-        return git(root, "show", f"{base}:{rel}")
 
     src = tree
     if base is not None:
@@ -343,33 +214,19 @@ def trust(root, base=None, warnings=None):
                 f"base ref {base!r} does not resolve to a commit; refusing to audit against the change "
                 "itself (fetch the target branch, e.g. actions/checkout with fetch-depth: 0)"
             )
-        if at_base(SIGNERS) is None:
-            if warnings is not None:
-                warnings.append(
-                    f"bootstrap: {base} has no {SIGNERS}, so this change's signer list is trusted. "
-                    "It must get CODEOWNERS review."
-                )
-        else:
-            src = at_base
+
+        def src(rel):
+            return git(root, "show", f"{base}:{rel}")
+
     cfg = dict(DEFAULT_CONFIG)
     try:
-        cfg.update(json.loads(src(CONFIG) or "{}"))
+        loaded = json.loads(src(CONFIG) or "{}")
+        cfg.update(loaded if isinstance(loaded, dict) else {})
     except ValueError:
         pass
-    legacy = {
-        ln.split()[0] for ln in (src(LEGACY) or "").splitlines() if ln.strip() and not ln.lstrip().startswith("#")
-    }
-    return cfg, src(SIGNERS) or "", legacy
-
-
-def signature(root, sha, signers):
-    """git's %G? for `sha`, verified against `signers` (G = good signature by an allow-listed key)."""
-    with tempfile.NamedTemporaryFile("w", suffix=".allowed-signers", delete=False) as f:
-        f.write(signers)
-    try:
-        return git(root, "-c", f"gpg.ssh.allowedSignersFile={f.name}", "log", "-1", "--format=%G?", sha) or "N"
-    finally:
-        os.unlink(f.name)
+    team = cfg.get("team")
+    roles = team.get("roles") if isinstance(team, dict) else None
+    return cfg, (roles if isinstance(roles, dict) else {})
 
 
 def approval_commit(root, d, kind, digest):
@@ -417,106 +274,14 @@ def commit_problems(root, d, kind):
     return sha, []
 
 
-KEY_TYPE_RE = re.compile(r"^(sk-|ssh-|ecdsa-)")
-
-
-def signer_entries(signers):
-    """[(line, options, keytype, blob)] for each allowed-signers line: principals [options] keytype key."""
-    out = []
-    for line in signers.splitlines():
-        words = line.split()
-        if not words or line.lstrip().startswith("#"):
-            continue
-        i = next((n for n, w in enumerate(words[1:], 1) if KEY_TYPE_RE.match(w)), None)
-        if i is None or i + 1 >= len(words):
-            continue
-        opts = {o.split("=", 1)[0].strip().lower() for o in ",".join(words[1:i]).split(",") if o}  # as OpenSSH may
-        out.append((line.strip(), opts, words[i], words[i + 1]))
-    return out
-
-
-def non_touch_signers(signers):
-    """Allowed-signers lines that can sign without a touch: not an sk- key, or allow-listed with no-touch-required."""
-    return [
-        line
-        for line, opts, ktype, _ in signer_entries(signers)
-        if not ktype.startswith("sk-") or "no-touch-required" in opts
-    ]
-
-
-def _fingerprint(ktype, blob):
-    with tempfile.NamedTemporaryFile("w", suffix=".pub", delete=False) as f:
-        f.write(f"{ktype} {blob}\n")
-    try:
-        r = subprocess.run([SSH_KEYGEN, "-l", "-f", f.name], capture_output=True, text=True)
-        return r.stdout.split()[1] if r.returncode == 0 and len(r.stdout.split()) > 1 else None
-    finally:
-        os.unlink(f.name)
-
-
-def signer_needs_touch(root, sha, signers):
-    """True if `sha` was signed by an allow-listed sk- key that needs a touch (the strict profile's proof)."""
-    with tempfile.NamedTemporaryFile("w", suffix=".allowed-signers", delete=False) as f:
-        f.write(signers)
-    try:
-        fp = git(root, "-c", f"gpg.ssh.allowedSignersFile={f.name}", "log", "-1", "--format=%GK", sha)
-    finally:
-        os.unlink(f.name)
-    return (
-        any(
-            _fingerprint(ktype, blob) == fp and ktype.startswith("sk-") and "no-touch-required" not in opts
-            for _line, opts, ktype, blob in signer_entries(signers)
-        )
-        if fp
-        else False
-    )
-
-
 def audit(root, d, kind, base=None, warnings=None):
-    """CI check: an open gate must come from a single-file approval commit signed by an allow-listed key
-    (or listed, by full sha, in legacy-approvals), never from an agent-authored commit."""
+    """CI check: an open gate must come from a single-file approval commit with the right digest and trailer, never
+    from an agent-authored commit (commit_problems). 0029 S2: no signature check; the base still has to resolve."""
     sha, problems = commit_problems(root, d, kind)
     if problems or sha is None:
         return problems
     try:
-        cfg, signers, legacy = trust(root, base, warnings)
+        trust(root, base, warnings)
     except BaseRefError as exc:
         return [str(exc)]
-    if signed_required(cfg) and sha not in {x for x in legacy if FULL_SHA_RE.match(x)}:
-        verdict = signature(root, sha, signers)
-        if verdict != "G":
-            return [
-                f"{kind}.md approval commit {sha[:10]} is not signed by an allow-listed signer "
-                f"(git %G? = {verdict}; signers from {base or 'the working tree'})"
-            ]
-        if cfg.get("approval_key_policy") == "sk" and not signer_needs_touch(root, sha, signers):
-            return [
-                f"{kind}.md approval commit {sha[:10]} is signed by a key that doesn't need a touch; the strict "
-                'profile (approval_key_policy "sk") requires an allow-listed sk- key without no-touch-required'
-            ]
     return []
-
-
-def unsigned_approvals(root):
-    """Approval commits of open gates that don't verify against the working-tree signer list but pass every other
-    audit check, are on main, and predate the commit that introduced the signer list there: only those may become
-    legacy (a forged approval, or one made after signing started, must never be grandfathered)."""
-    _, signers, _ = trust(root)
-    main = config(root)["main_branch"]
-    intro = (git(root, "log", main, "--diff-filter=A", "--format=%H", "--", SIGNERS) or "").split()
-    out = []
-    for d in intent_dirs(root):
-        for kind in ("intent", "spec", "plan"):
-            sha, problems = commit_problems(root, d, kind)
-            if not sha or problems or signature(root, sha, signers) == "G":
-                continue
-            if not _is_ancestor(root, sha, main) or (
-                intro and not (sha != intro[-1] and _is_ancestor(root, sha, intro[-1]))
-            ):
-                continue
-            out.append((sha, f"{d.name}/{kind}.md"))
-    return out
-
-
-def _is_ancestor(root, a, b):
-    return subprocess.run([GIT, "merge-base", "--is-ancestor", a, b], cwd=root, capture_output=True).returncode == 0

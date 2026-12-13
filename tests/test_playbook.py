@@ -1,17 +1,14 @@
 """The AI-Native SDLC Playbook workflow (docs/sdlc.md) holds in every setup profile.
 
 Each profile repo is created by `sdlc setup --profile <p> --yes`, then walked from intent to DONE through the real
-guards and hooks. Profiles differ only in how a human approval is proven: a weak (passphrase-less) key is refused by
-`team` (0029: `strict` is gone). To walk it, the test plays the human with an accepted key by patching only the
-key-protection check (a passphrase prompt can't run in a test). The approval commits are still
-really signed and verified against allowed-signers.
+guards and hooks. Profiles differ only in how CI proves a human approval (0029: `team` by a pull request review,
+read in CI, `solo` by the approval commit alone); locally both approve by the typed phrase, unsigned.
 """
 
 import json
 import subprocess
 import sys
 import unittest
-from contextlib import ExitStack
 from unittest import mock
 
 from helpers import INTENT, PLAN, REVIEW, ROOT, SDLC, SPEC, allowed_signer_line, git, signing_key
@@ -163,20 +160,8 @@ class Playbook(SetupCase):
             st["files"].pop("Makefile")
         self.assertEqual(a, n)  # everything else install-state records is the same
 
-    def weak_approval(self, d, intent):
-        """(ok, message) for `Intent Approved` with the test key, which has no passphrase and needs no touch."""
-        return approvals.approve(d, intent, "intent", via="test")
-
-    def human_key(self, profile):
-        """The human's accepted key: a passphrase key (team)."""
-        stack = ExitStack()
-        if profile == "team":
-            stack.enter_context(mock.patch.object(approvals, "key_protection", return_value=None))
-        return stack
-
     def approve(self, d, intent, kind, profile):
-        with self.human_key(profile):
-            ok, msg = approvals.approve(d, intent, kind, via="test")
+        ok, msg = approvals.approve(d, intent, kind, via="test")  # 0029: the same unsigned commit in both profiles
         self.assertTrue(ok, msg)
 
     def edit_blocked(self, d, rel):
@@ -301,11 +286,6 @@ class Playbook(SetupCase):
         self.lifecycle_as_agent(d, intent, f"{profile} state 1")
         self.protected_tree_blocked(d, f"{profile} state 1")
         self.gate_allowances_rejected(d)
-        # the proof differs by profile: the weak test key is refused by team
-        ok, msg = self.weak_approval(d, intent)
-        self.assertEqual(ok, profile == "solo", msg)
-        if not ok:
-            self.assertIn("passphrase", msg)
         # states 1-3: code is read-only and the agent can't open a gate
         for kind, nxt in (("intent", "spec"), ("spec", "plan"), ("plan", None)):
             self.assertTrue(self.edit_blocked(d, "src/app.py"), (profile, kind))
@@ -313,8 +293,7 @@ class Playbook(SetupCase):
                 guards.check_bash({"tool_input": {"command": f"sdlc approve 0001 {kind}"}, "cwd": str(d)}),
                 (profile, kind),
             )
-            if not (profile == "solo" and kind == "intent"):  # solo already approved it above
-                self.approve(d, intent, kind, profile)
+            self.approve(d, intent, kind, profile)
             if nxt:
                 (intent / f"{nxt}.md").write_text((SPEC if nxt == "spec" else PLAN).format(id="0001"))
         self.assertEqual(state(), 4)
@@ -413,13 +392,7 @@ class CommandWalk(Playbook):
             [f"chore(aiops): Setup Profile {profile}", "", ".aiops/config.json"],
         )
 
-    def weak_approval(self, d, intent):
-        ctx = self.typed(d, "Intent Approved 0001")
-        return "gate OPENED" in ctx, ctx
-
     def approve(self, d, intent, kind, profile):
-        if profile != "solo":  # a passphrase or a touch can't run in a test: the patched key
-            return super().approve(d, intent, kind, profile)
         self.assertIn("gate OPENED", self.typed(d, f"{kind.capitalize()} Approved 0001"))
 
 

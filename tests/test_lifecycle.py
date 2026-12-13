@@ -648,19 +648,20 @@ class Upgrade(RepoCase):
     def test_agent_lists_migrations_but_never_runs_them(self):
         import os
         from unittest import mock
-        from sdlc_engine import approvals, lifecycle
+        from sdlc_engine import approvals, lifecycle, migrations
 
         os.chdir(self.root)
         self.addCleanup(os.chdir, str(ROOT))
+        pending = migrations.Migration("stand-in", lambda root: True, True, "sdlc stand-in --write", "a test")  # 0029
         with (
-            mock.patch.object(approvals, "unsigned_approvals", return_value=[("b" * 40, "0001-x/intent.md")]),
+            mock.patch.object(migrations, "MIGRATIONS", [pending]),
             mock.patch.object(approvals, "running_under_agent", return_value=True),
             mock.patch.object(lifecycle, "resolve_ref", return_value=(self.SHA, None)),
             mock.patch("sdlc_engine.cli.out") as said,
         ):
             self.assertEqual(lifecycle.cmd_upgrade(self.root, ["--yes"]), 0)
-        self.assertIn("legacy-approvals --write", "\n".join(str(c.args[0]) for c in said.call_args_list))
-        self.assertNotIn("legacy-approvals", json.loads((self.root / STATE).read_text())["migrations"])
+        self.assertIn("sdlc stand-in --write", "\n".join(str(c.args[0]) for c in said.call_args_list))
+        self.assertNotIn("stand-in", json.loads((self.root / STATE).read_text())["migrations"])
 
     def test_second_run_is_noop(self):
         self.assertEqual(self.upgrade("--yes").returncode, 0)
@@ -701,35 +702,6 @@ class Upgrade(RepoCase):
             st["files"][".github/workflows/aiops-gates.yml"], st0["files"][".github/workflows/aiops-gates.yml"]
         )
         self.assertEqual(st["ref"], st0["ref"])  # the human finishes the ref bump
-
-    def test_legacy_approvals_listed_never_run(self):
-        import os
-        from unittest import mock
-        from sdlc_engine import approvals, lifecycle
-
-        os.chdir(self.root)
-        self.addCleanup(os.chdir, str(ROOT))
-        pending = [("b" * 40, "0001-x/intent.md")]
-        with (
-            mock.patch.object(approvals, "unsigned_approvals", return_value=pending),
-            mock.patch.object(lifecycle, "resolve_ref", return_value=(self.SHA, None)),
-            mock.patch("sdlc_engine.cli.out") as said,
-        ):
-            self.assertEqual(lifecycle.cmd_upgrade(self.root, ["--yes"]), 0)
-        text = "\n".join(str(c.args[0]) for c in said.call_args_list)
-        self.assertIn("legacy-approvals", text)
-        self.assertIn("legacy-approvals --write", text)
-        legacy = self.root / ".aiops" / "config" / "legacy-approvals"
-        self.assertNotIn("b" * 40, legacy.read_text() if legacy.exists() else "")  # never run by upgrade
-        self.assertNotIn("legacy-approvals", json.loads((self.root / STATE).read_text())["migrations"])
-        with (
-            mock.patch.object(approvals, "unsigned_approvals", return_value=[]),
-            mock.patch.object(lifecycle, "resolve_ref", return_value=(self.SHA, None)),
-            mock.patch("sdlc_engine.cli.out"),
-        ):
-            self.assertEqual(lifecycle.cmd_upgrade(self.root, ["--yes"]), 0)
-        self.assertIn("legacy-approvals", json.loads((self.root / STATE).read_text())["migrations"])
-
 
 class Uninstall(RepoCase):
     """sdlc uninstall: human-only; removes only unmodified managed scaffold files, never artifacts (0004 S14)."""

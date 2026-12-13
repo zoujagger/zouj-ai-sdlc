@@ -420,7 +420,7 @@ class ShellHooks(RepoCase):
         sys.path.insert(0, str(ROOT / "lib"))
         from sdlc_engine import approvals as ap
 
-        texts = {"SIGNING_HELP": ap.SIGNING_HELP, "KEY_HELP": ap.KEY_HELP}
+        texts = {}  # 0029: SIGNING_HELP and KEY_HELP are gone with signing
         for rel in (
             "README.md",
             "templates/scaffold/.aiops/README.md",

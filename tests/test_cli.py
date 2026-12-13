@@ -218,16 +218,20 @@ class Init(RepoCase):
 
 
 class Lifecycle(RepoCase):
-    def test_prompt_approval_explains_terminal_fallback(self):
-        (self.root / ".aiops" / "config.json").write_text('{"approval_key_policy": "human"}')
+    def test_prompt_approval_refused_on_repo_local_config(self):
+        """0029: the repo-local config check runs in every profile, before any git of the approval."""
+        from helpers import git
+
         self.write("intent", INTENT)
+        git(self.root, "config", "--local", "core.fsmonitor", "/tmp/x.sh")
         payload = json.dumps(
             {"prompt": "Intent Approved 0001", "cwd": str(self.root), "hook_event_name": "UserPromptSubmit"}
         )
         r = self.run_sdlc("hook", "prompt", stdin=payload, env={"CLAUDECODE": "1"})
         ctx = json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"]
         self.assertIn("NOT opened", ctx)
-        self.assertIn("/bin/sdlc approve 0001 intent`", ctx)  # the exact command for the human's terminal
+        self.assertIn("repo-local git config sets core.fsmonitor", ctx)
+        self.assertIn("git config --local --unset", ctx)
 
     def test_validate_scope_size_exit_codes(self):
         """0011 S1: 6 ACs warn (exit 0), 9 ACs in a Draft spec fail (exit 1)."""
@@ -275,28 +279,6 @@ class Lifecycle(RepoCase):
             self.assertEqual(r.returncode, 1, (args, r.stdout, r.stderr))
             self.assertIn("--base", r.stdout + r.stderr)
 
-    def test_legacy_approvals_is_human_only(self):
-        from helpers import git
-
-        cfg = self.root / ".aiops" / "config.json"
-        cfg.write_text('{"require_signed_approvals": false}')
-        self.write("intent", INTENT)
-        self.approve("intent")  # unsigned, before signing is introduced
-        sha = git(self.root, "log", "-1", "--format=%H")
-        git(self.root, "add", ".aiops/config/allowed-signers")
-        git(self.root, "commit", "-qm", "signers")
-        git(self.root, "branch", "base")  # base: has a signer list, no legacy list
-        git(self.root, "branch", "-f", "main", "HEAD")
-        cfg.write_text('{"require_signed_approvals": true}')
-        self.assertEqual(self.run_sdlc("validate", "--all", "--ci").returncode, 1)
-        self.assertEqual(self.run_sdlc("legacy-approvals", "--write", "--yes", env={"CLAUDECODE": "1"}).returncode, 1)
-        r = self.run_sdlc("legacy-approvals", "--write", "--yes")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn(sha, (self.root / ".aiops" / "config" / "legacy-approvals").read_text())
-        self.assertEqual(self.run_sdlc("validate", "--all", "--ci").returncode, 0)
-        r = self.run_sdlc("validate", "--all", "--ci", "--base", "base")
-        self.assertEqual(r.returncode, 1, r.stdout)  # the base has no legacy list yet
-
     def test_codeowners_is_a_recommendation(self):
         """0029: with `strict` gone, no profile requires CODEOWNERS on /.aiops/; doctor recommends it once."""
         cfg = self.root / ".aiops" / "config.json"
@@ -313,28 +295,18 @@ class Lifecycle(RepoCase):
             owners.write_text("/.aiops/ @owner\n")
             self.assertIn("✓ CODEOWNERS covers /.aiops/", self.run_sdlc("doctor").stdout, profile)
 
-    def test_doctor_checks_signing(self):
+    def test_doctor_checks_repo_local_config(self):
+        """0029: with signing gone, doctor still flags the repo-local keys an approval refuses."""
         from helpers import git
 
-        out = self.run_sdlc("doctor").stdout
-        self.assertIn("✓ approval signing configured (ssh)", out)
-        self.assertIn("✓ signing key is in .aiops/config/allowed-signers", out)
-        self.assertIn("! signing key has no passphrase", out)  # policy "any" (fixtures): warn, don't fail
-        (self.root / ".aiops" / "config.json").write_text('{"approval_key_policy": "human"}')
-        r = self.run_sdlc("doctor")  # the default policy: the same key fails
-        self.assertIn("✗ approval signing: the signing key has no passphrase", r.stdout)
-        self.assertEqual(r.returncode, 1)
-        (self.root / ".aiops" / "config.json").write_text('{"approval_key_policy": "any"}')
-        for key, value in (("gpg.format", "openpgp"), ("core.fsmonitor", "/tmp/x.sh")):  # repo-local overrides
+        r = self.run_sdlc("doctor")
+        self.assertIn("✓ repo-local git config holds only basics", r.stdout)
+        for key, value in (("gpg.format", "openpgp"), ("core.fsmonitor", "/tmp/x.sh")):
             git(self.root, "config", "--local", key, value)
             r = self.run_sdlc("doctor")
-            self.assertIn(f"✗ approval signing: repo-local git config sets {key}", r.stdout)
+            self.assertIn(f"✗ repo-local git config sets {key}", r.stdout)
             self.assertEqual(r.returncode, 1)
             git(self.root, "config", "--local", "--unset", key)
-        git(self.root, "config", "--global", "--unset", "user.signingkey")
-        r = self.run_sdlc("doctor")
-        self.assertIn("✗ approval signing", r.stdout)
-        self.assertEqual(r.returncode, 1)
 
     def test_new_draft_status_validate(self):
         shutil.rmtree(self.d)
@@ -778,9 +750,8 @@ class SetupCommand(RepoCase):
     def test_approval_phrases_unchanged(self):
         self.d.mkdir()
         self.write("intent", INTENT)
-        self.assertIn("NOT opened", self.context("Intent Approved 0001"))  # the default: a signature per approval
         self.assertIn("profile SET: solo", self.context("/zouj-ai-sdlc:setup solo"))
-        self.assertIn("gate OPENED", self.context("Intent Approved 0001"))  # solo: the typed phrase is the proof
+        self.assertIn("gate OPENED", self.context("Intent Approved 0001"))  # the typed phrase, as before
         self.assertIn("profile NOT set", self.context("/zouj-ai-sdlc:setup team"))  # a gate has been opened since
 
     def test_agent_setup_and_writes_still_cannot_change_config(self):
@@ -857,7 +828,6 @@ class Where(RepoCase):
                     "setup --profile",
                     "approve <id> intent|spec|plan",
                     "uninstall",
-                    "legacy-approvals",
                     "close <id>",
                     "unlock",
                 ):
@@ -901,31 +871,12 @@ class Card(RepoCase):
             self.assertNotIn("Your terminal", text)
             self.assertNotIn("/zouj-ai-sdlc:setup solo|", text.split("## zouj-ai-sdlc", 1)[1].split("\n\n", 1)[0])
 
-    def test_terminal_line_when_a_gate_needs_the_terminal(self):
-        (self.root / ".aiops" / "config.json").write_text(
-            '{"approval_key_policy": "human"}'
-        )  # a signature per approval
+    def test_no_terminal_line_at_a_gate(self):
+        """0029: approvals are unsigned, so the typed phrase always works and the card names no terminal command."""
         self.write("intent", INTENT)  # waiting on the human at the gate
         for text in (self.card(), self.session()):
-            self.assertIn(f"- Your terminal: {terminal_command()} approve 0001 intent", text)
+            self.assertNotIn("approve 0001 intent", text)
             self.assertNotIn("/zouj-ai-sdlc:setup solo|", text.split("## zouj-ai-sdlc", 1)[1].split("\n\n", 1)[0])
-
-    def test_terminal_line_when_a_passphrase_key_signs(self):
-        # 0007 review r2 M1: the recommended team key (a passphrase, kept out of ssh-agent) has no signing problem, yet
-        # the prompt hook has no terminal to ask for the passphrase, so the gate still needs the human's terminal.
-        from unittest import mock
-
-        from sdlc_engine import approvals, cli
-        from sdlc_engine.machine import evaluate
-
-        (self.root / ".aiops" / "config.json").write_text('{"approval_key_policy": "human"}')
-        self.write("intent", INTENT)
-        with mock.patch.object(approvals, "signing_problem", return_value=None):
-            lines = cli.terminal_lines(self.root, evaluate(self.root, self.d))
-        self.assertEqual(lines, [f"- Your terminal: {approvals.approve_command('0001', 'intent')}"])
-        (self.root / ".aiops" / "config.json").write_text('{"approval_key_policy": "any"}')
-        with mock.patch.object(approvals, "signing_problem", return_value=None):
-            self.assertEqual(cli.terminal_lines(self.root, evaluate(self.root, self.d)), [])  # the phrase signs
 
     def test_card_runs_no_history_walk(self):
         # 0007 r6 LOW: the card's no-profile check reads files only; the `git log --all` walk is the command's
