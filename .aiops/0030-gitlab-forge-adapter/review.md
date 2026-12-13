@@ -88,6 +88,12 @@ Not logged or to correct:
 - The S6 green body records one failing test at that commit, fixed in the same body by regenerating the history
   (the S7 run covers it).
 
+## Test-first evidence
+Every step has a red commit touching only `tests/`, then a green commit naming it with `Red:` and `Green:` lines:
+S1 45d4591 → 3c55271, S2 0be69a1 → f5678c9, S3 a3146e6 → b9f1ed5, S4 67bf88c → 2c864b0, S5 f15dcbe → b432f64,
+S6 be781f5 → efb5ad8, S7 f1d750a → 7cb0376. Tests that passed at their red commit are logged with the reason (S3's
+four audit tests, S4's linear-scan test); S7's second version pin moved in the green commit (logged).
+
 ## Maintainability
 - **[NIT] R1-9**
   - `gitlab.py:162-176` `_approvals`: a non-dict entry raises TypeError, and `user: null` or no `username` becomes
@@ -100,7 +106,7 @@ Not logged or to correct:
 - Not taken: a `.gitlab/CODEOWNERS` in the `gitlab` part. `branch-protection.md` says where GitLab reads CODEOWNERS
   and what to cover; shipping a second file changes the scaffold enumerations for a duplicate.
 
-## Scores
+## Score
 | Category | Weight | Score | Note |
 |---|---|---|---|
 | Spec conformance | 40 | 37 | every AC met; the fork claim inaccurate |
