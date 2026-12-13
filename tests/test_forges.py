@@ -144,6 +144,40 @@ class Forge(unittest.TestCase):
             self.assertEqual(self.forge().trust("/r", "base"), ({"profile": "team"}, {"intent": ["a"]}))
         t.assert_called_once_with("/r", "base", None)
 
+    def test_redirect_through_the_opener(self):
+        """0029 S10: R1-2 end to end: a 302 served through `_open` (the real opener) raises ForgeError, and the
+        redirect target is never requested."""
+        import http.server
+        import threading
+
+        hits = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                hits.append(self.path)
+                if self.path == "/start":
+                    self.send_response(302)
+                    self.send_header("Location", "/target")
+                    self.end_headers()
+                else:
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b"[]")
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        req = github.urllib.request.Request(f"http://127.0.0.1:{server.server_port}/start")
+        req.add_unredirected_header("Authorization", f"Bearer {TOKEN}")
+        with self.assertRaises(github.ForgeError) as cm:
+            github._open(req, 5)
+        self.assertIn("302", cm.exception.reason)
+        self.assertEqual(hits, ["/start"])
+
     # failures: each a ForgeError, never a pass
 
     def test_http_errors(self):

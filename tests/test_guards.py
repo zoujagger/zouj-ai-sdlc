@@ -1431,6 +1431,50 @@ class HumanOnlyEveryRepo(RepoCase):
                 r = self.engine(cmd, session)
                 self.assertEqual(r.returncode, 0, (session, cmd, r.stderr))
 
+    def test_0029_forge_approval_round2(self):
+        """0029 S10 (R2-1, R2-2, R2-4, R2-5): `gh pr` options before `review`, the GraphQL endpoint by path or URL,
+        glob and brace command words, and a GraphQL query built by a substitution."""
+        blocked = (
+            "gh pr -R o/r review 1 --approve",  # R2-1: S9's regression
+            "gh pr --repo o/r review 1 --approve",
+            "gh pr --repo=o/r review 1 -a",
+            "gh api /graphql -f query='mutation{addPullRequestReview(input:{}){clientMutationId}}'",  # R2-2
+            "gh api /graphql -F query=@q.graphql",
+            "gh api https://api.github.com/graphql -F query=@q.graphql",
+            "gh api https://ghe.example.com/api/graphql?x=1 --input q.json",
+            "/usr/bin/g[h] pr review 1 --approve",  # R2-4: glob and brace command words
+            "/usr/bin/g? pr review 1 --approve",
+            "{gh,} pr review 1 --approve",
+            "gh api graphql -f query=\"$(cat q.graphql)\"",  # R2-5: a query built by a substitution
+            "gh api graphql -f query=`cat q.graphql`",
+        )
+        allowed = (
+            "gh pr -R o/r view 1",
+            "gh pr --repo o/r review 1 --comment -b ok",
+            "gh api /graphql -f query='query{viewer{login}}'",
+            "gh api graphql -f query='query{viewer{login}}'",
+            "ls /usr/bin/g?",
+        )
+        for session in (self.plain, self.root):
+            for cmd in blocked:
+                r = self.engine(cmd, session)
+                self.assertEqual(r.returncode, 2, (session, cmd, r.stderr))
+                self.assertIn("[G-GATE-08]", r.stderr, cmd)
+            for cmd in allowed:
+                r = self.engine(cmd, session)
+                self.assertEqual(r.returncode, 0, (session, cmd, r.stderr))
+
+    def test_0029_forge_approval_is_linear(self):
+        """0029 S10 (R2-3): the gh-word scan is linear: 60 KB of `pr pr … $x` is decided at once (S9 took ~10 s)."""
+        import time
+
+        from sdlc_engine.guards import human_only
+
+        cmd = "echo " + "pr " * 20000 + "$x"
+        start = time.monotonic()
+        self.assertFalse(human_only._forge_approval(cmd))
+        self.assertLess(time.monotonic() - start, 1.0)
+
     def test_0029_setup_hint_names_two_profiles(self):
         r = self.engine("sdlc approve 0001 plan", self.plain)
         self.assertIn("[G-GATE-07]", r.stderr)
