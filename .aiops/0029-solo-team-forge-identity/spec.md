@@ -280,21 +280,23 @@ flowchart LR
     - set `profile`;
     - fill `team.roles`, in a PR without approvals;
     - delete the signing files.
-  - This repo's own config change ships in this PR (Open questions).
+  - This repo moves to `solo` in this PR: `.aiops/config.json` becomes `{"profile": "solo"}`, and
+    `.aiops/config/allowed-signers` and `legacy-approvals` are deleted (Open questions, answer 1).
   - This PR's own approvals are signed, because main's v0.4.4 engine audits it.
 - **Rollback.** Pin `ZOUJ_SDLC_REF` back to `v0.4.4`; the signer files are still in the repo's history.
 - **What to watch.** `aiops-gates` failures on the first PRs after the switch: a role left empty, or a token without
   `pull-requests: read`.
 
 ## Open questions
-- [ ] **This repo's own profile.** GitHub doesn't let a pull request's author approve it. Every PR here is opened under
+All three answered by zoujagger on 2026-12-13, each as proposed.
+- [x] **This repo's own profile.** GitHub doesn't let a pull request's author approve it. Every PR here is opened under
   zoujagger's login, and zoujagger is the only maintainer, so under `team` no PR here could pass the audit. Proposed:
   this repo moves to **`solo`** in this PR, and drops its signer files. Its `.aiops/config.json` becomes
-  `{"profile": "solo"}`. This changes the intent's answer 6 ("moves to `team`"). Alternative: `team` once a second
-  maintainer reviews. (zoujagger)
-- [ ] **Filling the roles.** Proposed: `setup --profile team` writes empty role lists and prints the human step, with
+  `{"profile": "solo"}`. This changes the intent's answer 6 ("moves to `team`"). Answer: `solo` in this PR, the signer files
+  removed; `team` once a second maintainer joins. (zoujagger)
+- [x] **Filling the roles.** Proposed: `setup --profile team` writes empty role lists and prints the human step, with
   no new flag. A `--role kind=login,…` option would add CLI surface for a one-time edit of a human-owned file.
-  (zoujagger)
-- [ ] **`prod-deploy`.** Proposed: the role is documented and shown by `doctor`, but neither audited nor compared with
+  Answer: as proposed, no new flag. (zoujagger)
+- [x] **`prod-deploy`.** Proposed: the role is documented and shown by `doctor`, but neither audited nor compared with
   the GitHub Environment's reviewers, which `doctor` would need the network for. The intent's "doctor warns when the
-  lists differ" is dropped. Alternative: compare them when `gh` is installed and logged in. (zoujagger)
+  lists differ" is dropped. Answer: `doctor` stays offline; the role is documented and displayed only. (zoujagger)
