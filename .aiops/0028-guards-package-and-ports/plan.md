@@ -1,9 +1,13 @@
 ---
 id: 0028
 title: Split guards.py into a package and define the port contracts (0.4.4)
-status: Draft          # Draft → Approved (human types `Plan Approved 0028`: unlocks code)
+status: Approved
 spec: ./spec.md
 created: 2026-12-12
+approved-by: zoujagger <ulrichjagger@gmail.com>
+approved-at: 2026-12-13T09:26:55Z
+approved-via: cli
+approved-sha256: acc2474fa850e490e44ab38b0b87524e1ddcee01a9d0ff3ea045d951b1ead7b2
 ---
 
 # Plan: Split guards.py into a package and define the port contracts (0.4.4)
