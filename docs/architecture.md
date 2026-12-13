@@ -39,8 +39,10 @@ lib/sdlc_engine/
                  and bash-compatible matcher; paths.py real_path/lexical_path; rules/read.py (guard-read),
                  rules/files.py (guard-files), rules/bash.py (guard-bash), rules/deploy.py (guard-deploy, a linear
                  scanner), rules/tests.py (guard-tests), rules/common.py (what they share); contracts.py the port
-                 contracts (0028), imported by no hook
+                 contracts (0028; ForgeAdapter and Review since 0029), imported by no hook
   adapters/      one per coding agent: claude_code.py turns the hook JSON into a ToolCall and a Decision into exit 0/2
+  forges/        one per forge (0029): github.py GitHubForge, the ForgeAdapter the team audit reads reviews through
+                 (stdlib urllib, https only, bounded, fails closed); imported only by `sdlc validate --ci` under team
 
 * a thin fail-closed shell adapter, one of seven (the five guards, post-edit-format, stop-verify; no shared shell
   file, no jq): it runs adapters/claude_code.py with /usr/bin/python3 -I and passes 0 or 2 through; anything else, no

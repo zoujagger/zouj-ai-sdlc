@@ -210,7 +210,7 @@ The plan prints it and waits.
     The exceptions are the CHANGELOG's past releases, `docs/adr/0003` and `0006`, and the migration notes.
     `SDLC_HOOK_PROFILE` and "hook profile" lines are allowed to say `strict`.
   - Covers: AC-8
-- [ ] **S8**: Release 0.5.0.
+- [x] **S8**: Release 0.5.0.
   - Files (modify):
     - `.claude-plugin/plugin.json` and the README pins: 0.5.0;
     - `CHANGELOG.md`: a `[0.5.0] - 2026-12-13` entry with the breaking changes and the human migration steps, and the
@@ -279,3 +279,5 @@ The plan prints it and waits.
 | 2026-12-13 | S7 | Older doc pins updated to the 0.5.0 wording: `test_setup_skill_asks_for_the_command` and `test_skills_name_where_and_with` (`setup solo|team`), `test_docs_describe_0026` ("CI audit"), `test_docs_describe_the_governance_core` and `test_shell_hooks.test_docs_state_the_residuals` (the "approval toolchain" row, which names "no signing" where it named `gpg.ssh.program`); README keeps the terminal `approve` command `test_setup_hints_are_global_and_runnable` pins | the text they pinned described signing | (S7 green) |
 | 2026-12-13 | S7 | Also changed: the intent, spec, plan and using-zouj-ai-sdlc skills' passphrase hand-off, CODEOWNERS' comments, `docs/enforcement.md`'s approval row, `docs/roadmap.md`'s profile sentence, the `profile-by-setup-command` eval prompt; architecture's Approval isolation section is rewritten for the review | R-9: signing text replaced, never left dangling | (S7 green) |
 | 2026-12-13 | S7 | `test_shell_hooks.test_docs_state_the_residuals` pinned v0.4.4's signing residuals (a separate OS user, `"approval_key_policy": "any"`); it now pins 0.5.0's: Approval isolation names the token, G-GATE-08, `curl` and `team.roles`, and README, SECURITY.md and architecture.md name G-GATE-08 | those residuals went with signing | (S7 green) |
+| 2026-12-13 | S8 | Cold start, `scripts/cold-start.py --runs 20` interleaved with v0.4.4 (`git archive v0.4.4 lib schemas defaults`), three rounds; (a) `adapters.claude_code`: v0.4.4 27.8 / 24.9 / 24.3 ms, 0.5.0 29.1 / 24.3 / 24.3 ms (medians 24.9 and 24.3: −0.6 ms, within +2 ms); (b) `cli`: 90.8 / 74.7 / 76.6 against 86.8 / 80.0 / 74.4; (c) `guards`: 80.3 / 69.8 / 71.1 against 70.1 / 72.3 / 69.9; bare 15.1–16.6 ms | AC-7's latency invariant | (S8 green) |
+| 2026-12-13 | S8 | `test_cli`'s README status pin (`stable within 0.4.x`) moved to 0.5.x in green; the red commit missed it | a version pin | (S8 green) |

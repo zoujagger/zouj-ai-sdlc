@@ -5,8 +5,27 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-13
+
+Two governance profiles, `solo` and `team`, and approvals attested by the forge instead of local SSH signatures
+(`.aiops/0029-solo-team-forge-identity/`, [ADR 0006](docs/adr/0006-two-profiles-and-forge-attested-approvals.md)).
+No guard decision changed: the 911-call corpus replays unchanged and G-GATE-08 only adds blocks. The guard hooks'
+cold start is unchanged (`scripts/cold-start.py`, interleaved with v0.4.4, median of three rounds: 24.3 ms against
+24.9 ms), and their path imports no `forges`.
+
+### Migration
+Run `sdlc doctor` (or `sdlc upgrade`, which lists the human-only migration `0.5.0`) after updating the plugin. Nothing
+is removed for you; in a reviewed change:
+- `profile: strict` reads as `team` with a warning: set `team` (or `solo`).
+- Remove `require_signed_approvals` and `approval_key_policy` from `.aiops/config.json`, and delete
+  `.aiops/config/allowed-signers` and `.aiops/config/legacy-approvals`.
+- Under `team`, fill in `team.roles` (each gate's GitHub logins) on the target branch, in a change that brings no
+  approval.
+- Take the new `aiops-gates.yml` (`sdlc upgrade`): `permissions: pull-requests: read` and
+  `GITHUB_TOKEN: ${{ github.token }}` in the audit step.
+- Approvals already on the target branch keep passing. Signing keys can be retired.
+
 ### Changed
-- Toward 0.5.0, intent 0029 (`.aiops/0029-solo-team-forge-identity/`): two governance profiles, `solo` and `team`.
 - **Breaking:** `strict` is no longer a governance profile. `sdlc setup --profile strict`, the interactive prompt and
   the typed `/zouj-ai-sdlc:setup strict` refuse it with "`strict` was removed in 0.5.0: use `team`". The hook profile
   `SDLC_HOOK_PROFILE=strict` is unchanged.
@@ -1240,7 +1259,8 @@ First release as a Claude Code plugin. Earlier history is the `ai-native-sdlc-te
 - `scripts/bootstrap.sh`, `new-intent.sh`, `doctor.sh`, `validate-template.sh` and `run-evals.py` (replaced by `sdlc init`,
   `sdlc new`, `sdlc doctor`, `make check` and `claude plugin eval`). The template-only workflows have moved to the scaffold.
 
-[Unreleased]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.4.4...HEAD
+[Unreleased]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.4.4...v0.5.0
 [0.4.4]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.4.1...v0.4.2

@@ -1821,7 +1821,7 @@ class Docs(unittest.TestCase):
         self.assertIn(f"checkout v{version}\n", readme)
         self.assertIn(f'"ref": "v{version}"', readme)
         self.assertIn(f"**Status: {version}.**", readme)  # 0021: the status line and its stability promise
-        self.assertIn("stable within 0.4.x", readme)
+        self.assertIn("stable within 0.5.x", readme)
         self.assertNotIn("v0.3.0", readme)
         self.assertNotIn("v0.4.0", readme)
         self.assertNotIn("v0.4.1", readme)
