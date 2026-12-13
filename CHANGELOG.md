@@ -5,8 +5,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-13
+
+GitLab CI joins GitHub as a forge the `team` audit reads, on GitLab.com and self-managed GitLab
+(`.aiops/0030-gitlab-forge-adapter/`, [ADR 0007](docs/adr/0007-gitlab-approvals.md)). Nothing changes for GitHub or
+`solo` adopters: no guard decision changed (the 911-call corpus replays unchanged; G-GATE-08 only adds blocks), and
+GitHub Actions sets the `GITHUB_ACTIONS` the forge choice reads. The hook path is unchanged: cold start of
+`adapters.claude_code`, 20 runs back to back (`scripts/cold-start.py`), 25.0 and 24.3 ms at v0.5.0 against 24.3 and
+25.7 ms here.
+
 ### Added
-- GitLab CI joins GitHub as a forge the `team` audit reads (`.aiops/0030-gitlab-forge-adapter/`).
 - `GitLabForge` (`lib/sdlc_engine/forges/gitlab.py`): the team audit on GitLab.com and self-managed GitLab, from
   merge request approvals (`approved_by`, every tier), with `GITLAB_TOKEN` (`read_api`; never `CI_JOB_TOKEN`).
 - `forges.select`: `AIOPS_FORGE` (`github` | `gitlab`), else `GITLAB_CI` / `GITHUB_ACTIONS`; anything else fails
@@ -1283,7 +1291,8 @@ First release as a Claude Code plugin. Earlier history is the `ai-native-sdlc-te
 - `scripts/bootstrap.sh`, `new-intent.sh`, `doctor.sh`, `validate-template.sh` and `run-evals.py` (replaced by `sdlc init`,
   `sdlc new`, `sdlc doctor`, `make check` and `claude plugin eval`). The template-only workflows have moved to the scaffold.
 
-[Unreleased]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.4.4...v0.5.0
 [0.4.4]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.4.2...v0.4.3

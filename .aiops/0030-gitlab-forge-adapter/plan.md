@@ -124,7 +124,7 @@ commits, merged with a merge commit.
     branch-protection names `GIT_DEPTH`, "Prevent approval by author", merge commits and `GITLAB_TOKEN`;
     install.md names `SSL_CERT_FILE` and no switch disabling certificate checks).
   - Covers: AC-8
-- [ ] **S7**: Release 0.5.1.
+- [x] **S7**: Release 0.5.1.
   - Files: `.claude-plugin/plugin.json`, `README.md` pins, `CHANGELOG.md` `[0.5.1]`, `scaffold-history.json`.
   - Test first: `tests/test_cli.py` `test_changelog_has_the_release` and the version pins move to 0.5.1 (red).
   - Then: `scripts/cold-start.py --runs 20` against the v0.5.0 tree, back to back, logged; `make check`; review.
@@ -161,3 +161,5 @@ commits, merged with a merge commit.
 | 2026-12-13 | S4 | G-GATE-08's reason and procedure keep v0.5.0's phrases and add "(a merge request on GitLab)" / "(approve the merge request on GitLab)", so `test_0029_forge_approval` and `_round1` hold unchanged; `test_0030_glab_scan_is_linear` passed at the red commit 67bf88c (it pins that the `glab` reading keeps R2-3's linear scan). The guards fixture records `_human_only`, `_forge_approval`, `_gh_word` and `_api_approves`; no new definition | AC-7 | (S4) |
 | 2026-12-13 | S5 | Three v0.5.0 assertions that enumerate the scaffold change, as any new scaffold file makes them: `InstallState.test_init_records_every_file` installs `all,dsl,gitlab`, `test_core_is_fourteen_files` counts 23 opt-in files, `test_parse_parts` reads `all,dsl,gitlab` and `PARTS - LEGACY_PARTS == {dsl, gitlab}` (spec AC-7 named only R-4's changes). `HUMAN_OWNED_RE` gains `.gitlab/`; the "Not installed" line, `sdlc` help and setup's text name `gitlab` beside `dsl`; `CHANGELOG.md` opens `[Unreleased]`, since the scaffold changed after 0.5.0 (`scaffold-history.json`'s `unreleased`) | a new scaffold part; 0009's release rule | (S5) |
 | 2026-12-13 | S6 | The roadmap marks the GitLab item done without an intent number (`test_docs_describe_0028` keeps roadmap items unnumbered) | an existing rule | (S6) |
+| 2026-12-13 | S7 | Cold start, `scripts/cold-start.py --runs 20`, v0.5.0 (`git archive v0.5.0`) and this tree back to back, twice: `adapters.claude_code` 25.0 / 24.3 ms at v0.5.0, 24.3 / 25.7 ms here (at most +1.4 ms, within AC-7's +2 ms; the hook path's code is unchanged); `cli` 74.3 / 73.3 against 73.9 / 73.1 ms. The release test reads 0.5.0's section by name now that the version is 0.5.1 | AC-7's measurement | (S7) |
+| 2026-12-13 | S7 | The red commit f1d750a moved only `test_cli`'s release pin; `test_shell_hooks.test_version_matches_changelog` pins the version too and moved to 0.5.1 in the green commit, with the CHANGELOG's `[0.5.1]` compare link | a second pin, missed at red (as 0029's S8 missed the README one) | (S7) |
