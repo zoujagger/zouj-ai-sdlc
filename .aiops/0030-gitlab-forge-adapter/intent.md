@@ -1,11 +1,15 @@
 ---
 id: 0030
 title: GitLab CI ForgeAdapter for GitLab.com and self-managed instances
-status: Draft          # Draft → Approved (human types `Intent Approved 0030`) · Closed
+status: Approved
 owner: zoujagger
 initiator: zoujagger
 source: zoujagger's request of 2026-12-13 after the v0.5.0 release (Horizon 2, roadmap "A second forge: GitLab CI"); lib/sdlc_engine/{core/contracts,forges/github,approvals,cli}.py and guards/human_only.py at v0.5.0 (6a39c6f); docs.gitlab.com (merge request approvals API, CI/CD job token, approval settings), read 2026-12-13
 created: 2026-12-13
+approved-by: zoujagger <ulrichjagger@gmail.com>
+approved-at: 2026-12-13T18:49:48Z
+approved-via: cli
+approved-sha256: 3d0aaf1c18bb25f36e1202be5fe26096b01d3b3eb470393fa003632c6a7a6525
 ---
 
 # Intent: GitLab CI ForgeAdapter for GitLab.com and self-managed instances
