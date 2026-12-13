@@ -1,9 +1,13 @@
 ---
 id: 0029
 title: Two governance profiles, solo and team, with forge-attested approvals in place of SSH signing (0.5.0)
-status: Draft          # Draft → Approved (human types `Plan Approved 0029`: unlocks code)
+status: Approved
 spec: ./spec.md
 created: 2026-12-13
+approved-by: zoujagger <ulrichjagger@gmail.com>
+approved-at: 2026-12-13T12:19:46Z
+approved-via: cli
+approved-sha256: cb30b75ccfaedf6f763ddb57e01c0da5c42415b3826de8e8bde5683837de5baf
 ---
 
 # Plan: Two governance profiles, solo and team, with forge-attested approvals in place of SSH signing (0.5.0)
