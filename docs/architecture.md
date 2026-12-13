@@ -17,7 +17,13 @@ lib/sdlc_engine/
   machine.py     project root, config, active intent, gate(), evaluate() → Status, lock()
   schema.py      validate() against schemas/*.json + cross-artifact checks
   approvals.py   approve(), close(), audit() (CI)
-  guards.py      check_edit() (simulates Edit/Write/MultiEdit), check_bash() (static write detection)
+  guards/        the gate guard (`sdlc hook pre-edit`, `pre-bash`), a package since 0028, its modules layered, each
+                 importing only the ones before it: bounds.py (deadlines, the watchdog, budgets, `_block`), paths.py
+                 (resolution, links, globs, protected and toolchain paths), git_ops.py (git commands, refs, pathspecs,
+                 plumbing, incoming changes), commands.py (find, tar, patch, ln, write and delete targets), human_only.py
+                 (G-GATE-06, G-ENV-02, G-GATE-07), edit.py (check_edit(), simulating Edit/Write/MultiEdit), bash.py
+                 (check_bash(), static write detection); __init__.py re-exports every name (map:
+                 tests/fixtures/guards-layout.json)
   rules.py       the rule registry (defaults/rules, rules.md), `sdlc why`, exact-command allowances
   lifecycle.py   install-state, adoption (defaults/scaffold-history.json), scaffold parts (defaults/scaffold-parts),
                  list-installed/repair/upgrade/uninstall
@@ -32,7 +38,8 @@ lib/sdlc_engine/
                  entry point, a rule per (hook, action); model.py ToolCall, Decision; lists.py the pattern-list reader
                  and bash-compatible matcher; paths.py real_path/lexical_path; rules/read.py (guard-read),
                  rules/files.py (guard-files), rules/bash.py (guard-bash), rules/deploy.py (guard-deploy, a linear
-                 scanner), rules/tests.py (guard-tests), rules/common.py (what they share)
+                 scanner), rules/tests.py (guard-tests), rules/common.py (what they share); contracts.py the port
+                 contracts (0028), imported by no hook
   adapters/      one per coding agent: claude_code.py turns the hook JSON into a ToolCall and a Decision into exit 0/2
 
 * a thin fail-closed shell adapter, one of seven (the five guards, post-edit-format, stop-verify; no shared shell
@@ -54,6 +61,11 @@ flowchart LR
   content, the roots, home and PATH directories), never on a harness payload: no module under `core/` reads
   `tool_input`, a `CLAUDE_*` variable or the environment (a test checks it). Supporting another coding agent means
   another adapter, not another copy of the rules (intent 0024).
+- **The contracts** (0028). `core/contracts.py` writes down, as `typing.Protocol` classes checked structurally, what
+  an implementation provides: `AgentAdapter` (`HOOKS`, `to_call`, `main`: `adapters/claude_code.py` conforms),
+  `ForgeAdapter` (`trust`, `signature`: what the CI audit reads from the target branch; `approvals.py` conforms, from
+  git) and `AuditSink` (`record(call, decision)`: no implementation yet). They add no behavior, and no hook imports
+  them (`typing` costs about 8 ms per process); `core.decide` stays the only entry point.
 - **Fail closed at every layer.** A rule's list or path failure is `G-FAIL-06`/`G-FAIL-05`, anything a rule raises is
   `G-FAIL-05`, bad hook JSON is `G-FAIL-02`, and the shell adapter blocks on every status but 0 and 2 (`G-FAIL-04`)
   and on TERM, INT and HUP (`G-FAIL-05`). An exit 2 from python itself (its own usage error, say) passes through
@@ -90,7 +102,7 @@ flowchart LR
   past 65,536 bytes once its variables are substituted blocks; every expanded target reads the deadline. A patch file
   (`git apply`/`am`, `patch`) is read within 1 MiB, a header path over 4,096 bytes or 256 components blocks, and each
   strip level and each `-d`/`-i` value (at most 1,024) reads the deadline. No path of 4,096 bytes or more is resolved
-  ("4,096 bytes per path": every `realpath`/`resolve` in `guards.py` goes through the check), a filtered `find` takes
+  ("4,096 bytes per path": every `realpath`/`resolve` in `guards/` goes through the check), a filtered `find` takes
   at most 1,024 name and path tests ("1,024 find tests", in both its checks) and reads the deadline per protected
   file and per `.aiops` entry, a command segment's substituted variables total at most 65,536 bytes and a call's
   1 MiB ("1 MiB of substituted variables per call", nested readings included), every segment after the first
@@ -257,7 +269,7 @@ in the "Git commands" entry and the entries below it.
 - **The shell scan's template and link handling** (0023). guard-read decides template-ness per form, so a link named
   `keys.pub` or `.env.example` that leads to a secret directory blocks (`G-SEC-06`). The shell scan's `secret_hit`
   still exempts a template name and follows no links: `ln -s ~/.ssh k; cat k/config` passes it.
-- **Two pattern matchers** (0023). The gate path (`guards.py`, `cli.py`: protected, readonly-exempt and toolchain
+- **Two pattern matchers** (0023). The gate path (`guards/`, `cli.py`: protected, readonly-exempt and toolchain
   paths, about 20 callers) still matches through `machine.globs`/`glob_hit`, next to `core/lists.py`, which every
   guard uses. Switching them changes `check_bash`/`check_edit`'s matching and needs a corpus of its own.
 - **stop-verify's loop guard matches raw text** (0023). When the engine can't run, `stop-verify.sh` lets a stop through
@@ -265,7 +277,7 @@ in the "Git commands" entry and the entries below it.
   engine reads the payload as one JSON object. Claude Code sends the field as a boolean at the top level, so this
   only lets through what a second consecutive stop already does.
 - **Archive members and incoming git** (0025, stress-test decision 1). `tarfile.getmembers` on a `tar -x` archive
-  (G-FILE-06's member names, `guards.py`) reads the whole archive with no bound, and `_incoming_git`'s git calls
+  (G-FILE-06's member names, `guards/`) reads the whole archive with no bound, and `_incoming_git`'s git calls
   (stash, merge, rebase, cherry-pick sources) wait 10 s each through `machine.git` and read a timeout as no answer,
   outside the pre-bash deadline. Since S15 both are bounded in time by the 10 s call watchdog (a `G-FAIL-03` block,
   the git child killed), so neither can outlast the hook timeout any more. What stays open: their work isn't bounded
@@ -324,7 +336,7 @@ in the "Git commands" entry and the entries below it.
     (`echo $(case x in x)#<<'E'⏎set⏎E⏎;; esac)`), `time -p [[ a =~ ( # ) ]]; set`, and a body line ` EOF` (a
     leading space) that ends an unquoted body early, followed by an apostrophe.
   - `git stage --pathspec-from-file=…`: `stage`, an alias of `add`, isn't among the subcommands S22 reads.
-  - `_long_is` (`guards.py`) accepts an abbreviated long option without checking that the prefix is unique.
+  - `_long_is` (`guards/git_ops.py`) accepts an abbreviated long option without checking that the prefix is unique.
   - Paths read from input: `xargs git rm`, `xargs git checkout-index`, `xargs git update-index`.
   - `--config-env` of an editor, pager or alias key in a repo without `.aiops/` (0026 S27): its value comes from the
     environment, so the command it runs isn't judged by the safety checks, as `-c core.editor=…` is.
@@ -437,7 +449,7 @@ in the "Git commands" entry and the entries below it.
   - The commands of a double-quoted substitution aren't read as commands: `"$(…)"` and `"`…`"` stay one word, so a
     redirect or a write inside one (`echo "$(echo x > ~/bin/tool)"`, `x="$(rm -rf .aiops)"`) isn't judged by the
     write checks (found while writing 0026 S43; an unquoted `$(…)` is read). S43 leaves that word's text unchanged, and S44's plain reading keeps every operator after it.
-- **Left open by 0027** (for 0028). 0027 judges four classes in the forms its tests pin, each as an extra reading
+- **Left open by 0027** (for a later intent). 0027 judges four classes in the forms its tests pin, each as an extra reading
   (0027): the command `find` runs with `-exec`, `-execdir`, `-ok` or `-okdir` (`find out -maxdepth 0 -exec cp evil
   ~/bin/tool \;`), the command inside `<(…)` or `>(…)` (`cat <(cp evil ~/bin/tool)`), a leading `GIT_WORK_TREE=`,
   `GIT_INDEX_FILE=` or `GIT_DIR=` on a git command (`GIT_INDEX_FILE=$HOME/bin/tool git add in.txt`), and git paths

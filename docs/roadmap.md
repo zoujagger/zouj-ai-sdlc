@@ -97,6 +97,16 @@ guard-gap backlog.
   runs before the human has read it. Detection reads files only and runs nothing, and a Makefile the human has
   edited is never changed.
 
+### Next: the ports (planned after 0.4.4, agreed with zoujagger on 2026-12-12)
+0.4.4 wrote down the governance core's port contracts (`lib/sdlc_engine/core/contracts.py`). Each item below is a
+later intent that implements one; none is numbered yet, since intents take their number when they start.
+- **A second forge: GitLab CI.** A `ForgeAdapter` beside today's git-based audit, and a GitLab pipeline for
+  `sdlc validate --ci --base`. PR or MR metadata joins the contract here, shaped by two implementations.
+- **More coding agents: Gemini CLI and Codex CLI.** One `AgentAdapter` per agent, turning its hook payload into a
+  `ToolCall`, so the rules stay one copy (see Phase 4's item 13 on asking users first).
+- **A decision audit log.** An `AuditSink` that appends each decision to `.git/aiops-audit.jsonl`, outside the work
+  tree, with no change to what is decided.
+
 ### Phase 3: beta, reach
 10. **Pinned distribution without npm.**
     - Publish `zouj-ai-sdlc` to PyPI, so `uvx zouj-ai-sdlc@0.2.0b1 setup` or `pipx run …` works.
