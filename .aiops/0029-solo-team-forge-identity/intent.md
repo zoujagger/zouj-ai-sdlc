@@ -112,10 +112,12 @@ Facts checked at v0.4.4 that shape the work:
 - The hook profiles (`SDLC_HOOK_PROFILE`), unless the first open question decides otherwise.
 
 ## Open questions
-- [ ] **`strict` names two things.** Proposed: remove only the governance profile `strict`, and keep the hook profile
+All nine answered by zoujagger on 2026-12-13: items 1 to 8 as proposed; item 9 as below. 0029's own approvals stay
+SSH-signed until this PR merges, since main (v0.4.4) audits it.
+- [x] **`strict` names two things.** Proposed: remove only the governance profile `strict`, and keep the hook profile
   `SDLC_HOOK_PROFILE=strict`. The hook profile is unrelated to approvals and isn't a "governance profile". The docs
   will call it "hook profile" everywhere so the two can't be confused. (zoujagger)
-- [ ] **How `team` approvals are proven in CI** (the core design question). An approval is still the human's typed
+- [x] **How `team` approvals are proven in CI** (the core design question). An approval is still the human's typed
   phrase and a single-file approval commit, as today, unsigned. CI then needs a forge-authenticated human per gate.
   Proposed:
   - The audit (`--ci`, on a pull request) checks each approval commit the PR brings in (`base..head`).
@@ -129,14 +131,14 @@ Facts checked at v0.4.4 that shape the work:
   - a PR comment command by a role member;
   - branch protection and CODEOWNERS alone, with CI checking structure only.
   (zoujagger)
-- [ ] **How `solo` approvals are proven.** Proposed: as `solo` today, minus signing. Locally:
+- [x] **How `solo` approvals are proven.** Proposed: as `solo` today, minus signing. Locally:
   - the typed phrase and the human-only checks (G-GATE-06, G-GATE-07, G-ENV-02);
   - the artifact guard (G-ART-*).
 
   In CI: a structural check (single file, digest, trailer, not co-authored by Claude). The docs will say plainly that
   under `solo` the local guards are a deterrent. Nothing in CI can tell an approval commit the agent made with the
   human's credentials from the human's, as is already true of `solo` today. (zoujagger)
-- [ ] **The role config format and where it lives.** Proposed: a `"team"` object in `.aiops/config.json`, read from the
+- [x] **The role config format and where it lives.** Proposed: a `"team"` object in `.aiops/config.json`, read from the
   base branch like the rest of the config:
 
   ```json
@@ -148,12 +150,12 @@ Facts checked at v0.4.4 that shape the work:
     reviewers. `setup` and `doctor` print the matching human step, and `doctor` warns when the lists differ.
 
   Alternative: derive roles from `CODEOWNERS` paths. (zoujagger)
-- [ ] **A guard against the agent approving through the forge.** Under `team`, an agent in a role member's session, with
+- [x] **A guard against the agent approving through the forge.** Under `team`, an agent in a role member's session, with
   their `gh` login, could post an approving review as them (`gh pr review --approve`, `gh api …/reviews`). Proposed: a
   new always-on human-only check refusing those forms, a new `G-GATE-*` id. That is a new decision, only stricter: none
   of the existing ones changes, so it is within "no drift". Without it, `team`'s guarantee holds only when the agent
   can't use a reviewer's forge credentials. (zoujagger)
-- [ ] **Migration of existing repos.** Proposed:
+- [x] **Migration of existing repos.** Proposed:
   - `strict` reads as `team`, with a `doctor` warning.
   - `require_signed_approvals`, `approval_key_policy`, `.aiops/config/allowed-signers` and `legacy-approvals` are
     ignored, and `doctor` and `sdlc upgrade` list them as human steps to remove (never removed by the agent).
@@ -162,7 +164,7 @@ Facts checked at v0.4.4 that shape the work:
   - `migrations.py` gets an entry for 0.5.0.
   - This repo moves to `team` with its roles, and drops its signer files in this intent's PR. Its own gates are still
     audited by v0.4.4's engine from the base branch, so this PR's approvals stay signed. (zoujagger)
-- [ ] **Profile switching (ADR 0003).** Proposed:
+- [x] **Profile switching (ADR 0003).** Proposed:
   - The first profile is still set by the typed `/zouj-ai-sdlc:setup <profile>` or by `sdlc setup --profile` in the
     human's terminal.
   - A later change is only `sdlc setup --profile` in the human's terminal plus a reviewed PR: the config is
@@ -170,12 +172,13 @@ Facts checked at v0.4.4 that shape the work:
   - CI reads the profile from the base branch, so a downgrade from `team` to `solo` in a PR doesn't apply to that PR.
   - The agent's own `setup` never changes an existing profile (as today).
   - No new command. (zoujagger)
-- [ ] **`ForgeAdapter`'s new shape.** Proposed:
+- [x] **`ForgeAdapter`'s new shape.** Proposed:
   - Keep `trust(root, base, warnings)`, which reads the config from the base ref.
   - Replace `signature(root, sha, signers)` with `approvals(pr) -> [(login, state, commit_sha)]`.
   - Add a `GitHubForge` implementation in `lib/sdlc_engine/forges/github.py`, imported only by `validate --ci`.
   - `approvals.py` stops conforming, since the git part moves to the audit.
   - GitLab is the next intent. (zoujagger)
-- [ ] **Scope size.** The spec's `scope_size` check refuses more than 8 ACs, and this intent holds profiles, migration,
-  the GitHub forge audit, a possible new guard, and docs across about 80 files. Proposed: keep one intent, since the
-  user asked for one, with at most 8 ACs. If the spec needs more, split the docs sweep into its own intent. (zoujagger)
+- [x] **Scope size.** The spec's `scope_size` check refuses more than 8 ACs, and this intent holds profiles, migration,
+  the GitHub forge audit, a new guard, and docs across about 80 files. Answer: the docs sweep stays in 0029, not split
+  out. The spec consolidates its ACs to 8 at most, and v0.5.0 ships with every doc in sync, `TROUBLESHOOTING.md`,
+  `SECURITY.md` and the new ADR included. (zoujagger)
