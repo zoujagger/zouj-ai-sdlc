@@ -292,8 +292,8 @@ All three answered by zoujagger on 2026-12-13, each as proposed.
 - [x] **This repo's own profile.** GitHub doesn't let a pull request's author approve it. Every PR here is opened under
   zoujagger's login, and zoujagger is the only maintainer, so under `team` no PR here could pass the audit. Proposed:
   this repo moves to **`solo`** in this PR, and drops its signer files. Its `.aiops/config.json` becomes
-  `{"profile": "solo"}`. This changes the intent's answer 6 ("moves to `team`"). Answer: `solo` in this PR, the signer files
-  removed; `team` once a second maintainer joins. (zoujagger)
+  `{"profile": "solo"}`. This changes the intent's answer 6 ("moves to `team`"). Answer: `solo` in this PR, the
+  signer files removed; `team` once a second maintainer joins. (zoujagger)
 - [x] **Filling the roles.** Proposed: `setup --profile team` writes empty role lists and prints the human step, with
   no new flag. A `--role kind=login,…` option would add CLI surface for a one-time edit of a human-owned file.
   Answer: as proposed, no new flag. (zoujagger)
