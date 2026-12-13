@@ -129,6 +129,36 @@ commits, merged with a merge commit.
   - Test first: `tests/test_cli.py` `test_changelog_has_the_release` and the version pins move to 0.5.1 (red).
   - Then: `scripts/cold-start.py --runs 20` against the v0.5.0 tree, back to back, logged; `make check`; review.
   - Covers: AC-7, AC-8
+- [ ] **S8**: Answer review round 1 (R1-1 to R1-9, `review.md`), the one bounded step before round 2, the last.
+  - Files (modify):
+    - `templates/scaffold/.gitlab/aiops-gates.gitlab-ci.yml`: the job runs in every pipeline but tag pipelines; in
+      one that is neither a merge request pipeline nor a push to the default branch it exits 1 with the reason and
+      the procedure (R1-1). The engine goes into a fresh `mktemp -d`, git runs with `-c core.hooksPath=/dev/null`,
+      python with `-I` (R1-4). `defaults/scaffold-history.json` regenerated.
+    - `lib/sdlc_engine/forges/gitlab.py`: refuse a `CI_MERGE_REQUEST_PROJECT_ID` other than `CI_PROJECT_ID` (R1-2);
+      `BOT_RE` matches `_bot\w*` (R1-7); a non-dict approval entry, or one with no non-empty username, is a
+      ForgeError; ids match `[0-9]+` (R1-9).
+    - `lib/sdlc_engine/guards/human_only.py`: the case-insensitive GraphQL `mutation` + `approv` check applies to
+      `glab` only, so `gh` keeps 0029's checks (R1-5); an `api` path folds `//` and `/./` before matching, for `gh`
+      and `glab` (R1-6, a stricter `gh` decision, logged); `tests/fixtures/guards-v0.4.3.json` records the changed
+      definitions.
+    - `lib/sdlc_engine/approvals.py`: the generic forge failure names the GitLab pipeline too (R1-9).
+    - Docs: `templates/scaffold/docs/branch-protection.md` (R1-1 `workflow:rules` preferring merge request pipelines
+      and "Skipped pipelines are considered successful" off; R1-2 forks; R1-3 pipeline variables "No one allowed"
+      and a policy setting `AIOPS_FORGE`, `CI_API_V4_URL`, `SSL_CERT_FILE` at job level), `docs/adr/0007-…`,
+      `docs/architecture.md` (the GitLab threat-model row; "Left open by 0030": R1-3, equal times fail, service
+      accounts), `CHANGELOG.md` (R1-8: a GitHub `team` audit outside Actions needs `AIOPS_FORGE=github`).
+  - Test first: `tests/test_lifecycle.py` `GitLabPart.test_job_runs_in_every_pipeline` (the job's rules omit no
+    pipeline but tags; the script refuses other sources; a fresh temp dir and no hooks); `tests/test_forges.py`
+    `GitLab.test_fork_pipeline_refused`, `test_budget`, and `test_fails_closed` cases (non-dict entry, empty
+    username, non-ASCII digits), `test_author_and_bots_are_not_approvals` (`project_12_bot1`);
+    `tests/test_guards.py` `HumanOnlyEveryRepo.test_0030_round1` (`//approve`, `/./approve`, `pulls/1//reviews`
+    blocked; the `gh` GraphQL comment mutation passes as on main); `tests/test_engine.py`
+    `GitLabAudit.test_validate_ci_under_gitlab` (the `http://` case exits non-zero, the message names the GitLab
+    pipeline); `tests/test_cli.py` `Docs.test_docs_describe_0030` (forks, pipeline variables, `workflow:rules`,
+    skipped pipelines, `AIOPS_FORGE=github` in the changelog). Each fails before the change.
+  - Then: R1-8's corrections and test-name mapping in the Deviation log; `make check`; review round 2.
+  - Covers: AC-1, AC-3, AC-6, AC-7, AC-8
 
 ## Risks
 | Risk | Likelihood | Impact | Mitigation |
