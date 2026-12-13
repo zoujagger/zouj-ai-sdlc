@@ -716,5 +716,162 @@ class NoSigning0029(RepoCase):
         self.assertEqual(approvals.trust(self.root)[1], {})
 
 
+class FakeForge:
+    """A ForgeAdapter for the team audit's tests (0029 S4): canned reviews, change and pulls; never the network."""
+
+    def __init__(self, reviews=(), change=12, pulls=None, fail=None):
+        from sdlc_engine.core.contracts import Review
+
+        self.reviews_ = [Review(*r) for r in reviews]
+        self.change_, self.pulls, self.fail, self.calls = change, pulls or {}, fail, []
+
+    def trust(self, root, base=None, warnings=None):
+        return approvals.trust(root, base, warnings)
+
+    def change(self):
+        return self.change_
+
+    def reviews(self, change):
+        self.calls.append(("reviews", change))
+        if self.fail:
+            raise self.fail
+        return list(self.reviews_)
+
+    def pulls_for(self, sha):
+        self.calls.append(("pulls_for", sha))
+        return self.pulls.get(sha, [])
+
+
+class TeamAudit(RepoCase):
+    """0029 S4 (AC-3, AC-4): under team, an approval commit the change brings in needs an APPROVED review by a member
+    of the gate's role, at a head that contains it; the forge is read only for such commits, and fails closed."""
+
+    ROLES = {"intent": ["Alice"], "spec": ["bob"], "plan": ["bob"], "prod-deploy": []}
+
+    def base_with(self, cfg):
+        """Commit cfg as .aiops/config.json and make that commit the base."""
+        (self.root / ".aiops" / "config.json").write_text(json.dumps(cfg))
+        git(self.root, "add", ".aiops/config.json")
+        git(self.root, "commit", "-qm", "config")
+        git(self.root, "branch", "-f", "base", "HEAD")
+
+    def setUp(self):
+        super().setUp()
+        self.base_with({"profile": "team", "team": {"roles": self.ROLES}})
+        self.write("intent", INTENT)
+        self.approve("intent")
+        self.sha = git(self.root, "log", "-1", "--format=%H")
+        self.head = self.sha
+
+    def audit(self, forge, base="base"):
+        return approvals.audit(self.root, self.d, "intent", base=base, warnings=[], forge=lambda: forge)
+
+    def assertFails(self, errors, *needles):
+        self.assertEqual(len(errors), 1, errors)
+        for needle in ("intent.md", self.sha[:10], *needles):
+            self.assertIn(needle, errors[0])
+
+    def test_member_approval_at_the_head_passes(self):
+        forge = FakeForge([("alice", "APPROVED", self.head)])  # logins compare case-insensitively
+        self.assertEqual(self.audit(forge), [])
+        self.assertEqual(forge.calls, [("reviews", 12)])
+
+    def test_missing_or_wrong_reviews_fail(self):
+        older = git(self.root, "rev-parse", "base")
+        cases = {
+            "no review": ([], "must approve this pull request"),
+            "a non-member": ([("mallory", "APPROVED", self.head)], "must approve this pull request"),
+            "a bot": ([("Alice[bot]", "APPROVED", self.head)], "must approve this pull request"),
+            "changes requested later": (
+                [("Alice", "APPROVED", self.head), ("Alice", "CHANGES_REQUESTED", self.head)],
+                "must approve this pull request",
+            ),
+            "dismissed": ([("Alice", "DISMISSED", self.head)], "must approve this pull request"),
+            "an older head": ([("Alice", "APPROVED", older)], "re-approve at the current head"),
+            "an unknown head": ([("Alice", "APPROVED", "f" * 40)], "re-approve at the current head"),
+        }
+        for name, (reviews, says) in cases.items():
+            with self.subTest(name):
+                self.assertFails(self.audit(FakeForge(reviews)), says)
+
+    def test_a_comment_after_the_approval_keeps_it(self):
+        reviews = [("Alice", "APPROVED", self.head), ("Alice", "COMMENTED", self.head), ("x", "PENDING", self.head)]
+        self.assertEqual(self.audit(FakeForge(reviews)), [])
+
+    def test_role_problems(self):
+        for roles, says in (
+            ({**self.ROLES, "intent": []}, "add GitHub logins to `team.roles.intent`"),
+            ({k: v for k, v in self.ROLES.items() if k != "intent"}, "add GitHub logins to `team.roles.intent`"),
+            ({**self.ROLES, "intent": ["dependabot[bot]"]}, "isn't a GitHub login"),
+            ({**self.ROLES, "intent": "Alice"}, "add GitHub logins to `team.roles.intent`"),
+        ):
+            with self.subTest(roles=roles):
+                git(self.root, "branch", "-f", "base", "HEAD~1")
+                git(self.root, "switch", "-q", "base")
+                (self.root / ".aiops" / "config.json").write_text(json.dumps({"profile": "team", "team": {"roles": roles}}))
+                git(self.root, "commit", "-qam", "roles")
+                git(self.root, "branch", "-f", "base", "HEAD")
+                git(self.root, "switch", "-q", "feat/0001-csv-export")
+                self.assertFails(self.audit(FakeForge([("Alice", "APPROVED", self.head)])), says)
+
+    def test_forge_failures_fail_closed(self):
+        from sdlc_engine.forges.github import ForgeError
+
+        self.assertFails(self.audit(FakeForge(fail=ForgeError("GitHub API answered 500 on /x"))), "answered 500")
+        self.assertFails(self.audit(FakeForge(fail=RuntimeError("boom"))), "couldn't be read")
+
+        def no_token():
+            raise ForgeError("GITHUB_TOKEN is not set")
+
+        errors = approvals.audit(self.root, self.d, "intent", base="base", warnings=[], forge=no_token)
+        self.assertFails(errors, "GITHUB_TOKEN is not set")
+        errors = approvals.audit(self.root, self.d, "intent", base="base", warnings=[], forge=None)
+        self.assertFails(errors, "needs a pull request review")
+
+    def test_push_event_uses_the_merged_pull_request(self):
+        merged = FakeForge([("Alice", "APPROVED", self.head)], change=None, pulls={self.sha: [(7, False), (9, True)]})
+        self.assertEqual(self.audit(merged), [])
+        self.assertIn(("reviews", 9), merged.calls)
+        self.assertNotIn(("reviews", 7), merged.calls)  # an unmerged pull request never counts
+        for pulls in ({}, {self.sha: [(7, False)]}):
+            forge = FakeForge([("Alice", "APPROVED", self.head)], change=None, pulls=pulls)
+            self.assertFails(self.audit(forge), "wasn't merged through a pull request")
+
+    def test_approvals_on_the_base_are_not_rechecked(self):
+        git(self.root, "branch", "-f", "base", "HEAD")  # the approval commit is on the base now
+        forge = FakeForge(fail=AssertionError("the forge must not be read"))
+        self.assertEqual(self.audit(forge), [])
+        self.assertEqual(forge.calls, [])
+
+    def test_profile_comes_from_the_base(self):
+        (self.root / ".aiops" / "config.json").write_text(json.dumps({"profile": "solo"}))  # the PR downgrades
+        self.assertFails(self.audit(FakeForge([])), "must approve this pull request")  # still audited as team
+        git(self.root, "branch", "-f", "base", "HEAD~2")  # a base before the config: no profile, the default team
+        self.assertFails(self.audit(FakeForge([("Alice", "APPROVED", self.head)])), "add GitHub logins")
+        self.base_with({"profile": "solo"})  # a solo base, then a new approval: structure only, no forge
+        self.write("spec", SPEC)
+        self.approve("spec")
+        forge = FakeForge(fail=AssertionError("the forge must not be read"))
+        errors = approvals.audit(self.root, self.d, "spec", base="base", warnings=[], forge=lambda: forge)
+        self.assertEqual(errors, [])
+
+    def test_solo_validate_imports_no_forge(self):
+        import subprocess
+        import sys
+
+        from helpers import ROOT
+
+        self.base_with({"profile": "solo"})
+        code = (
+            "import sys; sys.path.insert(0, sys.argv[1]); from sdlc_engine import cli; "
+            "code = cli.main(['validate', '--all', '--ci', '--base', 'base']); "
+            "print('FORGES' if any(m.startswith('sdlc_engine.forges') for m in sys.modules) else 'NONE', code)"
+        )
+        r = subprocess.run(
+            [sys.executable, "-c", code, str(ROOT / "lib")], cwd=self.root, capture_output=True, text=True, env=self.env
+        )
+        self.assertEqual(r.stdout.split()[-2:], ["NONE", "0"], r.stdout + r.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
