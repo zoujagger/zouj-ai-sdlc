@@ -59,6 +59,36 @@ def layer_problems(name, tree):
     return out
 
 
+def _comment_anchors(src):
+    """{top-level comment line: {(direction, the code line it belongs to)}}: `above` for a run that follows a statement
+    with no blank line and is followed by a blank line or the end, else `below` (the next code line)."""
+    lines = src.splitlines()
+    inside = set()
+    for s in ast.parse(src).body:
+        inside.update(range(s.lineno, s.end_lineno + 1))
+    out = {}
+    i = 0
+    while i < len(lines):
+        if i + 1 in inside or not lines[i].startswith("#"):
+            i += 1
+            continue
+        j = i
+        while j + 1 < len(lines) and j + 2 not in inside and lines[j + 1].startswith("#"):
+            j += 1
+        after = lines[j + 1] if j + 1 < len(lines) else ""
+        if i > 0 and lines[i - 1].strip() and not after.strip():
+            anchor = ("above", lines[i - 1])
+        else:
+            k = j + 1
+            while k < len(lines) and (not lines[k].strip() or (k + 1 not in inside and lines[k].startswith("#"))):
+                k += 1
+            anchor = ("below", lines[k] if k < len(lines) else "")
+        for n in range(i, j + 1):
+            out.setdefault(lines[n], set()).add(anchor)
+        i = j + 1
+    return out
+
+
 def _modules():
     """{module name: (source, ast)} for every file of the package; empty while it doesn't exist."""
     out = {}
@@ -132,6 +162,24 @@ class GuardsPackage(unittest.TestCase):
         for names, where in found.items():
             self.assertEqual(len(where), 1, f"{names} defined in {[m for m, _ in where]}")
             self.assertEqual(where[0][1], want[names], f"{names} in {where[0][0]}: source changed")
+
+    def test_comments_in_place(self):
+        """0028 R2-1: each top-level comment line of v0.4.3 sits next to the same code in the package. A comment run
+        right after a definition and followed by a blank line continues that definition (the same line above it); any
+        other heads the statement after it (the same next code line)."""
+        import subprocess
+
+        old = subprocess.run(["git", "show", "c1df8b6:lib/sdlc_engine/guards.py"], cwd=ROOT, capture_output=True,
+                             text=True)  # fmt: skip
+        if old.returncode:
+            self.skipTest("not a git checkout with main")
+        want = _comment_anchors(old.stdout)
+        got = {}
+        for src, _ in self.mods.values():
+            for line, anchor in _comment_anchors(src).items():
+                got.setdefault(line, set()).update(anchor)
+        wrong = {line: (want[line], got.get(line)) for line in want if not want[line] <= got.get(line, set())}
+        self.assertEqual(wrong, {})
 
     def test_layers(self):
         """AC-1: a module imports only modules on lower layers (spec R-1), so the imports are acyclic; every other
