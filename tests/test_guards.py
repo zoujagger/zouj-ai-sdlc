@@ -1442,6 +1442,9 @@ class HumanOnlyEveryRepo(RepoCase):
             "gh api /graphql -F query=@q.graphql",
             "gh api https://api.github.com/graphql -F query=@q.graphql",
             "gh api https://ghe.example.com/api/graphql?x=1 --input q.json",
+            "gh api /graphql#x -F query=@q",  # the verifier's re-check: a fragment, an upper-case path
+            "gh api graphql#x -F query=@q",
+            "gh api HTTPS://API.GITHUB.COM/GRAPHQL -F query=@q",
             "/usr/bin/g[h] pr review 1 --approve",  # R2-4: glob and brace command words
             "/usr/bin/g? pr review 1 --approve",
             "{gh,} pr review 1 --approve",
