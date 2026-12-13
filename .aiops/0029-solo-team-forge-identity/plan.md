@@ -247,6 +247,27 @@ The plan prints it and waits.
     repo passes `validate --all --ci --base HEAD`). Each fails before the change.
   - Then: R1-7's test-name mapping in the Deviation log; `make check`; review round 2.
   - Covers: AC-3, AC-5, AC-6
+- [ ] **S10**: Answer review round 2 (R2-1 to R2-5, `review.md`), zoujagger's decision of 2026-12-13: one bounded
+  step, re-checked by the verifier only (`make check` and the 911-call corpus), no round 3.
+  - Files (modify):
+    - `lib/sdlc_engine/guards/human_only.py`:
+      - R2-1: `gh pr` options and the value of `-R`/`--repo` (`--repo=`) are skipped before `review`;
+      - R2-2: an `api` path whose last segment is `graphql` (`/graphql`, `https://<host>[/api]/graphql`, a query
+        string dropped) is GraphQL;
+      - R2-3: the gh-word scan is linear (a running per-segment flag);
+      - R2-4: a command word holding a glob or brace character (`*?[{`) counts as dynamic;
+      - R2-5: `gh api graphql` with an argument holding `$` or a backtick is refused (its query isn't inline);
+      - `tests/fixtures/guards-v0.4.3.json` records the changed definitions.
+    - `docs/architecture.md` ("Left open by 0029": a shell function or `hash -p` naming `gh`, `gh${IFS}…`),
+      `defaults/rules.md` (G-GATE-08's text matches what it reads), `CHANGELOG.md`.
+  - Test first: `tests/test_guards.py` `HumanOnlyEveryRepo.test_0029_forge_approval_round2` (R2-1, R2-2, R2-4,
+    R2-5 forms blocked with and without `.aiops/`, and `gh pr -R o/r view 1`, `gh api /graphql -f
+    query='query{viewer{login}}'` allowed), `test_0029_forge_approval_is_linear` (R2-3: a long `pr pr … $x` command
+    decided in under 1 s); `tests/test_forges.py` `Forge.test_redirect_through_the_opener` (a 302 served through
+    `_open` raises ForgeError, the target never requested). Each fails before the change but the forge test, which
+    pins R1-2 end to end.
+  - Then: `make check`; the verifier re-checks `make check` and the corpus; `review.md` final.
+  - Covers: AC-5
 
 ## Risks
 | Risk | Likelihood | Impact | Mitigation |
