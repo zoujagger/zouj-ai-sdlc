@@ -4,7 +4,8 @@
 Reads a `guards.py` (v0.4.3's, c1df8b6) with `ast`, without importing it, and writes:
   * `names`: every module-level name it binds, imports included, dunders but `__all__` excluded (what `dir()` gives);
   * `definitions`: one entry per top-level statement that defines a name, in source order: the names it binds, the
-    sha256 of its source segment (`ast.get_source_segment`, decorators included) and the top-level names it uses.
+    sha256 of its source segment (`ast.get_source_segment`, decorators included) and the module-level names it
+    reads (`uses`, by scope: a function's locals and local imports don't count).
 Stdlib only. Run from the repo:
 
     git show c1df8b6:lib/sdlc_engine/guards.py > /tmp/guards-v0.4.3.py
@@ -13,6 +14,7 @@ Stdlib only. Run from the repo:
 import ast
 import hashlib
 import json
+import symtable
 import sys
 
 
@@ -36,6 +38,22 @@ def imported(node):
     return ()
 
 
+def uses(text):
+    """The module-level names a top-level statement's text reads, by scope (`symtable`): a function's own locals,
+    parameters and local imports don't count."""
+    out = set()
+
+    def walk(table, top):
+        for s in table.get_symbols():
+            if s.is_referenced() and (top or s.is_global()):
+                out.add(s.get_name())
+        for child in table.get_children():
+            walk(child, False)
+
+    walk(symtable.symtable(text, "<definition>", "exec"), True)
+    return out
+
+
 def record(src):
     tree = ast.parse(src)
     top = set()
@@ -51,8 +69,8 @@ def record(src):
         if getattr(node, "decorator_list", None):
             first = min(d.lineno for d in node.decorator_list)
             seg = "\n".join(src.splitlines()[first - 1 : node.end_lineno])
-        uses = sorted({n.id for n in ast.walk(node) if isinstance(n, ast.Name) and n.id in top} - set(names))
-        definitions.append({"names": list(names), "sha256": hashlib.sha256(seg.encode()).hexdigest(), "uses": uses})
+        used = sorted((uses(seg) & top) - set(names))
+        definitions.append({"names": list(names), "sha256": hashlib.sha256(seg.encode()).hexdigest(), "uses": used})
     return {
         "source": "lib/sdlc_engine/guards.py at v0.4.3 (c1df8b6)",
         "names": sorted(n for n in top if not (n.startswith("__") and n.endswith("__")) or n == "__all__"),

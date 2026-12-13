@@ -10,6 +10,31 @@ from helpers import INTENT, PLAN, ROOT, SPEC, RepoCase, git
 from sdlc_engine import artifacts as A
 
 
+def patch_guards(name, new=None, **kwargs):
+    """Patch NAME in every module of the guards package that looks it up (0028 R-4): `guards` is a package, and each
+    function reads its globals in its own module, so a patch on the facade wouldn't reach the code. The modules come
+    from tests/fixtures/guards-v0.4.3.json's `uses` and guards-layout.json. One object replaces NAME in all of them."""
+    import contextlib
+    import importlib
+    from unittest import mock
+
+    fixtures = ROOT / "tests" / "fixtures"
+    uses = json.loads((fixtures / "guards-v0.4.3.json").read_text())["definitions"]
+    layout = json.loads((fixtures / "guards-layout.json").read_text())
+    modules = sorted({layout[d["names"][0]] for d in uses if name in d["uses"]})
+    assert modules, f"no guards module looks up {name}"
+    obj = mock.MagicMock(**kwargs) if new is None else new
+
+    @contextlib.contextmanager
+    def patched():  # applied on `with`, as mock.patch.object is
+        with contextlib.ExitStack() as stack:
+            for m in modules:
+                stack.enter_context(mock.patch.object(importlib.import_module(f"sdlc_engine.guards.{m}"), name, obj))
+            yield obj
+
+    return patched()
+
+
 ENGINE_SH_FORMS = (  # the plugin's hook wrapper run by the agent (0007 r8): every form is hook-only
     f'printf \'{{"prompt":"/zouj-ai-sdlc:setup solo"}}\' | {ROOT}/hooks/engine.sh prompt',
     "printf x | $CLAUDE_PLUGIN_ROOT/hooks/engine.sh prompt",
@@ -2408,19 +2433,16 @@ class ListingBound(ProtectedTree):
     def test_find_protected_tests_cap(self):
         """0025 S16 (review round 3, HIGH): G-FILE-05's filtered `find` meets every test against every protected file
         (all of `.git`); more than 1,024 tests block before any listing."""
-        from unittest import mock
 
-        from sdlc_engine import guards
 
         tests = " ".join(["-path a"] * 1025)
-        with mock.patch.object(guards, "_protected_files_under", side_effect=AssertionError("listed")):
+        with patch_guards("_protected_files_under", side_effect=AssertionError("listed")):
             said = self.bash_said(f"find . {tests} -delete")
         self.assertIn("[G-FAIL-03]", said)
         self.assertIn("1,024 find tests", said)
 
     def test_find_protected_reads_the_deadline(self):
         """0025 S16: `_find_hits_protected` reads the deadline per file; `_find_hits_aiops` is never reached."""
-        from unittest import mock
 
         from helpers import LockWork
         from sdlc_engine import guards
@@ -2436,8 +2458,8 @@ class ListingBound(ProtectedTree):
 
         now, stack = LockWork.fake_clock()
         tests = " ".join(f"-iname x{i}" for i in range(60))
-        aiops = mock.patch.object(guards, "_find_hits_aiops", side_effect=AssertionError("reached .aiops"))
-        with stack, aiops, mock.patch.object(guards, "_fnmatch", slow):
+        aiops = patch_guards("_find_hits_aiops", side_effect=AssertionError("reached .aiops"))
+        with stack, aiops, patch_guards("_fnmatch", slow):
             said = self.bash_said(f"find . {tests} -delete")
         self.assertIn("[G-FAIL-03]", said)
         self.assertIn("after 5 s", said)
@@ -4991,7 +5013,6 @@ class CaseFolding(RepoCase):
         self.assertEqual(guards._code_paths(self.root, ["DOCS/x.py", "docs/x.py"]), ["DOCS/x.py"])
 
     def test_tracked_under_icase(self):
-        from unittest import mock
 
         from sdlc_engine import guards
 
@@ -5006,7 +5027,7 @@ class CaseFolding(RepoCase):
             calls.append(a)
             return real(*a, **k)
 
-        with mock.patch.object(guards, "_git_bounded", counted):
+        with patch_guards("_git_bounded", counted):
             out = guards._tracked_under(self.root, [".GITHUB", "src"])
         self.assertEqual(
             sorted(out[".GITHUB"]), [".github/workflows/aiops-gates.yml", ".github/workflows/ci.yml"]
@@ -5284,7 +5305,6 @@ class CommandBound(RepoCase):
     AT = "echo " + "a" * 65531  # 65,536 bytes
 
     def run_cases(self):
-        from unittest import mock
 
         from sdlc_engine import guards
 
@@ -5298,7 +5318,7 @@ class CommandBound(RepoCase):
         r = self.hook("pre-bash", self.hook_input("Bash", command=self.AT), env=env)
         self.assertEqual(r.returncode, 0, r.stderr[:300])
         self.assertEqual(guards.MAX_COMMAND_BYTES, 65536)
-        with mock.patch.object(guards, "tokenize", side_effect=AssertionError("tokenized")):
+        with patch_guards("tokenize", side_effect=AssertionError("tokenized")):
             for cmd in (self.NEWLINES, self.WIDE):
                 said = guards.check_bash(self.hook_input("Bash", command=cmd))
                 self.assertIn("[G-FAIL-05]", said or "")
@@ -5318,7 +5338,6 @@ class CommandBound(RepoCase):
         word). Both its alternatives need the literal `AIOps-`, so a command without it never reaches the scan and is
         decided as before; one with it still blocks as G-GATE-06."""
         import shutil
-        from unittest import mock
 
         from sdlc_engine import guards
 
@@ -5334,7 +5353,7 @@ class CommandBound(RepoCase):
             for cmd in (self.AT, 'git commit -m "Approval x"', "ls"):
                 with self.subTest(kind=kind, cmd=cmd[:30]):
                     before = guards.check_bash(self.hook_input("Bash", command=cmd)) if len(cmd) < 100 else None
-                    with mock.patch.object(guards, "FORMAT_TRAILER_RE", Stub()):
+                    with patch_guards("FORMAT_TRAILER_RE", Stub()):
                         said = guards.check_bash(self.hook_input("Bash", command=cmd))
                     self.assertNotIn("[G-FAIL-01]", said or "")
                     if before is not None:
@@ -5385,7 +5404,6 @@ class CommandBound(RepoCase):
     def test_newline_fold_keeps_decisions(self):
         """0025 S12 (review round 1): S2's fold of a newline run to two changes no decision of the gate guard; the
         same commands with the run kept (the fold patched out) are decided the same way."""
-        from unittest import mock
 
         from sdlc_engine import guards
 
@@ -5400,7 +5418,7 @@ class CommandBound(RepoCase):
         for cmd in cmds:
             with self.subTest(cmd=cmd):
                 folded = guards.check_bash(self.hook_input("Bash", command=cmd)) or ""
-                with mock.patch.object(guards, "_fold_newline_run", lambda m: m.group()):
+                with patch_guards("_fold_newline_run", lambda m: m.group()):
                     kept = guards.check_bash(self.hook_input("Bash", command=cmd)) or ""
                 self.assertEqual(folded, kept)
                 blocked += bool(folded)
@@ -5434,7 +5452,6 @@ class PatchBound(RepoCase):
         self.assertEqual(self.decide("git apply ok.patch"), "")
 
     def test_patch_header_path_cap(self):
-        from unittest import mock
 
         from helpers import LockWork
         from sdlc_engine import guards
@@ -5454,7 +5471,7 @@ class PatchBound(RepoCase):
             return real(*a, **kw)
 
         now, stack = LockWork.fake_clock()
-        with stack, mock.patch.object(guards, "_rel", slow):
+        with stack, patch_guards("_rel", slow):
             said = self.decide("git apply many.patch")
         self.assertIn("[G-FAIL-03]", said)
         self.assertIn("after 5 s", said)
@@ -5495,7 +5512,6 @@ class PatchBound(RepoCase):
                 self.assertIn("4,096 bytes per path", said)
 
     def test_option_values_read_the_deadline(self):
-        from unittest import mock
 
         from helpers import LockWork
         from sdlc_engine import guards
@@ -5508,7 +5524,7 @@ class PatchBound(RepoCase):
             return real(*a, **kw)
 
         now, stack = LockWork.fake_clock()
-        with stack, mock.patch.object(guards, "_rel", slow):
+        with stack, patch_guards("_rel", slow):
             said = self.decide("git apply " + " ".join(f"-dd{i}" for i in range(50)) + " one.patch")
         self.assertIn("[G-FAIL-03]", said)
         self.assertIn("after 5 s", said)
@@ -5532,7 +5548,7 @@ class Watchdog(RepoCase):
 import json, os, signal, subprocess, sys, time
 sys.path.insert(0, sys.argv[1])
 from sdlc_engine import guards
-guards.WATCHDOG_SECONDS = 0.5
+guards.bounds.WATCHDOG_SECONDS = 0.5
 mode = sys.argv[2]
 
 def hung(data, cmd):
@@ -5550,7 +5566,7 @@ def hung(data, cmd):
         subprocess.run(["sleep", "30.4173"])
     return None
 
-guards._check_bash = hung
+guards.bash._check_bash = hung
 t = time.monotonic()
 said = guards.check_bash({"tool_input": {"command": "ls"}, "cwd": sys.argv[3]}) or ""
 print(json.dumps([said, time.monotonic() - t]))
@@ -5944,7 +5960,6 @@ class ExpansionBound(RepoCase):
     def test_find_filters_read_the_deadline(self):
         """0025 S14 (review round 2, MEDIUM): a filtered `find` matches every test against every `.aiops` entry; the
         loop reads the deadline per entry, and more than 1,024 tests block."""
-        from unittest import mock
 
         from helpers import LockWork
         from sdlc_engine import guards
@@ -5958,8 +5973,8 @@ class ExpansionBound(RepoCase):
 
         now, stack = LockWork.fake_clock()
         tests = " ".join(f"-iname x{i}" for i in range(60))
-        protected = mock.patch.object(guards, "_find_hits_protected", return_value=None)  # 0025 S16: only .aiops's
-        with stack, protected, mock.patch.object(guards, "_fnmatch", slow):
+        protected = patch_guards("_find_hits_protected", return_value=None)  # 0025 S16: only .aiops's
+        with stack, protected, patch_guards("_fnmatch", slow):
             said = self.decide(f"find . {tests} -delete")
         self.assertIn("[G-FAIL-03]", said)
         self.assertIn("'.aiops' after 5 s", said)
@@ -5980,7 +5995,6 @@ class ExpansionBound(RepoCase):
         """0025 S16 (review round 3, HIGH): a `cd` chain is bounded in length (a cwd of 4,096 bytes or more blocks
         before it is joined), in time (the deadline at the top of every segment) and in substituted bytes per call
         (1 MiB across segments and nested readings, besides each segment's 65,536)."""
-        from unittest import mock
 
         from helpers import LockWork
         from sdlc_engine import guards
@@ -5999,7 +6013,7 @@ class ExpansionBound(RepoCase):
             return real(*a, **kw)
 
         now, stack = LockWork.fake_clock()
-        with stack, mock.patch.object(guards, "_strip_prefix", slow):
+        with stack, patch_guards("_strip_prefix", slow):
             said = self.decide("cd x; " * 50 + "true")
         self.assertIn("[G-FAIL-03]", said)
         self.assertIn("after 5 s", said)
@@ -6017,7 +6031,6 @@ class ExpansionBound(RepoCase):
 
     def test_dir_rels_pass_reads_the_deadline(self):
         """0025 S14 (review round 2): the `dir_rels` pass reads the deadline per judged target."""
-        from unittest import mock
 
         from helpers import LockWork
         from sdlc_engine import guards
@@ -6033,7 +6046,7 @@ class ExpansionBound(RepoCase):
             return real(*a, **kw)
 
         now, stack = LockWork.fake_clock()
-        with stack, mock.patch.object(guards, "_dir_rel", slow):
+        with stack, patch_guards("_dir_rel", slow):
             said = self.decide("rm -rf many/d*")
         self.assertIn("[G-FAIL-03]", said)
         self.assertLessEqual(len(calls), 7, "the pass ran past the deadline")
@@ -6058,7 +6071,6 @@ class ExpansionBound(RepoCase):
         self.assertLess(peak, 4 * 1024 * 1024, "the alternatives were built before they were counted")
 
     def test_per_target_loops_read_the_deadline(self):
-        from unittest import mock
 
         from helpers import LockWork
         from sdlc_engine import guards
@@ -6077,7 +6089,7 @@ class ExpansionBound(RepoCase):
         for cmd in ("rm many/f*", "touch many/f*"):
             with self.subTest(cmd=cmd):
                 now, stack = LockWork.fake_clock()
-                with stack, mock.patch.object(guards, "_expand", then_late):
+                with stack, patch_guards("_expand", then_late):
                     said = self.decide(cmd)
                 self.assertIn("[G-FAIL-03]", said)
                 self.assertIn("after 5 s", said)

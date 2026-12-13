@@ -2551,8 +2551,7 @@
     "LS_FILES_BYTES",
     "LS_FILES_CHUNK",
     "PATHSPEC_MAGIC_RE",
-    "_git_bounded",
-    "bisect"
+    "_git_bounded"
    ]
   },
   {

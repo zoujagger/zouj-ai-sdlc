@@ -3020,7 +3020,8 @@ class Hygiene(unittest.TestCase):
         import ast
 
         broad = []
-        for name in ("guards.py", "shell.py", "secret_scan.py"):
+        package = sorted(f"guards/{p.name}" for p in (ROOT / "lib" / "sdlc_engine" / "guards").glob("*.py"))  # 0028
+        for name in (*package, "shell.py", "secret_scan.py"):
             for node in ast.walk(ast.parse((ROOT / "lib" / "sdlc_engine" / name).read_text())):
                 if isinstance(node, ast.ExceptHandler):
                     t = node.type
@@ -3034,7 +3035,7 @@ class Hygiene(unittest.TestCase):
         `_resolved`, which refuse a path over 4,096 bytes before resolving it."""
         import ast
 
-        tree = ast.parse((ROOT / "lib" / "sdlc_engine" / "guards.py").read_text())
+        package = sorted((ROOT / "lib" / "sdlc_engine" / "guards").glob("*.py"))  # 0028: guards.py is a package
         bare = []
 
         def visit(node, inside):
@@ -3046,7 +3047,8 @@ class Hygiene(unittest.TestCase):
                         bare.append(child.lineno)
                 visit(child, ok)
 
-        visit(tree, False)
+        for f in package:
+            visit(ast.parse(f.read_text()), False)
         self.assertEqual(bare, [])
 
     ALLOWED_SKIPS = {  # the reason a skip gives: each names a host condition

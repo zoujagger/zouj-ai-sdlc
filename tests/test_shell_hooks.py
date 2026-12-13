@@ -425,7 +425,7 @@ class ShellHooks(RepoCase):
             "README.md",
             "templates/scaffold/.aiops/README.md",
             "lib/sdlc_engine/cli.py",
-            "lib/sdlc_engine/guards.py",
+            *sorted(str(p.relative_to(ROOT)) for p in (ROOT / "lib" / "sdlc_engine" / "guards").glob("*.py")),  # 0028
             "skills/intent/SKILL.md",
             "skills/spec/SKILL.md",
             "skills/plan/SKILL.md",
