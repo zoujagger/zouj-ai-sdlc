@@ -1455,17 +1455,36 @@ class Docs(unittest.TestCase):
         for piece in ("glob expansion", "shell tokenizer"):
             self.assertNotIn(piece, not_covered, piece)
 
+    def test_docs_describe_0028(self):
+        """0028 S4 (R-7, AC-5): the architecture names the guards package's modules and the port contracts, the roadmap
+        the later forge, agent-adapter and audit-log work without intent numbers, and nothing says "for 0028"."""
+        import re
+
+        arch = self.text("docs/architecture.md")
+        flat = " ".join(arch.split())
+        for piece in ("guards/", "bounds.py", "paths.py", "git_ops.py", "commands.py", "human_only.py", "edit.py",
+                      "bash.py", "core/contracts.py", "`AgentAdapter`", "`ForgeAdapter`", "`AuditSink`"):  # fmt: skip
+            self.assertIn(piece, flat, piece)
+        self.assertEqual(re.findall(r"(?<!\w)guards\.py", flat), [])  # the package now (test_guards.py aside)
+        self.assertNotIn("for 0028", arch)
+        road = " ".join(self.text("docs/roadmap.md").split())
+        for piece in ("GitLab", "Gemini CLI", "Codex CLI", "audit log", "`ForgeAdapter`", "`AgentAdapter`",
+                      "`AuditSink`"):  # fmt: skip
+            self.assertIn(piece, road, piece)
+        for number in ("0029", "0030", "0031"):
+            self.assertNotIn(number, road, number)
+
     def test_docs_describe_0027(self):
         """0027 S5 (R-6, AC-5): the threat model and Known gaps name the four pinned classes as closed and each
-        residual as open for 0028; nothing claims more than the AC tables pin."""
+        residual as open for a later intent (0028 R-7 renamed "for 0028"); nothing claims more than the AC tables pin."""
         arch = self.text("docs/architecture.md")
         known = " ".join(arch.split("## Known gaps", 1)[1].split("\n## ", 1)[0].split())
         flat = " ".join(arch.split())
         for piece in ("`find out -maxdepth 0 -exec cp evil ~/bin/tool \\;`", "`cat <(cp evil ~/bin/tool)`",
                       "`GIT_INDEX_FILE=$HOME/bin/tool git add in.txt`", "`git -C /proc/self/cwd`", "(0027)"):  # fmt: skip
             self.assertIn(piece, flat, piece)
-        self.assertIn("- **Left open by 0027** (for 0028)", arch)
-        left = " ".join(arch.split("- **Left open by 0027** (for 0028)", 1)[1].split("\n- **", 1)[0].split())
+        self.assertIn("- **Left open by 0027** (for a later intent)", arch)
+        left = " ".join(arch.split("- **Left open by 0027** (for a later intent)", 1)[1].split("\n- **", 1)[0].split())
         for piece in ("-execdir", "double-quoted `$(…)`", "outside the work tree", "/proc/$$/cwd",
                       "/proc/thread-self/cwd", "/dev/fd/../../proc/self/cwd", "xargs git rm"):  # fmt: skip
             self.assertIn(piece, left, piece)
@@ -1473,7 +1492,7 @@ class Docs(unittest.TestCase):
                       "--git-dir="):  # fmt: skip (0027 S6, review round 1 R1-5)
             self.assertIn(piece, left, piece)
         for piece in ("`>&`", ">&>(", "<<<<(", "env -S", "--work-tree", "git -C src/inner",
-                      "-exec env GIT_INDEX_FILE="):  # fmt: skip (0027 S7, review round 2, for 0028)
+                      "-exec env GIT_INDEX_FILE="):  # fmt: skip (0027 S7, review round 2, for a later intent)
             self.assertIn(piece, left, piece)
         for gone in ("R13-4: `find -exec`/`-execdir` running anything but a shell isn't judged",
                      "R13-5: process substitution is read as words, not as a command"):  # fmt: skip
@@ -1663,17 +1682,25 @@ class Docs(unittest.TestCase):
         import re
 
         version = json.loads(self.text(".claude-plugin/plugin.json"))["version"]
-        self.assertEqual(version, "0.4.3")  # 0027: four of 0026's Known gaps, a patch release
+        self.assertEqual(version, "0.4.4")  # 0028: guards.py as a package and the port contracts, no behavior change
         manifest = json.loads(self.text(".claude-plugin/plugin.json"))
         self.assertEqual(manifest["license"], "AGPL-3.0-or-later")  # the LICENSE file since PR #36
         self.assertIn(version, json.loads(self.text("defaults/scaffold-history.json")))
         log = self.text("CHANGELOG.md")
+        self.assertIn("## [0.4.4] - 2026-12-13", log)  # 0028 S4
         self.assertIn("## [0.4.3] - 2026-12-12", log)  # 0027 S5
         self.assertIn("## [0.4.2] - 2026-12-12", log)  # 0027 S5: the release date, not 2026-12-07
-        v043 = " ".join(log.split(f"## [{version}]", 1)[1].split("\n## [", 1)[0].split())
+        v044 = " ".join(log.split(f"## [{version}]", 1)[1].split("\n## [", 1)[0].split())
+        for piece in (".aiops/0028-guards-package-and-ports/", "lib/sdlc_engine/guards/", "`bounds.py`", "`paths.py`",
+                      "`git_ops.py`", "`commands.py`", "`human_only.py`", "`edit.py`", "`bash.py`", "`__init__.py`",
+                      "`AgentAdapter`", "`ForgeAdapter`", "`AuditSink`", "core/contracts.py", "no behavior change",
+                      "scripts/cold-start.py"):  # fmt: skip (0028 S4, AC-5)
+            self.assertIn(piece, v044, piece)
+        self.assertNotIn("for 0028", log)  # 0028 R-7: 0027's residuals are for a later intent
+        v043 = " ".join(log.split("## [0.4.3]", 1)[1].split("\n## [", 1)[0].split())
         for piece in (".aiops/0027-bounded-shell-gaps/", "find out -maxdepth 0 -exec cp evil ~/bin/tool",
                       "cat <(cp evil ~/bin/tool)", "GIT_WORK_TREE=.claude", "GIT_INDEX_FILE=$HOME/bin/tool",
-                      "GIT_DIR=$HOME/bin git init", "git -C /proc/self/cwd", "GIT_DIR=.git git log -1", "0028",
+                      "GIT_DIR=$HOME/bin git init", "git -C /proc/self/cwd", "GIT_DIR=.git git log -1", "a later intent",
                       "no interface change", "G-LOCK-02", "/proc/thread-self/cwd"):  # fmt: skip (0027 S5)
             self.assertIn(piece, v043, piece)
         for piece in ("every nested command", "complete", "all process substitutions", "921 earlier tests"):
