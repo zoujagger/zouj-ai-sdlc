@@ -62,7 +62,7 @@ commits, merged with a merge commit.
   - Test first: `tests/test_engine.py` `TeamAudit.test_gitlab_usernames_in_roles` (AC-5's lists; red: `jane.doe` and
     `j_doe` are refused) and `test_bad_usernames_refused` (`-x`, `a.`, `x.git`, `a b`, a non-string; `x.git` red).
   - Covers: AC-5
-- [ ] **S2**: `GitLabForge` (R-1, R-2, R-3).
+- [x] **S2**: `GitLabForge` (R-1, R-2, R-3).
   - Files: `lib/sdlc_engine/forges/gitlab.py` (create); `lib/sdlc_engine/core/contracts.py` (modify: docstrings name
     merge requests and the `AUTHOR`/`BOT` states, no signature change).
   - Test first: `tests/test_forges.py` `GitLab` (new class; red: no module):

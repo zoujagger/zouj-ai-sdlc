@@ -7,7 +7,7 @@ entry point. **No hook path imports this module**: `typing` costs about 8 ms per
 
   AgentAdapter  a coding agent's hook protocol, turned into ToolCalls and back (`adapters/claude_code.py`).
   ForgeAdapter  what the CI audit reads from the forge (0029): the target branch's config and roles, a change's
-                reviews and the changes a commit belongs to (`forges/github.py`; GitLab is a later intent).
+                reviews and the changes a commit belongs to (`forges/github.py`, `forges/gitlab.py` since 0030).
   Review        one review of a change, as a ForgeAdapter returns it.
   AuditSink     where a decision record would go (no implementation yet).
 """
@@ -33,7 +33,9 @@ class AgentAdapter(Protocol):
 
 class Review(NamedTuple):
     """One review of a change: the reviewer's forge login, its state (GitHub: APPROVED, CHANGES_REQUESTED,
-    COMMENTED, DISMISSED, PENDING) and the commit the change's head was at when it was made."""
+    COMMENTED, DISMISSED, PENDING; GitLab, 0030: APPROVED, or AUTHOR and BOT, which the audit never counts) and the
+    commit the change's head was at when it was made (GitLab: derived from the merge request's versions, "" when
+    unknown)."""
 
     login: str
     state: str
@@ -51,14 +53,14 @@ class ForgeAdapter(Protocol):
         itself."""
 
     def reviews(self, change: Any) -> Sequence[Review]:
-        """Every review of the change (a pull request number on GitHub), oldest first."""
+        """Every review of the change (a pull request number on GitHub, a merge request iid on GitLab)."""
 
     def pulls_for(self, sha: str) -> Sequence[Tuple[int, bool]]:
         """(change number, merged) for each change the forge associates with commit `sha`."""
 
     def change(self) -> Any:
-        """The change being audited (a pull request number on GitHub), or None for a push: the audit then reads
-        the changes `pulls_for` names as merged."""
+        """The change being audited (a pull request number on GitHub, a merge request iid on GitLab), or None for
+        a push: the audit then reads the changes `pulls_for` names as merged."""
 
 
 @runtime_checkable
