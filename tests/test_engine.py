@@ -815,6 +815,32 @@ class TeamAudit(RepoCase):
                 git(self.root, "switch", "-q", "feat/0001-csv-export")
                 self.assertFails(self.audit(FakeForge([("Alice", "APPROVED", self.head)])), says)
 
+    def roles_base(self, members):
+        """Make `base` carry team.roles.intent = members, with the approval commit after it."""
+        first = git(self.root, "rev-parse", "base~1")
+        git(self.root, "switch", "-q", "--detach", first)
+        roles = {**self.ROLES, "intent": members}
+        (self.root / ".aiops" / "config.json").write_text(json.dumps({"profile": "team", "team": {"roles": roles}}))
+        git(self.root, "add", ".aiops/config.json")
+        git(self.root, "commit", "-qm", "roles")
+        git(self.root, "branch", "-f", "base", "HEAD")
+        git(self.root, "switch", "-q", "feat/0001-csv-export")
+
+    def test_gitlab_usernames_in_roles(self):
+        """0030 S1 (AC-5, R-5): GitLab usernames pass the role check, and the approval of one of them counts."""
+        for name in ("jane.doe", "j_doe", "ops-lead", "_svc", "Alice"):
+            with self.subTest(name=name):
+                self.roles_base([name])
+                self.assertEqual(self.audit(FakeForge([(name.upper(), "APPROVED", self.head)])), [])
+
+    def test_bad_usernames_refused(self):
+        """0030 S1 (AC-5, R-5): malformed names are still refused, with the reason naming both forges."""
+        for members in (["-x"], ["a."], ["x.git"], ["y.atom"], ["a b"], ["Alice", 7], ["x" * 256]):
+            with self.subTest(members=members):
+                self.roles_base(members)
+                self.assertFails(self.audit(FakeForge([("Alice", "APPROVED", self.head)])),
+                                 "isn't a GitHub login or GitLab username")
+
     def test_forge_failures_fail_closed(self):
         from sdlc_engine.forges.github import ForgeError
 
