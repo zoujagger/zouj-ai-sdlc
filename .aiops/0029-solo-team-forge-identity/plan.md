@@ -227,6 +227,26 @@ The plan prints it and waits.
 
     `make evals` isn't run (it costs money); the eval texts were updated in S7.
   - Covers: AC-7, AC-8
+- [ ] **S9**: Answer review round 1 (R1-1 to R1-9, `review.md`), the one bounded step the Approach allows.
+  - Files (modify):
+    - `lib/sdlc_engine/guards/human_only.py`: G-GATE-08 also reads a dynamic command word (`$(…)`, backticks, `$x`)
+      followed by `pr review` or `api` (R1-1), `gh api graphql` whose query isn't inline (`@file`, `@-`, `--input`)
+      and `gh alias set|import` (R1-3), and a percent-encoded `api` path word; `tests/fixtures/guards-v0.4.3.json`
+      records the changed definition.
+    - `lib/sdlc_engine/forges/github.py`: refuse every redirect with a ForgeError, so the token goes nowhere but the
+      first URL (R1-2); `change()` reads `pull_request` only (R1-5).
+    - `lib/sdlc_engine/core/contracts.py`: `change()` in `ForgeAdapter`; `approvals.py` calls it directly (R1-5).
+    - `defaults/rules.md` (R1-4: text-matched false blocks), `docs/architecture.md` (R1-8: G-GATE-08 in the "Safety
+      off" row; the residual dynamic forms in Known gaps), `templates/scaffold/docs/branch-protection.md` (R1-9:
+      merge commits under `team`), `CHANGELOG.md`.
+  - Test first: `tests/test_guards.py` `HumanOnlyEveryRepo.test_0029_forge_approval_round1` (R1-1, R1-3 forms
+    blocked, with and without `.aiops/`); `tests/test_forges.py` `Forge.test_redirect_refused` (a 302 to another
+    host and to `http://` raises ForgeError, the token never sent) and `test_pull_request_target_is_not_a_change`;
+    `tests/test_core.py` `Contracts` (`change` in the contract); `tests/test_cli.py`
+    `Migration0029.test_docs_example_passes_the_audit` (R1-6: `docs/examples/0001-csv-export` copied into a scratch
+    repo passes `validate --all --ci --base HEAD`). Each fails before the change.
+  - Then: R1-7's test-name mapping in the Deviation log; `make check`; review round 2.
+  - Covers: AC-3, AC-5, AC-6
 
 ## Risks
 | Risk | Likelihood | Impact | Mitigation |
