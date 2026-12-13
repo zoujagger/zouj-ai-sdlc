@@ -1,10 +1,14 @@
 ---
 id: 0029
 title: Two governance profiles, solo and team, with forge-attested approvals in place of SSH signing (0.5.0)
-status: Draft          # Draft → Approved (human types `Spec Approved 0029`)
+status: Approved
 risk: high             # high: it replaces how CI proves a human approved a gate
 intent: ./intent.md
 created: 2026-12-13
+approved-by: zoujagger <ulrichjagger@gmail.com>
+approved-at: 2026-12-13T12:15:13Z
+approved-via: cli
+approved-sha256: a0037d6b36256ca26e4765a9c92dbde28b7f7490edc0fdab744fff8188b93b66
 ---
 
 # Spec: Two governance profiles, solo and team, with forge-attested approvals in place of SSH signing (0.5.0)
