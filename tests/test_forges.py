@@ -327,11 +327,12 @@ class GitLab(unittest.TestCase):
 
     def test_author_and_bots_are_not_approvals(self):
         body = approvals(("Dev", "2026-12-04T00:00:00Z"), ("project_1_bot_ab12", "2026-12-04T00:00:00Z"),
-                         ("GROUP_9_BOT", "2026-12-04T00:00:00Z"), ("bot_fan", "2026-12-04T00:00:00Z"))
+                         ("GROUP_9_BOT", "2026-12-04T00:00:00Z"), ("bot_fan", "2026-12-04T00:00:00Z"),
+                         ("project_12_bot1", "2026-12-04T00:00:00Z"))  # 0030 S8 (R1-7)
         with self.serve(mr(author="dev"), body, V3):
             states = [(r.login, r.state) for r in self.forge().reviews(12)]
         self.assertEqual(states, [("Dev", "AUTHOR"), ("project_1_bot_ab12", "BOT"), ("GROUP_9_BOT", "BOT"),
-                                  ("bot_fan", "APPROVED")])
+                                  ("bot_fan", "APPROVED"), ("project_12_bot1", "BOT")])
 
     def test_pulls_for_reads_merged_state(self):
         body = [{"iid": 5, "state": "merged"}, {"iid": 6, "state": "opened"}, {"iid": 7, "state": "closed"}]
@@ -344,7 +345,7 @@ class GitLab(unittest.TestCase):
         self.assertEqual(self.forge().change(), 12)
         for source in ("push", "web", "schedule", ""):
             self.assertIsNone(self.forge(CI_PIPELINE_SOURCE=source).change())
-        for bad in ("", "x", "0", "-3", "1/../2"):
+        for bad in ("", "x", "0", "-3", "1/../2", "\u0661\u0662", "\u00b2"):  # 0030 S8 (R1-9): ASCII digits only
             with self.assertRaises(github.ForgeError):
                 self.forge(CI_MERGE_REQUEST_IID=bad).change()
 
@@ -372,6 +373,9 @@ class GitLab(unittest.TestCase):
             "author": ({"iid": 12, "author": None},),
             "approved_by": (ok_mr, {"approved_by": "x"}),
             "approved_at": (ok_mr, {"approved_by": [{"user": {"username": "a"}}]}),
+            "isn't readable": (ok_mr, {"approved_by": [None]}),  # 0030 S8 (R1-9)
+            "isn't readable ": (ok_mr, {"approved_by": [{"user": None, "approved_at": "2026-12-04T00:00:00Z"}]}),
+            "isn't readable  ": (ok_mr, {"approved_by": [{"user": {"username": ""}, "approved_at": "2026-12-04T00:00:00Z"}]}),
             "timestamp": (ok_mr, approvals(("alice", "yesterday")), V3),
             "head_commit_sha": (ok_mr, ok_app, versions((1, "abc", "2026-12-01T10:00:00Z"))),
             "strictly increasing": (ok_mr, ok_app, versions((1, HEAD1, "2026-12-01T10:00:00Z"),
@@ -391,7 +395,8 @@ class GitLab(unittest.TestCase):
     def test_environment_refused(self):
         for env, needle in (({"GITLAB_TOKEN": ""}, "GITLAB_TOKEN"), ({"CI_API_V4_URL": "http://gitlab.example.com/api/v4"}, "https"),
                             ({"CI_API_V4_URL": "file:///etc/passwd"}, "https"), ({"CI_API_V4_URL": ""}, "CI_API_V4_URL"),
-                            ({"CI_PROJECT_ID": "group/proj"}, "CI_PROJECT_ID"), ({"CI_PROJECT_ID": ""}, "CI_PROJECT_ID")):
+                            ({"CI_PROJECT_ID": "group/proj"}, "CI_PROJECT_ID"), ({"CI_PROJECT_ID": ""}, "CI_PROJECT_ID"),
+                            ({"CI_PROJECT_ID": "\u0664\u0662"}, "CI_PROJECT_ID")):  # 0030 S8 (R1-9)
             with self.subTest(env=env), self.assertRaises(github.ForgeError) as cm:
                 self.forge(**env)
             self.assertIn(needle, cm.exception.reason)
@@ -399,6 +404,21 @@ class GitLab(unittest.TestCase):
         env = {k: v for k, v in self.env.items() if k != "GITLAB_TOKEN"}  # CI_JOB_TOKEN is never a fallback
         with self.assertRaises(github.ForgeError):
             self.gitlab.GitLabForge(env)
+
+    def test_fork_pipeline_refused(self):
+        """0030 S8 (R1-2): a pipeline of another project than the merge request's (a fork's) isn't an audit."""
+        with self.assertRaises(github.ForgeError) as cm:
+            self.forge(CI_MERGE_REQUEST_PROJECT_ID="43")
+        self.assertIn("fork", cm.exception.reason)
+        self.assertIn("parent project", cm.exception.procedure)
+        self.assertEqual(self.forge(CI_MERGE_REQUEST_PROJECT_ID="42").change(), 12)
+
+    def test_budget(self):
+        """0030 S8 (R1-9): the 60 s audit budget, as for GitHub."""
+        clock = iter([0.0, 0.0, 61.0, 61.0])
+        with mock.patch.object(self.gitlab.time, "monotonic", lambda: next(clock)):
+            err = self.failure(mr(), approvals(("alice", "2026-12-04T00:00:00Z")))
+        self.assertIn("60 s", err.reason)
 
     def test_redirect_refused(self):
         handlers = [h for h in self.gitlab._OPENER.handlers if isinstance(h, self.gitlab._NoRedirect)]

@@ -933,6 +933,25 @@ class GitLabPart(RepoCase):
             if "GITLAB_TOKEN" in line:
                 self.assertNotRegex(line, r"\b(echo|printf|cat|env|printenv|set -x)\b", line)
 
+    def test_job_runs_in_every_pipeline(self):
+        """0030 S8 (R1-1, R1-4): the job is in every pipeline but a tag's, so "Pipelines must succeed" can't be met by
+        a pipeline without it; where it can't audit it fails; the engine goes into a fresh directory, without hooks."""
+        self.assertEqual(self.run_sdlc("init", "--with", "gitlab").returncode, 0)
+        text = (self.root / self.REL).read_text()
+        rules = text.split("  rules:\n", 1)[1].split("\n  variables:", 1)[0]
+        self.assertEqual([line.strip() for line in rules.splitlines()],
+                         ["- if: $CI_COMMIT_TAG", "when: never", "- when: on_success"])
+        script = text.split("  script:\n", 1)[1]
+        self.assertIn('ENGINE=$(mktemp -d)', script)
+        self.assertNotIn("CI_BUILDS_DIR", text)
+        for line in script.splitlines():
+            if " git " in f" {line} " and "-C \"$ENGINE\"" in line:
+                self.assertIn("core.hooksPath=/dev/null", line)
+        self.assertIn('python3 -I "$ENGINE/bin/sdlc" validate --all --ci --base', script)
+        other = script.split("*)", 1)[1].split(";;", 1)[0]
+        self.assertIn("exit 1", other)
+        self.assertIn("merge request pipeline", other)
+
     def test_all_leaves_gitlab_out(self):
         self.assertEqual(self.run_sdlc("init", "--with", "all").returncode, 0)
         self.assertFalse((self.root / self.REL).exists())

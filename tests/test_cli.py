@@ -988,6 +988,14 @@ class Docs(unittest.TestCase):
                        "Remove all approvals when commits are added", "Pipelines must succeed",
                        "--with gitlab"):
             self.assertIn(needle, bp, needle)
+        for needle in ("workflow:rules", "Skipped pipelines are considered successful", "fork",
+                       "parent project", "No one allowed", "pipeline execution policy", "CI_API_V4_URL"):
+            self.assertIn(needle, " ".join(bp.split()), needle)  # 0030 S8 (R1-1 to R1-3)
+        self.assertIn("CI_API_V4_URL", self.text("docs/architecture.md"))
+        self.assertNotIn("Merge requests from forks get no CI/CD variables", bp)
+        v051 = " ".join(self.text("CHANGELOG.md").split("## [0.5.1]", 1)[1].split("\n## [", 1)[0].split())
+        self.assertIn("AIOPS_FORGE=github", v051)  # R1-8
+        self.assertNotIn("Nothing changes for GitHub", v051)
         install = self.text("docs/install.md")
         self.assertIn("SSL_CERT_FILE", install)
         for text in (install, bp, adr):

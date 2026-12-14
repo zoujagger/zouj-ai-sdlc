@@ -1531,6 +1531,30 @@ class HumanOnlyEveryRepo(RepoCase):
                 r = self.engine(cmd, session)
                 self.assertEqual(r.returncode, 0, (session, cmd, r.stderr))
 
+    def test_0030_round1(self):
+        """0030 S8 (R1-5, R1-6): an api path with `//` or `/./` is read as git folds it, for `glab` and `gh`; a `gh`
+        GraphQL mutation that only mentions approval passes, as on main (the wide check is `glab`'s)."""
+        blocked = (
+            "glab api -XPOST projects/1/merge_requests/5//approve",
+            "glab api -XPOST projects/1/merge_requests/5/./approve",
+            "glab api -X POST projects/1/merge_requests//5/approve",
+            "gh api -X POST repos/o/r/pulls/1//reviews -f event=APPROVE",
+            "gh api repos/o/r/pulls/1/./reviews -f event=APPROVE",
+            "glab api graphql -f query='mutation { mergeRequestApprove(input:{}) { errors } }'",
+        )
+        allowed = (
+            "gh api graphql -f query='mutation { addComment(input:{subjectId:\"x\", body:\"approved\"}) { clientMutationId } }'",
+            "glab api projects/1/merge_requests/5//approvals",
+        )
+        for session in (self.plain, self.root):
+            for cmd in blocked:
+                r = self.engine(cmd, session)
+                self.assertEqual(r.returncode, 2, (session, cmd, r.stderr))
+                self.assertIn("[G-GATE-08]", r.stderr, cmd)
+            for cmd in allowed:
+                r = self.engine(cmd, session)
+                self.assertEqual(r.returncode, 0, (session, cmd, r.stderr))
+
     def test_0030_glab_scan_is_linear(self):
         """0030 S4 (AC-6): the `glab` reading keeps the scan linear: 60 KB of `mr mr … $x` decided at once."""
         import time

@@ -984,6 +984,19 @@ class GitLabAudit(RepoCase):
         app["approved_by"][0]["approved_at"] = "2026-11-30T00:00:00Z"
         self.assertFails(self.audit_gl(*self.gitlab(mr, app, vers)), "approved an earlier head only")
 
+    def test_unexpected_failure_names_both_pipelines(self):
+        """0030 S8 (R1-9): a forge failure without a reason names the token of either pipeline, and fails."""
+        class Broken:
+            def change(self):
+                return 12
+
+            def reviews(self, change):
+                raise RuntimeError("boom")
+
+        problems = approvals.audit(self.root, self.d, "intent", base="base", warnings=[], forge=Broken)
+        self.assertFails(problems, ".gitlab/aiops-gates.gitlab-ci.yml")
+        self.assertFails(problems, "aiops-gates.yml")
+
     def test_merge_request_messages_name_merge_requests(self):
         self.assertFails(self.audit_gl(*self.gitlab(*self.mr_answers([]))), "merge request")
 
@@ -1038,6 +1051,7 @@ class GitLabAudit(RepoCase):
         self.assertNotEqual(code, 0)
         self.assertIn("GITLAB_TOKEN is not set", text)
         code, text = self.cli({**GL_ENV, "CI_API_V4_URL": "http://gitlab.example.com/api/v4"})
+        self.assertNotEqual(code, 0)  # 0030 S8 (R1-9)
         self.assertIn("https", text)
         self.assertNotIn(GL_TOKEN, text)
 
