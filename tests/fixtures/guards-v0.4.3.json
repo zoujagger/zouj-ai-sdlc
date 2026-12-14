@@ -1366,7 +1366,7 @@
    "names": [
     "_human_only"
    ],
-   "sha256": "dc4c2279e5d3f99b41ef4c54ea2e7e2b9289122a79b4315c00c2942107f3e7d8",
+   "sha256": "2d51f49b18e9c7bbcd4890babd8cd459cbb0c6e1fc80c7616e585cc1b4e52929",
    "uses": [
     "ENV_RES",
     "FORMAT_TRAILER_RE",
@@ -1381,7 +1381,7 @@
    "names": [
     "_forge_approval"
    ],
-   "sha256": "858502013afbd11bfda5c8c2586c99f997298e3f7fcc0bade75062829568948b",
+   "sha256": "855d8c7c7870af4dad35d80fa4f06c9cdfba4a9c34e06116b17f6222aebce1c4",
    "uses": [
     "_api_approves",
     "_gh_word",
@@ -1393,7 +1393,7 @@
    "names": [
     "_gh_word"
    ],
-   "sha256": "0f5d9cfcd1ae5c743a5053f7f3ef442e01250d33f8e2da5aed15819df23a1529",
+   "sha256": "342782a1549aade4bf362ccedc229a2e4e024f4a4fe8e374e29f5814d75d8452",
    "uses": []
   },
   {
@@ -1416,7 +1416,7 @@
    "names": [
     "_api_approves"
    ],
-   "sha256": "785b6b9527c608d004e7063f7a8c1740b7fead39b5d40d16a3954a4e90ef08b8",
+   "sha256": "c2a09abd17dbdc232226b0f73fc745fbe0cc3ac4a3ef14d0638ffb59ff6ad207",
    "uses": [
     "_graphql_path",
     "re"

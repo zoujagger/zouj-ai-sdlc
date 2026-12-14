@@ -5,10 +5,11 @@ A profile decides how a human approval is proven ([ADR 0006](adr/0006-two-profil
 - **`solo`:** the typed phrase (`Plan Approved NNNN`) or `sdlc approve` in your own terminal, and the approval commit
   it writes. Nothing else to set up.
 - **`team`:** the same approval commit, plus an `APPROVED` pull request review by a member of the gate's role. CI
-  (`aiops-gates.yml`) reads the review from GitHub. Nobody needs a signing key.
+  reads it from the forge: GitHub (`aiops-gates.yml`) or, since 0.5.1, GitLab (`.gitlab/aiops-gates.gitlab-ci.yml`,
+  where the proof is a merge request approval; [ADR 0007](adr/0007-gitlab-approvals.md)). Nobody needs a signing key.
 
 ## Naming the approvers (`team`)
-Each gate's approvers are GitHub logins in `.aiops/config.json` (human-owned):
+Each gate's approvers are GitHub logins, or GitLab usernames on GitLab, in `.aiops/config.json` (human-owned):
 
 ```json
 {
@@ -44,6 +45,20 @@ Each gate's approvers are GitHub logins in `.aiops/config.json` (human-owned):
 The agent can't give that review: G-GATE-08 refuses `gh pr review --approve`, `gh api` review writes and review
 mutations in every repo. It doesn't parse `curl` or interpreters, so keep a token that can review out of the agent's
 session, and require a Code Owner's review in branch protection.
+
+## Approving under `team` on GitLab
+The same steps, with a merge request approval in place of the review ([ADR 0007](adr/0007-gitlab-approvals.md)):
+1. The approval commit, as above.
+2. A member of the gate's role approves the merge request in GitLab **after** the push that brought the approval
+   commit in. GitLab's approvals name no commit, so the audit takes the head of the latest push made before the
+   approval; an approval given before that push is stale. The merge request's author and access-token bots never
+   count, whatever the project's "Prevent approval by author" setting.
+3. The `aiops-gates` job passes. It needs `GITLAB_TOKEN`: a masked, unprotected CI/CD variable holding a project
+   access token with `read_api` (Reporter role, an expiry). `CI_JOB_TOKEN` can't read approvals and isn't used.
+
+G-GATE-08 refuses the agent's `glab mr approve`, `glab api` writes to a merge request's `approve` path and GraphQL
+approval mutations, in every repo. Keep a token with `api` scope out of the agent's session. Setup:
+[branch protection](../templates/scaffold/docs/branch-protection.md#gitlab).
 
 ## Checking
 `sdlc doctor` shows the profile and how an approval is proven. Before an approval, `sdlc approve` refuses if the

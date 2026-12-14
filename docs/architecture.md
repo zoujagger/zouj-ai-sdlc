@@ -42,7 +42,9 @@ lib/sdlc_engine/
                  contracts (0028; ForgeAdapter and Review since 0029), imported by no hook
   adapters/      one per coding agent: claude_code.py turns the hook JSON into a ToolCall and a Decision into exit 0/2
   forges/        one per forge (0029): github.py GitHubForge, the ForgeAdapter the team audit reads reviews through
-                 (stdlib urllib, https only, bounded, fails closed); imported only by `sdlc validate --ci` under team
+                 (stdlib urllib, https only, bounded, fails closed); gitlab.py GitLabForge (0030), merge request
+                 approvals with each approval's head derived from the versions; `forges.select` picks one
+                 (AIOPS_FORGE, GITLAB_CI, GITHUB_ACTIONS); imported only by `sdlc validate --ci` under team
 
 * a thin fail-closed shell adapter, one of seven (the five guards, post-edit-format, stop-verify; no shared shell
   file, no jq): it runs adapters/claude_code.py with /usr/bin/python3 -I and passes 0 or 2 through; anything else, no
@@ -66,8 +68,8 @@ flowchart LR
 - **The contracts** (0028). `core/contracts.py` writes down, as `typing.Protocol` classes checked structurally, what
   an implementation provides: `AgentAdapter` (`HOOKS`, `to_call`, `main`: `adapters/claude_code.py` conforms),
   `ForgeAdapter` (`trust`, `reviews`, `pulls_for`, with a `Review` tuple: what the CI audit reads under `team`, 0029;
-  `forges/github.py`'s `GitHubForge` conforms, with stdlib `urllib`, imported only by `sdlc validate --ci` when a
-  team audit needs a review) and `AuditSink` (`record(call, decision)`: no implementation yet). They add no behavior, and no hook imports
+  `forges/github.py`'s `GitHubForge` and, since 0030, `forges/gitlab.py`'s `GitLabForge` conform, with stdlib
+  `urllib`, chosen by `forges.select` and imported only by `sdlc validate --ci` when a team audit needs a review) and `AuditSink` (`record(call, decision)`: no implementation yet). They add no behavior, and no hook imports
   them (`typing` costs about 8 ms per process); `core.decide` stays the only entry point.
 - **Fail closed at every layer.** A rule's list or path failure is `G-FAIL-06`/`G-FAIL-05`, anything a rule raises is
   `G-FAIL-05`, bad hook JSON is `G-FAIL-02`, and the shell adapter blocks on every status but 0 and 2 (`G-FAIL-04`)
@@ -165,6 +167,7 @@ flowchart LR
 | The agent runs a human-only engine command (`approve`, `close`, `unlock`, `hook`, `legacy-approvals`) | the pre-bash guard matches the command *after unquoting* (`sdl\c`, `"sdlc"`), dynamic command words (`$x approve`, `$(which sdlc) hook`), engine imports, and any change to `CLAUDECODE` / `CLAUDE_CODE_CHILD_SESSION` or `env -i`. These text checks (G-GATE-06, G-ENV-02, G-GATE-07) run in every repo, `.aiops/` or not, so a session started in an unrelated repo can't `cd` into an initialized one and close or approve there (0026, ADR 0004). The CLI also refuses under those markers | interpreter calls (`python -c`) aren't parsed. **Under `team`, the review CI requires keeps them from opening a gate** |
 | The agent writes code in states 1-3 via the shell | static write detection: redirects (heredoc-aware; on `cd`, `pushd`, `popd` and nested-command segments too, 0026 S37), `sed -i`/`awk -i inplace`, `tee`, `cp/mv -t`, `rm`, `find -delete/-exec`, installs, formatters, `git add/commit <pathspec>/apply/stash/checkout`, `git -C`, with `cd` tracking and recursion into `bash -c`/`eval` | interpreter writes aren't parsed |
 | A forged approval | CI accepts an open gate only if its approval commit is single-file, carries the matching `sha256=` and the `AIOps-Approval:` trailer, and isn't co-authored by Claude. Under `team` (the **target branch's** profile, `--base`), each approval commit the pull request brings in also needs an `APPROVED` review by a GitHub login in the gate's role, `team.roles` read from the target branch, at a head that contains it; a bot never counts, and any failure to read GitHub fails the audit (0029, [ADR 0006](adr/0006-two-profiles-and-forge-attested-approvals.md)). G-GATE-08 refuses the agent's own `gh pr review --approve`, `gh api` review writes and review mutations, in every repo | under `solo` the commit's structure is the whole proof: an agent that writes a well-formed approval commit by a route the guards miss opens a gate (the `python -c` class). Under `team`, the agent with a token that can review, through a client G-GATE-08 doesn't parse (`curl`, an interpreter); keep such a token out of its session, and require a Code Owner's review. The role list is as strong as CODEOWNERS on `.aiops/config*` |
+| A GitLab approval forged or misread (0030) | `GitLabForge` reads `approved_by` (every tier) and decides with `team.roles` from the target branch; each approval's head is the merge request's latest version created strictly before `approved_at`, and versions whose times aren't strictly increasing fail the audit; the author's approval (`AUTHOR`) and access-token bots' (`BOT`) never count, whatever the project's settings; `GITLAB_TOKEN` (`read_api`, never `CI_JOB_TOKEN`) only in an unredirected header to the https `CI_API_V4_URL`, no redirect followed, 10 s / 60 s / 100 pages; G-GATE-08 refuses the agent's `glab` approvals ([ADR 0007](adr/0007-gitlab-approvals.md)) | the token can't be a protected variable, so any merge request pipeline, the agent's included, can read it and a changed `.gitlab-ci.yml` can print it: `read_api` only, so it reads but can't approve. The merge request's own pipeline runs the audit: "Pipelines must succeed" reads the latest pipeline, so the job is in every pipeline but a tag's and fails where it can't audit; CODEOWNERS on `/.gitlab/` and `.gitlab-ci.yml`, and on Premium/Ultimate a pipeline execution policy. `.gitlab-ci.yml` and pipeline variables outrank GitLab's own, so `CI_API_V4_URL` can be replaced: pipeline variables "No one allowed", and the policy job sets the variables the audit reads. A fork's pipeline runs the fork's configuration: the engine refuses a pipeline of another project than the merge request's, but a fork can drop the job, so fork pipelines run in the parent project. The head is derived from GitLab's version times, whose meaning the API reference states inconsistently: an unexpected order fails closed |
 | The agent tampers with the approval toolchain (repo git config, `.git/hooks`, the installed plugin) | the approval commit is built with plumbing (`hash-object --no-filters`, a throwaway index, `commit-tree`), by git's absolute path, with no hooks, `core.fsmonitor=false`, attributes from the empty tree and no signing (0.5.0). `approve` and `doctor` refuse any repo-local or worktree config key outside a small allow-list (includes followed), under both profiles. The pre-bash guard blocks `git config` of signing, hook, fsmonitor, attributes, filter, include, alias and diff keys (also `git config set|unset|edit` and `-f` under `.git/`), and shell writes under `.git/` and the plugin root. Edit/Write/NotebookEdit into the installed plugin (`G-TOOL-01`) and into what runs when the human approves (`G-TOOL-04`: toolchain-paths, `~/bin`, user-writable PATH directories) are refused by the core's `core/rules/files.py` (0022), on both the physical and the lexical form of the path | the global git config and the plugin cache are writable by anything running as you: see [Approval isolation](#approval-isolation) |
 | A PR vouches for itself | CI reads the profile, the team roles and config from the base ref. This repo also audits with the base branch's *engine* | none, given CODEOWNERS on `.aiops/config*` |
 | A PR rewrites the workflow that audits it | shell writes are checked against `protected-paths` (`.github/workflows/deploy.yml`, `.github/workflows/aiops-gates.yml`, `.claude/settings.json`; other workflows aren't listed: round 10's Known gaps), and the scaffold CODEOWNERS covers `/.github/` and `/.claude/` | the PR's own `aiops-gates.yml` runs. Make the audit a **required workflow** (a repository ruleset), so the base branch's copy judges every PR |
@@ -497,6 +500,22 @@ in the "Git commands" entry and the entries below it.
     the text a substitution produces (`A=--approve; gh pr review 1 $A`).
   - What bounds it: GitHub refuses a review by the pull request's author, and CI reads only logins in the base
     branch's roles. Keep a token that can review out of the agent's session.
+- **Left open by 0030** (for a later intent), on GitLab:
+  - `glab` forms static reading misses, as for `gh`: a shell function or `hash -p` naming it, `glab${IFS}…`, a
+    variable or substitution in a REST path (`glab api $P -X POST`), `glab` run by another program; `curl` and
+    interpreters with an `api` token.
+  - The head an approval saw is derived from the versions' `created_at`: a version GitLab creates without a push (a
+    target-branch rebase) is read as the versions say; two versions with the same time, or unordered times, fail
+    the audit.
+  - `CI_API_V4_URL`, `CI_PROJECT_ID` and the other CI variables come from the environment, which `.gitlab-ci.yml`
+    and pipeline variables can set: the engine can't tell GitLab's values from a merge request's. Restricting
+    pipeline variables and a policy job that sets them are the controls (review round 1, R1-3).
+  - Service accounts (`service_account_*`) and other non-human users aren't recognised as bots; they count only if
+    a human names them in `team.roles` on the target branch.
+  - GitLab usernames are compared case-insensitively, as GitHub logins are; the role list names usernames, so a user
+    who renames themselves to a role member's freed name would count, as on GitHub.
+  - The audit job lives in the merge request's own pipeline; without a pipeline execution policy (Premium/Ultimate)
+    a change can drop it, and only "Pipelines must succeed" and review notice.
 
 ## Approval isolation
 Since 0.5.0 nothing on the developer's machine signs an approval ([ADR 0006](adr/0006-two-profiles-and-forge-attested-approvals.md)).
@@ -506,7 +525,9 @@ An approval is only as strong as the human step behind it, from strongest to wea
    `team.roles`. What it depends on: the role list (CODEOWNERS on `.aiops/config*`), the forge's authentication, and
    the agent having no token that can review. G-GATE-08 refuses the agent's `gh` forms; a token in the agent's
    environment used through `curl` or an interpreter isn't parsed, so keep one out of its session (a fine-grained
-   token without pull-request write, or `gh` logged in as a bot account).
+   token without pull-request write, or `gh` logged in as a bot account). On GitLab (0030) the proof is a merge
+   request approval by a username in the role, read with a `read_api` token (`GITLAB_TOKEN`), and G-GATE-08 refuses
+   the agent's `glab` forms the same way.
 2. **`solo`: the typed phrase, or `sdlc approve` in your own terminal.** A tool call can't author a prompt, and the
    CLI refuses under the agent's markers, so the approval commit is the human's act; but an agent-started session
    can type a phrase too ([Known gaps](#known-gaps-intent-0006)), and CI checks only the commit's structure.

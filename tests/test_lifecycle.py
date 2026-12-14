@@ -25,7 +25,7 @@ class InstallState(RepoCase):
         return json.loads((self.root / STATE).read_text())
 
     def test_init_records_every_file(self):
-        r = self.run_sdlc("init", "--with", "all,dsl")  # every part (0012: `all` alone leaves dsl out)
+        r = self.run_sdlc("init", "--with", "all,dsl,gitlab")  # every part (0012, 0030: `all` leaves dsl, gitlab out)
         self.assertEqual(r.returncode, 0, r.stderr)
         st = self.state()
         self.assertEqual(st["schema"], 1)
@@ -908,6 +908,62 @@ class DslPart(RepoCase):
         self.assertNotIn("dsl", json.loads((self.root / STATE).read_text())["parts"])
 
 
+class GitLabPart(RepoCase):
+    """0030 S5 (AC-8, R-7): the GitLab pipeline is the opt-in part `gitlab`, installed only by name."""
+
+    REL = ".gitlab/aiops-gates.gitlab-ci.yml"
+
+    def setUp(self):
+        super().setUp()
+        shutil.rmtree(self.root / ".aiops")
+
+    def test_init_with_gitlab_writes_the_pipeline(self):
+        r = self.run_sdlc("init", "--with", "gitlab")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        text = (self.root / self.REL).read_text()
+        st = json.loads((self.root / STATE).read_text())
+        self.assertIn("gitlab", st["parts"])
+        self.assertTrue(st["files"][self.REL]["human_owned"])
+        self.assertIn(f"ZOUJ_SDLC_REF: v{VERSION}", text)
+        for needle in ('GIT_DEPTH: "0"', "merge_request_event)", "$CI_DEFAULT_BRANCH",  # S8: a case arm, not a rule
+                       "$CI_COMMIT_BEFORE_SHA", "CI_MERGE_REQUEST_TARGET_BRANCH_NAME", "0" * 40,
+                       "validate --all --ci --base", "GITLAB_TOKEN"):
+            self.assertIn(needle, text, needle)
+        for line in text.splitlines():  # the token is never echoed or printed
+            if "GITLAB_TOKEN" in line:
+                self.assertNotRegex(line, r"\b(echo|printf|cat|env|printenv|set -x)\b", line)
+
+    def test_job_runs_in_every_pipeline(self):
+        """0030 S8 (R1-1, R1-4): the job is in every pipeline but a tag's, so "Pipelines must succeed" can't be met by
+        a pipeline without it; where it can't audit it fails; the engine goes into a fresh directory, without hooks."""
+        self.assertEqual(self.run_sdlc("init", "--with", "gitlab").returncode, 0)
+        text = (self.root / self.REL).read_text()
+        rules = text.split("  rules:\n", 1)[1].split("\n  variables:", 1)[0]
+        self.assertEqual([line.strip() for line in rules.splitlines()],
+                         ["- if: $CI_COMMIT_TAG", "when: never", "- when: on_success"])
+        script = text.split("  script:\n", 1)[1]
+        self.assertIn('ENGINE=$(mktemp -d)', script)
+        self.assertNotIn("CI_BUILDS_DIR", text)
+        for line in script.splitlines():
+            if " git " in f" {line} " and "-C \"$ENGINE\"" in line:
+                self.assertIn("core.hooksPath=/dev/null", line)
+        self.assertIn('python3 -I "$ENGINE/bin/sdlc" validate --all --ci --base', script)
+        other = script.split("*)", 1)[1].split(";;", 1)[0]
+        self.assertIn("exit 1", other)
+        self.assertIn("merge request pipeline", other)
+
+    def test_all_leaves_gitlab_out(self):
+        self.assertEqual(self.run_sdlc("init", "--with", "all").returncode, 0)
+        self.assertFalse((self.root / self.REL).exists())
+        self.assertNotIn("gitlab", json.loads((self.root / STATE).read_text())["parts"])
+
+    def test_existing_file_kept(self):
+        (self.root / ".gitlab").mkdir()
+        (self.root / self.REL).write_text("mine\n")
+        self.assertEqual(self.run_sdlc("init", "--with", "gitlab").returncode, 0)
+        self.assertEqual((self.root / self.REL).read_text(), "mine\n")
+
+
 class CoreOnly(RepoCase):
     """The lifecycle commands leave the opt-in parts that aren't installed alone (0007 S4, AC-13)."""
 
@@ -1020,15 +1076,15 @@ class Parts(unittest.TestCase):
     def test_core_is_fourteen_files(self):  # 0029: no signer or legacy list
         core = {rel for rel in self.lc.scaffold_paths() if self.lc.part_of(rel) == "core"}
         self.assertEqual(core, CORE)
-        self.assertEqual(len(self.lc.scaffold_paths()) - len(core), 22)  # the six opt-in parts (0012: dsl)
+        self.assertEqual(len(self.lc.scaffold_paths()) - len(core), 23)  # the seven opt-in parts (0012: dsl; 0030: gitlab)
         self.assertEqual(self.lc.part_of("not/in/the/scaffold"), "core")  # unlisted counts as core at run time
 
     def test_parse_parts(self):
         self.assertEqual(self.lc.parse_parts("maintain,review"), (["maintain", "review"], None))
         self.assertEqual(self.lc.parse_parts("all"), (sorted(self.lc.LEGACY_PARTS), None))  # 0012: `all` leaves dsl out
-        self.assertEqual(self.lc.parse_parts("all,dsl"), (sorted(self.lc.PARTS), None))
+        self.assertEqual(self.lc.parse_parts("all,dsl,gitlab"), (sorted(self.lc.PARTS), None))
         self.assertEqual(self.lc.parse_parts("dsl"), (["dsl"], None))
-        self.assertEqual(set(self.lc.PARTS) - set(self.lc.LEGACY_PARTS), {"dsl"})
+        self.assertEqual(set(self.lc.PARTS) - set(self.lc.LEGACY_PARTS), {"dsl", "gitlab"})  # 0030: gitlab by name
         self.assertEqual(self.lc.parse_parts("deploy,deploy"), (["deploy"], None))
         for bad in ("bogus", "core", "", "review,", "review,bogus"):
             parts, why = self.lc.parse_parts(bad)

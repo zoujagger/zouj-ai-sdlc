@@ -78,7 +78,8 @@ Profiles change only how a human approval is proven. The workflow and every gate
 | `solo` | the typed phrase + its approval commit | one developer, trying it out |
 | `team` | the same, plus a pull request review by a member of the gate's role (`team.roles`), read by CI | teams, regulated or high-risk repos |
 
-`team` needs each gate's approvers named as GitHub logins: see [approver setup](approver-setup.md). Not sure how far
+`team` needs each gate's approvers named as GitHub logins (GitLab usernames on GitLab): see
+[approver setup](approver-setup.md). Not sure how far
 to go? The [adoption ladder](adoption.md) goes one step at a time, from the plugin alone to `team` with the Maintain
 loop.
 
@@ -87,7 +88,8 @@ every repo:
 - secret reads, and environment dumps (`env`, `printenv`, `export -p`, a bare `set`, `ps e`);
 - the human-only engine commands (`sdlc approve|close|unlock|hook`, a real `sdlc uninstall`), approval trailers and
   changes to `CLAUDECODE` (ADR 0004): they may name another repo's gate;
-- the agent approving a pull request in the forge (`gh pr review --approve` and the `gh api` forms, G-GATE-08);
+- the agent approving a pull request or merge request in the forge (`gh pr review --approve`, `glab mr approve` and
+  their `api` forms, G-GATE-08);
 - force-push and history rewrites;
 - production deploys;
 - writes (Edit/Write and shell) to secrets outside the repo, your shell startup files, PATH, global git config and
@@ -101,7 +103,8 @@ Per repo, human-owned:
   - `lock_when_idle` (default true);
   - `commit_approvals`;
   - `main_branch`;
-  - `team.roles` under `team`: each gate's approvers as GitHub logins ([approver setup](approver-setup.md)).
+  - `team.roles` under `team`: each gate's approvers as GitHub logins or GitLab usernames
+    ([approver setup](approver-setup.md)).
 - **`.aiops/config/{readonly-exempt,protected-paths,secret-paths,test-paths}`** extend the plugin's `defaults/`.
 - **`SDLC_HOOK_PROFILE=spike`** lifts the read-only lock and `make check` for throwaway exploration. The approval and
   merge gates still hold.
@@ -112,6 +115,22 @@ Per repo, human-owned:
   - add the allow-rules from `.aiops/README.md` to `.claude/settings.json`.
 
   The guards run either way.
+
+## GitLab CI
+The `team` audit reads GitLab.com and self-managed GitLab as well as GitHub (0.5.1,
+[ADR 0007](adr/0007-gitlab-approvals.md)):
+- `sdlc init --with gitlab` (or `sdlc setup --with gitlab`) writes `.gitlab/aiops-gates.gitlab-ci.yml`; include it
+  from `.gitlab-ci.yml`. `--with all` leaves it out: a forge is a choice.
+- Under `team`, add the CI/CD variable `GITLAB_TOKEN` (a project access token with `read_api`, masked, not
+  protected); `solo` needs no token.
+- The audit picks the forge from `GITLAB_CI` or `GITHUB_ACTIONS`, which the CI sets. A runner that sets neither
+  needs `AIOPS_FORGE=gitlab` (or `github`) in the job's environment; with none, under `team`, the audit fails.
+- **Self-managed GitLab with a private CA:** the audit verifies the certificate of `CI_API_V4_URL` against the
+  system trust store. Point `SSL_CERT_FILE` at a bundle that includes your CA (for example
+  `SSL_CERT_FILE: /etc/ssl/certs/ca-certificates.crt` after adding it in the job's image). There is no switch that
+  turns certificate checks off.
+- Project settings (merge method, approval settings, protected branch): see
+  [branch protection](../templates/scaffold/docs/branch-protection.md#gitlab).
 
 ## Upgrading to 0.5.0
 0.5.0 has two profiles, `solo` and `team`, and no local signing

@@ -275,10 +275,10 @@ def _human_only(cmd, plain, hook_sh, human_only, initialized_):
     if _forge_approval(plain):  # linear (R2-3); `$G`, `g[h]`, `{gh,}` name no `gh` (R1-1, R2-4)
         return _block(
             "G-GATE-08",
-            "approving a pull request is a human decision under the team profile: a review is what the CI audit "
-            "reads as the gate role's approval.",
-            "ask a member of the gate's role to review the PR in the forge; comments and requested changes are "
-            "fine (`gh pr review --comment`).",
+            "approving a pull request is a human decision under the team profile (a merge request on GitLab): a "
+            "review is what the CI audit reads as the gate role's approval.",
+            "ask a member of the gate's role to review the PR in the forge (approve the merge request on GitLab); "
+            "comments and requested changes are fine (`gh pr review --comment`, `glab mr note`).",
         )
     return None
 
@@ -294,32 +294,36 @@ def _forge_approval(plain):
       * `gh alias set|import`: an alias's name is then run with text the guard never sees.
     As G-GATE-07 does (R1-1), the command word may be dynamic: `$(which gh)`, `` `command -v gh` ``, `$G`, `${G}`.
     A `gh` call is a command segment's word `pr`, `api` or `alias` after a word that is `gh`, a path to it, or a
-    substitution or variable. `curl` and interpreters aren't read (the `python -c` class)."""
+    substitution or variable. `curl` and interpreters aren't read (the `python -c` class).
+    0030 (R-6) reads `glab` the same way: `glab mr approve` past `mr`'s options, `glab api` writing a
+    `merge_requests/<iid>/approve` path, GraphQL mutations naming an approval, and `glab alias set|import`."""
     for seg in re.split(r"[;&|\n]+", plain):
         raw = seg.split()
         words = [v.strip("(){}`") for v in raw]  # `(gh pr review 1 --approve)`: the subshell's characters
-        seen = False  # a gh word earlier in the segment (R2-3: one pass, not a rescan per word)
+        seen = None  # the gh word earlier in the segment (R2-3: one pass, not a rescan per word)
         for j, w in enumerate(words):
-            if not seen or w not in ("pr", "api", "alias"):
-                seen = seen or _gh_word(raw[j])
+            if not seen or w not in ("pr", "mr", "api", "alias"):
+                seen = seen or (raw[j] if _gh_word(raw[j]) else None)
                 continue
             args = words[j + 1 :]
             if w == "pr" and _pr_subcommand(args) == "review":
                 for a in args:
                     if a == "--approve" or a.startswith("--approve=") or re.match(r"-[A-Za-z]*a", a):
                         return True
+            elif w == "mr" and _pr_subcommand(args) == "approve":  # glab (0030 R-6)
+                return True
             elif w == "alias" and args[:1] and args[0] in ("set", "import"):
                 return True
-            elif w == "api" and _api_approves(args):
+            elif w == "api" and _api_approves(args, seen.strip("()`{}!").rsplit("/", 1)[-1] != "gh"):
                 return True
     return False
 
 
 def _gh_word(word):
-    """`gh`, a path ending in `/gh`, or a word whose value the guard can't know: a substitution or variable, a glob
-    or a brace expansion (R2-4: `g[h]`, `g?`, `{gh,}`)."""
+    """`gh` or `glab` (0030), a path ending in either, or a word whose value the guard can't know: a substitution
+    or variable, a glob or a brace expansion (R2-4: `g[h]`, `g?`, `{gh,}`)."""
     bare = word.strip("()`{}!")
-    return bare == "gh" or bare.endswith("/gh") or any(c in word for c in "$`*?[{")
+    return bare in ("gh", "glab") or bare.endswith(("/gh", "/glab")) or any(c in word for c in "$`*?[{")
 
 
 def _pr_subcommand(args):
@@ -344,16 +348,21 @@ def _graphql_path(arg):
     return path.rsplit("/", 1)[-1].lower() == "graphql"
 
 
-def _api_approves(args):
+def _api_approves(args, any_mutation=True):
+    """Whether `gh api`/`glab api` arguments approve. `any_mutation`: a GraphQL mutation naming approval in any
+    case is one (`glab` and words the guard can't know, 0030 R-6; `gh` keeps 0029's names, R1-5)."""
     text = re.sub(r"%([0-9A-Fa-f]{2})", lambda m: chr(int(m.group(1), 16)), " ".join(args))
+    text = re.sub(r"/(\.?/)+", "/", text)  # 0030 R1-6: `//` and `/./` reach the same path
     if any(_graphql_path(a) for a in args):
         if re.search(r"addPullRequestReview|submitPullRequestReview|APPROVE", text):
             return True
+        if any_mutation and re.search(r"mutation", text, re.I) and re.search(r"approv", text, re.I):
+            return True  # glab (0030 R-6): an approval mutation, whatever its name
         if "=@" in text or "--input" in args or any(a.startswith("--input=") for a in args):
             return True  # the query comes from a file or stdin
         if "$" in text or "`" in text:
             return True  # R2-5: a query a substitution or variable builds
-    if not re.search(r"pulls/[^/\s]+/reviews", text):
+    if not re.search(r"pulls/[^/\s]+/reviews|merge_requests/[^/\s]+/approve(?![A-Za-z0-9_])", text):
         return False
     method, sends = None, False
     for i, a in enumerate(args):

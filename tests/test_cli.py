@@ -970,6 +970,43 @@ class Docs(unittest.TestCase):
                     found.append(f"{p.relative_to(self.root)}:{n}: {line.strip()[:100]}")
         self.assertEqual(found, [], "\n".join(found))
 
+    R8_DOCS = ("docs/architecture.md", "docs/approver-setup.md", "docs/adoption.md", "docs/governance.md",
+               "docs/install.md", "docs/roadmap.md", "COMMANDS-QUICK-REF.md", "README.md",
+               "templates/scaffold/docs/branch-protection.md")  # fmt: skip
+
+    def test_docs_describe_0030(self):
+        """0030 S6 (AC-8, R-8): every R-8 doc names GitLab; ADR 0007 records the GitLab choices; branch protection
+        gives GitLab's settings; install.md documents a private CA and never a switch that disables TLS checks."""
+        for rel in self.R8_DOCS:
+            self.assertIn("GitLab", self.text(rel), rel)
+        adr = self.text("docs/adr/0007-gitlab-approvals.md")
+        for needle in ("approved_by", "versions", "AUTHOR", "GITLAB_TOKEN", "CI_JOB_TOKEN", "read_api", "AIOPS_FORGE",
+                       "G-GATE-08", "glab"):
+            self.assertIn(needle, adr, needle)
+        bp = self.text("templates/scaffold/docs/branch-protection.md")
+        for needle in ('GIT_DEPTH: "0"', "Prevent approval by", "Merge commit", "GITLAB_TOKEN", "read_api",
+                       "Remove all approvals when commits are added", "Pipelines must succeed",
+                       "--with gitlab"):
+            self.assertIn(needle, bp, needle)
+        for needle in ("workflow:rules", "Skipped pipelines are considered successful", "fork",
+                       "parent project", "No one allowed", "pipeline execution policy", "CI_API_V4_URL"):
+            self.assertIn(needle, " ".join(bp.split()), needle)  # 0030 S8 (R1-1 to R1-3)
+        self.assertIn("CI_API_V4_URL", self.text("docs/architecture.md"))
+        self.assertNotIn("Merge requests from forks get no CI/CD variables", bp)
+        v051 = " ".join(self.text("CHANGELOG.md").split("## [0.5.1]", 1)[1].split("\n## [", 1)[0].split())
+        self.assertIn("AIOPS_FORGE=github", v051)  # R1-8
+        self.assertNotIn("Nothing changes for GitHub", v051)
+        install = self.text("docs/install.md")
+        self.assertIn("SSL_CERT_FILE", install)
+        for text in (install, bp, adr):
+            self.assertNotRegex(text, r"(?i)ssl_verify|verify\s*=\s*false|--insecure|GIT_SSL_NO_VERIFY|CERT_NONE")
+        arch = self.text("docs/architecture.md")
+        for needle in ("forges/gitlab.py", "Left open by 0030", "`forges.select`"):
+            self.assertIn(needle, arch, needle)
+        self.assertNotIn("GitLab is a later intent", self.text("lib/sdlc_engine/core/contracts.py"))
+        self.assertNotIn("GitLab (merge request approvals) is a later intent",
+                         self.text("docs/adr/0006-two-profiles-and-forge-attested-approvals.md"))
+
     def test_scaffold_explains_auto_mode(self):
         readme = self.text("templates/scaffold/.aiops/README.md")
         section = readme.split("## Unattended execution", 1)[1]
@@ -1674,13 +1711,19 @@ class Docs(unittest.TestCase):
         import re
 
         version = json.loads(self.text(".claude-plugin/plugin.json"))["version"]
-        self.assertEqual(version, "0.5.0")  # 0029: two profiles, forge-attested approvals, no local signing
+        self.assertEqual(version, "0.5.1")  # 0030: GitLab CI as a second forge (0029: 0.5.0)
         manifest = json.loads(self.text(".claude-plugin/plugin.json"))
         self.assertEqual(manifest["license"], "AGPL-3.0-or-later")  # the LICENSE file since PR #36
         self.assertIn(version, json.loads(self.text("defaults/scaffold-history.json")))
         log = self.text("CHANGELOG.md")
+        self.assertIn("## [0.5.1] - 2026-12-13", log)  # 0030 S7
+        v051 = " ".join(log.split("## [0.5.1]", 1)[1].split("\n## [", 1)[0].split())
+        for piece in (".aiops/0030-gitlab-forge-adapter/", "`GitLabForge`", "`forges.select`", "`AIOPS_FORGE`",
+                      "`GITLAB_TOKEN`", "`CI_JOB_TOKEN`", "G-GATE-08", "`glab`", "--with gitlab", "ADR 0007",
+                      "`SSL_CERT_FILE`", "scripts/cold-start.py"):  # fmt: skip (0030 S7, AC-8)
+            self.assertIn(piece, v051, piece)
         self.assertIn("## [0.5.0] - 2026-12-13", log)  # 0029 S8
-        v050 = " ".join(log.split(f"## [{version}]", 1)[1].split("\n## [", 1)[0].split())
+        v050 = " ".join(log.split("## [0.5.0]", 1)[1].split("\n## [", 1)[0].split())
         for piece in (".aiops/0029-solo-team-forge-identity/", "**Breaking:**", "`strict`", "`team.roles`", "G-GATE-08",
                       "ADR 0006", "`GitHubForge`", "pull-requests: read", "### Migration", "allowed-signers",
                       "legacy-approvals", "scripts/cold-start.py"):  # fmt: skip (0029 S8, AC-8)

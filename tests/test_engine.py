@@ -815,6 +815,32 @@ class TeamAudit(RepoCase):
                 git(self.root, "switch", "-q", "feat/0001-csv-export")
                 self.assertFails(self.audit(FakeForge([("Alice", "APPROVED", self.head)])), says)
 
+    def roles_base(self, members):
+        """Make `base` carry team.roles.intent = members, with the approval commit after it."""
+        first = git(self.root, "rev-parse", "base~1")
+        git(self.root, "switch", "-q", "--detach", first)
+        roles = {**self.ROLES, "intent": members}
+        (self.root / ".aiops" / "config.json").write_text(json.dumps({"profile": "team", "team": {"roles": roles}}))
+        git(self.root, "add", ".aiops/config.json")
+        git(self.root, "commit", "-qm", "roles")
+        git(self.root, "branch", "-f", "base", "HEAD")
+        git(self.root, "switch", "-q", "feat/0001-csv-export")
+
+    def test_gitlab_usernames_in_roles(self):
+        """0030 S1 (AC-5, R-5): GitLab usernames pass the role check, and the approval of one of them counts."""
+        for name in ("jane.doe", "j_doe", "ops-lead", "_svc", "Alice"):
+            with self.subTest(name=name):
+                self.roles_base([name])
+                self.assertEqual(self.audit(FakeForge([(name.upper(), "APPROVED", self.head)])), [])
+
+    def test_bad_usernames_refused(self):
+        """0030 S1 (AC-5, R-5): malformed names are still refused, with the reason naming both forges."""
+        for members in (["-x"], ["a."], ["x.git"], ["y.atom"], ["a b"], ["Alice", 7], ["x" * 256]):
+            with self.subTest(members=members):
+                self.roles_base(members)
+                self.assertFails(self.audit(FakeForge([("Alice", "APPROVED", self.head)])),
+                                 "isn't a GitHub login or GitLab username")
+
     def test_forge_failures_fail_closed(self):
         from sdlc_engine.forges.github import ForgeError
 
@@ -872,6 +898,206 @@ class TeamAudit(RepoCase):
             [sys.executable, "-c", code, str(ROOT / "lib")], cwd=self.root, capture_output=True, text=True, env=self.env
         )
         self.assertEqual(r.stdout.split()[-2:], ["NONE", "0"], r.stdout + r.stderr)
+
+
+GL_TOKEN = "glpat-s3cr3t-value"
+GL_ENV = {
+    "GITLAB_CI": "true",
+    "GITLAB_TOKEN": GL_TOKEN,
+    "CI_API_V4_URL": "https://gitlab.example.com/api/v4",
+    "CI_PROJECT_ID": "42",
+    "CI_PIPELINE_SOURCE": "merge_request_event",
+    "CI_MERGE_REQUEST_IID": "12",
+}
+
+
+class GitLabAudit(RepoCase):
+    """0030 S3 (AC-1 to AC-4): the team audit through GitLabForge, its HTTP stubbed (`gitlab._open`), in scratch
+    repos; and the forge choice of `sdlc validate --ci` (R-4). TeamAudit's fixture, borrowed, not inherited (its
+    tests would run twice)."""
+
+    ROLES = TeamAudit.ROLES
+    base_with = TeamAudit.base_with
+    audit = TeamAudit.audit
+    assertFails = TeamAudit.assertFails
+    roles_base = TeamAudit.roles_base
+
+    def setUp(self):
+        super().setUp()
+        self.base_with({"profile": "team", "team": {"roles": self.ROLES}})
+        self.write("intent", INTENT)
+        self.approve("intent")
+        self.sha = git(self.root, "log", "-1", "--format=%H")
+        self.head = self.sha
+
+    def gitlab(self, *answers, **env):
+        """A GitLabForge whose requests are answered in order, and the patch that serves them."""
+        from unittest import mock
+
+        from sdlc_engine.forges import gitlab
+
+        queue, self.requests = list(answers), []
+
+        def urlopen(req, timeout=None):
+            self.requests.append(req.full_url)
+            body = queue.pop(0)
+            from test_forges import Response
+
+            return Response(body)
+
+        return gitlab.GitLabForge({**GL_ENV, **env}), mock.patch.object(gitlab, "_open", urlopen)
+
+    def mr_answers(self, approvers, author="dev", heads=None, iid=12):
+        """MR, approvals, versions: every approval at 2026-12-05, versions at 12-01 and 12-02 with `heads`."""
+        heads = heads or [git(self.root, "rev-parse", "base"), self.head]
+        return (
+            {"iid": iid, "author": {"username": author}},
+            {"approved_by": [{"user": {"username": u}, "approved_at": "2026-12-05T00:00:00Z"} for u in approvers]},
+            [{"id": i + 1, "head_commit_sha": h, "created_at": f"2026-12-0{i + 1}T00:00:00Z"} for i, h in enumerate(heads)],
+        )
+
+    def audit_gl(self, forge, patch, base="base"):
+        with patch:
+            return approvals.audit(self.root, self.d, "intent", base=base, warnings=[], forge=lambda: forge)
+
+    def test_merge_request_passes(self):
+        self.assertEqual(self.audit_gl(*self.gitlab(*self.mr_answers(["alice"]))), [])
+        self.assertEqual(self.requests, [f"{GL_ENV['CI_API_V4_URL']}/projects/42/merge_requests/12",
+                                         f"{GL_ENV['CI_API_V4_URL']}/projects/42/merge_requests/12/approvals",
+                                         f"{GL_ENV['CI_API_V4_URL']}/projects/42/merge_requests/12/versions"
+                                         "?per_page=100&page=1"])
+
+    def test_merge_request_fails(self):
+        older = git(self.root, "rev-parse", "base")
+        cases = {
+            "no approval": (self.mr_answers([]), "must approve this pull request"),
+            "a non-member": (self.mr_answers(["mallory"]), "must approve this pull request"),
+            "the author, a member": (self.mr_answers(["alice"], author="Alice"), "must approve this pull request"),
+            "a token bot": (self.mr_answers(["project_42_bot_x1"]), "must approve this pull request"),
+            "an older head only": (self.mr_answers(["alice"], heads=[older]), "approved an earlier head only"),
+        }
+        for name, (answers, says) in cases.items():
+            with self.subTest(name):
+                self.assertFails(self.audit_gl(*self.gitlab(*answers)), says)
+        # an approval older than every version: no head, so stale
+        mr, app, vers = self.mr_answers(["alice"])
+        app["approved_by"][0]["approved_at"] = "2026-11-30T00:00:00Z"
+        self.assertFails(self.audit_gl(*self.gitlab(mr, app, vers)), "approved an earlier head only")
+
+    def test_unexpected_failure_names_both_pipelines(self):
+        """0030 S8 (R1-9): a forge failure without a reason names the token of either pipeline, and fails."""
+        class Broken:
+            def change(self):
+                return 12
+
+            def reviews(self, change):
+                raise RuntimeError("boom")
+
+        problems = approvals.audit(self.root, self.d, "intent", base="base", warnings=[], forge=Broken)
+        self.assertFails(problems, ".gitlab/aiops-gates.gitlab-ci.yml")
+        self.assertFails(problems, "aiops-gates.yml")
+
+    def test_merge_request_messages_name_merge_requests(self):
+        self.assertFails(self.audit_gl(*self.gitlab(*self.mr_answers([]))), "merge request")
+
+    def test_gitlab_empty_role(self):
+        self.roles_base([])
+        self.assertFails(self.audit_gl(*self.gitlab()), "GitLab usernames")
+
+    def test_base_commits_not_consulted(self):
+        git(self.root, "branch", "-f", "base", "HEAD")
+        self.assertEqual(self.audit_gl(*self.gitlab()), [])
+        self.assertEqual(self.requests, [])
+
+    def test_push_merged_only(self):
+        merged = ([{"iid": 7, "state": "opened"}, {"iid": 9, "state": "merged"}], *self.mr_answers(["alice"], iid=9))
+        self.assertEqual(self.audit_gl(*self.gitlab(*merged, CI_PIPELINE_SOURCE="push")), [])
+        self.assertIn(f"{GL_ENV['CI_API_V4_URL']}/projects/42/merge_requests/9/approvals", self.requests)
+        only_open = ([{"iid": 7, "state": "opened"}],)
+        self.assertFails(self.audit_gl(*self.gitlab(*only_open, CI_PIPELINE_SOURCE="push")),
+                         "wasn't merged through a pull request")
+
+    # the CLI: forge choice (R-4)
+
+    def cli(self, env, *answers):
+        """`sdlc validate --all --ci --base base` in-process, under `env`, GitLab answered from `answers`."""
+        import contextlib
+        import io
+        import os
+        from unittest import mock
+
+        from sdlc_engine import cli
+        from sdlc_engine.forges import gitlab
+
+        queue = list(answers)
+
+        def urlopen(req, timeout=None):
+            from test_forges import Response
+
+            return Response(queue.pop(0))
+
+        clean = {k: v for k, v in os.environ.items()
+                 if k not in ("GITLAB_CI", "GITHUB_ACTIONS", "AIOPS_FORGE", "GITLAB_TOKEN", "GITHUB_TOKEN")}
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, {**clean, **env}, clear=True), mock.patch.object(gitlab, "_open", urlopen), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), _cwd(self.root):
+            code = cli.main(["validate", "--all", "--ci", "--base", "base"])
+        return code, out.getvalue() + err.getvalue()
+
+    def test_validate_ci_under_gitlab(self):
+        code, text = self.cli(GL_ENV, *self.mr_answers(["alice"]))
+        self.assertEqual(code, 0, text)
+        code, text = self.cli({**GL_ENV, "GITLAB_TOKEN": ""})
+        self.assertNotEqual(code, 0)
+        self.assertIn("GITLAB_TOKEN is not set", text)
+        code, text = self.cli({**GL_ENV, "CI_API_V4_URL": "http://gitlab.example.com/api/v4"})
+        self.assertNotEqual(code, 0)  # 0030 S8 (R1-9)
+        self.assertIn("https", text)
+        self.assertNotIn(GL_TOKEN, text)
+
+    def test_forge_choice_fails_closed(self):
+        for env, says in (({}, "no forge"), ({"GITLAB_CI": "true", "GITHUB_ACTIONS": "true"}, "AIOPS_FORGE"),
+                          ({"AIOPS_FORGE": "bitbucket"}, "AIOPS_FORGE")):
+            with self.subTest(env=env):
+                code, text = self.cli(env)
+                self.assertNotEqual(code, 0, text)
+                self.assertIn(says, text)
+        code, text = self.cli({**GL_ENV, "GITLAB_CI": "", "AIOPS_FORGE": "gitlab"}, *self.mr_answers(["alice"]))
+        self.assertEqual(code, 0, text)
+
+    def test_solo_needs_no_forge_under_gitlab(self):
+        import subprocess
+        import sys
+
+        from helpers import ROOT
+
+        self.base_with({"profile": "solo"})
+        code = (
+            "import sys; sys.path.insert(0, sys.argv[1]); from sdlc_engine import cli; "
+            "code = cli.main(['validate', '--all', '--ci', '--base', 'base']); "
+            "print('FORGES' if any(m.startswith('sdlc_engine.forges') for m in sys.modules) else 'NONE', code)"
+        )
+        env = {**self.env, "GITLAB_CI": "true", "CI_PIPELINE_SOURCE": "merge_request_event"}
+        env.pop("GITLAB_TOKEN", None)
+        r = subprocess.run([sys.executable, "-c", code, str(ROOT / "lib")], cwd=self.root, capture_output=True,
+                           text=True, env=env)
+        self.assertEqual(r.stdout.split()[-2:], ["NONE", "0"], r.stdout + r.stderr)
+
+
+class _cwd:
+    def __init__(self, path):
+        self.path = path
+
+    def __enter__(self):
+        import os
+
+        self.old = os.getcwd()
+        os.chdir(self.path)
+
+    def __exit__(self, *exc):
+        import os
+
+        os.chdir(self.old)
 
 
 if __name__ == "__main__":

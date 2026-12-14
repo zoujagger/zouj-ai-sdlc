@@ -55,6 +55,7 @@ developer's machine, and branch protection can require it.
   by G-GATE-08 (the `python -c` class). Branch protection that requires a review from a code owner, and a token the
   agent's session can't read, are the controls. Under `solo` an approval phrase in an agent-started session is still
   the accepted residual of ADR 0003.
-- Only GitHub is implemented; GitLab (merge request approvals) is a later intent behind the same contract.
+- GitHub was implemented first; GitLab (merge request approvals) followed in 0.5.1 behind the same contract
+  ([ADR 0007](0007-gitlab-approvals.md)).
 - Migration is listed, never performed: `doctor` and `upgrade`'s human-only migration `0.5.0` name the obsolete keys
   and files; the human removes them in a reviewed change. Approvals already on the target branch keep passing.

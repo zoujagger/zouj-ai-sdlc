@@ -100,7 +100,8 @@ NEVER_DECLINED = {
 
 STATUSES = ("current", "stale", "modified", "missing", "unmanaged", "dropped", "new", "declined")
 
-PARTS = ("review", "maintain", "deploy", "governance", "issues", "dsl")  # opt-in (`--with`); `core` always installed
+PARTS = ("review", "maintain", "deploy", "governance", "issues", "dsl", "gitlab")  # opt-in (`--with`); `core` always
+# installed. `gitlab` (0030) is the GitLab CI audit pipeline: a forge is a choice, so like `dsl` it comes only by name.
 # The parts that existed before `dsl` (0012). `all` and the "every part" fallbacks for repos older than install-state's
 # `parts` key mean these: `dsl` adds a requirement to every later spec, so it is installed only when named.
 LEGACY_PARTS = ("review", "maintain", "deploy", "governance", "issues")
@@ -140,13 +141,13 @@ def part_of(rel, rules=None):
 
 def parse_parts(value):
     """(sorted opt-in part names, None) for a `--with` value (comma-separated names, `all` among them), or (None, why).
-    `all` is every part but `dsl` (0012), which is installed only when named: `--with all,dsl`."""
+    `all` is every part but `dsl` (0012) and `gitlab` (0030), installed only when named: `--with all,dsl`."""
     names = value.split(",")
     bad = [n for n in names if n not in PARTS and n != "all"]
     if bad:
         return None, (
             f"unknown part {bad[0]!r}; --with takes a comma-separated list of {', '.join(PARTS)}, or all "
-            "(every part but dsl)"
+            "(every part but dsl and gitlab)"
         )
     return sorted({p for n in names for p in (LEGACY_PARTS if n == "all" else (n,))}), None
 
@@ -158,7 +159,8 @@ def parts_line(parts, command="setup"):
         return ""
     return (
         f"Not installed (opt-in parts): {', '.join(missing)}. Add one with `sdlc {command} --with <part>` "
-        "(comma-separated, or `--with all`; `dsl`, the domain model, is installed only by name)."
+        "(comma-separated, or `--with all`; `dsl`, the domain model, and `gitlab`, the GitLab CI audit, are installed "
+        "only by name)."
     )
 
 

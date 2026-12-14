@@ -274,8 +274,17 @@ def commit_problems(root, d, kind):
     return sha, []
 
 
-LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")  # a GitHub login (0029 data model)
-ROLE_FIX = "add GitHub logins to `team.roles.{kind}` in .aiops/config.json on {base}, in a change that brings no approval"
+# A GitHub login or a GitLab username (0030 R-5): letters, digits, `_`, `.`, `-`, not led by `.` or `-`, at most 255,
+# and not ending in `.`, `.git` or `.atom` (GitLab's rule). Every GitHub login matches.
+LOGIN_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}$")
+LOGIN_ENDINGS = (".", ".git", ".atom")
+
+
+def _login_ok(name):
+    return isinstance(name, str) and bool(LOGIN_RE.match(name)) and not name.lower().endswith(LOGIN_ENDINGS)
+
+
+ROLE_FIX = "add GitHub logins to `team.roles.{kind}` (GitLab usernames on GitLab) in .aiops/config.json on {base}, in a change that brings no approval"
 
 
 def audit(root, d, kind, base=None, warnings=None, forge=None):
@@ -306,9 +315,9 @@ def team_problems(root, kind, sha, roles, base, forge):
     members = roles.get(kind) if isinstance(roles, dict) else None
     if not isinstance(members, list) or not members:
         return [f"team.roles.{kind} names nobody; " + ROLE_FIX.format(kind=kind, base=where)]
-    bad = [m for m in members if not isinstance(m, str) or not LOGIN_RE.match(m)]
+    bad = [m for m in members if not _login_ok(m)]
     if bad:
-        return [f"team.roles.{kind} holds {str(bad[0])[:60]!r}, which isn't a GitHub login; " + ROLE_FIX.format(kind=kind, base=where)]
+        return [f"team.roles.{kind} holds {str(bad[0])[:60]!r}, which isn't a GitHub login or GitLab username; " + ROLE_FIX.format(kind=kind, base=where)]
     if forge is None:
         return ["under the team profile it needs a pull request review, read in CI (`sdlc validate --ci` in aiops-gates.yml)"]
     try:
@@ -317,7 +326,7 @@ def team_problems(root, kind, sha, roles, base, forge):
         if change is None:  # a push: the merged pull request(s) the commit came through
             changes = [n for n, merged in f.pulls_for(sha) if merged]
             if not changes:
-                return ["it wasn't merged through a pull request, so no review attests it; merge approvals by pull request"]
+                return ["it wasn't merged through a pull request (merge request on GitLab), so no review attests it; merge approvals by pull request"]
         else:
             changes = [change]
         verdicts = [_review_verdict(root, sha, members, f.reviews(n)) for n in changes]
@@ -325,13 +334,13 @@ def team_problems(root, kind, sha, roles, base, forge):
         reason = getattr(exc, "reason", None)
         if reason:
             return [f"{reason}; {getattr(exc, 'procedure', '')}".rstrip("; ")]
-        return [f"the forge couldn't be read ({type(exc).__name__}); re-run the job, and check aiops-gates.yml's token"]
+        return [f"the forge couldn't be read ({type(exc).__name__}); re-run the job, and check the audit job's token (aiops-gates.yml on GitHub, .gitlab/aiops-gates.gitlab-ci.yml on GitLab)"]
     if "ok" in verdicts:
         return []
     who = ", ".join(members)
     if "stale" in verdicts:
         return [f"{kind}'s role ({who}) approved an earlier head only: re-approve at the current head"]
-    return [f"a member of {kind}'s role ({who}) must approve this pull request after {sha[:10]}"]
+    return [f"a member of {kind}'s role ({who}) must approve this pull request (merge request on GitLab) after {sha[:10]}"]
 
 
 def _review_verdict(root, sha, members, reviews):

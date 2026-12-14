@@ -1,6 +1,6 @@
 # zouj-ai-sdlc
 
-> **Status: 0.5.0.** The gates, the guards and the artifact formats are stable within 0.5.x; the
+> **Status: 0.5.1.** The gates, the guards and the artifact formats are stable within 0.5.x; the
 > [CHANGELOG](CHANGELOG.md) names every change. Feedback welcome.
 
 <p align="center"><img src="docs/demo/demo.gif" alt="Claude blocked before a plan, a human approves each gate, Claude runs TDD" width="900"></p>
@@ -94,7 +94,7 @@ Install the plugin once (A or B), then configure each repo that should use it.
 **A. Marketplace (recommended).** Installs a pinned release; Claude Code keeps it in its plugin cache.
 1. Start Claude Code anywhere and add the marketplace at a release tag:
    ```text
-   /plugin marketplace add zoujagger/zouj-ai-sdlc@v0.5.0
+   /plugin marketplace add zoujagger/zouj-ai-sdlc@v0.5.1
    ```
 2. Install the plugin from it:
    ```text
@@ -102,7 +102,7 @@ Install the plugin once (A or B), then configure each repo that should use it.
    ```
    From a terminal instead:
    ```bash
-   claude plugin marketplace add zoujagger/zouj-ai-sdlc@v0.5.0
+   claude plugin marketplace add zoujagger/zouj-ai-sdlc@v0.5.1
    claude plugin install zouj-ai-sdlc@zouj
    ```
 3. Restart Claude Code and check it's enabled: `/plugin list` shows `zouj-ai-sdlc@zouj`.
@@ -111,7 +111,7 @@ Install the plugin once (A or B), then configure each repo that should use it.
 1. Clone it and check out a release tag:
    ```bash
    git clone https://github.com/zoujagger/zouj-ai-sdlc.git ~/src/zouj-ai-sdlc
-   git -C ~/src/zouj-ai-sdlc checkout v0.5.0
+   git -C ~/src/zouj-ai-sdlc checkout v0.5.1
    ```
 2. Either load it for one session, from your project:
    ```bash
@@ -157,11 +157,12 @@ and type `/zouj-ai-sdlc:setup solo`. Commit the scaffold with the command the re
 | Profile | Approval proof | For |
 |---|---|---|
 | `solo` | the typed phrase + its approval commit | one developer, trying it out |
-| `team` | the same, plus a pull request review by a member of the gate's role, read by CI ([approver setup](docs/approver-setup.md)) | teams, regulated or high-risk repos |
+| `team` | the same, plus a pull request review (or a GitLab merge request approval) by a member of the gate's role, read by CI ([approver setup](docs/approver-setup.md)) | teams, regulated or high-risk repos |
 
 **Good to know:**
 - **Profiles:** they change only how an approval is proven; every gate is the same. Choose with
-  `/zouj-ai-sdlc:setup solo|team`. Under `team`, list each gate's approvers (GitHub logins) in `team.roles` in
+  `/zouj-ai-sdlc:setup solo|team`. Under `team`, list each gate's approvers (GitHub logins, or GitLab usernames on
+  GitLab, where `sdlc init --with gitlab` adds the pipeline) in `team.roles` in
   `.aiops/config.json`; a role member then reviews the pull request that brings the approval commit
   ([approver setup](docs/approver-setup.md), [ADR 0006](docs/adr/0006-two-profiles-and-forge-attested-approvals.md)).
   No signing key is needed since 0.5.0. Under either profile you can also approve from your own terminal:
@@ -183,7 +184,7 @@ the plugin to everyone who opens the repo:
 ```json
 {
   "extraKnownMarketplaces": {
-    "zouj": { "source": { "source": "github", "repo": "zoujagger/zouj-ai-sdlc", "ref": "v0.5.0" } }
+    "zouj": { "source": { "source": "github", "repo": "zoujagger/zouj-ai-sdlc", "ref": "v0.5.1" } }
   },
   "enabledPlugins": { "zouj-ai-sdlc@zouj": true }
 }

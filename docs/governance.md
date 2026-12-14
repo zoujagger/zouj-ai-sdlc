@@ -35,7 +35,7 @@ CI reads it from the target branch.
 | Profile | An approval is | CI audits |
 |---|---|---|
 | `solo` | the typed phrase (or `sdlc approve` in your terminal) and its approval commit | each open gate traces to a single-file approval commit |
-| `team` | the same, plus an `APPROVED` pull request review by a GitHub login in the gate's role (`team.roles`) | the structural checks, and the review, read from GitHub (G-GATE-08 keeps the agent from giving it) |
+| `team` | the same, plus an `APPROVED` pull request review by a GitHub login in the gate's role (`team.roles`), or on GitLab a merge request approval by a GitLab username in it | the structural checks, and the review or approval, read from GitHub or GitLab ([ADR 0007](adr/0007-gitlab-approvals.md); G-GATE-08 keeps the agent from giving it) |
 
 ### Hook profiles (`SDLC_HOOK_PROFILE`)
 | Profile | Read-only lock | `post-edit-format` | Stop (`make check`) | Use for |
@@ -47,7 +47,9 @@ CI reads it from the target branch.
 Approval, merge, production, secrets, force-push and test-lock rules hold in **every** profile.
 
 ## Org-level enforcement
-- Make `aiops-gates / audit` a required status check, and require CODEOWNERS review on `.aiops/`.
+- Make `aiops-gates / audit` a required status check, and require CODEOWNERS review on `.aiops/`. On GitLab:
+  "Pipelines must succeed" with the `aiops-gates` job, and on Premium/Ultimate a pipeline execution policy that
+  runs it from another project ([branch protection](../templates/scaffold/docs/branch-protection.md#gitlab)).
 - Managed settings (`governance/managed-settings.example.json`, copied by `sdlc init`) can enforce permissions,
   disable bypass mode, and allow only approved marketplaces, including this plugin's.
 

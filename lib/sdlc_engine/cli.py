@@ -58,7 +58,7 @@ Lifecycle (any user or agent)
   lock                       /fix: lock test files after the human approved the failing test
   init [--stack python|node|go] [--with PARTS] [--force]   scaffold this repo: the core files (.aiops/, Makefile
                              contract, CI audit, REVIEW.md), plus opt-in PARTS (review, maintain, deploy,
-                             governance, issues, dsl; comma-separated, or all: every part but dsl)
+                             governance, issues, dsl, gitlab; comma-separated, or all: every part but dsl and gitlab)
   setup [--profile solo|team] [--stack S] [--with PARTS] [--dry-run] [--yes]   guided, rerunnable setup
   feedback                   issue links and a doctor summary to paste (sends nothing)
   list-installed             what the plugin installed here: current, stale, modified, missing, unmanaged
@@ -275,11 +275,12 @@ def cmd_validate(root, args):
     made = []
 
     def forge():
-        """The GitHub forge, built once and only when a team audit needs a review (0029: no import otherwise)."""
+        """The CI's forge (0030 R-4: AIOPS_FORGE, else GITLAB_CI / GITHUB_ACTIONS), built once and only when a team
+        audit needs a review (0029: no import otherwise)."""
         if not made:
-            from .forges.github import GitHubForge
+            from .forges import select
 
-            made.append(GitHubForge(os.environ))
+            made.append(select(os.environ))
         return made[0]
 
     dirs = (
@@ -518,7 +519,7 @@ def plugin_version():
 
 # Scaffold files that, once they exist, belong to the human: the approval proof, the signer and guard lists, Claude
 # Code settings, code ownership and CI. `--force` never overwrites them when the agent runs it.
-HUMAN_OWNED_RE = re.compile(r"^(\.aiops/config(\.json$|/)|\.claude/|(\.github/|docs/)?CODEOWNERS$|\.github/workflows/)")
+HUMAN_OWNED_RE = re.compile(r"^(\.aiops/config(\.json$|/)|\.claude/|(\.github/|docs/)?CODEOWNERS$|\.github/workflows/|\.gitlab/)")
 
 
 GIT_LOCATION_VARS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE")  # each can fake a repo top

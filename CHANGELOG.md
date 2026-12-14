@@ -5,6 +5,30 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-13
+
+GitLab CI joins GitHub as a forge the `team` audit reads, on GitLab.com and self-managed GitLab
+(`.aiops/0030-gitlab-forge-adapter/`, [ADR 0007](docs/adr/0007-gitlab-approvals.md)). For GitHub and `solo` adopters: no
+guard decision in the 911-call corpus changed (G-GATE-08 only adds blocks, among them `gh api` paths written with
+`//` or `/./`), and GitHub Actions sets the `GITHUB_ACTIONS` the forge choice reads; a `team` audit run elsewhere
+(another CI, a local `validate --ci`) now needs `AIOPS_FORGE=github`. The hook path is unchanged: cold start of
+`adapters.claude_code`, 20 runs back to back (`scripts/cold-start.py`), 25.0 and 24.3 ms at v0.5.0 against 24.3 and
+25.7 ms here.
+
+### Added
+- `GitLabForge` (`lib/sdlc_engine/forges/gitlab.py`): the team audit on GitLab.com and self-managed GitLab, from
+  merge request approvals (`approved_by`, every tier), with `GITLAB_TOKEN` (`read_api`; never `CI_JOB_TOKEN`).
+- `forges.select`: `AIOPS_FORGE` (`github` | `gitlab`), else `GITLAB_CI` / `GITHUB_ACTIONS`; anything else fails
+  closed under `team`.
+- Role lists accept GitLab usernames.
+- G-GATE-08 refuses the agent's `glab` approvals.
+- The opt-in scaffold part `gitlab` (`sdlc init --with gitlab`): `.gitlab/aiops-gates.gitlab-ci.yml`, with
+  `GIT_DEPTH: "0"`, a protected path; `--with all` leaves it out.
+- Docs: [ADR 0007](docs/adr/0007-gitlab-approvals.md) (GitLab approvals as the `team` proof), GitLab setup in
+  `branch-protection.md` (merge commits, approval settings, `GITLAB_TOKEN`, "Pipelines must succeed"),
+  `approver-setup.md`, `install.md` (`AIOPS_FORGE`, `SSL_CERT_FILE` for a private CA), and the threat model's GitLab
+  row and "Left open by 0030".
+
 ## [0.5.0] - 2026-12-13
 
 Two governance profiles, `solo` and `team`, and approvals attested by the forge instead of local SSH signatures
@@ -1268,7 +1292,8 @@ First release as a Claude Code plugin. Earlier history is the `ai-native-sdlc-te
 - `scripts/bootstrap.sh`, `new-intent.sh`, `doctor.sh`, `validate-template.sh` and `run-evals.py` (replaced by `sdlc init`,
   `sdlc new`, `sdlc doctor`, `make check` and `claude plugin eval`). The template-only workflows have moved to the scaffold.
 
-[Unreleased]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.4.4...v0.5.0
 [0.4.4]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.4.2...v0.4.3
