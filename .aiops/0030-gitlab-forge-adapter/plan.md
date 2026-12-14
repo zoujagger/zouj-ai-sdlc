@@ -5,9 +5,9 @@ status: Approved
 spec: ./spec.md
 created: 2026-12-13
 approved-by: zoujagger <ulrichjagger@gmail.com>
-approved-at: 2026-12-13T18:59:51Z
+approved-at: 2026-12-14T07:47:39Z
 approved-via: cli
-approved-sha256: c1afb0bfbdec622f2fcc603dfec99c2e59b67ee51887a2489d7a062f814b4cdb
+approved-sha256: 09cc4ae70bef6c9c8d59864b6160d1a71efd51f6fe2dc800dceb11a85f31a121
 ---
 
 # Plan: GitLab CI ForgeAdapter for GitLab.com and self-managed instances
