@@ -48,5 +48,10 @@ GitLab differs in four ways that matter:
 - As on GitHub, the merge request's own pipeline runs the audit. Protecting it needs the default branch protected,
   "Pipelines must succeed", CODEOWNERS on `/.gitlab/` and `.gitlab-ci.yml`, and on Premium/Ultimate a pipeline
   execution policy that runs the audit from another project; the scaffold documents these, it can't enforce them.
+  Unlike GitHub's required status check, GitLab's merge check reads the latest pipeline, not a job, so the job is in
+  every pipeline but a tag's and fails where it can't audit (review round 1, R1-1). A fork's pipeline runs the fork's
+  configuration and variables, and `.gitlab-ci.yml` or pipeline variables can replace `CI_API_V4_URL`: fork pipelines
+  belong in the parent project (the engine refuses another project's), pipeline variables to "No one allowed", and
+  a policy job sets the variables the audit reads (R1-2, R1-3).
 - Residuals, as for `gh`: `curl` and interpreters holding an `api` token, and the `glab` forms static reading misses
   (docs/architecture.md, "Left open by 0030").

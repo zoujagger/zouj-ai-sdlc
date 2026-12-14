@@ -129,7 +129,7 @@ commits, merged with a merge commit.
   - Test first: `tests/test_cli.py` `test_changelog_has_the_release` and the version pins move to 0.5.1 (red).
   - Then: `scripts/cold-start.py --runs 20` against the v0.5.0 tree, back to back, logged; `make check`; review.
   - Covers: AC-7, AC-8
-- [ ] **S8**: Answer review round 1 (R1-1 to R1-9, `review.md`), the one bounded step before round 2, the last.
+- [x] **S8**: Answer review round 1 (R1-1 to R1-9, `review.md`), the one bounded step before round 2, the last.
   - Files (modify):
     - `templates/scaffold/.gitlab/aiops-gates.gitlab-ci.yml`: the job runs in every pipeline but tag pipelines; in
       one that is neither a merge request pipeline nor a push to the default branch it exits 1 with the reason and
@@ -193,3 +193,8 @@ commits, merged with a merge commit.
 | 2026-12-13 | S6 | The roadmap marks the GitLab item done without an intent number (`test_docs_describe_0028` keeps roadmap items unnumbered) | an existing rule | (S6) |
 | 2026-12-13 | S7 | Cold start, `scripts/cold-start.py --runs 20`, v0.5.0 (`git archive v0.5.0`) and this tree back to back, twice: `adapters.claude_code` 25.0 / 24.3 ms at v0.5.0, 24.3 / 25.7 ms here (at most +1.4 ms, within AC-7's +2 ms; the hook path's code is unchanged); `cli` 74.3 / 73.3 against 73.9 / 73.1 ms. The release test reads 0.5.0's section by name now that the version is 0.5.1 | AC-7's measurement | (S7) |
 | 2026-12-13 | S7 | The red commit f1d750a moved only `test_cli`'s release pin; `test_shell_hooks.test_version_matches_changelog` pins the version too and moved to 0.5.1 in the green commit, with the CHANGELOG's `[0.5.1]` compare link | a second pin, missed at red (as 0029's S8 missed the README one) | (S7) |
+| 2026-12-14 | S8 | R1-8, test names: `test_token_never_in_messages` is the `failure()` helper every `GitLab` failure test runs (the token in no reason, procedure or text); `Contracts.test_gitlab_conforms` is a line of the existing `Contracts` test (`tests/test_core.py:3417`); `test_too_many_pages` and `test_environment_refused` are their own tests beside `test_fails_closed`; the CLI tests are `GitLabAudit`'s (S3 row) | test layout, no coverage lost | (S8) |
+| 2026-12-14 | S8 | `GitLab.test_budget` and the `http://` exit-status assertion passed at the red commit 2a558e0: the budget and the refusal existed, untested (R1-9 asked for the tests) | coverage, not behaviour | (S8) |
+| 2026-12-14 | S8 | S5's `test_init_with_gitlab_writes_the_pipeline` asserted the rule `$CI_PIPELINE_SOURCE == "merge_request_event"`; R1-1 removed the rule, so it asserts the script's `merge_request_event)` case arm | R1-1 | (S8) |
+| 2026-12-14 | S8 | The wide GraphQL check (`mutation` + `approv`, any case) applies to `glab` and to command words the guard can't know (`$G`, a glob): a dynamic word may be `glab`. A literal `gh` keeps 0029's names. The `//` and `/./` fold applies to `gh` too, a stricter `gh` decision (R1-6: `pulls/1//reviews` reaches the same endpoint); the corpus holds no such command | R1-5, R1-6 | (S8) |
+| 2026-12-14 | S8 | The job fails in every pipeline but a merge request's and a push to the default branch, scheduled pipelines on the default branch included: a schedule can be made on any branch and would become a merge request's latest pipeline, so it can't be skipped (R1-1). `branch-protection.md` gives `workflow:rules` that keep one pipeline per merge request | R1-1 | (S8) |

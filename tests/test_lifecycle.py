@@ -925,7 +925,7 @@ class GitLabPart(RepoCase):
         self.assertIn("gitlab", st["parts"])
         self.assertTrue(st["files"][self.REL]["human_owned"])
         self.assertIn(f"ZOUJ_SDLC_REF: v{VERSION}", text)
-        for needle in ('GIT_DEPTH: "0"', '$CI_PIPELINE_SOURCE == "merge_request_event"', "$CI_DEFAULT_BRANCH",
+        for needle in ('GIT_DEPTH: "0"', "merge_request_event)", "$CI_DEFAULT_BRANCH",  # S8: a case arm, not a rule
                        "$CI_COMMIT_BEFORE_SHA", "CI_MERGE_REQUEST_TARGET_BRANCH_NAME", "0" * 40,
                        "validate --all --ci --base", "GITLAB_TOKEN"):
             self.assertIn(needle, text, needle)

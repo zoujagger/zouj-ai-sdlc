@@ -300,10 +300,10 @@ def _forge_approval(plain):
     for seg in re.split(r"[;&|\n]+", plain):
         raw = seg.split()
         words = [v.strip("(){}`") for v in raw]  # `(gh pr review 1 --approve)`: the subshell's characters
-        seen = False  # a gh word earlier in the segment (R2-3: one pass, not a rescan per word)
+        seen = None  # the gh word earlier in the segment (R2-3: one pass, not a rescan per word)
         for j, w in enumerate(words):
             if not seen or w not in ("pr", "mr", "api", "alias"):
-                seen = seen or _gh_word(raw[j])
+                seen = seen or (raw[j] if _gh_word(raw[j]) else None)
                 continue
             args = words[j + 1 :]
             if w == "pr" and _pr_subcommand(args) == "review":
@@ -314,7 +314,7 @@ def _forge_approval(plain):
                 return True
             elif w == "alias" and args[:1] and args[0] in ("set", "import"):
                 return True
-            elif w == "api" and _api_approves(args):
+            elif w == "api" and _api_approves(args, seen.strip("()`{}!").rsplit("/", 1)[-1] != "gh"):
                 return True
     return False
 
@@ -348,12 +348,15 @@ def _graphql_path(arg):
     return path.rsplit("/", 1)[-1].lower() == "graphql"
 
 
-def _api_approves(args):
+def _api_approves(args, any_mutation=True):
+    """Whether `gh api`/`glab api` arguments approve. `any_mutation`: a GraphQL mutation naming approval in any
+    case is one (`glab` and words the guard can't know, 0030 R-6; `gh` keeps 0029's names, R1-5)."""
     text = re.sub(r"%([0-9A-Fa-f]{2})", lambda m: chr(int(m.group(1), 16)), " ".join(args))
+    text = re.sub(r"/(\.?/)+", "/", text)  # 0030 R1-6: `//` and `/./` reach the same path
     if any(_graphql_path(a) for a in args):
         if re.search(r"addPullRequestReview|submitPullRequestReview|APPROVE", text):
             return True
-        if re.search(r"mutation", text, re.IGNORECASE) and re.search(r"approv", text, re.IGNORECASE):
+        if any_mutation and re.search(r"mutation", text, re.I) and re.search(r"approv", text, re.I):
             return True  # glab (0030 R-6): an approval mutation, whatever its name
         if "=@" in text or "--input" in args or any(a.startswith("--input=") for a in args):
             return True  # the query comes from a file or stdin

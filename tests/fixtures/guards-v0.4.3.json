@@ -1381,7 +1381,7 @@
    "names": [
     "_forge_approval"
    ],
-   "sha256": "f796f749539deafcc618a96607d28a39bb2369f82858d62127b3da3e184e6ac4",
+   "sha256": "855d8c7c7870af4dad35d80fa4f06c9cdfba4a9c34e06116b17f6222aebce1c4",
    "uses": [
     "_api_approves",
     "_gh_word",
@@ -1416,7 +1416,7 @@
    "names": [
     "_api_approves"
    ],
-   "sha256": "addf0d144a82d5283fa7a7c663103de26162cfdb205549fa2b9bc7565ccae28e",
+   "sha256": "c2a09abd17dbdc232226b0f73fc745fbe0cc3ac4a3ef14d0638ffb59ff6ad207",
    "uses": [
     "_graphql_path",
     "re"

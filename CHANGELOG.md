@@ -8,9 +8,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 ## [0.5.1] - 2026-12-13
 
 GitLab CI joins GitHub as a forge the `team` audit reads, on GitLab.com and self-managed GitLab
-(`.aiops/0030-gitlab-forge-adapter/`, [ADR 0007](docs/adr/0007-gitlab-approvals.md)). Nothing changes for GitHub or
-`solo` adopters: no guard decision changed (the 911-call corpus replays unchanged; G-GATE-08 only adds blocks), and
-GitHub Actions sets the `GITHUB_ACTIONS` the forge choice reads. The hook path is unchanged: cold start of
+(`.aiops/0030-gitlab-forge-adapter/`, [ADR 0007](docs/adr/0007-gitlab-approvals.md)). For GitHub and `solo` adopters: no
+guard decision in the 911-call corpus changed (G-GATE-08 only adds blocks, among them `gh api` paths written with
+`//` or `/./`), and GitHub Actions sets the `GITHUB_ACTIONS` the forge choice reads; a `team` audit run elsewhere
+(another CI, a local `validate --ci`) now needs `AIOPS_FORGE=github`. The hook path is unchanged: cold start of
 `adapters.claude_code`, 20 runs back to back (`scripts/cold-start.py`), 25.0 and 24.3 ms at v0.5.0 against 24.3 and
 25.7 ms here.
 

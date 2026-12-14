@@ -334,7 +334,7 @@ def team_problems(root, kind, sha, roles, base, forge):
         reason = getattr(exc, "reason", None)
         if reason:
             return [f"{reason}; {getattr(exc, 'procedure', '')}".rstrip("; ")]
-        return [f"the forge couldn't be read ({type(exc).__name__}); re-run the job, and check aiops-gates.yml's token"]
+        return [f"the forge couldn't be read ({type(exc).__name__}); re-run the job, and check the audit job's token (aiops-gates.yml on GitHub, .gitlab/aiops-gates.gitlab-ci.yml on GitLab)"]
     if "ok" in verdicts:
         return []
     who = ", ".join(members)

@@ -26,7 +26,7 @@ BUDGET_SECONDS = 60
 MAX_PAGES = 100
 PER_PAGE = 100
 SHA_RE = re.compile(r"^[0-9a-f]{40}([0-9a-f]{24})?$")
-BOT_RE = re.compile(r"^(project|group)_\d+_bot(_\w+)?$", re.IGNORECASE)  # project and group access token users
+BOT_RE = re.compile(r"^(project|group)_\d+_bot\w*$", re.IGNORECASE)  # project and group access token users
 TIME_RE = re.compile(r"^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.(\d{1,9}))?(Z|[+-]\d\d:\d\d)$")
 PROCEDURE = (
     "check the pipeline: GITLAB_TOKEN must be a masked CI/CD variable holding a project access token with "
@@ -96,8 +96,16 @@ class GitLabForge:
                 "CI_API_V4_URL must be an https URL; the token is never sent over anything else",
                 "serve GitLab over https; for a private CA, point SSL_CERT_FILE at its bundle",
             )
-        if not self.project.isdigit():
+        if not re.fullmatch(r"[0-9]+", self.project):
             raise ForgeError("CI_PROJECT_ID is not a numeric project id (GitLab CI sets it)", PROCEDURE)
+        owner = env.get("CI_MERGE_REQUEST_PROJECT_ID") or ""
+        if owner and owner != self.project:  # 0030 R1-2
+            raise ForgeError(
+                f"this pipeline runs in project {self.project[:20]}, but the merge request belongs to project "
+                f"{owner[:20]}: a fork's pipeline, whose configuration and variables the fork controls",
+                "run merge request pipelines for forks in the parent project, or don't accept fork merge requests "
+                "under the team profile",
+            )
         self.started = None
 
     # ForgeAdapter
@@ -166,8 +174,8 @@ class GitLabForge:
         out = []
         for e in entries:
             user = e.get("user") if isinstance(e, dict) else None
-            login = (user or {}).get("username", "") if isinstance(user, (dict, type(None))) else None
-            if not isinstance(login, str):
+            login = user.get("username") if isinstance(user, dict) else None
+            if not isinstance(login, str) or not login:
                 raise ForgeError("GitLab API answered the approvals with an approver that isn't readable", PROCEDURE)
             if "approved_at" not in e:
                 raise ForgeError("GitLab API answered an approval without approved_at, so the head it saw is "
@@ -246,7 +254,7 @@ class GitLabForge:
 
 def _number(change):
     """A merge request iid: a positive int (or its decimal string), else ForgeError before any request."""
-    if isinstance(change, str) and change.isdigit():
+    if isinstance(change, str) and re.fullmatch(r"[0-9]+", change):
         change = int(change)
     if not isinstance(change, int) or isinstance(change, bool) or change <= 0:
         raise ForgeError(f"not a merge request iid: {str(change)[:80]!r}", "report this as an engine bug")
