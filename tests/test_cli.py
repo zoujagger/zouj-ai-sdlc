@@ -1492,15 +1492,16 @@ class Docs(unittest.TestCase):
         arch = self.text("docs/architecture.md")
         flat = " ".join(arch.split())
         for piece in ("guards/", "bounds.py", "paths.py", "git_ops.py", "commands.py", "human_only.py", "edit.py",
-                      "bash.py", "core/contracts.py", "`AgentAdapter`", "`ForgeAdapter`", "`AuditSink`"):  # fmt: skip
+                      "bash.py", "core/contracts.py", "`HarnessAdapter`", "`AgentAdapter`", "`ForgeAdapter`",
+                      "`AuditSink`"):  # fmt: skip
             self.assertIn(piece, flat, piece)
         self.assertEqual(re.findall(r"(?<!\w)guards\.py", flat), [])  # the package now (test_guards.py aside)
         self.assertNotIn("for 0028", arch)
         road = " ".join(self.text("docs/roadmap.md").split())
-        for piece in ("GitLab", "Gemini CLI", "Codex CLI", "audit log", "`ForgeAdapter`", "`AgentAdapter`",
-                      "`AuditSink`"):  # fmt: skip
+        for piece in ("GitLab", "Gemini CLI", "Codex CLI", "OpenCode", "audit log", "`ForgeAdapter`",
+                      "`HarnessAdapter`", "`AgentAdapter`", "`AuditSink`", "0031", "0032", "0033"):  # fmt: skip
             self.assertIn(piece, road, piece)
-        for number in ("0029", "0030", "0031"):
+        for number in ("0029", "0030"):
             self.assertNotIn(number, road, number)
 
     def test_docs_describe_0027(self):

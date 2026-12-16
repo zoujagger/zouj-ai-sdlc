@@ -973,6 +973,72 @@ class Adapter(unittest.TestCase):
                 if e["rule"] != "G-FAIL-02":
                     self.assertEqual(err, e["stderr"])
 
+    def test_tool_mapping_and_unknown_tool(self):
+        from sdlc_engine.adapters import claude_code
+
+        self.assertEqual(set(claude_code.CAPABILITIES), set(claude_code.HOOKS))
+        self.assertEqual(set(claude_code.CAPABILITIES.values()), {"blocking"})
+        self.assertEqual(
+            claude_code.TOOL_ACTIONS,
+            {
+                "read": {"Read": "read", "Grep": "search", "Glob": "search"},
+                "files": {"Edit": "write", "MultiEdit": "write", "Write": "write", "NotebookEdit": "write"},
+                "bash": {"Bash": "shell"},
+                "deploy": {"Bash": "shell", "mcp__*": "mcp", "Write": "other"},
+                "tests": {"Edit": "write", "MultiEdit": "write", "Write": "write", "NotebookEdit": "write"},
+            },
+        )
+        env = {"PWD": "/r", "CLAUDE_PROJECT_DIR": "/r"}
+        for event, tool in (("read", "MysteryRead"), ("files", "MysteryWrite"), ("bash", "MysteryShell"),
+                            ("deploy", "MysteryDeploy"), ("tests", "MysteryTest")):
+            with self.subTest(event=event, tool=tool):
+                call = claude_code.to_call(event, {"tool_name": tool, "tool_input": {}}, "", env)
+                self.assertEqual(call.action, "other")
+                rc, err = self.run_main(event, __import__("json").dumps({"tool_name": tool, "tool_input": {}}), env)
+                self.assertEqual(rc, 2)
+                self.assertIn("BLOCKED [G-FAIL-05]", err)
+
+    def test_capability_modes_fail_closed(self):
+        from unittest import mock
+
+        from sdlc_engine.adapters import claude_code
+
+        from sdlc_engine.adapters import blocking_capable
+
+        self.assertTrue(blocking_capable({"read": "blocking"}, "read"))
+        for capabilities, event in (
+            ({}, "read"),
+            ({"read": "unknown"}, "read"),
+            ({"read": "sandboxed"}, "read"),
+            ({"read": "passive"}, "read"),
+            ({"bash": "blocking"}, "read"),
+        ):
+            with self.subTest(capabilities=capabilities, event=event):
+                self.assertFalse(blocking_capable(capabilities, event))
+
+        payload = '{"tool_name":"Read","tool_input":{"file_path":"safe.txt"}}'
+        for capabilities in ({}, {"read": "mystery"}, {"read": "sandboxed"}, {"read": "passive"}):
+            with self.subTest(main_capabilities=capabilities), mock.patch.object(
+                claude_code, "CAPABILITIES", capabilities
+            ):
+                rc, err = self.run_main("read", payload)
+                self.assertEqual(rc, 2)
+                self.assertIn("BLOCKED [G-FAIL-05]", err)
+                self.assertIn("synchronous blocking", err)
+
+    def test_decision_wire_encoding(self):
+        from sdlc_engine.adapters import claude_code
+        from sdlc_engine.core.model import Decision
+
+        allow = Decision(True)
+        block = Decision.block("G-TEST-01", "guard-files", "test reason", "test procedure", notes=("detail",))
+        self.assertEqual(claude_code.encode_decision(allow), (0, ""))
+        self.assertEqual(
+            claude_code.encode_decision(block),
+            (2, "detail\nBLOCKED [G-TEST-01] by guard-files: test reason\n"
+                "Procedure: test procedure (details: `sdlc why G-TEST-01`)\n"),
+        )
+
     def run_main(self, name, stdin, env=None):
         import io
         from unittest import mock
@@ -3389,12 +3455,14 @@ class InnerLoopUnit(helpers.RepoCase):
 class Contracts(unittest.TestCase):
     """0028 R-5 (AC-4): the port contracts in core/contracts.py describe what exists, and no hook path loads them."""
 
-    def test_conformance(self):
+    def test_harness_adapter_alias_and_conformance(self):
         from sdlc_engine import approvals
         from sdlc_engine.adapters import claude_code
         from sdlc_engine.core import contracts
 
-        self.assertIsInstance(claude_code, contracts.AgentAdapter)
+        self.assertIn("blocking_capable", contracts.HarnessAdapter.__doc__)
+        self.assertIsInstance(claude_code, contracts.HarnessAdapter)
+        self.assertIs(contracts.AgentAdapter, contracts.HarnessAdapter)
         # 0029 S3: the forge is GitHubForge (forges/github.py); approvals keeps the git side and no longer conforms
         from sdlc_engine.forges import github
 
@@ -3442,12 +3510,12 @@ class Contracts(unittest.TestCase):
             def main(self, argv):
                 return 0
 
-        self.assertNotIsInstance(Partial(), contracts.AgentAdapter)
+        self.assertNotIsInstance(Partial(), contracts.HarnessAdapter)
         self.assertNotIsInstance(object(), contracts.ForgeAdapter)
         self.assertNotIsInstance(object(), contracts.AuditSink)
         defined = sorted(n for n, v in vars(contracts).items()
                          if isinstance(v, type) and v.__module__ == contracts.__name__)  # fmt: skip
-        self.assertEqual(defined, ["AgentAdapter", "AuditSink", "ForgeAdapter", "Review"])
+        self.assertEqual(defined, ["AgentAdapter", "AuditSink", "ForgeAdapter", "HarnessAdapter", "Review"])
 
     def test_hook_path_imports(self):
         """The guard hooks' path loads neither typing, nor the gate guard, nor the contracts."""

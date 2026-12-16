@@ -18,6 +18,16 @@ from ..core.model import Decision, PathArg, ToolCall
 HOOKS = {
     "read": "guard-read", "files": "guard-files", "bash": "guard-bash", "deploy": "guard-deploy", "tests": "guard-tests",
 }  # fmt: skip
+# These are Claude Code PreToolUse events: the harness waits for this hook's exit status before running the tool.
+CAPABILITIES = {name: "blocking" for name in HOOKS}
+TOOL_ACTIONS = {
+    "read": {"Read": "read", "Grep": "search", "Glob": "search"},
+    "files": {"Edit": "write", "MultiEdit": "write", "Write": "write", "NotebookEdit": "write"},
+    "bash": {"Bash": "shell"},
+    "deploy": {"Bash": "shell", "mcp__*": "mcp", "Write": "other"},
+    "tests": {"Edit": "write", "MultiEdit": "write", "Write": "write", "NotebookEdit": "write"},
+}
+KNOWN_CLAUDE_TOOLS = frozenset(tool for mapping in TOOL_ACTIONS.values() for tool in mapping if tool != "mcp__*")
 INNER = ("post-edit-format", "stop-verify")  # the inner-loop hooks (0023 R-7): lib/sdlc_engine/inner_loop.py
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
 
@@ -85,16 +95,35 @@ def _guard_call(name, data, env):
             raise PayloadError(f"tool_input.command is a {type(command).__name__}, not a string")
         given = _jq(data.get("cwd"))
         scan_root = env.get("CLAUDE_PROJECT_DIR") or given or os.getcwd()  # as main's scan took it, not `$PWD`
-        return "shell", (), command or "", given or scan_root, tool, scan_root
+        return _mapped_action(name, tool), (), command or "", given or scan_root, tool, scan_root
     if name == "deploy":
-        if tool == "Bash":
+        action = _mapped_action(name, tool)
+        if action == "shell":
             return "shell", (), _jq(fields().get("command")), cwd, tool, None
-        if tool.startswith("mcp__"):
+        if action == "mcp":
             return "mcp", (), _jq(ti), cwd, tool, None  # the whole tool_input; the rule takes `$(…)` and `tr` itself
-        return "other", (), "", cwd, tool, None  # main read only tool_name
+        return action, (), "", cwd, tool, None  # main read only tool_name
     ti = fields()
     path = _subst(_jq(ti.get("file_path"))) or _subst(_jq(ti.get("notebook_path")))  # notebook_path: decision 4
-    return "write", (PathArg(path, "target"),) if path else (), "", cwd, tool, None
+    return _mapped_action(name, tool), (PathArg(path, "target"),) if path else (), "", cwd, tool, None
+
+
+def _mapped_action(name, tool):
+    """The canonical action for an explicitly known raw tool, or `other` for an unknown tool."""
+    # Preserve the pre-contract adapter behavior for legacy payloads that omit tool_name or send it empty.
+    if not tool:
+        return {"read": "read", "files": "write", "bash": "shell", "deploy": "other", "tests": "write"}[name]
+    action = TOOL_ACTIONS[name].get(tool)
+    if action is None and name == "deploy" and tool.startswith("mcp__"):
+        action = TOOL_ACTIONS[name]["mcp__*"]
+    return action if action is not None else "other"
+
+
+def _known_tool(name, tool):
+    """Whether the raw tool belongs to this event's explicit mapping (including the deploy MCP namespace)."""
+    return not tool or tool in TOOL_ACTIONS[name] or (
+        name == "deploy" and (tool in KNOWN_CLAUDE_TOOLS or tool.startswith("mcp__"))
+    )
 
 
 def to_call(name, data, raw, env):
@@ -132,12 +161,12 @@ def to_call(name, data, raw, env):
             v = home + given[1:] if given.startswith("~") else given  # bash ${v/#\~/$HOME}
             if v:
                 args.append(PathArg(v, role, given))  # the raw form for the scan and ~user (0022 S12)
-        action = "search" if tool in ("Grep", "Glob") else "read"
+        action = _mapped_action(name, tool)
         content = ""
     else:
         path = _text(ti.get("file_path")) or _text(ti.get("notebook_path"))  # NotebookEdit's target (0022 S13)
         args = [PathArg(path, "target")] if path else []
-        action = "write"
+        action = _mapped_action(name, tool)
         content = raw + "\n" + "\n".join(_strings(data))  # the raw payload and every decoded string
     return ToolCall(
         action=action,
@@ -162,6 +191,11 @@ def _emit(text):
         sys.stderr.flush()
     except (AttributeError, OSError, ValueError):
         pass  # a closed stderr can't turn a block into an allow: the exit status still says 2
+
+
+def encode_decision(decision):
+    """The Claude Code PreToolUse wire result: allow is status 0/no message; block is status 2/message on stderr."""
+    return (0, "") if decision.allowed else (2, decision.message())
 
 
 def _unreadable(hook, e):
@@ -247,6 +281,22 @@ def main(argv):
         _emit_bytes(message)
         return status
     hook = HOOKS.get(argv[0] if argv else "", "zouj-ai-sdlc")
+    if argv and argv[0] in HOOKS:
+        from . import blocking_capable
+
+        capable = blocking_capable(CAPABILITIES, argv[0])
+    else:
+        capable = True
+    if not capable:
+        decision = Decision.block(
+            "G-FAIL-05",
+            hook,
+            f"the harness event '{argv[0]}' does not declare native synchronous blocking, so the guard fails closed.",
+            "tell the human; use an event whose harness can apply a block before the requested tool runs.",
+        )
+        status, message = encode_decision(decision)
+        _emit(message)
+        return status
     try:
         raw = sys.stdin.read()
         try:
@@ -263,10 +313,13 @@ def main(argv):
             except PayloadError as e:
                 d = _unreadable(hook, e)
             else:
-                d = port.decide(call)
+                # The deploy rule intentionally handles known non-deploy tools as `other`; an unrecognized tool
+                # instead asks the core to resolve an unmapped action, which is a fail-closed G-FAIL-05.
+                raw_tool = _subst(_jq(data.get("tool_name")))
+                d = port.decide(call, rules={} if not _known_tool(argv[0], raw_tool) else None)
     except Exception as e:  # noqa: BLE001 - anything outside decide() fails closed too
         d = port.internal(e, hook)
-    if d.allowed:
-        return 0
-    _emit(d.message())
-    return 2
+    status, message = encode_decision(d)
+    if message:
+        _emit(message)
+    return status
