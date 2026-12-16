@@ -13,6 +13,7 @@ import stat
 import sys
 from pathlib import Path
 
+from . import asset_resources
 from . import approvals, guards
 from . import artifacts as A
 from .machine import (
@@ -199,7 +200,7 @@ DOMAIN_DSL_SECTION = """## Domain DSL
 
 
 def _render(kind, ident, title):
-    text = (TEMPLATES / "artifacts" / f"{kind}.md").read_text()
+    text = asset_resources.read_text(f"templates/artifacts/{kind}.md", plugin_root=PLUGIN_ROOT)
     return (
         text.replace("NNNN", ident).replace("YYYY-MM-DD", datetime.date.today().isoformat()).replace("<Title>", title)
     )
@@ -509,7 +510,7 @@ REF_PLACEHOLDER = "__ZOUJ_SDLC_REF__"
 
 def rendered_template(rel):
     """The bytes init writes for scaffold file `rel`: the template with the plugin's ref filled in."""
-    data = (TEMPLATES / "scaffold" / rel).read_bytes()
+    data = asset_resources.read_bytes(f"templates/scaffold/{rel}", plugin_root=PLUGIN_ROOT)
     return data.replace(REF_PLACEHOLDER.encode(), f"v{plugin_version()}".encode())
 PROFILES = ("solo", "team")
 # Removed in 0.5.0 (intent 0029): refused by name, with the procedure, wherever a profile is accepted.
@@ -518,7 +519,7 @@ STACKS = ("python", "node", "go")  # the presets in templates/stacks/; --stack t
 
 
 def plugin_version():
-    return json.loads((PLUGIN_ROOT / ".claude-plugin" / "plugin.json").read_text())["version"]
+    return json.loads(asset_resources.read_text(".claude-plugin/plugin.json", plugin_root=PLUGIN_ROOT))["version"]
 
 
 # Scaffold files that, once they exist, belong to the human: the approval proof, the signer and guard lists, Claude

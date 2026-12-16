@@ -50,7 +50,7 @@ referenced shell scripts must continue to launch through `CLAUDE_PLUGIN_ROOT`.
     `tests/test_shell_hooks.py::ShellHooks.test_hooks_json_references_existing_executables`, and
     `tests/test_shell_hooks.py::ShellHooks.test_engine_wrapper_is_dormant_without_aiops`.
   - Covers: R-1, R-2, AC-1.
-- [ ] **S2 — Packaged Runtime Assets**: Add a resource access layer and move/copy the runtime schemas, templates,
+- [x] **S2 — Packaged Runtime Assets**: Add a resource access layer and move/copy the runtime schemas, templates,
   defaults and reference text into the `sdlc_engine` package before switching consumers.
   - Files: `tests/test_packaging.py` (create); `lib/sdlc_engine/asset_resources.py` (create);
     `lib/sdlc_engine/resources/` (create, package data); `lib/sdlc_engine/machine.py`, `cli.py`, `lifecycle.py`,

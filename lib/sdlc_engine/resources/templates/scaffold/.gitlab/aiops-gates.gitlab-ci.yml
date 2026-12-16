@@ -1,0 +1,54 @@
+# Gate audit for GitLab CI (zouj-ai-sdlc 0030): every open gate in .aiops/ must come from a single-file approval
+# commit, approvals must not be stale, and artifacts must validate. Under the team profile (read from the target
+# branch), each approval commit a merge request brings in also needs an approval by a GitLab user in that gate's
+# role (team.roles), given at a head containing it, by someone other than the author and not a token bot.
+#
+# Include it from .gitlab-ci.yml:      include: [{ local: .gitlab/aiops-gates.gitlab-ci.yml }]
+# Under team, add a masked (not protected) CI/CD variable GITLAB_TOKEN: a project access token, Reporter role,
+# `read_api` scope only, with an expiry. Make this pipeline required (Settings > Merge requests > "Pipelines must
+# succeed", with "Skipped pipelines are considered successful" off), and see docs/branch-protection.md for the
+# merge method, the approval settings and the workflow:rules that keep one pipeline per merge request.
+# The job is in every pipeline but a tag's: GitLab's merge check reads the latest pipeline of the source branch,
+# whatever started it, so a pipeline without this job must not exist. Where it can't audit, it fails.
+
+aiops-gates:
+  stage: test
+  image: python:3.12-alpine
+  rules:
+    - if: $CI_COMMIT_TAG
+      when: never
+    - when: on_success
+  variables:
+    GIT_DEPTH: "0"   # the audit needs the target branch and each approval commit's ancestry (GitLab clones 20 commits)
+    ZOUJ_SDLC_REPO: https://github.com/zoujagger/zouj-ai-sdlc.git
+    ZOUJ_SDLC_REF: __ZOUJ_SDLC_REF__   # set by `sdlc init`; prefer a full commit sha, bump deliberately
+  script:
+    - apk add --no-cache git >/dev/null
+    # A fresh directory each job, git without hooks: nothing a runner kept from another job runs here.
+    - ENGINE=$(mktemp -d)
+    - git -c core.hooksPath=/dev/null init -q "$ENGINE"
+    - git -c core.hooksPath=/dev/null -C "$ENGINE" fetch -q --depth 1 "$ZOUJ_SDLC_REPO" "$ZOUJ_SDLC_REF"
+    - git -c core.hooksPath=/dev/null -C "$ENGINE" checkout -q FETCH_HEAD
+    # Trust anchor: the profile and the team roles come from the target branch, never from the change itself.
+    - |
+      case "$CI_PIPELINE_SOURCE" in
+        merge_request_event)
+          git fetch -q origin "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
+          BASE_SHA=$(git rev-parse FETCH_HEAD) ;;
+        push)
+          if [ "$CI_COMMIT_BRANCH" != "$CI_DEFAULT_BRANCH" ]; then
+            echo "aiops-gates: a branch pipeline can't audit approvals (no merge request); the merge check would read it as the merge request's pipeline. Push with a merge request open and workflow:rules that run merge request pipelines instead (docs/branch-protection.md)" >&2
+            exit 1
+          fi
+          BASE_SHA="$CI_COMMIT_BEFORE_SHA" ;;
+        *)
+          echo "aiops-gates: a '$CI_PIPELINE_SOURCE' pipeline can't audit approvals; only a merge request pipeline or a push to $CI_DEFAULT_BRANCH can. Run it from a merge request (docs/branch-protection.md)" >&2
+          exit 1 ;;
+      esac
+      if [ -z "$BASE_SHA" ] || [ "$BASE_SHA" = "0000000000000000000000000000000000000000" ] \
+          || ! git rev-parse -q --verify "${BASE_SHA}^{commit}" >/dev/null; then
+        echo "base commit '${BASE_SHA}' does not resolve; refusing to audit against the change itself" >&2
+        exit 1
+      fi
+      # GITLAB_TOKEN reaches the engine through the environment only; the engine never prints it.
+      python3 -I "$ENGINE/bin/sdlc" validate --all --ci --base "$BASE_SHA"

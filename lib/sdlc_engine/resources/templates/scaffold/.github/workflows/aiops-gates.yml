@@ -1,0 +1,42 @@
+# Gate audit: every open gate in .aiops/ must come from a single-file approval commit, approvals must not be stale,
+# and artifacts must validate. Under the team profile (read from the target branch), each approval commit a pull
+# request brings in also needs an APPROVED review by a GitHub login in that gate's role (team.roles), read with the
+# workflow's token. Make this a required check.
+name: aiops-gates
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: read   # the team audit reads the pull request's reviews
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    env:
+      ZOUJ_SDLC_REPO: https://github.com/zoujagger/zouj-ai-sdlc.git
+      ZOUJ_SDLC_REF: __ZOUJ_SDLC_REF__   # set by `sdlc init`; prefer a full commit sha, bump deliberately
+      # Trust anchor: the profile and the team roles come from the target branch, never from the change itself.
+      BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Fetch the zouj-ai-sdlc engine
+        run: |
+          git init -q "$RUNNER_TEMP/zouj-ai-sdlc"
+          git -C "$RUNNER_TEMP/zouj-ai-sdlc" fetch -q --depth 1 "$ZOUJ_SDLC_REPO" "$ZOUJ_SDLC_REF"
+          git -C "$RUNNER_TEMP/zouj-ai-sdlc" checkout -q FETCH_HEAD
+      - name: Verify the trust anchor
+        run: |
+          if [ -z "$BASE_SHA" ] || ! git rev-parse -q --verify "${BASE_SHA}^{commit}" >/dev/null; then
+            echo "::error::base commit '${BASE_SHA}' does not resolve; refusing to audit against the change itself"
+            exit 1
+          fi
+      - name: Validate artifacts and audit approvals
+        env:
+          GITHUB_TOKEN: ${{ github.token }}   # read-only (permissions above); never printed by the engine
+        run: python3 "$RUNNER_TEMP/zouj-ai-sdlc/bin/sdlc" validate --all --ci --base "$BASE_SHA"

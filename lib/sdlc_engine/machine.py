@@ -19,10 +19,15 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 
 from . import artifacts as A
+from . import asset_resources
 
-PLUGIN_ROOT = Path(__file__).resolve().parents[2]
+_SOURCE_ROOT = Path(__file__).resolve().parents[2]
+_PACKAGE_ROOT = Path(__file__).resolve().parent / "resources"
+PLUGIN_ROOT = Path(os.environ["CLAUDE_PLUGIN_ROOT"]) if os.environ.get("CLAUDE_PLUGIN_ROOT") else (
+    _SOURCE_ROOT if (_SOURCE_ROOT / "defaults").is_dir() else _PACKAGE_ROOT
+)
 KINDS = ("intent", "spec", "plan", "review")
-SCHEMAS = {k: json.loads((PLUGIN_ROOT / "schemas" / f"{k}.json").read_text()) for k in KINDS}
+SCHEMAS = {k: json.loads(asset_resources.read_text(f"schemas/{k}.json")) for k in KINDS}
 STATE_NAMES = {
     0: "CLOSED",
     1: "BRAINSTORMING",

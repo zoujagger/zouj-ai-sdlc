@@ -6,14 +6,15 @@ import re
 import sys
 from pathlib import Path
 
+from . import asset_resources
 from . import cli
 
 EVENTS = ("pre-edit", "pre-bash", "prompt", "session-start", "post-edit")
 
 
 def bootstrap_text():
-    skill = cli.PLUGIN_ROOT / "skills" / "using-zouj-ai-sdlc" / "SKILL.md"
-    return cli.A.parse(skill.read_text()).body.strip()
+    text = asset_resources.read_text("skills/using-zouj-ai-sdlc/SKILL.md", plugin_root=cli.PLUGIN_ROOT)
+    return cli.A.parse(text).body.strip()
 
 
 def _arm_backstop(seconds):
