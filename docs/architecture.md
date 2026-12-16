@@ -40,7 +40,9 @@ lib/sdlc_engine/
                  rules/files.py (guard-files), rules/bash.py (guard-bash), rules/deploy.py (guard-deploy, a linear
                  scanner), rules/tests.py (guard-tests), rules/common.py (what they share); contracts.py the port
                  contracts (0028; ForgeAdapter and Review since 0029), imported by no hook
-  adapters/      one per coding agent: claude_code.py turns the hook JSON into a ToolCall and a Decision into exit 0/2
+  adapters/      one per execution harness: claude_code.py turns Claude Code hook JSON into a ToolCall and a
+                 Decision into its current exit 0/2 response; other harnesses need their own adapter and declared
+                 enforcement capabilities
   forges/        one per forge (0029): github.py GitHubForge, the ForgeAdapter the team audit reads reviews through
                  (stdlib urllib, https only, bounded, fails closed); gitlab.py GitLabForge (0030), merge request
                  approvals with each approval's head derived from the versions; `forges.select` picks one
@@ -65,12 +67,21 @@ flowchart LR
   content, the roots, home and PATH directories), never on a harness payload: no module under `core/` reads
   `tool_input`, a `CLAUDE_*` variable or the environment (a test checks it). Supporting another coding agent means
   another adapter, not another copy of the rules (intent 0024).
-- **The contracts** (0028). `core/contracts.py` writes down, as `typing.Protocol` classes checked structurally, what
-  an implementation provides: `AgentAdapter` (`HOOKS`, `to_call`, `main`: `adapters/claude_code.py` conforms),
+- **The boundaries.** The Governance Core decides; a Harness Adapter translates execution-client events and its
+  response protocol; personas and roles in `agents/` provide instructions; provider/runtime adapters select model
+  backends or orchestration. These are separate concerns. `HarnessAdapter` applies to tool/guard evaluation in
+  `adapters/`. The `cli.py` prompt, session-start, post-edit, stop, approval and setup hooks remain a separate,
+  Claude-facing hook surface in this scope; its CLI cleanup is sequenced for intent 0032.
+- **The contracts** (0028, renamed in 0031). `core/contracts.py` writes down, as `typing.Protocol` classes checked
+  structurally, what an implementation provides: `HarnessAdapter` (`HOOKS`, `CAPABILITIES`, `to_call`, `main`:
+  `adapters/claude_code.py` conforms), and the temporary `AgentAdapter` = `HarnessAdapter` compatibility alias,
   `ForgeAdapter` (`trust`, `reviews`, `pulls_for`, with a `Review` tuple: what the CI audit reads under `team`, 0029;
   `forges/github.py`'s `GitHubForge` and, since 0030, `forges/gitlab.py`'s `GitLabForge` conform, with stdlib
   `urllib`, chosen by `forges.select` and imported only by `sdlc validate --ci` when a team audit needs a review) and `AuditSink` (`record(call, decision)`: no implementation yet). They add no behavior, and no hook imports
-  them (`typing` costs about 8 ms per process); `core.decide` stays the only entry point.
+  them (`typing` costs about 8 ms per process); `core.decide` stays the only entry point. The Claude adapter declares
+  capabilities per event (`blocking` for its native PreToolUse callbacks); future integrations must distinguish
+  native synchronous blocking from sandboxed execution and passive guidance. Missing/unknown capability data never
+  implies a block guarantee. The alias is temporary; removal needs a later approved intent.
 - **Fail closed at every layer.** A rule's list or path failure is `G-FAIL-06`/`G-FAIL-05`, anything a rule raises is
   `G-FAIL-05`, bad hook JSON is `G-FAIL-02`, and the shell adapter blocks on every status but 0 and 2 (`G-FAIL-04`)
   and on TERM, INT and HUP (`G-FAIL-05`). An exit 2 from python itself (its own usage error, say) passes through

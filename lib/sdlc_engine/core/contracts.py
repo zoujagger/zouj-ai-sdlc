@@ -5,30 +5,41 @@ They describe what exists today and add no behavior; `core.port.decide(ToolCall)
 entry point. **No hook path imports this module**: `typing` costs about 8 ms per process (tests/test_core.py
 `Contracts.test_hook_path_imports`).
 
-  AgentAdapter  a coding agent's hook protocol, turned into ToolCalls and back (`adapters/claude_code.py`).
+  HarnessAdapter  a coding harness's hook protocol, turned into ToolCalls and back (`adapters/claude_code.py`).
+  AgentAdapter   temporary compatibility alias for HarnessAdapter (0031; removal needs a later intent).
   ForgeAdapter  what the CI audit reads from the forge (0029): the target branch's config and roles, a change's
                 reviews and the changes a commit belongs to (`forges/github.py`, `forges/gitlab.py` since 0030).
   Review        one review of a change, as a ForgeAdapter returns it.
   AuditSink     where a decision record would go (no implementation yet).
 """
 
-from typing import Any, Mapping, NamedTuple, Optional, Protocol, Sequence, Tuple, runtime_checkable
+from typing import Any, Literal, Mapping, NamedTuple, Optional, Protocol, Sequence, Tuple, runtime_checkable
 
 from .model import Decision, ToolCall
 
 
 @runtime_checkable
-class AgentAdapter(Protocol):
-    """A coding agent's adapter, run by its hook scripts: it turns the agent's payload into a ToolCall, asks the
-    port, and turns the Decision into what the agent reads (for Claude Code, exit 0 or exit 2 and a message)."""
+class HarnessAdapter(Protocol):
+    """A coding harness's adapter: it normalizes a harness event into a ToolCall, asks the deterministic port, and
+    encodes the Decision for that harness. Enforcement capability and wire behavior are harness-specific; this
+    contract does not imply that every harness can block execution."""
 
-    HOOKS: Mapping[str, Any]  # the hook name, as the shell adapter passes it → the guard it runs
+    HOOKS: Mapping[str, Any]  # harness event name → the guard it runs
+    CAPABILITIES: Mapping[str, "EnforcementMode"]  # event name → declared enforcement mode
 
     def to_call(self, name: str, data: Mapping[str, Any], raw: str, env: Mapping[str, str]) -> ToolCall:
         """The normalized ToolCall for hook `name`, from the parsed payload, its raw text and the environment."""
 
     def main(self, argv: Sequence[str]) -> int:
-        """The hook process: read the payload, decide, write the result; the exit status the agent reads."""
+        """The harness entry point: read/normalize an event, decide, encode the response; return its process status."""
+
+
+# 0031 compatibility window: downstream users of the old name continue to refer to the same Protocol.
+# Removal is deferred to a separately approved cleanup intent.
+AgentAdapter = HarnessAdapter
+
+# Declarative only: a value describes the harness's native event behavior; it cannot provide enforcement itself.
+EnforcementMode = Literal["blocking", "sandboxed", "passive"]
 
 
 class Review(NamedTuple):

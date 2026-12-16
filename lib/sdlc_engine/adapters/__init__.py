@@ -1,2 +1,6 @@
-"""Harness adapters: each turns one coding agent's hook payload into a core.model.ToolCall and a Decision into that
-harness's answer (0022). Claude Code's is claude_code.py."""
+"""Harness adapters normalize harness events into core.model.ToolCall values and encode Decisions for their harness.
+
+The structural `HarnessAdapter` contract and temporary `AgentAdapter` alias live in
+`sdlc_engine.core.contracts`. This package intentionally does not import them: guard hooks must not load `typing`.
+Claude Code's adapter is `claude_code.py`.
+"""

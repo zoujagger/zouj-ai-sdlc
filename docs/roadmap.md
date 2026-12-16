@@ -97,15 +97,27 @@ guard-gap backlog.
   runs before the human has read it. Detection reads files only and runs nothing, and a Makefile the human has
   edited is never changed.
 
-### Next: the ports (planned after 0.4.4, agreed with zoujagger on 2026-12-12)
-0.4.4 wrote down the governance core's port contracts (`lib/sdlc_engine/core/contracts.py`). Each item below is a
-later intent that implements one; none is numbered yet, since intents take their number when they start.
+### Harness and distribution sequence (agreed with zoujagger on 2026-12-16)
+The governance core has one deterministic `ToolCall` → `Decision` port. Harness adapters translate client events and
+responses around it; personas in `agents/` and provider/runtime adapters remain separate concerns. Work is split into
+three sequential intents so the contract and adapter boundary are settled before installation surfaces expand:
+- **0031, HarnessAdapter contract and multi-agent readiness.** Define the structural `HarnessAdapter` contract,
+  declare per-event enforcement capabilities, and preserve the `AgentAdapter` compatibility alias. Claude Code is
+  the only implemented harness today; other clients must not be described as blocking unless their native event
+  lifecycle proves it.
+- **0032, CLI surface cleanup and standalone distribution.** Rationalize the CLI surface and prepare standalone
+  distribution after the harness contract is established.
+- **0033, canonical `AGENTS.md` and `bind`/`unbind`.** Define and manage the canonical project-level agent guidance
+  after the CLI/distribution work.
+
+These sequence items do not implement additional harnesses. The later adapter candidates remain:
 - ~~**A second forge: GitLab CI.**~~ Done in 0.5.1 ([ADR 0007](adr/0007-gitlab-approvals.md)):
   `GitLabForge`, a second `ForgeAdapter`, reads merge request approvals on GitLab.com and self-managed GitLab, `forges.select` picks the forge,
   and the opt-in `gitlab` part ships the pipeline. The contract kept its signatures; GitLab's approval head is
   derived from the merge request's versions.
-- **More coding agents: Gemini CLI and Codex CLI.** One `AgentAdapter` per agent, turning its hook payload into a
-  `ToolCall`, so the rules stay one copy (see Phase 4's item 13 on asking users first).
+- **More harnesses: Gemini CLI, Codex CLI and OpenCode.** Each needs a `HarnessAdapter` that maps events to the same
+  `ToolCall` model and declares its real enforcement mode. Implement only after user demand and the Phase 4 review;
+  Codex's project guidance is handled by intent 0033.
 - **A decision audit log.** An `AuditSink` that appends each decision to `.git/aiops-audit.jsonl`, outside the work
   tree, with no change to what is decided.
 
