@@ -281,6 +281,22 @@ def main(argv):
         _emit_bytes(message)
         return status
     hook = HOOKS.get(argv[0] if argv else "", "zouj-ai-sdlc")
+    if argv and argv[0] in HOOKS:
+        from . import blocking_capable
+
+        capable = blocking_capable(CAPABILITIES, argv[0])
+    else:
+        capable = True
+    if not capable:
+        decision = Decision.block(
+            "G-FAIL-05",
+            hook,
+            f"the harness event '{argv[0]}' does not declare native synchronous blocking, so the guard fails closed.",
+            "tell the human; use an event whose harness can apply a block before the requested tool runs.",
+        )
+        status, message = encode_decision(decision)
+        _emit(message)
+        return status
     try:
         raw = sys.stdin.read()
         try:

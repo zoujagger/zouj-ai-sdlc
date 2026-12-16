@@ -22,7 +22,9 @@ from .model import Decision, ToolCall
 class HarnessAdapter(Protocol):
     """A coding harness's adapter: it normalizes a harness event into a ToolCall, asks the deterministic port, and
     encodes the Decision for that harness. Enforcement capability and wire behavior are harness-specific; this
-    contract does not imply that every harness can block execution."""
+    contract does not imply that every harness can block execution. Before promising required synchronous blocking,
+    an adapter must use `adapters.blocking_capable(CAPABILITIES, event)`: absent, malformed, unknown, sandboxed or
+    passive capability values return false and must fail closed."""
 
     HOOKS: Mapping[str, Any]  # harness event name → the guard it runs
     CAPABILITIES: Mapping[str, "EnforcementMode"]  # event name → declared enforcement mode

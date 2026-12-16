@@ -26,6 +26,24 @@ class HarnessAdapterDocs(unittest.TestCase):
         self.assertIn("bind", roadmap)
         self.assertIn("unbind", roadmap)
 
+    def test_approved_plan_test_targets_are_traceable(self):
+        plan = (ROOT / ".aiops" / "0031-harness-adapter-contract-multi-agent-readiness" / "plan.md").read_text()
+        targets = (
+            ("tests/test_core.py", "test_harness_adapter_alias_and_conformance"),
+            ("tests/test_core.py", "test_hook_path_imports"),
+            ("tests/test_core.py", "test_tool_mapping_and_unknown_tool"),
+            ("tests/test_core.py", "test_capability_modes_fail_closed"),
+            ("tests/test_core.py", "test_corpus_through_the_adapter"),
+            ("tests/test_core_parity.py", "test_corpus_matches"),
+            ("tests/test_docs.py", "test_harness_adapter_boundary_and_sequence"),
+        )
+        for path, name in targets:
+            with self.subTest(path=path, test=name):
+                # The approved plan names the parity file without a method; all other proof tests are named directly.
+                self.assertIn(path if path.endswith("test_core_parity.py") else f"{path}::", plan)
+                source = (ROOT / path).read_text()
+                self.assertRegex(source, rf"(?m)^\s+def {name}\(")
+
 
 if __name__ == "__main__":
     unittest.main()
