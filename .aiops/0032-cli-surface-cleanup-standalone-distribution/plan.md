@@ -32,7 +32,7 @@ Runtime data currently lives in top-level `schemas/`, `templates/`, and `default
 referenced shell scripts must continue to launch through `CLAUDE_PLUGIN_ROOT`.
 
 ## Steps
-- [ ] **S1 — CLI & Hook Dispatch Separation**: Lock the current public command inventory and plugin hook entry points,
+- [x] **S1 — CLI & Hook Dispatch Separation**: Lock the current public command inventory and plugin hook entry points,
   then extract state-engine hook handlers to `cli_hooks.py`.
   - Files: `tests/test_cli.py` (modify); `tests/test_shell_hooks.py` (modify); `lib/sdlc_engine/cli_hooks.py`
     (create); `lib/sdlc_engine/cli.py` (modify); `hooks/engine.sh` and `hooks/hooks.json` (modify only if required to
