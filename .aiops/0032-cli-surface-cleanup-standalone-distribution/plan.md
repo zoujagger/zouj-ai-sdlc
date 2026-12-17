@@ -122,7 +122,7 @@ referenced shell scripts must continue to launch through `CLAUDE_PLUGIN_ROOT`.
     `scripts/cold-start.py --runs 20`; require the Claude adapter median `< 25 ms`. If performance regresses, fix the
     import/resource boundary before continuing.
   - Covers: R-5, AC-4, AC-5.
-- [ ] **S6 — Documentation & Surface Reference**: Pin the help/install wording in a failing documentation test,
+- [x] **S6 — Documentation & Surface Reference**: Pin the help/install wording in a failing documentation test,
   then update the command and distribution references.
   - Files: `tests/test_docs.py` (modify); `README.md`, `COMMANDS-QUICK-REF.md`, `docs/install.md`, and
     `docs/adoption.md` (modify); `.claude-plugin/` docs/metadata only if a packaging reference requires correction.

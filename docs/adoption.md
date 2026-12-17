@@ -4,6 +4,11 @@ The playbook's advice is to start small: pick one play, run it by hand, then cod
 page is that advice for zouj-ai-sdlc. Each step works without the next one, and every step from 1 up runs the same
 workflow with a human at every gate. There is no step without the gates.
 
+The native Claude Code plugin provides the hooks and skills. For terminal-only use after a tagged PyPI release,
+install the standalone CLI with a pinned version: `uvx --from zouj-ai-sdlc==X.Y.Z sdlc` or
+`pipx install zouj-ai-sdlc==X.Y.Z`. These invoke the same 21-command public CLI; Claude hook events stay under the
+internal `sdlc hook <event>` namespace.
+
 | Step | You get | You do | Move up when |
 |---|---|---|---|
 | 0 Plugin only | The safety guards in every repo: secret reads and writes, force-push, history rewrites, production deploys, your toolchain | Install the plugin ([README](../README.md#quick-start)). No repo is changed | You want the workflow in a repo |
