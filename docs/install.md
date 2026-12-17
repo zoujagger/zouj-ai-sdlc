@@ -18,6 +18,13 @@ pipx install zouj-ai-sdlc==X.Y.Z
 Both install frontends run the `sdlc` console entry point and need no source checkout. PyPI upload is a release-tag
 action; it is not part of this implementation. The public CLI commands retain their existing flags and exit codes.
 
+### Bind repository guidance
+Run `sdlc bind <harness> [--dry-run]` to create or refresh guidance, or `sdlc unbind <harness>` to remove one
+binding. The supported ids are `claude`, `codex`, `gemini`, and `opencode`: Claude, Codex, and OpenCode use
+`AGENTS.md`; Gemini uses `GEMINI.md`. Bind preserves user-owned text outside its managed region, and `--dry-run`
+prints a preview without writing. Claude tool blocking comes from native hooks only when installed and enabled.
+Codex, Gemini, and OpenCode bindings provide advisory guidance and never synchronously block tool execution.
+
 > **Official sources only:** the repository `github.com/zoujagger/zouj-ai-sdlc` and the marketplace/plugin id
 > `zouj-ai-sdlc@zouj`. Copies elsewhere aren't reviewed.
 >

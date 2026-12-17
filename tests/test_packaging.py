@@ -14,6 +14,31 @@ from helpers import ROOT  # noqa: F401; adds the source package to sys.path for 
 
 
 class PackageResources(unittest.TestCase):
+    def test_binding_templates_are_packaged(self):
+        from sdlc_engine import asset_resources
+
+        agents = asset_resources.read_text("templates/bindings/agents.md")
+        gemini = asset_resources.read_text("templates/bindings/gemini.md")
+        self.assertIn("{{HARNESS_GUIDANCE}}", agents)
+        self.assertIn("{{HARNESS_GUIDANCE}}", gemini)
+
+    def test_binding_profiles_declare_truthful_capabilities(self):
+        import json
+
+        from sdlc_engine import asset_resources
+        from sdlc_engine.adapters import claude_code
+
+        profiles = json.loads(asset_resources.read_text("defaults/harness-profiles.json"))
+        self.assertEqual(set(profiles), {"claude", "codex", "gemini", "opencode"})
+        self.assertEqual(set(claude_code.CAPABILITIES.values()), {"blocking"})
+        self.assertIn("installed", profiles["claude"]["guidance"].lower())
+        self.assertIn("enabled", profiles["claude"]["guidance"].lower())
+        for harness in ("codex", "gemini", "opencode"):
+            with self.subTest(harness=harness):
+                self.assertEqual(profiles[harness]["capability"], "passive")
+                self.assertIn("advisory", profiles[harness]["guidance"].lower())
+                self.assertIn("does not synchronously block", profiles[harness]["guidance"].lower())
+
     def test_runtime_assets_use_package_traversables(self):
         from sdlc_engine import asset_resources
 
@@ -195,6 +220,9 @@ class PackageBuild(unittest.TestCase):
             "sdlc_engine/resources/templates/artifacts/spec.md",
             "sdlc_engine/resources/defaults/secret-paths",
             "sdlc_engine/resources/.claude-plugin/plugin.json",
+            "sdlc_engine/resources/templates/bindings/agents.md",
+            "sdlc_engine/resources/templates/bindings/gemini.md",
+            "sdlc_engine/resources/defaults/harness-profiles.json",
         }
         import tarfile
         import zipfile
@@ -270,6 +298,47 @@ class PackageBuild(unittest.TestCase):
             )
             result = subprocess.run([str(python), "-I", "-c", code], cwd=tmp, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_installed_binding_resources_and_profiles_without_checkout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            python = self._installed_wheel(root)
+            repo = root / "consumer"
+            repo.mkdir()
+            code = (
+                "import json; from sdlc_engine import asset_resources; "
+                "profiles=json.loads(asset_resources.read_text('defaults/harness-profiles.json')); "
+                "assert profiles['codex']['capability']=='passive'; "
+                "assert 'advisory' in profiles['codex']['guidance']; "
+                "from sdlc_engine import cli; assert cli.main(['bind','codex'])==0"
+            )
+            result = subprocess.run([str(python), "-I", "-c", code], cwd=repo, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("### Harness: codex", (repo / "AGENTS.md").read_text())
+            self.assertFalse((repo.parent / "lib").exists())
+
+    def test_installed_binding_preserves_claude_plugin_root_compatibility(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            python = self._installed_wheel(root)
+            plugin = root / "plugin-root"
+            (plugin / "schemas").mkdir(parents=True)
+            (plugin / "defaults").mkdir()
+            (plugin / "templates" / "bindings").mkdir(parents=True)
+            for schema in (ROOT / "lib" / "sdlc_engine" / "resources" / "schemas").glob("*.json"):
+                shutil.copy2(schema, plugin / "schemas" / schema.name)
+            (plugin / "defaults" / "harness-profiles.json").write_text(
+                '{"codex":{"capability":"passive","target":"AGENTS.md",'
+                '"template":"templates/bindings/agents.md","guidance":"Plugin override: advisory only."}}\n'
+            )
+            (plugin / "templates" / "bindings" / "agents.md").write_text("{{HARNESS_GUIDANCE}}\n")
+            repo = root / "consumer"
+            repo.mkdir()
+            code = "from sdlc_engine import cli; assert cli.main(['bind','codex'])==0"
+            env = dict(os.environ, CLAUDE_PLUGIN_ROOT=str(plugin))
+            result = subprocess.run([str(python), "-I", "-c", code], cwd=repo, env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("Plugin override: advisory only.", (repo / "AGENTS.md").read_text())
 
 
 if __name__ == "__main__":

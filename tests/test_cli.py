@@ -23,7 +23,7 @@ class CliSurface(unittest.TestCase):
         expected = {
             "status", "next", "new", "draft", "use", "validate", "approve", "close", "lock", "unlock",
             "legacy-approvals", "init", "doctor", "setup", "feedback", "why", "where", "list-installed",
-            "repair", "upgrade", "uninstall",
+            "repair", "upgrade", "uninstall", "bind", "unbind",
         }
         self.assertEqual(set(cli.COMMANDS), expected)
         out = io.StringIO()
@@ -35,6 +35,28 @@ class CliSurface(unittest.TestCase):
         with contextlib.redirect_stderr(err):
             self.assertEqual(cli.main(["not-a-command"]), 1)
         self.assertIn("unknown command", err.getvalue())
+
+    def test_bind_command_argument_and_exit_contracts(self):
+        import sys
+
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+        from sdlc_engine import cli
+
+        self.assertIn("bind", cli.COMMANDS)
+        self.assertEqual(cli.main(["bind", "unknown"]), 1)
+        self.assertEqual(cli.main(["bind", "claude", "--bad"]), 1)
+        self.assertEqual(cli.main(["bind", "claude", "--dry-run", "--dry-run"]), 1)
+
+    def test_unbind_command_argument_and_exit_contracts(self):
+        import sys
+
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+        from sdlc_engine import cli
+
+        self.assertIn("unbind", cli.COMMANDS)
+        self.assertEqual(cli.main(["unbind"]), 1)
+        self.assertEqual(cli.main(["unbind", "unknown"]), 1)
+        self.assertEqual(cli.main(["unbind", "claude", "--dry-run"]), 1)
 
 
 class CliHooks(unittest.TestCase):

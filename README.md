@@ -161,6 +161,13 @@ publication happens on a release tag, not during development of this change.
 
 Changing a profile later is a run in your own terminal: `sdlc setup --profile solo|team`.
 
+### Bind repository guidance to a harness
+Use `sdlc bind <harness> [--dry-run]` or `sdlc unbind <harness>` for `claude`, `codex`, `gemini`, or `opencode`.
+Claude, Codex, and OpenCode guidance is written to `AGENTS.md`; Gemini guidance is written to `GEMINI.md`. Bind is
+repeatable, and `--dry-run` previews changes without writing. Unbind removes only the selected managed guidance.
+Only Claude has native synchronous blocking, and only when its plugin hooks are installed and enabled. Codex,
+Gemini, and OpenCode guidance is advisory; it does not block tool execution.
+
 **Just looking?** Try it in a throwaway repo:
 `mkdir /tmp/sdlc-try && cd /tmp/sdlc-try && git init -q && git commit -q --allow-empty -m init`, start `claude` there
 and type `/zouj-ai-sdlc:setup solo`. Commit the scaffold with the command the reply gives
