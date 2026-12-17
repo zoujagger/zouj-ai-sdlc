@@ -86,7 +86,7 @@ referenced shell scripts must continue to launch through `CLAUDE_PLUGIN_ROOT`.
     `tests/test_cli.py::SetupCommand.test_worktree_redirect_is_refused`, and
     `tests/test_engine.py::States.test_walks_the_five_states`.
   - Covers: R-4, AC-3.
-- [ ] **S4 — PEP 621 / PEP 517 Packaging & Reproducible Build**: Declare the project package and console entry point,
+- [x] **S4 — PEP 621 / PEP 517 Packaging & Reproducible Build**: Declare the project package and console entry point,
   then prove its source and wheel artifacts can be rebuilt and run outside the checkout.
   - Files: `tests/test_packaging.py` (modify); `pyproject.toml` (create); `MANIFEST.in` or equivalent explicit source
     inclusion (create only if needed); `lib/sdlc_engine/` package/resource layout (modify); `Makefile` and

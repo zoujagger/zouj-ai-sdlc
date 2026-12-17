@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools==83.0.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "zouj-ai-sdlc"
+version = "0.5.1"
+description = "Deterministic AI SDLC governance engine with a native Claude Code integration"
+readme = "README.md"
+requires-python = ">=3.9"
+license = "AGPL-3.0-or-later"
+authors = [{ name = "zoujagger" }]
+dependencies = []
+
+[project.scripts]
+sdlc = "sdlc_engine.cli:main"
+
+[tool.setuptools]
+package-dir = { "" = "lib" }
+include-package-data = true
+
+[tool.setuptools.packages.find]
+where = ["lib"]
+include = ["sdlc_engine*"]
+namespaces = false
+
+[tool.setuptools.package-data]
+sdlc_engine = ["resources/**/*", "resources/**/.*", "resources/**/.*/**/*"]
