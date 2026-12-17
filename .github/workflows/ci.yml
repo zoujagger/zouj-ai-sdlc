@@ -25,7 +25,7 @@ jobs:
       - name: Install linters and Claude Code (pinned)
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
-          pip install -q ruff==0.6.9
+          pip install -q ruff==0.6.9 build==1.5.1
           npm install -g @anthropic-ai/claude-code@2.1.314
       - name: make check
         run: make check

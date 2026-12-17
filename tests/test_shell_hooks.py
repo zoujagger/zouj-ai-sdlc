@@ -799,6 +799,27 @@ class ShellHooks(RepoCase):
                     self.assertTrue(os.access(path, os.X_OK), path)
                     self.assertNotIn("bin/sdlc", h["command"], "engine hooks go through hooks/engine.sh")
 
+    def test_hook_manifest_and_engine_dispatch_compatibility(self):
+        cfg = json.loads((HOOKS / "hooks.json").read_text())
+        commands = [
+            h["command"]
+            for groups in cfg["hooks"].values()
+            for group in groups
+            for h in group["hooks"]
+        ]
+        self.assertTrue(any("engine.sh" in command and "session-start" in command for command in commands))
+        self.assertTrue(any("engine.sh" in command and "prompt" in command for command in commands))
+        for script in (
+            "guard-read.sh", "guard-files.sh", "guard-tests.sh", "guard-bash.sh", "guard-deploy.sh",
+            "post-edit-format.sh", "stop-verify.sh",
+        ):
+            self.assertTrue(any(script in command for command in commands), script)
+            self.assertTrue(os.access(HOOKS / script, os.X_OK), script)
+        engine = (HOOKS / "engine.sh").read_text()
+        self.assertIn('"$plugin/bin/sdlc" hook "$event"', engine)
+        for event in ("pre-edit", "pre-bash", "prompt", "session-start", "post-edit"):
+            self.assertIn(event, engine)
+
 
 class Ids(RepoCase):
     """Every bash hook block carries a registered rule id, a Procedure and the `sdlc why` pointer (0004 S3)."""

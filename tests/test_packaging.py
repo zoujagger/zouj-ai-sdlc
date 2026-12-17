@@ -1,0 +1,276 @@
+"""Standalone package resource and installation contracts for intent 0032."""
+
+import unittest
+import shutil
+import subprocess
+import sys
+import tempfile
+import hashlib
+import os
+import venv
+from pathlib import Path
+
+from helpers import ROOT  # noqa: F401; adds the source package to sys.path for repository-level tests
+
+
+class PackageResources(unittest.TestCase):
+    def test_runtime_assets_use_package_traversables(self):
+        from sdlc_engine import asset_resources
+
+        names = (
+            "schemas/spec.json",
+            "templates/artifacts/spec.md",
+            "defaults/secret-paths",
+            "defaults/rules",
+            "templates/scaffold/CLAUDE.md",
+            "skills/using-zouj-ai-sdlc/SKILL.md",
+            "hooks/engine.sh",
+            ".claude-plugin/plugin.json",
+            "bin/sdlc",
+        )
+        for name in names:
+            with self.subTest(asset=name):
+                self.assertEqual(asset_resources.read_bytes(name), (ROOT / name).read_bytes())
+        self.assertIn('"kind": "spec"', asset_resources.read_text("schemas/spec.json"))
+        self.assertIn("# Spec:", asset_resources.read_text("templates/artifacts/spec.md"))
+        self.assertIn("*.pem", asset_resources.read_text("defaults/secret-paths"))
+        self.assertIn("##", asset_resources.read_text("skills/using-zouj-ai-sdlc/SKILL.md"))
+
+    def test_required_package_asset_missing_fails_closed(self):
+        from sdlc_engine import asset_resources
+
+        with self.assertRaises(FileNotFoundError):
+            asset_resources.read_text("defaults/required-list-that-does-not-exist")
+
+    def test_cli_and_machine_resources_do_not_require_source_tree(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            package = Path(tmp) / "sdlc_engine"
+            shutil.copytree(ROOT / "lib" / "sdlc_engine", package)
+            code = (
+                "import sys; sys.path.insert(0, sys.argv[1]); "
+                "from sdlc_engine import machine, cli, rules; "
+                "assert machine.SCHEMAS['spec']['kind'] == 'spec'; "
+                "assert '# Spec:' in cli._render('spec', '0001', 'Test'); "
+                "assert 'G-FAIL-05' in rules.load()"
+            )
+            result = subprocess.run(
+                [sys.executable, "-I", "-c", code, tmp],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_cli_uses_cwd_git_toplevel(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            temp = Path(tmp)
+            source = temp / "source"
+            worktree = temp / "worktree"
+            decoy = temp / "decoy"
+            source.mkdir()
+            subprocess.run(["git", "init", "-q", "-b", "main", str(source)], check=True)
+            subprocess.run(["git", "-C", str(source), "config", "user.name", "Test"], check=True)
+            subprocess.run(["git", "-C", str(source), "config", "user.email", "test@example.com"], check=True)
+            (source / "README.md").write_text("x\n")
+            subprocess.run(["git", "-C", str(source), "add", "README.md"], check=True)
+            subprocess.run(["git", "-C", str(source), "commit", "-qm", "init"], check=True)
+            subprocess.run(
+                ["git", "-C", str(source), "worktree", "add", "-q", "-b", "worktree-test", str(worktree)],
+                check=True,
+            )
+            nested = worktree / "nested" / "working"
+            nested.mkdir(parents=True)
+            decoy.mkdir()
+            subprocess.run(["git", "init", "-q", str(decoy)], check=True)
+            code = (
+                "import sys; sys.path.insert(0, sys.argv[1]); "
+                "from sdlc_engine.machine import project_root; print(project_root())"
+            )
+            env = dict(__import__("os").environ, CLAUDE_PROJECT_DIR=str(decoy))
+            result = subprocess.run(
+                [sys.executable, "-I", "-c", code, str(ROOT / "lib")],
+                cwd=nested,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(Path(result.stdout.strip()), worktree)
+
+            non_git = temp / "not-a-repository"
+            non_git.mkdir()
+            result = subprocess.run(
+                [sys.executable, "-I", "-c", code, str(ROOT / "lib")],
+                cwd=non_git,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(Path(result.stdout.strip()), non_git)
+
+    def test_claude_hook_keeps_session_project(self):
+        from unittest.mock import patch
+
+        from sdlc_engine import cli, cli_hooks
+
+        event_root = Path("/event-repository")
+        with patch.dict("os.environ", {"CLAUDE_PROJECT_DIR": "/session-repository"}), patch.object(
+            cli, "project_root", return_value=event_root
+        ) as project_root, patch.object(cli, "initialized", return_value=False), patch.object(cli, "out") as output:
+            self.assertEqual(cli_hooks.hook_session_start({"cwd": "/event-repository/nested"}), 0)
+        project_root.assert_called_once_with("/event-repository/nested")
+        self.assertIn("not initialized", output.call_args.args[0])
+
+
+class PackageBuild(unittest.TestCase):
+    _tmp = None
+    _artifacts = None
+
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls._work = Path(cls._tmp.name)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+
+    @classmethod
+    def _copy_source(cls, destination):
+        if destination.exists():
+            shutil.rmtree(destination)
+        destination.mkdir()
+        for name in ("pyproject.toml", "MANIFEST.in", "README.md", "LICENSE"):
+            source = ROOT / name
+            if source.is_file():
+                shutil.copy2(source, destination / name)
+        shutil.copytree(ROOT / "lib", destination / "lib")
+        (destination / "scripts").mkdir()
+        shutil.copy2(ROOT / "scripts" / "build-package.py", destination / "scripts" / "build-package.py")
+
+    @classmethod
+    def _build_twice(cls):
+        if cls._artifacts is not None:
+            return cls._artifacts
+        outputs = []
+        hashes = []
+        for number in (1, 2):
+            source = cls._work / f"source-{number}"
+            output = cls._work / f"dist-{number}"
+            cls._copy_source(source)
+            for path in sorted(source.rglob("*"), reverse=True) + [source]:
+                os.utime(path, (1700000000, 1700000000))
+            if output.exists():
+                shutil.rmtree(output)
+            output.mkdir()
+            env = dict(os.environ, SOURCE_DATE_EPOCH="1700000000", PYTHONHASHSEED="0", TZ="UTC")
+            result = subprocess.run(
+                [sys.executable, str(source / "scripts" / "build-package.py"), "--sdist", "--wheel", "--outdir", str(output), str(source)],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            if result.returncode:
+                raise AssertionError(f"isolated package build failed:\n{result.stdout}\n{result.stderr}")
+            artifacts = sorted(output.iterdir())
+            outputs.append(artifacts)
+            hashes.append({p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in artifacts})
+        cls._artifacts = (outputs[0], hashes)
+        return cls._artifacts
+
+    def test_pep621_metadata_and_console_entry_point(self):
+        text = (ROOT / "pyproject.toml").read_text()
+        self.assertRegex(text, r'(?m)^requires-python\s*=\s*">=3\.9"\s*$')
+        self.assertRegex(text, r"(?m)^dependencies\s*=\s*\[\]\s*$")
+        self.assertRegex(text, r'(?m)^sdlc\s*=\s*"sdlc_engine\.cli:main"\s*$')
+        self.assertIn("[build-system]", text)
+        self.assertIn("[tool.setuptools.package-data]", text)
+
+    def test_sdist_and_wheel_repeat_build_hashes(self):
+        artifacts, hashes = self._build_twice()
+        self.assertEqual(hashes[0], hashes[1])
+        self.assertEqual({".whl", ".tar.gz"}, {".tar.gz" if path.name.endswith(".tar.gz") else path.suffix for path in artifacts})
+        required = {
+            "sdlc_engine/resources/schemas/spec.json",
+            "sdlc_engine/resources/templates/artifacts/spec.md",
+            "sdlc_engine/resources/defaults/secret-paths",
+            "sdlc_engine/resources/.claude-plugin/plugin.json",
+        }
+        import tarfile
+        import zipfile
+
+        for artifact in artifacts:
+            if artifact.name.endswith(".whl"):
+                with zipfile.ZipFile(artifact) as archive:
+                    names = set(archive.namelist())
+                expected = required
+            else:
+                with tarfile.open(artifact, "r:gz") as archive:
+                    names = {"/".join(Path(member.name).parts[1:]) for member in archive.getmembers()}
+                expected = {"lib/" + name for name in required}
+            self.assertTrue(expected.issubset(names), f"{artifact.name} misses {expected - names}")
+
+    def test_clean_installs_run_without_checkout(self):
+        artifacts, _hashes = self._build_twice()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "consumer"
+            repo.mkdir()
+            (repo / ".aiops").mkdir()
+            for number, artifact in enumerate(artifacts):
+                environment = root / f"venv-{number}"
+                venv.EnvBuilder(with_pip=True).create(environment)
+                executable = environment / ("Scripts/sdlc.exe" if os.name == "nt" else "bin/sdlc")
+                pip = environment / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+                command = [str(pip), "-m", "pip", "install", "--no-deps"]
+                command.append(str(artifact))
+                installed = subprocess.run(command, cwd=repo, capture_output=True, text=True)
+                self.assertEqual(installed.returncode, 0, installed.stdout + installed.stderr)
+                for args, expected in ((["--help"], "usage: sdlc"), (["status"], "No intents yet")):
+                    result = subprocess.run([str(executable), *args], cwd=repo, capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn(expected, result.stdout)
+
+    def _installed_wheel(self, root):
+        artifacts, _hashes = self._build_twice()
+        wheel = next(path for path in artifacts if path.suffix == ".whl")
+        environment = root / "hook-venv"
+        venv.EnvBuilder(with_pip=True).create(environment)
+        python = environment / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+        installed = subprocess.run(
+            [str(python), "-m", "pip", "install", "--no-deps", str(wheel)],
+            cwd=root,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(installed.returncode, 0, installed.stdout + installed.stderr)
+        return python
+
+    def test_installed_hook_import_does_not_load_typing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            python = self._installed_wheel(Path(tmp))
+            result = subprocess.run(
+                [str(python), "-I", "-c", "import sys; from sdlc_engine.adapters import claude_code; assert 'typing' not in sys.modules"],
+                cwd=tmp,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_installed_adapter_retains_capability_fail_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            python = self._installed_wheel(Path(tmp))
+            code = (
+                "from sdlc_engine.adapters import blocking_capable; "
+                "assert blocking_capable({'read': 'blocking'}, 'read'); "
+                "assert not blocking_capable({}, 'read'); "
+                "assert not blocking_capable({'read': 'unknown'}, 'read'); "
+                "assert not blocking_capable({'read': 'passive'}, 'read'); "
+                "assert not blocking_capable({'bash': 'blocking'}, 'read')"
+            )
+            result = subprocess.run([str(python), "-I", "-c", code], cwd=tmp, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

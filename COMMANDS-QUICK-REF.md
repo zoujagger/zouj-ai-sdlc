@@ -48,6 +48,15 @@ opens a gate (✋). The engine itself is `sdlc` (see `sdlc --help`).
 | `/zouj-ai-sdlc:adr "<decision>"` | An Architecture Decision Record in `docs/adr/` |
 
 ## Engine commands (terminal)
+The stable public CLI has 21 commands: `sdlc status`, `sdlc next`, `sdlc new`, `sdlc draft`, `sdlc use`,
+`sdlc validate`, `sdlc approve`, `sdlc close`, `sdlc lock`, `sdlc unlock`, `sdlc legacy-approvals`, `sdlc init`,
+`sdlc doctor`, `sdlc setup`, `sdlc feedback`, `sdlc why`, `sdlc where`, `sdlc list-installed`, `sdlc repair`,
+`sdlc upgrade`, and `sdlc uninstall`. Their flags and exit codes remain stable.
+
+Claude's internal state hooks use `sdlc hook <event>` (`pre-edit`, `pre-bash`, `prompt`, `session-start`,
+`post-edit`). Direct `sdlc <event>` aliases are deprecated and remain available for existing plugin hook manifests.
+They are internal hook dispatch, not additional public CLI commands.
+
 | Command | What it does |
 |---|---|
 | `sdlc setup [--profile P] [--stack S] [--with PARTS] [--dry-run] [--yes]` | The guided setup, as above. `--stack` (default `auto`) detects the stack and, when you run it yourself, wires a new or untouched stub Makefile from the repo's own commands (run by Claude it only lists them); `--stack <name>` forces one, `--stack none` keeps the stubs. `--with` adds opt-in parts: `review`, `maintain`, `deploy`, `governance`, `issues`, `dsl`, `gitlab` (the GitLab CI audit; comma-separated, or `all`, which leaves out `dsl` and `gitlab`). It never removes one |

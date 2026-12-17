@@ -146,6 +146,19 @@ Install the plugin once (A or B), then configure each repo that should use it.
 5. Check and start: `/zouj-ai-sdlc:status` shows the state card, then
    `/zouj-ai-sdlc:intent "add a health endpoint"` starts your first intent.
 
+### Standalone CLI
+The native Claude Code plugin remains the recommended path for Claude hooks and skills. For terminal-only use,
+install the packaged CLI after a release is published to PyPI. Pin an exact release version:
+
+```bash
+uvx --from zouj-ai-sdlc==X.Y.Z sdlc --help
+pipx install zouj-ai-sdlc==X.Y.Z
+```
+
+The `sdlc` console command keeps the 21 public commands and their existing flags and exit codes. Harness hook
+dispatch stays in the internal `sdlc hook <event>` namespace; direct Claude event aliases are deprecated. PyPI
+publication happens on a release tag, not during development of this change.
+
 Changing a profile later is a run in your own terminal: `sdlc setup --profile solo|team`.
 
 **Just looking?** Try it in a throwaway repo:

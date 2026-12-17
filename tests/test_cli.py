@@ -11,6 +11,50 @@ from pathlib import Path
 from helpers import INTENT, RepoCase, git
 
 
+class CliSurface(unittest.TestCase):
+    def test_all_public_commands_and_exit_contracts(self):
+        import contextlib
+        import io
+        import sys
+
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+        from sdlc_engine import cli
+
+        expected = {
+            "status", "next", "new", "draft", "use", "validate", "approve", "close", "lock", "unlock",
+            "legacy-approvals", "init", "doctor", "setup", "feedback", "why", "where", "list-installed",
+            "repair", "upgrade", "uninstall",
+        }
+        self.assertEqual(set(cli.COMMANDS), expected)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(cli.main(["--help"]), 0)
+        self.assertIn("pre-edit · pre-bash · prompt · session-start · post-edit", out.getvalue())
+        self.assertIn("deprecated", out.getvalue().lower())
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(cli.main(["not-a-command"]), 1)
+        self.assertIn("unknown command", err.getvalue())
+
+
+class CliHooks(unittest.TestCase):
+    def test_canonical_dispatch_and_legacy_aliases(self):
+        import sys
+        from unittest.mock import patch
+
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+        from sdlc_engine import cli, cli_hooks
+
+        events = ("pre-edit", "pre-bash", "prompt", "session-start", "post-edit")
+        for event in events:
+            with self.subTest(event=event), patch.object(cli_hooks, "dispatch", return_value=7) as dispatch:
+                self.assertEqual(cli.main(["hook", event]), 7)
+                dispatch.assert_called_once_with(event)
+            with self.subTest(legacy=event), patch.object(cli_hooks, "dispatch", return_value=7) as dispatch:
+                self.assertEqual(cli.main([event]), 7)
+                dispatch.assert_called_once_with(event)
+
+
 class Init(RepoCase):
     def setUp(self):
         super().setUp()

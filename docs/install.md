@@ -6,6 +6,18 @@ install paths, the scaffold parts, the profiles and the per-repo configuration.
 Requirements: `git`, `make`, `python3` ≥ 3.9 (stdlib only), Claude Code ≥ 2.1. `gh` and `jq` are optional. Check your
 installed release with `/plugin list`.
 
+## Standalone CLI installation
+The native Claude Code plugin is the path for Claude skills and enforcing hook behavior. To run the standalone CLI
+after a tagged release is published to PyPI, use an exact version pin:
+
+```bash
+uvx --from zouj-ai-sdlc==X.Y.Z sdlc --help
+pipx install zouj-ai-sdlc==X.Y.Z
+```
+
+Both install frontends run the `sdlc` console entry point and need no source checkout. PyPI upload is a release-tag
+action; it is not part of this implementation. The public CLI commands retain their existing flags and exit codes.
+
 > **Official sources only:** the repository `github.com/zoujagger/zouj-ai-sdlc` and the marketplace/plugin id
 > `zouj-ai-sdlc@zouj`. Copies elsewhere aren't reviewed.
 >

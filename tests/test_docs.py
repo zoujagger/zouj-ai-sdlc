@@ -45,5 +45,29 @@ class HarnessAdapterDocs(unittest.TestCase):
                 self.assertRegex(source, rf"(?m)^\s+def {name}\(")
 
 
+class StandaloneDistribution(unittest.TestCase):
+    def test_cli_and_hook_surface_documented(self):
+        quick = (ROOT / "COMMANDS-QUICK-REF.md").read_text()
+        public = (
+            "status", "next", "new", "draft", "use", "validate", "approve", "close", "lock", "unlock",
+            "legacy-approvals", "init", "doctor", "setup", "feedback", "why", "where", "list-installed",
+            "repair", "upgrade", "uninstall",
+        )
+        for command in public:
+            with self.subTest(command=command):
+                self.assertIn(f"`sdlc {command}`", quick)
+        self.assertIn("sdlc hook <event>", quick)
+        self.assertIn("deprecated", quick.lower())
+
+    def test_pinned_uvx_pipx_and_plugin_install_paths(self):
+        readme = (ROOT / "README.md").read_text()
+        install = (ROOT / "docs" / "install.md").read_text()
+        adoption = (ROOT / "docs" / "adoption.md").read_text()
+        for text in (readme, install, adoption):
+            self.assertIn("uvx --from zouj-ai-sdlc==X.Y.Z sdlc", text)
+            self.assertIn("pipx install zouj-ai-sdlc==X.Y.Z", text)
+            self.assertIn("native claude code plugin", text.lower())
+
+
 if __name__ == "__main__":
     unittest.main()

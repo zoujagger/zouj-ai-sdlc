@@ -23,7 +23,11 @@ from .core.lists import ListSet
 from .core.model import short
 from .shell import KEYWORD, RESET, SEPARATORS, scoped_segments, tokenize
 
-PLUGIN_ROOT = Path(__file__).resolve().parents[2]
+_SOURCE_ROOT = Path(__file__).resolve().parents[2]
+_PACKAGE_ROOT = Path(__file__).resolve().parent / "resources"
+PLUGIN_ROOT = Path(os.environ["CLAUDE_PLUGIN_ROOT"]) if os.environ.get("CLAUDE_PLUGIN_ROOT") else (
+    _SOURCE_ROOT if (_SOURCE_ROOT / "defaults").is_dir() else _PACKAGE_ROOT
+)
 GLOB_CHARS = re.compile(r"[*?\[]")
 SUBST_RE = re.compile(r"\$\(([^()]*)\)|`([^`]*)`")
 HOME_RE = re.compile(r"\$\{HOME\}|\$HOME\b")

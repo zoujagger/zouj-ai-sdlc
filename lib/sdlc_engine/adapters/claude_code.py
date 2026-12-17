@@ -29,7 +29,9 @@ TOOL_ACTIONS = {
 }
 KNOWN_CLAUDE_TOOLS = frozenset(tool for mapping in TOOL_ACTIONS.values() for tool in mapping if tool != "mcp__*")
 INNER = ("post-edit-format", "stop-verify")  # the inner-loop hooks (0023 R-7): lib/sdlc_engine/inner_loop.py
-PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
+_PACKAGE_DIR = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+_SOURCE_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
+PLUGIN_ROOT = _SOURCE_ROOT if os.path.isdir(os.path.join(_SOURCE_ROOT, "defaults")) else os.path.join(_PACKAGE_DIR, "resources")
 
 
 def _text(v):

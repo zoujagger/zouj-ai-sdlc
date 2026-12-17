@@ -13,6 +13,7 @@ import stat
 import sys
 from pathlib import Path
 
+from . import asset_resources
 from . import approvals, guards
 from . import artifacts as A
 from .machine import (
@@ -68,6 +69,10 @@ Lifecycle (any user or agent)
   why <id>                   explain a block (e.g. `sdlc why G-ENV-03`): reason, stage, safe alternative
   where                      print the sdlc command for your own terminal (the plugin's absolute path)
   doctor                     check tools and wiring
+  hook <event>               internal Claude hook dispatch (normally called by the plugin)
+
+Deprecated hook aliases (use `sdlc hook <event>`):
+  pre-edit · pre-bash · prompt · session-start · post-edit
 
 Human only (refused inside Claude Code)
   uninstall [--yes]          remove the plugin's unmodified scaffold files (never .aiops/NNNN-*); --dry-run: anyone
@@ -83,6 +88,13 @@ def out(msg, stream=None):
 
 def _root():
     return project_root()
+
+
+def _arm_backstop(seconds):
+    """Compatibility wrapper for callers of the legacy hook helper."""
+    from .cli_hooks import _arm_backstop as arm_backstop
+
+    return arm_backstop(seconds)
 
 
 def _need_init(root):
@@ -195,7 +207,7 @@ DOMAIN_DSL_SECTION = """## Domain DSL
 
 
 def _render(kind, ident, title):
-    text = (TEMPLATES / "artifacts" / f"{kind}.md").read_text()
+    text = asset_resources.read_text(f"templates/artifacts/{kind}.md", plugin_root=PLUGIN_ROOT)
     return (
         text.replace("NNNN", ident).replace("YYYY-MM-DD", datetime.date.today().isoformat()).replace("<Title>", title)
     )
@@ -505,7 +517,7 @@ REF_PLACEHOLDER = "__ZOUJ_SDLC_REF__"
 
 def rendered_template(rel):
     """The bytes init writes for scaffold file `rel`: the template with the plugin's ref filled in."""
-    data = (TEMPLATES / "scaffold" / rel).read_bytes()
+    data = asset_resources.read_bytes(f"templates/scaffold/{rel}", plugin_root=PLUGIN_ROOT)
     return data.replace(REF_PLACEHOLDER.encode(), f"v{plugin_version()}".encode())
 PROFILES = ("solo", "team")
 # Removed in 0.5.0 (intent 0029): refused by name, with the procedure, wherever a profile is accepted.
@@ -514,7 +526,7 @@ STACKS = ("python", "node", "go")  # the presets in templates/stacks/; --stack t
 
 
 def plugin_version():
-    return json.loads((PLUGIN_ROOT / ".claude-plugin" / "plugin.json").read_text())["version"]
+    return json.loads(asset_resources.read_text(".claude-plugin/plugin.json", plugin_root=PLUGIN_ROOT))["version"]
 
 
 # Scaffold files that, once they exist, belong to the human: the approval proof, the signer and guard lists, Claude
@@ -543,6 +555,12 @@ def scaffold_root_problem(root):
     if not here or Path(here).resolve() != root.resolve():  # CLAUDE_PROJECT_DIR named another repo
         return (
             f"CLAUDE_PROJECT_DIR points at {root}, not at the repo you're in ({here or Path.cwd()}); init and "
+            "setup scaffold only the repo they run in: cd there, or unset CLAUDE_PROJECT_DIR"
+        )
+    session = os.environ.get("CLAUDE_PROJECT_DIR")
+    if session and project_root(session) != root.resolve():
+        return (
+            f"CLAUDE_PROJECT_DIR points at {project_root(session)}, not at the repo you're in ({root}); init and "
             "setup scaffold only the repo they run in: cd there, or unset CLAUDE_PROJECT_DIR"
         )
     real, homes = root.resolve(), {Path.home().resolve()}  # $HOME can be set, so the account record too
@@ -970,192 +988,11 @@ def cmd_doctor(root, args):
     return 1 if fail else 0
 
 
-# ---------------------------------------------------------------- hooks (stdin = hook JSON)
-
-
-def bootstrap_text():
-    skill = (PLUGIN_ROOT / "skills" / "using-zouj-ai-sdlc" / "SKILL.md").read_text()
-    return A.parse(skill).body.strip()
-
-
 def hook(event):
-    raw = sys.stdin.read()
-    try:
-        data = json.loads(raw) if raw.strip() else {}
-    except ValueError:
-        data = {}
-    backstop = _arm_backstop(guards.WATCHDOG_SECONDS + 2) if event == "pre-bash" else None
-    try:
-        return HOOKS[event](data)
-    except Exception as exc:  # noqa: BLE001: a guard that crashes must not silently allow
-        if event in ("pre-edit", "pre-bash"):
-            out(
-                f"BLOCKED [G-FAIL-01] by zouj-ai-sdlc: the guard crashed ({type(exc).__name__}: {exc}), so it fails "
-                "closed.\nProcedure: tell the human. They can fix the plugin or run /plugin disable zouj-ai-sdlc. "
-                "(details: `sdlc why G-FAIL-01`)",
-                sys.stderr,
-            )
-            return 2
-        out(f"zouj-ai-sdlc {event} hook error: {exc}", sys.stderr)
-        return 0
-    finally:
-        if backstop is not None:
-            backstop.cancel()
+    """Compatibility wrapper for callers importing the old dispatcher function."""
+    from . import cli_hooks
 
-
-def _arm_backstop(seconds):
-    """Ends the hook process after `seconds` (0025 S15, S16): faulthandler's watchdog is a C thread that needs no GIL,
-    so it fires even while one long C call (a regex within the quadratic residual) holds it, which neither
-    check_bash's SIGALRM nor a Python timer thread can interrupt. It writes "Timeout" and the stack to stderr and exits
-    1, which engine.sh turns into a G-FAIL-04 block. Returns an object whose cancel() disarms it."""
-    import faulthandler
-
-    class Backstop:
-        @staticmethod
-        def cancel():
-            faulthandler.cancel_dump_traceback_later()
-
-    faulthandler.dump_traceback_later(seconds, exit=True, file=sys.stderr)
-    return Backstop()
-
-
-def _pre(check):
-    def run(data):
-        msg = check(data)
-        if msg:
-            out(msg, sys.stderr)
-            return 2
-        return 0
-
-    return run
-
-
-def hook_profile(data, m):
-    """The human typed `/zouj-ai-sdlc:setup <name>` as the whole prompt: set this repo's first profile (and, in a repo
-    without .aiops/, its core scaffold first). Like an approval, it runs in-process and reads no CLAUDECODE /
-    CLAUDE_CODE_CHILD_SESSION marker: Claude Code sets both for the hooks of every session, so they say nothing
-    about who typed the prompt. It acts only on the session's repo (CLAUDE_PROJECT_DIR); unknown, it refuses."""
-    from . import lifecycle, setup
-
-    root, name = project_root(data.get("cwd")), m.group(1).lower()
-    session = os.environ.get("CLAUDE_PROJECT_DIR") or ""
-    if name not in setup.PROFILES:  # the name first: R-6's list, wherever the prompt came from (r7)
-        _ok, msg = setup.set_first_profile(root, name)
-    elif not session or project_root(session) != root:
-        msg = (
-            "profile NOT set: the setup command acts only on the session's repo "
-            f"({setup.printable(session or 'unknown')}), and the prompt's working directory resolves to "
-            f"{setup.printable(str(root))}. Nothing was written. Type it from the session's repo, or run in your own "
-            f"terminal there: `{lifecycle.human_command(f'setup --profile {name}')}`."
-        )
-    elif any(git(Path(d), "config", "core.worktree") for d in (session, data.get("cwd") or session)):
-        msg = (  # r9: it points git at another work tree, so both sides of the check above would name that one
-            f"profile NOT set: this repo's git config sets core.worktree, which points git at another directory: "
-            f"the session's repo {setup.printable(session)} resolves to {setup.printable(str(root))}. Nothing was "
-            "written. Remove it (`git config --unset core.worktree`) and type the command again, or run in your own "
-            "terminal there: "
-            f"`{lifecycle.human_command(f'setup --profile {name}')}`."
-        )
-    else:
-        _ok, msg = setup.set_first_profile(root, name, cwd=data.get("cwd"))
-    # The agent relays the steps; the result and its warnings also go straight to the human (systemMessage), so an
-    # agent that planted a signer or an identity can't keep them from the person they warn. The notice is built
-    # apart (setup.Reply), never cut out of text that holds the repo's own strings (r9).
-    notice = getattr(msg, "notice", msg).strip()
-    notice = "\n".join(setup.printable(line) for line in notice.split("\n"))  # refusals quote repo strings too (r10)
-    out(
-        json.dumps(
-            {
-                "systemMessage": f"zouj-ai-sdlc {notice}",
-                "hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": f"zouj-ai-sdlc {msg}"},
-            }
-        )
-    )
-    return 0
-
-
-def hook_prompt(data):
-    prompt = data.get("prompt") or ""
-    m = APPROVE_RE.match(prompt)
-    if not m:
-        m = PROFILE_RE.match(prompt)
-        return hook_profile(data, m) if m else 0
-    root = project_root(data.get("cwd"))
-    if not initialized(root):
-        return 0
-    kind, ident = m.group(1).lower(), m.group(2)
-    d = find_dir(root, ident) if ident else active_dir(root)
-    if d is None:
-        msg = (
-            f"zouj-ai-sdlc: the human typed an approval but no intent {ident or '(active)'} was found, so "
-            "nothing was approved. Ask which intent they mean (e.g. `Plan Approved 0001`)."
-        )
-    else:
-        ok, msg = approvals.approve(root, d, kind, via="prompt")
-        msg = f"zouj-ai-sdlc gate {'OPENED' if ok else 'NOT opened'}. {msg}"
-    out(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": msg}}))
-    return 0
-
-
-def hook_session_start(data):
-    root = project_root(data.get("cwd"))
-    if not initialized(root):
-        out(
-            "zouj-ai-sdlc is installed but this repo is not initialized (no .aiops/), so its gates are off here. "
-            "To use the AI-native SDLC workflow, type: /zouj-ai-sdlc:setup solo|team"
-        )
-        return 0
-    d = active_dir(root)
-    status = (
-        card(root, evaluate(root, d))
-        if d
-        else f"## zouj-ai-sdlc · no active intent ({len(intent_dirs(root))} in .aiops/). Code is read-only until an "
-        "intent's plan is approved. Start: /zouj-ai-sdlc:intent" + "".join(f"\n{ln}" for ln in terminal_lines(root))
-    )
-    lockf = root / ".aiops" / "state" / "test-lock"
-    if lockf.exists():
-        status += "\n- ⚠️ Test lock active (/fix): test files are read-only until make check is green."
-    if os.environ.get("SDLC_HOOK_PROFILE") == "spike":
-        status += (
-            "\n- ⚠️ Spike profile: the read-only lock and make check are not enforced. Not for work headed to a PR."
-        )
-    out(status + "\n\n" + bootstrap_text())
-    return 0
-
-
-def hook_post_edit(data):
-    path = (data.get("tool_input") or {}).get("file_path") or ""
-    root = project_root(data.get("cwd"))
-    if not initialized(root):
-        return 0
-    try:
-        rel = Path(path).resolve().relative_to(root).as_posix()
-    except ValueError:
-        return 0
-    m = guards.ARTIFACT_RE.match(rel)
-    if not m:
-        return 0
-    errors, warnings = validate(root / ".aiops" / m.group(1), m.group(2))
-    if errors:
-        out(
-            f"NOT VALID [G-ART-09] by zouj-ai-sdlc: {rel} was saved but does not validate yet (fix before asking "
-            "for approval):\n- "
-            + "\n- ".join(errors + warnings)
-            + f"\nProcedure: fix the errors above; `sdlc validate {m.group(1)[:4]}` lists them. "
-            "(details: `sdlc why G-ART-09`)",
-            sys.stderr,
-        )
-        return 2
-    return 0
-
-
-HOOKS = {
-    "pre-edit": _pre(guards.check_edit),
-    "pre-bash": _pre(guards.check_bash),
-    "prompt": hook_prompt,
-    "session-start": hook_session_start,
-    "post-edit": hook_post_edit,
-}
+    return cli_hooks.dispatch(event)
 
 COMMANDS = {
     "status": cmd_status,
@@ -1189,6 +1026,10 @@ def main(argv=None):
         return 0
     if argv[0] == "hook":
         return hook(argv[1] if len(argv) > 1 else "")
+    from . import cli_hooks
+
+    if argv[0] in cli_hooks.EVENTS:
+        return cli_hooks.dispatch(argv[0])
     if argv[0] == "where":  # needs no repo: not even the lookup of its root
         return cmd_where(None, argv[1:])
     if argv[0] not in COMMANDS:
