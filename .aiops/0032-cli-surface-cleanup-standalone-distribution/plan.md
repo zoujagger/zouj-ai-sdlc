@@ -105,7 +105,7 @@ referenced shell scripts must continue to launch through `CLAUDE_PLUGIN_ROOT`.
   - Verify with the three new `PackageBuild` tests, inspecting artifact metadata and contents, and by running the
     isolated executable with no checkout or sibling `lib/` available.
   - Covers: R-3, AC-2.
-- [ ] **S5 — Governance & Hot-Path Budget Verification**: Add installed-package regression coverage, then prove the
+- [x] **S5 — Governance & Hot-Path Budget Verification**: Add installed-package regression coverage, then prove the
   0031 governance guarantees and cold-start budget survive resource and CLI changes.
   - Files: `tests/test_packaging.py` (modify); `tests/test_core.py` (modify only if a package-path assertion is
     missing); `tests/test_core_parity.py` and `tests/fixtures/guard-corpus.json` (read/run only; fixture is strictly

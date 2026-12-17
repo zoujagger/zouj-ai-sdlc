@@ -231,6 +231,46 @@ class PackageBuild(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertIn(expected, result.stdout)
 
+    def _installed_wheel(self, root):
+        artifacts, _hashes = self._build_twice()
+        wheel = next(path for path in artifacts if path.suffix == ".whl")
+        environment = root / "hook-venv"
+        venv.EnvBuilder(with_pip=True).create(environment)
+        python = environment / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+        installed = subprocess.run(
+            [str(python), "-m", "pip", "install", "--no-deps", str(wheel)],
+            cwd=root,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(installed.returncode, 0, installed.stdout + installed.stderr)
+        return python
+
+    def test_installed_hook_import_does_not_load_typing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            python = self._installed_wheel(Path(tmp))
+            result = subprocess.run(
+                [str(python), "-I", "-c", "import sys; from sdlc_engine.adapters import claude_code; assert 'typing' not in sys.modules"],
+                cwd=tmp,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_installed_adapter_retains_capability_fail_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            python = self._installed_wheel(Path(tmp))
+            code = (
+                "from sdlc_engine.adapters import blocking_capable; "
+                "assert blocking_capable({'read': 'blocking'}, 'read'); "
+                "assert not blocking_capable({}, 'read'); "
+                "assert not blocking_capable({'read': 'unknown'}, 'read'); "
+                "assert not blocking_capable({'read': 'passive'}, 'read'); "
+                "assert not blocking_capable({'bash': 'blocking'}, 'read')"
+            )
+            result = subprocess.run([str(python), "-I", "-c", code], cwd=tmp, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
