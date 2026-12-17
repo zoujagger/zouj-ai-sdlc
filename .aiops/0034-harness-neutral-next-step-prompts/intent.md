@@ -16,9 +16,9 @@ After 0031 → 0032 → 0033, shared workflow hints still direct users to Claude
 
 ## Desired outcome
 
-- `sdlc status` and `sdlc next` show the next action using canonical `sdlc <command>` wording and the relevant intent ID.
-- Review output and templates use the same wording for review and pull request steps.
-- Shared state-transition helpers provide consistent guidance across harnesses. Target examples include `sdlc implement <id>`, `sdlc pr <id>`, and `sdlc review <id>`.
+- `sdlc status` and `sdlc next` show the next action with the relevant intent ID.
+- Review output and templates distinguish drafting a review artifact (`sdlc draft <id> review`) from asking an agent to review changes or open a pull request.
+- Shared state-transition helpers provide consistent guidance across harnesses. For example, an implementation hint reads “Implement the approved plan for intent 0001.”
 
 ## Users & systems affected
 
@@ -32,7 +32,8 @@ Keep `/zouj-ai-sdlc:*` guidance confined to Claude-specific plugin documentation
 ## Success criteria
 
 - No harness-neutral CLI output or rendered review template contains a `/zouj-ai-sdlc:*` hint.
-- Every shared next-step hint uses canonical `sdlc <command>` wording.
+- Every shared next-step hint uses an existing canonical `sdlc` command or describes an agent-driven step in plain, harness-neutral language.
+- The 21-command CLI surface from 0032 remains unchanged.
 - `make check` and `bin/sdlc validate --all --ci --base main` both pass with zero errors.
 
 ## Out of scope
@@ -43,4 +44,4 @@ Keep `/zouj-ai-sdlc:*` guidance confined to Claude-specific plugin documentation
 
 ## Open questions
 
-- [ ] The current CLI help lists `sdlc draft <id> review` but omits standalone `implement`, `pr`, and `review` commands. Should 0034 add those commands or map the examples to existing workflow steps? (Product owner)
+- [x] Decision (2026-12-17): Do NOT add standalone `implement`, `pr`, or `review` CLI commands in 0034. Map every next-step hint either to an existing canonical `sdlc <command>` (e.g. `sdlc approve <id> <gate>`, `sdlc draft <id> review`, `sdlc validate`) or to plain harness-neutral workflow wording for agent-driven steps (e.g. implement, review, PR creation). Keep the 21-command CLI surface from 0032 unchanged.
