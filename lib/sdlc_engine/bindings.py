@@ -1,7 +1,16 @@
 """Deterministic parsing and rendering for engine-managed harness guidance regions."""
 
+import difflib
+import json
+import os
 import re
+import stat
+import tempfile
 from dataclasses import dataclass
+from pathlib import Path
+
+from . import asset_resources
+from .machine import PLUGIN_ROOT
 
 
 BEGIN = "<!-- zouj-ai-sdlc:begin v1 -->"
@@ -112,3 +121,77 @@ def render_region(region, sections):
         body.extend((f"### Harness: {harness}\n", content))
     body.append(END + "\n")
     return region.prefix + "".join(body) + region.suffix
+
+
+def _profiles():
+    return json.loads(asset_resources.read_text("defaults/harness-profiles.json", plugin_root=PLUGIN_ROOT))
+
+
+def _profile_section(harness):
+    profiles = _profiles()
+    if harness not in profiles:
+        raise BindingFormatError(f"unsupported harness {harness!r}; choose one of {', '.join(SUPPORTED_HARNESSES)}")
+    profile = profiles[harness]
+    template = asset_resources.read_text(profile["template"], plugin_root=PLUGIN_ROOT)
+    return profile, template.replace("{{HARNESS_GUIDANCE}}", profile["guidance"]).rstrip() + "\n"
+
+
+def _target(root, harness):
+    profile, content = _profile_section(harness)
+    root = Path(root).resolve()
+    path = root / profile["target"]
+    if path.parent.resolve() != root or path.is_symlink():
+        raise BindingFormatError("refusing a symlink or target outside the repository root")
+    if path.exists() and not stat.S_ISREG(path.lstat().st_mode):
+        raise BindingFormatError("guidance target is not a regular file")
+    if path.exists() and path.resolve() != root / profile["target"]:
+        raise BindingFormatError("guidance target resolves outside the repository root")
+    return root, path, content
+
+
+def proposed_bind(root, harness):
+    """Return (target, old_text, proposed_text), validating target and complete existing marker state."""
+    root, path, content = _target(root, harness)
+    old = path.read_text(encoding="utf-8") if path.exists() else ""
+    parsed = parse_region(old)
+    if parsed is None:
+        prefix = old
+        if prefix and not prefix.endswith("\n"):
+            prefix += "\n"
+        parsed = ManagedRegion(prefix, (), {}, "")
+    sections = dict(parsed.sections)
+    sections[harness] = content
+    return path, old, render_region(parsed, sections)
+
+
+def _atomic_write(path, text):
+    mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o644
+    fd, temporary = tempfile.mkstemp(prefix=".sdlc-bind-", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as stream:
+            stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(temporary, mode)
+        os.replace(temporary, path)
+    except Exception:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+
+
+def bind(root, harness, dry_run=False):
+    """Bind one harness, returning (target, old, proposed, changed); malformed/unsafe targets raise."""
+    path, old, proposed = proposed_bind(root, harness)
+    changed = old != proposed
+    if dry_run:
+        diff = difflib.unified_diff(
+            old.splitlines(keepends=True), proposed.splitlines(keepends=True),
+            fromfile=str(path) if old else "/dev/null", tofile=str(path),
+        )
+        return path, old, "".join(diff) if changed else "", changed
+    if changed:
+        _atomic_write(path, proposed)
+    return path, old, proposed, changed

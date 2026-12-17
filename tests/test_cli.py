@@ -36,6 +36,17 @@ class CliSurface(unittest.TestCase):
             self.assertEqual(cli.main(["not-a-command"]), 1)
         self.assertIn("unknown command", err.getvalue())
 
+    def test_bind_command_argument_and_exit_contracts(self):
+        import sys
+
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+        from sdlc_engine import cli
+
+        self.assertIn("bind", cli.COMMANDS)
+        self.assertEqual(cli.main(["bind", "unknown"]), 1)
+        self.assertEqual(cli.main(["bind", "claude", "--bad"]), 1)
+        self.assertEqual(cli.main(["bind", "claude", "--dry-run", "--dry-run"]), 1)
+
 
 class CliHooks(unittest.TestCase):
     def test_canonical_dispatch_and_legacy_aliases(self):

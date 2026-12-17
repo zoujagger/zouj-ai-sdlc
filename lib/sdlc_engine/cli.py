@@ -69,6 +69,7 @@ Lifecycle (any user or agent)
   why <id>                   explain a block (e.g. `sdlc why G-ENV-03`): reason, stage, safe alternative
   where                      print the sdlc command for your own terminal (the plugin's absolute path)
   doctor                     check tools and wiring
+  bind <harness> [--dry-run]  add or refresh harness guidance (claude|codex|gemini|opencode)
   hook <event>               internal Claude hook dispatch (normally called by the plugin)
 
 Deprecated hook aliases (use `sdlc hook <event>`):
@@ -994,6 +995,26 @@ def hook(event):
 
     return cli_hooks.dispatch(event)
 
+
+def cmd_bind(root, args):
+    from . import bindings
+
+    if len(args) not in (1, 2) or (len(args) == 2 and args[1] != "--dry-run"):
+        out("usage: sdlc bind <claude|codex|gemini|opencode> [--dry-run]", sys.stderr)
+        return 1
+    try:
+        path, old, result, changed = bindings.bind(root, args[0], dry_run="--dry-run" in args)
+    except (OSError, ValueError, KeyError) as exc:
+        out(f"bind refused: {exc}", sys.stderr)
+        return 1
+    if "--dry-run" in args:
+        out(result or "No changes.")
+    elif changed:
+        out(f"Bound {args[0]} guidance in {path.name}.")
+    else:
+        out(f"{args[0]} guidance is already current in {path.name}.")
+    return 0
+
 COMMANDS = {
     "status": cmd_status,
     "next": cmd_next,
@@ -1016,6 +1037,7 @@ COMMANDS = {
     "repair": cmd_repair,
     "upgrade": cmd_upgrade,
     "uninstall": cmd_uninstall,
+    "bind": cmd_bind,
 }
 
 

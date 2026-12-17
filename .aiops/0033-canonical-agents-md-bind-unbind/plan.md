@@ -60,7 +60,7 @@ documentation checks. `core/` and `guards/` remain unchanged and binding command
     mismatches. Keep unowned prefix/suffix bytes available to callers unchanged.
   - Verify with all named `ManagedRegion` tests; tests must demonstrate no partial parse result for invalid state.
   - Covers: R-2, AC-2.
-- [ ] **S3 — Atomic `sdlc bind <harness> [--dry-run]`**: Add idempotent bind/update with safe root targeting and
+- [x] **S3 — Atomic `sdlc bind <harness> [--dry-run]`**: Add idempotent bind/update with safe root targeting and
   read-only preview.
   - Files: `tests/test_bindings.py` (modify); `tests/test_cli.py` (modify); `lib/sdlc_engine/bindings.py` (modify);
     `lib/sdlc_engine/cli.py` (modify); reuse `lib/sdlc_engine/machine.py::project_root/git` and

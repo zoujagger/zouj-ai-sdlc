@@ -67,5 +67,92 @@ class ManagedRegion(unittest.TestCase):
         self.assertIn("### Harness: claude\nNew\n", rendered)
 
 
+class BindingCLI(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        from pathlib import Path
+
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_cli(self, command, *args):
+        import contextlib
+        import io
+        from unittest.mock import patch
+
+        from sdlc_engine import cli
+
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with patch.object(cli, "project_root", return_value=self.root), contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            code = cli.main([command, *args])
+        return code, stdout.getvalue(), stderr.getvalue()
+
+    def test_bind_targets_native_guidance_file_and_renders_all_profiles(self):
+        for harness, target in (("claude", "AGENTS.md"), ("codex", "AGENTS.md"),
+                                ("opencode", "AGENTS.md"), ("gemini", "GEMINI.md")):
+            with self.subTest(harness=harness):
+                code, _, err = self.run_cli("bind", harness)
+                self.assertEqual((code, err), (0, ""))
+                text = (self.root / target).read_text()
+                self.assertIn(f"### Harness: {harness}", text)
+                if harness == "claude":
+                    self.assertIn("installed and enabled", text)
+                else:
+                    self.assertIn("advisory", text)
+
+    def test_bind_appends_unmanaged_file_and_is_idempotent(self):
+        path = self.root / "AGENTS.md"
+        path.write_text("User-owned guidance\n\n")
+        self.assertEqual(self.run_cli("bind", "codex")[0], 0)
+        once = path.read_bytes()
+        self.assertTrue(once.startswith(b"User-owned guidance\n\n"))
+        self.assertEqual(self.run_cli("bind", "codex")[0], 0)
+        self.assertEqual(path.read_bytes(), once)
+
+    def test_bind_updates_only_requested_co_bound_section(self):
+        self.assertEqual(self.run_cli("bind", "claude")[0], 0)
+        path = self.root / "AGENTS.md"
+        path.write_text(path.read_text().replace("Follow the repository's approved SDLC workflow.", "Edited guidance."))
+        before_codex = "### Harness: codex\nCodex custom text\n"
+        # A co-bound section remains byte-identical while another harness is refreshed.
+        from sdlc_engine.bindings import parse_region, render_region
+
+        parsed = parse_region(path.read_text())
+        sections = dict(parsed.sections, codex=before_codex.split("### Harness: codex\n", 1)[1])
+        path.write_text(render_region(parsed, sections))
+        self.assertEqual(self.run_cli("bind", "claude")[0], 0)
+        self.assertIn(before_codex, path.read_text())
+
+    def test_bind_dry_run_prints_diff_without_write_or_directory_creation(self):
+        code, stdout, stderr = self.run_cli("bind", "gemini", "--dry-run")
+        self.assertEqual((code, stderr), (0, ""))
+        self.assertIn("GEMINI.md", stdout)
+        self.assertFalse((self.root / "GEMINI.md").exists())
+
+    def test_bind_rejects_symlink_outside_root_and_non_regular_target_without_write(self):
+        outside = self.root.parent / (self.root.name + "-outside")
+        outside.write_text("outside\n")
+        try:
+            (self.root / "AGENTS.md").symlink_to(outside)
+            code, _, err = self.run_cli("bind", "claude")
+            self.assertNotEqual(code, 0)
+            self.assertTrue(err)
+            self.assertEqual(outside.read_text(), "outside\n")
+        finally:
+            outside.unlink(missing_ok=True)
+
+    def test_bind_malformed_marker_failure_keeps_target_bytes(self):
+        path = self.root / "AGENTS.md"
+        original = b"<!-- zouj-ai-sdlc:begin v1 -->\ntruncated\n"
+        path.write_bytes(original)
+        code, _, err = self.run_cli("bind", "claude")
+        self.assertNotEqual(code, 0)
+        self.assertTrue(err)
+        self.assertEqual(path.read_bytes(), original)
+
+
 if __name__ == "__main__":
     unittest.main()
