@@ -96,7 +96,7 @@ documentation checks. `core/` and `guards/` remain unchanged and binding command
     malformed state returns non-zero without writes. Do not traverse or modify `.aiops/` or Git metadata.
   - Verify named tests, including no-op byte equality and final-file deletion behavior.
   - Covers: R-3, AC-3.
-- [ ] **S5 — Packaging, Governance Parity & Hot-Path Budget**: Verify installed-resource behavior and 0031
+- [x] **S5 — Packaging, Governance Parity & Hot-Path Budget**: Verify installed-resource behavior and 0031
   invariants after binding support is present.
   - Files: `tests/test_packaging.py` (modify); `tests/test_bindings.py` (modify only if an installed binding test
     belongs there); `tests/test_core.py` and `tests/test_core_parity.py` (run; modify only if a specific missing
