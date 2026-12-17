@@ -183,11 +183,11 @@ Instead: leave the PR for a CODEOWNER to review and merge.
 
 ## G-MERGE-02
 Why: merging into the main branch is the human's decision.
-Instead: leave the branch for the human to review and merge (`/zouj-ai-sdlc:pr`).
+Instead: leave the branch for the human to review and merge.
 
 ## G-MERGE-03
 Why: main changes only through a reviewed PR; a direct push skips review and the gate audit.
-Instead: push a feature branch and open a PR (`/zouj-ai-sdlc:pr`).
+Instead: push a feature branch and open a PR.
 
 ## G-MERGE-04
 Why: merging, approving a PR, and deleting releases or repos are human decisions.
@@ -195,12 +195,12 @@ Instead: a CODEOWNER approves and merges the PR; the agent never approves its ow
 
 ## G-DEPLOY-01
 Why: production is a human gate; the agent stops at staging.
-Instead: run `/zouj-ai-sdlc:deploy` for the handoff note; a named approver approves the `production` environment
+Instead: Prepare the deployment handoff note. A named approver approves the `production` environment
 in the `deploy` workflow, or runs `make deploy ENV=prod` themselves.
 
 ## G-DEPLOY-02
 Why: production is a human gate, whatever tool reaches it.
-Instead: run `/zouj-ai-sdlc:deploy` for the handoff note; a named approver deploys.
+Instead: Prepare the deployment handoff note. A named approver deploys.
 
 ## G-TEST-01
 Why: the /fix test lock is released only by a green `make check` (the Stop hook) or by the human.

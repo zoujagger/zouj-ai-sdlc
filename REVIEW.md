@@ -1,6 +1,9 @@
 # REVIEW.md: how changes are reviewed
 
-This file drives state 5 (`/zouj-ai-sdlc:review` → `review.md`), the PR review workflow, and human reviewers.
+This file guides state 5, the PR review workflow, and human reviewers.
+
+If `review.md` is missing, use the intent ID in the following instruction.
+Run `sdlc draft <id> review`, then review the changes for intent `<id>` and record the verdict in review.md.
 Review **intent and risk**, not every line. Mechanical checks (format, lint, types, tests) already run in CI and hooks.
 
 ## Inputs
@@ -32,4 +35,4 @@ Spec conformance 40 · Security 25 · Test quality & test-first 20 · Plan confo
 - The agent that wrote the code never approves or merges. Approval comes from CODEOWNERS via branch protection.
 - Under the `team` profile, a gate's approval commit also needs an `APPROVED` pull request review by a member of that
   gate's role (`team.roles`); the agent can't give one (G-GATE-08). Under `solo` the approval commit is the proof.
-- Findings that recur go into `CLAUDE.md` → Lessons (`/zouj-ai-sdlc:learn`).
+- Record recurring findings in the project lessons.

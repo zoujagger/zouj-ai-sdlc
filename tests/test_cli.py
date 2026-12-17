@@ -12,7 +12,7 @@ from helpers import INTENT, RepoCase, git
 
 
 class CliSurface(unittest.TestCase):
-    def test_all_public_commands_and_exit_contracts(self):
+    def test_registry_0034(self):
         import contextlib
         import io
         import sys
@@ -26,6 +26,10 @@ class CliSurface(unittest.TestCase):
             "repair", "upgrade", "uninstall", "bind", "unbind",
         }
         self.assertEqual(set(cli.COMMANDS), expected)
+        for verb in ("implement", "review", "pr"):
+            with contextlib.redirect_stderr(io.StringIO()) as error:
+                self.assertEqual(cli.main([verb]), 1)
+            self.assertIn("unknown command", error.getvalue())
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             self.assertEqual(cli.main(["--help"]), 0)
@@ -78,6 +82,16 @@ class CliHooks(unittest.TestCase):
 
 
 class Init(RepoCase):
+    def test_review_policy(self):
+        from helpers import ROOT
+
+        for path in (ROOT / "REVIEW.md", ROOT / "templates/scaffold/REVIEW.md"):
+            with self.subTest(path=path):
+                policy = path.read_text()
+                self.assertNotIn("/zouj-ai-sdlc:", policy)
+                self.assertIn("Run `sdlc draft <id> review`", policy)
+                self.assertIn("Record recurring findings in the project lessons.", policy)
+
     def setUp(self):
         super().setUp()
         shutil.rmtree(self.root / ".aiops")
@@ -284,6 +298,124 @@ class Init(RepoCase):
 
 
 class Lifecycle(RepoCase):
+    def test_review_draft_guidance(self):
+        from helpers import PLAN, SPEC
+
+        self.write("intent", INTENT)
+        blocked = self.run_sdlc("draft", "0001", "review")
+        self.assertEqual(blocked.returncode, 1)
+        self.assertIn("plan.md is not approved", blocked.stderr)
+        self.approve("intent")
+        for kind, template in (("spec", SPEC), ("plan", PLAN.replace("[ ]", "[x]"))):
+            line = f".aiops/{self.d.name}/{kind}.md"
+            self.assertEqual(self.run_sdlc("draft", "0001", kind).stdout, f"Created {line} from the template.\n")
+            self.assertEqual(self.run_sdlc("draft", "0001", kind).stdout, f"{line} already exists\n")
+            self.write(kind, template)
+            self.approve(kind)
+        path = self.d / "review.md"
+        created = self.run_sdlc("draft", "0001", "review")
+        original = path.read_bytes()
+        self.assertNotIn(b"/zouj-ai-sdlc:", original)
+        repeat = self.run_sdlc("draft", "0001", "review")
+        self.assertEqual(path.read_bytes(), original)
+        for result, hint in ((created, "Review the changes for intent 0001 and record the verdict in review.md."),
+                             (repeat, "sdlc status 0001")):
+            with self.subTest(hint=hint):
+                self.assertEqual((result.returncode, result.stderr), (0, ""))
+                self.assertIn(hint, result.stdout)
+        self.assertIn(f"Created .aiops/{self.d.name}/review.md from the template.", created.stdout)
+
+    def check_hint(self, state, hint, actor="agent", steps=(0, 0), *, detail=None):
+        with self.subTest(hint=hint, state=state):
+            data = json.loads(self.run_sdlc("status", "0001", "--json").stdout)
+            self.assertEqual((data["id"], data["state"], data["waiting_on"]), ("0001", state, actor))
+            self.assertEqual(data["steps"], list(steps))
+            self.assertEqual(data["next"], hint)
+            from contextlib import redirect_stdout
+            from io import StringIO
+
+            from sdlc_engine import cli
+
+            self.assertEqual(set(data), set("id dir state name detail next waiting_on steps open_questions deviations gates".split()))
+            self.assertEqual(self.run_sdlc("next", "0001").stdout.strip(), hint)
+            self.assertIn(f"· Next: {hint}\n", self.run_sdlc("status", "0001").stdout)
+            for args in ([], ["--json"]):
+                with redirect_stdout(StringIO()) as output:
+                    self.assertEqual(cli.cmd_status(self.root, args), 0)
+                if args:
+                    row = json.loads(output.getvalue())[0]
+                    if detail is not None:
+                        for surface, payload in (("object", data), ("array", row)):
+                            with self.subTest(surface=surface):
+                                self.assertEqual(payload["detail"], detail)
+                    self.assertEqual(row, data)
+                else:
+                    self.assertIn(f"| {hint} |\n", output.getvalue())
+
+    def prepare_table(self):
+        git(self.root, "switch", "-qc", "work")
+        (self.d.parent / "0002-other").mkdir()
+
+    def test_execution_and_review_hints(self):
+        from helpers import PLAN, REVIEW
+
+        self.prepare_table()
+        self.to_execution()
+        action = "Implement the approved plan for intent 0001."
+        from sdlc_engine import artifacts as A
+
+        empty = re.sub(r"(?m)^- .*", "", (self.d / "plan.md").read_text())
+        self.write("plan", re.sub(r"approved-sha256: .*", "approved-sha256: " + A.approval_hash("plan", empty), empty))
+        self.check_hint(4, action)
+        self.write("plan", PLAN.replace("tenant check", "/zouj-ai-sdlc:literal").replace("[ ]", "[x]", 1))
+        self.approve("plan")
+        self.check_hint(4, action, steps=(1, 2))
+        self.assertIn("/zouj-ai-sdlc:literal", self.run_sdlc("status", "0001").stdout)
+        plan = self.d / "plan.md"
+        plan.write_text(plan.read_text().replace("[ ]", "[x]"))
+        self.check_hint(5, "Run sdlc draft 0001 review, then review the changes for intent 0001 and record the verdict in review.md.", steps=(2, 2))
+        for verdict in ("", "CHANGES_REQUESTED"):
+            self.write("review", REVIEW.replace("{verdict}", verdict))
+            self.check_hint(5, "Fix the findings for intent 0001, then review the changes again and update review.md.", steps=(2, 2))
+        self.write("review", REVIEW.replace("{commit}", git(self.root, "rev-parse", "HEAD")))
+        self.check_hint(5, "Open or update the pull request for intent 0001. A human reviews it and decides whether to merge.", "human", (2, 2))
+        (self.root / "README.md").write_text("dirty")
+        self.check_hint(5, "Review the current HEAD for intent 0001 and update review.md.", steps=(2, 2))
+        git(self.root, "add", ".aiops")
+        git(self.root, "commit", "-qm", "review")
+        git(self.root, "branch", "-f", "main")
+        self.check_hint(6, "No further action. Triage alerts as they arise.", steps=(2, 2))
+
+    def test_gate_hints(self):
+        self.prepare_table()
+        from helpers import PLAN, SPEC
+
+        self.write("intent", "---\nstatus: Closed\n---\n")
+        self.check_hint(0, "No further action. To start another intent, run sdlc new <slug>.")
+        (self.d / "intent.md").unlink()
+        for state, (kind, template) in enumerate(zip(("intent", "spec", "plan"), (INTENT, SPEC, PLAN)), 1):
+            missing = "Restore intent.md for intent 0001 and run sdlc validate 0001."
+            self.check_hint(state, missing if state == 1 else f"sdlc draft 0001 {kind}")
+            self.write(kind, template)
+            command = f"sdlc approve 0001 {kind} in your terminal."
+            self.check_hint(state, "Human review required. Request changes or run " + command, "human")
+            self.approve(kind)
+            path = self.d / f"{kind}.md"
+            approved = path.read_text()
+            path.write_text(approved.replace("id: 0001", "id: 0002"))
+            self.check_hint(
+                state,
+                "Correct the artifact ID to 0001 and run sdlc validate 0001.",
+                "human",
+                detail=(
+                    f"{kind}.md is drafted (id 0002 does not match the folder {self.d.name}); "
+                    "waiting for human sign-off"
+                ),
+            )
+            path.write_text(approved.replace("## ", "Changed\n## ", 1))
+            self.check_hint(state, "Human re-approval required. Review the changes and run " + command, "human")
+            path.write_text(approved)
+
     def test_prompt_approval_refused_on_repo_local_config(self):
         """0029: the repo-local config check runs in every profile, before any git of the approval."""
         from helpers import git
@@ -823,7 +955,7 @@ class SetupCommand(RepoCase):
     def test_agent_setup_and_writes_still_cannot_change_config(self):
         r = self.run_sdlc("setup", "--profile", "solo", "--yes", env={"CLAUDECODE": "1"})
         self.assertEqual((self.root / CONFIG).read_bytes(), self.before, r.stdout + r.stderr)
-        self.assertIn("/zouj-ai-sdlc:setup solo", r.stdout)  # the human step is the typed command
+        self.assertIn("sdlc setup --profile solo", r.stdout)
         self.assertNotIn("Setup Profile", r.stdout)
         self.assertIn('(profile solo)" --', r.stdout)  # the scaffold commit names the chosen profile, not the default
         edit = self.hook("pre-edit", self.hook_input("Write", file_path=str(self.root / CONFIG), content="{}"))
@@ -910,6 +1042,28 @@ class Where(RepoCase):
 
 
 class Card(RepoCase):
+    def test_status_entry_points(self):
+        shutil.rmtree(self.root / ".aiops")
+        git(self.root, "switch", "main")
+        for args, code, message in (
+            (("init",), 0, "Commit the scaffold, then run sdlc new <slug>"),
+            (("status",), 0, "No intents yet. Start one: sdlc new <slug>"),
+            (("status", "--json"), 0, "[]"),
+            (("next",), 1, "no active intent. Run sdlc status, then sdlc use <id>"),
+            (("next", "9999"), 1, "no intent '9999' in .aiops/"),
+        ):
+            with self.subTest(args=args):
+                r = self.run_sdlc(*args)
+                self.assertEqual(r.returncode, code)
+                self.assertEqual(r.stdout if code else r.stderr, "")
+                self.assertIn(message, r.stderr if code else r.stdout)
+                self.assertNotIn("/zouj-ai-sdlc:", r.stdout + r.stderr)
+                if "--json" in args:
+                    self.assertEqual(json.loads(r.stdout), [])
+        for profile in ("solo", "team"):
+            (self.root / ".aiops/config.json").write_text(json.dumps({"profile": profile}))
+            self.assertNotIn("setup --profile", self.card())
+
     """The state card names the human's terminal command when a human step is pending (0007 S8, AC-10)."""
 
     def card(self):
@@ -925,23 +1079,22 @@ class Card(RepoCase):
         self.assertEqual(self.run_sdlc("init").returncode, 0)  # the template config: no profile
         for text in (self.card(), self.session()):  # no intent yet: `sdlc status` says it too (0007 r6, AC-10)
             self.assertIn(f"- Your terminal: {terminal_command()}", text)
-            self.assertIn("types `/zouj-ai-sdlc:setup solo|team`", text)
+            self.assertIn("sdlc setup --profile solo or sdlc setup --profile team", text)
         self.d.mkdir()
         self.write("intent", INTENT)
         for text in (self.card(), self.session()):
             self.assertIn(f"- Your terminal: {terminal_command()}", text)
-            self.assertIn("types `/zouj-ai-sdlc:setup solo|team`", text)
+            self.assertIn("sdlc setup --profile solo or sdlc setup --profile team", text)
         payload = {"prompt": "/zouj-ai-sdlc:setup solo", "cwd": str(self.root), "hook_event_name": "UserPromptSubmit"}
         self.assertIn("profile SET", self.hook("prompt", payload, env={"CLAUDE_PROJECT_DIR": str(self.root)}).stdout)
         for text in (self.card(), self.session()):  # chosen: solo needs no terminal
             self.assertNotIn("Your terminal", text)
             self.assertNotIn("/zouj-ai-sdlc:setup solo|", text.split("## zouj-ai-sdlc", 1)[1].split("\n\n", 1)[0])
 
-    def test_no_terminal_line_at_a_gate(self):
-        """0029: approvals are unsigned, so the typed phrase always works and the card names no terminal command."""
+    def test_terminal_approval_at_a_gate(self):
         self.write("intent", INTENT)  # waiting on the human at the gate
         for text in (self.card(), self.session()):
-            self.assertNotIn("approve 0001 intent", text)
+            self.assertIn("approve 0001 intent", text)
             self.assertNotIn("/zouj-ai-sdlc:setup solo|", text.split("## zouj-ai-sdlc", 1)[1].split("\n\n", 1)[0])
 
     def test_card_runs_no_history_walk(self):
@@ -954,7 +1107,7 @@ class Card(RepoCase):
         self.assertEqual(self.run_sdlc("init").returncode, 0)  # the template config: no profile
         with mock.patch.object(setup, "approval_in_history", side_effect=AssertionError("history walked")):
             lines = cli.terminal_lines(self.root)
-        self.assertTrue(any("/zouj-ai-sdlc:setup solo|team" in line for line in lines), lines)
+        self.assertTrue(any("sdlc setup --profile solo" in line for line in lines), lines)
         # r7: the hint says the command may still refuse (the card skips the history walk the command makes)
         self.assertTrue(any("refuses" in line for line in lines), lines)
 
@@ -1943,8 +2096,20 @@ class Docs(unittest.TestCase):
         self.assertIn(version, history)
         # a release's tree is that release (0008); between releases a changed template is `unreleased` (0009), and
         # `scripts/scaffold-history.py --check` keeps the file in step with the tree either way
-        if "## [Unreleased]\n\n### " not in log:
-            self.assertNotIn("unreleased", history)
+        if "unreleased" in history and "## [Unreleased]\n\n### " not in log:
+            # 0034 changes five templates before the next release notes are written.
+            released, current = history[version], history["unreleased"]
+            self.assertEqual(current.keys(), released.keys())
+            self.assertEqual(
+                {path for path in current if current[path] != released[path]},
+                {
+                    ".aiops/README.md",
+                    "REVIEW.md",
+                    "docs/adr/0001-record-architecture-decisions.md",
+                    "docs/postmortems/README.md",
+                    "docs/retros/README.md",
+                },
+            )
         if "unreleased" not in history:  # a release commit: nothing waits in [Unreleased]
             self.assertNotIn("\n### ", unreleased)
 

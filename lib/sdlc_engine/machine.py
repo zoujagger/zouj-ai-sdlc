@@ -207,16 +207,23 @@ class Status:
         }
 
 
-def _pending_gate(ident, d, kind, state, why, skill):
+def _pending_gate(ident, d, kind, state, why):
     if why == "missing":
-        return Status(ident, d, state, f"{kind}.md not written yet", f"/zouj-ai-sdlc:{skill} {ident}")
+        hint = f"sdlc draft {ident} {kind}"
+        if kind == "intent":
+            hint = f"Restore intent.md for intent {ident} and run sdlc validate {ident}."
+        return Status(ident, d, state, f"{kind}.md not written yet", hint)
+    command = f"sdlc approve {ident} {kind} in your terminal."
+    hint = "Human review required. Request changes or run " + command
+    if why.startswith("id "):
+        hint = f"Correct the artifact ID to {ident} and run sdlc validate {ident}."
     if why == "changed since approval":
         return Status(
             ident,
             d,
             state,
             f"{kind}.md changed after it was approved; the approval no longer holds",
-            f"human re-approves: type `{phrase(kind, ident)}`",
+            "Human re-approval required. Review the changes and run " + command,
             "human",
         )
     return Status(
@@ -224,7 +231,7 @@ def _pending_gate(ident, d, kind, state, why, skill):
         d,
         state,
         f"{kind}.md is drafted ({why}); waiting for human sign-off",
-        f"human types `{phrase(kind, ident)}` (or asks for changes)",
+        hint,
         "human",
     )
 
@@ -264,16 +271,16 @@ def evaluate(root, d):
 def _evaluate(root, d, ident):
     intent = read(d, "intent")
     if intent and A.parse(intent).get("status") == "Closed":
-        return Status(ident, d, 0, "closed by a human", "none (start a new intent with /zouj-ai-sdlc:intent)")
-    for state, kind, skill in ((1, "intent", "intent"), (2, "spec", "spec"), (3, "plan", "plan")):
+        return Status(ident, d, 0, "closed by a human", "No further action. To start another intent, run sdlc new <slug>.")
+    for state, kind in enumerate(("intent", "spec", "plan"), 1):
         ok, why = gate(d, kind)
         if not ok:
-            return _pending_gate(ident, d, kind, state, why, skill)
+            return _pending_gate(ident, d, kind, state, why)
     steps = A.checkboxes(A.sections(A.parse(read(d, "plan")).body).get("Steps", ""))
     done = sum(1 for s, _ in steps if s == "x")
     if done < len(steps) or not steps:
         nxt = next((t for s, t in steps if s != "x"), "")
-        st = Status(ident, d, 4, f"executing: next step {nxt[:80]}", f"/zouj-ai-sdlc:implement {ident}")
+        st = Status(ident, d, 4, f"executing: next step {nxt[:80]}", f"Implement the approved plan for intent {ident}.")
     else:
         st = _review_state(root, d, ident)
     st.steps_done, st.steps_total = done, len(steps)
@@ -283,31 +290,31 @@ def _evaluate(root, d, ident):
 def _review_state(root, d, ident):
     text = read(d, "review")
     if text is None:
-        return Status(ident, d, 5, "all steps done; no review yet", f"/zouj-ai-sdlc:review {ident}")
+        return Status(ident, d, 5, "all steps done; no review yet", f"Run sdlc draft {ident} review, then review the changes for intent {ident} and record the verdict in review.md.")
     a = A.parse(text)
     main = config(root)["main_branch"]
     rel = f".aiops/{d.name}/review.md"
     on_main = git(root, "show", f"{main}:{rel}")
     if on_main and A.parse(on_main).get("verdict") == "PASS":  # merged: DONE whichever branch you're on
-        return Status(ident, d, 6, f"merged into {main}", "none (Maintain: /zouj-ai-sdlc:triage on alerts)")
+        return Status(ident, d, 6, f"merged into {main}", "No further action. Triage alerts as they arise.")
     if a.get("verdict") != "PASS":
         return Status(
             ident,
             d,
             5,
             f"review verdict {a.get('verdict') or 'unset'}: fix the findings",
-            f"/zouj-ai-sdlc:implement {ident}, then /zouj-ai-sdlc:review {ident}",
+            f"Fix the findings for intent {ident}, then review the changes again and update review.md.",
         )
     if review_stale(root, a.get("commit")):
         return Status(
-            ident, d, 5, "code changed after the review; it no longer covers HEAD", f"/zouj-ai-sdlc:review {ident}"
+            ident, d, 5, "code changed after the review; it no longer covers HEAD", f"Review the current HEAD for intent {ident} and update review.md."
         )
     return Status(
         ident,
         d,
         5,
         f"review PASS (score {a.get('score')}); waiting for the human merge decision",
-        f"/zouj-ai-sdlc:pr {ident}, then a human reviews and merges",
+        f"Open or update the pull request for intent {ident}. A human reviews it and decides whether to merge.",
         "human",
     )
 

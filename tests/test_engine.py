@@ -44,7 +44,7 @@ class States(RepoCase):
         self.write("intent", INTENT)
         st = self.state()
         self.assertEqual((st.state, st.waiting_on), (1, "human"))
-        self.assertIn("Intent Approved 0001", st.next)
+        self.assertIn("sdlc approve 0001 intent", st.next)
         self.approve("intent")
         self.assertEqual(self.state().state, 2)
         self.write("spec", SPEC)

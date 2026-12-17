@@ -121,6 +121,24 @@ class Preflight(SetupCase):
 
 
 class Plan(SetupCase):
+    def test_neutral_recipe(self):
+        self.assertEqual(self.run_sdlc("init").returncode, 0)
+        from sdlc_engine import setup
+
+        for profile in ("solo", "team"):
+            with self.subTest(profile=profile), mock.patch.object(cli, "PLUGIN_ROOT", Path("/a path")):
+                steps = setup.steps_for_human(self.root, profile, {})
+                recipe = "\n".join(steps)
+                self.assertNotIn("/zouj-ai-sdlc:", recipe)
+                self.assertIn(f"'/a path/bin/sdlc' setup --profile {profile}", recipe)
+                self.assertIn(f'"profile": "{profile}"', recipe)
+                self.assertIn("confirm the diff", recipe)
+                self.assertIn("sdlc new <slug>", steps[-1])
+        self.assertEqual(self.setup_run("--profile", "team", "--yes").returncode, 0)
+        self.assertNotIn("setup --profile", "\n".join(setup.steps_for_human(self.root, "team", {})))
+        pending = {".aiops/config.json": ("", "", setup.PROFILE_CONFIG["solo"])}
+        self.assertIn("Downgrade requested", "\n".join(setup.steps_for_human(self.root, "solo", pending)))
+
     def test_dry_run_writes_nothing(self):
         before = self.snapshot()
         r = self.setup_run("--profile", "team", "--dry-run")
@@ -312,7 +330,7 @@ class Owned(SetupCase):
         self.assertIn("Change .claude/settings.json yourself", steps)
         self.assertIn('"zouj-ai-sdlc@zouj": true', steps)  # the exact keys to add
         self.assertIn(
-            "Choose the profile: type `/zouj-ai-sdlc:setup solo` as your whole prompt", steps
+            "Apply profile solo in your own terminal", steps
         )  # 0007: no profile yet
         self.assertIn('"profile": "solo"', steps)
         self.assertIn('"commit_approvals": true', steps)
@@ -337,7 +355,7 @@ class Owned(SetupCase):
             cfg = json.loads((self.root / ".aiops" / "config.json").read_text())
             self.assertEqual(cfg, scaffold, case)  # no solo keys written
             steps = r.stdout.split("Human steps\n", 1)[1]
-            self.assertIn("type `/zouj-ai-sdlc:setup solo` as your whole prompt", steps, case)  # 0007: first profile
+            self.assertIn("Apply profile solo in your own terminal", steps, case)  # 0007: first profile
             self.assertIn("bin/sdlc setup --profile solo", steps, case)  # the terminal way, still named
             self.assertIn('"commit_approvals": true', steps, case)
             (self.root / ".aiops" / "config.json").unlink()
@@ -1530,7 +1548,7 @@ class FirstProfile(SetupCase):
             self.S.PROOF["solo"],
             "chore(aiops): Setup Profile solo",
             "git add",
-            "/zouj-ai-sdlc:intent",
+            "sdlc new <slug>",
         ):
             self.assertIn(needle, msg)
         self.assertNotIn("/plugin marketplace add", msg)  # the plugin is running: no install step

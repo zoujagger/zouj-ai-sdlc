@@ -111,7 +111,7 @@ def _resolve(root, ident):
         out(
             f"no intent {ident!r} in .aiops/"
             if ident
-            else "no active intent (branch feat/NNNN-*, `sdlc use NNNN`, or $AIOPS_INTENT). Try: sdlc status",
+            else "no active intent. Run sdlc status, then sdlc use <id> to select an intent.",
             sys.stderr,
         )
         sys.exit(1)
@@ -135,16 +135,14 @@ def card(root, st):
 
 
 def terminal_lines(root, st=None):
-    """The card lines for a pending human step, [] when there is none:
-    - no profile chosen yet: the command for the human's own terminal, and the typed setup command that sets it
-    (0029: no signing, so an approval never needs a terminal and the card names none for a gate.)"""
+    """Show terminal setup choices until a profile is selected."""
     from . import lifecycle, setup
 
     if setup.no_profile_yet(root, history=False)[0]:  # files only: no history walk on every status (0007 r6)
         return [
             f"- Your terminal: {lifecycle.human_command('').rstrip()}",
-            "- No profile chosen yet: the human types `/zouj-ai-sdlc:setup solo|team` as the whole prompt "
-            "(it refuses, and says why, if a gate was ever opened here)",
+            "- No profile chosen yet. In your terminal, run sdlc setup --profile solo or sdlc setup --profile team. "
+            "First-profile setup refuses if a gate was ever opened here.",
         ]
     return []
 
@@ -181,7 +179,7 @@ def cmd_status(root, args):
         return 0
     pending = "\n".join(terminal_lines(root))  # a human step pending with no intent active (0007 AC-10)
     if not rows:
-        out('No intents yet. Start one: /zouj-ai-sdlc:intent "<need>"  (or: sdlc new <slug>)')
+        out("No intents yet. Start one: sdlc new <slug>")
         if pending:
             out(pending)
         return 0
@@ -249,6 +247,8 @@ def cmd_draft(root, args):
     d, kind = _resolve(root, args[0]), args[1]
     if (d / f"{kind}.md").exists():
         out(f".aiops/{d.name}/{kind}.md already exists")
+        if kind == "review":
+            out(f"Run sdlc status {d.name[:4]}.")
         return 0
     req = SCHEMAS[kind]["requires"]
     ok, why = approvals.gate(d, req)
@@ -263,6 +263,8 @@ def cmd_draft(root, args):
         text = text.replace("\n## Data model\n", "\n" + DOMAIN_DSL_SECTION + "\n## Data model\n", 1)
     (d / f"{kind}.md").write_text(text)
     out(f"Created .aiops/{d.name}/{kind}.md from the template.")
+    if kind == "review":
+        out(f"Review the changes for intent {d.name[:4]} and record the verdict in review.md.")
     return 0
 
 
@@ -797,7 +799,7 @@ zouj-ai-sdlc is now active in this repo. Next:
   1. Check the Makefile contract (format/lint/typecheck/test/build) against the Stack block above, and wire
      what is still "not configured" (or rerun with --stack <name>).
   2. Optional, for an unattended state 4: add the allow-rules from .aiops/README.md to .claude/settings.json.
-  3. Commit the scaffold, then start: /zouj-ai-sdlc:intent "<your first need>".""")
+  3. Commit the scaffold, then run sdlc new <slug>.""")
     return 0
 
 

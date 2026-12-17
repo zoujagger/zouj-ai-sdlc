@@ -61,6 +61,22 @@ class Registry(unittest.TestCase):
 
 
 class Why(unittest.TestCase):
+    def test_neutral_handoffs(self):
+        for rule, phrase in (
+            ("G-MERGE-02", "human to review and merge."),
+            ("G-MERGE-03", "push a feature branch and open a PR."),
+            ("G-DEPLOY-01", "named approver approves"),
+            ("G-DEPLOY-02", "named approver deploys"),
+        ):
+            with self.subTest(rule=rule):
+                result = why(rule)
+                self.assertEqual(result.returncode, 0)
+                self.assertNotIn("/zouj-ai-sdlc:", result.stdout + result.stderr)
+                self.assertIn(phrase, result.stdout)
+                self.assertIn("human", result.stdout)
+                if "DEPLOY" in rule:
+                    self.assertIn("Prepare the deployment handoff note", result.stdout)
+
     def test_known_id(self):
         r = why("G-ENV-03")
         self.assertEqual(r.returncode, 0, r.stderr)
