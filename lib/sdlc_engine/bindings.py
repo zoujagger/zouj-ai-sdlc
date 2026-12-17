@@ -45,7 +45,7 @@ def parse_region(text):
     ends = [i for i, line in enumerate(lines) if line.rstrip("\r\n") == END]
     reserved = list(_RESERVED.finditer(text))
     metadata_tokens = list(_HARNESS_META.finditer(text))
-    if not begins and not ends and not reserved:
+    if not begins and not ends and not reserved and not metadata_tokens:
         return None
     if len(begins) != 1 or len(ends) != 1 or begins[0] >= ends[0]:
         raise BindingFormatError("malformed, unmatched, duplicate, nested, or reversed zouj-ai-sdlc markers")
@@ -156,7 +156,7 @@ def proposed_bind(root, harness):
     parsed = parse_region(old)
     if parsed is None:
         prefix = old
-        if prefix and not prefix.endswith("\n"):
+        if prefix:
             prefix += "\n"
         parsed = ManagedRegion(prefix, (), {}, "")
     sections = dict(parsed.sections)
@@ -195,3 +195,27 @@ def bind(root, harness, dry_run=False):
     if changed:
         _atomic_write(path, proposed)
     return path, old, proposed, changed
+
+
+def unbind(root, harness):
+    """Remove one harness section; return (target, changed), refusing malformed or unsafe state."""
+    _, path, _ = _target(root, harness)
+    if not path.exists():
+        return path, False
+    old = path.read_text(encoding="utf-8")
+    parsed = parse_region(old)
+    if parsed is None or harness not in parsed.sections:
+        return path, False
+    sections = dict(parsed.sections)
+    del sections[harness]
+    if sections:
+        proposed = render_region(parsed, sections)
+    else:
+        # A nonempty unmanaged prefix is separated from a newly appended region by one generated newline.
+        prefix = parsed.prefix[:-1] if parsed.prefix.endswith("\n") else parsed.prefix
+        proposed = prefix + parsed.suffix
+    if proposed == "":
+        path.unlink()
+    else:
+        _atomic_write(path, proposed)
+    return path, True

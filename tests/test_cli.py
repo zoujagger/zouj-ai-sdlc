@@ -47,6 +47,17 @@ class CliSurface(unittest.TestCase):
         self.assertEqual(cli.main(["bind", "claude", "--bad"]), 1)
         self.assertEqual(cli.main(["bind", "claude", "--dry-run", "--dry-run"]), 1)
 
+    def test_unbind_command_argument_and_exit_contracts(self):
+        import sys
+
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+        from sdlc_engine import cli
+
+        self.assertIn("unbind", cli.COMMANDS)
+        self.assertEqual(cli.main(["unbind"]), 1)
+        self.assertEqual(cli.main(["unbind", "unknown"]), 1)
+        self.assertEqual(cli.main(["unbind", "claude", "--dry-run"]), 1)
+
 
 class CliHooks(unittest.TestCase):
     def test_canonical_dispatch_and_legacy_aliases(self):

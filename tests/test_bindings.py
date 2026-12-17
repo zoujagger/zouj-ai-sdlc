@@ -34,6 +34,7 @@ class ManagedRegion(unittest.TestCase):
             valid.replace("begin v1", "begin v2"),
             valid.replace("begin v1", "start v1"),
             "User text <!-- zouj-ai-sdlc:unknown v1 -->\n" + valid,
+            "User text\n<!-- harnesses: claude -->\n",
         )
         for text in malformed:
             with self.subTest(text=text), self.assertRaises(BindingFormatError):
@@ -149,6 +150,58 @@ class BindingCLI(unittest.TestCase):
         original = b"<!-- zouj-ai-sdlc:begin v1 -->\ntruncated\n"
         path.write_bytes(original)
         code, _, err = self.run_cli("bind", "claude")
+        self.assertNotEqual(code, 0)
+        self.assertTrue(err)
+        self.assertEqual(path.read_bytes(), original)
+
+    def test_unbind_removes_only_requested_harness_and_preserves_user_text(self):
+        path = self.root / "AGENTS.md"
+        (self.root / ".aiops").mkdir()
+        approval_history = self.root / ".aiops" / "history"
+        approval_history.write_bytes(b"approval history\n")
+        path.write_text("User start\n")
+        self.assertEqual(self.run_cli("bind", "claude")[0], 0)
+        self.assertEqual(self.run_cli("bind", "codex")[0], 0)
+        path.write_text(path.read_text() + "User tail\n")
+        self.assertEqual(self.run_cli("unbind", "claude")[0], 0)
+        text = path.read_text()
+        self.assertIn("User start\n", text)
+        self.assertIn("User tail\n", text)
+        self.assertNotIn("### Harness: claude", text)
+        self.assertIn("### Harness: codex", text)
+        self.assertEqual(approval_history.read_bytes(), b"approval history\n")
+
+    def test_unbind_preserves_other_co_bound_harness_sections(self):
+        self.assertEqual(self.run_cli("bind", "claude")[0], 0)
+        self.assertEqual(self.run_cli("bind", "opencode")[0], 0)
+        self.assertEqual(self.run_cli("unbind", "opencode")[0], 0)
+        text = (self.root / "AGENTS.md").read_text()
+        self.assertIn("### Harness: claude", text)
+        self.assertNotIn("### Harness: opencode", text)
+
+    def test_unbind_removes_wrapper_and_only_deletes_empty_file(self):
+        path = self.root / "AGENTS.md"
+        self.assertEqual(self.run_cli("bind", "codex")[0], 0)
+        self.assertEqual(self.run_cli("unbind", "codex")[0], 0)
+        self.assertFalse(path.exists())
+        path.write_text("User text\n")
+        self.assertEqual(self.run_cli("bind", "codex")[0], 0)
+        self.assertEqual(self.run_cli("unbind", "codex")[0], 0)
+        self.assertEqual(path.read_text(), "User text\n")
+
+    def test_unbind_missing_or_unbound_harness_is_exit_zero_noop(self):
+        path = self.root / "AGENTS.md"
+        self.assertEqual(self.run_cli("unbind", "codex")[0], 0)
+        path.write_bytes(b"User content\n")
+        before = path.read_bytes()
+        self.assertEqual(self.run_cli("unbind", "codex")[0], 0)
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_unbind_malformed_markers_fails_without_modifying_file(self):
+        path = self.root / "AGENTS.md"
+        original = b"<!-- zouj-ai-sdlc:begin v1 -->\ninvalid\n"
+        path.write_bytes(original)
+        code, _, err = self.run_cli("unbind", "claude")
         self.assertNotEqual(code, 0)
         self.assertTrue(err)
         self.assertEqual(path.read_bytes(), original)

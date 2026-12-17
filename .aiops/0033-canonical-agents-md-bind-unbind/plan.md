@@ -81,7 +81,7 @@ documentation checks. `core/` and `guards/` remain unchanged and binding command
     `PackageResources.test_claude_hook_keeps_session_project` to ensure ordinary cwd targeting does not alter hook
     context or `CLAUDE_PLUGIN_ROOT` behavior.
   - Covers: R-1, R-2, R-4, AC-1, AC-2, AC-4.
-- [ ] **S4 — Reversible `sdlc unbind <harness>`**: Remove only the selected binding from its shared managed region.
+- [x] **S4 — Reversible `sdlc unbind <harness>`**: Remove only the selected binding from its shared managed region.
   - Files: `tests/test_bindings.py` (modify); `tests/test_cli.py` (modify); `lib/sdlc_engine/bindings.py` (modify);
     `lib/sdlc_engine/cli.py` (modify).
   - Red: add `BindingCLI.test_unbind_removes_only_requested_harness_and_preserves_user_text`;
