@@ -154,6 +154,42 @@ class BindingCLI(unittest.TestCase):
         self.assertTrue(err)
         self.assertEqual(path.read_bytes(), original)
 
+    def test_bind_preserves_crlf_user_prefix_and_dry_run_is_read_only(self):
+        path = self.root / "AGENTS.md"
+        original = b"User prefix one\r\nUser prefix two\r\n"
+        path.write_bytes(original)
+        code, _, err = self.run_cli("bind", "codex")
+        self.assertEqual((code, err), (0, ""))
+        bound = path.read_bytes()
+        self.assertTrue(bound.startswith(original))
+
+        code, stdout, err = self.run_cli("bind", "claude", "--dry-run")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("Harness: claude", stdout)
+        self.assertEqual(path.read_bytes(), bound)
+
+    def test_unbind_preserves_crlf_user_prefix_and_suffix_bytes(self):
+        path = self.root / "AGENTS.md"
+        prefix = b"User prefix one\r\nUser prefix two\r\n"
+        suffix = b"User suffix one\r\nUser suffix two\r\n"
+        path.write_bytes(prefix)
+        self.assertEqual(self.run_cli("bind", "claude")[0], 0)
+        path.write_bytes(path.read_bytes() + suffix)
+
+        code, _, err = self.run_cli("unbind", "claude")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(path.read_bytes(), prefix + suffix)
+
+    def test_bind_and_unbind_reject_non_regular_target_without_write(self):
+        target = self.root / "AGENTS.md"
+        target.mkdir()
+        for command in ("bind", "unbind"):
+            with self.subTest(command=command):
+                code, _, err = self.run_cli(command, "claude")
+                self.assertNotEqual(code, 0)
+                self.assertTrue(err)
+                self.assertEqual(list(target.iterdir()), [])
+
     def test_unbind_removes_only_requested_harness_and_preserves_user_text(self):
         path = self.root / "AGENTS.md"
         (self.root / ".aiops").mkdir()

@@ -152,7 +152,11 @@ def _target(root, harness):
 def proposed_bind(root, harness):
     """Return (target, old_text, proposed_text), validating target and complete existing marker state."""
     root, path, content = _target(root, harness)
-    old = path.read_text(encoding="utf-8") if path.exists() else ""
+    if path.exists():
+        with path.open("r", encoding="utf-8", newline="") as stream:
+            old = stream.read()
+    else:
+        old = ""
     parsed = parse_region(old)
     if parsed is None:
         prefix = old
@@ -202,7 +206,8 @@ def unbind(root, harness):
     _, path, _ = _target(root, harness)
     if not path.exists():
         return path, False
-    old = path.read_text(encoding="utf-8")
+    with path.open("r", encoding="utf-8", newline="") as stream:
+        old = stream.read()
     parsed = parse_region(old)
     if parsed is None or harness not in parsed.sections:
         return path, False
