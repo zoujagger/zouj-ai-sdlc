@@ -1,3 +1,3 @@
 # Retros
 
-Sprint retrospectives written with `/zouj-ai-sdlc:retro`. File name: `YYYY-MM-DD.md`.
+Write a sprint retrospective. File name: `YYYY-MM-DD.md`.

@@ -674,9 +674,6 @@ def steps_for_human(root, profile, pending, review=(), install=True):
             "author can't approve it, so each role needs someone else. prod-deploy is documented, not audited: "
             "list the same people as the production environment's required reviewers."
         )
-    # The profile. A repo with no profile yet gets it from the human's typed `/zouj-ai-sdlc:setup <profile>`, whichever
-    # profile it is (the default, team, differs from the template by no key but is still recorded); a set profile
-    # changes in a terminal.
     first = no_profile_yet(root)[0]
     if first or ".aiops/config.json" in pending:
         current = config(root)["profile"]
@@ -688,23 +685,14 @@ def steps_for_human(root, profile, pending, review=(), install=True):
                 f"proven by {PROOF[profile]} instead of {PROOF[current]}. Skip the next step unless you "
                 "asked for it."
             )
-        if first:
-            snippet = json.dumps(PROFILE_CONFIG[profile], indent=2).replace("\n", "\n       ")
-            steps.append(
-                f"Choose the profile: type `/zouj-ai-sdlc:setup {profile}` as your whole prompt in Claude "
-                "Code (.aiops/config.json is human-owned; setup run by the agent leaves it at init's "
-                "defaults). The typed command sets these keys and commits the file alone:\n"
-                f"       {snippet}\n"
-                f"       Or run in your own terminal, then confirm the diff: {command}"
-            )
-        else:
-            snippet = json.dumps(pending[".aiops/config.json"][2], indent=2).replace("\n", "\n       ")
-            steps.append(
-                f"Apply profile {profile} in your own terminal (.aiops/config.json is human-owned; setup "
-                f"run by the agent leaves it as it is). Run, then confirm the diff:\n"
-                f"       {command}\n"
-                f"       It sets:\n       {snippet}"
-            )
+        keys = PROFILE_CONFIG[profile] if first else pending[".aiops/config.json"][2]
+        snippet = json.dumps(keys, indent=2).replace("\n", "\n       ")
+        steps.append(
+            f"Apply profile {profile} in your own terminal (.aiops/config.json is human-owned; setup "
+            f"run by the agent leaves it as it is). Run, then confirm the diff:\n"
+            f"       {command}\n"
+            f"       It sets:\n       {snippet}"
+        )
     for rel, (_old, _new, keys) in pending.items():  # under the agent: the human applies these
         if rel != ".aiops/config.json":
             snippet = json.dumps(keys, indent=2).replace("\n", "\n       ")
@@ -728,7 +716,7 @@ def steps_for_human(root, profile, pending, review=(), install=True):
             f'Commit the scaffold:\n       git add -- {paths} && git commit -m "chore: adopt zouj-ai-sdlc '
             f'(profile {profile if first else config(root)["profile"]})" -- {paths}'  # the one being set, or the real one
         )
-    steps.append('Start the workflow: /zouj-ai-sdlc:intent "<your first need>"')
+    steps.append('Start the workflow: sdlc new <slug>')
     return steps
 
 

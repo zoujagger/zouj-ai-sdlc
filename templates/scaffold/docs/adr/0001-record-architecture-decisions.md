@@ -8,7 +8,7 @@
 We need a lightweight, reviewable record of significant technical decisions that both humans and AI agents can read as context.
 
 ## Decision
-We use Architecture Decision Records (Michael Nygard format) in `docs/adr/NNNN-title.md`, created with `/zouj-ai-sdlc:adr`.
+Write an architecture decision record in `docs/adr/NNNN-title.md` using the Michael Nygard format.
 ADRs are immutable once accepted. A change in direction gets a new ADR that supersedes the old one.
 
 ## Consequences

@@ -1,5 +1,6 @@
 """Standalone package resource and installation contracts for intent 0032."""
 
+import json
 import unittest
 import shutil
 import subprocess
@@ -148,6 +149,84 @@ class PackageResources(unittest.TestCase):
 
 
 class PackageBuild(unittest.TestCase):
+    def test_neutral_guidance(self):
+        artifacts, _ = self._build_twice()
+        for number, artifact in enumerate([None, *artifacts]):
+            root = self._work / f"guidance-{number}"
+            repo = root / "consumer"
+            repo.mkdir(parents=True)
+            env = dict(os.environ)
+            for key in ("PYTHONPATH", "AIOPS_INTENT", "CLAUDECODE", "CLAUDE_PROJECT_DIR", "CLAUDE_PLUGIN_ROOT"):
+                env.pop(key, None)
+            resources = ROOT / "lib/sdlc_engine/resources"
+            executable = ROOT / "bin/sdlc"
+            if artifact:
+                venv.EnvBuilder(with_pip=True).create(root / "venv")
+                executable = root / "venv" / ("Scripts/sdlc.exe" if os.name == "nt" else "bin/sdlc")
+                python = executable.with_name("python.exe" if os.name == "nt" else "python")
+                subprocess.run([python, "-m", "pip", "install", "--no-deps", artifact], cwd=repo, env=env, check=True)
+                resources = next((root / "venv").glob("**/site-packages/sdlc_engine/resources"))
+
+            def run(*args):
+                result = subprocess.run([executable, *args], cwd=repo, env=env, text=True, capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertNotIn("/zouj-ai-sdlc:", result.stdout + result.stderr)
+                self.assertNotRegex(result.stdout + result.stderr, r"\bsdlc (implement|review|pr)\b")
+                return result.stdout
+
+            subprocess.run(["git", "init", "-q", "-b", "main"], cwd=repo, check=True)
+            run("init", "--with", "all")
+            guidance = {
+                "docs/adr/0001-record-architecture-decisions.md": ("Write an architecture decision record", "NNNN-title.md"),
+                "docs/postmortems/README.md": ("Write a blameless postmortem", "YYYY-MM-DD-short-title.md"),
+                "docs/retros/README.md": ("Write a sprint retrospective", "YYYY-MM-DD.md"),
+                "REVIEW.md": ("Run `sdlc draft <id> review`", "Record recurring findings in the project lessons."),
+                ".aiops/README.md": ("sdlc setup --profile solo", "sdlc setup --profile team"),
+            }
+            for rel, phrases in guidance.items():
+                source = Path("templates/scaffold") / rel
+                self.assertEqual((resources / source).read_bytes(), (ROOT / source).read_bytes())
+                for path in (ROOT / source, repo / rel):
+                    with self.subTest(artifact=artifact, path=path):
+                        content = path.read_text()
+                        self.assertNotIn("/zouj-ai-sdlc:", content)
+                        for phrase in phrases:
+                            self.assertIn(phrase, content)
+            review = "templates/artifacts/review.md"
+            self.assertEqual((resources / review).read_bytes(), (ROOT / review).read_bytes())
+            self.assertEqual((resources / "defaults/rules.md").read_bytes(), (ROOT / "defaults/rules.md").read_bytes())
+            for rule in ("G-MERGE-02", "G-MERGE-03", "G-DEPLOY-01", "G-DEPLOY-02"):
+                with self.subTest(artifact=artifact, rule=rule):
+                    explanation = run("why", rule)
+                    self.assertIn("human", explanation)
+                    if "DEPLOY" in rule:
+                        self.assertIn("Prepare the deployment handoff note", explanation)
+                        self.assertIn("named approver", explanation)
+            self.assertIn("setup --profile solo", run("status"))
+            self.assertEqual(json.loads(run("status", "--json")), [])
+            env["CLAUDECODE"] = "1"
+            for profile in ("solo", "team"):
+                recipe = run("setup", "--profile", profile, "--yes")
+                self.assertIn(f"setup --profile {profile}", recipe)
+                self.assertIn("sdlc new <slug>", recipe)
+            del env["CLAUDECODE"]
+            run("new", "sample")
+            folder = repo / ".aiops/0001-sample"
+            for kind, body in (("intent", "Intent"), ("spec", "Spec"), ("plan", "## Steps\n- [x] Done")):
+                digest = hashlib.sha256(body.replace("[x]", "[ ]").encode()).hexdigest()
+                (folder / f"{kind}.md").write_text(
+                    f"---\nid: 0001\nstatus: Approved\napproved-sha256: {digest}\n---\n{body}\n"
+                )
+            for profile in ("solo", "team"):
+                (repo / ".aiops/config.json").write_text(json.dumps({"profile": profile}))
+                hint = json.loads(run("status", "--json"))["next"]
+                self.assertIn("sdlc draft 0001 review", hint)
+                self.assertEqual(run("next").strip(), hint)
+                self.assertIn(hint, run("status"))
+            self.assertIn("record the verdict", run("draft", "0001", "review"))
+            self.assertNotIn("/zouj-ai-sdlc:", (folder / "review.md").read_text())
+            self.assertIn("sdlc status 0001", run("draft", "0001", "review"))
+
     _tmp = None
     _artifacts = None
 

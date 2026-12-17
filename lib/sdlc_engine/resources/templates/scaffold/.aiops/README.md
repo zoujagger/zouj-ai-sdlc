@@ -8,9 +8,8 @@ The `sdlc` engine derives each intent's state from these files and git. Run `sdl
   and committed alone, with an `AIOps-Approval:` trailer. CI (`aiops-gates.yml`) traces every open gate to its
   approval commit.
 - **Profile:** how an approval is proven: `solo` (the typed phrase and its approval commit) or `team` (the same, plus
-  a pull request review by a member of the gate's role). A human sets the first one by typing
-  `/zouj-ai-sdlc:setup solo|team` as the whole prompt. Changing it later is `sdlc setup --profile <name>` in your own
-  terminal.
+  a pull request review by a member of the gate’s role). In your terminal, run
+  `sdlc setup --profile solo` or `sdlc setup --profile team`.
 - **Team roles:** under `team`, `config.json`'s `team.roles` names each gate's approvers as GitHub logins
   (`"intent": ["alice"], "spec": [...], "plan": [...]`; `prod-deploy` is documented, GitHub Environment reviewers
   enforce it). CI reads them from the target branch and needs an `APPROVED` review by one of them, on the PR that
