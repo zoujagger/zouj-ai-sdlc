@@ -1,10 +1,14 @@
 ---
 id: 0034
 title: Harness-neutral next-step prompts
-status: Draft
+status: Approved
 risk: low
 intent: ./intent.md
 created: 2026-12-17
+approved-by: zoujagger <ulrichjagger@gmail.com>
+approved-at: 2026-12-17T18:47:29Z
+approved-via: cli
+approved-sha256: 94224f99ff79c3f0b95b8455550373bfa2b032290c35cb67e126fcad731a7947
 ---
 
 # Spec: Harness-neutral next-step prompts
