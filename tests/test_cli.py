@@ -23,7 +23,7 @@ class CliSurface(unittest.TestCase):
         expected = {
             "status", "next", "new", "draft", "use", "validate", "approve", "close", "lock", "unlock",
             "legacy-approvals", "init", "doctor", "setup", "feedback", "why", "where", "list-installed",
-            "repair", "upgrade", "uninstall",
+            "repair", "upgrade", "uninstall", "bind", "unbind",
         }
         self.assertEqual(set(cli.COMMANDS), expected)
         out = io.StringIO()

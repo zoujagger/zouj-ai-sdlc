@@ -19,6 +19,13 @@ internal `sdlc hook <event>` namespace.
 The typed `/zouj-ai-sdlc:setup <profile>` sets a repo's **first** profile. Changing one that is set is a run in your own terminal:
 `sdlc where` (in Claude Code) prints the full command that `<plugin>/bin/sdlc` stands for.
 
+## Bind a repository to a harness
+Use `sdlc bind <harness> [--dry-run]` to add or refresh guidance, and `sdlc unbind <harness>` to remove only that
+harness's managed section. The initial ids are `claude`, `codex`, `gemini`, and `opencode`; Claude, Codex, and
+OpenCode target `AGENTS.md`, while Gemini targets `GEMINI.md`. Dry-run prints a preview and does not write. The
+Claude binding describes synchronous blocking only when native plugin hooks are installed and enabled. Codex,
+Gemini, and OpenCode provide advisory guidance only and do not block tool execution.
+
 ## Step 0: try it without touching a real project
 The README's **Just looking?** recipe walks the five states in a throwaway repo under `solo`. It takes one terminal
 line to create the repo, then a few prompts, and you delete the directory afterwards.

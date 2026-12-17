@@ -116,7 +116,7 @@ documentation checks. `core/` and `guards/` remain unchanged and binding command
     `< 25 ms`. Keep the 911-entry corpus strictly read-only; do not modify `core/`, `guards/`, `ToolCall`, `Decision`,
     or the human approval gates.
   - Covers: R-4, R-5, AC-4, AC-5.
-- [ ] **S6 — Documentation & CLI Reference**: Document binding commands and distinguish advisory guidance from
+- [x] **S6 — Documentation & CLI Reference**: Document binding commands and distinguish advisory guidance from
   Claude's installed native blocking hooks.
   - Files: `tests/test_docs.py` (modify); `README.md`, `COMMANDS-QUICK-REF.md`, `docs/install.md`, and
     `docs/adoption.md` (modify as relevant).
@@ -152,3 +152,4 @@ documentation checks. `core/` and `guards/` remain unchanged and binding command
 ## Deviation log
 | Date | Step | Deviation from plan | Reason | Commit |
 |---|---|---|---|---|
+| 2026-12-17 | S6 | Updated the existing CLI inventory test alongside documentation assertions. | Adding the approved `bind` and `unbind` commands necessarily extends the command map, so the legacy fixed inventory assertion needed to include both new entries while still pinning every existing command. | S6 implementation commit |

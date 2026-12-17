@@ -72,3 +72,15 @@ They are internal hook dispatch, not additional public CLI commands.
 | `sdlc feedback` | Issue links and a doctor summary to paste (sends nothing) |
 | `sdlc approve <id> intent\|spec\|plan` | ✋ Human only, in your own terminal (refused inside Claude Code): paste the line `sdlc where` prints, then `approve …` |
 | `sdlc validate [--all] [--ci --base REF]` | Schema and approval audit (what CI runs; under `team` it reads GitHub or GitLab, picked by `GITHUB_ACTIONS`/`GITLAB_CI` or `AIOPS_FORGE`). In a draft spec it also warns above 5 ACs, refuses above 8 or a ```mermaid block over 12 lines, and, with the `dsl` part, requires `## Domain DSL` |
+
+## Harness bindings
+```text
+sdlc bind <harness> [--dry-run]
+sdlc unbind <harness>
+```
+
+Supported harnesses are `claude`, `codex`, `gemini`, and `opencode`. Claude, Codex, and OpenCode write managed
+guidance in `AGENTS.md`; Gemini writes `GEMINI.md`. Bind is idempotent and preserves text outside its managed block;
+`--dry-run` shows a diff without writing. Unbind removes only the selected harness section and removes the guidance
+file only when it has no user content left. Claude blocking is provided only when its native hooks are installed and
+enabled. Codex, Gemini, and OpenCode bindings are advisory and do not synchronously block tool execution.

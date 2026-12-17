@@ -69,5 +69,29 @@ class StandaloneDistribution(unittest.TestCase):
             self.assertIn("native claude code plugin", text.lower())
 
 
+class HarnessBindingDocs(unittest.TestCase):
+    def test_bind_unbind_targets_and_capability_claims_documented(self):
+        docs = (
+            ROOT / "README.md",
+            ROOT / "COMMANDS-QUICK-REF.md",
+            ROOT / "docs" / "install.md",
+            ROOT / "docs" / "adoption.md",
+        )
+        for path in docs:
+            text = " ".join(path.read_text().lower().split())
+            with self.subTest(path=path.name):
+                self.assertIn("sdlc bind <harness>", text)
+                self.assertIn("sdlc unbind <harness>", text)
+                self.assertIn("--dry-run", text)
+                self.assertIn("agents.md", text)
+                self.assertIn("gemini.md", text)
+                self.assertIn("claude", text)
+                self.assertIn("codex", text)
+                self.assertIn("gemini", text)
+                self.assertIn("opencode", text)
+                self.assertIn("advisory", text)
+                self.assertIn("installed and enabled", text)
+
+
 if __name__ == "__main__":
     unittest.main()
