@@ -75,8 +75,17 @@ class BindingCLI(unittest.TestCase):
 
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
+        # 0035: these tests are a human's runs. Under the agent's markers, a bind into a repo with .aiops/ and the
+        # read-only lock is refused (0035 R-11), so the markers are cleared here as RepoCase clears them.
+        import os
+        from unittest.mock import patch
+
+        env = {k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION")}
+        self._env = patch.dict(os.environ, env, clear=True)
+        self._env.start()
 
     def tearDown(self):
+        self._env.stop()
         self.tmp.cleanup()
 
     def run_cli(self, command, *args):

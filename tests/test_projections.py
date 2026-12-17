@@ -1,0 +1,597 @@
+"""The projection engine and its install-state ledger (intent 0035)."""
+
+import hashlib
+import json
+import os
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+from helpers import RepoCase
+
+
+def snapshot(root):
+    """Every path under root (links as their target text, files as bytes, dirs as None)."""
+    out = {}
+    for dirpath, dirnames, filenames in os.walk(root):
+        for name in dirnames + filenames:
+            p = Path(dirpath) / name
+            rel = str(p.relative_to(root))
+            if p.is_symlink():
+                out[rel] = ("link", os.readlink(p))
+            elif p.is_dir():
+                out[rel] = None
+            else:
+                out[rel] = p.read_bytes()
+    return out
+
+
+class TmpRoot(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name).resolve()
+        self.saves = []
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def save(self, ledger):
+        import copy
+
+        self.saves.append(copy.deepcopy(ledger))
+
+    def apply(self, *specs, ledger=None):
+        from sdlc_engine import projections as P
+
+        ledger = {} if ledger is None else ledger
+        actions = P.plan(self.root, list(specs), ledger)
+        P.apply(self.root, actions, ledger, self.save)
+        return ledger
+
+    def assertRefused(self, fn, *needles):
+        from sdlc_engine import projections as P
+
+        before = snapshot(self.root)
+        with self.assertRaises(P.ProjectionRefused) as cm:
+            fn()
+        msg = str(cm.exception)
+        self.assertIn("Procedure:", msg)
+        for n in needles:
+            self.assertIn(n, msg)
+        self.assertEqual(snapshot(self.root), before)
+        return msg
+
+
+class Registry(TmpRoot):
+    """S2 (AC-3): the `sdlc-` rule and path confinement, before any I/O."""
+
+    def test_prefix_refused(self):
+        from sdlc_engine import projections as P
+
+        cases = [
+            P.Projection("codex", "file", "docs/notes.md", content=b"x"),
+            P.Projection("codex", "symlink", ".agents/skills/intent", content="../../skills/intent"),
+            P.Projection("gemini", "json-keys", "settings.json", names=(("hooks",),), content=(1,)),
+            P.Projection("codex", "toml-tables", "config.toml", names=("mcp_servers.engine",), content=("a = 1\n",)),
+        ]
+        for spec in cases:
+            with self.subTest(spec=spec):
+                self.assertRefused(lambda: P.plan(self.root, [spec], {}), "sdlc-")
+
+    def test_md_region_is_exempt_and_registered_projections_conform(self):
+        from sdlc_engine import projections as P
+
+        P.check(P.Projection("codex", "md-region", "AGENTS.md", names=("codex",), content="x\n"))
+        for harness in P.SUPPORTED:
+            for spec in P.desired(harness):
+                P.check(spec)  # every registered projection carries the prefix (or v1 markers)
+
+    def test_unknown_kind_and_escaping_paths_refused(self):
+        from sdlc_engine import projections as P
+
+        for path in ("../sdlc-x", "/tmp/sdlc-x", "a//sdlc-x", "a/./sdlc-x", ""):
+            with self.subTest(path=path):
+                self.assertRefused(lambda: P.plan(self.root, [P.Projection("codex", "file", path, content=b"")], {}))
+        self.assertRefused(lambda: P.plan(self.root, [P.Projection("codex", "zip", "sdlc-x", content=b"")], {}))
+
+
+class FileKinds(TmpRoot):
+    """S2 (AC-2, AC-3): whole files and symlinks, created and removed only as recorded."""
+
+    FILE = ".agents/skills/sdlc-intent/SKILL.md"
+    LINK = ".agents/skills/sdlc-plan"
+
+    def spec(self, harness="codex", content=b"skill\r\n"):
+        from sdlc_engine import projections as P
+
+        return P.Projection(harness, "file", self.FILE, content=content)
+
+    def link(self, target="../../skills/plan", harness="codex"):
+        from sdlc_engine import projections as P
+
+        return P.Projection(harness, "symlink", self.LINK, content=target)
+
+    def test_greenfield_apply_then_remove_round_trip(self):
+        from sdlc_engine import projections as P
+
+        (self.root / "skills" / "plan").mkdir(parents=True)
+        before = snapshot(self.root)
+        ledger = self.apply(self.spec(), self.link())
+        self.assertEqual((self.root / self.FILE).read_bytes(), b"skill\r\n")
+        self.assertEqual(os.readlink(self.root / self.LINK), "../../skills/plan")
+        self.assertEqual(ledger[self.FILE]["kind"], "file")
+        self.assertEqual(ledger[self.LINK]["owners"]["codex"]["target"], "../../skills/plan")
+        self.assertEqual(len(self.saves), 2)  # saved after each target
+        self.assertEqual({r[3] for r in P.status(self.root, ledger)}, {"current"})
+        removed, kept = P.remove(self.root, "codex", ledger, self.save)
+        self.assertEqual((sorted(removed), kept), (sorted([self.FILE, self.LINK]), []))
+        self.assertEqual(ledger, {})
+        self.assertEqual(snapshot(self.root), before)
+
+    def test_reapply_is_a_noop(self):
+        from sdlc_engine import projections as P
+
+        ledger = self.apply(self.spec())
+        once = snapshot(self.root)
+        actions = P.plan(self.root, [self.spec()], ledger)
+        self.assertEqual([a.op for a in actions], ["noop"])
+        P.apply(self.root, actions, ledger, self.save)
+        self.assertEqual(snapshot(self.root), once)
+
+    def test_refusals(self):
+        from sdlc_engine import projections as P
+
+        target = self.root / self.FILE
+        target.parent.mkdir(parents=True)
+        target.write_bytes(b"mine\n")
+        self.assertRefused(lambda: P.plan(self.root, [self.spec()], {}), self.FILE, "not recorded")
+        (self.root / self.LINK).symlink_to("elsewhere")
+        self.assertRefused(lambda: P.plan(self.root, [self.link()], {}), self.LINK)
+        os.unlink(self.root / self.LINK)
+        self.assertRefused(lambda: P.plan(self.root, [self.link("../../../../etc")], {}), "outside")
+        outside = tempfile.TemporaryDirectory()
+        self.addCleanup(outside.cleanup)
+        (self.root / "ext").symlink_to(outside.name)
+        self.assertRefused(
+            lambda: P.plan(self.root, [P.Projection("codex", "file", "ext/sdlc-x", content=b"x")], {}), "symlink"
+        )
+        self.assertEqual(os.listdir(outside.name), [])
+
+    def test_modified_is_kept_and_reported(self):
+        from sdlc_engine import projections as P
+
+        (self.root / "skills" / "plan").mkdir(parents=True)
+        ledger = self.apply(self.spec(), self.link())
+        (self.root / self.FILE).write_bytes(b"edited\n")
+        os.unlink(self.root / self.LINK)
+        os.symlink("../../skills/other", self.root / self.LINK)
+        rows = {r[0]: r[3] for r in P.status(self.root, ledger)}
+        self.assertEqual(rows, {self.FILE: "modified", self.LINK: "modified"})
+        self.assertEqual({a.op for a in P.plan(self.root, [self.spec(content=b"v2\n"), self.link()], ledger)}, {"keep"})
+        removed, kept = P.remove(self.root, "codex", ledger, self.save)
+        self.assertEqual((removed, sorted(kept)), ([], sorted([self.FILE, self.LINK])))
+        self.assertEqual((self.root / self.FILE).read_bytes(), b"edited\n")
+        self.assertIn(self.FILE, ledger)  # left recorded
+
+    def test_missing_and_stale(self):
+        from sdlc_engine import projections as P
+
+        ledger = self.apply(self.spec())
+        rows = P.status(self.root, ledger, desired=[self.spec(content=b"v2\n")])
+        self.assertEqual(rows[0][3], "stale")
+        (self.root / self.FILE).unlink()
+        self.assertEqual(P.status(self.root, ledger)[0][3], "missing")
+        self.assertEqual([a.op for a in P.plan(self.root, [self.spec()], ledger)], ["create"])
+
+    def test_shared_file_kept_until_last_owner(self):
+        from sdlc_engine import projections as P
+
+        ledger = self.apply(self.spec("codex"), self.spec("opencode"))
+        self.assertEqual(sorted(ledger[self.FILE]["owners"]), ["codex", "opencode"])
+        P.remove(self.root, "codex", ledger, self.save)
+        self.assertTrue((self.root / self.FILE).exists())
+        P.remove(self.root, "opencode", ledger, self.save)
+        self.assertFalse((self.root / self.FILE).exists())
+
+
+class JsonKeys(TmpRoot):
+    """S3 (AC-2, AC-3): owned keys spliced into the text; everything else byte-identical."""
+
+    PATH = "settings.json"
+
+    def spec(self, names=(("sdlc-engine",),), values=({"command": "sdlc", "args": ["hook"]},), harness="gemini"):
+        from sdlc_engine import projections as P
+
+        return P.Projection(harness, "json-keys", self.PATH, names=tuple(names), content=tuple(values))
+
+    def put(self, text):
+        (self.root / self.PATH).write_bytes(text.encode())
+        return text.encode()
+
+    FIXTURES = {
+        "indent2": '{\n  "theme": "dark",\n  "list": [1, 2]\n}\n',
+        "indent4_crlf": '{\r\n    "theme": "dark"\r\n}\r\n',
+        "tabs": '{\n\t"a": {\n\t\t"b": 1\n\t}\n}',
+        "one_line_empty": "{}",
+        "one_line": '{"a": 1, "b": "x"}\n',
+        "unicode": '{\n  "name": "caf\u00e9 \\u00e9"\n}\n',
+    }
+
+    def test_round_trip_on_every_fixture(self):
+        from sdlc_engine import projections as P
+
+        for label, text in self.FIXTURES.items():
+            for names, values in (
+                ((("sdlc-engine",),), ({"command": "sdlc", "args": ["hook"]},)),
+                ((("mcpServers", "sdlc-engine"),), ({"command": "sdlc"},)),  # a missing parent, created
+                ((("sdlc-a",), ("sdlc-b",)), (1, "two")),
+            ):
+                with self.subTest(fixture=label, names=names):
+                    original = self.put(text)
+                    ledger = self.apply(self.spec(names, values))
+                    new = (self.root / self.PATH).read_bytes()
+                    doc = json.loads(new)
+                    for name, value in zip(names, values):
+                        cur = doc
+                        for k in name:
+                            cur = cur[k]
+                        self.assertEqual(cur, value)
+                    old_doc = json.loads(original)
+                    for name in names:
+                        doc_parent = doc
+                        for k in name[:-1]:
+                            doc_parent = doc_parent[k]
+                        del doc_parent[name[-1]]
+                    if names[0][0] == "mcpServers":
+                        del doc["mcpServers"]
+                    self.assertEqual(doc, old_doc)  # the rest of the document is unchanged
+                    if "\r\n" in text:
+                        self.assertNotIn(b"\n", new.replace(b"\r\n", b""))  # CRLF kept
+                    self.assertEqual([r[3] for r in P.status(self.root, ledger)], ["current"])
+                    self.assertEqual([a.op for a in P.plan(self.root, [self.spec(names, values)], ledger)], ["noop"])
+                    removed, kept = P.remove(self.root, "gemini", ledger, self.save)
+                    self.assertEqual((removed, kept, ledger), ([self.PATH], [], {}))
+                    self.assertEqual((self.root / self.PATH).read_bytes(), original)
+
+    def test_existing_parent_and_replace(self):
+        from sdlc_engine import projections as P
+
+        original = self.put('{\n  "mcpServers": {\n    "user": {"command": "x"}\n  }\n}\n')
+        names = (("mcpServers", "sdlc-engine"),)
+        ledger = self.apply(self.spec(names, ({"command": "sdlc"},)))
+        v2 = self.spec(names, ({"command": "sdlc", "v": 2},))
+        self.assertEqual(P.status(self.root, ledger, desired=[v2])[0][3], "stale")
+        self.apply(v2, ledger=ledger)
+        self.assertEqual(json.loads((self.root / self.PATH).read_text())["mcpServers"]["sdlc-engine"]["v"], 2)
+        self.assertEqual(json.loads((self.root / self.PATH).read_text())["mcpServers"]["user"], {"command": "x"})
+        P.remove(self.root, "gemini", ledger, self.save)
+        self.assertEqual((self.root / self.PATH).read_bytes(), original)
+
+    def test_greenfield_file_created_and_removed(self):
+        from sdlc_engine import projections as P
+
+        self.PATH = ".gemini/settings.json"
+        ledger = self.apply(self.spec())
+        self.assertEqual(json.loads((self.root / self.PATH).read_text()), {"sdlc-engine": {"args": ["hook"], "command": "sdlc"}})
+        P.remove(self.root, "gemini", ledger, self.save)
+        self.assertFalse((self.root / self.PATH).exists())
+        self.assertEqual(snapshot(self.root), {})  # the directory it created is gone too
+
+    def test_modified_kept_and_missing(self):
+        from sdlc_engine import projections as P
+
+        self.put('{"a": 1}\n')
+        ledger = self.apply(self.spec())
+        text = (self.root / self.PATH).read_text()
+        (self.root / self.PATH).write_text(text.replace('"sdlc"', '"mine"'))
+        self.assertEqual(P.status(self.root, ledger)[0][3], "modified")
+        self.assertEqual([a.op for a in P.plan(self.root, [self.spec()], ledger)], ["keep"])
+        removed, kept = P.remove(self.root, "gemini", ledger, self.save)
+        self.assertEqual((removed, kept), ([], [self.PATH]))
+        self.put('{"a": 1}\n')
+        self.assertEqual(P.status(self.root, ledger)[0][3], "missing")
+        self.assertEqual([a.op for a in P.plan(self.root, [self.spec()], ledger)], ["create"])
+
+    def test_refusals(self):
+        from sdlc_engine import projections as P
+
+        for label, text in (
+            ("duplicate", '{"a": 1, "a": 2}'),
+            ("comment", '{\n  // note\n  "a": 1\n}'),
+            ("trailing comma", '{"a": 1,}'),
+            ("array root", "[1, 2]"),
+            ("unrecorded key", '{"sdlc-engine": 1}'),
+            ("parent not an object", '{"mcpServers": [1]}'),
+        ):
+            with self.subTest(label):
+                self.put(text)
+                names = (("mcpServers", "sdlc-engine"),) if label == "parent not an object" else (("sdlc-engine",),)
+                self.assertRefused(lambda: P.plan(self.root, [self.spec(names, (1,))], {}), self.PATH)
+
+
+try:
+    import tomllib
+except ImportError:  # Python 3.9, 3.10: the scanner alone decides, as at runtime
+    tomllib = None
+
+TOML_USER = (
+    "# user config\n"
+    'model = "o3"   # a comment\n'
+    'notes = """\n'
+    "[mcp_servers.sdlc-engine]\n"
+    "not a header: inside a string\n"
+    '"""\n'
+    "raw = '''\n"
+    "[[x]]\n"
+    "'''\n"
+    'quoted = "a [b] # c"\n'
+    "list = [\n"
+    "  1, # one\n"
+    "  2,\n"
+    "]\n"
+    "point = { x = 1, y = [2, 3] }\n"
+    "date = 1979-05-27 07:32:00Z\n"
+    "\n"
+    "[mcp_servers.user]\n"
+    'command = "mine"\n'
+    'args = ["--flag"]\n'
+    "\n"
+    "# trailing comment\n"
+    '[profiles."a.b"]\n'
+    "k = 'v'\n"
+)
+
+
+class TomlTables(TmpRoot):
+    """S4 (AC-2, AC-3): whole `sdlc-*` tables inserted, replaced and removed by line."""
+
+    PATH = ".codex/config.toml"
+    NAME = "mcp_servers.sdlc-engine"
+    BODY = 'command = "sdlc"\nargs = ["hook", "--x"]\n'
+
+    def spec(self, body=BODY, name=NAME, harness="codex"):
+        from sdlc_engine import projections as P
+
+        return P.Projection(harness, "toml-tables", self.PATH, names=(name,), content=(body,))
+
+    def put(self, data):
+        if isinstance(data, str):
+            data = data.encode()
+        (self.root / self.PATH).parent.mkdir(parents=True, exist_ok=True)
+        (self.root / self.PATH).write_bytes(data)
+        return data
+
+    def oracle(self, before, after, owned=None):
+        """tomllib, where present: the document minus the owned table is unchanged."""
+        if tomllib is None:
+            return
+        old, new = tomllib.loads(before.decode()), tomllib.loads(after.decode())
+        got = new.get("mcp_servers", {}).pop("sdlc-engine", None)
+        old.get("mcp_servers", {}).pop("sdlc-engine", None)  # an earlier version of the owned table
+        if not new.get("mcp_servers") and "mcp_servers" not in old:
+            new.pop("mcp_servers", None)
+        self.assertEqual(new, old)
+        if owned is not None:
+            self.assertEqual(got, owned)
+
+    def test_round_trip(self):
+        from sdlc_engine import projections as P
+
+        for label, text in (("user", TOML_USER), ("crlf", TOML_USER.replace("\n", "\r\n")), ("empty", ""),
+                            ("no final newline", "a = 1")):
+            with self.subTest(label):
+                original = self.put(text)
+                ledger = self.apply(self.spec())
+                new = (self.root / self.PATH).read_bytes()
+                self.assertTrue(new.startswith(original))
+                if "\r\n" in text:
+                    self.assertNotIn(b"\n", new.replace(b"\r\n", b""))
+                self.oracle(original, new, {"command": "sdlc", "args": ["hook", "--x"]})
+                self.assertEqual([r[3] for r in P.status(self.root, ledger)], ["current"])
+                self.assertEqual([a.op for a in P.plan(self.root, [self.spec()], ledger)], ["noop"])
+                P.remove(self.root, "codex", ledger, self.save)
+                self.assertEqual((self.root / self.PATH).read_bytes(), original)
+
+    def test_replace_in_place_keeps_user_tables_after_it(self):
+        from sdlc_engine import projections as P
+
+        self.put(TOML_USER)
+        ledger = self.apply(self.spec())
+        with (self.root / self.PATH).open("a") as f:
+            f.write("\n[after]\nz = 1\n")
+        with_after = (self.root / self.PATH).read_bytes()
+        v2 = self.spec('command = "sdlc2"\n')
+        self.assertEqual(P.status(self.root, ledger, desired=[v2])[0][3], "stale")
+        self.apply(v2, ledger=ledger)
+        new = (self.root / self.PATH).read_bytes()
+        self.assertTrue(new.endswith(b"\n[after]\nz = 1\n"))
+        self.oracle(with_after, new, {"command": "sdlc2"})
+        P.remove(self.root, "codex", ledger, self.save)
+        if tomllib:
+            doc = tomllib.loads((self.root / self.PATH).read_text())
+            self.assertEqual(doc["after"], {"z": 1})
+            self.assertNotIn("sdlc-engine", doc["mcp_servers"])
+
+    def test_greenfield_created_and_removed(self):
+        from sdlc_engine import projections as P
+
+        ledger = self.apply(self.spec())
+        self.assertTrue((self.root / self.PATH).read_text().startswith("[mcp_servers.sdlc-engine]\n"))
+        P.remove(self.root, "codex", ledger, self.save)
+        self.assertEqual(snapshot(self.root), {})
+
+    def test_modified_kept(self):
+        from sdlc_engine import projections as P
+
+        ledger = self.apply(self.spec())
+        text = (self.root / self.PATH).read_text()
+        (self.root / self.PATH).write_text(text.replace('"sdlc"', '"mine"'))
+        self.assertEqual(P.status(self.root, ledger)[0][3], "modified")
+        self.assertEqual([a.op for a in P.plan(self.root, [self.spec()], ledger)], ["keep"])
+        self.assertEqual(P.remove(self.root, "codex", ledger, self.save), ([], [self.PATH]))
+
+    def test_refusals(self):
+        from sdlc_engine import projections as P
+
+        cases = {
+            "unrecorded": "[mcp_servers.sdlc-engine]\ncommand = 'x'\n",
+            "dotted key": 'mcp_servers.sdlc-engine.command = "x"\n',
+            "dotted under parent": '[mcp_servers]\nsdlc-engine.command = "x"\n',
+            "inline table": 'mcp_servers = { sdlc-engine = { command = "x" } }\n',
+            "ancestor value": "mcp_servers = 1\n",
+            "array of tables": '[[mcp_servers.sdlc-engine]]\ncommand = "x"\n',
+            "sub-table": '[mcp_servers.sdlc-engine.env]\nA = "1"\n',
+            "unclassifiable": "this is not toml\n",
+            "unterminated": 'a = """\nnever closed\n',
+            "unterminated array": "a = [1,\n",
+        }
+        for label, text in cases.items():
+            with self.subTest(label):
+                self.put(text)
+                self.assertRefused(lambda: P.plan(self.root, [self.spec()], {}), self.PATH)
+        self.put(b"a = '\xff'\n")
+        self.assertRefused(lambda: P.plan(self.root, [self.spec()], {}), "UTF-8")
+        self.assertRefused(lambda: P.plan(self.root, [self.spec("[nested]\nx = 1\n")], {}), "body")
+
+
+class BindLedger(RepoCase):
+    """S5 (AC-1 to AC-5): bind/unbind record md-region projections in install-state; 0033 regions are adopted."""
+
+    STATE = ".aiops/install-state.json"
+
+    def ledger(self):
+        return json.loads((self.root / self.STATE).read_text())["projections"]
+
+    def bytes_of(self, *rels):
+        return {r: (self.root / r).read_bytes() if (self.root / r).exists() else None for r in rels}
+
+    def test_records_and_adopts(self):
+        from sdlc_engine import bindings
+
+        bindings.bind(self.root, "claude")  # as 0033 left it: a region, no ledger entry
+        r = self.run_sdlc("bind", "codex")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("Bound codex guidance in AGENTS.md.", r.stdout)
+        st = json.loads((self.root / self.STATE).read_text())
+        self.assertEqual(st["schema"], 2)
+        owners = st["projections"]["AGENTS.md"]["owners"]
+        self.assertEqual((st["projections"]["AGENTS.md"]["kind"], sorted(owners)), ("md-region", ["claude", "codex"]))
+        region = bindings.parse_region((self.root / "AGENTS.md").read_text())
+        self.assertEqual(owners["codex"]["sha256"], hashlib.sha256(region.sections["codex"].encode()).hexdigest())
+        once = self.bytes_of("AGENTS.md", self.STATE)
+        r = self.run_sdlc("bind", "codex")
+        self.assertIn("already current", r.stdout)
+        self.assertEqual(self.bytes_of("AGENTS.md", self.STATE), once)
+
+    def test_unbind_restores_crlf_bytes(self):
+        original = b"User rules\r\n\r\nMore\r\n"
+        (self.root / "AGENTS.md").write_bytes(original)
+        self.assertEqual(self.run_sdlc("bind", "codex").returncode, 0)
+        r = self.run_sdlc("unbind", "codex")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("Unbound codex guidance from AGENTS.md.", r.stdout)
+        self.assertEqual((self.root / "AGENTS.md").read_bytes(), original)
+        self.assertNotIn("AGENTS.md", self.ledger())
+        self.assertIn("No matching managed binding", self.run_sdlc("unbind", "codex").stdout)
+
+    def test_shared_file_keeps_other_owner(self):
+        self.run_sdlc("bind", "codex")
+        self.run_sdlc("bind", "opencode")
+        self.assertEqual(self.run_sdlc("unbind", "codex").returncode, 0)
+        self.assertEqual(sorted(self.ledger()["AGENTS.md"]["owners"]), ["opencode"])
+        text = (self.root / "AGENTS.md").read_text()
+        self.assertIn("### Harness: opencode", text)
+        self.assertNotIn("### Harness: codex", text)
+
+    def test_dry_run_writes_nothing(self):
+        before = self.bytes_of("AGENTS.md", self.STATE)
+        r = self.run_sdlc("bind", "gemini", "--dry-run")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("GEMINI.md", r.stdout)
+        self.assertIn("install-state.json", r.stdout)
+        self.assertEqual(self.bytes_of("AGENTS.md", self.STATE), before)
+        self.assertFalse((self.root / "GEMINI.md").exists())
+
+    def test_without_aiops_matches_0033(self):
+        shutil.rmtree(self.root / ".aiops")
+        self.assertEqual(self.run_sdlc("bind", "codex").returncode, 0)
+        self.assertTrue((self.root / "AGENTS.md").exists())
+        self.assertEqual(self.run_sdlc("unbind", "codex").returncode, 0)
+        self.assertFalse((self.root / "AGENTS.md").exists())
+        self.assertFalse((self.root / ".aiops").exists())
+
+    def test_malformed_markers_refused_without_writes(self):
+        (self.root / "AGENTS.md").write_text("x\n<!-- zouj-ai-sdlc:begin v1 -->\nno end\n")
+        before = self.bytes_of("AGENTS.md", self.STATE)
+        for cmd in ("bind", "unbind"):
+            r = self.run_sdlc(cmd, "codex")
+            self.assertEqual(r.returncode, 1, cmd)
+            self.assertIn("refused", r.stderr)
+            self.assertIn("Procedure:", r.stderr)
+        self.assertEqual(self.bytes_of("AGENTS.md", self.STATE), before)
+
+    def test_agent_filter(self):
+        before = self.bytes_of("AGENTS.md", self.STATE)
+        r = self.run_sdlc("bind", "codex", env={"CLAUDECODE": "1"})  # state 1: the read-only lock holds
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("-I", r.stderr)  # the human's terminal command
+        self.assertIn("bind codex", r.stderr)
+        self.assertEqual(self.bytes_of("AGENTS.md", self.STATE), before)
+        self.assertEqual(self.run_sdlc("bind", "codex").returncode, 0)  # the human's own run
+        r = self.run_sdlc("unbind", "codex", env={"CLAUDECODE": "1"})
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("unbind codex", r.stderr)
+        self.assertIn("### Harness: codex", (self.root / "AGENTS.md").read_text())
+        self.to_execution()
+        self.assertEqual(self.run_sdlc("unbind", "codex", env={"CLAUDECODE": "1"}).returncode, 0)
+
+    def test_non_markdown_kinds_need_a_ledger(self):
+        import contextlib
+        import io
+        from unittest.mock import patch
+
+        from sdlc_engine import cli
+        from sdlc_engine import projections as P
+
+        shutil.rmtree(self.root / ".aiops")
+        spec = P.Projection("gemini", "json-keys", "settings.json", names=(("sdlc-x",),), content=(1,))
+        err = io.StringIO()
+        with patch.object(P, "desired", return_value=[spec]), patch.object(cli, "project_root", return_value=self.root), \
+                contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(cli.main(["bind", "gemini"]), 1)
+        self.assertIn("sdlc init", err.getvalue())
+        self.assertFalse((self.root / "settings.json").exists())
+        self.assertFalse((self.root / ".aiops").exists())
+
+
+class Boundaries(unittest.TestCase):
+    """0035 R-12 (AC-5): the branch changes nothing under core/, guards/, hooks/, adapters/, the 911-decision corpus
+    or defaults/protected-paths (and its packaged mirror)."""
+
+    PROTECTED = (
+        "lib/sdlc_engine/core/", "lib/sdlc_engine/guards/", "lib/sdlc_engine/adapters/", "hooks/",
+        "tests/fixtures/guard-corpus.json", "defaults/protected-paths",
+        "lib/sdlc_engine/resources/defaults/protected-paths", "lib/sdlc_engine/resources/hooks/",
+    )
+
+    def test_protected_paths_untouched(self):
+        import subprocess
+
+        from helpers import ROOT
+
+        def git(*args):
+            return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True)
+
+        if git("rev-parse", "--verify", "-q", "main").returncode != 0:
+            self.skipTest("not a git checkout with main")
+        changed = set()
+        for args in (("diff", "--name-only", "main...HEAD"), ("diff", "--name-only", "HEAD"),
+                     ("ls-files", "--others", "--exclude-standard")):
+            changed |= set(git(*args).stdout.split())
+        hits = sorted(c for c in changed if c.startswith(self.PROTECTED))
+        self.assertEqual(hits, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

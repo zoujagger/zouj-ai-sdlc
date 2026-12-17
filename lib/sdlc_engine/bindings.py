@@ -2,14 +2,13 @@
 
 import difflib
 import json
-import os
 import re
 import stat
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
 from . import asset_resources
+from .projections import atomic_write as _atomic_write
 from .machine import PLUGIN_ROOT
 
 
@@ -149,14 +148,8 @@ def _target(root, harness):
     return root, path, content
 
 
-def proposed_bind(root, harness):
-    """Return (target, old_text, proposed_text), validating target and complete existing marker state."""
-    root, path, content = _target(root, harness)
-    if path.exists():
-        with path.open("r", encoding="utf-8", newline="") as stream:
-            old = stream.read()
-    else:
-        old = ""
+def bind_text(old, harness, content):
+    """old with harness's section set to content: appended as a new region when old has none (0033 R-2)."""
     parsed = parse_region(old)
     if parsed is None:
         prefix = old
@@ -165,25 +158,33 @@ def proposed_bind(root, harness):
         parsed = ManagedRegion(prefix, (), {}, "")
     sections = dict(parsed.sections)
     sections[harness] = content
-    return path, old, render_region(parsed, sections)
+    return render_region(parsed, sections)
 
 
-def _atomic_write(path, text):
-    mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o644
-    fd, temporary = tempfile.mkstemp(prefix=".sdlc-bind-", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="") as stream:
-            stream.write(text)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.chmod(temporary, mode)
-        os.replace(temporary, path)
-    except Exception:
-        try:
-            os.unlink(temporary)
-        except OSError:
-            pass
-        raise
+def unbind_text(old, harness):
+    """old without harness's section (the whole region, and the newline bind added, once none is left), or None when
+    harness isn't bound there (0033 R-3)."""
+    parsed = parse_region(old)
+    if parsed is None or harness not in parsed.sections:
+        return None
+    sections = dict(parsed.sections)
+    del sections[harness]
+    if sections:
+        return render_region(parsed, sections)
+    # A nonempty unmanaged prefix is separated from a newly appended region by one generated newline.
+    prefix = parsed.prefix[:-1] if parsed.prefix.endswith("\n") else parsed.prefix
+    return prefix + parsed.suffix
+
+
+def proposed_bind(root, harness):
+    """Return (target, old_text, proposed_text), validating target and complete existing marker state."""
+    root, path, content = _target(root, harness)
+    if path.exists():
+        with path.open("r", encoding="utf-8", newline="") as stream:
+            old = stream.read()
+    else:
+        old = ""
+    return path, old, bind_text(old, harness, content)
 
 
 def bind(root, harness, dry_run=False):
@@ -208,17 +209,9 @@ def unbind(root, harness):
         return path, False
     with path.open("r", encoding="utf-8", newline="") as stream:
         old = stream.read()
-    parsed = parse_region(old)
-    if parsed is None or harness not in parsed.sections:
+    proposed = unbind_text(old, harness)
+    if proposed is None:
         return path, False
-    sections = dict(parsed.sections)
-    del sections[harness]
-    if sections:
-        proposed = render_region(parsed, sections)
-    else:
-        # A nonempty unmanaged prefix is separated from a newly appended region by one generated newline.
-        prefix = parsed.prefix[:-1] if parsed.prefix.endswith("\n") else parsed.prefix
-        proposed = prefix + parsed.suffix
     if proposed == "":
         path.unlink()
     else:

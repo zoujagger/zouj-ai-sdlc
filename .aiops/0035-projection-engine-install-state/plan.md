@@ -50,7 +50,7 @@ bytes alone.
 `defaults/protected-paths`. No new CLI command or option.
 
 ## Steps
-- [ ] **S1**: Bump install-state to schema 2 with an additive, idempotent migration (R-7).
+- [x] **S1**: Bump install-state to schema 2 with an additive, idempotent migration (R-7).
   - Files: `lib/sdlc_engine/lifecycle.py` (modify), `tests/test_lifecycle.py` (modify)
   - Test first: `tests/test_lifecycle.py::Ledger` (new class) fails on all of these:
     - `load()` of a schema-1 file returns `projections == {}` and leaves the file's bytes unchanged.
@@ -63,7 +63,7 @@ bytes alone.
     ("upgrade the plugin to a version that writes schema N").
   - Covers: AC-1
 
-- [ ] **S2**: Projection registry, the `sdlc-` rule, and the `symlink` and `file` kinds (R-1, R-5, R-6).
+- [x] **S2**: Projection registry, the `sdlc-` rule, and the `symlink` and `file` kinds (R-1, R-5, R-6).
   - Files: `lib/sdlc_engine/projections.py` (create), `tests/test_projections.py` (create)
   - Test first: `tests/test_projections.py::Registry` and `::FileKinds` fail because the module is missing. They
     cover:
@@ -84,7 +84,7 @@ bytes alone.
     Every refusal is a `ProjectionRefused(path, name, reason, procedure)`.
   - Covers: AC-2, AC-3
 
-- [ ] **S3**: The `json-keys` kind, a surgical splice (R-3).
+- [x] **S3**: The `json-keys` kind, a surgical splice (R-3).
   - Files: `lib/sdlc_engine/projections.py` (modify), `tests/test_projections.py` (modify)
   - Test first: `tests/test_projections.py::JsonKeys` fails on each fixture:
     - indent 2 or 4, tabs, LF and CRLF, one-line `{}`, a top-level key, and a key under a missing parent that is
@@ -98,7 +98,7 @@ bytes alone.
     `created_parents` is recorded for removal.
   - Covers: AC-2, AC-3
 
-- [ ] **S4**: The `toml-tables` kind, a line scanner (R-4, stress-test decision 3).
+- [x] **S4**: The `toml-tables` kind, a line scanner (R-4, stress-test decision 3).
   - Files: `lib/sdlc_engine/projections.py` (modify), `tests/test_projections.py` (modify)
   - Test first: `tests/test_projections.py::TomlTables` fails on each fixture:
     - basic and literal strings, `"""`/`'''` multi-line strings holding `[x]` lines, multi-line arrays, inline tables
@@ -113,7 +113,7 @@ bytes alone.
   - Green: a pure scanner, bytes to a list of `(kind, header, start, end)` spans, and the splice. No runtime tomllib.
   - Covers: AC-2, AC-3
 
-- [ ] **S5**: The `md-region` kind, `bind`/`unbind` on the ledger, adoption, behavior without `.aiops/`, and the
+- [x] **S5**: The `md-region` kind, `bind`/`unbind` on the ledger, adoption, behavior without `.aiops/`, and the
   agent filter (R-2, R-8, R-9, R-10, R-11).
   - Files: `lib/sdlc_engine/projections.py`, `lib/sdlc_engine/bindings.py`, `lib/sdlc_engine/cli.py` (modify);
     `tests/test_projections.py` (modify)
@@ -138,7 +138,7 @@ bytes alone.
     - **Messages.** Refusals print reason and procedure.
   - Covers: AC-1, AC-2, AC-3, AC-4, AC-5
 
-- [ ] **S6**: `list-installed`, `upgrade` and `repair` act on projections (R-9).
+- [x] **S6**: `list-installed`, `upgrade` and `repair` act on projections (R-9).
   - Files: `lib/sdlc_engine/lifecycle.py` (modify), `tests/test_lifecycle.py` (modify)
   - Test first: `tests/test_lifecycle.py::ProjectionLifecycle` (new class) fails on a fixture with one projection in
     each status (`current`, `stale` by a changed template, `modified`, `missing`):
@@ -154,7 +154,7 @@ bytes alone.
     ledger is saved per target.
   - Covers: AC-1, AC-4
 
-- [ ] **S7**: Docs, the CLI-surface regression and the final verification (R-12).
+- [x] **S7**: Docs, the CLI-surface regression and the final verification (R-12).
   - Files:
     - modified: `docs/architecture.md` (the `projections.py` module line, the lifecycle line, and the threat-model
       rows on install-state and `uninstall`), `docs/lifecycle.md`, `CHANGELOG.md`, `tests/test_cli.py`;
@@ -193,3 +193,4 @@ bytes alone.
 | Date | Step | Deviation from plan | Reason | Commit |
 |---|---|---|---|---|
 | 2026-12-17 | S7 | Spec R-11's last bullet (adding `bind`/`unbind` to the install-state description in `defaults/protected-paths` and its mirror) is not done. | That text is quoted in the G-FILE-04 block message recorded in corpus entry `074-init`. Changing it changes the 911-decision corpus, which the intent puts out of scope. Decided at plan time by zoujagger. | plan |
+| 2026-12-17 | S5 | `tests/test_bindings.py` changed: `BindingCLI.setUp` clears `CLAUDECODE`/`CLAUDE_CODE_CHILD_SESSION` for the test (no assertion changed). | Those 0033 tests are a human's runs. Run by `make check` inside an agent session, the stricter agent check (spec R-11, decision 1) refused the `bind` of `test_unbind_removes_only_requested_harness_and_preserves_user_text`, whose bare `.aiops/` holds the read-only lock. `RepoCase` already clears the same markers. | this commit |

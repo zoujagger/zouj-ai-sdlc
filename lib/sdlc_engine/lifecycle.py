@@ -19,7 +19,11 @@ from . import approvals, cli
 from .machine import PLUGIN_ROOT, config
 
 STATE = ".aiops/install-state.json"
-SCHEMA = 1
+SCHEMA = 2  # 0035: 2 adds `projections`, the ledger of engine-managed content (ADR 0008); 1 is read as is
+
+
+class LedgerVersionError(ValueError):
+    """install-state was written by a newer plugin (a schema this one doesn't know): never rewritten."""
 NOT_OWNED = {".gitignore"}  # init appends a line to it; the file stays the user's
 
 
@@ -46,10 +50,31 @@ def load(root):
         st = json.loads(f.read_text())
     except (OSError, ValueError):
         return None
-    return st if isinstance(st, dict) and isinstance(st.get("files"), dict) else None
+    return migrate(st) if isinstance(st, dict) and isinstance(st.get("files"), dict) else None
+
+
+def migrate(st):
+    """The state at SCHEMA, in memory only (0035 S1): schema 1 gains an empty `projections` and nothing else. A
+    schema newer than SCHEMA is returned unchanged, so readers keep working and writers refuse (require_writable)."""
+    schema = st.get("schema", 1)
+    if isinstance(schema, int) and not isinstance(schema, bool) and 1 <= schema <= SCHEMA:
+        st["schema"] = SCHEMA
+        if not isinstance(st.get("projections"), dict):
+            st["projections"] = {}
+    return st
+
+
+def require_writable(st):
+    """Raise LedgerVersionError if a command must not rewrite st (written by a newer plugin)."""
+    if st is not None and st.get("schema") != SCHEMA:
+        raise LedgerVersionError(
+            f"{STATE} is schema {st.get('schema')!r}, newer than this plugin's schema {SCHEMA}. Nothing was written. "
+            "Procedure: upgrade the plugin to a version that writes that schema, then run the command again."
+        )
 
 
 def save(root, st):
+    require_writable(st)
     cli.write_file(root, STATE, (json.dumps(st, indent=2, sort_keys=True) + "\n").encode())
 
 
@@ -63,7 +88,12 @@ def record(root, written, profile=None, stack=None, ref=None, parts=None, data=N
     if not paths:
         return
     version = cli.plugin_version()
-    st = load(root) or {"schema": SCHEMA, "files": {}, "migrations": []}
+    st = load(root) or {"schema": SCHEMA, "files": {}, "migrations": [], "projections": {}}
+    try:
+        require_writable(st)
+    except LedgerVersionError as exc:  # a newer plugin's record is never overwritten (0035 S1)
+        out(f"  ! not recorded: {exc}", sys.stderr)
+        return
     st.update(
         {
             "schema": SCHEMA,
@@ -317,6 +347,59 @@ def classify(root, st):
     return dict(sorted(out.items()))
 
 
+def _desired_projections(ledger):
+    """The running plugin's projections for every harness the ledger records (a harness it doesn't know is skipped)."""
+    from . import projections
+
+    harnesses = sorted({h for e in ledger.values() for h in (e.get("owners") or {})})
+    out = []
+    for harness in harnesses:
+        try:
+            out.extend(projections.desired(harness))
+        except ValueError:
+            continue
+    return out
+
+
+def classify_projections(root, st):
+    """[(path, kind, harness, status)] for every projection install-state records (0035): current, stale, modified
+    or missing. Reads only."""
+    from . import projections
+
+    ledger = (st or {}).get("projections") or {}
+    return projections.status(root, ledger, _desired_projections(ledger))
+
+
+def plan_projections(root, st, agent, statuses):
+    """(specs, human, kept) for the recorded projections whose status is in statuses: the running plugin's
+    projection to apply, the paths the agent may not write, and the modified ones (never changed)."""
+    ledger = st.setdefault("projections", {})
+    want = {(s.path, s.harness): s for s in _desired_projections(ledger)}
+    specs, human, kept = [], [], []
+    for path, _kind, harness, status in classify_projections(root, st):
+        if status == "modified":
+            kept.append((path, harness))
+        elif status in statuses and (path, harness) in want:
+            if agent and not agent_may_write(root, path):
+                human.append(path)
+            else:
+                specs.append(want[(path, harness)])
+    return specs, human, kept
+
+
+def apply_projections(root, st, specs):
+    """Apply specs, saving install-state after each target (0035 decision 2). Returns the paths written."""
+    from . import projections
+
+    ledger = st.setdefault("projections", {})
+
+    def persist(_ledger):
+        stamp(st)
+        save(root, st)
+
+    return projections.apply(root, projections.plan(root, specs, ledger), ledger, persist)
+
+
 def cmd_list_installed(root, args):
     """Read-only: what install-state says the plugin wrote here, against the files and the running plugin."""
     st = load(root)
@@ -341,6 +424,17 @@ def cmd_list_installed(root, args):
         out(f"  {status:<9}  {rel}")
     counts = {s: sum(1 for v in rows.values() if v == s) for s in STATUSES}
     out("Summary: " + ", ".join(f"{n} {s}" for s, n in counts.items() if n))
+    from . import projections
+
+    preview = json.loads(json.dumps(st.get("projections") or {}))
+    adopted = projections.adopt_regions(root, preview)  # a preview only: nothing is written
+    proj = projections.status(root, preview, _desired_projections(preview))
+    if proj:
+        out("Projections (engine-managed content in files you may also edit; ADR 0008):")
+        for path, kind, harness, status in proj:
+            out(f"  {status:<9}  {path} ({kind}, {harness})")
+        if adopted:
+            out("  (a v1 region without a record is shown as adopted; `sdlc repair` or `sdlc upgrade` records it)")
     left_out = parts_line(installed_parts(root, st))
     if left_out:
         out(left_out)
@@ -448,6 +542,7 @@ def adopt(root):
         "adopted": True,
         "files": files,
         "migrations": [],
+        "projections": {},
         "stack": stack,
         "ref": ref,
         "plugin_version": newest,
@@ -567,6 +662,11 @@ def cmd_repair(root, args):
         out(why, sys.stderr)
         return 1
     st, adopted = load(root), False
+    try:
+        require_writable(st)
+    except LedgerVersionError as exc:
+        out(str(exc), sys.stderr)
+        return 1
     if st is None:
         st, adopted = adopt(root), True
     agent = approvals.running_under_agent()
@@ -579,16 +679,25 @@ def cmd_repair(root, args):
             out(f"  ! Makefile not restored: {STATE} records recipes that fail the recipe check; wire it by hand")
             continue
         (human if agent and not agent_may_write(root, rel) else restore).append(rel)
+    from . import projections
+
+    regions = projections.adopt_regions(root, st.setdefault("projections", {}))
+    proj, proj_human, _ = plan_projections(root, st, agent, ("missing",))
+    human += proj_human
     if adopted:
         out(
             f"No install state: adopting this repo ({len([1 for e in st['files'].values() if e['sha256']])} files "
             f"match a released scaffold; the others are `modified` and are never touched). Writes {STATE}."
         )
-    if not restore and not human and not adopted:
+    if not restore and not human and not adopted and not proj and not regions:
         out("Nothing to repair: every managed file is on disk.")
         return 0
     for rel in restore:
         out(f"  + restore {rel}")
+    for spec in proj:
+        out(f"  + restore projection {spec.path} ({spec.kind}, {spec.harness})")
+    if regions:
+        out(f"  + record the v1 guidance regions found without a record in {STATE}")
     if human:
         out(
             "Human-owned or locked, not restored when the agent runs repair. The human runs, in their own terminal:\n"
@@ -604,8 +713,12 @@ def cmd_repair(root, args):
             written.append(rel)
         stamp(st)
         save(root, st)
+        written += apply_projections(root, st, proj)
     except OSError as exc:
         out(cli.write_failure(exc, written), sys.stderr)
+        return 1
+    except projections.ProjectionRefused as exc:
+        out(f"repair refused: {exc}", sys.stderr)
         return 1
     out(f"Repaired: {len(written)} file(s) restored; {STATE} updated. Commit the result.")
     return 0
@@ -753,16 +866,32 @@ def cmd_upgrade(root, args):
         return 1
     version, agent = cli.plugin_version(), approvals.running_under_agent()
     st, adopted = load(root), False
+    try:
+        require_writable(st)
+    except LedgerVersionError as exc:
+        out(str(exc), sys.stderr)
+        return 1
     if st is None:
         st, adopted = adopt(root), True
+    from . import projections
+
     ref, warning = resolve_ref()
     actions, human, advice = plan_upgrade(root, st, ref, agent)
+    regions = projections.adopt_regions(root, st.setdefault("projections", {}))
+    proj, proj_human, proj_kept = plan_projections(root, st, agent, ("stale", "missing"))
+    human += proj_human
     done = set(st.get("migrations") or [])
     pending = [m for m in migrations.MIGRATIONS if m.id not in done and m.applies(root)]
     finished = [m.id for m in migrations.MIGRATIONS if m.id not in done and m not in pending]
     if warning:
         out(f"! {warning}")
-    if not (actions or human or adopted or finished) and st.get("plugin_version") == version and st.get("ref") == ref:
+    if (
+        not (actions or human or adopted or finished or proj or regions)
+        and st.get("plugin_version") == version
+        and st.get("ref") == ref
+    ):
+        for path, harness in proj_kept:
+            out(f"  = kept {path} ({harness}): modified since the engine wrote it, never overwritten")
         out(f"Already at {version} (ref {ref}). Nothing to upgrade.")
         for m in pending:
             out(f"  ! migration {m.id} is pending: {m.why}. The human runs `{m.command}` in their own terminal.")
@@ -784,6 +913,12 @@ def cmd_upgrade(root, args):
         if normalize(disk) != normalize(want):
             out(f"  = kept {rel} (modified): it differs from the new template; compare and merge by hand:")
             show_diff(rel, disk, want)
+    for spec in proj:
+        out(f"  ~ refresh projection {spec.path} ({spec.kind}, {spec.harness})")
+    for path, harness in proj_kept:
+        out(f"  = kept {path} ({harness}): modified since the engine wrote it, never overwritten")
+    if regions:
+        out(f"  + record the v1 guidance regions found without a record in {STATE}")
     for rel, status in classify(root, st).items():
         if status == "declined":
             out(f"  ! {rel} is declined (removed before adoption); upgrade never re-creates it")
@@ -823,8 +958,12 @@ def cmd_upgrade(root, args):
         st.pop("adopted", None)
         stamp(st)
         save(root, st)
+        written += apply_projections(root, st, proj)
     except OSError as exc:
         out(cli.write_failure(exc, written), sys.stderr)
+        return 1
+    except projections.ProjectionRefused as exc:
+        out(f"upgrade refused: {exc}", sys.stderr)
         return 1
     out(
         f"Upgraded: {len(written)} file(s) written; {STATE} updated. Review the diff and commit it."
