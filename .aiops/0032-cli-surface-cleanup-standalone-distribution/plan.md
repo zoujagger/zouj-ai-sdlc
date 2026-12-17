@@ -69,7 +69,7 @@ referenced shell scripts must continue to launch through `CLAUDE_PLUGIN_ROOT`.
     `tests/test_lifecycle.py::InstallState.test_init_records_every_file`, and
     `tests/test_core.py::Lists.test_missing_plugin_list_is_unusable`.
   - Covers: R-4, AC-3.
-- [ ] **S3 — Repository Discovery**: Separate ordinary CLI repository selection from Claude session context and
+- [x] **S3 — Repository Discovery**: Separate ordinary CLI repository selection from Claude session context and
   resolve nested worktree calls from the caller's current directory.
   - Files: `tests/test_packaging.py` (modify); `tests/test_engine.py` (modify);
     `lib/sdlc_engine/machine.py` (modify); `lib/sdlc_engine/cli.py` and `cli_hooks.py` (modify only to pass explicit

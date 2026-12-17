@@ -62,8 +62,8 @@ def git(root, *args, timeout=10):
 
 
 def project_root(start=None):
-    """Git top level of `start` (worktree-aware), else CLAUDE_PROJECT_DIR, else start."""
-    start = Path(start or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
+    """Git top level of an explicit hook path or the caller's cwd; otherwise that starting directory."""
+    start = Path(start or os.getcwd())
     top = git(start, "rev-parse", "--show-toplevel") if start.is_dir() else None
     return Path(top or start).resolve()
 
