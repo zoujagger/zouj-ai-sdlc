@@ -5,6 +5,23 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-17
+
+This release completes intents 0031–0033: a harness-neutral governance boundary, standalone CLI distribution, and
+reversible repository guidance bindings.
+
+### Added
+- **0031 — HarnessAdapter.** A harness-neutral contract normalizes tool calls at the adapter boundary and declares
+  per-event enforcement capabilities. Capability checks fail closed; only `claude` has verified native synchronous
+  blocking through installed and enabled plugin hooks. `codex`, `gemini`, and `opencode` bindings are advisory-only.
+- **0032 — CLI and standalone distribution.** Separates the stable `sdlc` command surface from internal `cli_hooks`,
+  packages with PEP 621/517 and zero runtime dependencies, and supports pinned `uvx`/`pipx` installs. Runtime assets
+  load through `importlib.resources`; repository discovery follows caller cwd and Git worktrees. sdist and wheel
+  builds are reproducible.
+- **0033 — Repository guidance bindings.** Generates canonical `AGENTS.md` and `GEMINI.md` guidance and adds
+  `sdlc bind` / `sdlc unbind` for `claude`, `codex`, `gemini`, and `opencode`. Strict v1 managed markers, atomic writes,
+  `--dry-run`, and byte preservation outside managed regions keep changes reversible and user content intact.
+
 ## [0.5.1] - 2026-12-13
 
 GitLab CI joins GitHub as a forge the `team` audit reads, on GitLab.com and self-managed GitLab
@@ -1292,7 +1309,8 @@ First release as a Claude Code plugin. Earlier history is the `ai-native-sdlc-te
 - `scripts/bootstrap.sh`, `new-intent.sh`, `doctor.sh`, `validate-template.sh` and `run-evals.py` (replaced by `sdlc init`,
   `sdlc new`, `sdlc doctor`, `make check` and `claude plugin eval`). The template-only workflows have moved to the scaffold.
 
-[Unreleased]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.4.4...v0.5.0
 [0.4.4]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.4.3...v0.4.4
