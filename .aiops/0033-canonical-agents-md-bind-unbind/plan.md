@@ -45,7 +45,7 @@ documentation checks. `core/` and `guards/` remain unchanged and binding command
     enforcement and do not claim a runtime adapter or block.
   - Verify with both named tests and `PackageResources.test_cli_and_machine_resources_do_not_require_source_tree`.
   - Covers: R-1, R-4, AC-1, AC-4.
-- [ ] **S2 — Managed-Region Parser & Validator**: Implement strict deterministic parsing and validation independently
+- [x] **S2 — Managed-Region Parser & Validator**: Implement strict deterministic parsing and validation independently
   of CLI and filesystem writes.
   - Files: `tests/test_bindings.py` (create); `lib/sdlc_engine/bindings.py` (create); packaged binding templates from
     S1 (read only).
