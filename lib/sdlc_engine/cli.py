@@ -90,6 +90,13 @@ def _root():
     return project_root()
 
 
+def _arm_backstop(seconds):
+    """Compatibility wrapper for callers of the legacy hook helper."""
+    from .cli_hooks import _arm_backstop as arm_backstop
+
+    return arm_backstop(seconds)
+
+
 def _need_init(root):
     if not initialized(root):
         out(f"{root} is not initialized for zouj-ai-sdlc. Run: sdlc init", sys.stderr)
@@ -548,6 +555,12 @@ def scaffold_root_problem(root):
     if not here or Path(here).resolve() != root.resolve():  # CLAUDE_PROJECT_DIR named another repo
         return (
             f"CLAUDE_PROJECT_DIR points at {root}, not at the repo you're in ({here or Path.cwd()}); init and "
+            "setup scaffold only the repo they run in: cd there, or unset CLAUDE_PROJECT_DIR"
+        )
+    session = os.environ.get("CLAUDE_PROJECT_DIR")
+    if session and project_root(session) != root.resolve():
+        return (
+            f"CLAUDE_PROJECT_DIR points at {project_root(session)}, not at the repo you're in ({root}); init and "
             "setup scaffold only the repo they run in: cd there, or unset CLAUDE_PROJECT_DIR"
         )
     real, homes = root.resolve(), {Path.home().resolve()}  # $HOME can be set, so the account record too

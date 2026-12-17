@@ -27,7 +27,7 @@ PLUGIN_ROOT = Path(os.environ["CLAUDE_PLUGIN_ROOT"]) if os.environ.get("CLAUDE_P
     _SOURCE_ROOT if (_SOURCE_ROOT / "defaults").is_dir() else _PACKAGE_ROOT
 )
 KINDS = ("intent", "spec", "plan", "review")
-SCHEMAS = {k: json.loads(asset_resources.read_text(f"schemas/{k}.json")) for k in KINDS}
+SCHEMAS = {k: json.loads(asset_resources.read_text(f"schemas/{k}.json", plugin_root=PLUGIN_ROOT)) for k in KINDS}
 STATE_NAMES = {
     0: "CLOSED",
     1: "BRAINSTORMING",
