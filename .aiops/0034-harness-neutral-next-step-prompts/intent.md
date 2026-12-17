@@ -1,11 +1,15 @@
 ---
 id: 0034
 title: Harness-neutral next-step prompts
-status: Draft
+status: Approved
 owner: zoujagger
 initiator: zoujagger
 source: User request following intents 0031 → 0032 → 0033
 created: 2026-12-17
+approved-by: zoujagger <ulrichjagger@gmail.com>
+approved-at: 2026-12-17T18:41:09Z
+approved-via: cli
+approved-sha256: 9830a3f7dd0d0a0634fd2fb44c848fe5d6b1e92cbf94ebad1386ae0ea99b91b8
 ---
 
 # Intent: Harness-neutral next-step prompts
