@@ -14,6 +14,31 @@ from helpers import ROOT  # noqa: F401; adds the source package to sys.path for 
 
 
 class PackageResources(unittest.TestCase):
+    def test_binding_templates_are_packaged(self):
+        from sdlc_engine import asset_resources
+
+        agents = asset_resources.read_text("templates/bindings/agents.md")
+        gemini = asset_resources.read_text("templates/bindings/gemini.md")
+        self.assertIn("{{HARNESS_GUIDANCE}}", agents)
+        self.assertIn("{{HARNESS_GUIDANCE}}", gemini)
+
+    def test_binding_profiles_declare_truthful_capabilities(self):
+        import json
+
+        from sdlc_engine import asset_resources
+        from sdlc_engine.adapters import claude_code
+
+        profiles = json.loads(asset_resources.read_text("defaults/harness-profiles.json"))
+        self.assertEqual(set(profiles), {"claude", "codex", "gemini", "opencode"})
+        self.assertEqual(set(claude_code.CAPABILITIES.values()), {"blocking"})
+        self.assertIn("installed", profiles["claude"]["guidance"].lower())
+        self.assertIn("enabled", profiles["claude"]["guidance"].lower())
+        for harness in ("codex", "gemini", "opencode"):
+            with self.subTest(harness=harness):
+                self.assertEqual(profiles[harness]["capability"], "passive")
+                self.assertIn("advisory", profiles[harness]["guidance"].lower())
+                self.assertIn("does not synchronously block", profiles[harness]["guidance"].lower())
+
     def test_runtime_assets_use_package_traversables(self):
         from sdlc_engine import asset_resources
 

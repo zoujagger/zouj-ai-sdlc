@@ -1,0 +1,26 @@
+{
+  "claude": {
+    "capability": "blocking",
+    "target": "AGENTS.md",
+    "template": "templates/bindings/agents.md",
+    "guidance": "Claude Code tool actions are synchronously blocked only when zouj-ai-sdlc native hooks are installed and enabled; this guidance file does not block execution."
+  },
+  "codex": {
+    "capability": "passive",
+    "target": "AGENTS.md",
+    "template": "templates/bindings/agents.md",
+    "guidance": "Enforcement is advisory only. This guidance does not synchronously block tool execution."
+  },
+  "gemini": {
+    "capability": "passive",
+    "target": "GEMINI.md",
+    "template": "templates/bindings/gemini.md",
+    "guidance": "Enforcement is advisory only. This guidance does not synchronously block tool execution."
+  },
+  "opencode": {
+    "capability": "passive",
+    "target": "AGENTS.md",
+    "template": "templates/bindings/agents.md",
+    "guidance": "Enforcement is advisory only. This guidance does not synchronously block tool execution."
+  }
+}

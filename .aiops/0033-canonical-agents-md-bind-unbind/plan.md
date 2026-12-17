@@ -27,7 +27,7 @@ replacement covered before broad compatibility checks. Finish with installed-res
 documentation checks. `core/` and `guards/` remain unchanged and binding commands do not call the decision port.
 
 ## Steps
-- [ ] **S1 — Packaged Guidance Templates & Harness Profiles**: Add packaged canonical guidance templates and
+- [x] **S1 — Packaged Guidance Templates & Harness Profiles**: Add packaged canonical guidance templates and
   explicit profiles for all four initial harnesses.
   - Files: `tests/test_packaging.py` (modify); `lib/sdlc_engine/resources/templates/bindings/agents.md` (create);
     `lib/sdlc_engine/resources/templates/bindings/gemini.md` (create);
