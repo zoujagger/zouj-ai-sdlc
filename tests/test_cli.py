@@ -325,7 +325,7 @@ class Lifecycle(RepoCase):
                 self.assertIn(hint, result.stdout)
         self.assertIn(f"Created .aiops/{self.d.name}/review.md from the template.", created.stdout)
 
-    def check_hint(self, state, hint, actor="agent", steps=(0, 0)):
+    def check_hint(self, state, hint, actor="agent", steps=(0, 0), *, detail=None):
         with self.subTest(hint=hint, state=state):
             data = json.loads(self.run_sdlc("status", "0001", "--json").stdout)
             self.assertEqual((data["id"], data["state"], data["waiting_on"]), ("0001", state, actor))
@@ -343,7 +343,12 @@ class Lifecycle(RepoCase):
                 with redirect_stdout(StringIO()) as output:
                     self.assertEqual(cli.cmd_status(self.root, args), 0)
                 if args:
-                    self.assertEqual(json.loads(output.getvalue())[0], data)
+                    row = json.loads(output.getvalue())[0]
+                    if detail is not None:
+                        for surface, payload in (("object", data), ("array", row)):
+                            with self.subTest(surface=surface):
+                                self.assertEqual(payload["detail"], detail)
+                    self.assertEqual(row, data)
                 else:
                     self.assertIn(f"| {hint} |\n", output.getvalue())
 
@@ -398,7 +403,15 @@ class Lifecycle(RepoCase):
             path = self.d / f"{kind}.md"
             approved = path.read_text()
             path.write_text(approved.replace("id: 0001", "id: 0002"))
-            self.check_hint(state, "Correct the artifact ID to 0001 and run sdlc validate 0001.", "human")
+            self.check_hint(
+                state,
+                "Correct the artifact ID to 0001 and run sdlc validate 0001.",
+                "human",
+                detail=(
+                    f"{kind}.md is drafted (id 0002 does not match the folder {self.d.name}); "
+                    "waiting for human sign-off"
+                ),
+            )
             path.write_text(approved.replace("## ", "Changed\n## ", 1))
             self.check_hint(state, "Human re-approval required. Review the changes and run " + command, "human")
             path.write_text(approved)

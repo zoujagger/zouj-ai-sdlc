@@ -213,9 +213,10 @@ def _pending_gate(ident, d, kind, state, why):
         if kind == "intent":
             hint = f"Restore intent.md for intent {ident} and run sdlc validate {ident}."
         return Status(ident, d, state, f"{kind}.md not written yet", hint)
-    if why.startswith("id "):
-        return Status(ident, d, state, why, f"Correct the artifact ID to {ident} and run sdlc validate {ident}.", "human")
     command = f"sdlc approve {ident} {kind} in your terminal."
+    hint = "Human review required. Request changes or run " + command
+    if why.startswith("id "):
+        hint = f"Correct the artifact ID to {ident} and run sdlc validate {ident}."
     if why == "changed since approval":
         return Status(
             ident,
@@ -230,7 +231,7 @@ def _pending_gate(ident, d, kind, state, why):
         d,
         state,
         f"{kind}.md is drafted ({why}); waiting for human sign-off",
-        "Human review required. Request changes or run " + command,
+        hint,
         "human",
     )
 
