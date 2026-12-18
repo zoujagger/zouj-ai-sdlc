@@ -21,7 +21,7 @@ import posixpath
 import re
 import stat
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 PREFIX = "sdlc-"
@@ -61,6 +61,7 @@ class Action:
     old: object = None  # the bytes (or link target) on disk, None when absent
     new: object = None  # the bytes (or link target) to write
     entry: dict = field(default_factory=dict)  # the owner entry recorded once written
+    also: tuple = ()  # co-owners re-recorded with the same bytes (0037 review round 1, H-1)
 
 
 # ---------------------------------------------------------------- shared helpers
@@ -231,10 +232,15 @@ class FileKind:
             return Action(spec, "keep", disk, disk, owners.get(spec.harness) or {})
         if disk == spec.content:
             return Action(spec, "noop", disk, disk, entry)
-        others = [h for h in owners if h != spec.harness]
+        others = sorted(h for h in owners if h != spec.harness)
         if others:
-            _refuse(spec.path, f"it is shared with {', '.join(sorted(others))} and they want different content",
-                    "unbind the other harness first, then run the command again")
+            # 0037 review round 1, H-1: a shared file moves only if every owner still has what it recorded and every
+            # co-owner's own projection now wants these exact bytes; then all of them are re-recorded together
+            current = all(o.get("sha256") == sha256(disk) for o in owners.values())
+            if not (current and all(_wants(h, spec.path) == spec.content for h in others)):
+                _refuse(spec.path, f"it is shared with {', '.join(others)} and they want different content",
+                        "unbind the other harness first, then run the command again")
+            return Action(spec, "replace", disk, spec.content, entry, tuple(others))
         return Action(spec, "replace", disk, spec.content, entry)
 
     def write(self, root, action):
@@ -427,6 +433,10 @@ def apply(root, actions, ledger, save):
         elif _recorded(ledger, fresh.spec, fresh.entry):
             continue
         _record(ledger, fresh.spec, fresh.entry)
+        for harness in fresh.also:  # H-1: the co-owners now have the same bytes on disk, as recorded
+            prior = ledger[fresh.spec.path]["owners"].get(harness) or {}
+            _record(ledger, replace(fresh.spec, harness=harness),
+                    {**prior, "sha256": fresh.entry["sha256"], "version": fresh.entry["version"]})
         save(ledger)
     return written
 
@@ -625,6 +635,15 @@ def desired(harness):
         files.update(canonical.render_projection(mapping, base, _version()))
     return [Projection(harness, "md-region", profile["target"], (harness,), content)] + [
         Projection(harness, "file", path, (), data) for path, data in sorted(files.items())]
+
+
+def _wants(harness, path):
+    """The bytes harness's own `file` projection at path wants now, or None (a harness that doesn't project it)."""
+    try:
+        specs = desired(harness)
+    except ValueError:
+        return None
+    return next((s.content for s in specs if s.kind == "file" and s.path == path), None)
 
 
 def _bound_mappings(harness):
