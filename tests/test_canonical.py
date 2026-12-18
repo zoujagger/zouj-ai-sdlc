@@ -37,6 +37,25 @@ class Tree:
         p.write_text(text if text is not None else SKILL.format(id=sid, other=other))
         return p
 
+    def agent(self, aid, **over):
+        front = {
+            "id": aid,
+            "description": "Reviews the branch. Comments only.",
+            "mission": "Find real defects before a human merges.",
+            "inputs": '["the branch diff", "spec.md"]',
+            "outputs": '["findings for review.md"]',
+            "scope": "read-only",
+            "capabilities": '["read", "search", "find"]',
+            "commands": '["git diff*", "gh pr diff *"]',
+            "skills": '["other"]',
+        }
+        front.update(over)
+        lines = [f"{k}: {v}" for k, v in front.items() if v is not None]
+        p = self.root / "canonical" / "agents" / f"{aid}.md"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("---\n" + "\n".join(lines) + "\n---\n\nYou review. Use {{sdlc:command:other}}.\n")
+        return p
+
     def mapping(self, data):
         p = self.root / "canonical" / "harnesses" / "claude-code.json"
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -145,6 +164,62 @@ class SkillValidation(unittest.TestCase):
     def test_no_canonical_tree(self):
         with tempfile.TemporaryDirectory() as d:
             self.assertEqual(problems(Path(d)), [])
+
+
+class AgentValidation(unittest.TestCase):
+    def setUp(self):
+        self.t = Tree(self)
+        self.t.skill("other")
+
+    def test_valid_contract_loads(self):
+        from sdlc_engine import canonical
+
+        self.t.agent("code-reviewer")
+        self.t.agent("implementer", scope="implementer", capabilities='["read", "search", "find", "edit", "write"]',
+                     commands="any", skills="[]")
+        self.assertEqual(problems(self.t.root), [])
+        agents = {a.id: a for a in canonical.load_agents(self.t.root)}
+        self.assertEqual(agents["code-reviewer"].contract["commands"], ["git diff*", "gh pr diff *"])
+        self.assertEqual(agents["implementer"].contract["commands"], "any")
+        self.assertEqual(agents["code-reviewer"].contract["capabilities"], ["read", "search", "find"])
+        self.assertEqual(list(agents["code-reviewer"].front)[:2], ["id", "description"])
+
+    def test_contract_rules(self):
+        cases = {
+            "missing front-matter key `mission`": dict(mission=None),
+            "unknown front-matter key `tools`": dict(tools="Read"),
+            "`scope` must be one of": dict(scope="admin"),
+            "unknown capability `bash`": dict(capabilities='["read", "bash"]'),
+            "a `read-only` role can't `write`": dict(capabilities='["read", "write"]'),
+            "a `read-only` role can't `edit`": dict(capabilities='["read", "edit"]'),
+            "only an `implementer` may have `commands: any`": dict(commands="any"),
+            "`inputs` must be a non-empty JSON list of strings": dict(inputs="[]"),
+            "`outputs` must be a non-empty JSON list of strings": dict(outputs="findings"),
+            "`commands` must be `any` or a JSON list": dict(commands="[git diff*]"),
+            "names no known skill `missing`": dict(skills='["missing"]'),
+            "listed twice": dict(capabilities='["read", "read"]'),
+            "differs from its file name `code-reviewer`": dict(id="reviewer"),
+        }
+        for needle, over in cases.items():
+            with self.subTest(needle):
+                path = self.t.agent("code-reviewer", **over)
+                found = problems(self.t.root)
+                self.assertEqual(len(found), 1, [str(p) for p in found])
+                self.assertIn(needle, str(found[0]))
+                self.assertIn("Procedure:", str(found[0]))
+                self.assertEqual(found[0].path, path)
+
+    def test_body_follows_the_skill_rules(self):
+        path = self.t.agent("code-reviewer")
+        path.write_text(path.read_text() + "Keep `CLAUDE.md` short. See {{sdlc:nope}}.\n")
+        found = problems(self.t.root)
+        self.assertEqual(sorted(p.reason.split(" `")[0] for p in found), ["forbidden harness token", "unknown placeholder"])
+
+    def test_schema_file(self):
+        schema = json.loads((ROOT / "schemas" / "agent.json").read_text())
+        self.assertEqual(schema["kind"], "agent")
+        self.assertEqual(schema["scopes"], ["read-only", "artifact-writer", "docs-writer", "test-writer", "implementer"])
+        self.assertEqual(schema["capabilities"], ["read", "search", "find", "write", "edit"])
 
 
 if __name__ == "__main__":

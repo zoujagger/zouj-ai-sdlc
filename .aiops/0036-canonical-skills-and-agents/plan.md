@@ -87,7 +87,7 @@ hand, from each agent's description and body, with the scopes of spec R-6. The b
       and `Procedure:`;
     - values such as `<… | #issue | …>` are kept verbatim.
   - Covers: AC-2
-- [ ] **S3**: Add the agent role contract, `schemas/agent.json` and the consistency rules (R-6)
+- [x] **S3**: Add the agent role contract, `schemas/agent.json` and the consistency rules (R-6)
   - Files: `schemas/agent.json` (create); `lib/sdlc_engine/canonical.py` (modify); `tests/test_canonical.py` (modify)
   - Test first: `tests/test_canonical.py::AgentValidation` fails. It covers:
     - a valid synthetic contract loads, its lists parsed as JSON;

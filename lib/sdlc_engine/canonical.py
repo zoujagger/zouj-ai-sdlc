@@ -16,6 +16,7 @@ from .artifacts import FM_RE
 SKILLS = Path("canonical") / "skills"
 AGENTS = Path("canonical") / "agents"
 HARNESSES = Path("canonical") / "harnesses"
+SCHEMA = Path(__file__).resolve().parents[2] / "schemas" / "agent.json"  # the repository's: development-time
 
 ID_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 SKILL_KEYS = ("id", "description", "arguments", "invocation")
@@ -105,6 +106,41 @@ def _load(path, sid):
         return Source(path, sid, {}, text, text)
     front, body, lines = parsed
     return Source(path, front.get("id", ""), front, body, text, lines)
+
+
+@dataclass
+class Agent(Source):
+    """A role contract: `contract` holds the parsed values (lists as lists, `commands` as a list or "any")."""
+
+    contract: dict = field(default_factory=dict)
+
+
+def agent_schema():
+    return json.loads(SCHEMA.read_text())
+
+
+def load_agents(root):
+    base = Path(root) / AGENTS
+    if not base.is_dir():
+        return []
+    out = []
+    for p in sorted(base.glob("*.md")):
+        src = _load(p, p.stem)
+        out.append(Agent(src.path, src.id, src.front, src.body, src.text, src.front_lines, _contract(src.front)))
+    return out
+
+
+def _contract(front):
+    schema, out = agent_schema(), {}
+    for key, val in front.items():
+        if key in schema["lists"] or (key == "commands" and val != "any"):
+            try:
+                out[key] = json.loads(val) if val is not None else None
+            except ValueError:
+                out[key] = None
+        else:
+            out[key] = val
+    return out
 
 
 def load_skills(root):
@@ -207,6 +243,50 @@ def validate_skill(src, known_skills):
     return out + scan_tokens(src) + _check_placeholders(src, known_skills)
 
 
+def _list_of_strings(v, nonempty):
+    return isinstance(v, list) and all(isinstance(x, str) and x for x in v) and (bool(v) or not nonempty)
+
+
+def validate_agent(src, known_skills):
+    schema = agent_schema()
+    out = _check_keys(src, schema["front"], schema["front"])
+    out += _check_id(src, src.path.stem, "file name")
+    c, line = src.contract, src.front_lines.get
+
+    def bad(key, reason):
+        out.append(Problem(src.path, line(key, 0), key, reason, FIX_FRONT))
+
+    for key in schema["lists"]:
+        if key in c and not _list_of_strings(c[key], key in schema["nonempty"]):
+            what = "non-empty JSON list" if key in schema["nonempty"] else "JSON list"
+            bad(key, f"`{key}` must be a {what} of strings, such as [\"a\", \"b\"]")
+    scope = c.get("scope")
+    if scope and scope not in schema["scopes"]:
+        bad("scope", f"`scope` must be one of {', '.join(schema['scopes'])}, not `{scope}`")
+    caps = c.get("capabilities") if isinstance(c.get("capabilities"), list) else []
+    for cap in caps:
+        if cap not in schema["capabilities"]:
+            bad("capabilities", f"unknown capability `{cap}` (one of {', '.join(schema['capabilities'])})")
+    if len(set(caps)) != len(caps):
+        bad("capabilities", "a capability is listed twice")
+    if scope == "read-only":
+        for cap in ("write", "edit"):
+            if cap in caps:
+                bad("capabilities", f"a `read-only` role can't `{cap}`")
+    cmds = c.get("commands")
+    if "commands" in c:
+        if cmds == "any":
+            if scope != "implementer":
+                bad("commands", "only an `implementer` may have `commands: any`")
+        elif not _list_of_strings(cmds, False):
+            bad("commands", "`commands` must be `any` or a JSON list of command-line glob patterns, such as "
+                            "[\"git diff*\"]")
+    for sid in c.get("skills") if isinstance(c.get("skills"), list) else []:
+        if sid not in known_skills:
+            bad("skills", f"names no known skill `{sid}`")
+    return out + scan_tokens(src) + _check_placeholders(src, known_skills)
+
+
 def validate(root, mapping=None):
     """Every problem in the canonical tree under root, sorted by file and line; [] when there is none."""
     root = Path(root)
@@ -216,4 +296,6 @@ def validate(root, mapping=None):
     out = []
     for src in skills:
         out += validate_skill(src, known)
+    for src in load_agents(root):
+        out += validate_agent(src, known)
     return sorted(out, key=lambda p: (str(p.path), p.line))
