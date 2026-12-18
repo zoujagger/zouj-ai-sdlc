@@ -2,8 +2,8 @@
 ## Non-destructive projection engine and install-state ledger
 
 **Intent:** `.aiops/0035-projection-engine-install-state/` ([intent](intent.md) · [spec](spec.md) · [plan](plan.md) · [review](review.md)) · [ADR 0008](../../docs/adr/0008-projection-ledger-in-install-state.md)
-**Review:** round 2 (fresh-context) **CHANGES_REQUESTED, 79/100** at `b5413da`. The fixes for its findings are in
-`d9ef954` (tests) and `5d8976a` (fix), **awaiting a fresh-context round-3 review**; see "Review status".
+**Review:** round 3 (fresh-context) **PASS, 93/100** at `d9420e3`. No BLOCKER, CRITICAL, HIGH or MEDIUM finding is
+open; five LOW findings are listed in review.md as follow-ups.
 
 ### What and why
 The harness adapters planned for 0036–0040 need the engine to place content inside files users also own: guidance
@@ -33,9 +33,9 @@ invents its own merging:
 ### Acceptance criteria
 - [x] AC-1: ledger and migration (`tests/test_lifecycle.py::Ledger`, `tests/test_projections.py::BindLedger::test_records_and_adopts`, `tests/test_lifecycle.py::ProjectionLifecycle::test_read_only_commands_leave_bytes`)
 - [x] AC-2: non-destructive merges, with byte-exact round trips for every kind, LF and CRLF (`tests/test_projections.py::FileKinds`, `::JsonKeys`, `::TomlTables`, `::BindLedger::test_unbind_restores_crlf_bytes`)
-- [ ] AC-3: ownership refusals. They hold when planning, and for the round-1 tamper cases (`LedgerTamper`, `LedgerTamperCli`), but **not yet for tampered owner fields** (review R2-1 `seps`, R2-2 `created_dirs`)
+- [x] AC-3: ownership refusals, when planning (`Registry`, `*::test_refusals`, `BindLedger::test_malformed_markers_refused_without_writes`) and from a tampered ledger, its entries and its removal metadata (`LedgerTamper`, `LedgerTamperCli`, `LedgerMetadataTamper`, `LedgerMalformedCli`)
 - [x] AC-4: the lifecycle commands on the ledger, and the agent write check (`tests/test_lifecycle.py::ProjectionLifecycle`, `tests/test_projections.py::BindLedger::test_agent_filter`)
-- [x] AC-5: compatibility. `make check` passes 1,119 tests at `5d8976a`; `bin/sdlc validate --all --ci --base main` reports 34 intents, 0 errors; 23 commands; protected paths untouched (`Boundaries`); hook cold start 24.1–24.2 ms
+- [x] AC-5: compatibility. `make check` passes 1,119 tests at `d9420e3`; `bin/sdlc validate --all --ci --base main` reports 34 intents, 0 errors; 23 commands; protected paths untouched (`Boundaries`); hook cold start 24.1–24.2 ms
 
 ### Deviations from plan
 - `defaults/protected-paths` is left as it is (spec R-11's last bullet): its install-state description is quoted in
@@ -59,12 +59,15 @@ invents its own merging:
   - R2-3 and R2-4 LOW: `created_parents` isn't validated, and a ledger entry that isn't a dict crashes the commands
     (failing closed).
   - Both blocking cases were reproduced through the CLI.
-- **Round-3 fixes** (awaiting a fresh-context round-3 review):
-  - `d9ef954`: the failing tests first;
-  - `5d8976a`: the fix. It validates every removal field (`seps`, `created_dirs`, `created_parents`, `empty_inner`,
-    `created_file`), refuses ledger entries and owners that aren't dicts with no traceback, adds a postcondition to
-    TOML removal, and records the open LOWs in the architecture doc's Known gaps.
-  - `make check` passes 1,119 tests.
+- **Round-3 fixes:** `d9ef954` (the tests, failing when committed) and `5d8976a` (the fix): every removal field is
+  validated, malformed entries are refused with no traceback, and TOML removal has a postcondition.
+- **Round 3** (`d9420e3`, a fresh-context reviewer): **PASS, 93/100**. Every AC is met. Five LOW follow-ups, none
+  blocking:
+  - LOW-1: a tampered `created_dirs` can remove an empty directory inside the repo;
+  - LOW-2: a tampered `created_parents` or `created_file` can remove an object holding only empty objects, or a file
+    left empty;
+  - LOW-3 and LOW-4: `bind` on a malformed owner fails closed, but with a traceback or a bare message;
+  - LOW-5: latent until 0036, a shared JSON or TOML file isn't fully restored in one unbind order.
 
 ### Risks and rollback
 - **Risk.** A JSON or TOML splice could misread a user's file. Mitigations: whole-file validation before any write,

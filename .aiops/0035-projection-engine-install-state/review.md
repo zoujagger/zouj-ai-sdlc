@@ -1,13 +1,95 @@
 ---
 id: 0035
-verdict: CHANGES_REQUESTED   # PASS | CHANGES_REQUESTED (the human still decides the merge)
-commit: b5413daf4b1e0d944b324287ff4b6edc032cc7d0
-score: 79/100
-reviewers: code-reviewer, security-reviewer (round 2: a fresh-context subagent); verifier (the implementing session)
+verdict: PASS   # PASS | CHANGES_REQUESTED (the human still decides the merge)
+commit: d9420e3e56788e3bbde924ae670db8784b9dc017
+score: 93/100
+reviewers: code-reviewer, security-reviewer (rounds 2 and 3: fresh-context subagents); verifier (the implementing session)
 created: 2026-12-18
 ---
 
 # Review: Non-destructive projection engine and install-state ledger
+
+## Round 3 (fresh-context): PASS, 93/100 at `d9420e3`
+A fresh-context reviewer (a subagent given only the intent folder, ADR 0008, the architecture doc, the branch and the
+checklist, told to treat the fix notes as claims) reviewed the round-2 fixes `d9ef954` and `5d8976a`. The implementing
+session reran `make check` and `validate`, and reproduced LOW-1 and LOW-3 through the CLI.
+
+**Test-first is visible in git.** At `d9ef954` (tests only) the new classes `LedgerMetadataTamper` and
+`LedgerMalformedCli` fail: 41 failures and 2 errors, checked in a separate worktree. At HEAD they pass.
+
+### Round-2 findings at HEAD
+- **R2-1 HIGH (a tampered `seps`): closed.**
+  - `_validate_owner` requires newline-only separators for recorded tables, and `TomlKind.delete` re-checks each one.
+  - `_removed_only_owned` is a postcondition: every removed piece is an owned span or newlines, the lengths add up,
+    and no owned table is left.
+  - Through the CLI, `unbind` exits 1 with no byte changed, and `list-installed` reads `modified`.
+  - The engine's own metadata round-trips byte for byte, LF and CRLF.
+- **R2-2 MEDIUM (`created_dirs`): closed for paths outside the root and through symlinks.** Absolute paths, `../`, `.`,
+  `a/../b`, non-ancestors and the `sdlc-a` vs `sdlc-ab/x` prefix trick are refused. A residual inside the root is
+  LOW-1.
+- **R2-3 LOW:** the requested checks are in place. Its original example is still possible: LOW-2.
+- **R2-4 LOW:** non-dict entries and owners are refused cleanly in `list-installed`, `unbind`, `repair` and `upgrade`.
+  `bind` keeps two gaps, LOW-3 and LOW-4.
+- **Other owner fields:** none can be abused through `delete()`. `file` reads `sha256`, `symlink` reads `target` and
+  unlinks only the link, an `md-region` must be a guidance target, and `version`/`adopted` are never read.
+
+### Round-3 findings (none blocking)
+- **[LOW] LOW-1 `projections.py` `remove` → `_rmdirs`: a tampered entry can remove a user's empty directory inside the
+  root.** The directory needs no `sdlc-` in its name. Reproduced here: with an empty `keep/` and
+  `{"keep/sdlc-gone": {"kind": "file", "owners": {"codex": {"sha256": "0", "created_dirs": ["keep"]}}}}`,
+  `sdlc unbind codex` exits 0 and `keep/` is gone, though the entry reads `missing`. Fix: remove `created_dirs` only
+  for a target this run deleted.
+- **[LOW] LOW-2 `JsonKind.delete`: R2-3's own example still works.**
+  - `{"user": {"sdlc-x": 1}}` with `created_parents: [["user"]]` is valid, since `user` is above a recorded key;
+    `remove()` leaves `{}`.
+  - With `created_file: true`, a JSON or TOML file holding only owned content and whitespace is unlinked.
+  - It is bounded to objects holding only empty objects, and to files left empty.
+  - Fix: record it under "Left open by 0035" and in ADR 0008's Consequences. Their "at worst … an `sdlc-` name"
+    understates LOW-1 and LOW-2.
+- **[LOW] LOW-3 `projections.py` `_owners`: `sdlc bind` gives a traceback on an owner that isn't a dict.** Reproduced
+  here: with `AGENTS.md`'s owners `{"codex": "x"}` and an edited section, `sdlc bind codex` exits 1 with
+  `AttributeError` and writes nothing. `_owners` checks the entry and `owners`, not each owner. Fix: require each owner
+  to be a dict, and add a `bind` case to `LedgerMalformedCli`.
+- **[LOW] LOW-4 `_owners`' `entry.get("owners", {})`: an entry without `owners` passes it, then `_record` raises
+  `KeyError`.** With `{"AGENTS.md": {"kind": "md-region"}}` and no region in the file, `sdlc bind codex` writes the
+  region, then exits 1 with `bind refused: 'owners'`: no procedure, and the ledger isn't updated. Only the engine's
+  own region is written. Fix: drop the default.
+- **[LOW] LOW-5, latent: a shared JSON/TOML target created by two harnesses isn't fully restored in one unbind order.**
+  `created_file`/`created_dirs` stay with the first owner. It can't be reached in 0035, since `desired()` returns only
+  `md-region`, and two harnesses in `AGENTS.md` round-trip in both orders. Fix before 0036 adds such targets.
+- **[LOW] Carried over:** L-1, L-3 and the check-then-write gap are under "Left open by 0035", accurately.
+- **[INFO]** The fix's tests lack R2-3's original example and a `bind` case with a non-dict owner.
+
+### Round-3 spec conformance
+| AC | Verdict | Evidence |
+|---|---|---|
+| AC-1 | ✅ met | `tests/test_lifecycle.py::Ledger`, `tests/test_projections.py::BindLedger::test_records_and_adopts`, `tests/test_lifecycle.py::ProjectionLifecycle::test_read_only_commands_leave_bytes`; `lifecycle.migrate`/`require_writable` |
+| AC-2 | ✅ met | `test_projections.py::FileKinds`, `::JsonKeys::test_round_trip_on_every_fixture`, `::TomlTables::test_round_trip`, `::LedgerMetadataTamper::test_valid_metadata_still_removes`, `::BindLedger::test_unbind_restores_crlf_bytes` (LOW-5 is latent) |
+| AC-3 | ✅ met | `::LedgerTamper`, `::LedgerTamperCli`, `::LedgerMetadataTamper::{test_remove_refuses_with_zero_writes, test_status_reports_modified, test_toml_delete_postcondition}`, `::LedgerMalformedCli`, and the plan-time refusal tests; `validate_entry`/`_validate_owner`. A malformed ledger isn't among AC-3's cases, so LOW-3 and LOW-4 don't fail it |
+| AC-4 | ✅ met | `test_lifecycle.py::ProjectionLifecycle`, `::BindLedger::test_agent_filter`, `::EditedMarkdown`; invalid entries read `modified` and are kept by `upgrade`/`repair` |
+| AC-5 | ✅ met | `make check` at `d9420e3`: 1,119 tests OK, exit 0. `bin/sdlc validate --all --ci --base main`: 34 intents, 0 errors. `test_cli.py::CliSurface::test_registry_0035`, `::BindLedger::test_without_aiops_matches_0033`, `::Boundaries::test_protected_paths_untouched`. The boundary diff (`core/`, `guards/`, `resources/`, `adapters/`, `hooks/`, the corpus, `defaults/protected-paths`) is empty |
+
+### Round-3 score
+| Dimension | Weight | Score | Notes |
+|---|---|---|---|
+| Spec conformance | 40 | 38 | Every AC met; LOW-5 latent |
+| Security | 25 | 23 | No HIGH or MEDIUM; LOW-1 and LOW-2 bounded to empty directories and empty-object or empty-file content |
+| Test quality & test-first | 20 | 18 | Red visible in git at `d9ef954`; R2-3's original example and the `bind`-owner case not covered |
+| Plan conformance | 10 | 10 | The Deviation log matches the diff |
+| Maintainability | 5 | 4 | `projections.py` is large (1,496 lines) |
+| **Total** | 100 | **93** | **PASS** |
+
+### Recommended follow-ups (none blocking)
+1. Make `_owners` strict (LOW-3, LOW-4), with a `bind` case in `LedgerMalformedCli`.
+2. Remove `created_dirs` only for a target the run deleted, or record LOW-1 under "Left open by 0035".
+3. Record LOW-2 in the Known gaps and in ADR 0008's Consequences.
+4. Fix LOW-5 before 0036 adds JSON or TOML targets.
+
+The merge is the human's decision.
+
+---
+
+# Round 2 (history)
 
 ## Round 2 (fresh-context): CHANGES_REQUESTED, 79/100 at `b5413da`
 A fresh-context reviewer (a subagent given only the intent folder, ADR 0008, the branch and the checklist) reviewed
@@ -96,9 +178,7 @@ harness, path and names, not the extra owner fields that `remove()` and each kin
 4. Record L-1, L-3 and the check-then-write gap in plan.md's Deviation log or the Known gaps of
    `docs/architecture.md`. Keep ADR 0008 and the threat-model row accurate.
 
-### Fixes after round 2 (awaiting a fresh-context round-3 review)
-**Round 2's verdict and score stand until a new review pass.** That pass must come from a fresh-context reviewer: the
-implementing session wrote these fixes.
+### Fixes after round 2 (reviewed in round 3 above)
 
 - **`d9ef954` `test(0035): add round-2 ledger metadata tamper tests`** (tests only; red before the fix: 35 failures and
   2 errors, plus 6 for the guidance-entry case added before its fix):
