@@ -1,10 +1,14 @@
 ---
 id: 0037
 title: First harness projections from canonical sources
-status: Draft          # Draft → Approved (human types `Spec Approved 0037`)
+status: Approved
 risk: medium           # low | medium | high (high: involve the tech lead before approving)
 intent: ./intent.md
 created: 2026-12-18
+approved-by: zoujagger <ulrichjagger@gmail.com>
+approved-at: 2026-12-18T14:29:13Z
+approved-via: cli
+approved-sha256: 6381ad4f0a3a6dfc80bff3a873b6394d5051725d74f72c5d552cf022231b8390
 ---
 
 # Spec: First harness projections from canonical sources
