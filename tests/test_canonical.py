@@ -318,5 +318,63 @@ class Rendering(unittest.TestCase):
         self.assertIn("forbidden harness token", str(cm.exception))
 
 
+PORTABLE = sorted([
+    "intent", "spec", "plan", "implement", "review", "pr", "parallel", "status",
+    "fix", "triage", "incident", "postmortem", "learn", "retro", "release", "deploy", "security-check", "adr",
+    "init", "onboard", "help-me",
+    "policy-brand", "policy-compliance", "policy-security", "policy-ux",
+])
+ADAPTER_SIDE = ["configure", "setup", "using-zouj-ai-sdlc"]
+SCOPES = {  # spec R-6
+    "read-only": ["code-reviewer", "security-reviewer", "verifier"],
+    "artifact-writer": ["architect", "diagnostician", "planner", "product-analyst"],
+    "docs-writer": ["docs-writer", "incident-responder", "release-manager"],
+    "test-writer": ["test-engineer"],
+    "implementer": ["implementer"],
+}
+
+
+def first_difference(want, got):
+    for n, (a, b) in enumerate(zip(want.split(b"\n"), got.split(b"\n")), start=1):
+        if a != b:
+            return f"line {n}: committed {a!r}, generated {b!r}"
+    return f"lengths differ: committed {len(want)} bytes, generated {len(got)}"
+
+
+class ClaudeTree(unittest.TestCase):
+    """The repository's own canonical tree generates Claude Code's skills/ and agents/ byte for byte (spec R-9)."""
+
+    def setUp(self):
+        from sdlc_engine import canonical
+
+        self.canonical = canonical
+        self.mapping = canonical.load_mapping(ROOT)
+
+    def test_tree_validates(self):
+        self.assertEqual([str(p) for p in self.canonical.validate(ROOT)], [])
+        self.assertEqual([s.id for s in self.canonical.load_skills(ROOT)], PORTABLE)
+        self.assertEqual(len(self.canonical.load_agents(ROOT)), 12)
+        self.assertEqual(sorted(self.mapping.get("adapter_skills") or []), ADAPTER_SIDE)
+
+    def test_generated_equals_committed(self):
+        gen = self.canonical.generated(ROOT, self.mapping)
+        for path, data in gen.items():
+            with self.subTest(path):
+                committed = (ROOT / path).read_bytes()
+                self.assertTrue(committed == data, f"{path}: {first_difference(committed, data)}; edit canonical/, "
+                                                   "then run `make canonical`")
+        skills = sorted(p.parent.name for p in (ROOT / "skills").glob("*/SKILL.md"))
+        self.assertEqual(skills, sorted(PORTABLE + ADAPTER_SIDE))
+        agents = sorted(p.name for p in (ROOT / "agents").iterdir())
+        self.assertEqual(agents, sorted(p.split("/")[-1] for p in gen if p.startswith("agents/")))
+        self.assertEqual(len([p for p in gen if p.startswith("skills/")]), 25)
+
+    def test_scopes_match_spec(self):
+        got = {}
+        for a in self.canonical.load_agents(ROOT):
+            got.setdefault(a.contract["scope"], []).append(a.id)
+        self.assertEqual({k: sorted(v) for k, v in got.items()}, SCOPES)
+
+
 if __name__ == "__main__":
     unittest.main()

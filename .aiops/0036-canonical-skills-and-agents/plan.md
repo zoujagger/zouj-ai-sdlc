@@ -106,7 +106,7 @@ hand, from each agent's description and body, with the scopes of spec R-6. The b
     - a second render identical to the first;
     - a mapping missing a placeholder refused.
   - Covers: AC-4
-- [ ] **S5**: Write the canonical sources and the Claude mapping, generating today's `skills/` and `agents/` byte
+- [x] **S5**: Write the canonical sources and the Claude mapping, generating today's `skills/` and `agents/` byte
   for byte (R-3, R-6, R-8, R-9)
   - Files (create):
     - `canonical/skills/<id>/SKILL.md` for the 25 portable skills;
