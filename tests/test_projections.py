@@ -676,6 +676,185 @@ class EditedMarkdown(RepoCase):
         self.assertNotIn("EDITED-BY-USER", bindings.parse_region(agents.read_text()).sections["codex"])
 
 
+class LedgerMetadataTamper(TmpRoot):
+    """Review round 2 (R2-1 to R2-4): the owner fields remove() acts on are validated too, before any read, change
+    or deletion: `seps`, `created_dirs`, `created_parents`, `empty_inner`, `created_file`, and dict-shaped entries."""
+
+    TABLE = "[sdlc-x]\na = 1\n"
+    USER = '[user]\nkey = "precious"\n\n'
+
+    def setUp(self):
+        super().setUp()
+        self.outside = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.outside, True)
+        (self.outside / "empty").mkdir()
+        (self.root / "c.toml").write_text(self.USER + self.TABLE)
+        (self.root / "s.json").write_text('{"user": {"sdlc-x": 1}}\n')
+        (self.root / "other").mkdir()
+        (self.root / "real").mkdir()
+        os.symlink("real", self.root / "linkdir")
+
+    def toml(self, **extra):
+        from sdlc_engine import projections as P
+
+        owner = {"names": ["sdlc-x"], "sha256": P.sha256(self.TABLE)}
+        owner.update(extra)
+        return {"c.toml": {"kind": "toml-tables", "owners": {"codex": owner}}}
+
+    def json_entry(self, **extra):
+        from sdlc_engine import projections as P
+
+        owner = {"names": [["user", "sdlc-x"]], "sha256": P._canon([("user", "sdlc-x")], [1])}
+        owner.update(extra)
+        return {"s.json": {"kind": "json-keys", "owners": {"codex": owner}}}
+
+    def gone(self, dirs, path="sdlc-a/sdlc-gone"):
+        return {path: {"kind": "file", "owners": {"codex": {"sha256": "0", "created_dirs": dirs}}}}
+
+    def cases(self):
+        return {
+            "R2-1 seps holding user content": self.toml(seps={"sdlc-x": self.USER}),
+            "R2-1 seps for an unrecorded name": self.toml(seps={"user": "\n"}),
+            "R2-1 seps not a dict": self.toml(seps=["\n"]),
+            "R2-2 created_dirs absolute": self.gone([str(self.outside / "empty")]),
+            "R2-2 created_dirs escaping": self.gone([f"../{self.outside.name}/empty"]),
+            "R2-2 created_dirs not an ancestor": self.gone(["other"]),
+            "R2-2 created_dirs the path itself": self.gone(["sdlc-a/sdlc-gone"]),
+            "R2-2 created_dirs through a symlink": self.gone(["linkdir"], path="linkdir/sdlc-gone"),
+            "R2-2 created_dirs not a list": self.gone("sdlc-a"),
+            "R2-3 created_parents not a prefix": self.json_entry(created_parents=[["other"]]),
+            "R2-3 created_parents the name itself": self.json_entry(created_parents=[["user", "sdlc-x"]]),
+            "R2-3 created_parents empty": self.json_entry(created_parents=[[]]),
+            "R2-3 empty_inner not whitespace": self.json_entry(empty_inner={'["user"]': '"k": 1'}),
+            "R2-3 created_file not a bool (json)": self.json_entry(created_file="yes"),
+            "R2-3 created_file not a bool (toml)": self.toml(created_file=1),
+            "R2-4 entry is a list": {"sdlc-x": ["codex"]},
+            "R2-4 entry is null": {"sdlc-x": None},
+            "R2-4 owners is a list": {"sdlc-x": {"kind": "file", "owners": ["codex"]}},
+            "R2-4 owner is a list": {"sdlc-x": {"kind": "file", "owners": {"codex": ["x"]}}},
+        }
+
+    def test_remove_refuses_with_zero_writes(self):
+        import copy
+
+        from sdlc_engine import projections as P
+
+        for label, ledger in self.cases().items():
+            with self.subTest(label):
+                before, saved, snap = copy.deepcopy(ledger), len(self.saves), snapshot(self.root)
+                outside = snapshot(self.outside)
+                with self.assertRaises(P.ProjectionRefused) as cm:
+                    P.remove(self.root, "codex", ledger, self.save)
+                self.assertIn("Procedure:", str(cm.exception))
+                self.assertEqual((ledger, len(self.saves)), (before, saved))
+                self.assertEqual(snapshot(self.root), snap)
+                self.assertEqual(snapshot(self.outside), outside)
+
+    def test_status_reports_modified(self):
+        from sdlc_engine import projections as P
+
+        for label, ledger in self.cases().items():
+            with self.subTest(label):
+                rows = P.status(self.root, ledger)
+                self.assertTrue(rows)
+                self.assertEqual({r[3] for r in rows}, {"modified"})
+
+    def test_valid_metadata_still_removes(self):
+        """The checks don't refuse what the engine itself records: apply, then remove, round-trips."""
+        from sdlc_engine import projections as P
+
+        (self.root / "c.toml").write_text("a = 1")
+        (self.root / "s.json").write_text("{}")
+        before = snapshot(self.root)
+        ledger = self.apply(
+            P.Projection("codex", "toml-tables", "c.toml", ("sdlc-x",), ("b = 2\n",)),
+            P.Projection("codex", "json-keys", "s.json", (("mcp", "sdlc-x"),), (1,)),
+            P.Projection("codex", "file", "sdlc-a/deep/sdlc-f", content=b"x"),
+        )
+        self.assertEqual({r[3] for r in P.status(self.root, ledger)}, {"current"})
+        P.remove(self.root, "codex", ledger, self.save)
+        self.assertEqual(snapshot(self.root), before)
+
+    def test_toml_delete_postcondition(self):
+        """A seps value that passes validation still can't make delete() drop anything but newlines."""
+        from sdlc_engine import projections as P
+
+        (self.root / "c.toml").write_text("k = 1\n" + self.TABLE)
+        owner = {"names": ["sdlc-x"], "seps": {"sdlc-x": "\n"}}
+        before = (self.root / "c.toml").read_bytes()
+        P.TomlKind().delete(self.root, "c.toml", owner, {})
+        self.assertEqual((self.root / "c.toml").read_text(), "k = 1")  # the newline before the table only
+        (self.root / "c.toml").write_bytes(before)
+        with self.assertRaises(P.ProjectionRefused):
+            P.TomlKind().delete(self.root, "c.toml", dict(owner, seps={"sdlc-x": "k = 1\n"}), {})
+        self.assertEqual((self.root / "c.toml").read_bytes(), before)
+
+
+class LedgerMalformedCli(RepoCase):
+    """R2-4 through the CLI: a ledger entry that isn't a dict never ends in a traceback."""
+
+    def test_no_traceback_and_zero_writes(self):
+        self.assertEqual(self.run_sdlc("bind", "codex").returncode, 0)
+        state = self.root / ".aiops" / "install-state.json"
+        st = json.loads(state.read_text())
+        st["projections"]["sdlc-x"] = ["codex"]
+        state.write_text(json.dumps(st))
+        before = state.read_bytes()
+        for cmd in (("list-installed",), ("unbind", "codex"), ("repair", "--yes"), ("upgrade", "--dry-run")):
+            with self.subTest(cmd):
+                r = self.run_sdlc(*cmd)
+                self.assertNotIn("Traceback", r.stderr)
+                self.assertEqual(state.read_bytes(), before)
+        r = self.run_sdlc("list-installed")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertRegex(r.stdout, r"modified\s+sdlc-x ")
+        r = self.run_sdlc("unbind", "codex")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("sdlc-x", r.stderr)
+        self.assertIn("Procedure:", r.stderr)
+        self.assertIn("### Harness: codex", (self.root / "AGENTS.md").read_text())
+
+    def test_guidance_entry_not_a_dict(self):
+        """Region adoption reads the guidance targets' entries before anything else: one that isn't a dict is reported
+        and refused, never a traceback, and nothing is written."""
+        self.assertEqual(self.run_sdlc("bind", "codex").returncode, 0)
+        state = self.root / ".aiops" / "install-state.json"
+        st = json.loads(state.read_text())
+        st["projections"]["AGENTS.md"] = ["codex"]
+        state.write_text(json.dumps(st))
+        before = (state.read_bytes(), (self.root / "AGENTS.md").read_bytes())
+        for cmd in (("list-installed",), ("unbind", "codex"), ("bind", "codex"), ("repair", "--yes"),
+                    ("upgrade", "--dry-run")):
+            with self.subTest(cmd):
+                r = self.run_sdlc(*cmd)
+                self.assertNotIn("Traceback", r.stderr)
+                self.assertEqual((state.read_bytes(), (self.root / "AGENTS.md").read_bytes()), before)
+        self.assertRegex(self.run_sdlc("list-installed").stdout, r"modified\s+AGENTS\.md ")
+        for cmd in (("unbind", "codex"), ("bind", "codex")):
+            r = self.run_sdlc(*cmd)
+            self.assertEqual(r.returncode, 1, cmd)
+            self.assertIn("Procedure:", r.stderr)
+
+    def test_toml_seps_through_unbind(self):
+        """The round-2 reproduction: `sdlc unbind` exits 1 and the user's TOML table stays."""
+        from sdlc_engine import projections as P
+
+        self.assertEqual(self.run_sdlc("bind", "codex").returncode, 0)
+        user, table = '[user]\nkey = "precious"\n\n', "[sdlc-x]\na = 1\n"
+        (self.root / "c.toml").write_text(user + table)
+        state = self.root / ".aiops" / "install-state.json"
+        st = json.loads(state.read_text())
+        st["projections"]["c.toml"] = {"kind": "toml-tables", "owners": {"codex": {
+            "names": ["sdlc-x"], "sha256": P.sha256(table), "seps": {"sdlc-x": user}}}}
+        state.write_text(json.dumps(st))
+        before = state.read_bytes()
+        r = self.run_sdlc("unbind", "codex")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertEqual((self.root / "c.toml").read_text(), user + table)
+        self.assertEqual(state.read_bytes(), before)
+        self.assertRegex(self.run_sdlc("list-installed").stdout, r"modified\s+c\.toml \(toml-tables, codex\)")
+
+
 class Boundaries(unittest.TestCase):
     """0035 R-12 (AC-5): the branch changes nothing under core/, guards/, hooks/, adapters/, the 911-decision corpus
     or defaults/protected-paths (and its packaged mirror)."""
