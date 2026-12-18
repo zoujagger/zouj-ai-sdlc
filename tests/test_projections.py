@@ -1064,6 +1064,71 @@ class SharedTargetsRound2(TmpRoot):
         self.assertEqual((self.root / "c.toml").read_text(), "a = 1\n[user]\nz = 9\n")
 
 
+class SharedTargetsRound3(TmpRoot):
+    """0036 review round 2: N-1 (a no-final-newline TOML shared by several owners), N-6 (the TOML postcondition
+    guards on its own) and R3-4 (tampered facts refused before a bind writes)."""
+
+    def toml(self, harness):
+        from sdlc_engine import projections as P
+
+        return P.Projection(harness, "toml-tables", "c.toml", (f"sdlc-{harness}",), (f"k = \"{harness}\"\n",))
+
+    def test_no_final_newline_any_owners_any_order(self):
+        """N-1: an existing file without a final newline comes back byte for byte, LF or CRLF, with two or three owners
+        unbinding in every order (a separator moves to the table after it when its owner leaves first)."""
+        import itertools
+
+        from sdlc_engine import projections as P
+
+        for original in (b"a = 1", b"a = 1\r\nb = 2", b"a = 1\n", b"a = 1\r\n"):
+            for owners in (("codex", "gemini"), ("codex", "gemini", "opencode")):
+                for order in itertools.permutations(owners):
+                    with self.subTest(original=original, order=order):
+                        self.root = Path(tempfile.mkdtemp(dir=self._tmp.name)).resolve()
+                        (self.root / "c.toml").write_bytes(original)
+                        ledger = {}
+                        for h in owners:
+                            self.apply(self.toml(h), ledger=ledger)
+                        for h in order:
+                            P.remove(self.root, h, ledger, self.save)
+                        self.assertEqual(((self.root / "c.toml").read_bytes(), ledger), (original, {}))
+
+    def test_postcondition_refuses_on_its_own(self):
+        """N-6: if the separator logic ever cut the user's bytes, the postcondition refuses before writing."""
+        from unittest import mock
+
+        from sdlc_engine import projections as P
+
+        (self.root / "c.toml").write_text("a = 1\n")
+        ledger = self.apply(self.toml("codex"))
+        before = (self.root / "c.toml").read_bytes()
+        with mock.patch.object(P.TomlKind, "_cut", staticmethod(lambda sep, b, tail: b[-1:] + sep)):
+            with self.assertRaises(P.ProjectionRefused) as cm:
+                P.remove(self.root, "codex", ledger, self.save)
+        self.assertIn("content the engine doesn't own", str(cm.exception))
+        self.assertEqual((self.root / "c.toml").read_bytes(), before)
+
+    def test_tampered_facts_refused_before_bind(self):
+        """R3-4: a second owner's bind validates the recorded entry before merging its facts, so a tampered fact is
+        refused with nothing written and nothing saved."""
+        from sdlc_engine import projections as P
+
+        for key, value in (("created_parents", 5), ("created_dirs", "abc"), ("created_file", "yes"),
+                           ("empty_inner", [1])):
+            with self.subTest(key):
+                self.root = Path(tempfile.mkdtemp(dir=self._tmp.name)).resolve()
+                ledger = {}
+                self.apply(P.Projection("codex", "json-keys", "s.json", (("x", "sdlc-codex"),), (1,)), ledger=ledger)
+                ledger["s.json"][key] = value
+                before, saves = snapshot(self.root), len(self.saves)
+                spec = P.Projection("gemini", "json-keys", "s.json", (("y", "sdlc-gemini"),), (2,))
+                with self.assertRaises(P.ProjectionRefused):
+                    P.apply(self.root, P.plan(self.root, [spec], ledger), ledger, self.save)
+                with self.assertRaises(P.ProjectionRefused):
+                    P.apply(self.root, [P.Action(spec, "create", None, b"", {})], ledger, self.save)
+                self.assertEqual((snapshot(self.root), len(self.saves)), (before, saves))
+
+
 class Boundaries(unittest.TestCase):
     """0035 R-12 (AC-5): the branch changes nothing under core/, guards/, hooks/, adapters/, the 911-decision corpus
     or defaults/protected-paths (and its packaged mirror)."""

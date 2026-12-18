@@ -566,5 +566,123 @@ class Round2(unittest.TestCase):
         self.assertEqual([k for k, _ in claude["agent"]["front"]], ["name", "description", "tools", "model"])
 
 
+class Round3(unittest.TestCase):
+    """0036 review round 2: N-2 to N-5, R3-5 and R3-8 in canonical.py, R3-6 in scripts/canonical.py."""
+
+    def setUp(self):
+        self.t = Tree(self)
+        self.t.mapping(MAPPING)
+        self.t.skill("other")
+
+    def reasons(self):
+        return " | ".join(str(p) for p in problems(self.t.root))
+
+    def test_unicode_line_breaks_refused(self):
+        """N-2: U+0085, U+2028, U+2029 (YAML 1.1 line breaks) and C1 controls, in a pattern or any value."""
+        for ch in ("\\u0085", "\\u2028", "\\u2029", "\\u009b"):
+            with self.subTest(ch):
+                self.t.agent("code-reviewer", commands=f'["git diff*{ch}tools: Bash"]')
+                self.assertIn("command pattern", self.reasons())
+                self.t.agent("code-reviewer", inputs=f'["a{ch}b"]')
+                self.assertIn("control character or line break", self.reasons())
+        self.t.agent("code-reviewer")
+        self.t.skill("intent", SKILL.format(id="intent", other="other").replace("Drafts the", "Drafts\u2028the"))
+        self.assertIn("`description` holds a control character or line break", self.reasons())
+
+    def test_patterns_allow_list(self):
+        """N-2: a command pattern is an allow-listed glob; everyday patterns pass."""
+        self.t.agent("code-reviewer", commands='["git diff*", "gh pr diff *", "make check", "sdlc status", '
+                                               '"git log --oneline*", "npm run test:*", "./bin/x @a=b"]')
+        self.assertEqual(problems(self.t.root), [])
+        for bad in ("git diff;rm", "a|b", "a`b`", "a$(b)", "a&b", "a>b", "a{b}", "a\\\\b", "a\'b"):
+            with self.subTest(bad):
+                self.t.agent("code-reviewer", commands=json.dumps([bad]))
+                self.assertIn("command pattern", self.reasons())
+
+    def test_tools_recheck_exact(self):
+        """N-3: with validation bypassed, a pattern that adds tools without `, ` still fails the render recheck."""
+        from sdlc_engine import canonical
+
+        self.t.agent("code-reviewer")
+        src = canonical.load_agents(self.t.root)[0]
+        for pat in ("a),Bash,Bash(x", "a) ,Bash", "a)\tBash"):
+            with self.subTest(pat):
+                src.contract["commands"] = [pat]
+                with self.assertRaises(canonical.RenderError):
+                    canonical.render_agent(src, MAPPING)
+
+    def test_backslash_in_arguments_refused(self):
+        """N-4: `arguments` is rendered in double quotes, so a backslash (an escape there) is refused too."""
+        self.t.skill("intent", SKILL.format(id="intent", other="other").replace("plain words", "plain\\words"))
+        self.assertIn("`arguments` can't contain", self.reasons())
+
+    def test_single_pass_fill(self):
+        """N-5: a value holding `{tools}` or `{arguments}` stays as written."""
+        from sdlc_engine import canonical
+
+        self.t.agent("code-reviewer", description="Uses {tools} and {id} literally.")
+        self.t.skill("intent", SKILL.format(id="intent", other="other")
+                     .replace("Drafts the thing.", "Mentions {arguments} and {description}.")
+                     .replace("arguments: <need in plain words | #issue | alert:<metric>>\n", ""))
+        gen = canonical.generated(self.t.root, MAPPING)
+        self.assertIn(b"\ndescription: Uses {tools} and {id} literally.\n", gen["agents/code-reviewer.md"])
+        self.assertIn(b"\ndescription: Mentions {arguments} and {description}. Use when asked.\n",
+                      gen["skills/intent/SKILL.md"])
+
+    def test_tokens_any_case_and_across_lines(self):
+        """R3-5: case variants and tokens split over a line break are refused, at the line where they start."""
+        for text in ("a Subagent", "subagent_type", "a sub-agent", "claude code", "Claude\nCode", "Edit\nand Write",
+                     "claude.md", "~/.claude", ".Claude/x", "${ARGUMENTS}", "$arguments", "${claude_plugin_root}",
+                     'run `claude "x"`', "claude -p x", "askuserquestion"):
+            with self.subTest(text):
+                body = SKILL.format(id="intent", other="other") + "\n" + text + "\n"
+                path = self.t.skill("intent", body)
+                found = [p for p in problems(self.t.root) if p.reason == "forbidden harness token"]
+                self.assertEqual(len(found), 1, (text, [str(p) for p in found]))
+                self.assertEqual((found[0].path, found[0].line), (path, body.split("\n").index(text.split("\n")[0]) + 1))
+        for ok in ("with Claude Design", "`claude-release-notes.yml`", "the `claude plugin eval` format", "subagency"):
+            with self.subTest(ok):
+                self.t.skill("intent", SKILL.format(id="intent", other="other") + "\n" + ok + "\n")
+                self.assertEqual(problems(self.t.root), [])
+
+    def test_crlf_named(self):
+        """R3-8: a CRLF source is refused for its line endings, not as having no front matter."""
+        self.t.skill("intent", SKILL.format(id="intent", other="other").replace("\n", "\r\n"))
+        found = problems(self.t.root)
+        self.assertEqual(len(found), 1, [str(p) for p in found])
+        self.assertIn("CRLF", str(found[0]))
+        self.assertNotIn("no front matter", str(found[0]))
+
+    def test_duplicate_key_refused(self):
+        """R3-8: a front-matter key given twice is refused, not silently overridden."""
+        self.t.skill("intent", SKILL.format(id="intent", other="other").replace(
+            "id: intent\n", "id: intent\ndescription: first.\n"))
+        self.assertIn("given twice", self.reasons())
+
+
+class Round3Script(Script):
+    """R3-6: any file under skills/ that isn't generated or in an adapter-side skill folder is a stray."""
+
+    def test_strays_anywhere_under_skills(self):
+        for rel in ("skills/intent/notes.md", "skills/stray.txt", "skills/rogue/README.md"):
+            with self.subTest(rel):
+                p = self.root / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text("x\n")
+                self.assertDrift(rel)
+                r = self.run_script("--write")
+                self.assertIn("stray", r.stdout + r.stderr)
+                self.assertTrue(p.exists())
+                p.unlink()
+        (self.root / "skills" / "setup" / "notes.md").write_text("adapter side\n")
+        self.assertEqual(self.run_script("--check").returncode, 0)
+
+    def test_parallel_names_no_cli(self):
+        """R3-5: the parallel skill's command line goes through a placeholder, not a literal `claude`."""
+        text = (ROOT / "canonical" / "skills" / "parallel" / "SKILL.md").read_text()
+        self.assertNotIn('claude "', text)
+        self.assertIn("{{sdlc:cli}}", text)
+
+
 if __name__ == "__main__":
     unittest.main()
