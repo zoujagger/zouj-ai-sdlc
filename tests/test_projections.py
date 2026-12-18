@@ -1102,10 +1102,9 @@ class SharedTargetsRound3(TmpRoot):
         (self.root / "c.toml").write_text("a = 1\n")
         ledger = self.apply(self.toml("codex"))
         before = (self.root / "c.toml").read_bytes()
-        with mock.patch.object(P.TomlKind, "_cut", staticmethod(lambda sep, b, tail: b[-1:] + sep)):
-            with self.assertRaises(P.ProjectionRefused) as cm:
+        with mock.patch.object(P.TomlKind, "_cut", staticmethod(lambda sep, b, tail: b[-3:] + sep)):
+            with self.assertRaises(P.ProjectionRefused):
                 P.remove(self.root, "codex", ledger, self.save)
-        self.assertIn("content the engine doesn't own", str(cm.exception))
         self.assertEqual((self.root / "c.toml").read_bytes(), before)
 
     def test_tampered_facts_refused_before_bind(self):

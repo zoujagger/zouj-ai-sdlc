@@ -325,7 +325,16 @@ def plan(root, specs, ledger):
     root = Path(root)
     for spec in specs:
         check(spec)
+    _validate_targets(root, ledger, [s.path for s in specs])
     return [_impl(spec.kind).plan(root, spec, ledger) for spec in specs]
+
+
+def _validate_targets(root, ledger, paths):
+    """validate_entry for each recorded entry a bind will merge into, before anything is planned or written
+    (0036 review round 1, R3-4): a tampered fact is refused, never merged."""
+    for path in sorted(set(paths)):
+        if path in ledger:
+            validate_entry(root, path, ledger[path])
 
 
 FACTS = ("created_file", "created_dirs", "created_parents", "empty_inner")  # the target's, not an owner's (0036 S1)
@@ -407,6 +416,7 @@ def apply(root, actions, ledger, save):
     matches the disk. Each target is planned again just before its write (an earlier action may share its file).
     Returns the paths written."""
     root, written = Path(root), []
+    _validate_targets(root, ledger, [a.spec.path for a in actions])
     for action in actions:
         fresh = _impl(action.spec.kind).plan(root, action.spec, ledger)
         if fresh.op == "keep":
@@ -1302,7 +1312,13 @@ class TomlKind:
             sep = seps.get(name, "")
             if not isinstance(sep, str) or not SEP_RE.fullmatch(sep):
                 _refuse(path, "install-state records a table separator that isn't newlines", LEDGER_FIX, name=name)
-            if sep and head.endswith(sep):  # the newlines inserted before this table, wherever it now is
+            nxt = self._next_owned(path, text, end, others)
+            if head.endswith(sep) and nxt is not None:  # N-1: our separator now precedes the next owner's table
+                osep, oseps, oname = nxt
+                oseps[oname] = sep
+                removed.append(osep)
+                tail = tail[len(osep):]
+            elif sep and head.endswith(sep):  # the newlines inserted before this table, wherever it now is
                 cut = self._cut(sep, head[: len(head) - len(sep)], tail)
                 if cut:
                     head = head[: len(head) - len(cut)]
@@ -1316,6 +1332,22 @@ class TomlKind:
             atomic_write(target, text.encode("utf-8"))
         return True
 
+    def _next_owned(self, path, text, end, others):
+        """(its separator, its owner's `seps`, its name) when another owner's table follows ours right after its
+        recorded separator; else None. Removing our table then removes that separator and hands ours to it, so the
+        last owner to leave removes exactly what the first bind inserted (0036 review round 2, N-1)."""
+        for owner in others.values():
+            seps = owner.get("seps")
+            if not isinstance(seps, dict):
+                continue
+            for oname in owner.get("names") or []:
+                osep = seps.get(oname, "")
+                if not isinstance(osep, str) or not SEP_RE.fullmatch(osep) or not text.startswith(osep, end):
+                    continue
+                span = self.spans(path, text, [oname])[0]
+                if span is not None and span[0] == end + len(osep):
+                    return osep, seps, oname
+        return None
 
     @staticmethod
     def _cut(sep, before, tail):
