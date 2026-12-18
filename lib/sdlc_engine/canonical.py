@@ -410,7 +410,13 @@ def _fill(text, mapping, path):
         name, arg = m.group(1), m.group(2)
         if name not in table:
             raise RenderError(f"{path}: the harness mapping has no placeholder `{name}`. Procedure: {FIX_MAPPING}.")
-        return table[name].replace("{arg}", arg or "")
+        value = table[name]
+        if isinstance(value, dict):  # per argument, `*` for the rest (0037: `setup` is adapter-side)
+            value = value.get(arg or "", value.get("*"))
+            if value is None:
+                raise RenderError(f"{path}: the harness mapping has no `{name}` value for `{arg}`. "
+                                  f"Procedure: {FIX_MAPPING}.")
+        return value.replace("{arg}", arg or "")
 
     return PLACEHOLDER_RE.sub(sub, text)
 
@@ -465,7 +471,7 @@ def render_skill(src, mapping):
     fields = {"id": f["id"], "description": f["description"], "arguments": f.get("arguments")}
     lines, keys = _front(m["front"], fields), _expected_keys(m["front"], fields)
     inv = f.get("invocation")
-    if inv:
+    if inv and m.get("invocation"):  # a harness with no invocation control writes none (0037: agents.json)
         lines.append(m["invocation"][inv])
         keys.append(m["invocation"][inv].split(":", 1)[0])
     text = _fill(_document(lines, src.body), mapping, src.path)
@@ -489,6 +495,52 @@ def render_agent(src, mapping):
         if PATTERN_OK_RE.fullmatch(p)}
     _recheck(text, _expected_keys(a["front"], fields), src.path, (tkey, tools, allowed) if tkey else None)
     return text.encode("utf-8")
+
+
+PLUGIN_ROOT_RE = re.compile(r"\{\{sdlc:plugin-root\}\}/([A-Za-z0-9_./-]*)")
+
+
+def _plugin_root(src, mapping, version, assets):
+    """A projection has no plugin root (0037 R-5): each `{{sdlc:plugin-root}}/<path>` becomes the mapping's prefix
+    rendering, `{assets}` its asset directory and `{version}` the engine's; a `templates/` path is collected as an
+    asset to project beside it. A path no prefix matches is a RenderError."""
+    import dataclasses
+
+    table = mapping.get("plugin_root") or {}
+
+    def sub(m):
+        rest = m.group(1)
+        for prefix, value in table.items():
+            if rest.startswith(prefix):
+                if prefix == "templates/":
+                    assets.add(rest)
+                return (value.replace("{assets}", mapping["assets"]).replace("{version}", version)
+                        + rest[len(prefix):])
+        raise RenderError(f"{src.path}: the harness mapping has no `plugin_root` prefix for `{rest}`. "
+                          f"Procedure: {FIX_MAPPING}.")
+
+    body = PLUGIN_ROOT_RE.sub(sub, src.body)
+    return dataclasses.replace(src, body=body)
+
+
+def render_projection(mapping, base, version):
+    """{repo-relative path: bytes} a projection mapping renders (0037 R-3 to R-5): every skill, every agent when the
+    mapping has an `agent` section, and the packaged templates they reference, under the mapping's `assets`. Run
+    time: the sources aren't validated here (the parity test pins validated ones); the render recheck runs."""
+    from . import asset_resources
+    from .machine import PLUGIN_ROOT
+
+    out, assets = {}, set()
+    for src in load_skills(base=base):
+        src = _plugin_root(src, mapping, version, assets)
+        out[mapping["skill"]["path"].replace("{id}", src.id)] = render_skill(src, mapping)
+    if mapping.get("agent"):
+        for src in load_agents(base=base):
+            src = _plugin_root(src, mapping, version, assets)
+            out[mapping["agent"]["path"].replace("{id}", src.id)] = render_agent(src, mapping)
+    for rel in sorted(assets):
+        out[f"{mapping['assets']}/{rel}"] = asset_resources.read_bytes(rel, plugin_root=PLUGIN_ROOT)
+    return dict(sorted(out.items()))
 
 
 def generated(root, mapping):

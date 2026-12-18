@@ -813,5 +813,102 @@ class PackagedScript(Script):
         self.assertDrift(f"{self.PACKAGED}/harnesses/claude-code.json")
 
 
+class ProjectionRendering(unittest.TestCase):
+    """0037 S3 (R-3 to R-5): the claude-project and agents mappings, rendered from the packaged sources."""
+
+    @classmethod
+    def setUpClass(cls):
+        from sdlc_engine import canonical
+
+        cls.c = canonical
+        cls.base = canonical.packaged()
+        cls.claude = canonical.render_projection(canonical.load_mapping(base=cls.base, harness="claude-project"),
+                                                 cls.base, "9.9.9")
+        cls.agents = canonical.render_projection(canonical.load_mapping(base=cls.base, harness="agents"),
+                                                 cls.base, "9.9.9")
+
+    ASSETS = ["templates/artifacts/pr.md", "templates/docs/adr.md", "templates/docs/release-notes.md",
+              "templates/docs/retro.md"]
+
+    def test_mappings_bind(self):
+        c = self.c
+        self.assertEqual(c.load_mapping(base=self.base, harness="claude-project")["bind"], ["claude"])
+        self.assertEqual(c.load_mapping(base=self.base, harness="agents")["bind"], ["codex", "opencode"])
+        self.assertNotIn("bind", c.load_mapping(base=self.base))
+
+    def test_claude_project_paths_and_names(self):
+        skills = sorted(p for p in self.claude if p.startswith(".claude/skills/"))
+        agents = sorted(p for p in self.claude if p.startswith(".claude/agents/"))
+        assets = sorted(p for p in self.claude if p.startswith(".claude/sdlc-assets/"))
+        self.assertEqual(len(skills), 25)
+        self.assertEqual(len(agents), 12)
+        self.assertEqual(assets, [f".claude/sdlc-assets/{a}" for a in self.ASSETS])
+        self.assertEqual(len(self.claude), 25 + 12 + 4)
+        for path in skills + agents:
+            with self.subTest(path):
+                text = self.claude[path].decode()
+                name = path.split("/")[2] if "/skills/" in path else path.split("/")[-1][: -len(".md")]
+                self.assertTrue(name.startswith("sdlc-"))
+                self.assertIn(f"\nname: {name}\n", text)
+                self.assertNotIn("${CLAUDE_PLUGIN_ROOT}", text)
+                self.assertNotIn("{{sdlc:", text)
+                self.assertEqual(text.replace("/zouj-ai-sdlc:setup", "").count("/zouj-ai-sdlc:"), 0)
+        intent = self.claude[".claude/skills/sdlc-intent/SKILL.md"].decode()
+        self.assertIn("$ARGUMENTS", intent)
+        self.assertIn("/sdlc-implement", self.claude[".claude/skills/sdlc-parallel/SKILL.md"].decode())
+        self.assertIn("\"sdlc-implement <id> <step>\"", self.agents[".agents/skills/sdlc-parallel/SKILL.md"].decode())
+        reviewer = self.claude[".claude/agents/sdlc-code-reviewer.md"].decode()
+        self.assertIn("\ntools: Read, Grep, Glob, Bash(git diff*)", reviewer)
+        self.assertIn("\nmodel: inherit\n", reviewer)
+
+    def test_agents_mapping_neutral(self):
+        self.assertEqual(sorted(p for p in self.agents if not p.startswith(".agents/sdlc-assets/")),
+                         sorted(f".agents/skills/sdlc-{s.id}/SKILL.md" for s in self.c.load_skills(base=self.base)))
+        # release-notes.md is referenced only by the release-manager agent, which this mapping doesn't project
+        self.assertEqual(sorted(p for p in self.agents if p.startswith(".agents/sdlc-assets/")),
+                         [f".agents/sdlc-assets/{a}" for a in self.ASSETS if not a.endswith("release-notes.md")])
+        for path, data in self.agents.items():
+            if "/sdlc-assets/" in path:
+                continue
+            with self.subTest(path):
+                text = data.decode()
+                src = self.c.Source(Path(path), "", {}, text, text)
+                self.assertEqual([str(p) for p in self.c.scan_tokens(src)], [])
+                self.assertNotIn("{{sdlc:", text)
+                front = text.split("\n---\n", 1)[0].split("\n")[1:]
+                self.assertEqual([ln.split(":", 1)[0] for ln in front], ["name", "description"])
+                self.assertEqual(front[0], f"name: {path.split('/')[2]}")
+
+    def test_assets_and_docs_url(self):
+        from sdlc_engine import asset_resources
+
+        for root, out in ((".agents/sdlc-assets", self.agents), (".claude/sdlc-assets", self.claude)):
+            for a in self.ASSETS:
+                if f"{root}/{a}" in out:
+                    self.assertEqual(out[f"{root}/{a}"], asset_resources.read_bytes(a))
+        adr = self.agents[".agents/skills/sdlc-adr/SKILL.md"].decode()
+        self.assertIn("`.agents/sdlc-assets/templates/docs/adr.md`", adr)
+        onboard = self.agents[".agents/skills/sdlc-onboard/SKILL.md"].decode()
+        self.assertIn("https://github.com/zoujagger/zouj-ai-sdlc/tree/v9.9.9/docs/examples/", onboard)
+        release = self.claude[".claude/agents/sdlc-release-manager.md"].decode()
+        self.assertIn("`.claude/sdlc-assets/templates/docs/release-notes.md`", release)
+
+    def test_unmatched_plugin_root_refused(self):
+        import copy
+
+        mapping = copy.deepcopy(self.c.load_mapping(base=self.base, harness="agents"))
+        del mapping["plugin_root"]["docs/"]
+        with self.assertRaises(self.c.RenderError) as cm:
+            self.c.render_projection(mapping, self.base, "9.9.9")
+        self.assertIn("Procedure:", str(cm.exception))
+
+    def test_deterministic_and_plugin_unchanged(self):
+        again = self.c.render_projection(self.c.load_mapping(base=self.base, harness="agents"), self.base, "9.9.9")
+        self.assertEqual(again, self.agents)
+        gen = self.c.generated(ROOT, self.c.load_mapping(ROOT))
+        for path, data in gen.items():
+            self.assertEqual((ROOT / path).read_bytes(), data, path)
+
+
 if __name__ == "__main__":
     unittest.main()
