@@ -376,5 +376,81 @@ class ClaudeTree(unittest.TestCase):
         self.assertEqual({k: sorted(v) for k, v in got.items()}, SCOPES)
 
 
+class Script(unittest.TestCase):
+    """`scripts/canonical.py` (`make canonical`): --check, --write, --validate on a copy of the tree (spec R-10)."""
+
+    def setUp(self):
+        import shutil
+
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name).resolve()
+        for d in ("canonical", "skills", "agents"):
+            shutil.copytree(ROOT / d, self.root / d)
+
+    def run_script(self, *args):
+        import subprocess
+
+        return subprocess.run([sys.executable, str(ROOT / "scripts" / "canonical.py"), *args, "--root", str(self.root)],
+                              capture_output=True, text=True, timeout=60)
+
+    def snapshot(self):
+        return {str(p.relative_to(self.root)): p.read_bytes() for p in sorted(self.root.rglob("*")) if p.is_file()}
+
+    def assertDrift(self, needle):
+        r = self.run_script("--check")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn(needle, r.stdout + r.stderr)
+        self.assertIn("edit canonical/, then run `make canonical`", r.stdout + r.stderr)
+
+    def test_check_write_validate(self):
+        r = self.run_script("--check")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        before = self.snapshot()
+        plan = self.root / "skills" / "plan" / "SKILL.md"
+        plan.write_bytes(plan.read_bytes() + b"hand edit\n")
+        self.assertDrift("skills/plan/SKILL.md")
+        r = self.run_script("--write")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("skills/plan/SKILL.md", r.stdout)
+        self.assertEqual(self.snapshot(), before)
+        r = self.run_script("--write")
+        self.assertEqual((r.returncode, self.snapshot()), (0, before))
+        self.assertIn("nothing to write", r.stdout)
+
+    def test_missing_and_stray(self):
+        (self.root / "agents" / "verifier.md").unlink()
+        self.assertDrift("agents/verifier.md")
+        self.assertEqual(self.run_script("--write").returncode, 0)
+        (self.root / "agents" / "rogue.md").write_text("---\nname: rogue\n---\n")
+        self.assertDrift("agents/rogue.md")
+        (self.root / "agents" / "rogue.md").unlink()
+        (self.root / "skills" / "rogue").mkdir()
+        (self.root / "skills" / "rogue" / "SKILL.md").write_text("x")
+        self.assertDrift("skills/rogue/SKILL.md")
+        r = self.run_script("--write")
+        self.assertTrue((self.root / "skills" / "rogue" / "SKILL.md").exists(), "--write never deletes")
+        self.assertIn("stray", r.stdout + r.stderr)
+
+    def test_validate(self):
+        r = self.run_script("--validate")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        src = self.root / "canonical" / "skills" / "plan" / "SKILL.md"
+        src.write_text(src.read_text() + "$ARGUMENTS\n")
+        before = self.snapshot()
+        for flag in ("--validate", "--check", "--write"):
+            with self.subTest(flag):
+                r = self.run_script(flag)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn("forbidden harness token", r.stdout + r.stderr)
+                self.assertNotIn("Traceback", r.stderr)
+                self.assertEqual(self.snapshot(), before)
+
+    def test_make_target(self):
+        text = (ROOT / "Makefile").read_text()
+        self.assertRegex(text, r"(?m)^canonical: ## .+")
+        self.assertIn("scripts/canonical.py --write", text)
+
+
 if __name__ == "__main__":
     unittest.main()

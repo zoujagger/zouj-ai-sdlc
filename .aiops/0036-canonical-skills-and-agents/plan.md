@@ -120,7 +120,7 @@ hand, from each agent's description and body, with the scopes of spec R-6. The b
     - the whole tree validates (`validate(root) == []`);
     - the scopes match spec R-6's table.
   - Covers: AC-2, AC-3, AC-4
-- [ ] **S6**: Add `scripts/canonical.py` (`--check`, `--write`, `--validate`) and `make canonical`; make drift fail
+- [x] **S6**: Add `scripts/canonical.py` (`--check`, `--write`, `--validate`) and `make canonical`; make drift fail
   `make check` (R-10)
   - Files: `scripts/canonical.py` (create); `Makefile` (modify: a `canonical` target and its help line);
     `tests/test_canonical.py` (modify)

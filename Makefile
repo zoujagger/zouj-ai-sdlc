@@ -1,7 +1,7 @@
 # zouj-ai-sdlc plugin development. Consumers get their own Makefile contract from templates/scaffold/ (sdlc init).
 
 .DEFAULT_GOAL := help
-.PHONY: help format lint typecheck test build check validate evals dev
+.PHONY: help format lint typecheck test build check canonical validate evals dev
 
 PY := python3
 SHELLS := $(wildcard hooks/*.sh) bin/sdlc-worktree
@@ -28,6 +28,9 @@ test: ## Engine, guard and hook tests (stdlib unittest)
 build: validate ## Alias for validate
 
 check: lint typecheck test ## lint + typecheck + test (the definition of done)
+
+canonical: ## Render canonical/ into skills/ and agents/ (0036; edit canonical/, never the generated files)
+	@$(PY) scripts/canonical.py --write
 
 validate: ## claude plugin validate (manifest, layout, components)
 	@if command -v claude >/dev/null; then claude plugin validate .; else echo "[validate] claude CLI not installed, skipped"; fi
