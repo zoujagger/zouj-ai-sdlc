@@ -855,6 +855,136 @@ class LedgerMalformedCli(RepoCase):
         self.assertRegex(self.run_sdlc("list-installed").stdout, r"modified\s+c\.toml \(toml-tables, codex\)")
 
 
+class SharedTargets(TmpRoot):
+    """0036 S1 (0035 review round 3, LOW-5): `created_file` and `created_dirs` belong to the target's ledger entry, so a
+    target several harnesses share is restored byte for byte whichever of them unbinds first."""
+
+    ORDERS = (("codex", "gemini"), ("gemini", "codex"))
+
+    def specs(self, harness, json_path="x/y/s.json", toml_path="x/y/c.toml"):
+        from sdlc_engine import projections as P
+
+        return [
+            P.Projection(harness, "json-keys", json_path, (("mcp", f"sdlc-{harness}"),), ({"on": True},)),
+            P.Projection(harness, "toml-tables", toml_path, (f"sdlc-{harness}",), (f"name = \"{harness}\"\n",)),
+        ]
+
+    def bind_all(self, ledger, first, second, **kw):
+        self.apply(*self.specs(first, **kw), ledger=ledger)
+        self.apply(*self.specs(second, **kw), ledger=ledger)
+
+    def unbind(self, ledger, harness):
+        from sdlc_engine import projections as P
+
+        return P.remove(self.root, harness, ledger, self.save)
+
+    def test_json_and_toml_restore_in_both_orders(self):
+        for bind_order in self.ORDERS:
+            for unbind_order in self.ORDERS:
+                with self.subTest(bind=bind_order, unbind=unbind_order):
+                    before, ledger = snapshot(self.root), {}
+                    self.bind_all(ledger, *bind_order)
+                    self.assertTrue((self.root / "x/y/s.json").exists())
+                    self.unbind(ledger, unbind_order[0])
+                    self.assertTrue((self.root / "x/y/c.toml").exists(), "the file stays while an owner remains")
+                    self.unbind(ledger, unbind_order[1])
+                    self.assertEqual(snapshot(self.root), before)
+                    self.assertFalse((self.root / "x").exists())
+                    self.assertEqual(ledger, {})
+
+    def test_existing_files_keep_their_bytes(self):
+        originals = {
+            "LF": ({"s.json": b'{\n  "user": 1\n}\n', "c.toml": b"[user]\nk = 1\n"}),
+            "CRLF": ({"s.json": b'{\r\n  "user": 1\r\n}\r\n', "c.toml": b"[user]\r\nk = 1\r\n"}),
+        }
+        for label, files in originals.items():
+            for unbind_order in self.ORDERS:
+                with self.subTest(label, unbind=unbind_order):
+                    for name, data in files.items():
+                        (self.root / name).write_bytes(data)
+                    before, ledger = snapshot(self.root), {}
+                    self.bind_all(ledger, "codex", "gemini", json_path="s.json", toml_path="c.toml")
+                    self.assertNotEqual(snapshot(self.root), before)
+                    for h in unbind_order:
+                        self.unbind(ledger, h)
+                    self.assertEqual(snapshot(self.root), before)
+
+    def test_facts_on_the_entry_not_the_owners(self):
+        ledger = {}
+        self.bind_all(ledger, "codex", "gemini")
+        dirs = set()
+        for path in ("x/y/s.json", "x/y/c.toml"):
+            entry = ledger[path]
+            self.assertIs(entry.get("created_file"), True, path)
+            dirs |= set(entry.get("created_dirs") or [])  # recorded on the target written first
+            for harness, owner in entry["owners"].items():
+                self.assertNotIn("created_file", owner, (path, harness))
+                self.assertNotIn("created_dirs", owner, (path, harness))
+        self.assertEqual(sorted(dirs), ["x", "x/y"])
+
+    def test_file_and_symlink_controls(self):
+        from sdlc_engine import projections as P
+
+        for unbind_order in self.ORDERS:
+            with self.subTest(unbind=unbind_order):
+                before, ledger = snapshot(self.root), {}
+                for h in unbind_order[::-1]:
+                    self.apply(P.Projection(h, "file", "d/sdlc-f/SKILL.md", content=b"same\n"),
+                               P.Projection(h, "symlink", "d/sdlc-l", content="../t"), ledger=ledger)
+                for h in unbind_order:
+                    self.unbind(ledger, h)
+                self.assertEqual(snapshot(self.root), before)
+
+    def test_legacy_owner_level_facts(self):
+        """A ledger written by 0.6.0 keeps the facts on the owner that created the file: it is still restored, and
+        the next write moves the facts to the entry."""
+        for unbind_order in self.ORDERS:
+            with self.subTest(unbind=unbind_order):
+                before, ledger = snapshot(self.root), {}
+                self.bind_all(ledger, "codex", "gemini")
+                for entry in ledger.values():  # the 0.6.0 shape: the creator's owner record holds the facts
+                    facts = {k: entry.pop(k) for k in ("created_file", "created_dirs") if k in entry}
+                    entry["owners"]["codex"].update(facts)
+                    entry["owners"]["gemini"].update({"created_file": False, "created_dirs": []})
+                for h in unbind_order:
+                    self.unbind(ledger, h)
+                self.assertEqual(snapshot(self.root), before)
+        ledger = {}
+        self.apply(*self.specs("codex"), ledger=ledger)
+        for entry in ledger.values():
+            entry["owners"]["codex"].update({k: entry.pop(k) for k in ("created_file", "created_dirs")})
+        self.apply(*self.specs("gemini"), ledger=ledger)
+        self.assertEqual(sorted({d for e in ledger.values() for d in e.get("created_dirs") or []}), ["x", "x/y"])
+        for entry in ledger.values():
+            self.assertIs(entry["created_file"], True)
+            self.assertFalse(any("created_file" in o or "created_dirs" in o for o in entry["owners"].values()))
+
+    def test_entry_level_tamper_refused(self):
+        import copy
+
+        from sdlc_engine import projections as P
+
+        tampered = {
+            "a non-ancestor created_dirs": {"created_dirs": ["other"]},
+            "an absolute created_dirs": {"created_dirs": [str(self.root.parent)]},
+            "created_dirs not a list": {"created_dirs": "x"},
+            "created_file not a bool": {"created_file": "yes"},
+        }
+        for label, facts in tampered.items():
+            with self.subTest(label):
+                self.root = Path(tempfile.mkdtemp(dir=self._tmp.name)).resolve()  # a clean tree per case
+                ledger = {}
+                self.bind_all(ledger, "codex", "gemini")
+                ledger["x/y/c.toml"].update(facts)
+                before, saved, snap = copy.deepcopy(ledger), len(self.saves), snapshot(self.root)
+                with self.assertRaises(P.ProjectionRefused) as cm:
+                    P.remove(self.root, "codex", ledger, self.save)
+                self.assertIn("Procedure:", str(cm.exception))
+                self.assertEqual((ledger, len(self.saves), snapshot(self.root)), (before, saved, snap))
+                rows = {(r[0], r[2]): r[3] for r in P.status(self.root, ledger)}
+                self.assertEqual(rows[("x/y/c.toml", "codex")], "modified")
+
+
 class Boundaries(unittest.TestCase):
     """0035 R-12 (AC-5): the branch changes nothing under core/, guards/, hooks/, adapters/, the 911-decision corpus
     or defaults/protected-paths (and its packaged mirror)."""

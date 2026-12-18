@@ -61,7 +61,7 @@ The contract fields with no Claude equivalent (`mission`, `inputs`, `outputs`, `
 hand, from each agent's description and body, with the scopes of spec R-6. The byte-identity test is the proof.
 
 ## Steps
-- [ ] **S1**: Keep `created_file`/`created_dirs` on the target's ledger entry, so a shared JSON or TOML target is
+- [x] **S1**: Keep `created_file`/`created_dirs` on the target's ledger entry, so a shared JSON or TOML target is
   restored whichever order its owners unbind in (0035 LOW-5)
   - Files: `lib/sdlc_engine/projections.py` (modify); `tests/test_projections.py` (modify)
   - Test first: `tests/test_projections.py::SharedTargets` fails on `main`:
@@ -181,3 +181,4 @@ hand, from each agent's description and body, with the scopes of spec R-6. The b
 | Date | Step | Deviation from plan | Reason | Commit |
 |---|---|---|---|---|
 | 2026-12-18 | S2 (plan time) | Spec Data model says canonical front matter is parsed "the way the engine parses artifacts (`artifacts.parse`)". `canonical.py` reuses `artifacts.FM_RE` to find the block, but reads each value verbatim. | `artifacts.parse` drops a ` #…` suffix as a comment and strips quotes, which would cut `arguments` such as `<need in plain words \| #issue \| alert:<metric>>` and break byte identity (R-9). | plan |
+| 2026-12-18 | S1 | Besides `created_file`/`created_dirs`, JSON's `created_parents` and `empty_inner` also move to the entry (`FACTS`), and a TOML table's recorded separator is removed with the table wherever it sits, not only when it is last. | The red run showed both orders still failing on an existing file: the creator's `"mcp": {}` parent stayed when it unbound first, and a blank line stayed before the other table. Both describe the target, as R-1 says of the other two. Left as is: the directories a projection creates are recorded on the target written first, so two harnesses that each own a different file in one new directory leave it behind (not reachable in 0036; S7 names it in the Known gaps). | S1 commit |
