@@ -2,8 +2,8 @@
 ## Canonical, harness-neutral skills and agent role contracts
 
 **Intent:** `.aiops/0036-canonical-skills-and-agents/` ([intent](intent.md) · [spec](spec.md) · [plan](plan.md) · [review](review.md)) · [ADR 0009](../../docs/adr/0009-canonical-sources-and-harness-mappings.md)
-**Review:** round 1 (fresh-context) **CHANGES_REQUESTED, 79/100** at `57a85f3`. One HIGH and three MEDIUM findings are
-open; see "Before merge".
+**Review:** round 2 (fresh-context) **CHANGES_REQUESTED, 87/100** at `7c05694` (round 1: 79/100 at `57a85f3`). The four
+round-1 blockers are fixed; one MEDIUM (N-1) is open; see "Before merge".
 
 ### What and why
 The adapters planned for 0037–0040 need one neutral source for the SDLC's skills and agents, instead of parsing Claude
@@ -24,30 +24,29 @@ Code's syntax back out.
   `core/`, `guards/`, `adapters/`, `hooks/`, `resources/`, the corpus and `defaults/protected-paths` are untouched.
 
 ### Acceptance criteria
-- [ ] AC-1: shared targets restored in any order (`tests/test_projections.py::SharedTargets`). **Not yet for disjoint JSON parents or a user-edited TOML** (review R3-1, R3-2)
+- [ ] AC-1: shared targets restored in any order (`tests/test_projections.py::SharedTargets`, `::SharedTargetsRound2`). JSON met for every shape tried; **not yet for an existing no-final-newline TOML with two owners, first-bound unbinding first** (review N-1)
 - [x] AC-2: canonical skills validate; forbidden tokens and bad placeholders refused with line and procedure (`tests/test_canonical.py::SkillValidation`, `::ClaudeTree::test_tree_validates`)
-- [ ] AC-3: role contracts and consistency rules (`::AgentValidation`, `::ClaudeTree::test_scopes_match_spec`). **The rules can be bypassed by command-pattern injection** (review R3-3)
-- [x] AC-4: the generated files are byte-identical; drift, missing and stray files fail `make check` (`::ClaudeTree::test_generated_equals_committed`, `::Rendering`, `::Script`)
-- [x] AC-5: `make check` passes 1,152 tests; `bin/sdlc validate --all --ci --base main` reports 35 intents, 0 errors; 23 commands; boundaries untouched (`::Boundaries`)
+- [x] AC-3: role contracts, consistency rules and injection refused (`::AgentValidation`, `::Round2`, `::ClaudeTree::test_scopes_match_spec`)
+- [x] AC-4: the generated files are byte-identical; drift, missing and stray files fail `make check`; the mapping holds the front-matter keys (`::ClaudeTree`, `::Rendering`, `::Script`, `::Round2::test_mapping_holds_the_keys`)
+- [x] AC-5: `make check` passes 1,160 tests; `bin/sdlc validate --all --ci --base main` reports 35 intents, 0 errors; 23 commands; boundaries untouched (`::Boundaries`)
 
 ### Deviations from plan
 - S2 (plan time): canonical front matter is read verbatim, not with `artifacts.parse`, which cuts `#` values.
 - S1: `created_parents` and `empty_inner` also moved to the entry; a TOML separator is removed with its table wherever
   it sits.
 - S7: there was no 0035 LOW-5 Known-gaps line to close; a "Left open by 0036" entry was added.
-- Not yet logged (review R3-7): the Claude front-matter keys are hardcoded in `canonical.py`, not held in the mapping.
+- Round 1 fixes: stale JSON parents pruned (R3-1); a user's TOML line ending kept, which changes one 0035 test expectation (R3-2); injecting values refused and rendering re-checked (R3-3); the mapping holds the front-matter keys, while `adapter_skills` stays beyond R-8's "nothing else" (R3-7).
 
-### Before merge (review round 2)
-1. R3-1 (HIGH): prune entry-level `created_parents` and `empty_inner` when an owner is removed.
-2. R3-2 (MEDIUM): keep the user's line terminator when stripping a TOML separator.
-3. R3-3 (MEDIUM): refuse command patterns and front-matter values that can inject tools or lines.
-4. R3-7 (MEDIUM): move the front-matter keys into the mapping, or log the deviation.
+### Before merge (review round 3)
+1. N-1 (MEDIUM): restore an existing no-final-newline TOML byte for byte with two owners, in both orders.
+2. Recommended: N-2 to N-5 (Unicode line separators in values, exact tools recheck, `\` in `arguments`, single-pass template fill).
+3. Record R3-4, R3-5, R3-6, R3-8 and N-6 in "Left open by 0036", or fix them.
 
-Each fix comes with a failing test first, then a fresh-context round-2 review.
+Each fix comes with a failing test first, then a fresh-context round-3 review.
 
 ### Risks and rollback
-- **Risk.** A rendering bug could widen an agent's tools. Byte identity and the scope rules guard it; R3-3 shows the
-  rules need input constraints.
+- **Risk.** A rendering bug could widen an agent's tools. Byte identity and the scope rules guard it; R3-3 added input constraints
+  and a post-render recheck.
 - **Rollback.** Revert the merge (`git revert -m 1 <merge-sha>`). The generated files equal 0.6.0's, so the plugin's
   behavior doesn't change; the S1 ledger shape is readable by 0.6.0.
 

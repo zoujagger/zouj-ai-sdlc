@@ -1,141 +1,99 @@
 ---
 id: 0036
 verdict: CHANGES_REQUESTED   # PASS | CHANGES_REQUESTED (the human still decides the merge)
-commit: 57a85f3f26f72b9144b6b31066ac7f52f9e7f685
-score: 79/100
-reviewers: code-reviewer, security-reviewer, verifier (a fresh-context subagent); the implementing session reran the HIGH and two MEDIUM reproductions
+commit: 7c05694adda93b4a828da90a4f2c29f835148b83
+score: 87/100
+reviewers: code-reviewer, security-reviewer, verifier (fresh-context subagent, round 2); the implementing session reran the N-1 reproduction
 created: 2026-12-18
 ---
 
-# Review: Canonical, harness-neutral skills and agent role contracts
+# Review: Canonical, harness-neutral skills and agent role contracts (round 2)
 
 ## Summary
-The branch adds `canonical/` (25 skills, 12 role contracts, the Claude mapping), `lib/sdlc_engine/canonical.py`,
-`scripts/canonical.py`, `make canonical` and `schemas/agent.json`. It also moves shared-target facts onto the ledger
-entry (S1, 0035 LOW-5).
+Round 2 checks the fixes since the round-1 review (`40b4e8c`, CHANGES_REQUESTED, 79/100) at `7c05694`.
 
-The generated `skills/` and `agents/` are byte-identical to `main`'s (all 37 files). The suite is green and nothing
-protected moved.
+The four blocking findings are fixed:
+- **R3-1:** JSON targets whose owners sit under different parents unbind in any order.
+- **R3-2:** a user's TOML line ending is kept.
+- **R3-3:** values that would inject tools or front-matter lines are refused, and rendering re-reads its own output.
+- **R3-7:** the mapping holds the Claude front-matter keys.
 
-The verdict is **CHANGES_REQUESTED**:
-- **HIGH:** S1 breaks R-1 for two harnesses whose JSON keys sit under different parents. The remaining owner can't be
-  unbound, a regression from `main`.
-- **MEDIUM:** S1's TOML separator change regresses a user-edited file.
-- **MEDIUM:** a contract's command pattern can inject tools (unrestricted `Bash` for a `read-only` role) or front-matter
-  lines into the Claude output.
-- **MEDIUM:** the mapping doesn't hold the front-matter keys, as R-8 says it should, and the deviation isn't logged.
+No BLOCKER, CRITICAL or HIGH finding is open, and the score rose to 87.
 
-Review method: a fresh-context subagent, given only the intent folder, ADR 0009, the branch and a checklist, treated
-plan.md and the commit messages as claims. The implementing session then reran the HIGH and both behavioral MEDIUM
-reproductions against the branch and confirmed each one.
+The verdict stays **CHANGES_REQUESTED** for one MEDIUM, N-1: the R3-2 fix broke byte-identical restore for one TOML shape. Round 1 restored it correctly. The shape is an existing file with no final newline, two owners, and the first-bound owner unbinding first. That leaves AC-1 partial. The implementing session reran the reproduction and confirmed it.
+
+Review method: a fresh-context subagent treated the commit messages and the Deviation log as claims to check. It ran its own stress scripts, and ran the round-2 tests against the tests-only commit `2373edf` and against `main`'s engine.
 
 ## Spec conformance
 | AC | Verdict | Evidence |
 |---|---|---|
-| AC-1 | ⚠️ partial | `tests/test_projections.py::SharedTargets` (6 tests) passes on the branch and fails on `main`'s engine (12 failures, 1 error), so red is confirmed independently. A 22-case stress run passes: nested `a.b.sdlc-x`, two harnesses under one parent, LF, CRLF and compact JSON, and TOML with and without a final newline. **Not met for disjoint parents (R3-1)** or for a user-edited TOML (R3-2). |
-| AC-2 | ✅ met | `tests/test_canonical.py::SkillValidation`, `::ClaudeTree::test_tree_validates`. Unknown keys, id mismatches, `sdlc-` ids and unknown or malformed placeholders are refused with file, line and `Procedure:`; `${{ github.event.* }}` and `Claude Design` pass. Case variants of the tokens aren't caught (R3-5, LOW). |
-| AC-3 | ⚠️ partial | `::AgentValidation::test_contract_rules`, `::ClaudeTree::test_scopes_match_spec`: the scopes match R-6, and `read-only` plus `write` and a non-implementer `any` are refused. **The rules can be bypassed through command-pattern injection (R3-3).** |
-| AC-4 | ✅ met | All 37 generated files equal `git show 41a8f32:<path>` byte for byte; rendering is deterministic. `::ClaudeTree::test_generated_equals_committed` and `::Script` cover `--check` (0 in sync; 1 with the file and procedure on a hand edit, a missing file or a stray agent), `--write` (restores, never deletes, idempotent) and `--validate`. Non-`SKILL.md` strays under `skills/` are missed (R3-6, LOW). |
-| AC-5 | ✅ met | `make check`: 1,152 tests OK, exit 0. `bin/sdlc validate --all --ci --base main`: 35 intents, 0 errors. `make validate` passes with the same warning as `main`. 23 commands; no hook, CLI, adapter, core or guard module imports `canonical`; the boundary diff is empty; the 0035 tamper classes pass. Hook cold start 23.6–24.2 ms on an idle machine. |
+| AC-1 | ⚠️ partial | **JSON fully met:** 48 shapes, every bind and unbind order, 0 failures. Covered: disjoint, nested and shared parents, three owners, new, LF, CRLF, compact and `{}` files, and a 0.6.0 owner-level ledger. **TOML:** R3-2's user-edit cases pass, but **N-1** fails (`tests/test_projections.py::SharedTargetsRound2` doesn't cover it). |
+| AC-2 | ✅ met | `tests/test_canonical.py::SkillValidation`, `::ClaudeTree::test_tree_validates`; `scripts/canonical.py --validate` reports 0 problems. |
+| AC-3 | ✅ met | `::AgentValidation`, `::Round2::test_command_pattern_injection_refused`, `::test_list_and_front_values_refused`, `::test_render_rechecks_front_matter`. The reviewer's example, `(`, `)`, `,`, `"` and control characters are refused, and `_recheck` catches newline injection through every value and through a mapping placeholder. Hardening gaps N-2 to N-5 are LOW. |
+| AC-4 | ✅ met | All 37 generated files equal `git show main:<path>`. `::ClaudeTree`, `::Script` and `::Round2::test_mapping_holds_the_keys` pass; `--check`, `--write` and `--validate` behave as specified. |
+| AC-5 | ✅ met | `make check`: 1,160 tests OK, exit 0. `bin/sdlc validate --all --ci --base main`: 35 intents, 0 errors. The CLI still has 23 commands; nothing imports `canonical`; the boundary diff is empty; every changed Python file parses as 3.9. |
 
 ## Security
-- **[HIGH] R3-1 `lib/sdlc_engine/projections.py` (`_lift`, `_record`, `validate_entry`, `remove`): disjoint
-  `created_parents` lock the remaining owner.**
-  - **Reproduction (confirmed):** codex owns `("x", "sdlc-codex")` and gemini owns `("y", "sdlc-gemini")` in one
-    `s.json`. After codex unbinds, the entry keeps `created_parents [["x"], ["y"]]`. `["x"]` is no longer above a
-    recorded key, so `validate_entry` refuses the entry and gemini's unbind fails.
-  - **Regression:** `main` restores 3 of the 4 combinations.
-  - **Reachability:** not through the CLI in 0036 (`desired()` returns only Markdown regions), but it is in the engine
-    contract that 0037–0040 rely on.
-  - **Fix:** when an owner is removed, prune the entry's `created_parents` and `empty_inner` to what is still above a
-    remaining name. Add a disjoint-parents case to `SharedTargets`.
-- **[MEDIUM] R3-2 `projections.py` `TomlKind.delete`: separator stripping for non-last tables removes the user's
-  line terminator.**
-  - **Reproduction (confirmed):** `a = 1\n[sdlc-codex]…[user]\nz = 9\n` (the user deleted the blank line before our
-    table). Unbind is refused with a misleading "the TOML scanner can't classify it", where `main` gives
-    `a = 1\n[user]\nz = 9\n`.
-  - With two owners, the user's final newline is lost.
-  - **Fix:** strip a single-newline separator only when the remaining head is empty or still ends in a newline.
-- **[MEDIUM] R3-3 `lib/sdlc_engine/canonical.py` (`validate_agent`, `render_agent`): command patterns aren't
-  constrained.**
-  - **Reproduction (confirmed):** a `read-only` contract with `commands: ["git diff*), Bash, Bash(x"]` validates with
-    no problem and renders `tools: …, Bash(git diff*), Bash, Bash(x), …`. That is unrestricted Bash, defeating the
-    rule ADR 0009 names as the control against tool widening.
-  - A JSON `\n` escape adds `model:` or `tools:` lines to the front matter.
-  - `arguments` containing `"` renders invalid YAML.
-  - **Fix:** refuse patterns with `(`, `)`, `,`, control characters or newlines (or allow a safe character set);
-    refuse `"` and control characters in `arguments` and other front-matter values; optionally re-parse the rendered
-    `tools:` line and compare it with the expected list.
-- **[LOW] R3-4 `projections.py` `_record`/`_merge_facts`: facts are merged at apply time without validation.** A
-  tampered entry `created_parents: 5` crashes the next bind with `TypeError` after the target is written, before the
-  save. `created_dirs: "abc"` becomes `["a", "b", "c"]`. Fix: validate the slot before merging, or have
-  `_merge_facts` refuse non-lists.
-- **[LOW] R3-5 `canonical.py` `FORBIDDEN`: the scan is case-sensitive and line-local.** These all pass:
-  - `Subagent`, `subagent_type`, `sub-agent`;
-  - `claude code`, `Claude⏎Code` split across lines;
-  - `claude.md`, `~/.claude`;
-  - `${ARGUMENTS}`.
+- **Round-1 findings:**
 
-  The current sources hold none of them. `canonical/skills/parallel/SKILL.md:13` keeps a `claude "…"` CLI
-  invocation, which "Left open by 0036" doesn't list.
-- Spec flags:
-  - placeholder injection: mitigated;
-  - read-only lock on `canonical/`: unchanged;
-  - shared-target removal: entry-level tampering is refused with zero writes and reported `modified` (5 variants),
-    apart from R3-4;
-  - `sdlc-` prefix: enforced;
-  - tool widening: **partly mitigated** (R3-3).
+  | Finding | Status | Evidence |
+  |---|---|---|
+  | R3-1 (HIGH) | **fixed** | `_prune` only removes parent entries that no remaining key needs, so it can't widen what removal deletes. Six tampered entry-level facts are refused with the file's bytes unchanged, nothing saved, and status `modified`. |
+  | R3-2 (MEDIUM) | **fixed, regression N-1** | The updated 0035 expectation (`"k = 1\n"`) is correct, and its tamper half still holds. |
+  | R3-3 (MEDIUM) | **fixed, gaps N-2 to N-5** | Fullwidth lookalikes render only inside `Bash(…)`, where they do no harm. |
+  | R3-7 (MEDIUM) | **fixed** | `skill.front` and `agent.front` hold the keys, their order and the templates. `canonical.py` names no Claude key. |
+  | R3-4, R3-5, R3-6, R3-8 (LOW) | open | R3-4 (`created_parents: 5` → TypeError after the write) and R3-6 (`skills/intent/notes.md` not reported) reproduced again. All four are recorded only in this review. |
+
+- **[MEDIUM] N-1 `lib/sdlc_engine/projections.py` `TomlKind._cut`: a no-final-newline file with two owners doesn't restore byte for byte.**
+  - **Reproduction (confirmed):** `c.toml` holds `a = 1`. Bind codex, then gemini. Unbind codex, then gemini, and the file is `a = 1\n`. In the other order it is `a = 1`.
+  - **History:** round 1 restored this shape; `main` gives `a = 1\n\n`.
+  - **Cause:** codex's `\n\n` separator is only partly cut because gemini's table follows. Gemini's own `\n` is then cut whole, and the leftover newline stays.
+  - **Fix:** a separator belongs to its position. When the table after ours belongs to another recorded owner, hand our separator to that owner and drop theirs. Alternatively, record "had no final newline" on the entry. Test first, both orders, LF and CRLF.
+- **[LOW] N-2 `lib/sdlc_engine/canonical.py` `CONTROL_RE`, `PATTERN_BAD_RE`: only ASCII control characters are refused.**
+  - U+2028, U+2029 and U+0085 inside a command pattern pass validation and `_recheck`.
+  - PyYAML (YAML 1.1) reads them as line breaks, which would give unrestricted `Bash`. It isn't confirmed whether Claude Code's parser does the same.
+  - **Fix:** an allow-list for patterns, and refuse C1 controls and Unicode line separators in every value.
+- **[LOW] N-3 `canonical.py` `_recheck`: the tools check splits only on `", "`.** With validation bypassed, `a),Bash,Bash(x` passes it. Values aren't rechecked. **Fix:** compare the tools entry exactly, splitting on `,` and stripping.
+- **[LOW] N-4: a backslash in `arguments` isn't refused.** `abc\` renders an unterminated YAML string that swallows the next line. **Fix:** refuse `\` as well as `"`.
+- **[LOW] N-5 `canonical.py` `_front`: placeholders are filled inside text that was already filled.**
+  - A description containing `{tools}` gets the tool list put into it.
+  - A skill description containing `{arguments}`, with no arguments, makes the description line disappear without `_recheck` noticing.
+  - **Fix:** fill each template in one `re.sub` pass, or refuse `{` in values.
 
 ## Plan conformance
-- Steps S1–S7 match the diff; all are ticked; 3 Deviation log rows.
-- **[MEDIUM] R3-7 unlogged deviation.** Spec R-8 and its Data model say the mapping's `skill` part holds the
-  front-matter key names and their order, and that the mapping holds "nothing else". ADR 0009 says harness syntax lives
-  only in the mapping.
-  - `canonical.py` (`render_skill`, `render_agent`) hardcodes `name:`, `description:`, `argument-hint:` with its
-    quoting, `tools:` and `model:`.
-  - `claude-code.json` adds `adapter_skills`.
-
-  Fix: move the keys and their order into the mapping, or log the deviation, with the ADR and spec wording it departs
-  from.
-- **[INFO]** The plan's S1 says `status()` passes entry facts to `state()` and each kind's `plan()` reads them from the
-  entry first. Neither happens, and it is harmless today: `state()` doesn't use them, and `_record`'s merge keeps the
-  entry's.
-- **[LOW] R3-6 `scripts/canonical.py` and `tests/test_canonical.py::ClaudeTree`:** strays are detected only as
-  `skills/*/SKILL.md` and `agents/*`. `skills/intent/notes.md` or `skills/stray.txt` leave `--check` at 0, where R-9
-  says a stray file is reported. Fix: walk `skills/` recursively.
-- **[LOW] R3-8 `canonical.py` `read_front`:** a CRLF canonical file is refused as "has no front matter", the wrong
-  reason. A duplicate front-matter key silently keeps the last value.
+- Steps 7/7; the six Deviation log rows describe the code accurately, including the corrected S1 description and the `adapter_skills` deviation (befee4a's row).
+- **[INFO] Separate commit for the Deviation log rows.** The rows were added in `7c05694`, not in the fix commits; CLAUDE.md rule 6 asks for the same commit.
+- **[INFO] Claude knowledge left in `canonical.py`:** `PATTERN_BAD_RE`'s `Bash(…)` characters and the `"` rule for `arguments`. This is slightly against R-8, now that the mapping holds the templates.
+- **[INFO] Cleanups:**
+  - two blank lines before `_cut`;
+  - an unreachable second `return sorted(...)` in `validate()`.
+- **[LOW] The four round-1 LOWs (R3-4, R3-5, R3-6, R3-8) aren't recorded** in the Deviation log or in `docs/architecture.md`'s "Left open by 0036". Record them there, or fix them.
 
 ## Test-first evidence
-Each step's test and code share a commit, so the "Red first" lines in the commit bodies are claims. The reviewer
-confirmed red independently:
-- **S1:** the branch's `SharedTargets` run against `main`'s `projections.py` gives 12 failures and 1 error (the commit
-  says 9 and 4: the same tests, counted differently).
-- **S2–S7:** `tests/test_canonical.py` on `main` gives 1 failure and 57 errors, because the module and the sources are
-  missing.
-
-The new tests cover neither R3-1's disjoint-parents shape nor R3-2's user-edited TOML.
+- **At `2373edf` (tests only):**
+  - `SharedTargetsRound2`: 6 errors and 2 failures (subtests);
+  - `Round2`: 6 failures and 2 errors.
+- **Branch `SharedTargetsRound2` on `main`'s engine:** 3 failures.
+- **Fixes:** `8d53fd5` (R3-1, R3-2) and `befee4a` (R3-3, R3-7).
+- **[LOW] N-6 (since 0035):** no test fails when `TomlKind._removed_only_owned` is disabled. The tamper half of `test_toml_delete_postcondition` is refused by the `SEP_RE` check before the postcondition runs.
+- N-1's shape has no test.
 
 ## Score
 | Dimension | Weight | Score | Notes |
 |---|---|---|---|
-| Spec conformance | 40 | 31 | R3-1 breaks R-1 for one shape; R3-7 unlogged deviation; R3-6 strays; R3-5 scanner |
-| Security | 25 | 20 | R3-3 tool and front-matter injection; R3-4 unvalidated merge |
-| Test quality & test-first | 20 | 16 | Red confirmed independently; disjoint parents and user-edited TOML untested |
-| Plan conformance | 10 | 8 | R3-7; the S1 plan text overstates the implementation |
+| Spec conformance | 40 | 35 | N-1 leaves AC-1 partial for one TOML shape |
+| Security | 25 | 22 | N-2 to N-5 hardening gaps |
+| Test quality & test-first | 20 | 17 | Red confirmed independently; N-1 untested; N-6 |
+| Plan conformance | 10 | 9 | Deviation rows in a separate commit; LOWs not recorded |
 | Maintainability | 5 | 4 | |
-| **Total** | 100 | **79** | **CHANGES_REQUESTED**: a HIGH open, below 80, AC-1 and AC-3 partial |
+| **Total** | 100 | **87** | **CHANGES_REQUESTED**: AC-1 partial (N-1) |
 
-## Required changes (round 2)
-1. **R3-1:** prune entry-level `created_parents` and `empty_inner` when an owner is removed. Test first: disjoint
-   parents, both orders, new and existing files.
-2. **R3-2:** keep the user's line terminator when stripping a TOML separator before a non-last table. Test first: the
-   reproduction above, with one and two owners.
-3. **R3-3:** constrain command patterns and front-matter values. Test first: the injection reproductions are refused.
-4. **R3-7:** move the Claude front-matter keys and order into `claude-code.json`, or log the deviation.
-5. **Optional (LOW):**
-   - R3-4: validate before merging facts;
-   - R3-5: case-insensitive tokens, `${ARGUMENTS}`, and the `claude "…"` line;
-   - R3-6: recursive stray walk;
-   - R3-8: CRLF message and duplicate keys.
-6. Log the changes in plan.md's Deviation log. Rerun `make check` and `bin/sdlc validate --all --ci --base main`.
+## Required changes (round 3)
+1. **N-1 (MEDIUM):** restore an existing no-final-newline TOML byte for byte with two owners in both orders. Test first, LF and CRLF.
+2. **Recommended, small:**
+   - N-2: allow-list command patterns, and refuse Unicode line separators and C1 controls;
+   - N-3: exact tools comparison in `_recheck`;
+   - N-4: refuse `\` in `arguments`;
+   - N-5: single-pass template fill.
+3. **Record R3-4, R3-5, R3-6, R3-8 and N-6** in "Left open by 0036" (or fix them). Put each fix's Deviation log row in the same commit as the fix.
+4. Rerun `make check` and `bin/sdlc validate --all --ci --base main`.
