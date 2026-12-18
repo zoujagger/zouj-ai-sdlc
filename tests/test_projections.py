@@ -783,7 +783,8 @@ class LedgerMetadataTamper(TmpRoot):
         owner = {"names": ["sdlc-x"], "seps": {"sdlc-x": "\n"}}
         before = (self.root / "c.toml").read_bytes()
         P.TomlKind().delete(self.root, "c.toml", owner, {})
-        self.assertEqual((self.root / "c.toml").read_text(), "k = 1")  # the newline before the table only
+        # The newline before the table is the user's own (no blank line there), so it stays (0036 R3-2).
+        self.assertEqual((self.root / "c.toml").read_text(), "k = 1\n")
         (self.root / "c.toml").write_bytes(before)
         with self.assertRaises(P.ProjectionRefused):
             P.TomlKind().delete(self.root, "c.toml", dict(owner, seps={"sdlc-x": "k = 1\n"}), {})

@@ -367,6 +367,21 @@ def _lift(entry):
     return entry
 
 
+def _prune(entry):
+    """Keep only the JSON parents, and their inner text, still above a key a remaining owner records (0036 R3-1): a
+    parent one owner created goes with that owner's keys, so it must not stay recorded for the next one."""
+    if entry.get("kind") != "json-keys":
+        return entry
+    names = [tuple(n) for o in (entry.get("owners") or {}).values() for n in o.get("names") or []]
+    prefixes = {n[:depth] for n in names for depth in range(len(n))}
+    if "created_parents" in entry:
+        entry["created_parents"] = [p for p in entry["created_parents"] if tuple(p) in prefixes]
+    if "empty_inner" in entry:
+        keys = {_pkey(pre) for pre in prefixes}
+        entry["empty_inner"] = {k: v for k, v in entry["empty_inner"].items() if k in keys}
+    return entry
+
+
 def _record(ledger, spec, entry):
     slot = ledger.setdefault(spec.path, {"kind": spec.kind, "owners": {}})
     owner = {k: v for k, v in entry.items() if k not in FACTS}
@@ -579,6 +594,8 @@ def remove(root, harness, ledger, save, paths=None):
         del owners[harness]
         if not owners:
             del ledger[path]
+        else:
+            _prune(entry)
         save(ledger)
     _rmdirs(root, dirs)  # again: a directory shared by several targets is empty only once all of them are gone
     return removed, kept
@@ -1286,8 +1303,10 @@ class TomlKind:
             if not isinstance(sep, str) or not SEP_RE.fullmatch(sep):
                 _refuse(path, "install-state records a table separator that isn't newlines", LEDGER_FIX, name=name)
             if sep and head.endswith(sep):  # the newlines inserted before this table, wherever it now is
-                head = head[: len(head) - len(sep)]
-                removed.append(sep)
+                cut = self._cut(sep, head[: len(head) - len(sep)], tail)
+                if cut:
+                    head = head[: len(head) - len(cut)]
+                    removed.append(cut)
             removed.append(text[start:end])
             text = head + tail
         self._removed_only_owned(path, old, text, names, removed)
@@ -1297,6 +1316,16 @@ class TomlKind:
             atomic_write(target, text.encode("utf-8"))
         return True
 
+
+    @staticmethod
+    def _cut(sep, before, tail):
+        """How much of a recorded separator to remove (0036 R3-2). All of it when what precedes it is empty or still
+        ends a line, or when it is the last table of a file that had no final newline (a two-line separator, nothing
+        after it); otherwise the user removed the blank line before our table, so one line ending stays theirs."""
+        le = "\r\n" if sep.startswith("\r\n") else "\n"
+        if before == "" or before.endswith("\n") or (not tail and sep != le):
+            return sep
+        return sep[len(le):]
 
     def _removed_only_owned(self, path, old, new, names, removed):
         """Postcondition (review round 2): new is old less the owned tables and newline-only separators. Each piece
