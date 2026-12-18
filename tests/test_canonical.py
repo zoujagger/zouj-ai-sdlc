@@ -473,12 +473,13 @@ class Boundaries(unittest.TestCase):
         self.assertIn("0036", (ROOT / "CHANGELOG.md").read_text().split("## [0.6.0]")[0])
 
     def test_no_runtime_importer(self):
-        """No hook, adapter, guard, core module or CLI path loads the development-time renderer."""
+        """No hook, adapter, guard, core module or CLI path loads the renderer. Since 0037 (R-2, R-6) the projection
+        engine renders the packaged sources for `sdlc bind`, so projections.py is the one importer."""
         lib = ROOT / "lib" / "sdlc_engine"
         files = [*(ROOT / "hooks").glob("*"), *lib.glob("*.py"), *(lib / "adapters").rglob("*.py"),
                  *(lib / "core").rglob("*.py"), *(lib / "guards").rglob("*.py"), ROOT / "bin" / "sdlc"]
         for f in files:
-            if f.name == "canonical.py" or not f.is_file():
+            if f.name in ("canonical.py", "projections.py") or not f.is_file():
                 continue
             with self.subTest(f.relative_to(ROOT).as_posix()):
                 self.assertNotRegex(f.read_text(errors="replace"),

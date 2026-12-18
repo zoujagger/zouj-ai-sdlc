@@ -612,12 +612,70 @@ def remove(root, harness, ledger, save, paths=None):
 
 
 def desired(harness):
-    """The projections the running plugin wants for harness (0035: its guidance region only). An unknown harness
-    raises BindingFormatError, a ValueError."""
+    """The projections the running plugin wants for harness: its guidance region (0035), then one `file` per
+    rendered skill, agent and asset of every canonical mapping whose `bind` names it (0037 R-6), sorted by path. An
+    unknown harness raises BindingFormatError, a ValueError."""
     from . import bindings
 
     profile, content = bindings._profile_section(harness)
-    return [Projection(harness, "md-region", profile["target"], (harness,), content)]
+    files = {}
+    for mapping, base in _bound_mappings(harness):
+        from . import canonical
+
+        files.update(canonical.render_projection(mapping, base, _version()))
+    return [Projection(harness, "md-region", profile["target"], (harness,), content)] + [
+        Projection(harness, "file", path, (), data) for path, data in sorted(files.items())]
+
+
+def _bound_mappings(harness):
+    """[(mapping, base)] for the canonical mappings (plugin root first, else the package) that bind harness."""
+    import json as _json
+
+    from . import canonical
+
+    base = canonical.packaged()
+    d = base.joinpath("harnesses")
+    if not d.is_dir():
+        return []
+    out = []
+    for p in sorted((p for p in d.iterdir() if p.name.endswith(".json")), key=lambda p: p.name):
+        mapping = _json.loads(p.read_text())
+        if harness in (mapping.get("bind") or []):
+            out.append((mapping, base))
+    return out
+
+
+def _counts(paths):
+    """`25 in .agents/skills, 3 in .agents/sdlc-assets`: files per top two directories (0037 R-10)."""
+    tally = {}
+    for path in paths:
+        top = "/".join(path.split("/")[:2])
+        tally[top] = tally.get(top, 0) + 1
+    return ", ".join(f"{n} in {top}" for top, n in sorted(tally.items()))
+
+
+def plugin_enabled(root):
+    """True when the zouj-ai-sdlc plugin is also enabled for the repository (0037 R-10a): an `enabledPlugins` key
+    `zouj-ai-sdlc@…` set to true in .claude/settings.json or settings.local.json, or the engine runs from the
+    plugin itself (its root holds .claude-plugin/plugin.json)."""
+    import json as _json
+
+    from .machine import PLUGIN_ROOT
+
+    for name in ("settings.json", "settings.local.json"):
+        p = Path(root) / ".claude" / name
+        try:
+            data = _json.loads(p.read_text()) if p.is_file() and not p.is_symlink() else {}
+        except (OSError, ValueError):
+            continue
+        plugins = data.get("enabledPlugins") if isinstance(data, dict) else None
+        if isinstance(plugins, dict) and any(k.startswith("zouj-ai-sdlc@") and v is True for k, v in plugins.items()):
+            return True
+    return (Path(PLUGIN_ROOT) / ".claude-plugin" / "plugin.json").is_file()
+
+
+TWICE = ("note: the zouj-ai-sdlc plugin is also enabled here, so each skill appears twice (`/zouj-ai-sdlc:<id>` and "
+         "`/sdlc-<id>`). Keep both, or run `sdlc unbind claude` to keep only the plugin's.")
 
 
 def guidance_targets():
@@ -1555,11 +1613,15 @@ def run_bind(root, harness, dry_run, out, err):
     root = Path(root)
     specs = desired(harness)
     if not (root / ".aiops").is_dir():
-        if all(s.kind == "md-region" for s in specs):
-            return None
-        _refuse(", ".join(s.path for s in specs if s.kind != "md-region"),
-                "this projection is recorded in install-state, and the repo has no .aiops/",
-                "run `sdlc init` first, then bind again")
+        other = [s.path for s in specs if s.kind not in ("md-region", "file")]
+        if other:
+            _refuse(", ".join(other), "this projection is recorded in install-state, and the repo has no .aiops/",
+                    "run `sdlc init` first, then bind again")
+        # 0037 plan: the skill and agent files need the ledger, so without .aiops/ bind stays guidance only, as 0033
+        if any(s.kind == "file" for s in specs) and not dry_run:
+            out(f"Skills not projected: this repo has no .aiops/ (the files are recorded in install-state). "
+                f"Run `sdlc init`, then `sdlc bind {harness}` again.")
+        return None
     led = Ledger(root)
     before = led.text()
     adopted = adopt_regions(root, led.ledger)
@@ -1587,8 +1649,17 @@ def run_bind(root, harness, dry_run, out, err):
     for a in actions:
         if a.op == "keep":
             out(f"  kept {a.spec.path}: modified since the engine wrote it (never overwritten)")
-    names = ", ".join(sorted({s.path for s in specs}))
-    out(f"Bound {harness} guidance in {names}." if written else f"{harness} guidance is already current in {names}.")
+    guidance = sorted({s.path for s in specs if s.kind == "md-region"})
+    files = [s.path for s in specs if s.kind != "md-region"]
+    names = ", ".join(guidance)
+    out(f"Bound {harness} guidance in {names}." if set(written) & set(guidance)
+        else f"{harness} guidance is already current in {names}.")
+    if files:
+        wrote = [p for p in written if p not in guidance]
+        out(f"Projected {len(wrote)} files: {_counts(wrote)}." if wrote
+            else f"Projected files already current ({_counts(files)}).")
+    if harness == "claude" and plugin_enabled(root):
+        out(TWICE)
     return 0
 
 
@@ -1615,7 +1686,12 @@ def run_unbind(root, harness, out, err):
     for rel in kept:
         out(f"  kept {rel}: modified since the engine wrote it; remove {harness}'s entries by hand, then unbind again")
     if removed:
-        out(f"Unbound {harness} guidance from {', '.join(removed)}.")
+        md = [p for p in removed if p in guidance_targets()]
+        rest = [p for p in removed if p not in md]
+        if md:
+            out(f"Unbound {harness} guidance from {', '.join(md)}.")
+        if rest:
+            out(f"Removed {len(rest)} projected files: {_counts(rest)}.")
     elif not kept:
         out("No matching managed binding; no changes.")
     return 0
