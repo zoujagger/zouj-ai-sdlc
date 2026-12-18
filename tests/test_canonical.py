@@ -222,5 +222,101 @@ class AgentValidation(unittest.TestCase):
         self.assertEqual(schema["capabilities"], ["read", "search", "find", "write", "edit"])
 
 
+MAPPING = {
+    "harness": "claude-code",
+    "adapter_skills": ["setup"],
+    "placeholders": {
+        "args": "$ARGUMENTS",
+        "command": "/zouj-ai-sdlc:{arg}",
+        "plugin-root": "${CLAUDE_PLUGIN_ROOT}",
+        "guidance-file": "CLAUDE.md",
+        "settings-file": ".claude/settings.json",
+        "ask-tool": "AskUserQuestion",
+        "delegate": "subagent",
+        "harness": "Claude Code",
+        "write-tools": "Edit and Write",
+    },
+    "skill": {
+        "path": "skills/{id}/SKILL.md",
+        "invocation": {"user": "disable-model-invocation: true", "model": "user-invocable: false"},
+    },
+    "agent": {
+        "path": "agents/{id}.md",
+        "capabilities": {"read": "Read", "search": "Grep", "find": "Glob", "write": "Write", "edit": "Edit"},
+        "command": "Bash({pattern})",
+        "any": "Bash",
+        "model": "inherit",
+    },
+}
+
+
+class Rendering(unittest.TestCase):
+    def setUp(self):
+        self.t = Tree(self)
+        self.t.mapping(MAPPING)
+        self.t.skill("other")
+
+    def render(self, path):
+        from sdlc_engine import canonical
+
+        return canonical.generated(self.t.root, MAPPING)[path]
+
+    def test_render_exact(self):
+        body = "".join(f"- {{{{sdlc:{n}}}}}\n" for n in MAPPING["placeholders"] if n != "command")
+        self.t.skill("intent", "---\nid: intent\ndescription: Uses {{sdlc:guidance-file}}.\n"
+                     "arguments: <need | #issue>\ninvocation: user\n---\n\n" + body
+                     + "Run {{sdlc:command:other}}; keep ${{ github.event.x }}.\r\nCRLF line kept.\r\n")
+        self.assertEqual(self.render("skills/intent/SKILL.md").decode(), (
+            "---\nname: intent\ndescription: Uses CLAUDE.md.\nargument-hint: \"<need | #issue>\"\n"
+            "disable-model-invocation: true\n---\n\n- $ARGUMENTS\n- ${CLAUDE_PLUGIN_ROOT}\n- CLAUDE.md\n"
+            "- .claude/settings.json\n- AskUserQuestion\n- subagent\n- Claude Code\n- Edit and Write\n"
+            "Run /zouj-ai-sdlc:other; keep ${{ github.event.x }}.\r\nCRLF line kept.\r\n"))
+
+    def test_skill_variants(self):
+        self.t.skill("policy", "---\nid: policy\ndescription: Applies a policy.\ninvocation: model\n---\n\nBody.\n")
+        self.assertEqual(self.render("skills/policy/SKILL.md"),
+                         b"---\nname: policy\ndescription: Applies a policy.\nuser-invocable: false\n---\n\nBody.\n")
+        self.assertEqual(self.render("skills/other/SKILL.md").split(b"\n")[:5],
+                         [b"---", b"name: other", b"description: Drafts the thing. Use when asked.",
+                          b'argument-hint: "<need in plain words | #issue | alert:<metric>>"', b"---"])
+
+    def test_agent_tools_in_contract_order(self):
+        self.t.agent("architect", scope="artifact-writer", capabilities='["read", "search", "find", "write", "edit"]',
+                     commands='["sdlc *", "git log*", "ls *"]')
+        self.t.agent("implementer", scope="implementer", capabilities='["read", "search", "find", "edit", "write"]',
+                     commands="any", skills="[]")
+        self.assertEqual(self.render("agents/architect.md").decode().split("\n---\n")[0], (
+            "---\nname: architect\ndescription: Reviews the branch. Comments only.\n"
+            "tools: Read, Grep, Glob, Write, Edit, Bash(sdlc *), Bash(git log*), Bash(ls *)\nmodel: inherit"))
+        self.assertIn("tools: Read, Grep, Glob, Edit, Write, Bash\n", self.render("agents/implementer.md").decode())
+        self.assertTrue(self.render("agents/implementer.md").endswith(b"You review. Use /zouj-ai-sdlc:other.\n"))
+
+    def test_deterministic(self):
+        from sdlc_engine import canonical
+
+        self.t.agent("code-reviewer")
+        self.assertEqual(canonical.generated(self.t.root, MAPPING), canonical.generated(self.t.root, MAPPING))
+        self.assertEqual(sorted(canonical.generated(self.t.root, MAPPING)),
+                         ["agents/code-reviewer.md", "skills/other/SKILL.md"])
+
+    def test_mapping_missing_a_placeholder_refused(self):
+        from sdlc_engine import canonical
+
+        broken = json.loads(json.dumps(MAPPING))
+        del broken["placeholders"]["args"]
+        with self.assertRaises(canonical.RenderError) as cm:
+            canonical.generated(self.t.root, broken)
+        self.assertIn("`args`", str(cm.exception))
+        self.assertIn("Procedure:", str(cm.exception))
+
+    def test_invalid_tree_refused(self):
+        from sdlc_engine import canonical
+
+        self.t.skill("intent", SKILL.format(id="intent", other="other") + "$ARGUMENTS\n")
+        with self.assertRaises(canonical.RenderError) as cm:
+            canonical.generated(self.t.root, MAPPING)
+        self.assertIn("forbidden harness token", str(cm.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

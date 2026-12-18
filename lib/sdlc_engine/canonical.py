@@ -299,3 +299,66 @@ def validate(root, mapping=None):
     for src in load_agents(root):
         out += validate_agent(src, known)
     return sorted(out, key=lambda p: (str(p.path), p.line))
+
+
+# ---------------------------------------------------------------- rendering (R-8)
+
+FIX_MAPPING = "add it to canonical/harnesses/<harness>.json (ADR 0009), then run `make canonical`"
+
+
+class RenderError(ValueError):
+    """The canonical tree or the mapping can't be rendered; the message names each problem and the procedure."""
+
+
+def _fill(text, mapping, path):
+    table = mapping.get("placeholders") or {}
+
+    def sub(m):
+        name, arg = m.group(1), m.group(2)
+        if name not in table:
+            raise RenderError(f"{path}: the harness mapping has no placeholder `{name}`. Procedure: {FIX_MAPPING}.")
+        return table[name].replace("{arg}", arg or "")
+
+    return PLACEHOLDER_RE.sub(sub, text)
+
+
+def _document(lines, body):
+    return "---\n" + "\n".join(lines) + "\n---\n" + body
+
+
+def render_skill(src, mapping):
+    """A canonical skill in the harness's format (Claude Code: name, description, argument-hint, then the
+    invocation line), placeholders filled."""
+    f = src.front
+    lines = [f"name: {f['id']}", f"description: {f['description']}"]
+    if f.get("arguments") is not None:
+        lines.append(f'argument-hint: "{f["arguments"]}"')
+    inv = f.get("invocation")
+    if inv:
+        lines.append(mapping["skill"]["invocation"][inv])
+    return _fill(_document(lines, src.body), mapping, src.path).encode("utf-8")
+
+
+def render_agent(src, mapping):
+    """A role contract in the harness's format (Claude Code: name, description, tools in the contract's order,
+    model). mission, inputs, outputs, scope and skills aren't rendered for a harness that has no field for them."""
+    a, c = mapping["agent"], src.contract
+    tools = [a["capabilities"][cap] for cap in c["capabilities"]]
+    tools += [a["any"]] if c["commands"] == "any" else [a["command"].replace("{pattern}", p) for p in c["commands"]]
+    lines = [f"name: {c['id']}", f"description: {c['description']}", f"tools: {', '.join(tools)}",
+             f"model: {a['model']}"]
+    return _fill(_document(lines, src.body), mapping, src.path).encode("utf-8")
+
+
+def generated(root, mapping):
+    """{relative path: bytes} for every canonical source rendered with mapping. Raises RenderError, naming every
+    problem, if the tree doesn't validate."""
+    problems = validate(root, mapping)
+    if problems:
+        raise RenderError("the canonical sources don't validate:\n" + "\n".join(f"  {p}" for p in problems))
+    out = {}
+    for src in load_skills(root):
+        out[mapping["skill"]["path"].replace("{id}", src.id)] = render_skill(src, mapping)
+    for src in load_agents(root):
+        out[mapping["agent"]["path"].replace("{id}", src.id)] = render_agent(src, mapping)
+    return dict(sorted(out.items()))

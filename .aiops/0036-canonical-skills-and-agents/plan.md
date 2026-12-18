@@ -95,7 +95,7 @@ hand, from each agent's description and body, with the scopes of spec R-6. The b
       non-implementer with `commands: any`; empty `inputs` or `outputs`; a list that isn't JSON; a skill that doesn't
       exist; a forbidden token in the body.
   - Covers: AC-3
-- [ ] **S4**: Add the mapping-driven renderer for skills and agents (R-7, R-8)
+- [x] **S4**: Add the mapping-driven renderer for skills and agents (R-7, R-8)
   - Files: `lib/sdlc_engine/canonical.py` (modify); `tests/test_canonical.py` (modify)
   - Test first: `tests/test_canonical.py::Rendering` fails. With a synthetic mapping and sources, each rendering is
     exact:
