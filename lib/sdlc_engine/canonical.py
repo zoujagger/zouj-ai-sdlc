@@ -26,18 +26,20 @@ INVOCATIONS = ("user", "model")
 FIX_SOURCE = "edit the canonical source to remove it (a placeholder from ADR 0009 where the meaning is needed), then run `make canonical`"
 FIX_FRONT = "fix the front matter of the canonical source (ADR 0009), then run `make canonical`"
 
-# R-5: harness syntax that may appear only in canonical/harnesses/<harness>.json.
-FORBIDDEN = [
-    re.compile(r"\$ARGUMENTS\b"),
-    re.compile(r"/zouj-ai-sdlc:[a-z0-9-]*"),
-    re.compile(r"\$\{?CLAUDE_[A-Z0-9_]+\}?|\bCLAUDE_[A-Z0-9_]+"),
-    re.compile(r"\bCLAUDE\.md\b"),
-    re.compile(r"\.claude/[\w./-]*"),
-    re.compile(r"\b(?:AskUserQuestion|TodoWrite|WebFetch|WebSearch|NotebookEdit)\b"),
-    re.compile(r"\bClaude Code\b"),
-    re.compile(r"\bsubagents?\b"),
-    re.compile(r"\bEdit and Write\b"),
-]
+# R-5: harness syntax that may appear only in canonical/harnesses/<harness>.json. Matched in any case and across line
+# breaks (`Claude⏎Code`), over the whole text (0036 review round 1, R3-5).
+FORBIDDEN = [re.compile(rx, re.IGNORECASE) for rx in (
+    r"\$\{?ARGUMENTS\b\}?",
+    r"/zouj-ai-sdlc:[a-z0-9-]*",
+    r"\$\{?CLAUDE_[A-Z0-9_]+\}?|\bCLAUDE_[A-Z0-9_]+",
+    r"\bCLAUDE\.md\b",
+    r"(?<![\w-])\.claude\b[\w./-]*",
+    r"\b(?:AskUserQuestion|TodoWrite|WebFetch|WebSearch|NotebookEdit)\b",
+    r"\bClaude\s+Code\b",
+    r"\bsub-?agent",
+    r"\bEdit\s+and\s+Write\b",
+    r"\bclaude\s+(?:[\"']|-[a-z-]*\b)",  # the CLI run with a prompt or an option: {{sdlc:cli}}
+)]
 
 # R-7: name -> number of arguments.
 PLACEHOLDERS = {
@@ -50,6 +52,7 @@ PLACEHOLDERS = {
     "delegate": 0,
     "harness": 0,
     "write-tools": 0,
+    "cli": 0,
 }
 PLACEHOLDER_START = "{{sdlc:"
 PLACEHOLDER_RE = re.compile(r"\{\{sdlc:([a-z-]+)(?::([^{}\s]*))?\}\}")
@@ -162,11 +165,11 @@ def load_mapping(root, harness="claude-code"):
 def scan_tokens(src):
     """R-5: every forbidden harness token, with its line."""
     out = []
-    for n, line in enumerate(src.text.split("\n"), start=1):
-        for rx in FORBIDDEN:
-            for m in rx.finditer(line):
-                out.append(Problem(src.path, n, m.group(0), "forbidden harness token", FIX_SOURCE))
-    return out
+    for rx in FORBIDDEN:
+        for m in rx.finditer(src.text):
+            n = src.text.count("\n", 0, m.start()) + 1
+            out.append(Problem(src.path, n, " ".join(m.group(0).split()), "forbidden harness token", FIX_SOURCE))
+    return sorted(out, key=lambda p: p.line)
 
 
 def placeholders(text):

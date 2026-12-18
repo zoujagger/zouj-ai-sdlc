@@ -14,7 +14,8 @@
     "ask-tool": "AskUserQuestion",
     "delegate": "subagent",
     "harness": "Claude Code",
-    "write-tools": "Edit and Write"
+    "write-tools": "Edit and Write",
+    "cli": "claude"
   },
   "skill": {
     "path": "skills/{id}/SKILL.md",
