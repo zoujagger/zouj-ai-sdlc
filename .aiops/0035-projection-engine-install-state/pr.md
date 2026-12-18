@@ -1,0 +1,62 @@
+<!-- PR description for intent 0035, generated in state 5. `gh pr create --body-file` it. -->
+## Non-destructive projection engine and install-state ledger
+
+**Intent:** `.aiops/0035-projection-engine-install-state/` ([intent](intent.md) · [spec](spec.md) · [plan](plan.md) · [review](review.md)) · [ADR 0008](../../docs/adr/0008-projection-ledger-in-install-state.md)
+**Review:** CHANGES_REQUESTED, 79/100 at `fb46f3dc4033a53b5a64ed65bfb0534a67fc5500`. One HIGH finding is open (the
+removal path trusts the recorded ledger entries); see "Before merge".
+
+### What and why
+The harness adapters planned for 0036–0040 need the engine to place content inside files users also own: guidance
+Markdown, JSON settings, TOML config, skill directories. This PR adds that capability once, so that no adapter
+invents its own merging:
+
+- **The ledger.** `.aiops/install-state.json` moves to **schema 2** and gains a `projections` ledger. It records each
+  managed piece of content by path, kind and owning harness, with a hash of what the engine wrote. Schema-1 files
+  are read unchanged and migrated only when a command writes; a newer schema is never overwritten.
+- **Five projection kinds**, in the new `lib/sdlc_engine/projections.py`, stdlib only, Python ≥ 3.9:
+  - `md-region`: 0033's v1 markers and parser, CRLF preserved;
+  - `json-keys`: `sdlc-*` keys spliced into the text, then re-parsed to prove nothing else changed; JSONC and
+    duplicate keys are refused;
+  - `toml-tables`: whole `sdlc-*` tables, by a line scanner that tracks strings, arrays, inline tables and comments;
+    no runtime `tomllib`;
+  - `symlink` and `file`: `sdlc-*` names, hash-checked.
+- **Ownership.** Content that exists but isn't recorded is refused; content modified since the engine wrote it is
+  kept; every name created in a shared namespace starts with `sdlc-`.
+- **Lifecycle commands.** `bind`, `unbind`, `upgrade`, `repair` and `list-installed` act on the ledger. `unbind`
+  gives a file back byte for byte; regions bound by 0033 are adopted by their markers. Without `.aiops/`, `bind` and
+  `unbind` behave exactly as in 0033.
+- **Changed for agents.** Run by the agent, `bind` and `unbind` now follow the same write check as `upgrade` and
+  `repair`: in the read-only states 1–3 they refuse and print the human's terminal command.
+- **Unchanged.** No new command or option (still 23). `uninstall`, `core/`, `guards/`, `adapters/`, `hooks/`, the
+  911-decision corpus and `defaults/protected-paths` are untouched.
+
+### Acceptance criteria
+- [x] AC-1: ledger and migration (`tests/test_lifecycle.py::Ledger`, `tests/test_projections.py::BindLedger::test_records_and_adopts`, `tests/test_lifecycle.py::ProjectionLifecycle::test_read_only_commands_leave_bytes`)
+- [x] AC-2: non-destructive merges, with byte-exact round trips for every kind, LF and CRLF (`tests/test_projections.py::FileKinds`, `::JsonKeys`, `::TomlTables`, `::BindLedger::test_unbind_restores_crlf_bytes`)
+- [ ] AC-3: ownership refusals. They hold when planning (`Registry`, `*::test_refusals`, `BindLedger::test_malformed_markers_refused_without_writes`), but **not yet on removal from a tampered ledger** (review H-1)
+- [x] AC-4: the lifecycle commands on the ledger, and the agent write check (`tests/test_lifecycle.py::ProjectionLifecycle`, `tests/test_projections.py::BindLedger::test_agent_filter`)
+- [x] AC-5: compatibility. `make check` passes 1,107 tests; `bin/sdlc validate --all --ci --base main` reports 34 intents, 0 errors; 23 commands; protected paths untouched (`Boundaries`); hook cold start 24.1–24.2 ms
+
+### Deviations from plan
+- `defaults/protected-paths` is left as it is (spec R-11's last bullet): its install-state description is quoted in
+  corpus entry `074-init`, so changing it would change the 911-decision corpus. Decided at plan time.
+- `tests/test_bindings.py`: `BindingCLI.setUp` clears the agent markers. These 0033 tests stand for a human's run;
+  under `make check` in an agent session, the new agent write check refused one of them. No assertion changed.
+
+### Before merge (review round 2)
+1. H-1: re-validate each recorded entry before `remove()` reads or deletes it, and before `status()` reads it:
+   relative path, no symlinked parent, the `sdlc-` rule or a guidance target, a known kind. Add tests for the three
+   reproduced cases (a path outside the root, a symlinked parent, an unprefixed name).
+2. L-2: ledger-mode tests for an edited Markdown section.
+
+### Risks and rollback
+- **Risk.** A JSON or TOML splice could misread a user's file. Mitigations: whole-file validation before any write,
+  the post-splice re-parse check, refusal of anything unclassifiable, and byte round-trip tests (plus a `tomllib`
+  oracle in tests).
+- **Upgrade path.** The first ledger-writing command migrates install-state to schema 2 and shows it in the diff,
+  committed like any scaffold change. An older plugin still reads `files` and ignores `projections`.
+- **Rollback.** Revert the merge (`git revert -m 1 <merge-sha>`). To return install-state to schema 1, delete its
+  `projections` key, set `"schema": 1`, and commit.
+
+### Human decision
+The agent does not merge. A CODEOWNER reviews and decides.
