@@ -31,6 +31,10 @@ lib/sdlc_engine/
                  spliced into the text, whole `sdlc-*` TOML tables by line, `sdlc-*` symlinks and files; each recorded
                  in install-state's `projections` ledger, which `bind`, `unbind`, `upgrade` and `repair` act on
   bindings.py    0033's v1 region parser and renderer (`bind_text`, `unbind_text`), the guidance targets
+  canonical.py   development-time only (0036, ADR 0009): loads and validates `canonical/skills/` and the
+                 `canonical/agents/` role contracts (`schemas/agent.json`), renders them through
+                 `canonical/harnesses/<harness>.json` into Claude Code's `skills/` and `agents/`
+                 (`scripts/canonical.py`, `make canonical`); no hook or `sdlc` command imports it
   stacks.py      stack detection for the Makefile contract (reads top-level marker files only; runs nothing)
   setup.py       guided setup: preflight, plan, profiles, human steps; set_first_profile() for the typed setup command
   migrations.py  migrations upgrade lists (legacy-approvals: human-only)
@@ -171,6 +175,14 @@ flowchart LR
   `approve` refuses it, while the prompt hook calls the engine in-process. A repo's **first profile** is set the same
   way, by the typed `/zouj-ai-sdlc:setup <profile>` (which in a fresh repo also writes the core scaffold), so `solo`
   needs no terminal: [ADR 0003](adr/0003-first-profile-by-typed-setup-command.md).
+- **Canonical skills and agents, generated harness files** (0036, [ADR 0009](adr/0009-canonical-sources-and-harness-mappings.md)).
+  The 25 portable skills and the 12 agents' role contracts live in `canonical/`, with no harness syntax: where a
+  harness differs, a `{{sdlc:…}}` placeholder from a fixed vocabulary stands in, and `canonical/harnesses/<harness>.json`
+  renders it. Claude Code's `skills/` and `agents/` are generated (`make canonical`), byte-identical to the files they
+  replaced, and `make check` fails on drift. A contract's permission `scope` is checked against its capabilities
+  (`read-only` never writes; only `implementer` runs any command). `setup`, `using-zouj-ai-sdlc` and `configure`
+  describe Claude-only mechanics and stay hand-maintained. 0037–0040 render the same sources for other harnesses and
+  place them through the projection engine as `sdlc-<id>`.
 - **Core scaffold, opt-in parts.** `defaults/scaffold-parts` assigns every scaffold file to one part. `core` (the gates,
   the lock, the CI audit) is always installed and holds every file the security model relies on; nothing in it runs on
   a schedule or reads a secret. Install-state records the opt-in parts, and the lifecycle commands never add one.
@@ -531,6 +543,13 @@ in the "Git commands" entry and the entries below it.
     who renames themselves to a role member's freed name would count, as on GitHub.
   - The audit job lives in the merge request's own pipeline; without a pipeline execution policy (Premium/Ultimate)
     a change can drop it, and only "Pipelines must succeed" and review notice.
+- **Left open by 0036** (for a later intent):
+  - The directories a projection creates are recorded on the target written first. Two harnesses that each own a
+    different file in one new directory leave it behind when they unbind (0036 S1 closed the case of one shared file;
+    not reachable in 0036, which projects nothing new).
+  - The canonical sources still name the engine's own mechanics in words a harness may not share: the Stop hook,
+    "Plan mode", permission prompts, and `claude plugin eval` (a maintainer tool, in `learn`). None is in the forbidden
+    list; 0037–0040 decide whether they need a placeholder.
 - **Left open by 0035** (for a later intent), in the projection engine, none of them a write the ledger checks allow:
   - `sdlc bind` builds install-state from the scaffold (as `repair` and `upgrade` do) when `.aiops/` exists without
     it, and says nothing about it; the new file shows in the diff, with an `"adopted": true` marker that stays.

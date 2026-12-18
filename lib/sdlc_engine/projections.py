@@ -325,12 +325,90 @@ def plan(root, specs, ledger):
     root = Path(root)
     for spec in specs:
         check(spec)
+    _validate_targets(root, ledger, [s.path for s in specs])
     return [_impl(spec.kind).plan(root, spec, ledger) for spec in specs]
+
+
+def _validate_targets(root, ledger, paths):
+    """validate_entry for each recorded entry a bind will merge into, before anything is planned or written
+    (0036 review round 1, R3-4): a tampered fact is refused, never merged."""
+    for path in sorted(set(paths)):
+        if path in ledger:
+            validate_entry(root, path, ledger[path])
+
+
+FACTS = ("created_file", "created_dirs", "created_parents", "empty_inner")  # the target's, not an owner's (0036 S1)
+
+
+def _merge_facts(into, facts):
+    """Merge one record's facts into `into`: a file the engine created stays created, directories and parents are a
+    union, and the first inner text recorded for a parent wins."""
+    if "created_file" in facts:
+        into["created_file"] = bool(into.get("created_file")) or facts["created_file"] is True
+    if "created_dirs" in facts:
+        into["created_dirs"] = sorted(set(into.get("created_dirs") or []) | set(facts["created_dirs"] or []))
+    if "created_parents" in facts:
+        seen = {tuple(p) for p in into.get("created_parents") or []} | {tuple(p) for p in facts["created_parents"] or []}
+        into["created_parents"] = sorted(list(p) for p in seen)
+    if "empty_inner" in facts:
+        inner = dict(into.get("empty_inner") or {})
+        for k, v in (facts["empty_inner"] or {}).items():
+            inner.setdefault(k, v)
+        into["empty_inner"] = inner
+    return into
+
+
+def _facts(entry):
+    """The target's facts: the entry's own, plus any a 0.6.0 ledger left on its owners. Reads only."""
+    out = {k: entry[k] for k in FACTS if k in entry}
+    for owner in (entry.get("owners") or {}).values():
+        _merge_facts(out, {k: owner[k] for k in FACTS if k in owner})
+    return out
+
+
+def _lift(entry):
+    """Move owner-level facts (a 0.6.0 ledger) to the entry, so removing an owner never loses them."""
+    facts = _facts(entry)
+    for owner in (entry.get("owners") or {}).values():
+        for k in FACTS:
+            owner.pop(k, None)
+    entry.update(facts)
+    return entry
+
+
+def _prune(entry):
+    """Keep only the JSON parents, and their inner text, still above a key a remaining owner records (0036 R3-1): a
+    parent one owner created goes with that owner's keys, so it must not stay recorded for the next one."""
+    if entry.get("kind") != "json-keys":
+        return entry
+    names = [tuple(n) for o in (entry.get("owners") or {}).values() for n in o.get("names") or []]
+    prefixes = {n[:depth] for n in names for depth in range(len(n))}
+    if "created_parents" in entry:
+        entry["created_parents"] = [p for p in entry["created_parents"] if tuple(p) in prefixes]
+    if "empty_inner" in entry:
+        keys = {_pkey(pre) for pre in prefixes}
+        entry["empty_inner"] = {k: v for k, v in entry["empty_inner"].items() if k in keys}
+    return entry
 
 
 def _record(ledger, spec, entry):
     slot = ledger.setdefault(spec.path, {"kind": spec.kind, "owners": {}})
-    slot["owners"][spec.harness] = entry
+    owner = {k: v for k, v in entry.items() if k not in FACTS}
+    _lift(slot)
+    _merge_facts(slot, {k: entry[k] for k in FACTS if k in entry})
+    slot["owners"][spec.harness] = owner
+
+
+def _recorded(ledger, spec, entry):
+    """True if recording entry would leave the ledger as it is."""
+    import copy
+
+    slot = ledger.get(spec.path)
+    if slot is None:
+        return False
+    trial = {spec.path: copy.deepcopy(slot)}
+    _record(trial, spec, entry)
+    return trial[spec.path] == slot
 
 
 def apply(root, actions, ledger, save):
@@ -338,6 +416,7 @@ def apply(root, actions, ledger, save):
     matches the disk. Each target is planned again just before its write (an earlier action may share its file).
     Returns the paths written."""
     root, written = Path(root), []
+    _validate_targets(root, ledger, [a.spec.path for a in actions])
     for action in actions:
         fresh = _impl(action.spec.kind).plan(root, action.spec, ledger)
         if fresh.op == "keep":
@@ -345,7 +424,7 @@ def apply(root, actions, ledger, save):
         if fresh.op in ("create", "replace"):
             _impl(fresh.spec.kind).write(root, fresh)
             written.append(fresh.spec.path)
-        elif (ledger.get(fresh.spec.path) or {}).get("owners", {}).get(fresh.spec.harness) == fresh.entry:
+        elif _recorded(ledger, fresh.spec, fresh.entry):
             continue
         _record(ledger, fresh.spec, fresh.entry)
         save(ledger)
@@ -399,6 +478,14 @@ def validate_entry(root, path, entry):
                             LEDGER_FIX)
     for owner in owners.values():
         _validate_owner(path, kind, owner)
+    facts = {k: entry[k] for k in FACTS if k in entry}
+    if facts:  # the target's facts (0036 S1): the same checks, against every owner's recorded names
+        names = []
+        for owner in owners.values():
+            for name in owner.get("names") or []:
+                if name not in names:
+                    names.append(name)
+        _validate_owner(path, kind, {**facts, "names": names})
 
 
 def _validate_owner(path, kind, owner):
@@ -505,16 +592,20 @@ def remove(root, harness, ledger, save, paths=None):
             kept.append(path)
             continue
         others = {h: o for h, o in owners.items() if h != harness}
+        facts = _facts(entry)  # the target's (0036 S1): the file goes only with its last owner
         if state != "missing":
-            impl.delete(root, path, owner, others)
+            impl.delete(root, path, {**owner, **facts, "created_file": not others and facts.get("created_file") is True},
+                        others)
             removed.append(path)
         if not others:
-            for o in owners.values():
-                dirs |= set(o.get("created_dirs") or [])
+            dirs |= set(facts.get("created_dirs") or [])
             _rmdirs(root, dirs)
+        _lift(entry)
         del owners[harness]
         if not owners:
             del ledger[path]
+        else:
+            _prune(entry)
         save(ledger)
     _rmdirs(root, dirs)  # again: a directory shared by several targets is empty only once all of them are gone
     return removed, kept
@@ -1221,9 +1312,17 @@ class TomlKind:
             sep = seps.get(name, "")
             if not isinstance(sep, str) or not SEP_RE.fullmatch(sep):
                 _refuse(path, "install-state records a table separator that isn't newlines", LEDGER_FIX, name=name)
-            if not tail and sep and head.endswith(sep):
-                head = head[: len(head) - len(sep)]
-                removed.append(sep)
+            nxt = self._next_owned(path, text, end, others)
+            if head.endswith(sep) and nxt is not None:  # N-1: our separator now precedes the next owner's table
+                osep, oseps, oname = nxt
+                oseps[oname] = sep
+                removed.append(osep)
+                tail = tail[len(osep):]
+            elif sep and head.endswith(sep):  # the newlines inserted before this table, wherever it now is
+                cut = self._cut(sep, head[: len(head) - len(sep)], tail)
+                if cut:
+                    head = head[: len(head) - len(cut)]
+                    removed.append(cut)
             removed.append(text[start:end])
             text = head + tail
         self._removed_only_owned(path, old, text, names, removed)
@@ -1233,6 +1332,32 @@ class TomlKind:
             atomic_write(target, text.encode("utf-8"))
         return True
 
+    def _next_owned(self, path, text, end, others):
+        """(its separator, its owner's `seps`, its name) when another owner's table follows ours right after its
+        recorded separator; else None. Removing our table then removes that separator and hands ours to it, so the
+        last owner to leave removes exactly what the first bind inserted (0036 review round 2, N-1)."""
+        for owner in others.values():
+            seps = owner.get("seps")
+            if not isinstance(seps, dict):
+                continue
+            for oname in owner.get("names") or []:
+                osep = seps.get(oname, "")
+                if not isinstance(osep, str) or not SEP_RE.fullmatch(osep) or not text.startswith(osep, end):
+                    continue
+                span = self.spans(path, text, [oname])[0]
+                if span is not None and span[0] == end + len(osep):
+                    return osep, seps, oname
+        return None
+
+    @staticmethod
+    def _cut(sep, before, tail):
+        """How much of a recorded separator to remove (0036 R3-2). All of it when what precedes it is empty or still
+        ends a line, or when it is the last table of a file that had no final newline (a two-line separator, nothing
+        after it); otherwise the user removed the blank line before our table, so one line ending stays theirs."""
+        le = "\r\n" if sep.startswith("\r\n") else "\n"
+        if before == "" or before.endswith("\n") or (not tail and sep != le):
+            return sep
+        return sep[len(le):]
 
     def _removed_only_owned(self, path, old, new, names, removed):
         """Postcondition (review round 2): new is old less the owned tables and newline-only separators. Each piece

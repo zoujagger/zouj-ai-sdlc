@@ -1,0 +1,14 @@
+{
+  "kind": "agent",
+  "description": "A canonical agent role contract (canonical/agents/<id>.md, intent 0036, ADR 0009): front matter in this key order, list values as JSON flow lists; the body holds the instructions. Read by lib/sdlc_engine/canonical.py only.",
+  "front": ["id", "description", "mission", "inputs", "outputs", "scope", "capabilities", "commands", "skills"],
+  "lists": ["inputs", "outputs", "capabilities", "skills"],
+  "nonempty": ["inputs", "outputs"],
+  "scopes": ["read-only", "artifact-writer", "docs-writer", "test-writer", "implementer"],
+  "capabilities": ["read", "search", "find", "write", "edit"],
+  "rules": {
+    "read-only": "neither write nor edit",
+    "commands-any": "implementer scope only",
+    "skills": "each a canonical skill id or one the harness mapping keeps adapter-side"
+  }
+}

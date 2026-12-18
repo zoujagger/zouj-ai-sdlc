@@ -783,7 +783,8 @@ class LedgerMetadataTamper(TmpRoot):
         owner = {"names": ["sdlc-x"], "seps": {"sdlc-x": "\n"}}
         before = (self.root / "c.toml").read_bytes()
         P.TomlKind().delete(self.root, "c.toml", owner, {})
-        self.assertEqual((self.root / "c.toml").read_text(), "k = 1")  # the newline before the table only
+        # The newline before the table is the user's own (no blank line there), so it stays (0036 R3-2).
+        self.assertEqual((self.root / "c.toml").read_text(), "k = 1\n")
         (self.root / "c.toml").write_bytes(before)
         with self.assertRaises(P.ProjectionRefused):
             P.TomlKind().delete(self.root, "c.toml", dict(owner, seps={"sdlc-x": "k = 1\n"}), {})
@@ -853,6 +854,278 @@ class LedgerMalformedCli(RepoCase):
         self.assertEqual((self.root / "c.toml").read_text(), user + table)
         self.assertEqual(state.read_bytes(), before)
         self.assertRegex(self.run_sdlc("list-installed").stdout, r"modified\s+c\.toml \(toml-tables, codex\)")
+
+
+class SharedTargets(TmpRoot):
+    """0036 S1 (0035 review round 3, LOW-5): `created_file` and `created_dirs` belong to the target's ledger entry, so a
+    target several harnesses share is restored byte for byte whichever of them unbinds first."""
+
+    ORDERS = (("codex", "gemini"), ("gemini", "codex"))
+
+    def specs(self, harness, json_path="x/y/s.json", toml_path="x/y/c.toml"):
+        from sdlc_engine import projections as P
+
+        return [
+            P.Projection(harness, "json-keys", json_path, (("mcp", f"sdlc-{harness}"),), ({"on": True},)),
+            P.Projection(harness, "toml-tables", toml_path, (f"sdlc-{harness}",), (f"name = \"{harness}\"\n",)),
+        ]
+
+    def bind_all(self, ledger, first, second, **kw):
+        self.apply(*self.specs(first, **kw), ledger=ledger)
+        self.apply(*self.specs(second, **kw), ledger=ledger)
+
+    def unbind(self, ledger, harness):
+        from sdlc_engine import projections as P
+
+        return P.remove(self.root, harness, ledger, self.save)
+
+    def test_json_and_toml_restore_in_both_orders(self):
+        for bind_order in self.ORDERS:
+            for unbind_order in self.ORDERS:
+                with self.subTest(bind=bind_order, unbind=unbind_order):
+                    before, ledger = snapshot(self.root), {}
+                    self.bind_all(ledger, *bind_order)
+                    self.assertTrue((self.root / "x/y/s.json").exists())
+                    self.unbind(ledger, unbind_order[0])
+                    self.assertTrue((self.root / "x/y/c.toml").exists(), "the file stays while an owner remains")
+                    self.unbind(ledger, unbind_order[1])
+                    self.assertEqual(snapshot(self.root), before)
+                    self.assertFalse((self.root / "x").exists())
+                    self.assertEqual(ledger, {})
+
+    def test_existing_files_keep_their_bytes(self):
+        originals = {
+            "LF": ({"s.json": b'{\n  "user": 1\n}\n', "c.toml": b"[user]\nk = 1\n"}),
+            "CRLF": ({"s.json": b'{\r\n  "user": 1\r\n}\r\n', "c.toml": b"[user]\r\nk = 1\r\n"}),
+        }
+        for label, files in originals.items():
+            for unbind_order in self.ORDERS:
+                with self.subTest(label, unbind=unbind_order):
+                    for name, data in files.items():
+                        (self.root / name).write_bytes(data)
+                    before, ledger = snapshot(self.root), {}
+                    self.bind_all(ledger, "codex", "gemini", json_path="s.json", toml_path="c.toml")
+                    self.assertNotEqual(snapshot(self.root), before)
+                    for h in unbind_order:
+                        self.unbind(ledger, h)
+                    self.assertEqual(snapshot(self.root), before)
+
+    def test_facts_on_the_entry_not_the_owners(self):
+        ledger = {}
+        self.bind_all(ledger, "codex", "gemini")
+        dirs = set()
+        for path in ("x/y/s.json", "x/y/c.toml"):
+            entry = ledger[path]
+            self.assertIs(entry.get("created_file"), True, path)
+            dirs |= set(entry.get("created_dirs") or [])  # recorded on the target written first
+            for harness, owner in entry["owners"].items():
+                self.assertNotIn("created_file", owner, (path, harness))
+                self.assertNotIn("created_dirs", owner, (path, harness))
+        self.assertEqual(sorted(dirs), ["x", "x/y"])
+
+    def test_file_and_symlink_controls(self):
+        from sdlc_engine import projections as P
+
+        for unbind_order in self.ORDERS:
+            with self.subTest(unbind=unbind_order):
+                before, ledger = snapshot(self.root), {}
+                for h in unbind_order[::-1]:
+                    self.apply(P.Projection(h, "file", "d/sdlc-f/SKILL.md", content=b"same\n"),
+                               P.Projection(h, "symlink", "d/sdlc-l", content="../t"), ledger=ledger)
+                for h in unbind_order:
+                    self.unbind(ledger, h)
+                self.assertEqual(snapshot(self.root), before)
+
+    def test_legacy_owner_level_facts(self):
+        """A ledger written by 0.6.0 keeps the facts on the owner that created the file: it is still restored, and
+        the next write moves the facts to the entry."""
+        for unbind_order in self.ORDERS:
+            with self.subTest(unbind=unbind_order):
+                before, ledger = snapshot(self.root), {}
+                self.bind_all(ledger, "codex", "gemini")
+                for entry in ledger.values():  # the 0.6.0 shape: the creator's owner record holds the facts
+                    facts = {k: entry.pop(k) for k in ("created_file", "created_dirs") if k in entry}
+                    entry["owners"]["codex"].update(facts)
+                    entry["owners"]["gemini"].update({"created_file": False, "created_dirs": []})
+                for h in unbind_order:
+                    self.unbind(ledger, h)
+                self.assertEqual(snapshot(self.root), before)
+        ledger = {}
+        self.apply(*self.specs("codex"), ledger=ledger)
+        for entry in ledger.values():
+            entry["owners"]["codex"].update({k: entry.pop(k) for k in ("created_file", "created_dirs")})
+        self.apply(*self.specs("gemini"), ledger=ledger)
+        self.assertEqual(sorted({d for e in ledger.values() for d in e.get("created_dirs") or []}), ["x", "x/y"])
+        for entry in ledger.values():
+            self.assertIs(entry["created_file"], True)
+            self.assertFalse(any("created_file" in o or "created_dirs" in o for o in entry["owners"].values()))
+
+    def test_entry_level_tamper_refused(self):
+        import copy
+
+        from sdlc_engine import projections as P
+
+        tampered = {
+            "a non-ancestor created_dirs": {"created_dirs": ["other"]},
+            "an absolute created_dirs": {"created_dirs": [str(self.root.parent)]},
+            "created_dirs not a list": {"created_dirs": "x"},
+            "created_file not a bool": {"created_file": "yes"},
+        }
+        for label, facts in tampered.items():
+            with self.subTest(label):
+                self.root = Path(tempfile.mkdtemp(dir=self._tmp.name)).resolve()  # a clean tree per case
+                ledger = {}
+                self.bind_all(ledger, "codex", "gemini")
+                ledger["x/y/c.toml"].update(facts)
+                before, saved, snap = copy.deepcopy(ledger), len(self.saves), snapshot(self.root)
+                with self.assertRaises(P.ProjectionRefused) as cm:
+                    P.remove(self.root, "codex", ledger, self.save)
+                self.assertIn("Procedure:", str(cm.exception))
+                self.assertEqual((ledger, len(self.saves), snapshot(self.root)), (before, saved, snap))
+                rows = {(r[0], r[2]): r[3] for r in P.status(self.root, ledger)}
+                self.assertEqual(rows[("x/y/c.toml", "codex")], "modified")
+
+
+class SharedTargetsRound2(TmpRoot):
+    """0036 review round 1: R3-1 (disjoint JSON parents) and R3-2 (a user-edited TOML separator)."""
+
+    ORDERS = (("codex", "gemini"), ("gemini", "codex"))
+
+    def json_specs(self, harness):
+        from sdlc_engine import projections as P
+
+        parent = {"codex": "x", "gemini": "y"}[harness]
+        return [P.Projection(harness, "json-keys", "s.json", ((parent, f"sdlc-{harness}"),), ({"on": True},))]
+
+    def toml(self, harness):
+        from sdlc_engine import projections as P
+
+        return P.Projection(harness, "toml-tables", "c.toml", (f"sdlc-{harness}",), (f"k = \"{harness}\"\n",))
+
+    def unbind(self, ledger, harness):
+        from sdlc_engine import projections as P
+
+        return P.remove(self.root, harness, ledger, self.save)
+
+    def test_disjoint_json_parents_both_orders(self):
+        """R3-1: keys under different parents; the parent one owner created goes with it, and the other owner can
+        still unbind (a stale `created_parents` entry used to lock it)."""
+        for existing in (None, b'{\n  "user": 1\n}\n'):
+            for order in self.ORDERS:
+                with self.subTest(existing=bool(existing), order=order):
+                    self.root = Path(tempfile.mkdtemp(dir=self._tmp.name)).resolve()
+                    if existing:
+                        (self.root / "s.json").write_bytes(existing)
+                    before, ledger = snapshot(self.root), {}
+                    for h in ("codex", "gemini"):
+                        self.apply(*self.json_specs(h), ledger=ledger)
+                    self.unbind(ledger, order[0])
+                    import json as _json
+
+                    doc = _json.loads((self.root / "s.json").read_text())
+                    self.assertNotIn({"codex": "x", "gemini": "y"}[order[0]], doc)
+                    self.unbind(ledger, order[1])
+                    self.assertEqual((snapshot(self.root), ledger), (before, {}))
+
+    def test_toml_user_deleted_the_blank_line(self):
+        """R3-2, one owner: the user removed the blank line before our table and added a table after it; unbind keeps
+        the user's own line ending."""
+        (self.root / "c.toml").write_text("a = 1\n")
+        ledger = self.apply(self.toml("codex"))
+        text = (self.root / "c.toml").read_text()
+        self.assertEqual(text, 'a = 1\n\n[sdlc-codex]\nk = "codex"\n')
+        (self.root / "c.toml").write_text(text.replace("a = 1\n\n", "a = 1\n") + "[user]\nz = 9\n")
+        self.unbind(ledger, "codex")
+        self.assertEqual((self.root / "c.toml").read_text(), "a = 1\n[user]\nz = 9\n")
+
+    def test_toml_user_deleted_the_blank_line_two_owners(self):
+        """R3-2, two owners: whichever unbinds first, the user's final newline survives."""
+        for order in self.ORDERS:
+            with self.subTest(order=order):
+                self.root = Path(tempfile.mkdtemp(dir=self._tmp.name)).resolve()
+                (self.root / "c.toml").write_text("a = 1\n")
+                ledger = {}
+                self.apply(self.toml("codex"), ledger=ledger)
+                self.apply(self.toml("gemini"), ledger=ledger)
+                text = (self.root / "c.toml").read_text()
+                (self.root / "c.toml").write_text(text.replace("a = 1\n\n", "a = 1\n", 1))
+                for h in order:
+                    self.unbind(ledger, h)
+                self.assertEqual((self.root / "c.toml").read_text(), "a = 1\n")
+
+    def test_toml_no_final_newline_then_a_user_table(self):
+        """R3-2: the file had no final newline (a two-newline separator) and the user appended a table after ours:
+        the user's table stays on its own line."""
+        (self.root / "c.toml").write_text("a = 1")
+        ledger = self.apply(self.toml("codex"))
+        with (self.root / "c.toml").open("a") as f:
+            f.write("[user]\nz = 9\n")
+        self.unbind(ledger, "codex")
+        self.assertEqual((self.root / "c.toml").read_text(), "a = 1\n[user]\nz = 9\n")
+
+
+class SharedTargetsRound3(TmpRoot):
+    """0036 review round 2: N-1 (a no-final-newline TOML shared by several owners), N-6 (the TOML postcondition
+    guards on its own) and R3-4 (tampered facts refused before a bind writes)."""
+
+    def toml(self, harness):
+        from sdlc_engine import projections as P
+
+        return P.Projection(harness, "toml-tables", "c.toml", (f"sdlc-{harness}",), (f"k = \"{harness}\"\n",))
+
+    def test_no_final_newline_any_owners_any_order(self):
+        """N-1: an existing file without a final newline comes back byte for byte, LF or CRLF, with two or three owners
+        unbinding in every order (a separator moves to the table after it when its owner leaves first)."""
+        import itertools
+
+        from sdlc_engine import projections as P
+
+        for original in (b"a = 1", b"a = 1\r\nb = 2", b"a = 1\n", b"a = 1\r\n"):
+            for owners in (("codex", "gemini"), ("codex", "gemini", "opencode")):
+                for order in itertools.permutations(owners):
+                    with self.subTest(original=original, order=order):
+                        self.root = Path(tempfile.mkdtemp(dir=self._tmp.name)).resolve()
+                        (self.root / "c.toml").write_bytes(original)
+                        ledger = {}
+                        for h in owners:
+                            self.apply(self.toml(h), ledger=ledger)
+                        for h in order:
+                            P.remove(self.root, h, ledger, self.save)
+                        self.assertEqual(((self.root / "c.toml").read_bytes(), ledger), (original, {}))
+
+    def test_postcondition_refuses_on_its_own(self):
+        """N-6: if the separator logic ever cut the user's bytes, the postcondition refuses before writing."""
+        from unittest import mock
+
+        from sdlc_engine import projections as P
+
+        (self.root / "c.toml").write_text("a = 1\n")
+        ledger = self.apply(self.toml("codex"))
+        before = (self.root / "c.toml").read_bytes()
+        with mock.patch.object(P.TomlKind, "_cut", staticmethod(lambda sep, b, tail: b[-3:] + sep)):
+            with self.assertRaises(P.ProjectionRefused):
+                P.remove(self.root, "codex", ledger, self.save)
+        self.assertEqual((self.root / "c.toml").read_bytes(), before)
+
+    def test_tampered_facts_refused_before_bind(self):
+        """R3-4: a second owner's bind validates the recorded entry before merging its facts, so a tampered fact is
+        refused with nothing written and nothing saved."""
+        from sdlc_engine import projections as P
+
+        for key, value in (("created_parents", 5), ("created_dirs", "abc"), ("created_file", "yes"),
+                           ("empty_inner", [1])):
+            with self.subTest(key):
+                self.root = Path(tempfile.mkdtemp(dir=self._tmp.name)).resolve()
+                ledger = {}
+                self.apply(P.Projection("codex", "json-keys", "s.json", (("x", "sdlc-codex"),), (1,)), ledger=ledger)
+                ledger["s.json"][key] = value
+                before, saves = snapshot(self.root), len(self.saves)
+                spec = P.Projection("gemini", "json-keys", "s.json", (("y", "sdlc-gemini"),), (2,))
+                with self.assertRaises(P.ProjectionRefused):
+                    P.apply(self.root, P.plan(self.root, [spec], ledger), ledger, self.save)
+                with self.assertRaises(P.ProjectionRefused):
+                    P.apply(self.root, [P.Action(spec, "create", None, b"", {})], ledger, self.save)
+                self.assertEqual((snapshot(self.root), len(self.saves)), (before, saves))
 
 
 class Boundaries(unittest.TestCase):

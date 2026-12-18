@@ -1,0 +1,691 @@
+"""0036: canonical, harness-neutral skills and agent role contracts (`lib/sdlc_engine/canonical.py`)."""
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "lib"))
+
+SKILL = """---
+id: {id}
+description: Drafts the thing. Use when asked.
+arguments: <need in plain words | #issue | alert:<metric>>
+---
+
+# The {id} skill
+
+1. Read {{{{sdlc:args}}}}, then run {{{{sdlc:command:{other}}}}}.
+2. Never interpolate `${{{{ github.event.* }}}}` in `run:` (GitHub's syntax, not a placeholder).
+3. Produce a mock-up (e.g. with Claude Design).
+"""
+
+
+class Tree:
+    """A temporary repository root holding canonical sources."""
+
+    def __init__(self, case):
+        self._tmp = tempfile.TemporaryDirectory()
+        case.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name).resolve()
+
+    def skill(self, sid, text=None, other="other", folder=None):
+        p = self.root / "canonical" / "skills" / (folder or sid) / "SKILL.md"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text if text is not None else SKILL.format(id=sid, other=other))
+        return p
+
+    def agent(self, aid, **over):
+        front = {
+            "id": aid,
+            "description": "Reviews the branch. Comments only.",
+            "mission": "Find real defects before a human merges.",
+            "inputs": '["the branch diff", "spec.md"]',
+            "outputs": '["findings for review.md"]',
+            "scope": "read-only",
+            "capabilities": '["read", "search", "find"]',
+            "commands": '["git diff*", "gh pr diff *"]',
+            "skills": '["other"]',
+        }
+        front.update(over)
+        lines = [f"{k}: {v}" for k, v in front.items() if v is not None]
+        p = self.root / "canonical" / "agents" / f"{aid}.md"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("---\n" + "\n".join(lines) + "\n---\n\nYou review. Use {{sdlc:command:other}}.\n")
+        return p
+
+    def mapping(self, data):
+        p = self.root / "canonical" / "harnesses" / "claude-code.json"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(data))
+        return p
+
+
+def problems(root):
+    from sdlc_engine import canonical
+
+    return canonical.validate(root)
+
+
+class SkillValidation(unittest.TestCase):
+    def setUp(self):
+        self.t = Tree(self)
+        self.t.skill("other")
+
+    def assertOneProblem(self, needle, line=None, path=None):
+        found = problems(self.t.root)
+        self.assertEqual(len(found), 1, [str(p) for p in found])
+        text = str(found[0])
+        self.assertIn(needle, text)
+        self.assertIn("Procedure:", text)
+        if line is not None:
+            self.assertEqual(found[0].line, line, text)
+        if path is not None:
+            self.assertEqual(found[0].path, path, text)
+        return found[0]
+
+    def test_valid_skill_loads_verbatim(self):
+        from sdlc_engine import canonical
+
+        self.t.skill("intent")
+        self.assertEqual(problems(self.t.root), [])
+        skills = {s.id: s for s in canonical.load_skills(self.t.root)}
+        self.assertEqual(sorted(skills), ["intent", "other"])
+        self.assertEqual(skills["intent"].front["arguments"], "<need in plain words | #issue | alert:<metric>>")
+        self.assertEqual(list(skills["intent"].front), ["id", "description", "arguments"])
+        self.assertTrue(skills["intent"].body.startswith("\n# The intent skill"))
+
+    def test_forbidden_tokens_named_with_line(self):
+        tokens = [
+            "$ARGUMENTS",
+            "/zouj-ai-sdlc:review",
+            "${CLAUDE_PLUGIN_ROOT}/templates/docs/adr.md",
+            "CLAUDE_PROJECT_DIR",
+            "CLAUDE.md",
+            ".claude/settings.json",
+            "AskUserQuestion",
+            "TodoWrite",
+            "WebFetch",
+            "WebSearch",
+            "NotebookEdit",
+            "Claude Code",
+            "a fresh subagent",
+            "Edit and Write",
+        ]
+        for token in tokens:
+            with self.subTest(token):
+                text = SKILL.format(id="intent", other="other") + f"4. Then use {token} here.\n"
+                path = self.t.skill("intent", text)
+                p = self.assertOneProblem("forbidden harness token", line=text.count("\n"), path=path)
+                self.assertIn(token.split()[-1] if token.startswith("a fresh") else token.split("/templates")[0], str(p))
+
+    def test_front_matter_and_placeholders(self):
+        cases = {
+            "unknown front-matter key `argument-hint`": SKILL.format(id="intent", other="other").replace(
+                "arguments:", "argument-hint:"),
+            "missing front-matter key `description`": SKILL.format(id="intent", other="other").replace(
+                "description: Drafts the thing. Use when asked.\n", ""),
+            "`invocation` must be": SKILL.format(id="intent", other="other").replace(
+                "arguments:", "invocation: sometimes\narguments:"),
+            "unknown placeholder `{{sdlc:nope}}`": SKILL.format(id="intent", other="other") + "{{sdlc:nope}}\n",
+            "takes no argument": SKILL.format(id="intent", other="other") + "{{sdlc:args:x}}\n",
+            "needs an argument": SKILL.format(id="intent", other="other") + "{{sdlc:command}}\n",
+            "names no known skill": SKILL.format(id="intent", other="missing"),
+            "malformed placeholder": SKILL.format(id="intent", other="other") + "{{sdlc:args\n",
+        }
+        for needle, text in cases.items():
+            with self.subTest(needle):
+                self.t.skill("intent", text)
+                self.assertOneProblem(needle)
+
+    def test_ids(self):
+        cases = {
+            "differs from its folder `intent`": dict(sid="other2", folder="intent"),
+            "must not start with `sdlc-`": dict(sid="sdlc-x"),
+            "kebab-case": dict(sid="Bad_Id"),
+        }
+        for needle, kw in cases.items():
+            with self.subTest(needle):
+                path = self.t.skill(**kw)
+                self.assertOneProblem(needle, path=path)
+                path.unlink()
+                path.parent.rmdir()
+
+    def test_adapter_skills_and_invocation(self):
+        """A command may name a skill the harness mapping keeps adapter-side (`setup`); `invocation` takes `user` or
+        `model`."""
+        self.t.mapping({"adapter_skills": ["setup"]})
+        self.t.skill("intent", SKILL.format(id="intent", other="setup").replace(
+            "arguments:", "invocation: user\narguments:"))
+        self.assertEqual(problems(self.t.root), [])
+
+    def test_no_canonical_tree(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(problems(Path(d)), [])
+
+
+class AgentValidation(unittest.TestCase):
+    def setUp(self):
+        self.t = Tree(self)
+        self.t.skill("other")
+
+    def test_valid_contract_loads(self):
+        from sdlc_engine import canonical
+
+        self.t.agent("code-reviewer")
+        self.t.agent("implementer", scope="implementer", capabilities='["read", "search", "find", "edit", "write"]',
+                     commands="any", skills="[]")
+        self.assertEqual(problems(self.t.root), [])
+        agents = {a.id: a for a in canonical.load_agents(self.t.root)}
+        self.assertEqual(agents["code-reviewer"].contract["commands"], ["git diff*", "gh pr diff *"])
+        self.assertEqual(agents["implementer"].contract["commands"], "any")
+        self.assertEqual(agents["code-reviewer"].contract["capabilities"], ["read", "search", "find"])
+        self.assertEqual(list(agents["code-reviewer"].front)[:2], ["id", "description"])
+
+    def test_contract_rules(self):
+        cases = {
+            "missing front-matter key `mission`": dict(mission=None),
+            "unknown front-matter key `tools`": dict(tools="Read"),
+            "`scope` must be one of": dict(scope="admin"),
+            "unknown capability `bash`": dict(capabilities='["read", "bash"]'),
+            "a `read-only` role can't `write`": dict(capabilities='["read", "write"]'),
+            "a `read-only` role can't `edit`": dict(capabilities='["read", "edit"]'),
+            "only an `implementer` may have `commands: any`": dict(commands="any"),
+            "`inputs` must be a non-empty JSON list of strings": dict(inputs="[]"),
+            "`outputs` must be a non-empty JSON list of strings": dict(outputs="findings"),
+            "`commands` must be `any` or a JSON list": dict(commands="[git diff*]"),
+            "names no known skill `missing`": dict(skills='["missing"]'),
+            "listed twice": dict(capabilities='["read", "read"]'),
+            "differs from its file name `code-reviewer`": dict(id="reviewer"),
+        }
+        for needle, over in cases.items():
+            with self.subTest(needle):
+                path = self.t.agent("code-reviewer", **over)
+                found = problems(self.t.root)
+                self.assertEqual(len(found), 1, [str(p) for p in found])
+                self.assertIn(needle, str(found[0]))
+                self.assertIn("Procedure:", str(found[0]))
+                self.assertEqual(found[0].path, path)
+
+    def test_body_follows_the_skill_rules(self):
+        path = self.t.agent("code-reviewer")
+        path.write_text(path.read_text() + "Keep `CLAUDE.md` short. See {{sdlc:nope}}.\n")
+        found = problems(self.t.root)
+        self.assertEqual(sorted(p.reason.split(" `")[0] for p in found), ["forbidden harness token", "unknown placeholder"])
+
+    def test_schema_file(self):
+        schema = json.loads((ROOT / "schemas" / "agent.json").read_text())
+        self.assertEqual(schema["kind"], "agent")
+        self.assertEqual(schema["scopes"], ["read-only", "artifact-writer", "docs-writer", "test-writer", "implementer"])
+        self.assertEqual(schema["capabilities"], ["read", "search", "find", "write", "edit"])
+
+
+MAPPING = {
+    "harness": "claude-code",
+    "adapter_skills": ["setup"],
+    "placeholders": {
+        "args": "$ARGUMENTS",
+        "command": "/zouj-ai-sdlc:{arg}",
+        "plugin-root": "${CLAUDE_PLUGIN_ROOT}",
+        "guidance-file": "CLAUDE.md",
+        "settings-file": ".claude/settings.json",
+        "ask-tool": "AskUserQuestion",
+        "delegate": "subagent",
+        "harness": "Claude Code",
+        "write-tools": "Edit and Write",
+    },
+    "skill": {
+        "path": "skills/{id}/SKILL.md",
+        "front": [["name", "{id}"], ["description", "{description}"], ["argument-hint", "\"{arguments}\""]],
+        "invocation": {"user": "disable-model-invocation: true", "model": "user-invocable: false"},
+    },
+    "agent": {
+        "path": "agents/{id}.md",
+        "capabilities": {"read": "Read", "search": "Grep", "find": "Glob", "write": "Write", "edit": "Edit"},
+        "command": "Bash({pattern})",
+        "any": "Bash",
+        "front": [["name", "{id}"], ["description", "{description}"], ["tools", "{tools}"], ["model", "inherit"]],
+    },
+}
+
+
+class Rendering(unittest.TestCase):
+    def setUp(self):
+        self.t = Tree(self)
+        self.t.mapping(MAPPING)
+        self.t.skill("other")
+
+    def render(self, path):
+        from sdlc_engine import canonical
+
+        return canonical.generated(self.t.root, MAPPING)[path]
+
+    def test_render_exact(self):
+        body = "".join(f"- {{{{sdlc:{n}}}}}\n" for n in MAPPING["placeholders"] if n != "command")
+        self.t.skill("intent", "---\nid: intent\ndescription: Uses {{sdlc:guidance-file}}.\n"
+                     "arguments: <need | #issue>\ninvocation: user\n---\n\n" + body
+                     + "Run {{sdlc:command:other}}; keep ${{ github.event.x }}.\r\nCRLF line kept.\r\n")
+        self.assertEqual(self.render("skills/intent/SKILL.md").decode(), (
+            "---\nname: intent\ndescription: Uses CLAUDE.md.\nargument-hint: \"<need | #issue>\"\n"
+            "disable-model-invocation: true\n---\n\n- $ARGUMENTS\n- ${CLAUDE_PLUGIN_ROOT}\n- CLAUDE.md\n"
+            "- .claude/settings.json\n- AskUserQuestion\n- subagent\n- Claude Code\n- Edit and Write\n"
+            "Run /zouj-ai-sdlc:other; keep ${{ github.event.x }}.\r\nCRLF line kept.\r\n"))
+
+    def test_skill_variants(self):
+        self.t.skill("policy", "---\nid: policy\ndescription: Applies a policy.\ninvocation: model\n---\n\nBody.\n")
+        self.assertEqual(self.render("skills/policy/SKILL.md"),
+                         b"---\nname: policy\ndescription: Applies a policy.\nuser-invocable: false\n---\n\nBody.\n")
+        self.assertEqual(self.render("skills/other/SKILL.md").split(b"\n")[:5],
+                         [b"---", b"name: other", b"description: Drafts the thing. Use when asked.",
+                          b'argument-hint: "<need in plain words | #issue | alert:<metric>>"', b"---"])
+
+    def test_agent_tools_in_contract_order(self):
+        self.t.agent("architect", scope="artifact-writer", capabilities='["read", "search", "find", "write", "edit"]',
+                     commands='["sdlc *", "git log*", "ls *"]')
+        self.t.agent("implementer", scope="implementer", capabilities='["read", "search", "find", "edit", "write"]',
+                     commands="any", skills="[]")
+        self.assertEqual(self.render("agents/architect.md").decode().split("\n---\n")[0], (
+            "---\nname: architect\ndescription: Reviews the branch. Comments only.\n"
+            "tools: Read, Grep, Glob, Write, Edit, Bash(sdlc *), Bash(git log*), Bash(ls *)\nmodel: inherit"))
+        self.assertIn("tools: Read, Grep, Glob, Edit, Write, Bash\n", self.render("agents/implementer.md").decode())
+        self.assertTrue(self.render("agents/implementer.md").endswith(b"You review. Use /zouj-ai-sdlc:other.\n"))
+
+    def test_deterministic(self):
+        from sdlc_engine import canonical
+
+        self.t.agent("code-reviewer")
+        self.assertEqual(canonical.generated(self.t.root, MAPPING), canonical.generated(self.t.root, MAPPING))
+        self.assertEqual(sorted(canonical.generated(self.t.root, MAPPING)),
+                         ["agents/code-reviewer.md", "skills/other/SKILL.md"])
+
+    def test_mapping_missing_a_placeholder_refused(self):
+        from sdlc_engine import canonical
+
+        broken = json.loads(json.dumps(MAPPING))
+        del broken["placeholders"]["args"]
+        with self.assertRaises(canonical.RenderError) as cm:
+            canonical.generated(self.t.root, broken)
+        self.assertIn("`args`", str(cm.exception))
+        self.assertIn("Procedure:", str(cm.exception))
+
+    def test_invalid_tree_refused(self):
+        from sdlc_engine import canonical
+
+        self.t.skill("intent", SKILL.format(id="intent", other="other") + "$ARGUMENTS\n")
+        with self.assertRaises(canonical.RenderError) as cm:
+            canonical.generated(self.t.root, MAPPING)
+        self.assertIn("forbidden harness token", str(cm.exception))
+
+
+PORTABLE = sorted([
+    "intent", "spec", "plan", "implement", "review", "pr", "parallel", "status",
+    "fix", "triage", "incident", "postmortem", "learn", "retro", "release", "deploy", "security-check", "adr",
+    "init", "onboard", "help-me",
+    "policy-brand", "policy-compliance", "policy-security", "policy-ux",
+])
+ADAPTER_SIDE = ["configure", "setup", "using-zouj-ai-sdlc"]
+SCOPES = {  # spec R-6
+    "read-only": ["code-reviewer", "security-reviewer", "verifier"],
+    "artifact-writer": ["architect", "diagnostician", "planner", "product-analyst"],
+    "docs-writer": ["docs-writer", "incident-responder", "release-manager"],
+    "test-writer": ["test-engineer"],
+    "implementer": ["implementer"],
+}
+
+
+def first_difference(want, got):
+    for n, (a, b) in enumerate(zip(want.split(b"\n"), got.split(b"\n")), start=1):
+        if a != b:
+            return f"line {n}: committed {a!r}, generated {b!r}"
+    return f"lengths differ: committed {len(want)} bytes, generated {len(got)}"
+
+
+class ClaudeTree(unittest.TestCase):
+    """The repository's own canonical tree generates Claude Code's skills/ and agents/ byte for byte (spec R-9)."""
+
+    def setUp(self):
+        from sdlc_engine import canonical
+
+        self.canonical = canonical
+        self.mapping = canonical.load_mapping(ROOT)
+
+    def test_tree_validates(self):
+        self.assertEqual([str(p) for p in self.canonical.validate(ROOT)], [])
+        self.assertEqual([s.id for s in self.canonical.load_skills(ROOT)], PORTABLE)
+        self.assertEqual(len(self.canonical.load_agents(ROOT)), 12)
+        self.assertEqual(sorted(self.mapping.get("adapter_skills") or []), ADAPTER_SIDE)
+
+    def test_generated_equals_committed(self):
+        gen = self.canonical.generated(ROOT, self.mapping)
+        for path, data in gen.items():
+            with self.subTest(path):
+                committed = (ROOT / path).read_bytes()
+                self.assertTrue(committed == data, f"{path}: {first_difference(committed, data)}; edit canonical/, "
+                                                   "then run `make canonical`")
+        skills = sorted(p.parent.name for p in (ROOT / "skills").glob("*/SKILL.md"))
+        self.assertEqual(skills, sorted(PORTABLE + ADAPTER_SIDE))
+        strays = [p.relative_to(ROOT).as_posix() for p in (ROOT / "skills").rglob("*") if p.is_file()
+                  and p.relative_to(ROOT).as_posix() not in gen and p.relative_to(ROOT).parts[1] not in ADAPTER_SIDE]
+        self.assertEqual(strays, [], "R3-6: every file under skills/ is generated or adapter-side")
+        agents = sorted(p.name for p in (ROOT / "agents").iterdir())
+        self.assertEqual(agents, sorted(p.split("/")[-1] for p in gen if p.startswith("agents/")))
+        self.assertEqual(len([p for p in gen if p.startswith("skills/")]), 25)
+
+    def test_scopes_match_spec(self):
+        got = {}
+        for a in self.canonical.load_agents(ROOT):
+            got.setdefault(a.contract["scope"], []).append(a.id)
+        self.assertEqual({k: sorted(v) for k, v in got.items()}, SCOPES)
+
+
+class Script(unittest.TestCase):
+    """`scripts/canonical.py` (`make canonical`): --check, --write, --validate on a copy of the tree (spec R-10)."""
+
+    def setUp(self):
+        import shutil
+
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name).resolve()
+        for d in ("canonical", "skills", "agents"):
+            shutil.copytree(ROOT / d, self.root / d)
+
+    def run_script(self, *args):
+        import subprocess
+
+        return subprocess.run([sys.executable, str(ROOT / "scripts" / "canonical.py"), *args, "--root", str(self.root)],
+                              capture_output=True, text=True, timeout=60)
+
+    def snapshot(self):
+        return {str(p.relative_to(self.root)): p.read_bytes() for p in sorted(self.root.rglob("*")) if p.is_file()}
+
+    def assertDrift(self, needle):
+        r = self.run_script("--check")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn(needle, r.stdout + r.stderr)
+        self.assertIn("edit canonical/, then run `make canonical`", r.stdout + r.stderr)
+
+    def test_check_write_validate(self):
+        r = self.run_script("--check")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        before = self.snapshot()
+        plan = self.root / "skills" / "plan" / "SKILL.md"
+        plan.write_bytes(plan.read_bytes() + b"hand edit\n")
+        self.assertDrift("skills/plan/SKILL.md")
+        r = self.run_script("--write")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("skills/plan/SKILL.md", r.stdout)
+        self.assertEqual(self.snapshot(), before)
+        r = self.run_script("--write")
+        self.assertEqual((r.returncode, self.snapshot()), (0, before))
+        self.assertIn("nothing to write", r.stdout)
+
+    def test_missing_and_stray(self):
+        (self.root / "agents" / "verifier.md").unlink()
+        self.assertDrift("agents/verifier.md")
+        self.assertEqual(self.run_script("--write").returncode, 0)
+        (self.root / "agents" / "rogue.md").write_text("---\nname: rogue\n---\n")
+        self.assertDrift("agents/rogue.md")
+        (self.root / "agents" / "rogue.md").unlink()
+        (self.root / "skills" / "rogue").mkdir()
+        (self.root / "skills" / "rogue" / "SKILL.md").write_text("x")
+        self.assertDrift("skills/rogue/SKILL.md")
+        r = self.run_script("--write")
+        self.assertTrue((self.root / "skills" / "rogue" / "SKILL.md").exists(), "--write never deletes")
+        self.assertIn("stray", r.stdout + r.stderr)
+
+    def test_validate(self):
+        r = self.run_script("--validate")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        src = self.root / "canonical" / "skills" / "plan" / "SKILL.md"
+        src.write_text(src.read_text() + "$ARGUMENTS\n")
+        before = self.snapshot()
+        for flag in ("--validate", "--check", "--write"):
+            with self.subTest(flag):
+                r = self.run_script(flag)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn("forbidden harness token", r.stdout + r.stderr)
+                self.assertNotIn("Traceback", r.stderr)
+                self.assertEqual(self.snapshot(), before)
+
+    def test_make_target(self):
+        text = (ROOT / "Makefile").read_text()
+        self.assertRegex(text, r"(?m)^canonical: ## .+")
+        self.assertIn("scripts/canonical.py --write", text)
+
+
+class Boundaries(unittest.TestCase):
+    """Spec R-11 (AC-5): documented, development-time only, and nothing protected changed."""
+
+    def test_documented(self):
+        contributing = (ROOT / "CONTRIBUTING.md").read_text()
+        self.assertIn("canonical/", contributing)
+        self.assertIn("make canonical", contributing)
+        arch = (ROOT / "docs" / "architecture.md").read_text()
+        self.assertIn("canonical.py", arch)
+        self.assertIn("canonical/harnesses/", arch)
+        self.assertIn("0036", (ROOT / "CHANGELOG.md").read_text().split("## [0.6.0]")[0])
+
+    def test_no_runtime_importer(self):
+        """No hook, adapter, guard, core module or CLI path loads the development-time renderer."""
+        lib = ROOT / "lib" / "sdlc_engine"
+        files = [*(ROOT / "hooks").glob("*"), *lib.glob("*.py"), *(lib / "adapters").rglob("*.py"),
+                 *(lib / "core").rglob("*.py"), *(lib / "guards").rglob("*.py"), ROOT / "bin" / "sdlc"]
+        for f in files:
+            if f.name == "canonical.py" or not f.is_file():
+                continue
+            with self.subTest(f.relative_to(ROOT).as_posix()):
+                self.assertNotRegex(f.read_text(errors="replace"),
+                                    r"(?m)^\s*(?:from\s+\S*\s+)?import\s+[^\n]*\bcanonical\b|sdlc_engine\.canonical\b|"
+                                    r"from\s+\.canonical\b")
+
+    def test_command_surface(self):
+        from sdlc_engine import cli
+
+        self.assertEqual(len(cli.COMMANDS), 23)
+        self.assertNotIn("canonical", cli.COMMANDS)
+
+    def test_protected_paths_untouched(self):
+        import subprocess
+
+        r = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--verify", "-q", "main"], capture_output=True)
+        if r.returncode != 0:
+            self.skipTest("not a git checkout with main")
+        paths = ["lib/sdlc_engine/core", "lib/sdlc_engine/guards", "lib/sdlc_engine/adapters", "hooks",
+                 "tests/fixtures/guard-corpus.json", "defaults/protected-paths", "lib/sdlc_engine/resources"]
+        out = subprocess.run(["git", "-C", str(ROOT), "diff", "--name-only", "main", "--", *paths],
+                             capture_output=True, text=True, check=True).stdout
+        self.assertEqual(out, "")
+
+
+class Round2(unittest.TestCase):
+    """0036 review round 1: R3-3 (no injection through contract values) and R3-7 (the mapping holds the keys)."""
+
+    def setUp(self):
+        self.t = Tree(self)
+        self.t.mapping(MAPPING)
+        self.t.skill("other")
+
+    def test_command_pattern_injection_refused(self):
+        cases = {
+            "widening": '["git diff*), Bash, Bash(x"]',
+            "a comma": '["git diff*, Bash"]',
+            "a newline": '["git diff*\\nmodel: opus"]',
+            "a parenthesis": '["git (diff)"]',
+            "a quote": '["git diff \\"x\\""]',
+        }
+        for label, commands in cases.items():
+            with self.subTest(label):
+                path = self.t.agent("code-reviewer", commands=commands)
+                found = problems(self.t.root)
+                self.assertTrue(found, label)
+                self.assertIn("command pattern", str(found[0]))
+                self.assertIn("Procedure:", str(found[0]))
+                self.assertEqual(found[0].path, path)
+
+    def test_list_and_front_values_refused(self):
+        self.t.agent("code-reviewer", inputs='["the diff\\nmodel: opus"]')
+        self.assertIn("control character", " ".join(str(p) for p in problems(self.t.root)))
+        self.t.agent("code-reviewer")
+        self.t.skill("intent", SKILL.format(id="intent", other="other").replace(
+            "arguments: <need", 'arguments: "<need'))
+        found = problems(self.t.root)
+        self.assertEqual(len(found), 1, [str(p) for p in found])
+        self.assertIn("`arguments` can't contain", str(found[0]))
+
+    def test_render_rechecks_front_matter(self):
+        """Defense in depth: a rendered document whose front matter isn't exactly the mapping's keys is refused."""
+        from sdlc_engine import canonical
+
+        self.t.agent("code-reviewer")
+        src = canonical.load_agents(self.t.root)[0]
+        src.contract["commands"] = ["git diff*)\nmodel: opus\ntools: Bash, Bash(x"]
+        with self.assertRaises(canonical.RenderError) as cm:
+            canonical.render_agent(src, MAPPING)
+        self.assertIn("Procedure:", str(cm.exception))
+
+    def test_mapping_holds_the_keys(self):
+        """R3-7: the front-matter keys and their order come from the mapping, not from canonical.py."""
+        from sdlc_engine import canonical
+
+        other = json.loads(json.dumps(MAPPING))
+        other["skill"]["front"] = [["title", "{id}"], ["summary", "{description}"], ["usage", "<{arguments}>"]]
+        other["agent"]["front"] = [["role", "{id}"], ["allowed", "{tools}"], ["about", "{description}"]]
+        self.t.agent("code-reviewer")
+        gen = canonical.generated(self.t.root, other)
+        self.assertTrue(gen["skills/other/SKILL.md"].startswith(
+            b"---\ntitle: other\nsummary: Drafts the thing. Use when asked.\n"
+            b"usage: <<need in plain words | #issue | alert:<metric>>>\n---\n"))
+        self.assertTrue(gen["agents/code-reviewer.md"].startswith(
+            b"---\nrole: code-reviewer\nallowed: Read, Grep, Glob, Bash(git diff*), Bash(gh pr diff *)\n"
+            b"about: Reviews the branch. Comments only.\n---\n"))
+        source = Path(canonical.__file__).read_text()
+        for key in ("argument-hint", '"tools: ', "model: ", '"name: '):
+            self.assertNotIn(key, source)
+        claude = json.loads((ROOT / "canonical" / "harnesses" / "claude-code.json").read_text())
+        self.assertEqual([k for k, _ in claude["skill"]["front"]], ["name", "description", "argument-hint"])
+        self.assertEqual([k for k, _ in claude["agent"]["front"]], ["name", "description", "tools", "model"])
+
+
+class Round3(unittest.TestCase):
+    """0036 review round 2: N-2 to N-5, R3-5 and R3-8 in canonical.py, R3-6 in scripts/canonical.py."""
+
+    def setUp(self):
+        self.t = Tree(self)
+        self.t.mapping(MAPPING)
+        self.t.skill("other")
+
+    def reasons(self):
+        return " | ".join(str(p) for p in problems(self.t.root))
+
+    def test_unicode_line_breaks_refused(self):
+        """N-2: U+0085, U+2028, U+2029 (YAML 1.1 line breaks) and C1 controls, in a pattern or any value."""
+        for ch in ("\\u0085", "\\u2028", "\\u2029", "\\u009b"):
+            with self.subTest(ch):
+                self.t.agent("code-reviewer", commands=f'["git diff*{ch}tools: Bash"]')
+                self.assertIn("command pattern", self.reasons())
+                self.t.agent("code-reviewer", inputs=f'["a{ch}b"]')
+                self.assertIn("control character or line break", self.reasons())
+        self.t.agent("code-reviewer")
+        self.t.skill("intent", SKILL.format(id="intent", other="other").replace("Drafts the", "Drafts\u2028the"))
+        self.assertIn("`description` holds a control character or line break", self.reasons())
+
+    def test_patterns_allow_list(self):
+        """N-2: a command pattern is an allow-listed glob; everyday patterns pass."""
+        self.t.agent("code-reviewer", commands='["git diff*", "gh pr diff *", "make check", "sdlc status", '
+                                               '"git log --oneline*", "npm run test:*", "./bin/x @a=b"]')
+        self.assertEqual(problems(self.t.root), [])
+        for bad in ("git diff;rm", "a|b", "a`b`", "a$(b)", "a&b", "a>b", "a{b}", "a\\\\b", "a\'b"):
+            with self.subTest(bad):
+                self.t.agent("code-reviewer", commands=json.dumps([bad]))
+                self.assertIn("command pattern", self.reasons())
+
+    def test_tools_recheck_exact(self):
+        """N-3: with validation bypassed, a pattern that adds tools without `, ` still fails the render recheck."""
+        from sdlc_engine import canonical
+
+        self.t.agent("code-reviewer")
+        src = canonical.load_agents(self.t.root)[0]
+        for pat in ("a),Bash,Bash(x", "a) ,Bash", "a)\tBash"):
+            with self.subTest(pat):
+                src.contract["commands"] = [pat]
+                with self.assertRaises(canonical.RenderError):
+                    canonical.render_agent(src, MAPPING)
+
+    def test_backslash_in_arguments_refused(self):
+        """N-4: `arguments` is rendered in double quotes, so a backslash (an escape there) is refused too."""
+        self.t.skill("intent", SKILL.format(id="intent", other="other").replace("plain words", "plain\\words"))
+        self.assertIn("`arguments` can't contain", self.reasons())
+
+    def test_single_pass_fill(self):
+        """N-5: a value holding `{tools}` or `{arguments}` stays as written."""
+        from sdlc_engine import canonical
+
+        self.t.agent("code-reviewer", description="Uses {tools} and {id} literally.")
+        self.t.skill("intent", SKILL.format(id="intent", other="other")
+                     .replace("Drafts the thing.", "Mentions {arguments} and {description}.")
+                     .replace("arguments: <need in plain words | #issue | alert:<metric>>\n", ""))
+        gen = canonical.generated(self.t.root, MAPPING)
+        self.assertIn(b"\ndescription: Uses {tools} and {id} literally.\n", gen["agents/code-reviewer.md"])
+        self.assertIn(b"\ndescription: Mentions {arguments} and {description}. Use when asked.\n",
+                      gen["skills/intent/SKILL.md"])
+
+    def test_tokens_any_case_and_across_lines(self):
+        """R3-5: case variants and tokens split over a line break are refused, at the line where they start."""
+        for text in ("a Subagent", "subagent_type", "a sub-agent", "claude code", "Claude\nCode", "Edit\nand Write",
+                     "claude.md", "~/.claude", ".Claude/x", "${ARGUMENTS}", "$arguments", "${claude_plugin_root}",
+                     'run `claude "x"`', "claude -p x", "askuserquestion"):
+            with self.subTest(text):
+                body = SKILL.format(id="intent", other="other") + "\n" + text + "\n"
+                path = self.t.skill("intent", body)
+                found = [p for p in problems(self.t.root) if p.reason == "forbidden harness token"]
+                self.assertEqual(len(found), 1, (text, [str(p) for p in found]))
+                self.assertEqual((found[0].path, found[0].line), (path, body.split("\n").index(text.split("\n")[0]) + 1))
+        for ok in ("with Claude Design", "`claude-release-notes.yml`", "the `claude plugin eval` format", "subagency"):
+            with self.subTest(ok):
+                self.t.skill("intent", SKILL.format(id="intent", other="other") + "\n" + ok + "\n")
+                self.assertEqual(problems(self.t.root), [])
+
+    def test_crlf_named(self):
+        """R3-8: a CRLF source is refused for its line endings, not as having no front matter."""
+        self.t.skill("intent", SKILL.format(id="intent", other="other").replace("\n", "\r\n"))
+        found = problems(self.t.root)
+        self.assertEqual(len(found), 1, [str(p) for p in found])
+        self.assertIn("CRLF", str(found[0]))
+        self.assertNotIn("no front matter", str(found[0]))
+
+    def test_duplicate_key_refused(self):
+        """R3-8: a front-matter key given twice is refused, not silently overridden."""
+        self.t.skill("intent", SKILL.format(id="intent", other="other").replace(
+            "id: intent\n", "id: intent\ndescription: first.\n"))
+        self.assertIn("given twice", self.reasons())
+
+
+class Round3Script(Script):
+    """R3-6: any file under skills/ that isn't generated or in an adapter-side skill folder is a stray."""
+
+    def test_strays_anywhere_under_skills(self):
+        for rel in ("skills/intent/notes.md", "skills/stray.txt", "skills/rogue/README.md"):
+            with self.subTest(rel):
+                p = self.root / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text("x\n")
+                self.assertDrift(rel)
+                r = self.run_script("--write")
+                self.assertIn("stray", r.stdout + r.stderr)
+                self.assertTrue(p.exists())
+                p.unlink()
+        (self.root / "skills" / "setup" / "notes.md").write_text("adapter side\n")
+        self.assertEqual(self.run_script("--check").returncode, 0)
+
+    def test_parallel_names_no_cli(self):
+        """R3-5: the parallel skill's command line goes through a placeholder, not a literal `claude`."""
+        text = (ROOT / "canonical" / "skills" / "parallel" / "SKILL.md").read_text()
+        self.assertNotIn('claude "', text)
+        self.assertIn("{{sdlc:cli}}", text)
+
+
+if __name__ == "__main__":
+    unittest.main()
