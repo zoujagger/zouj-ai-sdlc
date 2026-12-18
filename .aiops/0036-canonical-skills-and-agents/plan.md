@@ -73,7 +73,7 @@ hand, from each agent's description and body, with the scopes of spec R-6. The b
     - entry-level tampering (a non-ancestor `created_dirs`, a non-bool `created_file`) refused with zero writes and
       reported `modified`.
   - Covers: AC-1, AC-5
-- [ ] **S2**: Add the canonical skill loader and validator: front matter (R-4), forbidden tokens (R-5) and
+- [x] **S2**: Add the canonical skill loader and validator: front matter (R-4), forbidden tokens (R-5) and
   placeholders (R-7)
   - Files: `lib/sdlc_engine/canonical.py` (create); `tests/test_canonical.py` (create)
   - Test first: `tests/test_canonical.py::SkillValidation` fails, because the module doesn't exist. It covers:
