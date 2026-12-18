@@ -200,7 +200,7 @@ recorded in the commit message.
   - **Test first:** the file runs red against S4's tree only if a behavior is missing. Its first run is recorded. A
     case that passes at once is proof, not red, and the commit says so.
   - Covers: AC-3
-- [ ] **S6**: Docs and compatibility.
+- [x] **S6**: Docs and compatibility.
   - **Docs:**
     - `CHANGELOG.md`: an Unreleased Added entry for 0037, and the S1 LOWs under Changed.
     - `docs/architecture.md`:

@@ -168,6 +168,20 @@ repeatable, and `--dry-run` previews changes without writing. Unbind removes onl
 Only Claude has native synchronous blocking, and only when its plugin hooks are installed and enabled. Codex,
 Gemini, and OpenCode guidance is advisory; it does not block tool execution.
 
+In a repo with `.aiops/`, bind also copies the engine's skills (and, for Claude, its agents) into the harness's own
+folders, as plain files named `sdlc-<id>` and recorded in `.aiops/install-state.json`:
+
+| Harness | Skills | Agents | Templates they reference |
+|---|---|---|---|
+| `claude` | `.claude/skills/sdlc-<id>/SKILL.md`, invoked as `/sdlc-<id>` | `.claude/agents/sdlc-<id>.md` | `.claude/sdlc-assets/` |
+| `codex`, `opencode` (shared) | `.agents/skills/sdlc-<id>/SKILL.md` | none | `.agents/sdlc-assets/` |
+| `gemini` | guidance only (`GEMINI.md`) | none | none |
+
+Your own files there are never touched: a file you edited is kept on unbind, and a path holding content the engine
+didn't write is refused. If the plugin is enabled in the same repo, each skill appears twice (`/zouj-ai-sdlc:<id>`
+and `/sdlc-<id>`), and `bind claude` says so. Keep both, or run `sdlc unbind claude`. The `.claude/` folder is yours,
+so the agent can't bind `claude` for you: it prints the command to run in your own terminal.
+
 **Just looking?** Try it in a throwaway repo:
 `mkdir /tmp/sdlc-try && cd /tmp/sdlc-try && git init -q && git commit -q --allow-empty -m init`, start `claude` there
 and type `/zouj-ai-sdlc:setup solo`. Commit the scaffold with the command the reply gives

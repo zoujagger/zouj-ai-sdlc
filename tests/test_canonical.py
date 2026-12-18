@@ -505,6 +505,45 @@ class Boundaries(unittest.TestCase):
                              capture_output=True, text=True, check=True).stdout
         self.assertEqual(out, "")
 
+    def test_projection_docs(self):
+        """0037 S6: the docs name the projection targets and the packaged copy."""
+        docs = {n: (ROOT / n).read_text() for n in ("README.md", "CHANGELOG.md", "CONTRIBUTING.md",
+                                                     "docs/architecture.md")}
+        for name in ("README.md", "CHANGELOG.md", "docs/architecture.md"):
+            with self.subTest(name):
+                self.assertIn(".agents/skills/sdlc-", docs[name])
+                self.assertIn(".claude/skills/sdlc-", docs[name])
+        self.assertIn("appears twice", docs["README.md"])
+        self.assertIn("resources/canonical/", docs["CONTRIBUTING.md"])
+        self.assertIn("resources/canonical/", docs["docs/architecture.md"])
+        self.assertIn("Left open by 0037", docs["docs/architecture.md"])
+        self.assertIn("0037 —", docs["CHANGELOG.md"])
+
+    def test_resources_only_canonical_added(self):
+        """0037 R-1: under resources/, the branch only adds files in canonical/."""
+        import subprocess
+
+        r = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--verify", "-q", "main"], capture_output=True)
+        if r.returncode != 0:
+            self.skipTest("not a git checkout with main")
+        rows = subprocess.run(["git", "-C", str(ROOT), "diff", "--name-status", "--no-renames", "main...HEAD", "--",
+                               "lib/sdlc_engine/resources"], capture_output=True, text=True, check=True).stdout
+        bad = [ln for ln in rows.splitlines()
+               if not (ln.startswith("A\t") and ln.split("\t", 1)[1].startswith("lib/sdlc_engine/resources/canonical/"))]
+        self.assertEqual(bad, [])
+
+    def test_hook_cold_start_skips_renderer(self):
+        """0037: the hook paths (the adapter, the gate guard, the CLI module) never load the renderer."""
+        import subprocess
+        import sys
+
+        code = ("import sys; from sdlc_engine.adapters import claude_code; from sdlc_engine import cli, guards; "
+                "bad = [m for m in ('sdlc_engine.canonical', 'sdlc_engine.projections') if m in sys.modules]; "
+                "assert not bad, bad")
+        r = subprocess.run([sys.executable, "-I", "-c", f"import sys; sys.path.insert(0, {str(ROOT / 'lib')!r}); "
+                            + code], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
 
 class Round2(unittest.TestCase):
     """0036 review round 1: R3-3 (no injection through contract values) and R3-7 (the mapping holds the keys)."""

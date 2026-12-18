@@ -31,10 +31,11 @@ lib/sdlc_engine/
                  spliced into the text, whole `sdlc-*` TOML tables by line, `sdlc-*` symlinks and files; each recorded
                  in install-state's `projections` ledger, which `bind`, `unbind`, `upgrade` and `repair` act on
   bindings.py    0033's v1 region parser and renderer (`bind_text`, `unbind_text`), the guidance targets
-  canonical.py   development-time only (0036, ADR 0009): loads and validates `canonical/skills/` and the
-                 `canonical/agents/` role contracts (`schemas/agent.json`), renders them through
-                 `canonical/harnesses/<harness>.json` into Claude Code's `skills/` and `agents/`
-                 (`scripts/canonical.py`, `make canonical`); no hook or `sdlc` command imports it
+  canonical.py   (0036, ADR 0009) loads and validates `canonical/skills/` and the `canonical/agents/` role contracts
+                 (`schemas/agent.json`), renders them through `canonical/harnesses/<harness>.json`: at development
+                 time into Claude Code's `skills/` and `agents/` (`scripts/canonical.py`, `make canonical`), and since
+                 0037 at run time for `sdlc bind`, from the package's `resources/canonical/` (`render_projection`);
+                 only projections.py imports it, never a hook
   stacks.py      stack detection for the Makefile contract (reads top-level marker files only; runs nothing)
   setup.py       guided setup: preflight, plan, profiles, human steps; set_first_profile() for the typed setup command
   migrations.py  migrations upgrade lists (legacy-approvals: human-only)
@@ -183,6 +184,16 @@ flowchart LR
   (`read-only` never writes; only `implementer` runs any command). `setup`, `using-zouj-ai-sdlc` and `configure`
   describe Claude-only mechanics and stay hand-maintained. 0037–0040 render the same sources for other harnesses and
   place them through the projection engine as `sdlc-<id>`.
+- **Projection mappings** (0037). A mapping with a `bind` list renders the sources for a consumer repo, not for the
+  plugin: `claude-project.json` (bound by `claude`) into `.claude/skills/sdlc-<id>/SKILL.md` and
+  `.claude/agents/sdlc-<id>.md`, `agents.json` (bound by `codex` and `opencode`, one rendering, so the files are
+  co-owned) into `.agents/skills/sdlc-<id>/SKILL.md` with neutral wording and no agents. A projection has no plugin
+  root, so `{{sdlc:plugin-root}}/templates/…` becomes a copied asset under `.claude/sdlc-assets/` or
+  `.agents/sdlc-assets/`, and `docs/…` the public repository at the release tag. `desired(harness)` returns them as
+  `file` projections after the guidance region, so 0035's ledger rules (co-ownership, kept edits, refused unrecorded
+  content) apply unchanged. The engine reads the sources from the plugin root's `canonical/`, else from
+  `lib/sdlc_engine/resources/canonical/`, a byte copy `make canonical` keeps and a test pins; at run time a contract
+  is parsed without `schemas/agent.json`, which isn't packaged.
 - **Core scaffold, opt-in parts.** `defaults/scaffold-parts` assigns every scaffold file to one part. `core` (the gates,
   the lock, the CI audit) is always installed and holds every file the security model relies on; nothing in it runs on
   a schedule or reads a secret. Install-state records the opt-in parts, and the lifecycle commands never add one.
@@ -549,7 +560,16 @@ in the "Git commands" entry and the entries below it.
     not reachable in 0036, which projects nothing new).
   - The canonical sources still name the engine's own mechanics in words a harness may not share: the Stop hook,
     "Plan mode", permission prompts, and `claude plugin eval` (a maintainer tool, in `learn`). None is in the forbidden
-    list; 0037–0040 decide whether they need a placeholder.
+    list; 0037 deferred them (next entry).
+  - Closed by 0037 S1, the round-3 review's three LOWs: a symlinked stray under `skills/` or `agents/` is reported,
+    wide command patterns (all wildcards, `env`, `xargs`, an interpreter without a script path) are refused for
+    every scope but `implementer`, and `: ` is refused in a command pattern.
+- **Left open by 0037** (for 0038–0040):
+  - The prose terms above stay in the `.agents/skills/sdlc-<id>/` projections: "the Stop hook", "Plan mode",
+    permission prompts, `claude plugin eval`, and the profile typed "as their whole prompt" (`init`, `onboard`), a
+    Claude Code mechanic.
+  - The agent's `bind` refusal lists every refused path, about 40 lines for `claude`.
+  - `gemini` gets no skill projection until 0038 chooses between `.agents/skills/` and `.gemini/skills/`.
 - **Left open by 0035** (for a later intent), in the projection engine, none of them a write the ledger checks allow:
   - `sdlc bind` builds install-state from the scaffold (as `repair` and `upgrade` do) when `.aiops/` exists without
     it, and says nothing about it; the new file shows in the diff, with an `"adopted": true` marker that stays.

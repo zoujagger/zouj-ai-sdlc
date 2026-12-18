@@ -20,7 +20,12 @@ Every skill and agent edit goes through `canonical/`, followed by `make canonica
 - `skills/` and `agents/` are generated from them. Never edit them by hand: `make check` fails on any drift and names
   the file. `skills/setup`, `skills/using-zouj-ai-sdlc` and `skills/configure` are the exceptions: Claude-only, they
   are edited in place.
-- `python3 scripts/canonical.py --check` lists drift; `--validate` checks the sources alone.
+- `canonical/harnesses/claude-project.json` and `agents.json` (0037) render the same sources as the files `sdlc bind`
+  projects into a consumer repo (`.claude/skills/sdlc-<id>/`, `.agents/skills/sdlc-<id>/`).
+- `make canonical` also refreshes `lib/sdlc_engine/resources/canonical/`, the byte copy the installed engine reads;
+  commit it with the change.
+- `python3 scripts/canonical.py --check` lists drift (the package copy included); `--validate` checks the sources
+  alone.
 
 ## Checks
 - `make check`: bash syntax, shellcheck and ruff (if installed), JSON validity, byte-compile, and the unit and hook tests.
