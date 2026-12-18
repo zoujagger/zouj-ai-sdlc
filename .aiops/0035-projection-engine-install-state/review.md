@@ -96,6 +96,38 @@ harness, path and names, not the extra owner fields that `remove()` and each kin
 4. Record L-1, L-3 and the check-then-write gap in plan.md's Deviation log or the Known gaps of
    `docs/architecture.md`. Keep ADR 0008 and the threat-model row accurate.
 
+### Fixes after round 2 (awaiting a fresh-context round-3 review)
+**Round 2's verdict and score stand until a new review pass.** That pass must come from a fresh-context reviewer: the
+implementing session wrote these fixes.
+
+- **`d9ef954` `test(0035): add round-2 ledger metadata tamper tests`** (tests only; red before the fix: 35 failures and
+  2 errors, plus 6 for the guidance-entry case added before its fix):
+  - `tests/test_projections.py::LedgerMetadataTamper`: 19 tampered owners (bad `seps`, `created_dirs`,
+    `created_parents`, `empty_inner` and `created_file`, and non-dict entries and owners), each refused by `remove()`
+    with zero writes and reported `modified` by `status()`;
+  - `test_valid_metadata_still_removes`: the engine's own metadata still round-trips;
+  - `test_toml_delete_postcondition`;
+  - `::LedgerMalformedCli`: no traceback in `list-installed`, `unbind`, `bind`, `repair` or `upgrade`, and
+    install-state bytes unchanged; the round-2 `seps` reproduction refused through `sdlc unbind`.
+- **`5d8976a` `fix(0035): validate ledger removal metadata and non-dict entries`:**
+  - R2-1 and R2-3: `projections._validate_owner` checks every removal field, and `TomlKind.delete` gets a
+    postcondition (only owned spans and newline separators are removed);
+  - R2-2: each `created_dirs` item must be a plain relative path and a proper ancestor of the entry's path, which the
+    parent walk has already checked for links;
+  - R2-4: non-dict entries and owners are refused in `validate_ledger`, `_owners`, `adopt_regions` and
+    `lifecycle._desired_projections`, with a reason and a procedure;
+  - the carried-over LOWs, and a `projections` value that isn't an object (read as an empty ledger, which only
+    narrows), are recorded under "Left open by 0035" in `docs/architecture.md`'s Known gaps; the threat-model row
+    describes the checks;
+  - plan.md's Deviation log has the round-2 row.
+- **Verification at `5d8976a`:**
+  - `make check`: 1,119 tests OK, exit 0;
+  - `bin/sdlc validate --all --ci --base main`: 34 intents, 0 errors;
+  - `ruff check` clean, and `projections.py` and `lifecycle.py` parse as Python 3.9;
+  - `git diff --name-only main` names nothing under `core/`, `guards/`, `resources/`, the corpus or
+    `defaults/protected-paths`;
+  - the reviewer's three CLI reproductions now exit 1 with nothing written.
+
 ---
 
 # Round 1 (history)
