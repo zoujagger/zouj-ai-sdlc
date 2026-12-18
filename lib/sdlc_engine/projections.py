@@ -351,6 +351,60 @@ def _owner_state(root, path, kind, owner):
     return _impl(kind).state(Path(root), path, owner)
 
 
+LEDGER_FIX = ("remove that entry from .aiops/install-state.json by hand (a human edit, reviewed like any "
+              "install-state change), then run the command again")
+
+
+def validate_entry(root, path, entry):
+    """Refuse (ProjectionRefused) a recorded ledger entry the engine would never have written, before anything reads
+    or deletes it (review round 1, H-1): a known kind and harnesses, a plain relative path inside the root, no
+    symlink on a parent directory, and the `sdlc-` rule on its recorded names (an md-region: a guidance target)."""
+    if not isinstance(entry, dict) or entry.get("kind") not in KINDS:
+        _refuse(path, "install-state records an unknown projection kind", LEDGER_FIX)
+    owners = entry.get("owners")
+    if not isinstance(owners, dict) or any(h not in SUPPORTED or not isinstance(o, dict) for h, o in owners.items()):
+        _refuse(path, "install-state records an unknown harness or a malformed owner", LEDGER_FIX)
+    try:
+        parts = _parts(path)
+    except ProjectionRefused:
+        _refuse(path, "install-state records a path outside the repository root", LEDGER_FIX)
+    p = Path(root)
+    for part in parts[:-1]:
+        p = p / part
+        if p.is_symlink():
+            _refuse(path, f"`{p.relative_to(root)}` on its recorded path is a symlink", LEDGER_FIX)
+    kind = entry["kind"]
+    if kind == "md-region":
+        if path not in guidance_targets():
+            _refuse(path, "install-state records a guidance region outside the guidance files", LEDGER_FIX)
+    elif kind in ("file", "symlink"):
+        if not any(part.startswith(PREFIX) for part in parts):
+            _refuse(path, f"install-state records a path with no `{PREFIX}` component", LEDGER_FIX)
+    else:
+        for owner in owners.values():
+            names = owner.get("names")
+            if not isinstance(names, list) or not names:
+                _refuse(path, "install-state records no owned names", LEDGER_FIX)
+            for name in names:
+                if kind == "json-keys":
+                    ok = isinstance(name, list) and name and all(isinstance(k, str) and k for k in name)
+                    last = name[-1] if ok else ""
+                else:
+                    ok = isinstance(name, str) and TOML_HEADER_RE.match(name) is not None
+                    last = name.rsplit(".", 1)[-1] if ok else ""
+                if not ok or not last.startswith(PREFIX):
+                    _refuse(path, f"install-state records the name {name!r} without the `{PREFIX}` prefix",
+                            LEDGER_FIX)
+
+
+def validate_ledger(root, ledger, harness=None):
+    """validate_entry for every recorded entry (only those harness owns, when given)."""
+    for path in sorted(ledger):
+        entry = ledger[path]
+        if harness is None or harness in ((entry or {}).get("owners") or {}):
+            validate_entry(root, path, entry)
+
+
 def status(root, ledger, desired=None):
     """[(path, kind, harness, status)] for every recorded owner, sorted: current, stale (on disk as recorded, but the
     running plugin's projection in `desired` differs), modified (changed since recorded) or missing."""
@@ -359,6 +413,14 @@ def status(root, ledger, desired=None):
     rows = []
     for path in sorted(ledger):
         entry = ledger[path]
+        try:
+            validate_entry(root, path, entry)
+        except ProjectionRefused:  # never read: reported as modified, so upgrade and repair never touch it
+            owners = (entry or {}).get("owners") if isinstance(entry, dict) else None
+            kind = entry.get("kind") if isinstance(entry, dict) else None
+            for harness in sorted(owners if isinstance(owners, dict) else {"?": None}):
+                rows.append((path, str(kind), harness, "modified"))
+            continue
         for harness in sorted(entry.get("owners") or {}):
             state = _owner_state(root, path, entry["kind"], {**entry["owners"][harness], "_harness": harness})
             spec = want.get((path, harness))
@@ -385,6 +447,7 @@ def remove(root, harness, ledger, save, paths=None):
     if edited (the region is the engine's by contract); any other kind that was modified is kept, listed and left
     recorded. A missing one is dropped from the ledger. save(ledger) runs after each target."""
     root, removed, kept, dirs = Path(root), [], [], set()
+    validate_ledger(root, {p: e for p, e in ledger.items() if paths is None or p in paths}, harness)  # H-1: first
     for path in sorted(ledger):
         if paths is not None and path not in paths:
             continue
@@ -1352,6 +1415,7 @@ def run_unbind(root, harness, out, err):
         p = root / rel
         if p.is_file() and not p.is_symlink():
             MdKind().region(rel, _read_text(p))
+    validate_ledger(root, led.ledger, harness)  # before any write, the adoption save included (H-1)
     paths = sorted(p for p, e in led.ledger.items() if harness in (e.get("owners") or {}))
     blocked = _blocked(root, paths)
     if blocked:
