@@ -14,6 +14,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
     `name` and `description` only, neutral wording) and three templates under `.agents/sdlc-assets/`, co-owned, so
     unbinding one keeps them for the other. They get no agent files. `gemini` stays guidance-only (`GEMINI.md`).
   - The `onboard` examples link to the public repository at the release tag.
+  - `upgrade` refreshes the projected files after a release, those codex and opencode share included, and
+    `upgrade` and `repair` add the files of a harness bound under 0.6.x (`+ project …`); a path holding content the
+    engine didn't write is named and left alone.
   - Without `.aiops/`, bind writes the guidance only and says to run `sdlc init`. With the plugin also enabled,
     `bind claude` notes that each skill appears twice and goes on. Run by the agent, `bind claude` is refused
     (`.claude/` is human-owned) with the human's command.

@@ -181,6 +181,9 @@ Your own files there are never touched: a file you edited is kept on unbind, and
 didn't write is refused. If the plugin is enabled in the same repo, each skill appears twice (`/zouj-ai-sdlc:<id>`
 and `/sdlc-<id>`), and `bind claude` says so. Keep both, or run `sdlc unbind claude`. The `.claude/` folder is yours,
 so the agent can't bind `claude` for you: it prints the command to run in your own terminal.
+After a plugin update, `sdlc upgrade` refreshes the projected files and adds any new ones (`--dry-run` lists them).
+Codex and OpenCode have no user-only skills, so their agents may start any projected skill (`sdlc-deploy` and
+`sdlc-release` included) on their own, and no hook guards them there.
 
 **Just looking?** Try it in a throwaway repo:
 `mkdir /tmp/sdlc-try && cd /tmp/sdlc-try && git init -q && git commit -q --allow-empty -m init`, start `claude` there

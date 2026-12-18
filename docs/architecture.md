@@ -570,6 +570,10 @@ in the "Git commands" entry and the entries below it.
     Claude Code mechanic.
   - The agent's `bind` refusal lists every refused path, about 40 lines for `claude`.
   - `gemini` gets no skill projection until 0038 chooses between `.agents/skills/` and `.gemini/skills/`.
+  - A projected file a release no longer wants (a removed skill) stays on disk and recorded, reported `current`;
+    `unbind` removes it. Since review round 1, `upgrade` and `repair` add the ones a bound harness lacks.
+  - `agents.json` has no invocation control, so the user-only skills (`deploy`, `release`, …) may be started by the
+    codex or opencode agent itself, with no hook to guard them there.
 - **Left open by 0035** (for a later intent), in the projection engine, none of them a write the ledger checks allow:
   - `sdlc bind` builds install-state from the scaffold (as `repair` and `upgrade` do) when `.aiops/` exists without
     it, and says nothing about it; the new file shows in the diff, with an `"adopted": true` marker that stays.
