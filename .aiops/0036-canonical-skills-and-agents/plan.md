@@ -132,7 +132,7 @@ hand, from each agent's description and body, with the scopes of spec R-6. The b
       nothing;
     - `--validate` exits 1 on an invalid source.
   - Covers: AC-4, AC-5
-- [ ] **S7**: Document the canonical layout and pin the compatibility boundaries (R-11)
+- [x] **S7**: Document the canonical layout and pin the compatibility boundaries (R-11)
   - Files (modify):
     - `CONTRIBUTING.md`: every skill and agent edit goes through `canonical/`, then `make canonical`;
     - `CHANGELOG.md`: the Unreleased entries;
@@ -182,3 +182,4 @@ hand, from each agent's description and body, with the scopes of spec R-6. The b
 |---|---|---|---|---|
 | 2026-12-18 | S2 (plan time) | Spec Data model says canonical front matter is parsed "the way the engine parses artifacts (`artifacts.parse`)". `canonical.py` reuses `artifacts.FM_RE` to find the block, but reads each value verbatim. | `artifacts.parse` drops a ` #…` suffix as a comment and strips quotes, which would cut `arguments` such as `<need in plain words \| #issue \| alert:<metric>>` and break byte identity (R-9). | plan |
 | 2026-12-18 | S1 | Besides `created_file`/`created_dirs`, JSON's `created_parents` and `empty_inner` also move to the entry (`FACTS`), and a TOML table's recorded separator is removed with the table wherever it sits, not only when it is last. | The red run showed both orders still failing on an existing file: the creator's `"mcp": {}` parent stayed when it unbound first, and a blank line stayed before the other table. Both describe the target, as R-1 says of the other two. Left as is: the directories a projection creates are recorded on the target written first, so two harnesses that each own a different file in one new directory leave it behind (not reachable in 0036; S7 names it in the Known gaps). | S1 commit |
+| 2026-12-18 | S7 | No 0035 LOW-5 line existed in `docs/architecture.md`'s Known gaps (LOW-5 was recorded only in 0035's review.md), so none was closed there; the CHANGELOG's Changed entry records the fix, and a new "Left open by 0036" entry names S1's remaining directory case and the engine-mechanics wording left in the canonical sources. `Boundaries::test_no_runtime_importer` matches imports, not the word `canonical`, which `shell.py` and `adapters/claude_code.py` use in prose. | The plan assumed a Known-gaps line; the first run of the importer test flagged two comments. | S7 commit |

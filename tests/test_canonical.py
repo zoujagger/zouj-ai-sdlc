@@ -452,5 +452,49 @@ class Script(unittest.TestCase):
         self.assertIn("scripts/canonical.py --write", text)
 
 
+class Boundaries(unittest.TestCase):
+    """Spec R-11 (AC-5): documented, development-time only, and nothing protected changed."""
+
+    def test_documented(self):
+        contributing = (ROOT / "CONTRIBUTING.md").read_text()
+        self.assertIn("canonical/", contributing)
+        self.assertIn("make canonical", contributing)
+        arch = (ROOT / "docs" / "architecture.md").read_text()
+        self.assertIn("canonical.py", arch)
+        self.assertIn("canonical/harnesses/", arch)
+        self.assertIn("0036", (ROOT / "CHANGELOG.md").read_text().split("## [0.6.0]")[0])
+
+    def test_no_runtime_importer(self):
+        """No hook, adapter, guard, core module or CLI path loads the development-time renderer."""
+        lib = ROOT / "lib" / "sdlc_engine"
+        files = [*(ROOT / "hooks").glob("*"), *lib.glob("*.py"), *(lib / "adapters").rglob("*.py"),
+                 *(lib / "core").rglob("*.py"), *(lib / "guards").rglob("*.py"), ROOT / "bin" / "sdlc"]
+        for f in files:
+            if f.name == "canonical.py" or not f.is_file():
+                continue
+            with self.subTest(f.relative_to(ROOT).as_posix()):
+                self.assertNotRegex(f.read_text(errors="replace"),
+                                    r"(?m)^\s*(?:from\s+\S*\s+)?import\s+[^\n]*\bcanonical\b|sdlc_engine\.canonical\b|"
+                                    r"from\s+\.canonical\b")
+
+    def test_command_surface(self):
+        from sdlc_engine import cli
+
+        self.assertEqual(len(cli.COMMANDS), 23)
+        self.assertNotIn("canonical", cli.COMMANDS)
+
+    def test_protected_paths_untouched(self):
+        import subprocess
+
+        r = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--verify", "-q", "main"], capture_output=True)
+        if r.returncode != 0:
+            self.skipTest("not a git checkout with main")
+        paths = ["lib/sdlc_engine/core", "lib/sdlc_engine/guards", "lib/sdlc_engine/adapters", "hooks",
+                 "tests/fixtures/guard-corpus.json", "defaults/protected-paths", "lib/sdlc_engine/resources"]
+        out = subprocess.run(["git", "-C", str(ROOT), "diff", "--name-only", "main", "--", *paths],
+                             capture_output=True, text=True, check=True).stdout
+        self.assertEqual(out, "")
+
+
 if __name__ == "__main__":
     unittest.main()

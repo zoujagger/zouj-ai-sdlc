@@ -6,6 +6,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 ## [Unreleased]
 
 ### Added
+- **0036 — Canonical, harness-neutral skills and agent role contracts**
+  ([ADR 0009](docs/adr/0009-canonical-sources-and-harness-mappings.md)):
+  - 25 portable skills move to `canonical/skills/<id>/SKILL.md` with neutral front matter (`id`, `description`,
+    `arguments`, `invocation`) and `{{sdlc:…}}` placeholders where Claude syntax was.
+  - Each of the 12 agents gets a role contract in `canonical/agents/<id>.md` (mission, inputs, outputs, a permission
+    scope, capabilities, command patterns, skills), validated by `schemas/agent.json`.
+  - `skills/` and `agents/` are generated from them with `canonical/harnesses/claude-code.json` (`make canonical`,
+    `scripts/canonical.py`), byte-identical to 0.6.0's, and `make check` fails on drift. Nothing changes for Claude
+    Code users; no command is added (still 23), and no hook loads the renderer.
 - **0035 — Projection engine and install-state ledger** ([ADR 0008](docs/adr/0008-projection-ledger-in-install-state.md)).
   `.aiops/install-state.json` moves to schema 2 with a `projections` ledger of the content the engine manages in
   files users may also edit: v1 Markdown regions (0033's parser, CRLF preserved), `sdlc-*` JSON keys spliced into the
@@ -16,6 +25,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
   or option (still 23); `uninstall`, `core/`, `guards/` and the 911-decision corpus are unchanged.
 
 ### Changed
+- **0036 S1 (0035 review LOW-5):** a JSON or TOML file the engine created for several harnesses is restored byte for
+  byte whichever order they unbind in. `created_file`, `created_dirs`, `created_parents` and `empty_inner` now sit on
+  the target's ledger entry; a 0.6.0 ledger's owner-level copies are still read and moved on the next write.
 - Run by the agent, `bind` and `unbind` now follow the same write check as `upgrade` and `repair`: in a read-only
   state (1–3), or for a human-owned or protected target, they refuse and print the human's terminal command.
 

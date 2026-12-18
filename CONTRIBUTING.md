@@ -10,6 +10,18 @@ This repo dogfoods the plugin. Load it with `make dev` (`claude --plugin-dir .`)
 
 Exempt from the flow: typos and docs-only changes (`*.md`, `docs/`).
 
+## Skills and agents
+Every skill and agent edit goes through `canonical/`, followed by `make canonical` (intent 0036,
+[ADR 0009](docs/adr/0009-canonical-sources-and-harness-mappings.md)):
+
+- `canonical/skills/<id>/SKILL.md` and `canonical/agents/<id>.md` are the source, with no harness syntax. Where a
+  harness differs, use a `{{sdlc:…}}` placeholder (`{{sdlc:args}}`, `{{sdlc:command:<id>}}`, …).
+- `canonical/harnesses/claude-code.json` renders them; it is the only place Claude Code's syntax lives.
+- `skills/` and `agents/` are generated from them. Never edit them by hand: `make check` fails on any drift and names
+  the file. `skills/setup`, `skills/using-zouj-ai-sdlc` and `skills/configure` are the exceptions: Claude-only, they
+  are edited in place.
+- `python3 scripts/canonical.py --check` lists drift; `--validate` checks the sources alone.
+
 ## Checks
 - `make check`: bash syntax, shellcheck and ruff (if installed), JSON validity, byte-compile, and the unit and hook tests.
 - `make validate`: `claude plugin validate .`.
