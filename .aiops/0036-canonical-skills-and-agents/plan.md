@@ -1,0 +1,183 @@
+---
+id: 0036
+title: Canonical, harness-neutral skills and agent role contracts
+status: Approved
+spec: ./spec.md
+created: 2026-12-18
+approved-by: zoujagger <ulrichjagger@gmail.com>
+approved-at: 2026-12-18T09:51:00Z
+approved-via: cli
+approved-sha256: 89b98559e92d247b7b35575eca7b14e9ca4870c7b364052288a9ac908e0f1b1a
+---
+
+# Plan: Canonical, harness-neutral skills and agent role contracts
+
+## Approach
+Build bottom-up, test-first. Every step adds its failing test before the code.
+
+1. **S1, the engine fix (0035 LOW-5).** It comes first because it changes the projection ledger that every later
+   projection relies on.
+2. **S2 to S4, `lib/sdlc_engine/canonical.py`, built against small synthetic sources in temporary directories:**
+   - S2: the skill loader, the R-5 forbidden-token scan and the R-7 placeholder parser;
+   - S3: the role contract and `schemas/agent.json`;
+   - S4: the renderer driven by a mapping.
+3. **S5, the real content:** the 25 skills, the 12 contracts and `claude-code.json`. Its proof is the byte-identity
+   test against today's `skills/` and `agents/`, red while `canonical/` is empty.
+4. **S6, the development entry point:** `scripts/canonical.py` and `make canonical`.
+5. **S7, docs and the compatibility checks.**
+
+**S1 design (spec R-1, decided: the entry level).**
+- `_record` (`lib/sdlc_engine/projections.py:331`) writes `created_file` and `created_dirs` on the entry, beside
+  `kind` and `owners`.
+  - They are merged: `created_file` is true if any record says so, and the directories are the union.
+  - Owner-level copies are dropped from the owner when the entry is written. A 0.6.0 ledger is read as before, its
+    owner-level facts lifted to the entry in memory.
+- Each kind's `plan()` reads the facts from the entry first, then from an owner:
+  - `FileKind` and `SymlinkKind`, `:214`;
+  - `JsonKind`, `:731`, reading `created_file` at about `:758`;
+  - `TomlKind`, `:1110`, at about `:1147`.
+- `remove()` (`:489`):
+  - passes `created_file` to `delete()` only when the owner being removed is the last one; with other owners left,
+    the file always stays;
+  - collects the entry's `created_dirs` for `_rmdirs` (`:481`) only then.
+- `validate_entry` (`:359`) and `_validate_owner` (`:404`) apply the same checks to the entry-level keys: a list of
+  proper ancestors of the path, and a strict bool.
+- `status()` (`:452`) passes the entry's facts to `state()`, as it does with the owner's today.
+
+**Reuse.**
+- Front-matter blocks are found with `artifacts.FM_RE` (`lib/sdlc_engine/artifacts.py:10`). The values are read
+  verbatim by `canonical.py`, not by `artifacts.parse`; see the Deviation log.
+- Each refusal follows 0035's style: path, line or key, reason, then `Procedure:`.
+- The agent schema follows `schemas/*.json`'s shape. Only `canonical.py` reads it, so `machine.SCHEMAS`
+  (`lib/sdlc_engine/machine.py:30`) and `resources/` are unchanged.
+
+**Converting the content (S5).** A one-off script in the session scratchpad, not committed, writes the first draft of
+the 25 skills and 12 contracts from today's files:
+- it replaces each harness token with its R-7 placeholder;
+- it maps the front matter: `argument-hint` → `arguments`; `disable-model-invocation` → `invocation: user`;
+  `user-invocable: false` → `invocation: model`; the agents' `tools` → `capabilities` and `commands`, in their order.
+
+The contract fields with no Claude equivalent (`mission`, `inputs`, `outputs`, `scope`, `skills`) are then written by
+hand, from each agent's description and body, with the scopes of spec R-6. The byte-identity test is the proof.
+
+## Steps
+- [ ] **S1**: Keep `created_file`/`created_dirs` on the target's ledger entry, so a shared JSON or TOML target is
+  restored whichever order its owners unbind in (0035 LOW-5)
+  - Files: `lib/sdlc_engine/projections.py` (modify); `tests/test_projections.py` (modify)
+  - Test first: `tests/test_projections.py::SharedTargets` fails on `main`:
+    - both orders of removing `codex` and `gemini` from one `json-keys` file and one `toml-tables` file, each created
+      by the engine under new directories, LF and CRLF;
+    - the same with files that existed before;
+    - `file` and `symlink` controls;
+    - a 0.6.0 ledger with owner-level facts;
+    - entry-level tampering (a non-ancestor `created_dirs`, a non-bool `created_file`) refused with zero writes and
+      reported `modified`.
+  - Covers: AC-1, AC-5
+- [ ] **S2**: Add the canonical skill loader and validator: front matter (R-4), forbidden tokens (R-5) and
+  placeholders (R-7)
+  - Files: `lib/sdlc_engine/canonical.py` (create); `tests/test_canonical.py` (create)
+  - Test first: `tests/test_canonical.py::SkillValidation` fails, because the module doesn't exist. It covers:
+    - a valid synthetic skill loads;
+    - each forbidden token is refused with its line (`$ARGUMENTS`, `/zouj-ai-sdlc:`, `${CLAUDE_PLUGIN_ROOT}`,
+      `CLAUDE_*`, `CLAUDE.md`, `.claude/`, `AskUserQuestion`, `TodoWrite`, `WebFetch`, `WebSearch`, `NotebookEdit`,
+      `Claude Code`, `subagent`, `Edit and Write`);
+    - `Claude Design` and `${{ github.event.* }}` are allowed;
+    - an unknown key, an id that differs from its folder, an `sdlc-` id, an unknown placeholder, a missing or extra
+      argument, and a command naming a missing skill are each refused with the file, the line or key, the reason
+      and `Procedure:`;
+    - values such as `<… | #issue | …>` are kept verbatim.
+  - Covers: AC-2
+- [ ] **S3**: Add the agent role contract, `schemas/agent.json` and the consistency rules (R-6)
+  - Files: `schemas/agent.json` (create); `lib/sdlc_engine/canonical.py` (modify); `tests/test_canonical.py` (modify)
+  - Test first: `tests/test_canonical.py::AgentValidation` fails. It covers:
+    - a valid synthetic contract loads, its lists parsed as JSON;
+    - refused: a missing or unknown key; an unknown scope or capability; `read-only` with `write` or `edit`; a
+      non-implementer with `commands: any`; empty `inputs` or `outputs`; a list that isn't JSON; a skill that doesn't
+      exist; a forbidden token in the body.
+  - Covers: AC-3
+- [ ] **S4**: Add the mapping-driven renderer for skills and agents (R-7, R-8)
+  - Files: `lib/sdlc_engine/canonical.py` (modify); `tests/test_canonical.py` (modify)
+  - Test first: `tests/test_canonical.py::Rendering` fails. With a synthetic mapping and sources, each rendering is
+    exact:
+    - every placeholder;
+    - a skill's key order, with and without `arguments` and each `invocation`;
+    - an agent's `tools` in the contract's order, `Bash(<pattern>)` and `Bash` for `any`, then `model: inherit`;
+    - CRLF bodies kept;
+    - a second render identical to the first;
+    - a mapping missing a placeholder refused.
+  - Covers: AC-4
+- [ ] **S5**: Write the canonical sources and the Claude mapping, generating today's `skills/` and `agents/` byte
+  for byte (R-3, R-6, R-8, R-9)
+  - Files (create):
+    - `canonical/skills/<id>/SKILL.md` for the 25 portable skills;
+    - `canonical/agents/<id>.md` for the 12 agents;
+    - `canonical/harnesses/claude-code.json`;
+    - `tests/test_canonical.py` (modify).
+  - Test first: `tests/test_canonical.py::ClaudeTree` fails while `canonical/` is empty. It checks:
+    - every generated file equals the committed `skills/<id>/SKILL.md` and `agents/<id>.md` byte for byte;
+    - `skills/` holds exactly those 25 plus `setup`, `using-zouj-ai-sdlc` and `configure`, and `agents/` exactly the
+      12;
+    - the whole tree validates (`validate(root) == []`);
+    - the scopes match spec R-6's table.
+  - Covers: AC-2, AC-3, AC-4
+- [ ] **S6**: Add `scripts/canonical.py` (`--check`, `--write`, `--validate`) and `make canonical`; make drift fail
+  `make check` (R-10)
+  - Files: `scripts/canonical.py` (create); `Makefile` (modify: a `canonical` target and its help line);
+    `tests/test_canonical.py` (modify)
+  - Test first: `tests/test_canonical.py::Script` fails. In a temporary copy of the tree:
+    - `--check` exits 0 when in sync;
+    - it exits 1 naming the file and the procedure ("edit `canonical/`, then run `make canonical`") after a hand edit
+      to a generated file, a missing file, or a stray file in `skills/` or `agents/`;
+    - `--write` restores the tree and writes nothing outside the generated paths, and a second `--write` writes
+      nothing;
+    - `--validate` exits 1 on an invalid source.
+  - Covers: AC-4, AC-5
+- [ ] **S7**: Document the canonical layout and pin the compatibility boundaries (R-11)
+  - Files (modify):
+    - `CONTRIBUTING.md`: every skill and agent edit goes through `canonical/`, then `make canonical`;
+    - `CHANGELOG.md`: the Unreleased entries;
+    - `docs/architecture.md`: the layout block (`canonical/`, `canonical.py`), Design choices, and the 0035 LOW-5
+      Known-gaps line, now closed;
+    - `tests/test_canonical.py`.
+  - Test first: `tests/test_canonical.py::Boundaries` fails until the docs land. It checks:
+    - `CONTRIBUTING.md` names `canonical/` and `make canonical`;
+    - no hook or adapter imports `canonical`;
+    - `git diff --name-only main` is empty for `core/`, `guards/`, `adapters/`, `hooks/`,
+      `tests/fixtures/guard-corpus.json`, `defaults/protected-paths` and `lib/sdlc_engine/resources/`;
+    - the `sdlc` command registry is unchanged at 23.
+  - Covers: AC-5
+
+## Risks
+| Risk | Likelihood | Impact | Mitigation |
+|---|---|---|---|
+| Byte identity fails on a detail: quoting, a trailing newline, CRLF, key order, or a value holding `#` or `:` | high | medium | Values read verbatim (not `artifacts.parse`). The S5 test compares bytes and prints the first differing line. The mapping records each order rather than normalizing it. |
+| A placeholder replacement changes prose it shouldn't (e.g. `subagent` inside another word, or GitHub's `${{ … }}`) | medium | medium | The conversion replaces whole tokens only; `{{sdlc:` is namespaced; byte identity proves the round trip. |
+| S1 reopens 0035's rounds 1–2 (deletion through moved metadata) | low | high | Entry-level facts get the same validation as owner-level ones. The 0035 tamper tests (`LedgerTamper`, `LedgerMetadataTamper`, `LedgerMalformedCli`) keep passing, and S1 adds entry-level tamper cases. |
+| A 0.6.0 ledger with owner-level facts is misread | low | medium | S1 tests a 0.6.0-shaped ledger, read as before and moved to the entry on the next write. |
+| A rendering bug widens an agent's tools | low | high | Byte identity, plus the R-6 rules (only `implementer` gets `commands: any`; `read-only` never writes) and the S5 scope check. |
+| Hand edits to `skills/` or `agents/` during the branch, or from `main`, conflict with the generated tree | medium | low | The drift test names the file. Rebase onto `main` and re-run `make canonical` before review. |
+| `make validate` (`claude plugin validate .`) needs the `claude` CLI | low | low | It is installed here. The files it reads are unchanged, so the result can't differ from `main`'s. |
+| Mermaid, scope and size checks flag the new docs | low | low | `bin/sdlc validate --all --ci --base main` runs before the commit. |
+
+## Test definitions
+| AC | Test (file::name) | Type | Proves |
+|---|---|---|---|
+| AC-1 | `tests/test_projections.py::SharedTargets::test_json_and_toml_restore_in_both_orders` | integration | A JSON and a TOML target created for two harnesses, under new directories, LF and CRLF, are restored byte for byte whichever harness unbinds first |
+| AC-1 | `tests/test_projections.py::SharedTargets::test_existing_files_keep_their_bytes` | integration | A file that existed before both binds keeps its original bytes after both unbind, in either order |
+| AC-1 | `tests/test_projections.py::SharedTargets::test_legacy_owner_level_facts` | unit | A 0.6.0 ledger with owner-level `created_file`/`created_dirs` is read, removed correctly, and moved to the entry on write |
+| AC-1 | `tests/test_projections.py::SharedTargets::test_entry_level_tamper_refused` | unit | A non-ancestor `created_dirs` or a non-bool `created_file` at the entry is refused with zero writes and reported `modified` |
+| AC-2 | `tests/test_canonical.py::SkillValidation::test_forbidden_tokens_named_with_line` | unit | Each forbidden token is refused with the file, the line, the reason and the procedure, and the allowed look-alikes pass |
+| AC-2 | `tests/test_canonical.py::SkillValidation::test_front_matter_and_placeholders` | unit | An unknown key, an id mismatch, an `sdlc-` id, and unknown or malformed placeholders are refused; values are kept verbatim |
+| AC-2 | `tests/test_canonical.py::ClaudeTree::test_tree_validates` | integration | All 25 canonical skills (and 12 contracts) pass validation |
+| AC-3 | `tests/test_canonical.py::AgentValidation::test_contract_rules` | unit | The schema and consistency rules refuse each invalid contract with the reason and the procedure |
+| AC-3 | `tests/test_canonical.py::ClaudeTree::test_scopes_match_spec` | integration | The 12 contracts carry the scopes of spec R-6's table |
+| AC-4 | `tests/test_canonical.py::Rendering::test_render_exact` | unit | Placeholders, key order, tools order, CRLF and determinism render exactly |
+| AC-4 | `tests/test_canonical.py::ClaudeTree::test_generated_equals_committed` | integration | Every generated skill and agent equals the committed file byte for byte; the directories hold no stray file |
+| AC-4 | `tests/test_canonical.py::Script::test_check_write_validate` | integration | `--check` passes in sync, and fails naming the file and the procedure on a hand edit, a missing file or a stray file; `--write` is idempotent |
+| AC-5 | `tests/test_canonical.py::Boundaries::test_untouched_and_documented` | integration | Protected paths and `resources/` unchanged; no hook or adapter imports `canonical`; 23 commands; `CONTRIBUTING.md` documents the flow |
+| AC-5 | `make check`, `make validate`, `bin/sdlc validate --all --ci --base main` | suite | The whole suite (the 911-decision corpus included), the plugin layout and the approval audit pass |
+
+## Deviation log
+| Date | Step | Deviation from plan | Reason | Commit |
+|---|---|---|---|---|
+| 2026-12-18 | S2 (plan time) | Spec Data model says canonical front matter is parsed "the way the engine parses artifacts (`artifacts.parse`)". `canonical.py` reuses `artifacts.FM_RE` to find the block, but reads each value verbatim. | `artifacts.parse` drops a ` #…` suffix as a comment and strips quotes, which would cut `arguments` such as `<need in plain words \| #issue \| alert:<metric>>` and break byte identity (R-9). | plan |
