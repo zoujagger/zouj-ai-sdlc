@@ -392,8 +392,9 @@ class Script(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name).resolve()
-        for d in ("canonical", "skills", "agents"):
-            shutil.copytree(ROOT / d, self.root / d)
+        for d in ("canonical", "skills", "agents", "lib/sdlc_engine/resources/canonical"):
+            if (ROOT / d).is_dir():
+                shutil.copytree(ROOT / d, self.root / d)
 
     def run_script(self, *args):
         import subprocess
@@ -497,7 +498,8 @@ class Boundaries(unittest.TestCase):
         if r.returncode != 0:
             self.skipTest("not a git checkout with main")
         paths = ["lib/sdlc_engine/core", "lib/sdlc_engine/guards", "lib/sdlc_engine/adapters", "hooks",
-                 "tests/fixtures/guard-corpus.json", "defaults/protected-paths", "lib/sdlc_engine/resources"]
+                 "tests/fixtures/guard-corpus.json", "defaults/protected-paths", "lib/sdlc_engine/resources",
+                 ":(exclude)lib/sdlc_engine/resources/canonical"]  # 0037 R-1: the one allowed addition
         out = subprocess.run(["git", "-C", str(ROOT), "diff", "--name-only", "main", "--", *paths],
                              capture_output=True, text=True, check=True).stdout
         self.assertEqual(out, "")
@@ -757,6 +759,58 @@ class Residual0036Script(Script):
                 self.assertTrue(link.is_symlink())
                 link.unlink()
         self.assertEqual(self.run_script("--check").returncode, 0)
+
+
+class Packaged(unittest.TestCase):
+    """0037 S2 (R-1, R-2): the packaged copy of canonical/, and loading it without the repository's schema."""
+
+    def test_packaged_loads_without_schema(self):
+        from unittest import mock
+
+        from sdlc_engine import canonical
+
+        base = canonical.packaged()
+        with mock.patch.object(canonical, "SCHEMA", Path("/nonexistent/agent.json")):
+            skills = canonical.load_skills(base=base)
+            agents = canonical.load_agents(base=base)
+            mapping = canonical.load_mapping(base=base)
+        self.assertEqual(len(skills), 25)
+        self.assertEqual(len(agents), 12)
+        self.assertEqual(mapping["harness"], "claude-code")
+        reviewer = next(a for a in agents if a.id == "code-reviewer")
+        self.assertIsInstance(reviewer.contract["capabilities"], list)
+        self.assertIsInstance(reviewer.contract["commands"], list)
+        implementer = next(a for a in agents if a.id == "implementer")
+        self.assertEqual(implementer.contract["commands"], "any")
+
+    def test_resource_base(self):
+        """Outside a checkout the package resource is the base; in a checkout, the plugin root's canonical/."""
+        from sdlc_engine import canonical
+
+        self.assertEqual(str(canonical.packaged()), str(ROOT / "canonical"))
+
+
+class PackagedScript(Script):
+    """R-1: `--check` reports drift in lib/sdlc_engine/resources/canonical/; `--write` refreshes it."""
+
+    PACKAGED = "lib/sdlc_engine/resources/canonical"
+
+    def test_packaged_drift(self):
+        rel = f"{self.PACKAGED}/skills/plan/SKILL.md"
+        p = self.root / rel
+        p.write_bytes(p.read_bytes() + b"hand edit\n")
+        self.assertDrift(rel)
+        r = self.run_script("--write")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(p.read_bytes(), (self.root / "canonical/skills/plan/SKILL.md").read_bytes())
+        extra = self.root / self.PACKAGED / "skills" / "plan" / "extra.md"
+        extra.write_text("x\n")
+        self.assertDrift(f"{self.PACKAGED}/skills/plan/extra.md")
+        self.assertIn("stray", self.run_script("--write").stderr)
+        self.assertTrue(extra.exists())
+        extra.unlink()
+        (self.root / self.PACKAGED / "harnesses" / "claude-code.json").unlink()
+        self.assertDrift(f"{self.PACKAGED}/harnesses/claude-code.json")
 
 
 if __name__ == "__main__":

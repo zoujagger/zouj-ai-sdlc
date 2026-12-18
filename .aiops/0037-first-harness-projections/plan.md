@@ -91,7 +91,7 @@ recorded in the commit message.
     - `test_colon_space_refused`: `["a: b"]` is refused for every scope.
     - The real tree still validates.
   - Covers: AC-4
-- [ ] **S2**: Package `canonical/` and load it through `asset_resources`.
+- [x] **S2**: Package `canonical/` and load it through `asset_resources`.
   - **`scripts/canonical.py`:**
     - `--write` also copies `canonical/` to `lib/sdlc_engine/resources/canonical/`, byte for byte, removing nothing
       outside that directory;

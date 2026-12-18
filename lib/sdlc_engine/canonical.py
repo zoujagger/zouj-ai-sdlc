@@ -122,25 +122,49 @@ class Agent(Source):
 
 
 def agent_schema():
-    return json.loads(SCHEMA.read_text())
+    """The repository's schemas/agent.json, or None where it isn't present (an installed package: 0037 plan)."""
+    try:
+        return json.loads(SCHEMA.read_text())
+    except OSError:
+        return None
 
 
-def load_agents(root):
-    base = Path(root) / AGENTS
-    if not base.is_dir():
+def packaged():
+    """The canonical sources the engine projects (0037 R-2): the plugin root's `canonical/` when it has one (a
+    checkout or the plugin), else the package's `resources/canonical/`, read through `asset_resources`."""
+    from . import asset_resources
+    from .machine import PLUGIN_ROOT
+
+    local = Path(PLUGIN_ROOT) / "canonical"
+    return local if local.is_dir() else asset_resources.resource("canonical")
+
+
+def _dir(root, base, sub):
+    return base.joinpath(sub) if base is not None else Path(root) / "canonical" / sub
+
+
+def load_agents(root=None, base=None):
+    d = _dir(root, base, "agents")
+    if not d.is_dir():
         return []
     out = []
-    for p in sorted(base.glob("*.md")):
-        src = _load(p, p.stem)
+    for p in sorted((p for p in d.iterdir() if p.name.endswith(".md") and p.is_file()), key=lambda p: p.name):
+        src = _load(p, p.name[: -len(".md")])
         out.append(Agent(src.path, src.id, src.front, src.body, src.text, src.front_lines, src.dupes,
                          _contract(src.front)))
     return out
 
 
 def _contract(front):
+    """Contract values: JSON lists parsed. Without the schema (an installed package, never validated there), a value
+    that starts with `[` is a list and `commands: any` stays a string (0037 plan, S2)."""
     schema, out = agent_schema(), {}
     for key, val in front.items():
-        if key in schema["lists"] or (key == "commands" and val != "any"):
+        if schema is not None:
+            is_list = key in schema["lists"] or (key == "commands" and val != "any")
+        else:
+            is_list = isinstance(val, str) and val.lstrip().startswith("[")
+        if is_list:
             try:
                 out[key] = json.loads(val) if val is not None else None
             except ValueError:
@@ -150,15 +174,16 @@ def _contract(front):
     return out
 
 
-def load_skills(root):
-    base = Path(root) / SKILLS
-    if not base.is_dir():
+def load_skills(root=None, base=None):
+    d = _dir(root, base, "skills")
+    if not d.is_dir():
         return []
-    return [_load(p / "SKILL.md", p.name) for p in sorted(base.iterdir()) if (p / "SKILL.md").is_file()]
+    dirs = sorted((p for p in d.iterdir() if p.is_dir()), key=lambda p: p.name)
+    return [_load(p.joinpath("SKILL.md"), p.name) for p in dirs if p.joinpath("SKILL.md").is_file()]
 
 
-def load_mapping(root, harness="claude-code"):
-    p = Path(root) / HARNESSES / f"{harness}.json"
+def load_mapping(root=None, harness="claude-code", base=None):
+    p = _dir(root, base, "harnesses").joinpath(f"{harness}.json")
     return json.loads(p.read_text()) if p.is_file() else {}
 
 

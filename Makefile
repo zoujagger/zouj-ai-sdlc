@@ -29,7 +29,7 @@ build: validate ## Alias for validate
 
 check: lint typecheck test ## lint + typecheck + test (the definition of done)
 
-canonical: ## Render canonical/ into skills/ and agents/ (0036; edit canonical/, never the generated files)
+canonical: ## Render canonical/ into skills/, agents/ and the package copy (0036, 0037; edit canonical/ only)
 	@$(PY) scripts/canonical.py --write
 
 validate: ## claude plugin validate (manifest, layout, components)
