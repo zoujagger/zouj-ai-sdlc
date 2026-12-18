@@ -238,6 +238,7 @@ MAPPING = {
     },
     "skill": {
         "path": "skills/{id}/SKILL.md",
+        "front": [["name", "{id}"], ["description", "{description}"], ["argument-hint", "\"{arguments}\""]],
         "invocation": {"user": "disable-model-invocation: true", "model": "user-invocable: false"},
     },
     "agent": {
@@ -245,7 +246,7 @@ MAPPING = {
         "capabilities": {"read": "Read", "search": "Grep", "find": "Glob", "write": "Write", "edit": "Edit"},
         "command": "Bash({pattern})",
         "any": "Bash",
-        "model": "inherit",
+        "front": [["name", "{id}"], ["description", "{description}"], ["tools", "{tools}"], ["model", "inherit"]],
     },
 }
 
@@ -494,6 +495,75 @@ class Boundaries(unittest.TestCase):
         out = subprocess.run(["git", "-C", str(ROOT), "diff", "--name-only", "main", "--", *paths],
                              capture_output=True, text=True, check=True).stdout
         self.assertEqual(out, "")
+
+
+class Round2(unittest.TestCase):
+    """0036 review round 1: R3-3 (no injection through contract values) and R3-7 (the mapping holds the keys)."""
+
+    def setUp(self):
+        self.t = Tree(self)
+        self.t.mapping(MAPPING)
+        self.t.skill("other")
+
+    def test_command_pattern_injection_refused(self):
+        cases = {
+            "widening": '["git diff*), Bash, Bash(x"]',
+            "a comma": '["git diff*, Bash"]',
+            "a newline": '["git diff*\\nmodel: opus"]',
+            "a parenthesis": '["git (diff)"]',
+            "a quote": '["git diff \\"x\\""]',
+        }
+        for label, commands in cases.items():
+            with self.subTest(label):
+                path = self.t.agent("code-reviewer", commands=commands)
+                found = problems(self.t.root)
+                self.assertTrue(found, label)
+                self.assertIn("command pattern", str(found[0]))
+                self.assertIn("Procedure:", str(found[0]))
+                self.assertEqual(found[0].path, path)
+
+    def test_list_and_front_values_refused(self):
+        self.t.agent("code-reviewer", inputs='["the diff\\nmodel: opus"]')
+        self.assertIn("control character", " ".join(str(p) for p in problems(self.t.root)))
+        self.t.agent("code-reviewer")
+        self.t.skill("intent", SKILL.format(id="intent", other="other").replace(
+            "arguments: <need", 'arguments: "<need'))
+        found = problems(self.t.root)
+        self.assertEqual(len(found), 1, [str(p) for p in found])
+        self.assertIn("`arguments` can't contain", str(found[0]))
+
+    def test_render_rechecks_front_matter(self):
+        """Defense in depth: a rendered document whose front matter isn't exactly the mapping's keys is refused."""
+        from sdlc_engine import canonical
+
+        self.t.agent("code-reviewer")
+        src = canonical.load_agents(self.t.root)[0]
+        src.contract["commands"] = ["git diff*)\nmodel: opus\ntools: Bash, Bash(x"]
+        with self.assertRaises(canonical.RenderError) as cm:
+            canonical.render_agent(src, MAPPING)
+        self.assertIn("Procedure:", str(cm.exception))
+
+    def test_mapping_holds_the_keys(self):
+        """R3-7: the front-matter keys and their order come from the mapping, not from canonical.py."""
+        from sdlc_engine import canonical
+
+        other = json.loads(json.dumps(MAPPING))
+        other["skill"]["front"] = [["title", "{id}"], ["summary", "{description}"], ["usage", "<{arguments}>"]]
+        other["agent"]["front"] = [["role", "{id}"], ["allowed", "{tools}"], ["about", "{description}"]]
+        self.t.agent("code-reviewer")
+        gen = canonical.generated(self.t.root, other)
+        self.assertTrue(gen["skills/other/SKILL.md"].startswith(
+            b"---\ntitle: other\nsummary: Drafts the thing. Use when asked.\n"
+            b"usage: <<need in plain words | #issue | alert:<metric>>>\n---\n"))
+        self.assertTrue(gen["agents/code-reviewer.md"].startswith(
+            b"---\nrole: code-reviewer\nallowed: Read, Grep, Glob, Bash(git diff*), Bash(gh pr diff *)\n"
+            b"about: Reviews the branch. Comments only.\n---\n"))
+        source = Path(canonical.__file__).read_text()
+        for key in ("argument-hint", '"tools: ', "model: ", '"name: '):
+            self.assertNotIn(key, source)
+        claude = json.loads((ROOT / "canonical" / "harnesses" / "claude-code.json").read_text())
+        self.assertEqual([k for k, _ in claude["skill"]["front"]], ["name", "description", "argument-hint"])
+        self.assertEqual([k for k, _ in claude["agent"]["front"]], ["name", "description", "tools", "model"])
 
 
 if __name__ == "__main__":

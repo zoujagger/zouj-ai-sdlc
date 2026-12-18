@@ -985,6 +985,84 @@ class SharedTargets(TmpRoot):
                 self.assertEqual(rows[("x/y/c.toml", "codex")], "modified")
 
 
+class SharedTargetsRound2(TmpRoot):
+    """0036 review round 1: R3-1 (disjoint JSON parents) and R3-2 (a user-edited TOML separator)."""
+
+    ORDERS = (("codex", "gemini"), ("gemini", "codex"))
+
+    def json_specs(self, harness):
+        from sdlc_engine import projections as P
+
+        parent = {"codex": "x", "gemini": "y"}[harness]
+        return [P.Projection(harness, "json-keys", "s.json", ((parent, f"sdlc-{harness}"),), ({"on": True},))]
+
+    def toml(self, harness):
+        from sdlc_engine import projections as P
+
+        return P.Projection(harness, "toml-tables", "c.toml", (f"sdlc-{harness}",), (f"k = \"{harness}\"\n",))
+
+    def unbind(self, ledger, harness):
+        from sdlc_engine import projections as P
+
+        return P.remove(self.root, harness, ledger, self.save)
+
+    def test_disjoint_json_parents_both_orders(self):
+        """R3-1: keys under different parents; the parent one owner created goes with it, and the other owner can
+        still unbind (a stale `created_parents` entry used to lock it)."""
+        for existing in (None, b'{\n  "user": 1\n}\n'):
+            for order in self.ORDERS:
+                with self.subTest(existing=bool(existing), order=order):
+                    self.root = Path(tempfile.mkdtemp(dir=self._tmp.name)).resolve()
+                    if existing:
+                        (self.root / "s.json").write_bytes(existing)
+                    before, ledger = snapshot(self.root), {}
+                    for h in ("codex", "gemini"):
+                        self.apply(*self.json_specs(h), ledger=ledger)
+                    self.unbind(ledger, order[0])
+                    import json as _json
+
+                    doc = _json.loads((self.root / "s.json").read_text())
+                    self.assertNotIn({"codex": "x", "gemini": "y"}[order[0]], doc)
+                    self.unbind(ledger, order[1])
+                    self.assertEqual((snapshot(self.root), ledger), (before, {}))
+
+    def test_toml_user_deleted_the_blank_line(self):
+        """R3-2, one owner: the user removed the blank line before our table and added a table after it; unbind keeps
+        the user's own line ending."""
+        (self.root / "c.toml").write_text("a = 1\n")
+        ledger = self.apply(self.toml("codex"))
+        text = (self.root / "c.toml").read_text()
+        self.assertEqual(text, 'a = 1\n\n[sdlc-codex]\nk = "codex"\n')
+        (self.root / "c.toml").write_text(text.replace("a = 1\n\n", "a = 1\n") + "[user]\nz = 9\n")
+        self.unbind(ledger, "codex")
+        self.assertEqual((self.root / "c.toml").read_text(), "a = 1\n[user]\nz = 9\n")
+
+    def test_toml_user_deleted_the_blank_line_two_owners(self):
+        """R3-2, two owners: whichever unbinds first, the user's final newline survives."""
+        for order in self.ORDERS:
+            with self.subTest(order=order):
+                self.root = Path(tempfile.mkdtemp(dir=self._tmp.name)).resolve()
+                (self.root / "c.toml").write_text("a = 1\n")
+                ledger = {}
+                self.apply(self.toml("codex"), ledger=ledger)
+                self.apply(self.toml("gemini"), ledger=ledger)
+                text = (self.root / "c.toml").read_text()
+                (self.root / "c.toml").write_text(text.replace("a = 1\n\n", "a = 1\n", 1))
+                for h in order:
+                    self.unbind(ledger, h)
+                self.assertEqual((self.root / "c.toml").read_text(), "a = 1\n")
+
+    def test_toml_no_final_newline_then_a_user_table(self):
+        """R3-2: the file had no final newline (a two-newline separator) and the user appended a table after ours:
+        the user's table stays on its own line."""
+        (self.root / "c.toml").write_text("a = 1")
+        ledger = self.apply(self.toml("codex"))
+        with (self.root / "c.toml").open("a") as f:
+            f.write("[user]\nz = 9\n")
+        self.unbind(ledger, "codex")
+        self.assertEqual((self.root / "c.toml").read_text(), "a = 1\n[user]\nz = 9\n")
+
+
 class Boundaries(unittest.TestCase):
     """0035 R-12 (AC-5): the branch changes nothing under core/, guards/, hooks/, adapters/, the 911-decision corpus
     or defaults/protected-paths (and its packaged mirror)."""
