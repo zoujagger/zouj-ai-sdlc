@@ -1,0 +1,44 @@
+{
+  "harness": "agents",
+  "bind": [
+    "codex",
+    "opencode"
+  ],
+  "adapter_skills": [
+    "configure",
+    "setup",
+    "using-zouj-ai-sdlc"
+  ],
+  "placeholders": {
+    "args": "the request the skill was given",
+    "command": {
+      "*": "sdlc-{arg}",
+      "setup": "sdlc setup"
+    },
+    "guidance-file": "AGENTS.md",
+    "settings-file": "the agent's settings file",
+    "ask-tool": "your agent's question tool",
+    "delegate": "agent",
+    "harness": "your coding agent",
+    "write-tools": "file edits",
+    "cli": "<your-agent-cli>"
+  },
+  "assets": ".agents/sdlc-assets",
+  "plugin_root": {
+    "templates/": "{assets}/templates/",
+    "docs/": "https://github.com/zoujagger/zouj-ai-sdlc/tree/v{version}/docs/"
+  },
+  "skill": {
+    "path": ".agents/skills/sdlc-{id}/SKILL.md",
+    "front": [
+      [
+        "name",
+        "sdlc-{id}"
+      ],
+      [
+        "description",
+        "{description}"
+      ]
+    ]
+  }
+}

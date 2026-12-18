@@ -148,6 +148,19 @@ class PackageResources(unittest.TestCase):
         self.assertIn("not initialized", output.call_args.args[0])
 
 
+class CanonicalPackaged(unittest.TestCase):
+    """0037 S2 (R-1): lib/sdlc_engine/resources/canonical/ is a byte copy of canonical/, nothing more."""
+
+    def test_canonical_packaged_parity(self):
+        src, pkg = ROOT / "canonical", ROOT / "lib" / "sdlc_engine" / "resources" / "canonical"
+        def files(base):
+            return {p.relative_to(base).as_posix(): p.read_bytes() for p in base.rglob("*") if p.is_file()}
+
+        self.assertTrue(pkg.is_dir(), "run `make canonical`")
+        self.assertEqual(files(pkg), files(src))
+        self.assertEqual([p for p in pkg.rglob("*") if p.is_symlink()], [])
+
+
 class PackageBuild(unittest.TestCase):
     def test_neutral_guidance(self):
         artifacts, _ = self._build_twice()
@@ -352,6 +365,18 @@ class PackageBuild(unittest.TestCase):
         )
         self.assertEqual(installed.returncode, 0, installed.stdout + installed.stderr)
         return python
+
+    def test_installed_reads_canonical(self):
+        """0037 R-2: an installed wheel, with no checkout, loads the 25 skills and 12 agents from its package."""
+        with tempfile.TemporaryDirectory() as tmp:
+            python = self._installed_wheel(Path(tmp))
+            code = ("from sdlc_engine import canonical; b=canonical.packaged(); "
+                    "assert 'resources' in str(b), b; "
+                    "assert len(canonical.load_skills(base=b))==25; a=canonical.load_agents(base=b); "
+                    "assert len(a)==12; assert all(isinstance(x.contract['capabilities'], list) for x in a); "
+                    "assert canonical.load_mapping(base=b)['harness']=='claude-code'")
+            result = subprocess.run([str(python), "-I", "-c", code], cwd=tmp, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_installed_hook_import_does_not_load_typing(self):
         with tempfile.TemporaryDirectory() as tmp:

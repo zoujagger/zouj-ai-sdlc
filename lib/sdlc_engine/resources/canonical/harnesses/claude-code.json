@@ -1,0 +1,50 @@
+{
+  "harness": "claude-code",
+  "adapter_skills": [
+    "configure",
+    "setup",
+    "using-zouj-ai-sdlc"
+  ],
+  "placeholders": {
+    "args": "$ARGUMENTS",
+    "command": "/zouj-ai-sdlc:{arg}",
+    "plugin-root": "${CLAUDE_PLUGIN_ROOT}",
+    "guidance-file": "CLAUDE.md",
+    "settings-file": ".claude/settings.json",
+    "ask-tool": "AskUserQuestion",
+    "delegate": "subagent",
+    "harness": "Claude Code",
+    "write-tools": "Edit and Write",
+    "cli": "claude"
+  },
+  "skill": {
+    "path": "skills/{id}/SKILL.md",
+    "front": [
+      ["name", "{id}"],
+      ["description", "{description}"],
+      ["argument-hint", "\"{arguments}\""]
+    ],
+    "invocation": {
+      "user": "disable-model-invocation: true",
+      "model": "user-invocable: false"
+    }
+  },
+  "agent": {
+    "path": "agents/{id}.md",
+    "capabilities": {
+      "read": "Read",
+      "search": "Grep",
+      "find": "Glob",
+      "write": "Write",
+      "edit": "Edit"
+    },
+    "command": "Bash({pattern})",
+    "any": "Bash",
+    "front": [
+      ["name", "{id}"],
+      ["description", "{description}"],
+      ["tools", "{tools}"],
+      ["model", "inherit"]
+    ]
+  }
+}

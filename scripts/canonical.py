@@ -2,7 +2,8 @@
 """Render canonical/ into Claude Code's skills/ and agents/ (intent 0036, ADR 0009). Development-time only.
 
   --check     exit 0 when skills/ and agents/ equal their rendering; 1 listing each differing, missing or stray file
-  --write     write the generated files that differ (never deletes); `make canonical`
+  --write     write the generated files that differ, and the package copy lib/sdlc_engine/resources/canonical/
+              (never deletes); `make canonical`
   --validate  check the canonical sources only
   --root DIR  the repository root (default: this checkout)
 
@@ -19,6 +20,14 @@ sys.path.insert(0, str(HERE / "lib"))
 from sdlc_engine import canonical  # noqa: E402
 
 PROCEDURE = "edit canonical/, then run `make canonical`"
+PACKAGED = "lib/sdlc_engine/resources/canonical"  # 0037 R-1: the package's byte copy of canonical/
+
+
+def packaged_copy(root):
+    """{relative path: bytes} of the package copy every file under canonical/ should have."""
+    src = root / "canonical"
+    return {f"{PACKAGED}/{p.relative_to(src).as_posix()}": p.read_bytes()
+            for p in sorted(src.rglob("*")) if p.is_file() and not p.is_symlink()}
 
 
 def drift(root, mapping, gen):
@@ -33,12 +42,21 @@ def drift(root, mapping, gen):
     adapter = set(mapping.get("adapter_skills") or [])
     for p in sorted((root / "skills").rglob("*")):  # every file, not only SKILL.md (0036 review round 1, R3-6)
         rel = p.relative_to(root)
+        if p.is_symlink():  # 0037 R-12: whatever it points at, a link is never the generated file
+            out.append((rel.as_posix(), "stray (a symlink; the generated files are regular files)"))
+            continue
         if p.is_dir() or rel.as_posix() in gen or (len(rel.parts) > 2 and rel.parts[1] in adapter):
             continue
         out.append((rel.as_posix(), "stray (no canonical source, not adapter-side)"))
+    for p in sorted((root / PACKAGED).rglob("*")) if (root / PACKAGED).is_dir() else []:
+        rel = p.relative_to(root).as_posix()
+        if p.is_symlink() or (p.is_file() and rel not in gen):
+            out.append((rel, "stray (not in canonical/)"))
     for p in sorted((root / "agents").glob("*")):
         rel = p.relative_to(root).as_posix()
-        if rel not in gen:
+        if p.is_symlink():
+            out.append((rel, "stray (a symlink; the generated files are regular files)"))
+        elif rel not in gen:
             out.append((rel, "stray (no canonical source)"))
     return out
 
@@ -64,6 +82,7 @@ def main(argv=None):
     except canonical.RenderError as exc:
         print(f"canonical: {exc}", file=sys.stderr)
         return 1
+    gen.update(packaged_copy(root))
     found = drift(root, mapping, gen)
     if args.check:
         for rel, what in found:

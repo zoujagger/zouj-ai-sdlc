@@ -6,6 +6,24 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 ## [Unreleased]
 
 ### Added
+- **0037 — First harness projections from canonical sources.** `sdlc bind` now also projects the canonical skills
+  and agents as copied files, recorded in the install-state ledger:
+  - `bind claude` writes `.claude/skills/sdlc-<id>/SKILL.md` (25), `.claude/agents/sdlc-<id>.md` (12) and the four
+    templates they reference under `.claude/sdlc-assets/`; skills are invoked as `/sdlc-<id>`.
+  - `bind codex` and `bind opencode` write the same `.agents/skills/sdlc-<id>/SKILL.md` files (25, front matter
+    `name` and `description` only, neutral wording) and three templates under `.agents/sdlc-assets/`, co-owned, so
+    unbinding one keeps them for the other. They get no agent files. `gemini` stays guidance-only (`GEMINI.md`).
+  - The `onboard` examples link to the public repository at the release tag.
+  - `upgrade` refreshes the projected files after a release, those codex and opencode share included, and
+    `upgrade` and `repair` add the files of a harness bound under 0.6.x (`+ project …`); a path holding content the
+    engine didn't write is named and left alone.
+  - Without `.aiops/`, bind writes the guidance only and says to run `sdlc init`. With the plugin also enabled,
+    `bind claude` notes that each skill appears twice and goes on. Run by the agent, `bind claude` is refused
+    (`.claude/` is human-owned) with the human's command.
+  - The rendered sources ship in the package (`lib/sdlc_engine/resources/canonical/`, a byte copy of `canonical/`
+    kept by `make canonical`), so an installed engine projects without a checkout. The mappings are
+    `canonical/harnesses/claude-project.json` and `agents.json`; the plugin's own `skills/` and `agents/` are
+    unchanged. No command is added (still 23), and no hook loads the renderer.
 - **0036 — Canonical, harness-neutral skills and agent role contracts**
   ([ADR 0009](docs/adr/0009-canonical-sources-and-harness-mappings.md)):
   - 25 portable skills move to `canonical/skills/<id>/SKILL.md` with neutral front matter (`id`, `description`,
@@ -25,6 +43,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
   or option (still 23); `uninstall`, `core/`, `guards/` and the 911-decision corpus are unchanged.
 
 ### Changed
+- **0037 S1 (0036 review LOWs):** `make canonical --check` reports a symlink under `skills/` or `agents/` as a stray;
+  a role contract other than `implementer` may not list a command pattern of only wildcards, led by `env` or
+  `xargs`, or led by a shell or an interpreter unless a repository script path follows (`python3 scripts/x.py*`);
+  and `: ` is refused in any command pattern.
 - **0036 S1 (0035 review LOW-5):** a JSON or TOML file the engine created for several harnesses is restored byte for
   byte whichever order they unbind in. `created_file`, `created_dirs`, `created_parents` and `empty_inner` now sit on
   the target's ledger entry; a 0.6.0 ledger's owner-level copies are still read and moved on the next write.

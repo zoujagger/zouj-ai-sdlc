@@ -8,7 +8,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from helpers import RepoCase
+import subprocess
+import sys
+
+from helpers import SDLC, RepoCase
 
 
 def snapshot(root):
@@ -1126,6 +1129,82 @@ class SharedTargetsRound3(TmpRoot):
                 with self.assertRaises(P.ProjectionRefused):
                     P.apply(self.root, [P.Action(spec, "create", None, b"", {})], ledger, self.save)
                 self.assertEqual((snapshot(self.root), len(self.saves)), (before, saves))
+
+
+class HarnessProjections(RepoCase):
+    """0037 S4 (R-6 to R-10a): desired() adds the skill and agent files; bind's summary; the plugin warning."""
+
+    STATE = ".aiops/install-state.json"
+
+    def test_desired_per_harness(self):
+        import time
+
+        from sdlc_engine import projections as P
+
+        want = {"claude": (25 + 12 + 4, (".claude/agents", ".claude/sdlc-assets", ".claude/skills")),
+                "codex": (25 + 3, (".agents/sdlc-assets", ".agents/skills")),
+                "opencode": (25 + 3, (".agents/sdlc-assets", ".agents/skills")),
+                "gemini": (0, ())}
+        for harness, (count, tops) in want.items():
+            with self.subTest(harness):
+                start = time.monotonic()
+                specs = P.desired(harness)
+                self.assertLess(time.monotonic() - start, 0.5)
+                self.assertEqual(specs[0].kind, "md-region")
+                files = specs[1:]
+                self.assertEqual(len(files), count)
+                self.assertTrue(all(s.kind == "file" and "/sdlc-" in "/" + s.path for s in files))
+                self.assertEqual(tuple(sorted({"/".join(s.path.split("/")[:2]) for s in files})), tops)
+                self.assertEqual([s.path for s in files], sorted(s.path for s in files))
+        self.assertEqual([s.content for s in P.desired("codex")[1:]], [s.content for s in P.desired("opencode")[1:]])
+
+    def test_bind_codex_then_opencode_coown(self):
+        for h in ("codex", "opencode"):
+            r = self.run_sdlc("bind", h)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        led = json.loads((self.root / self.STATE).read_text())["projections"]
+        entry = led[".agents/skills/sdlc-intent/SKILL.md"]
+        self.assertEqual((entry["kind"], sorted(entry["owners"])), ("file", ["codex", "opencode"]))
+        self.assertTrue((self.root / ".agents/sdlc-assets/templates/docs/adr.md").is_file())
+        self.assertEqual(self.run_sdlc("unbind", "codex").returncode, 0)
+        self.assertTrue((self.root / ".agents/skills/sdlc-intent/SKILL.md").is_file())
+        self.assertEqual(self.run_sdlc("unbind", "opencode").returncode, 0)
+        self.assertFalse((self.root / ".agents").exists())
+
+    def test_bind_without_aiops_stays_guidance_only(self):
+        import tempfile as _t
+
+        with _t.TemporaryDirectory() as tmp:
+            subprocess.run(["git", "init", "-q", tmp], check=True)
+            r = subprocess.run([sys.executable, SDLC, "bind", "codex"], cwd=tmp, capture_output=True, text=True,
+                               env=self.env)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("### Harness: codex", (Path(tmp) / "AGENTS.md").read_text())
+            self.assertFalse((Path(tmp) / ".agents").exists())
+            self.assertIn("sdlc init", r.stdout)
+
+    def test_plugin_enabled_warns(self):
+        (self.root / ".claude").mkdir()
+        (self.root / ".claude" / "settings.json").write_text('{"enabledPlugins": {"zouj-ai-sdlc@zouj": true}}\n')
+        r = self.run_sdlc("bind", "claude")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("appears twice", r.stdout)
+        self.assertTrue((self.root / ".claude/skills/sdlc-intent/SKILL.md").is_file())
+        self.assertTrue((self.root / ".claude/agents/sdlc-implementer.md").is_file())
+
+    def test_summary_counts(self):
+        r = self.run_sdlc("bind", "codex")
+        self.assertIn("Bound codex guidance in AGENTS.md.", r.stdout)
+        self.assertIn("25 in .agents/skills", r.stdout)
+        self.assertIn("3 in .agents/sdlc-assets", r.stdout)
+        self.assertLess(len(r.stdout.splitlines()), 6, r.stdout)
+        r = self.run_sdlc("bind", "codex")
+        self.assertIn("already current", r.stdout)
+        self.assertLess(len(r.stdout.splitlines()), 6, r.stdout)
+        r = self.run_sdlc("unbind", "codex")
+        self.assertIn("Unbound codex guidance from AGENTS.md.", r.stdout)
+        self.assertIn("25 in .agents/skills", r.stdout)
+        self.assertLess(len(r.stdout.splitlines()), 6, r.stdout)
 
 
 class Boundaries(unittest.TestCase):

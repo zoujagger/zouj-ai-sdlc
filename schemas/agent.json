@@ -1,14 +1,48 @@
 {
   "kind": "agent",
   "description": "A canonical agent role contract (canonical/agents/<id>.md, intent 0036, ADR 0009): front matter in this key order, list values as JSON flow lists; the body holds the instructions. Read by lib/sdlc_engine/canonical.py only.",
-  "front": ["id", "description", "mission", "inputs", "outputs", "scope", "capabilities", "commands", "skills"],
-  "lists": ["inputs", "outputs", "capabilities", "skills"],
-  "nonempty": ["inputs", "outputs"],
-  "scopes": ["read-only", "artifact-writer", "docs-writer", "test-writer", "implementer"],
-  "capabilities": ["read", "search", "find", "write", "edit"],
+  "front": [
+    "id",
+    "description",
+    "mission",
+    "inputs",
+    "outputs",
+    "scope",
+    "capabilities",
+    "commands",
+    "skills"
+  ],
+  "lists": [
+    "inputs",
+    "outputs",
+    "capabilities",
+    "skills"
+  ],
+  "nonempty": [
+    "inputs",
+    "outputs"
+  ],
+  "scopes": [
+    "read-only",
+    "artifact-writer",
+    "docs-writer",
+    "test-writer",
+    "implementer"
+  ],
+  "capabilities": [
+    "read",
+    "search",
+    "find",
+    "write",
+    "edit"
+  ],
   "rules": {
     "read-only": "neither write nor edit",
     "commands-any": "implementer scope only",
-    "skills": "each a canonical skill id or one the harness mapping keeps adapter-side"
-  }
+    "skills": "each a canonical skill id or one the harness mapping keeps adapter-side",
+    "commands-wide": "implementer scope only: a pattern of only `*` and spaces, holding a `find` action that runs a command (-exec, -execdir, -ok, -okdir), led by a runner or wrapper (env, xargs, sudo, nohup, timeout, …), or led by an interpreter (compared by its basename without a version suffix: /usr/bin/python3.12 is python) whose next word isn't a repository script path (a/b, no leading `-` or `/`, no `..`)",
+    "commands-colon": "no `: ` in any pattern"
+  },
+  "interpreters": ["bash", "sh", "zsh", "dash", "ksh", "mksh", "fish", "csh", "tcsh", "pwsh", "powershell", "python", "node", "deno", "bun", "perl", "ruby", "php", "lua", "tclsh", "osascript", "env", "xargs"],
+  "runners": ["env", "xargs", "sudo", "doas", "su", "runuser", "nohup", "timeout", "nice", "ionice", "chrt", "taskset", "setsid", "stdbuf", "unbuffer", "time", "exec", "command", "builtin", "eval", "watch", "parallel", "script", "busybox", "strace"]
 }

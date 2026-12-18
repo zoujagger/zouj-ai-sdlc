@@ -122,25 +122,49 @@ class Agent(Source):
 
 
 def agent_schema():
-    return json.loads(SCHEMA.read_text())
+    """The repository's schemas/agent.json, or None where it isn't present (an installed package: 0037 plan)."""
+    try:
+        return json.loads(SCHEMA.read_text())
+    except OSError:
+        return None
 
 
-def load_agents(root):
-    base = Path(root) / AGENTS
-    if not base.is_dir():
+def packaged():
+    """The canonical sources the engine projects (0037 R-2): the plugin root's `canonical/` when it has one (a
+    checkout or the plugin), else the package's `resources/canonical/`, read through `asset_resources`."""
+    from . import asset_resources
+    from .machine import PLUGIN_ROOT
+
+    local = Path(PLUGIN_ROOT) / "canonical"
+    return local if local.is_dir() else asset_resources.resource("canonical")
+
+
+def _dir(root, base, sub):
+    return base.joinpath(sub) if base is not None else Path(root) / "canonical" / sub
+
+
+def load_agents(root=None, base=None):
+    d = _dir(root, base, "agents")
+    if not d.is_dir():
         return []
     out = []
-    for p in sorted(base.glob("*.md")):
-        src = _load(p, p.stem)
+    for p in sorted((p for p in d.iterdir() if p.name.endswith(".md") and p.is_file()), key=lambda p: p.name):
+        src = _load(p, p.name[: -len(".md")])
         out.append(Agent(src.path, src.id, src.front, src.body, src.text, src.front_lines, src.dupes,
                          _contract(src.front)))
     return out
 
 
 def _contract(front):
+    """Contract values: JSON lists parsed. Without the schema (an installed package, never validated there), a value
+    that starts with `[` is a list and `commands: any` stays a string (0037 plan, S2)."""
     schema, out = agent_schema(), {}
     for key, val in front.items():
-        if key in schema["lists"] or (key == "commands" and val != "any"):
+        if schema is not None:
+            is_list = key in schema["lists"] or (key == "commands" and val != "any")
+        else:
+            is_list = isinstance(val, str) and val.lstrip().startswith("[")
+        if is_list:
             try:
                 out[key] = json.loads(val) if val is not None else None
             except ValueError:
@@ -150,15 +174,16 @@ def _contract(front):
     return out
 
 
-def load_skills(root):
-    base = Path(root) / SKILLS
-    if not base.is_dir():
+def load_skills(root=None, base=None):
+    d = _dir(root, base, "skills")
+    if not d.is_dir():
         return []
-    return [_load(p / "SKILL.md", p.name) for p in sorted(base.iterdir()) if (p / "SKILL.md").is_file()]
+    dirs = sorted((p for p in d.iterdir() if p.is_dir()), key=lambda p: p.name)
+    return [_load(p.joinpath("SKILL.md"), p.name) for p in dirs if p.joinpath("SKILL.md").is_file()]
 
 
-def load_mapping(root, harness="claude-code"):
-    p = Path(root) / HARNESSES / f"{harness}.json"
+def load_mapping(root=None, harness="claude-code", base=None):
+    p = _dir(root, base, "harnesses").joinpath(f"{harness}.json")
     return json.loads(p.read_text()) if p.is_file() else {}
 
 
@@ -288,6 +313,32 @@ def _list_of_strings(v, nonempty):
     return isinstance(v, list) and all(isinstance(x, str) and x for x in v) and (bool(v) or not nonempty)
 
 
+SCRIPT_PATH_RE = re.compile(r"[A-Za-z0-9_.][A-Za-z0-9_.-]*(/[A-Za-z0-9_.-]+)+\*?")
+
+
+def _runs_anything(pat, heads, schema):
+    """0037 R-13: a pattern that lets any command run: only wildcards, a runner (`env`, `xargs`) first, or an
+    interpreter first whose next word isn't one repository script (`python3 scripts/x.py*` names a script)."""
+    words = pat.split()
+    if not pat.replace("*", "").strip():
+        return True
+    if any(w in ("-exec", "-execdir", "-ok", "-okdir") for w in words):  # review round 1, L-2: find runs a command
+        return True
+    head = _head(words[0])
+    if head in {_head(w) for w in schema.get("runners") or []}:
+        return True
+    if head not in {_head(w) for w in heads}:
+        return False
+    script = words[1] if len(words) >= 2 else ""
+    return not (SCRIPT_PATH_RE.fullmatch(script) and ".." not in script.split("/"))
+
+
+def _head(word):
+    """A command word as R-13 compares it (review round 1, L-2): its basename, lower case, without a version
+    suffix, so `/usr/bin/python3.12` and `python3` are both `python`."""
+    return re.sub(r"[0-9][0-9.]*$", "", word.rsplit("/", 1)[-1].lower())
+
+
 def validate_agent(src, known_skills):
     schema = agent_schema()
     out = _check_keys(src, schema["front"], schema["front"])
@@ -324,10 +375,17 @@ def validate_agent(src, known_skills):
             bad("commands", "`commands` must be `any` or a JSON list of command-line glob patterns, such as "
                             "[\"git diff*\"]")
         else:
+            heads = {w.lower() for w in schema.get("interpreters") or []}
             for pat in cmds:
                 if not PATTERN_OK_RE.fullmatch(pat):
                     bad("commands", f"command pattern `{pat!r}` may hold only letters, digits, spaces and `*._/:=@+-` "
                                     "(anything else could widen the rendered tools)")
+                elif ": " in pat:  # 0037 R-14: a YAML mapping inside the rendered tools line
+                    bad("commands", f"command pattern `{pat!r}` can't contain `: `")
+                elif scope != "implementer" and _runs_anything(pat, heads, schema):
+                    bad("commands", f"command pattern `{pat!r}` runs any command (all wildcards, a "
+                                    "`find -exec`, or led by a wrapper, a shell or an interpreter without a repository "
+                                    "script path); only an `implementer` may, with `commands: any`")
     for sid in c.get("skills") if isinstance(c.get("skills"), list) else []:
         if sid not in known_skills:
             bad("skills", f"names no known skill `{sid}`")
@@ -364,7 +422,13 @@ def _fill(text, mapping, path):
         name, arg = m.group(1), m.group(2)
         if name not in table:
             raise RenderError(f"{path}: the harness mapping has no placeholder `{name}`. Procedure: {FIX_MAPPING}.")
-        return table[name].replace("{arg}", arg or "")
+        value = table[name]
+        if isinstance(value, dict):  # per argument, `*` for the rest (0037: `setup` is adapter-side)
+            value = value.get(arg or "", value.get("*"))
+            if value is None:
+                raise RenderError(f"{path}: the harness mapping has no `{name}` value for `{arg}`. "
+                                  f"Procedure: {FIX_MAPPING}.")
+        return value.replace("{arg}", arg or "")
 
     return PLACEHOLDER_RE.sub(sub, text)
 
@@ -419,7 +483,7 @@ def render_skill(src, mapping):
     fields = {"id": f["id"], "description": f["description"], "arguments": f.get("arguments")}
     lines, keys = _front(m["front"], fields), _expected_keys(m["front"], fields)
     inv = f.get("invocation")
-    if inv:
+    if inv and m.get("invocation"):  # a harness with no invocation control writes none (0037: agents.json)
         lines.append(m["invocation"][inv])
         keys.append(m["invocation"][inv].split(":", 1)[0])
     text = _fill(_document(lines, src.body), mapping, src.path)
@@ -443,6 +507,52 @@ def render_agent(src, mapping):
         if PATTERN_OK_RE.fullmatch(p)}
     _recheck(text, _expected_keys(a["front"], fields), src.path, (tkey, tools, allowed) if tkey else None)
     return text.encode("utf-8")
+
+
+PLUGIN_ROOT_RE = re.compile(r"\{\{sdlc:plugin-root\}\}/([A-Za-z0-9_./-]*)")
+
+
+def _plugin_root(src, mapping, version, assets):
+    """A projection has no plugin root (0037 R-5): each `{{sdlc:plugin-root}}/<path>` becomes the mapping's prefix
+    rendering, `{assets}` its asset directory and `{version}` the engine's; a `templates/` path is collected as an
+    asset to project beside it. A path no prefix matches is a RenderError."""
+    import dataclasses
+
+    table = mapping.get("plugin_root") or {}
+
+    def sub(m):
+        rest = m.group(1)
+        for prefix, value in table.items():
+            if rest.startswith(prefix):
+                if prefix == "templates/":
+                    assets.add(rest)
+                return (value.replace("{assets}", mapping["assets"]).replace("{version}", version)
+                        + rest[len(prefix):])
+        raise RenderError(f"{src.path}: the harness mapping has no `plugin_root` prefix for `{rest}`. "
+                          f"Procedure: {FIX_MAPPING}.")
+
+    body = PLUGIN_ROOT_RE.sub(sub, src.body)
+    return dataclasses.replace(src, body=body)
+
+
+def render_projection(mapping, base, version):
+    """{repo-relative path: bytes} a projection mapping renders (0037 R-3 to R-5): every skill, every agent when the
+    mapping has an `agent` section, and the packaged templates they reference, under the mapping's `assets`. Run
+    time: the sources aren't validated here (the parity test pins validated ones); the render recheck runs."""
+    from . import asset_resources
+    from .machine import PLUGIN_ROOT
+
+    out, assets = {}, set()
+    for src in load_skills(base=base):
+        src = _plugin_root(src, mapping, version, assets)
+        out[mapping["skill"]["path"].replace("{id}", src.id)] = render_skill(src, mapping)
+    if mapping.get("agent"):
+        for src in load_agents(base=base):
+            src = _plugin_root(src, mapping, version, assets)
+            out[mapping["agent"]["path"].replace("{id}", src.id)] = render_agent(src, mapping)
+    for rel in sorted(assets):
+        out[f"{mapping['assets']}/{rel}"] = asset_resources.read_bytes(rel, plugin_root=PLUGIN_ROOT)
+    return dict(sorted(out.items()))
 
 
 def generated(root, mapping):
