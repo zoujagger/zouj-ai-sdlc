@@ -109,6 +109,9 @@ def _refuse(path, reason, procedure, name=None):
 
 
 BUG = "this is an engine defect: report it with `sdlc feedback`"
+LEDGER_FIX = ("remove that entry from .aiops/install-state.json by hand (a human edit, reviewed like any "
+              "install-state change), then run the command again")
+SEP_RE = re.compile(r"(\r?\n){0,2}")  # the separator TomlKind records before a table it appends
 
 
 def _parts(path):
@@ -194,6 +197,8 @@ def _owners(ledger, spec):
     entry = ledger.get(spec.path)
     if entry is None:
         return {}
+    if not isinstance(entry, dict) or not isinstance(entry.get("owners", {}), dict):
+        _refuse(spec.path, "install-state records a malformed entry", LEDGER_FIX)
     if entry.get("kind") != spec.kind:
         _refuse(spec.path, f"install-state records it as {entry.get('kind')!r}, not {spec.kind!r}",
                 "unbind the harness that owns it first, then run the command again")
@@ -351,14 +356,11 @@ def _owner_state(root, path, kind, owner):
     return _impl(kind).state(Path(root), path, owner)
 
 
-LEDGER_FIX = ("remove that entry from .aiops/install-state.json by hand (a human edit, reviewed like any "
-              "install-state change), then run the command again")
-
-
 def validate_entry(root, path, entry):
     """Refuse (ProjectionRefused) a recorded ledger entry the engine would never have written, before anything reads
     or deletes it (review round 1, H-1): a known kind and harnesses, a plain relative path inside the root, no
-    symlink on a parent directory, and the `sdlc-` rule on its recorded names (an md-region: a guidance target)."""
+    symlink on a parent directory, and the `sdlc-` rule on its recorded names (an md-region: a guidance target).
+    Since round 2, also every owner field remove() acts on (`_validate_owner`)."""
     if not isinstance(entry, dict) or entry.get("kind") not in KINDS:
         _refuse(path, "install-state records an unknown projection kind", LEDGER_FIX)
     owners = entry.get("owners")
@@ -395,13 +397,55 @@ def validate_entry(root, path, entry):
                 if not ok or not last.startswith(PREFIX):
                     _refuse(path, f"install-state records the name {name!r} without the `{PREFIX}` prefix",
                             LEDGER_FIX)
+    for owner in owners.values():
+        _validate_owner(path, kind, owner)
+
+
+def _validate_owner(path, kind, owner):
+    """The removal metadata of one owner (review round 2, R2-1 to R2-3): what the engine itself records, nothing else.
+    `created_dirs`: plain relative paths, each a proper ancestor of path (so the parent walk above has checked it for
+    links); `created_file`: a bool; `seps`: a newline-only separator per recorded table; `created_parents`: a proper
+    prefix of a recorded key path; `empty_inner`: whitespace only."""
+    dirs = owner.get("created_dirs", [])
+    if not isinstance(dirs, list):
+        _refuse(path, "install-state records `created_dirs` that isn't a list", LEDGER_FIX)
+    for d in dirs:
+        try:
+            ok = isinstance(d, str) and "/".join(_parts(d)) == d and path.startswith(d + "/")
+        except ProjectionRefused:
+            ok = False
+        if not ok:
+            _refuse(path, f"install-state records the created directory {d!r}, not a directory above this path",
+                    LEDGER_FIX)
+    if not isinstance(owner.get("created_file", False), bool):
+        _refuse(path, "install-state records a `created_file` that isn't true or false", LEDGER_FIX)
+    if kind == "toml-tables":
+        seps = owner.get("seps", {})
+        if not isinstance(seps, dict) or any(
+            n not in owner["names"] or not isinstance(v, str) or not SEP_RE.fullmatch(v) for n, v in seps.items()
+        ):
+            _refuse(path, "install-state records a table separator that isn't newlines before a recorded table",
+                    LEDGER_FIX)
+    if kind == "json-keys":
+        names = [tuple(n) for n in owner["names"]]
+        parents = owner.get("created_parents", [])
+        if not isinstance(parents, list) or any(
+            not isinstance(pp, list) or not pp or not all(isinstance(k, str) for k in pp)
+            or not any(len(pp) < len(n) and tuple(pp) == n[: len(pp)] for n in names)
+            for pp in parents
+        ):
+            _refuse(path, "install-state records a created parent that isn't above a recorded key", LEDGER_FIX)
+        inner = owner.get("empty_inner", {})
+        if not isinstance(inner, dict) or any(not isinstance(v, str) or v.strip() for v in inner.values()):
+            _refuse(path, "install-state records `empty_inner` text that isn't whitespace", LEDGER_FIX)
 
 
 def validate_ledger(root, ledger, harness=None):
     """validate_entry for every recorded entry (only those harness owns, when given)."""
     for path in sorted(ledger):
         entry = ledger[path]
-        if harness is None or harness in ((entry or {}).get("owners") or {}):
+        owners = entry.get("owners") if isinstance(entry, dict) else None
+        if harness is None or not isinstance(owners, dict) or harness in owners:  # malformed: refused, never read
             validate_entry(root, path, entry)
 
 
@@ -1165,7 +1209,9 @@ class TomlKind:
         target = Path(root) / path
         text = target.read_bytes().decode("utf-8")
         seps = owner.get("seps") or {}
-        for name in reversed(owner.get("names") or []):
+        names = owner.get("names") or []
+        old, removed = text, []
+        for name in reversed(names):
             span = self.spans(path, text, [name])[0]
             if span is None:
                 continue
@@ -1173,15 +1219,31 @@ class TomlKind:
             tail = text[end:]
             head = text[:start]
             sep = seps.get(name, "")
+            if not isinstance(sep, str) or not SEP_RE.fullmatch(sep):
+                _refuse(path, "install-state records a table separator that isn't newlines", LEDGER_FIX, name=name)
             if not tail and sep and head.endswith(sep):
                 head = head[: len(head) - len(sep)]
+                removed.append(sep)
+            removed.append(text[start:end])
             text = head + tail
-        self.scan(path, text)
+        self._removed_only_owned(path, old, text, names, removed)
         if owner.get("created_file") and text.strip() == "":
             target.unlink()
         else:
             atomic_write(target, text.encode("utf-8"))
         return True
+
+
+    def _removed_only_owned(self, path, old, new, names, removed):
+        """Postcondition (review round 2): new is old less the owned tables and newline-only separators. Each piece
+        removed is an owned table's span in old (found by scanning old afresh) or newlines, the lengths add up, no
+        owned table is left, and new still scans; otherwise refuse before writing."""
+        owned = {old[s:e] for s, e in (sp for sp in self.spans(path, old, names) if sp is not None)}
+        left = [sp for sp in self.spans(path, new, names) if sp is not None]
+        if left or len(old) - len(new) != sum(map(len, removed)) or any(
+            r not in owned and not SEP_RE.fullmatch(r) for r in removed
+        ):
+            _refuse(path, "removing the tables would change content the engine doesn't own", BUG)
 
 
 KIND_IMPL["toml-tables"] = TomlKind()
@@ -1278,8 +1340,10 @@ def adopt_regions(root, ledger):
             region = bindings.parse_region(_read_text(p))
         except (UnicodeDecodeError, bindings.BindingFormatError):
             continue
-        if region is None or (ledger.get(rel) or {}).get("kind", "md-region") != "md-region":
-            continue
+        entry = ledger.get(rel)
+        if region is None or (entry is not None and (not isinstance(entry, dict) or entry.get("kind") != "md-region"
+                                                     or not isinstance(entry.get("owners"), dict))):
+            continue  # recorded otherwise, or malformed: status reports it, and validation refuses it
         owners = ledger.setdefault(rel, {"kind": "md-region", "owners": {}})["owners"]
         for harness in region.harnesses:
             if harness not in owners:

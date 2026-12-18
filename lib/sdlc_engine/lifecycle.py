@@ -351,7 +351,8 @@ def _desired_projections(ledger):
     """The running plugin's projections for every harness the ledger records (a harness it doesn't know is skipped)."""
     from . import projections
 
-    harnesses = sorted({h for e in ledger.values() for h in (e.get("owners") or {})})
+    owners = [e.get("owners") for e in ledger.values() if isinstance(e, dict)]  # a malformed entry: status says so
+    harnesses = sorted({h for o in owners if isinstance(o, dict) for h in o})
     out = []
     for harness in harnesses:
         try:
