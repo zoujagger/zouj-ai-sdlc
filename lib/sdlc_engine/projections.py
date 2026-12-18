@@ -675,22 +675,27 @@ def _counts(paths):
 
 def plugin_enabled(root):
     """True when the zouj-ai-sdlc plugin is also enabled for the repository (0037 R-10a): an `enabledPlugins` key
-    `zouj-ai-sdlc@…` set to true in .claude/settings.json or settings.local.json, or the engine runs from the
-    plugin itself (its root holds .claude-plugin/plugin.json)."""
+    `zouj-ai-sdlc@…` set to true in the project's .claude/settings.json or settings.local.json, or in the user's
+    ~/.claude/settings.json. Decided by those settings only (review round 1, L-1: where the engine runs from says
+    nothing); a symlinked file or `.claude` folder, a file over 1 MiB or one that doesn't parse is skipped."""
     import json as _json
 
-    from .machine import PLUGIN_ROOT
-
-    for name in ("settings.json", "settings.local.json"):
-        p = Path(root) / ".claude" / name
+    home = os.path.expanduser("~")
+    files = [Path(root) / ".claude" / "settings.json", Path(root) / ".claude" / "settings.local.json"]
+    if home and home != "~":
+        files.append(Path(home) / ".claude" / "settings.json")
+    for p in files:
         try:
-            data = _json.loads(p.read_text()) if p.is_file() and not p.is_symlink() else {}
+            if p.parent.is_symlink() or p.is_symlink() or not p.is_file() or p.stat().st_size > 1 << 20:
+                continue
+            data = _json.loads(p.read_bytes().decode("utf-8"))
         except (OSError, ValueError):
             continue
         plugins = data.get("enabledPlugins") if isinstance(data, dict) else None
-        if isinstance(plugins, dict) and any(k.startswith("zouj-ai-sdlc@") and v is True for k, v in plugins.items()):
+        if isinstance(plugins, dict) and any(str(k).startswith("zouj-ai-sdlc@") and v is True
+                                             for k, v in plugins.items()):
             return True
-    return (Path(PLUGIN_ROOT) / ".claude-plugin" / "plugin.json").is_file()
+    return False
 
 
 TWICE = ("note: the zouj-ai-sdlc plugin is also enabled here, so each skill appears twice (`/zouj-ai-sdlc:<id>` and "
