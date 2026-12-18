@@ -372,20 +372,53 @@ def classify_projections(root, st):
 
 
 def plan_projections(root, st, agent, statuses):
-    """(specs, human, kept) for the recorded projections whose status is in statuses: the running plugin's
-    projection to apply, the paths the agent may not write, and the modified ones (never changed)."""
+    """(specs, human, kept, unplaced) for the recorded projections whose status is in statuses: the running
+    plugin's projection to apply, the paths the agent may not write, and the modified ones (never changed). With
+    `missing` in statuses, also the `file` projections a recorded harness wants and the ledger has no row for (0037
+    review round 1, M-1: a harness bound under 0.6.0, a skill added by a release); one whose target holds content
+    the engine didn't write is never planned, only listed in unplaced as (path, harness)."""
+    from . import projections
+
     ledger = st.setdefault("projections", {})
-    want = {(s.path, s.harness): s for s in _desired_projections(ledger)}
-    specs, human, kept = [], [], []
+    wanted = _desired_projections(ledger)
+    want = {(s.path, s.harness): s for s in wanted}
+    specs, human, kept, unplaced = [], [], [], []
+
+    def take(path, spec):
+        if agent and not agent_may_write(root, path):
+            human.append(path)
+        else:
+            specs.append(spec)
+
     for path, _kind, harness, status in classify_projections(root, st):
         if status == "modified":
             kept.append((path, harness))
         elif status in statuses and (path, harness) in want:
-            if agent and not agent_may_write(root, path):
-                human.append(path)
-            else:
-                specs.append(want[(path, harness)])
-    return specs, human, kept
+            take(path, want[(path, harness)])
+    if "missing" in statuses:
+        for spec in wanted:
+            entry = ledger.get(spec.path)
+            if spec.kind != "file" or (isinstance(entry, dict) and spec.harness in (entry.get("owners") or {})):
+                continue
+            try:
+                projections.plan(root, [spec], ledger)
+            except projections.ProjectionRefused:
+                unplaced.append((spec.path, spec.harness))
+                continue
+            take(spec.path, spec)
+    return specs, human, kept, unplaced
+
+
+def recorded_for(st, spec):
+    """True if install-state records spec's harness at spec's path (a restore, not a first projection)."""
+    entry = ((st or {}).get("projections") or {}).get(spec.path)
+    return isinstance(entry, dict) and spec.harness in (entry.get("owners") or {})
+
+
+def note_unplaced(unplaced):
+    for path, harness in unplaced:
+        out(f"  ! not projected {path} ({harness}): it exists and install-state doesn't record it, so it was left "
+            f"alone; move it aside, then run `sdlc bind {harness}`")
 
 
 def apply_projections(root, st, specs):
@@ -683,8 +716,9 @@ def cmd_repair(root, args):
     from . import projections
 
     regions = projections.adopt_regions(root, st.setdefault("projections", {}))
-    proj, proj_human, _ = plan_projections(root, st, agent, ("missing",))
+    proj, proj_human, _, unplaced = plan_projections(root, st, agent, ("missing",))
     human += proj_human
+    note_unplaced(unplaced)
     if adopted:
         out(
             f"No install state: adopting this repo ({len([1 for e in st['files'].values() if e['sha256']])} files "
@@ -696,7 +730,8 @@ def cmd_repair(root, args):
     for rel in restore:
         out(f"  + restore {rel}")
     for spec in proj:
-        out(f"  + restore projection {spec.path} ({spec.kind}, {spec.harness})")
+        verb = "restore projection" if recorded_for(st, spec) else "project"
+        out(f"  + {verb} {spec.path} ({spec.kind}, {spec.harness})")
     if regions:
         out(f"  + record the v1 guidance regions found without a record in {STATE}")
     if human:
@@ -879,8 +914,9 @@ def cmd_upgrade(root, args):
     ref, warning = resolve_ref()
     actions, human, advice = plan_upgrade(root, st, ref, agent)
     regions = projections.adopt_regions(root, st.setdefault("projections", {}))
-    proj, proj_human, proj_kept = plan_projections(root, st, agent, ("stale", "missing"))
+    proj, proj_human, proj_kept, unplaced = plan_projections(root, st, agent, ("stale", "missing"))
     human += proj_human
+    note_unplaced(unplaced)
     done = set(st.get("migrations") or [])
     pending = [m for m in migrations.MIGRATIONS if m.id not in done and m.applies(root)]
     finished = [m.id for m in migrations.MIGRATIONS if m.id not in done and m not in pending]
@@ -915,7 +951,10 @@ def cmd_upgrade(root, args):
             out(f"  = kept {rel} (modified): it differs from the new template; compare and merge by hand:")
             show_diff(rel, disk, want)
     for spec in proj:
-        out(f"  ~ refresh projection {spec.path} ({spec.kind}, {spec.harness})")
+        if recorded_for(st, spec):
+            out(f"  ~ refresh projection {spec.path} ({spec.kind}, {spec.harness})")
+        else:
+            out(f"  + project {spec.path} ({spec.kind}, {spec.harness})")
     for path, harness in proj_kept:
         out(f"  = kept {path} ({harness}): modified since the engine wrote it, never overwritten")
     if regions:
