@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import shutil
 import unittest
 
@@ -28,7 +29,8 @@ class InstallState(RepoCase):
         r = self.run_sdlc("init", "--with", "all,dsl,gitlab")  # every part (0012, 0030: `all` leaves dsl, gitlab out)
         self.assertEqual(r.returncode, 0, r.stderr)
         st = self.state()
-        self.assertEqual(st["schema"], 1)
+        self.assertEqual(st["schema"], 2)  # 0035 S1: schema 2 (was 1)
+        self.assertEqual(st["projections"], {})
         self.assertEqual(st["plugin_version"], VERSION)
         self.assertEqual(st["ref"], f"v{VERSION}")
         self.assertEqual(st["profile"], "team")
@@ -1091,6 +1093,191 @@ class Parts(unittest.TestCase):
             self.assertIsNone(parts, bad)
             for name in self.lc.PARTS:
                 self.assertIn(name, why)  # the refusal lists the valid names
+
+
+class Ledger(RepoCase):
+    """0035 S1 (AC-1): install-state schema 2, an additive, idempotent migration read in memory only."""
+
+    V1 = {"schema": 1, "files": {"REVIEW.md": {"sha256": "0" * 64, "version": "0.1.0", "human_owned": False}},
+          "migrations": [], "plugin_version": "0.1.0"}
+
+    def put(self, st):
+        (self.root / STATE).write_text(json.dumps(st))
+        return (self.root / STATE).read_bytes()
+
+    def test_schema1_read_as_is_with_empty_projections(self):
+        from sdlc_engine import lifecycle
+
+        before = self.put(self.V1)
+        st = lifecycle.load(self.root)
+        self.assertEqual(st["schema"], 2)
+        self.assertEqual(st["projections"], {})
+        self.assertEqual(st["files"], self.V1["files"])
+        self.assertEqual((self.root / STATE).read_bytes(), before)  # a read never rewrites
+
+    def test_save_writes_schema2_sorted_and_idempotent(self):
+        from sdlc_engine import lifecycle
+
+        self.put(self.V1)
+        lifecycle.save(self.root, lifecycle.load(self.root))
+        once = (self.root / STATE).read_bytes()
+        st = json.loads(once)
+        self.assertEqual((st["schema"], st["projections"]), (2, {}))
+        self.assertEqual(list(st), sorted(st))
+        lifecycle.save(self.root, lifecycle.load(self.root))
+        self.assertEqual((self.root / STATE).read_bytes(), once)
+
+    def test_migrate_is_idempotent_and_additive(self):
+        from sdlc_engine import lifecycle
+
+        once = lifecycle.migrate(dict(self.V1))
+        self.assertEqual(lifecycle.migrate(dict(once)), once)
+        self.assertEqual({k: v for k, v in once.items() if k not in ("schema", "projections")},
+                         {k: v for k, v in self.V1.items() if k != "schema"})
+
+    def test_future_schema_refused_by_writers(self):
+        from sdlc_engine import lifecycle
+
+        before = self.put(dict(self.V1, schema=3))
+        with self.assertRaises(lifecycle.LedgerVersionError) as cm:
+            lifecycle.require_writable(lifecycle.load(self.root))
+        self.assertIn("schema 3", str(cm.exception))
+        self.assertIn("upgrade the plugin", str(cm.exception))
+        for cmd in (("repair", "--yes"), ("upgrade", "--yes")):
+            r = self.run_sdlc(*cmd)
+            self.assertEqual(r.returncode, 1, cmd)
+            self.assertIn("schema 3", r.stderr)
+        self.assertEqual((self.root / STATE).read_bytes(), before)
+
+
+class ProjectionLifecycle(RepoCase):
+    """0035 S6 (AC-1, AC-4): list-installed, upgrade and repair act on the projections install-state records."""
+
+    FILE = ".agents/skills/sdlc-a/SKILL.md"
+    JSON = ".gemini/settings.json"
+    LINK = ".opencode/sdlc-link"
+    TOML = ".codex/config.toml"
+
+    def setUp(self):
+        super().setUp()
+        shutil.rmtree(self.root / ".aiops")
+        self.assertEqual(self.run_sdlc("init", "--with", "all").returncode, 0)
+        self.version = {"gemini": 1}
+        for harness in ("codex", "gemini", "opencode", "claude"):
+            self.assertEqual(self.main("bind", harness)[0], 0, harness)
+
+    def desired(self, harness):
+        from sdlc_engine import projections as P
+
+        md = P.Projection(harness, "md-region", "GEMINI.md" if harness == "gemini" else "AGENTS.md", (harness,),
+                          f"{harness} guidance\n")
+        extra = {
+            "codex": P.Projection("codex", "file", self.FILE, content=b"skill\n"),
+            "gemini": P.Projection("gemini", "json-keys", self.JSON, names=(("sdlc-engine",),),
+                                   content=({"v": self.version["gemini"]},)),
+            "opencode": P.Projection("opencode", "symlink", self.LINK, content="../src"),
+            "claude": P.Projection("claude", "toml-tables", self.TOML, names=("mcp_servers.sdlc-engine",),
+                                   content=('command = "sdlc"\n',)),
+        }[harness]
+        return [md, extra]
+
+    def main(self, *args, env=None):
+        import contextlib
+        import io
+        import os
+        from unittest.mock import patch
+
+        from sdlc_engine import cli
+        from sdlc_engine import projections as P
+
+        out, err = io.StringIO(), io.StringIO()
+        cwd = os.getcwd()
+        os.chdir(self.root)  # the lifecycle commands scaffold only the repo they run in
+        try:
+            with patch.object(P, "desired", side_effect=self.desired), patch.object(cli, "project_root",
+                                                                                    return_value=self.root), \
+                    patch.dict(os.environ, env or {}), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = cli.main(list(args))
+        finally:
+            os.chdir(cwd)
+        return code, out.getvalue(), err.getvalue()
+
+    def ledger(self):
+        return json.loads((self.root / STATE).read_text())["projections"]
+
+    def rows(self, text):
+        return {ln.split()[1]: ln.split()[0] for ln in text.splitlines() if ln.startswith("  ") and "(" in ln
+                and ln.split()[0] in ("current", "stale", "modified", "missing")}
+
+    def make_states(self):
+        self.version["gemini"] = 2  # stale: the running plugin renders it differently
+        (self.root / self.FILE).write_bytes(b"edited\n")  # modified
+        (self.root / self.LINK).unlink()  # missing
+
+    def test_read_only_commands_leave_bytes(self):
+        self.make_states()
+        before = (self.root / STATE).read_bytes()
+        code, out, err = self.main("list-installed")
+        self.assertEqual(code, 0, err)
+        rows = self.rows(out)
+        self.assertEqual(rows[self.JSON], "stale")
+        self.assertEqual(rows[self.FILE], "modified")
+        self.assertEqual(rows[self.LINK], "missing")
+        self.assertEqual(rows[self.TOML], "current")
+        self.assertEqual(rows["AGENTS.md"], "current")
+        for cmd in (("upgrade", "--dry-run"), ("repair", "--dry-run"), ("status",)):
+            self.main(*cmd)
+        self.assertEqual((self.root / STATE).read_bytes(), before)
+        self.assertFalse((self.root / self.LINK).is_symlink())
+        self.assertEqual(json.loads((self.root / self.JSON).read_text())["sdlc-engine"], {"v": 1})
+
+    def test_repair_recreates_missing_only(self):
+        self.make_states()
+        code, out, err = self.main("repair", "--yes")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(os.readlink(self.root / self.LINK), "../src")
+        self.assertEqual(json.loads((self.root / self.JSON).read_text())["sdlc-engine"], {"v": 1})  # stale kept
+        self.assertEqual((self.root / self.FILE).read_bytes(), b"edited\n")
+        self.assertIn(self.LINK, out)
+
+    def test_upgrade_refreshes_stale_and_missing_keeps_modified(self):
+        self.make_states()
+        code, out, err = self.main("upgrade", "--yes")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(json.loads((self.root / self.JSON).read_text())["sdlc-engine"], {"v": 2})
+        self.assertEqual(os.readlink(self.root / self.LINK), "../src")
+        self.assertEqual((self.root / self.FILE).read_bytes(), b"edited\n")
+        self.assertIn(f"kept {self.FILE}", out)
+        rows = self.rows(self.main("list-installed")[1])
+        self.assertEqual(rows[self.JSON], "current")
+        self.assertEqual(rows[self.FILE], "modified")
+
+    def test_agent_never_writes_locked_or_human_owned(self):
+        self.make_states()
+        before = (self.root / self.JSON).read_bytes()
+        code, out, err = self.main("upgrade", "--yes", env={"CLAUDECODE": "1"})  # no active intent: locked
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual((self.root / self.JSON).read_bytes(), before)
+        self.assertIn(self.JSON, out.split("for:")[-1])
+        self.assertIn("-I", out)
+
+    def test_unbind_keeps_modified_lists_it(self):
+        (self.root / self.FILE).write_bytes(b"edited\n")
+        code, out, err = self.main("unbind", "codex")
+        self.assertEqual(code, 0, err)
+        self.assertIn(f"kept {self.FILE}", out)
+        self.assertEqual((self.root / self.FILE).read_bytes(), b"edited\n")
+        self.assertEqual(list(self.ledger()[self.FILE]["owners"]), ["codex"])
+        self.assertNotIn("codex", self.ledger()["AGENTS.md"]["owners"])
+
+    def test_repair_and_upgrade_adopt_0033_regions(self):
+        from sdlc_engine import bindings
+
+        self.main("unbind", "gemini")
+        self.assertNotIn("GEMINI.md", self.ledger())
+        bindings.bind(self.root, "gemini")  # 0033: a region, no ledger entry
+        self.assertEqual(self.main("repair", "--yes")[0], 0)
+        self.assertIn("gemini", self.ledger()["GEMINI.md"]["owners"])
 
 
 if __name__ == "__main__":

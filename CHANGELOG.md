@@ -5,6 +5,20 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 ## [Unreleased]
 
+### Added
+- **0035 — Projection engine and install-state ledger** ([ADR 0008](docs/adr/0008-projection-ledger-in-install-state.md)).
+  `.aiops/install-state.json` moves to schema 2 with a `projections` ledger of the content the engine manages in
+  files users may also edit: v1 Markdown regions (0033's parser, CRLF preserved), `sdlc-*` JSON keys spliced into the
+  text and re-parsed to prove nothing else changed, whole `sdlc-*` TOML tables by a stdlib line scanner (Python 3.9+),
+  and `sdlc-*` symlinks and files. `bind`, `unbind`, `upgrade`, `repair` and `list-installed` act on it: unrecorded
+  content is refused, modified content is kept, `unbind` gives a file back byte for byte, and regions bound by 0033 are
+  adopted by their markers. Schema-1 files are read unchanged and migrated only when a command writes. No new command
+  or option (still 23); `uninstall`, `core/`, `guards/` and the 911-decision corpus are unchanged.
+
+### Changed
+- Run by the agent, `bind` and `unbind` now follow the same write check as `upgrade` and `repair`: in a read-only
+  state (1–3), or for a human-owned or protected target, they refuse and print the human's terminal command.
+
 ## [0.6.0] - 2026-12-17
 
 This release completes intents 0031–0033: a harness-neutral governance boundary, standalone CLI distribution, and

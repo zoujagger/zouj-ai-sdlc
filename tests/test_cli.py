@@ -40,6 +40,32 @@ class CliSurface(unittest.TestCase):
             self.assertEqual(cli.main(["not-a-command"]), 1)
         self.assertIn("unknown command", err.getvalue())
 
+    def test_registry_0035(self):
+        """0035 R-12 (AC-5): the projection ledger adds no command and no option; the surface stays at 23."""
+        import contextlib
+        import io
+        import sys
+
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+        from sdlc_engine import cli
+
+        self.assertEqual(len(cli.COMMANDS), 23)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            cli.main(["--help"])
+        for line in (
+            "  bind <harness> [--dry-run]",
+            "  unbind <harness>  ",
+            "  repair [--dry-run] [--yes]",
+            "  upgrade [--dry-run] [--yes]",
+            "  list-installed  ",
+            "  uninstall [--yes]",
+        ):
+            self.assertIn(line, out.getvalue())
+        for args in (["bind", "codex", "--yes"], ["unbind", "codex", "--dry-run"], ["projections"]):
+            with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(cli.main(args), 1, args)
+
     def test_bind_command_argument_and_exit_contracts(self):
         import sys
 

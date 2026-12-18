@@ -1,0 +1,1496 @@
+"""Engine-managed projections and their ledger in install-state (intent 0035, ADR 0008).
+
+A projection is content the engine places inside a repository on a harness's behalf: a v1 Markdown region
+(`md-region`), `sdlc-*` keys in a JSON file (`json-keys`), whole `sdlc-*` tables in a TOML file (`toml-tables`), an
+`sdlc-*` symlink (`symlink`) or a file under an `sdlc-*` name (`file`). Each one is recorded in install-state's
+`projections` object, keyed by path, then by harness, with a hash of what the engine wrote:
+
+    {"AGENTS.md": {"kind": "md-region", "owners": {"codex": {"sha256": "…", "version": "…"}}}}
+
+The ledger only narrows what the engine may touch: content that exists and isn't recorded is refused, recorded
+content whose hash no longer matches (`modified`) is kept, and every name in a shared namespace starts with `sdlc-`.
+Every target is validated before the first write; each write is atomic (a temporary file in the same directory,
+fsync, os.replace), never through a symlink, and the caller saves the ledger right after each target.
+Stdlib only (Python 3.9+): no TOML library is used at runtime.
+"""
+
+import hashlib
+import json
+import os
+import posixpath
+import re
+import stat
+import tempfile
+from dataclasses import dataclass, field
+from pathlib import Path
+
+PREFIX = "sdlc-"
+KINDS = ("md-region", "json-keys", "toml-tables", "symlink", "file")
+SUPPORTED = ("claude", "codex", "gemini", "opencode")
+
+
+class ProjectionRefused(ValueError):
+    """A projection that must not be applied or removed: nothing was written for it."""
+
+    def __init__(self, path, reason, procedure, name=None):
+        self.path, self.name, self.reason, self.procedure = path, name, reason, procedure
+        where = f"`{path}`" + (f" {name}" if name else "")
+        super().__init__(f"{where}: {reason}. Nothing was written. Procedure: {procedure}")
+
+
+@dataclass(frozen=True)
+class Projection:
+    """What one harness wants at one path. `names` and `content` depend on the kind:
+    md-region   names (harness,)            content: the section text
+    json-keys   names ((key, …), …)         content: (value, …), one per name
+    toml-tables names ("a.sdlc-x", …)       content: ("key = value\\n…", …), each table's body
+    symlink     names ()                    content: the relative link target
+    file        names ()                    content: the bytes"""
+
+    harness: str
+    kind: str
+    path: str
+    names: tuple = ()
+    content: object = None
+
+
+@dataclass
+class Action:
+    spec: Projection
+    op: str  # create | replace | noop | keep
+    old: object = None  # the bytes (or link target) on disk, None when absent
+    new: object = None  # the bytes (or link target) to write
+    entry: dict = field(default_factory=dict)  # the owner entry recorded once written
+
+
+# ---------------------------------------------------------------- shared helpers
+
+
+def sha256(data):
+    if isinstance(data, str):
+        data = data.encode("utf-8")
+    return hashlib.sha256(data).hexdigest()
+
+
+def _version():
+    from . import cli
+
+    return cli.plugin_version()
+
+
+def atomic_write(path, data, mode=None):
+    """Replace path with data (bytes, or text written with newline="") atomically: a temporary file in the same
+    directory, fsync, then os.replace. The mode is kept (0o644 for a new file); a failure leaves path as it was."""
+    path = Path(path)
+    if mode is None:
+        mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o644
+    fd, temporary = tempfile.mkstemp(prefix=".sdlc-tmp-", dir=str(path.parent))
+    try:
+        if isinstance(data, str):
+            stream = os.fdopen(fd, "w", encoding="utf-8", newline="")
+        else:
+            stream = os.fdopen(fd, "wb")
+        with stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(temporary, mode)
+        os.replace(temporary, path)
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+
+
+def _refuse(path, reason, procedure, name=None):
+    raise ProjectionRefused(path, reason, procedure, name)
+
+
+BUG = "this is an engine defect: report it with `sdlc feedback`"
+LEDGER_FIX = ("remove that entry from .aiops/install-state.json by hand (a human edit, reviewed like any "
+              "install-state change), then run the command again")
+SEP_RE = re.compile(r"(\r?\n){0,2}")  # the separator TomlKind records before a table it appends
+
+
+def _parts(path):
+    if not isinstance(path, str) or not path or path.startswith("/") or "\\" in path:
+        _refuse(path, "not a plain relative path inside the repository root (outside it, or empty)", BUG)
+    parts = path.split("/")
+    if any(p in ("", ".", "..") for p in parts):
+        _refuse(path, "not a plain relative path inside the repository root (outside it, or with `.`/`..`)", BUG)
+    return parts
+
+
+def check(spec):
+    """Validate a projection on its own, before any I/O: kind, harness, path and the `sdlc-` rule."""
+    if spec.kind not in KINDS:
+        _refuse(spec.path, f"unknown projection kind {spec.kind!r}", BUG)
+    if spec.harness not in SUPPORTED:
+        _refuse(spec.path, f"unknown harness {spec.harness!r}", BUG)
+    parts = _parts(spec.path)
+    prefix = f"every name the engine creates in a shared namespace must start with `{PREFIX}`; {BUG}"
+    if spec.kind == "md-region":
+        if tuple(spec.names) != (spec.harness,) or not isinstance(spec.content, str):
+            _refuse(spec.path, "an md-region names only its harness and holds text", BUG)
+    elif spec.kind in ("file", "symlink"):
+        if not any(p.startswith(PREFIX) for p in parts):
+            _refuse(spec.path, f"no component of the path starts with `{PREFIX}`", prefix)
+        if spec.kind == "file" and not isinstance(spec.content, bytes):
+            _refuse(spec.path, "a file projection holds bytes", BUG)
+        if spec.kind == "symlink":
+            target = spec.content
+            if not isinstance(target, str) or not target or target.startswith("/") or "\\" in target:
+                _refuse(spec.path, "a symlink target must be a relative path", BUG)
+            resolved = posixpath.normpath(posixpath.join(posixpath.dirname(spec.path), target))
+            if resolved == ".." or resolved.startswith("../"):
+                _refuse(spec.path, f"the link target {target!r} resolves outside the repository root", BUG)
+    else:
+        if not spec.names or len(spec.names) != len(spec.content or ()):
+            _refuse(spec.path, "names and content must pair one to one", BUG)
+        for name in spec.names:
+            if spec.kind == "json-keys":
+                ok = isinstance(name, tuple) and name and all(isinstance(k, str) and k for k in name)
+                last = name[-1] if ok else ""
+            else:
+                ok = isinstance(name, str) and TOML_HEADER_RE.match(name) is not None
+                last = name.rsplit(".", 1)[-1] if ok else ""
+            if not ok:
+                _refuse(spec.path, f"invalid owned name {name!r}", BUG)
+            if not last.startswith(PREFIX):
+                _refuse(spec.path, f"the owned name {name!r} lacks the `{PREFIX}` prefix", prefix, name=str(name))
+
+
+def _confined(root, spec):
+    """root/path, refusing a symlink on any parent directory (and on the path itself unless it is a symlink
+    projection), or anything that would leave the root."""
+    parts = _parts(spec.path)
+    p = Path(root)
+    for part in parts[:-1]:
+        p = p / part
+        if p.is_symlink():
+            _refuse(spec.path, f"`{p.relative_to(root)}` on its path is a symlink; the engine never writes through one",
+                    "replace that link with a real directory, or remove it, and run the command again")
+        if p.exists() and not p.is_dir():
+            _refuse(spec.path, f"`{p.relative_to(root)}` on its path is not a directory",
+                    "move that file away and run the command again")
+    target = p / parts[-1]
+    if spec.kind != "symlink" and target.is_symlink():
+        _refuse(spec.path, "it is a symlink; the engine never writes through one",
+                "remove the link (or record a real file there) and run the command again")
+    if spec.kind not in ("symlink",) and target.exists() and not target.is_file():
+        _refuse(spec.path, "it exists and is not a regular file", "move it away and run the command again")
+    return target
+
+
+def _missing_dirs(root, spec):
+    out, p = [], Path(root)
+    for part in spec.path.split("/")[:-1]:
+        p = p / part
+        if not p.exists():
+            out.append(str(p.relative_to(root)).replace(os.sep, "/"))
+    return out
+
+
+def _owners(ledger, spec):
+    entry = ledger.get(spec.path)
+    if entry is None:
+        return {}
+    if not isinstance(entry, dict) or not isinstance(entry.get("owners", {}), dict):
+        _refuse(spec.path, "install-state records a malformed entry", LEDGER_FIX)
+    if entry.get("kind") != spec.kind:
+        _refuse(spec.path, f"install-state records it as {entry.get('kind')!r}, not {spec.kind!r}",
+                "unbind the harness that owns it first, then run the command again")
+    return entry.get("owners") or {}
+
+
+NOT_RECORDED = "remove or rename the existing one yourself (it isn't the engine's), then run the command again"
+
+
+# ---------------------------------------------------------------- whole files and symlinks
+
+
+class FileKind:
+    name = "file"
+
+    def plan(self, root, spec, ledger):
+        target = _confined(root, spec)
+        owners = _owners(ledger, spec)
+        entry = {"sha256": sha256(spec.content), "version": _version()}
+        if not target.exists():
+            dirs = _missing_dirs(root, spec)
+            prior = (owners.get(spec.harness) or {}).get("created_dirs") or []
+            entry["created_dirs"] = sorted(set(prior) | set(dirs))
+            return Action(spec, "create", None, spec.content, entry)
+        disk = target.read_bytes()
+        if not owners:
+            _refuse(spec.path, "it exists and is not recorded in install-state", NOT_RECORDED)
+        entry["created_dirs"] = (owners.get(spec.harness) or next(iter(owners.values()))).get("created_dirs") or []
+        if sha256(disk) not in {o.get("sha256") for o in owners.values()}:
+            return Action(spec, "keep", disk, disk, owners.get(spec.harness) or {})
+        if disk == spec.content:
+            return Action(spec, "noop", disk, disk, entry)
+        others = [h for h in owners if h != spec.harness]
+        if others:
+            _refuse(spec.path, f"it is shared with {', '.join(sorted(others))} and they want different content",
+                    "unbind the other harness first, then run the command again")
+        return Action(spec, "replace", disk, spec.content, entry)
+
+    def write(self, root, action):
+        target = Path(root) / action.spec.path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write(target, action.new)
+
+    def state(self, root, path, owner):
+        p = Path(root) / path
+        if p.is_symlink() or not p.is_file():
+            return "missing"
+        return "current" if sha256(p.read_bytes()) == owner.get("sha256") else "modified"
+
+    def delete(self, root, path, owner, others):
+        if not others:
+            (Path(root) / path).unlink()
+        return True
+
+
+class SymlinkKind(FileKind):
+    name = "symlink"
+
+    def plan(self, root, spec, ledger):
+        target = _confined(root, spec)
+        owners = _owners(ledger, spec)
+        entry = {"target": spec.content, "version": _version()}
+        if not os.path.lexists(target):
+            prior = (owners.get(spec.harness) or {}).get("created_dirs") or []
+            entry["created_dirs"] = sorted(set(prior) | set(_missing_dirs(root, spec)))
+            return Action(spec, "create", None, spec.content, entry)
+        if not target.is_symlink():
+            _refuse(spec.path, "it exists and is not a symlink", NOT_RECORDED)
+        cur = os.readlink(target)
+        if not owners:
+            _refuse(spec.path, "it exists and is not recorded in install-state", NOT_RECORDED)
+        entry["created_dirs"] = (owners.get(spec.harness) or next(iter(owners.values()))).get("created_dirs") or []
+        if cur not in {o.get("target") for o in owners.values()}:
+            return Action(spec, "keep", cur, cur, owners.get(spec.harness) or {})
+        if cur == spec.content:
+            return Action(spec, "noop", cur, cur, entry)
+        others = [h for h in owners if h != spec.harness]
+        if others:
+            _refuse(spec.path, f"it is shared with {', '.join(sorted(others))} and they want another target",
+                    "unbind the other harness first, then run the command again")
+        return Action(spec, "replace", cur, spec.content, entry)
+
+    def write(self, root, action):
+        target = Path(root) / action.spec.path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temporary = target.parent / f".sdlc-tmp-{os.getpid()}-{target.name}"
+        if os.path.lexists(temporary):
+            os.unlink(temporary)
+        os.symlink(action.new, temporary)
+        try:
+            os.replace(temporary, target)
+        except BaseException:
+            os.unlink(temporary)
+            raise
+
+    def state(self, root, path, owner):
+        p = Path(root) / path
+        if not p.is_symlink():
+            return "modified" if os.path.lexists(p) else "missing"
+        return "current" if os.readlink(p) == owner.get("target") else "modified"
+
+    def delete(self, root, path, owner, others):
+        if not others:
+            os.unlink(Path(root) / path)
+        return True
+
+
+KIND_IMPL = {"file": FileKind(), "symlink": SymlinkKind()}
+
+
+def _impl(kind):
+    impl = KIND_IMPL.get(kind)
+    if impl is None:
+        raise ProjectionRefused("?", f"projection kind {kind!r} is not available", BUG)
+    return impl
+
+
+# ---------------------------------------------------------------- the API
+
+
+def plan(root, specs, ledger):
+    """[Action] for specs against the disk and ledger (the `projections` object): validates every spec first, so a
+    refusal (ProjectionRefused) leaves nothing written."""
+    root = Path(root)
+    for spec in specs:
+        check(spec)
+    return [_impl(spec.kind).plan(root, spec, ledger) for spec in specs]
+
+
+def _record(ledger, spec, entry):
+    slot = ledger.setdefault(spec.path, {"kind": spec.kind, "owners": {}})
+    slot["owners"][spec.harness] = entry
+
+
+def apply(root, actions, ledger, save):
+    """Write each action's target atomically, record it, and call save(ledger) right after it, so the ledger always
+    matches the disk. Each target is planned again just before its write (an earlier action may share its file).
+    Returns the paths written."""
+    root, written = Path(root), []
+    for action in actions:
+        fresh = _impl(action.spec.kind).plan(root, action.spec, ledger)
+        if fresh.op == "keep":
+            continue
+        if fresh.op in ("create", "replace"):
+            _impl(fresh.spec.kind).write(root, fresh)
+            written.append(fresh.spec.path)
+        elif (ledger.get(fresh.spec.path) or {}).get("owners", {}).get(fresh.spec.harness) == fresh.entry:
+            continue
+        _record(ledger, fresh.spec, fresh.entry)
+        save(ledger)
+    return written
+
+
+def _owner_state(root, path, kind, owner):
+    return _impl(kind).state(Path(root), path, owner)
+
+
+def validate_entry(root, path, entry):
+    """Refuse (ProjectionRefused) a recorded ledger entry the engine would never have written, before anything reads
+    or deletes it (review round 1, H-1): a known kind and harnesses, a plain relative path inside the root, no
+    symlink on a parent directory, and the `sdlc-` rule on its recorded names (an md-region: a guidance target).
+    Since round 2, also every owner field remove() acts on (`_validate_owner`)."""
+    if not isinstance(entry, dict) or entry.get("kind") not in KINDS:
+        _refuse(path, "install-state records an unknown projection kind", LEDGER_FIX)
+    owners = entry.get("owners")
+    if not isinstance(owners, dict) or any(h not in SUPPORTED or not isinstance(o, dict) for h, o in owners.items()):
+        _refuse(path, "install-state records an unknown harness or a malformed owner", LEDGER_FIX)
+    try:
+        parts = _parts(path)
+    except ProjectionRefused:
+        _refuse(path, "install-state records a path outside the repository root", LEDGER_FIX)
+    p = Path(root)
+    for part in parts[:-1]:
+        p = p / part
+        if p.is_symlink():
+            _refuse(path, f"`{p.relative_to(root)}` on its recorded path is a symlink", LEDGER_FIX)
+    kind = entry["kind"]
+    if kind == "md-region":
+        if path not in guidance_targets():
+            _refuse(path, "install-state records a guidance region outside the guidance files", LEDGER_FIX)
+    elif kind in ("file", "symlink"):
+        if not any(part.startswith(PREFIX) for part in parts):
+            _refuse(path, f"install-state records a path with no `{PREFIX}` component", LEDGER_FIX)
+    else:
+        for owner in owners.values():
+            names = owner.get("names")
+            if not isinstance(names, list) or not names:
+                _refuse(path, "install-state records no owned names", LEDGER_FIX)
+            for name in names:
+                if kind == "json-keys":
+                    ok = isinstance(name, list) and name and all(isinstance(k, str) and k for k in name)
+                    last = name[-1] if ok else ""
+                else:
+                    ok = isinstance(name, str) and TOML_HEADER_RE.match(name) is not None
+                    last = name.rsplit(".", 1)[-1] if ok else ""
+                if not ok or not last.startswith(PREFIX):
+                    _refuse(path, f"install-state records the name {name!r} without the `{PREFIX}` prefix",
+                            LEDGER_FIX)
+    for owner in owners.values():
+        _validate_owner(path, kind, owner)
+
+
+def _validate_owner(path, kind, owner):
+    """The removal metadata of one owner (review round 2, R2-1 to R2-3): what the engine itself records, nothing else.
+    `created_dirs`: plain relative paths, each a proper ancestor of path (so the parent walk above has checked it for
+    links); `created_file`: a bool; `seps`: a newline-only separator per recorded table; `created_parents`: a proper
+    prefix of a recorded key path; `empty_inner`: whitespace only."""
+    dirs = owner.get("created_dirs", [])
+    if not isinstance(dirs, list):
+        _refuse(path, "install-state records `created_dirs` that isn't a list", LEDGER_FIX)
+    for d in dirs:
+        try:
+            ok = isinstance(d, str) and "/".join(_parts(d)) == d and path.startswith(d + "/")
+        except ProjectionRefused:
+            ok = False
+        if not ok:
+            _refuse(path, f"install-state records the created directory {d!r}, not a directory above this path",
+                    LEDGER_FIX)
+    if not isinstance(owner.get("created_file", False), bool):
+        _refuse(path, "install-state records a `created_file` that isn't true or false", LEDGER_FIX)
+    if kind == "toml-tables":
+        seps = owner.get("seps", {})
+        if not isinstance(seps, dict) or any(
+            n not in owner["names"] or not isinstance(v, str) or not SEP_RE.fullmatch(v) for n, v in seps.items()
+        ):
+            _refuse(path, "install-state records a table separator that isn't newlines before a recorded table",
+                    LEDGER_FIX)
+    if kind == "json-keys":
+        names = [tuple(n) for n in owner["names"]]
+        parents = owner.get("created_parents", [])
+        if not isinstance(parents, list) or any(
+            not isinstance(pp, list) or not pp or not all(isinstance(k, str) for k in pp)
+            or not any(len(pp) < len(n) and tuple(pp) == n[: len(pp)] for n in names)
+            for pp in parents
+        ):
+            _refuse(path, "install-state records a created parent that isn't above a recorded key", LEDGER_FIX)
+        inner = owner.get("empty_inner", {})
+        if not isinstance(inner, dict) or any(not isinstance(v, str) or v.strip() for v in inner.values()):
+            _refuse(path, "install-state records `empty_inner` text that isn't whitespace", LEDGER_FIX)
+
+
+def validate_ledger(root, ledger, harness=None):
+    """validate_entry for every recorded entry (only those harness owns, when given)."""
+    for path in sorted(ledger):
+        entry = ledger[path]
+        owners = entry.get("owners") if isinstance(entry, dict) else None
+        if harness is None or not isinstance(owners, dict) or harness in owners:  # malformed: refused, never read
+            validate_entry(root, path, entry)
+
+
+def status(root, ledger, desired=None):
+    """[(path, kind, harness, status)] for every recorded owner, sorted: current, stale (on disk as recorded, but the
+    running plugin's projection in `desired` differs), modified (changed since recorded) or missing."""
+    root = Path(root)
+    want = {(s.path, s.harness): s for s in (desired or [])}
+    rows = []
+    for path in sorted(ledger):
+        entry = ledger[path]
+        try:
+            validate_entry(root, path, entry)
+        except ProjectionRefused:  # never read: reported as modified, so upgrade and repair never touch it
+            owners = (entry or {}).get("owners") if isinstance(entry, dict) else None
+            kind = entry.get("kind") if isinstance(entry, dict) else None
+            for harness in sorted(owners if isinstance(owners, dict) else {"?": None}):
+                rows.append((path, str(kind), harness, "modified"))
+            continue
+        for harness in sorted(entry.get("owners") or {}):
+            state = _owner_state(root, path, entry["kind"], {**entry["owners"][harness], "_harness": harness})
+            spec = want.get((path, harness))
+            if state == "current" and spec is not None:
+                try:
+                    if _impl(spec.kind).plan(root, spec, ledger).op == "replace":
+                        state = "stale"
+                except ProjectionRefused:
+                    pass
+            rows.append((path, entry["kind"], harness, state))
+    return rows
+
+
+def _rmdirs(root, dirs):
+    for rel in sorted(dirs, key=lambda d: -d.count("/")):
+        try:
+            os.rmdir(Path(root) / rel)
+        except OSError:
+            pass
+
+
+def remove(root, harness, ledger, save, paths=None):
+    """Remove what the ledger records for harness: (removed, kept). A recorded md-region section is removed even
+    if edited (the region is the engine's by contract); any other kind that was modified is kept, listed and left
+    recorded. A missing one is dropped from the ledger. save(ledger) runs after each target."""
+    root, removed, kept, dirs = Path(root), [], [], set()
+    validate_ledger(root, {p: e for p, e in ledger.items() if paths is None or p in paths}, harness)  # H-1: first
+    for path in sorted(ledger):
+        if paths is not None and path not in paths:
+            continue
+        entry = ledger[path]
+        owners = entry.get("owners") or {}
+        if harness not in owners:
+            continue
+        impl, owner = _impl(entry["kind"]), {**owners[harness], "_harness": harness}
+        state = impl.state(root, path, owner)
+        if state == "modified" and entry["kind"] != "md-region":
+            kept.append(path)
+            continue
+        others = {h: o for h, o in owners.items() if h != harness}
+        if state != "missing":
+            impl.delete(root, path, owner, others)
+            removed.append(path)
+        if not others:
+            for o in owners.values():
+                dirs |= set(o.get("created_dirs") or [])
+            _rmdirs(root, dirs)
+        del owners[harness]
+        if not owners:
+            del ledger[path]
+        save(ledger)
+    _rmdirs(root, dirs)  # again: a directory shared by several targets is empty only once all of them are gone
+    return removed, kept
+
+
+def desired(harness):
+    """The projections the running plugin wants for harness (0035: its guidance region only). An unknown harness
+    raises BindingFormatError, a ValueError."""
+    from . import bindings
+
+    profile, content = bindings._profile_section(harness)
+    return [Projection(harness, "md-region", profile["target"], (harness,), content)]
+
+
+def guidance_targets():
+    """Every path a harness profile binds guidance into (AGENTS.md, GEMINI.md)."""
+    from . import bindings
+
+    return sorted({p["target"] for p in bindings._profiles().values()})
+
+
+# ---------------------------------------------------------------- JSON keys, spliced into the text
+
+
+class _JsonError(ValueError):
+    pass
+
+
+def _strict_loads(text):
+    def pairs(items):
+        seen = set()
+        for k, _ in items:
+            if k in seen:
+                raise _JsonError(f"duplicate key {k!r}")
+            seen.add(k)
+        return dict(items)
+
+    try:
+        return json.loads(text, object_pairs_hook=pairs)
+    except _JsonError:
+        raise
+    except ValueError as exc:
+        raise _JsonError(str(exc)) from None
+
+
+def _ws(t, i):
+    while i < len(t) and t[i] in " \t\r\n":
+        i += 1
+    return i
+
+
+def _jvalue(t, i):
+    """(node, end) for the JSON value starting at t[i]; t is already known to be strict JSON."""
+    c = t[i]
+    if c == "{":
+        node, i = {"type": "obj", "start": i, "members": []}, _ws(t, i + 1)
+        if t[i] == "}":
+            node["end"] = i + 1
+            return node, i + 1
+        while True:
+            kstart = i
+            j = i + 1
+            while t[j] != '"':
+                j += 2 if t[j] == "\\" else 1
+            key, kend = json.loads(t[kstart : j + 1]), j + 1
+            i = _ws(t, _ws(t, kend) + 1)
+            child, vend = _jvalue(t, i)
+            node["members"].append({"key": key, "kstart": kstart, "kend": kend, "vstart": i, "vend": vend, "node": child})
+            i = _ws(t, vend)
+            if t[i] == ",":
+                i = _ws(t, i + 1)
+                continue
+            node["end"] = i + 1
+            return node, i + 1
+    if c == "[":
+        i = _ws(t, i + 1)
+        if t[i] == "]":
+            return {"type": "arr"}, i + 1
+        while True:
+            _, i = _jvalue(t, i)
+            i = _ws(t, i)
+            if t[i] == ",":
+                i = _ws(t, i + 1)
+                continue
+            return {"type": "arr"}, i + 1
+    if c == '"':
+        j = i + 1
+        while t[j] != '"':
+            j += 2 if t[j] == "\\" else 1
+        return {"type": "str"}, j + 1
+    j = i
+    while j < len(t) and t[j] not in ",]} \t\r\n":
+        j += 1
+    return {"type": "lit"}, j
+
+
+def _jfind(root_node, path):
+    """[(member, obj)] along path from the root object, as far as it exists."""
+    out, obj = [], root_node
+    for key in path:
+        if obj["type"] != "obj":
+            break
+        m = next((m for m in obj["members"] if m["key"] == key), None)
+        if m is None:
+            break
+        out.append((m, obj))
+        obj = m["node"]
+    return out
+
+
+def _line_indent(t, i):
+    s = t.rfind("\n", 0, i) + 1
+    j = s
+    while j < i and t[j] in " \t":
+        j += 1
+    return t[s:j]
+
+
+class _Json:
+    """One file's text and its layout: newline, indent unit, key/value separator."""
+
+    def __init__(self, text):
+        self.t = text
+        self.nl = "\r\n" if "\r\n" in text else "\n"
+        node = self.parse()
+        self.unit, self.sep = None, ": "
+        if node["members"]:
+            first = node["members"][0]
+            lead = text[node["start"] + 1 : first["kstart"]]
+            if "\n" in lead:
+                self.unit = lead.rsplit("\n", 1)[1]
+            self.sep = text[first["kend"] : first["vstart"]]
+
+    def parse(self):
+        node, _ = _jvalue(self.t, _ws(self.t, 0))
+        return node
+
+    def dump(self, value, indent):
+        if self.unit is None or indent is None:
+            return json.dumps(value, ensure_ascii=False, sort_keys=True)
+        text = json.dumps(value, ensure_ascii=False, sort_keys=True, indent=self.unit)
+        return text.replace("\n", self.nl + indent)
+
+    def member(self, key, value, indent):
+        return json.dumps(key, ensure_ascii=False) + self.sep + self.dump(value, indent)
+
+    def insert(self, obj, key, value):
+        """Insert key at the end of obj; returns the replaced inner text when obj was empty, else None."""
+        t, ms = self.t, obj["members"]
+        if ms:
+            lead = t[obj["start"] + 1 : ms[0]["kstart"]]
+            if "\n" in lead:
+                indent = lead.rsplit("\n", 1)[1]
+                text = "," + self.nl + indent + self.member(key, value, indent)
+            else:
+                between = t[ms[0]["vend"] : ms[1]["kstart"]] if len(ms) > 1 else ", "
+                text = between + self.member(key, value, None)
+            self.t = t[: ms[-1]["vend"]] + text + t[ms[-1]["vend"] :]
+            return None
+        inner = t[obj["start"] + 1 : obj["end"] - 1]
+        if self.unit is None:
+            body = self.member(key, value, None)
+        else:
+            outer = _line_indent(t, obj["start"])
+            body = self.nl + outer + self.unit + self.member(key, value, outer + self.unit) + self.nl + outer
+        self.t = t[: obj["start"] + 1] + body + t[obj["end"] - 1 :]
+        return inner
+
+    def replace(self, member, value):
+        t = self.t
+        indent = None
+        if self.unit is not None and "\n" in t[: member["kstart"]]:
+            indent = _line_indent(t, member["kstart"])
+        self.t = t[: member["vstart"]] + self.dump(value, indent) + t[member["vend"] :]
+
+    def delete(self, obj, member, inner=""):
+        t, ms = self.t, obj["members"]
+        k = ms.index(member)
+        if len(ms) == 1:
+            self.t = t[: obj["start"] + 1] + inner + t[obj["end"] - 1 :]
+        elif k == len(ms) - 1:
+            self.t = t[: ms[k - 1]["vend"]] + t[member["vend"] :]
+        else:
+            self.t = t[: member["kstart"]] + t[ms[k + 1]["kstart"] :]
+
+
+def _jget(doc, path):
+    for key in path:
+        if not isinstance(doc, dict) or key not in doc:
+            return False, None
+        doc = doc[key]
+    return True, doc
+
+
+def _jdel(doc, path):
+    ok, parent = _jget(doc, path[:-1])
+    if ok and isinstance(parent, dict):
+        parent.pop(path[-1], None)
+
+
+def _empty_nested(v):
+    return isinstance(v, dict) and all(_empty_nested(x) for x in v.values())
+
+
+def _canon(names, values):
+    return sha256(json.dumps([[list(n), v] for n, v in zip(names, values)], sort_keys=True, ensure_ascii=False,
+                             separators=(",", ":")))
+
+
+def _pkey(path):
+    return json.dumps(list(path), ensure_ascii=False)
+
+
+class JsonKind:
+    name = "json-keys"
+    JSONC = ("make the file strict JSON (no comments, trailing commas or duplicate keys) by hand, then run the "
+             "command again; JSON with comments isn't supported yet")
+
+    def read(self, spec_path, target):
+        try:
+            text = target.read_bytes().decode("utf-8")
+        except UnicodeDecodeError:
+            _refuse(spec_path, "it isn't valid UTF-8", self.JSONC)
+        try:
+            doc = _strict_loads(text)
+        except _JsonError as exc:
+            _refuse(spec_path, f"it isn't strict JSON ({exc})", self.JSONC)
+        if not isinstance(doc, dict):
+            _refuse(spec_path, "its top level isn't a JSON object", "move the file away, then run the command again")
+        return text, doc
+
+    def plan(self, root, spec, ledger):
+        target = _confined(root, spec)
+        owners = _owners(ledger, spec)
+        mine = owners.get(spec.harness) or {}
+        theirs = {tuple(n) for h, o in owners.items() if h != spec.harness for n in o.get("names") or []}
+        for name in spec.names:
+            if name in theirs:
+                _refuse(spec.path, "another harness records this key", "unbind that harness first", name=_pkey(name))
+        recorded = {tuple(n) for n in mine.get("names") or []}
+        created_file = bool(mine.get("created_file"))
+        if target.exists():
+            old, doc = self.read(spec.path, target)
+        else:
+            old, doc, created_file = None, {}, True
+        created_dirs = sorted(set(mine.get("created_dirs") or []) | set(_missing_dirs(root, spec)))
+        if mine and old is not None:
+            state = self.state(root, spec.path, mine)
+            if state == "modified":
+                return Action(spec, "keep", old.encode(), old.encode(), mine)
+        for name in spec.names:
+            present, _ = _jget(doc, name)
+            if present and name not in recorded:
+                _refuse(spec.path, "the key exists and is not recorded in install-state", NOT_RECORDED, name=_pkey(name))
+        j = _Json(old if old is not None else "{}")
+        if old is None:
+            j.unit = "  "
+        created_parents = [tuple(p) for p in mine.get("created_parents") or []]
+        empty_inner = dict(mine.get("empty_inner") or {})
+        for name, value in zip(spec.names, spec.content):
+            node = j.parse()
+            found = _jfind(node, name)
+            for m, _ in found[:-1] if len(found) == len(name) else found:
+                if m["node"]["type"] != "obj":
+                    _refuse(spec.path, "a parent of the key isn't an object",
+                            "change that parent into an object by hand, then run the command again", name=_pkey(name))
+            if len(found) == len(name):
+                j.replace(found[-1][0], value)
+                continue
+            obj = found[-1][0]["node"] if found else node
+            depth = len(found)
+            nested = value
+            for key in reversed(name[depth + 1 :]):
+                nested = {key: nested}
+            if depth < len(name) - 1:
+                created_parents.append(tuple(name[: depth + 1]))
+            inner = j.insert(obj, name[depth], nested)
+            if inner is not None:
+                empty_inner.setdefault(_pkey(name[:depth]), inner)
+        new = j.t if old is not None else j.t + "\n"
+        self.verify(spec, doc, new, created_parents)
+        entry = {
+            "names": [list(n) for n in spec.names],
+            "sha256": _canon(spec.names, spec.content),
+            "created_parents": sorted(list(p) for p in set(created_parents)),
+            "empty_inner": empty_inner,
+            "created_file": created_file,
+            "created_dirs": created_dirs,
+            "version": _version(),
+        }
+        if old is not None and new == old:
+            return Action(spec, "noop", old.encode(), old.encode(), entry)
+        state = self.state(root, spec.path, mine) if mine else "missing"
+        op = "replace" if mine and state == "current" else "create"
+        return Action(spec, op, old.encode() if old is not None else None, new.encode(), entry)
+
+    def verify(self, spec, old_doc, new_text, created_parents):
+        try:
+            new_doc = _strict_loads(new_text)
+        except _JsonError as exc:
+            _refuse(spec.path, f"the merge would not be strict JSON ({exc})", BUG)
+        for name, value in zip(spec.names, spec.content):
+            if _jget(new_doc, name) != (True, value):
+                _refuse(spec.path, "the merge did not produce the owned value", BUG, name=_pkey(name))
+        if self.strip(new_doc, spec.names, created_parents) != self.strip(old_doc, spec.names, created_parents):
+            _refuse(spec.path, "the merge would change content the engine doesn't own", BUG)
+
+    @staticmethod
+    def strip(doc, names, created_parents):
+        doc = json.loads(json.dumps(doc))
+        for name in names:
+            _jdel(doc, name)
+        for parent in sorted(created_parents, key=len, reverse=True):
+            ok, v = _jget(doc, parent)
+            if ok and _empty_nested(v):
+                _jdel(doc, parent)
+        return doc
+
+    def write(self, root, action):
+        target = Path(root) / action.spec.path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write(target, action.new)
+
+    def state(self, root, path, owner):
+        p = Path(root) / path
+        if p.is_symlink() or not p.is_file():
+            return "missing"
+        try:
+            doc = _strict_loads(p.read_bytes().decode("utf-8"))
+        except (UnicodeDecodeError, _JsonError):
+            return "modified"
+        names = [tuple(n) for n in owner.get("names") or []]
+        got = [_jget(doc, n) for n in names]
+        if not any(ok for ok, _ in got):
+            return "missing"
+        if not all(ok for ok, _ in got):
+            return "modified"
+        return "current" if _canon(names, [v for _, v in got]) == owner.get("sha256") else "modified"
+
+    def delete(self, root, path, owner, others):
+        target = Path(root) / path
+        text = target.read_bytes().decode("utf-8")
+        old_doc = _strict_loads(text)
+        j = _Json(text)
+        names = [tuple(n) for n in owner.get("names") or []]
+        parents = [tuple(p) for p in owner.get("created_parents") or []]
+        inner = owner.get("empty_inner") or {}
+        for name in reversed(names):
+            found = _jfind(j.parse(), name)
+            if len(found) == len(name):
+                m, obj = found[-1]
+                j.delete(obj, m, inner.get(_pkey(name[:-1]), ""))
+        for parent in sorted(parents, key=len, reverse=True):
+            found = _jfind(j.parse(), parent)
+            if len(found) == len(parent):
+                m, obj = found[-1]
+                if _empty_nested(_strict_loads(j.t[m["vstart"] : m["vend"]])):
+                    j.delete(obj, m, inner.get(_pkey(parent[:-1]), ""))
+        new_doc = _strict_loads(j.t)
+        if new_doc != self.strip(old_doc, names, parents):
+            _refuse(path, "removing the keys would change content the engine doesn't own", BUG)
+        if owner.get("created_file") and new_doc == {}:
+            target.unlink()
+        else:
+            atomic_write(target, j.t.encode("utf-8"))
+        return True
+
+
+KIND_IMPL["json-keys"] = JsonKind()
+
+
+# ---------------------------------------------------------------- TOML tables, by line
+
+TOML_HEADER_RE = re.compile(r"^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$")
+_BARE = re.compile(r"[A-Za-z0-9_-]+")
+_SCALAR = re.compile(r"(true|false|[+-]?(inf|nan)|[0-9A-Fa-f+\-_.:xobTZtz ]+)$")
+
+
+class _TomlError(ValueError):
+    pass
+
+
+class _TomlScan:
+    """The statements of a TOML text, each (kind, key, start, end): kind is blank, comment, header, aheader (`[[…]]`)
+    or kv, whose key is (table, dotted key). Strings (basic, literal, both multi-line), arrays, inline tables and
+    comments are tracked, so a `[` inside a value is never a header. A line it can't classify raises _TomlError.
+    It classifies; it isn't a full TOML validator (scalars are only checked by their characters)."""
+
+    def __init__(self, text):
+        self.t, self.n, self.items = text, len(text), []
+        pos, table = 0, ()
+        while pos < self.n:
+            item = self.statement(pos, table)
+            if item[0] in ("header", "aheader"):
+                table = item[1]
+            self.items.append(item)
+            pos = item[3]
+
+    def err(self, pos, msg):
+        raise _TomlError(f"line {self.t.count(chr(10), 0, pos) + 1}: {msg}")
+
+    def spaces(self, pos):
+        while pos < self.n and self.t[pos] in " \t":
+            pos += 1
+        return pos
+
+    def eol(self, pos):
+        pos = self.spaces(pos)
+        if pos < self.n and self.t[pos] == "#":
+            while pos < self.n and self.t[pos] not in "\r\n":
+                pos += 1
+        if pos >= self.n:
+            return pos
+        if self.t.startswith("\r\n", pos):
+            return pos + 2
+        if self.t[pos] == "\n":
+            return pos + 1
+        self.err(pos, "unexpected text after a value")
+
+    def statement(self, start, table):
+        t, pos = self.t, self.spaces(start)
+        if pos >= self.n or t[pos] in "\r\n#":
+            return ("comment" if pos < self.n and t[pos] == "#" else "blank", None, start, self.eol(pos))
+        if t[pos] == "[":
+            arr = t.startswith("[[", pos)
+            key, pos = self.key(pos + (2 if arr else 1))
+            close = "]]" if arr else "]"
+            pos = self.spaces(pos)
+            if not t.startswith(close, pos):
+                self.err(pos, "an unclosed table header")
+            return ("aheader" if arr else "header", key, start, self.eol(pos + len(close)))
+        key, pos = self.key(pos)
+        pos = self.spaces(pos)
+        if pos >= self.n or t[pos] != "=":
+            self.err(pos, "expected `=` after a key")
+        return ("kv", (table, key), start, self.eol(self.value(self.spaces(pos + 1))))
+
+    def key(self, pos):
+        parts = []
+        while True:
+            pos = self.spaces(pos)
+            if pos < self.n and self.t[pos] in "\"'":
+                end = self.basic(pos) if self.t[pos] == '"' else self.literal(pos)
+                raw = self.t[pos + 1 : end - 1]
+                if self.t[pos] == '"' and "\\" in raw:
+                    try:
+                        raw = json.loads(self.t[pos:end])
+                    except ValueError:
+                        self.err(pos, "an unreadable quoted key")
+                parts.append(raw)
+                pos = end
+            else:
+                m = _BARE.match(self.t, pos)
+                if not m:
+                    self.err(pos, "expected a key")
+                parts.append(m.group())
+                pos = m.end()
+            nxt = self.spaces(pos)
+            if nxt < self.n and self.t[nxt] == ".":
+                pos = nxt + 1
+                continue
+            return tuple(parts), pos
+
+    def basic(self, pos):
+        j = pos + 1
+        while j < self.n:
+            c = self.t[j]
+            if c == "\\":
+                j += 2
+            elif c == '"':
+                return j + 1
+            elif c in "\r\n":
+                break
+            else:
+                j += 1
+        self.err(pos, "an unterminated string")
+
+    def literal(self, pos):
+        j = pos + 1
+        while j < self.n and self.t[j] not in "'\r\n":
+            j += 1
+        if j >= self.n or self.t[j] != "'":
+            self.err(pos, "an unterminated string")
+        return j + 1
+
+    def multiline(self, pos, quote):
+        j, escapes = pos + 3, quote == '"""'
+        while j < self.n:
+            if escapes and self.t[j] == "\\":
+                j += 2
+                continue
+            if self.t.startswith(quote, j):
+                end = j + 3
+                for _ in range(2):  # up to two quotes of the content may touch the delimiter
+                    if end < self.n and self.t[end] == quote[0]:
+                        end += 1
+                return end
+            j += 1
+        self.err(pos, "an unterminated multi-line string")
+
+    def gap(self, j):
+        while j < self.n:
+            if self.t[j] in " \t\r\n":
+                j += 1
+            elif self.t[j] == "#":
+                while j < self.n and self.t[j] not in "\r\n":
+                    j += 1
+            else:
+                break
+        return j
+
+    def value(self, pos):
+        t = self.t
+        if pos >= self.n or t[pos] in "\r\n#":
+            self.err(pos, "a missing value")
+        if t.startswith('"""', pos) or t.startswith("'''", pos):
+            return self.multiline(pos, t[pos : pos + 3])
+        if t[pos] == '"':
+            return self.basic(pos)
+        if t[pos] == "'":
+            return self.literal(pos)
+        if t[pos] == "[":
+            j = pos + 1
+            while True:
+                j = self.gap(j)
+                if j >= self.n:
+                    self.err(pos, "an unterminated array")
+                if t[j] == "]":
+                    return j + 1
+                j = self.gap(self.value(j))
+                if j < self.n and t[j] == ",":
+                    j += 1
+                elif j >= self.n or t[j] != "]":
+                    self.err(j, "an unterminated array")
+        if t[pos] == "{":
+            j = self.spaces(pos + 1)
+            if j < self.n and t[j] == "}":
+                return j + 1
+            while True:
+                _, j = self.key(j)
+                j = self.spaces(j)
+                if j >= self.n or t[j] != "=":
+                    self.err(j, "expected `=` in an inline table")
+                j = self.spaces(self.value(self.spaces(j + 1)))
+                if j < self.n and t[j] == ",":
+                    j += 1
+                elif j < self.n and t[j] == "}":
+                    return j + 1
+                else:
+                    self.err(j, "an unterminated inline table")
+        j = pos
+        while j < self.n and t[j] not in ",]}#\r\n":
+            j += 1
+        if not _SCALAR.match(t[pos:j].rstrip()):
+            self.err(pos, "an unrecognised value")
+        return j
+
+
+def _toml_span(path, scan, table):
+    """(start, end) of the owned table's span (its header through its last key/value line), or None; refuses a
+    file where the name is also defined another way."""
+    conflict = "rename or remove the other definition by hand, then run the command again"
+    name = ".".join(table)
+    for kind, key, _, _ in scan.items:
+        if kind == "aheader" and (key[: len(table)] == table or table[: len(key)] == key):
+            _refuse(path, "an array of tables (`[[…]]`) overlaps the engine's table", conflict, name=name)
+        if kind == "header" and key != table and key[: len(table)] == table:
+            _refuse(path, f"a sub-table `[{'.'.join(key)}]` sits outside the engine's table", conflict, name=name)
+        if kind == "kv":
+            where, dotted = key
+            full = where + dotted
+            if where != table and (full[: len(table)] == table or table[: len(full)] == full):
+                _refuse(path, "the name is also defined by a dotted key, an inline table or a value", conflict,
+                        name=name)
+    heads = [i for i, it in enumerate(scan.items) if it[0] == "header" and it[1] == table]
+    if len(heads) > 1:
+        _refuse(path, "the table header appears more than once", conflict, name=name)
+    if not heads:
+        return None
+    start, end = scan.items[heads[0]][2], scan.items[heads[0]][3]
+    for kind, _, _, item_end in scan.items[heads[0] + 1 :]:
+        if kind in ("header", "aheader"):
+            break
+        if kind == "kv":
+            end = item_end
+    return start, end
+
+
+def _toml_render(name, body, nl):
+    return f"[{name}]{nl}" + "".join(line + nl for line in body.splitlines())
+
+
+class TomlKind:
+    name = "toml-tables"
+    FIX = "fix that line by hand (the engine edits only TOML it can classify), then run the command again"
+
+    def read(self, path, target):
+        try:
+            text = target.read_bytes().decode("utf-8")
+        except UnicodeDecodeError:
+            _refuse(path, "it isn't valid UTF-8", "convert the file to UTF-8, then run the command again")
+        return text, self.scan(path, text)
+
+    def scan(self, path, text):
+        try:
+            return _TomlScan(text)
+        except _TomlError as exc:
+            _refuse(path, f"the TOML scanner can't classify it ({exc})", self.FIX)
+
+    def spans(self, path, text, names):
+        scan = self.scan(path, text)
+        return [_toml_span(path, scan, tuple(n.split("."))) for n in names]
+
+    def plan(self, root, spec, ledger):
+        target = _confined(root, spec)
+        owners = _owners(ledger, spec)
+        mine = owners.get(spec.harness) or {}
+        theirs = {n for h, o in owners.items() if h != spec.harness for n in o.get("names") or []}
+        for name in spec.names:
+            if name in theirs:
+                _refuse(spec.path, "another harness records this table", "unbind that harness first", name=name)
+        for name, body in zip(spec.names, spec.content):
+            probe = _TomlScan(_toml_render(name, body, "\n")) if isinstance(body, str) else None
+            kinds = [it[0] for it in probe.items] if probe else []
+            if (not probe or kinds[0] != "header" or probe.items[0][1] != tuple(name.split("."))
+                    or any(k in ("header", "aheader") for k in kinds[1:])
+                    or [k for k in kinds if k != "blank"][-1] != "kv"):
+                _refuse(spec.path, "the table body must be key/value lines only, ending with one", BUG, name=name)
+        recorded = set(mine.get("names") or [])
+        created_file = bool(mine.get("created_file"))
+        if target.exists():
+            old, _ = self.read(spec.path, target)
+        else:
+            old, created_file = None, True
+        text = old or ""
+        nl = "\r\n" if "\r\n" in text else "\n"
+        if mine and old is not None and self.state(root, spec.path, mine) == "modified":
+            return Action(spec, "keep", old.encode(), old.encode(), mine)
+        seps = dict(mine.get("seps") or {})
+        new = text
+        for name, body in zip(spec.names, spec.content):
+            span = self.spans(spec.path, new, [name])[0]
+            rendered = _toml_render(name, body, nl)
+            if span is not None:
+                if name not in recorded:
+                    _refuse(spec.path, "the table exists and is not recorded in install-state", NOT_RECORDED,
+                            name=name)
+                new = new[: span[0]] + rendered + new[span[1] :]
+            else:
+                sep = "" if new == "" else ("" if new.endswith("\n") else nl) + nl
+                seps[name] = sep
+                new = new + sep + rendered
+        got = self.spans(spec.path, new, spec.names)
+        texts = [new[s:e] if (s, e) != (None, None) else None for s, e in (g or (None, None) for g in got)]
+        if texts != [_toml_render(n, b, nl) for n, b in zip(spec.names, spec.content)]:
+            _refuse(spec.path, "the merge did not produce the owned tables", BUG)
+        entry = {
+            "names": list(spec.names),
+            "sha256": sha256("".join(texts)),
+            "seps": seps,
+            "created_file": created_file,
+            "created_dirs": sorted(set(mine.get("created_dirs") or []) | set(_missing_dirs(root, spec))),
+            "version": _version(),
+        }
+        if old is not None and new == old:
+            return Action(spec, "noop", old.encode(), old.encode(), entry)
+        state = self.state(root, spec.path, mine) if mine else "missing"
+        op = "replace" if mine and state == "current" else "create"
+        return Action(spec, op, old.encode() if old is not None else None, new.encode(), entry)
+
+    def write(self, root, action):
+        target = Path(root) / action.spec.path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write(target, action.new)
+
+    def state(self, root, path, owner):
+        p = Path(root) / path
+        if p.is_symlink() or not p.is_file():
+            return "missing"
+        try:
+            text = p.read_bytes().decode("utf-8")
+            spans = self.spans(path, text, owner.get("names") or [])
+        except (UnicodeDecodeError, ProjectionRefused):
+            return "modified"
+        if all(s is None for s in spans):
+            return "missing"
+        if any(s is None for s in spans):
+            return "modified"
+        return "current" if sha256("".join(text[s:e] for s, e in spans)) == owner.get("sha256") else "modified"
+
+    def delete(self, root, path, owner, others):
+        target = Path(root) / path
+        text = target.read_bytes().decode("utf-8")
+        seps = owner.get("seps") or {}
+        names = owner.get("names") or []
+        old, removed = text, []
+        for name in reversed(names):
+            span = self.spans(path, text, [name])[0]
+            if span is None:
+                continue
+            start, end = span
+            tail = text[end:]
+            head = text[:start]
+            sep = seps.get(name, "")
+            if not isinstance(sep, str) or not SEP_RE.fullmatch(sep):
+                _refuse(path, "install-state records a table separator that isn't newlines", LEDGER_FIX, name=name)
+            if not tail and sep and head.endswith(sep):
+                head = head[: len(head) - len(sep)]
+                removed.append(sep)
+            removed.append(text[start:end])
+            text = head + tail
+        self._removed_only_owned(path, old, text, names, removed)
+        if owner.get("created_file") and text.strip() == "":
+            target.unlink()
+        else:
+            atomic_write(target, text.encode("utf-8"))
+        return True
+
+
+    def _removed_only_owned(self, path, old, new, names, removed):
+        """Postcondition (review round 2): new is old less the owned tables and newline-only separators. Each piece
+        removed is an owned table's span in old (found by scanning old afresh) or newlines, the lengths add up, no
+        owned table is left, and new still scans; otherwise refuse before writing."""
+        owned = {old[s:e] for s, e in (sp for sp in self.spans(path, old, names) if sp is not None)}
+        left = [sp for sp in self.spans(path, new, names) if sp is not None]
+        if left or len(old) - len(new) != sum(map(len, removed)) or any(
+            r not in owned and not SEP_RE.fullmatch(r) for r in removed
+        ):
+            _refuse(path, "removing the tables would change content the engine doesn't own", BUG)
+
+
+KIND_IMPL["toml-tables"] = TomlKind()
+
+
+# ---------------------------------------------------------------- v1 Markdown regions (0033's parser)
+
+MARKERS = "fix the zouj-ai-sdlc markers by hand (one begin and one end v1 marker, as `sdlc bind` writes them), then run the command again"
+
+
+def _read_text(path):
+    with open(path, "r", encoding="utf-8", newline="") as stream:
+        return stream.read()
+
+
+class MdKind:
+    name = "md-region"
+
+    def region(self, path, text):
+        from . import bindings
+
+        try:
+            return bindings.parse_region(text)
+        except bindings.BindingFormatError as exc:
+            _refuse(path, str(exc), MARKERS)
+
+    def plan(self, root, spec, ledger):
+        from . import bindings
+
+        target = _confined(root, spec)
+        owners = _owners(ledger, spec)
+        mine = owners.get(spec.harness) or {}
+        try:
+            old = _read_text(target) if target.exists() else None
+        except UnicodeDecodeError:
+            _refuse(spec.path, "it isn't valid UTF-8", "convert the file to UTF-8, then run the command again")
+        self.region(spec.path, old or "")
+        try:
+            new = bindings.bind_text(old or "", spec.harness, spec.content)
+        except bindings.BindingFormatError as exc:
+            _refuse(spec.path, str(exc), MARKERS)
+        entry = {"sha256": sha256(spec.content), "version": _version()}
+        if old is not None and new == old:
+            return Action(spec, "noop", old, old, entry)
+        state = self.state(root, spec.path, mine, spec.harness) if mine else "missing"
+        # an edited section is regenerated by bind (the region is the engine's, 0033); upgrade and repair skip it
+        op = "replace" if mine and state in ("current", "modified") else "create"
+        return Action(spec, op, old, new, entry)
+
+    def write(self, root, action):
+        atomic_write(Path(root) / action.spec.path, action.new)
+
+    def state(self, root, path, owner, harness=None):
+        p = Path(root) / path
+        if p.is_symlink() or not p.is_file():
+            return "missing"
+        try:
+            region = self.region(path, _read_text(p))
+        except (UnicodeDecodeError, ProjectionRefused):
+            return "modified"
+        harness = harness or owner.get("_harness")
+        if region is None or harness not in region.sections:
+            return "missing"
+        return "current" if sha256(region.sections[harness]) == owner.get("sha256") else "modified"
+
+    def delete(self, root, path, owner, others):
+        from . import bindings
+
+        p = Path(root) / path
+        new = bindings.unbind_text(_read_text(p), owner["_harness"])
+        if new is None:
+            return False
+        if new == "":
+            p.unlink()
+        else:
+            atomic_write(p, new)
+        return True
+
+
+KIND_IMPL["md-region"] = MdKind()
+
+
+def adopt_regions(root, ledger):
+    """Record each well-formed 0033 v1 region found in a guidance target but missing from the ledger (R-8). A
+    malformed region is left for the command that touches it to refuse. True if the ledger changed."""
+    from . import bindings
+
+    changed = False
+    for rel in guidance_targets():
+        p = Path(root) / rel
+        if p.is_symlink() or not p.is_file():
+            continue
+        try:
+            region = bindings.parse_region(_read_text(p))
+        except (UnicodeDecodeError, bindings.BindingFormatError):
+            continue
+        entry = ledger.get(rel)
+        if region is None or (entry is not None and (not isinstance(entry, dict) or entry.get("kind") != "md-region"
+                                                     or not isinstance(entry.get("owners"), dict))):
+            continue  # recorded otherwise, or malformed: status reports it, and validation refuses it
+        owners = ledger.setdefault(rel, {"kind": "md-region", "owners": {}})["owners"]
+        for harness in region.harnesses:
+            if harness not in owners:
+                owners[harness] = {"sha256": sha256(region.sections[harness]), "version": _version(), "adopted": True}
+                changed = True
+    return changed
+
+
+# ---------------------------------------------------------------- bind and unbind on the ledger (R-9 to R-11)
+
+
+class Ledger:
+    """install-state with its `projections` object, loaded (or adopted) and saved by the engine only."""
+
+    def __init__(self, root):
+        from . import cli, lifecycle
+
+        self.root = Path(root)
+        if cli.symlink_on_path(self.root, lifecycle.STATE):
+            _refuse(lifecycle.STATE, "it is a symlink, or has one on its path",
+                    "replace the link with the real file, then run the command again")
+        st = lifecycle.load(self.root)
+        self.fresh = st is None
+        self.st = lifecycle.adopt(self.root) if st is None else st
+        try:
+            lifecycle.require_writable(self.st)
+        except lifecycle.LedgerVersionError as exc:
+            _refuse(lifecycle.STATE, str(exc).split(" Nothing was written.")[0],
+                    "upgrade the plugin to a version that writes that schema, then run the command again")
+        self.ledger = self.st.setdefault("projections", {})
+
+    def save(self, ledger=None):
+        from . import lifecycle
+
+        self.st["projections"] = self.ledger if ledger is None else ledger
+        lifecycle.stamp(self.st)
+        lifecycle.save(self.root, self.st)
+        self.fresh = False
+
+    def text(self, ledger=None):
+        import copy
+
+        st = copy.deepcopy(self.st)
+        if ledger is not None:
+            st["projections"] = ledger
+        return json.dumps(st, indent=2, sort_keys=True) + "\n"
+
+
+def _diff(rel, old, new):
+    import difflib
+
+    def lines(data):
+        if data is None:
+            return []
+        if isinstance(data, bytes):
+            data = data.decode("utf-8", errors="replace")
+        return data.splitlines(keepends=True)
+
+    return "".join(difflib.unified_diff(lines(old), lines(new), "/dev/null" if old is None else f"a/{rel}",
+                                        f"b/{rel}"))
+
+
+def _blocked(root, paths):
+    """The paths the agent may not write (human-owned, protected or under the read-only lock), when it runs."""
+    from . import approvals, lifecycle
+
+    if not approvals.running_under_agent():
+        return []
+    return [p for p in paths if not lifecycle.agent_may_write(Path(root), p)]
+
+
+def _human(root, command, paths):
+    from . import lifecycle
+
+    return (f"the agent may not write {', '.join(paths)} (human-owned, protected, or locked in a read-only state)",
+            f"the human runs, in their own terminal: {lifecycle.human_command(command)}")
+
+
+def run_bind(root, harness, dry_run, out, err):
+    """`sdlc bind <harness>` with the ledger: exit code. Without .aiops/ the caller keeps 0033's behavior, unless
+    a projection needs the ledger (R-10)."""
+    from . import lifecycle
+
+    root = Path(root)
+    specs = desired(harness)
+    if not (root / ".aiops").is_dir():
+        if all(s.kind == "md-region" for s in specs):
+            return None
+        _refuse(", ".join(s.path for s in specs if s.kind != "md-region"),
+                "this projection is recorded in install-state, and the repo has no .aiops/",
+                "run `sdlc init` first, then bind again")
+    led = Ledger(root)
+    before = led.text()
+    adopted = adopt_regions(root, led.ledger)
+    actions = plan(root, specs, led.ledger)
+    writes = [a for a in actions if a.op in ("create", "replace")]
+    blocked = _blocked(root, sorted({a.spec.path for a in writes}))
+    if blocked:
+        _refuse(*([blocked[0]] + list(_human(root, f"bind {harness}", blocked))))
+    if dry_run:
+        import copy
+
+        ledger = copy.deepcopy(led.ledger)
+        for a in actions:
+            if a.op != "keep":
+                _record(ledger, a.spec, a.entry)
+        diffs = [_diff(a.spec.path, a.old, a.new) for a in writes]
+        after = led.text(ledger)
+        if after != before:
+            diffs.append(_diff(lifecycle.STATE, None if led.fresh else before, after))
+        out("".join(diffs) or "No changes.")
+        return 0
+    if adopted:
+        led.save()
+    written = apply(root, actions, led.ledger, led.save)
+    for a in actions:
+        if a.op == "keep":
+            out(f"  kept {a.spec.path}: modified since the engine wrote it (never overwritten)")
+    names = ", ".join(sorted({s.path for s in specs}))
+    out(f"Bound {harness} guidance in {names}." if written else f"{harness} guidance is already current in {names}.")
+    return 0
+
+
+def run_unbind(root, harness, out, err):
+    """`sdlc unbind <harness>` with the ledger: exit code, or None without .aiops/ (0033's behavior)."""
+    root = Path(root)
+    desired(harness)  # an unknown harness is refused
+    if not (root / ".aiops").is_dir():
+        return None
+    led = Ledger(root)
+    adopted = adopt_regions(root, led.ledger)
+    for rel in guidance_targets():  # a malformed region is refused, as in 0033
+        p = root / rel
+        if p.is_file() and not p.is_symlink():
+            MdKind().region(rel, _read_text(p))
+    validate_ledger(root, led.ledger, harness)  # before any write, the adoption save included (H-1)
+    paths = sorted(p for p, e in led.ledger.items() if harness in (e.get("owners") or {}))
+    blocked = _blocked(root, paths)
+    if blocked:
+        _refuse(*([blocked[0]] + list(_human(root, f"unbind {harness}", blocked))))
+    if adopted:
+        led.save()
+    removed, kept = remove(root, harness, led.ledger, led.save)
+    for rel in kept:
+        out(f"  kept {rel}: modified since the engine wrote it; remove {harness}'s entries by hand, then unbind again")
+    if removed:
+        out(f"Unbound {harness} guidance from {', '.join(removed)}.")
+    elif not kept:
+        out("No matching managed binding; no changes.")
+    return 0

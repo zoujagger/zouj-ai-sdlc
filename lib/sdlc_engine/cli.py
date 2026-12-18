@@ -1005,7 +1005,12 @@ def cmd_bind(root, args):
     if len(args) not in (1, 2) or (len(args) == 2 and args[1] != "--dry-run"):
         out("usage: sdlc bind <claude|codex|gemini|opencode> [--dry-run]", sys.stderr)
         return 1
-    try:
+    from . import projections
+
+    try:  # 0035: with .aiops/, bind records its projections in install-state (ADR 0008)
+        code = projections.run_bind(root, args[0], "--dry-run" in args, out, lambda m: out(m, sys.stderr))
+        if code is not None:
+            return code
         path, old, result, changed = bindings.bind(root, args[0], dry_run="--dry-run" in args)
     except (OSError, ValueError, KeyError) as exc:
         out(f"bind refused: {exc}", sys.stderr)
@@ -1025,7 +1030,12 @@ def cmd_unbind(root, args):
     if len(args) != 1:
         out("usage: sdlc unbind <claude|codex|gemini|opencode>", sys.stderr)
         return 1
-    try:
+    from . import projections
+
+    try:  # 0035: with .aiops/, unbind removes exactly what install-state records for the harness
+        code = projections.run_unbind(root, args[0], out, lambda m: out(m, sys.stderr))
+        if code is not None:
+            return code
         path, changed = bindings.unbind(root, args[0])
     except (OSError, ValueError, KeyError) as exc:
         out(f"unbind refused: {exc}", sys.stderr)
