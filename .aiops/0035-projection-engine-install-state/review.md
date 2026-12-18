@@ -149,3 +149,34 @@ before the commit.
 3. Optional: L-1's adoption notice, L-3's wording, and writing projections through `cli.write_file`'s no-follow walk.
 4. Log the round-2 changes in plan.md's Deviation log and rerun `make check` and
    `bin/sdlc validate --all --ci --base main`.
+
+## Fixes since this review (awaiting round 2)
+`baa7a92`, `fix(0035): re-validate ledger entries before remove/status`, addresses required changes 1, 2 and 4.
+**This round-1 verdict and score stand until a new review pass.** That pass should be fresh-context: these fixes were
+written by the session that wrote the code and this review.
+
+- **H-1.** `projections.validate_entry`/`validate_ledger` check each recorded entry before it is read or deleted:
+  - a known kind and harnesses;
+  - a plain relative path inside the root;
+  - no symlinked parent directory;
+  - the `sdlc-` rule on its recorded names (an md-region must be a guidance target).
+
+  `remove()` validates every entry the harness owns before its first change. `run_unbind` validates before any write,
+  the adoption save included, so `sdlc unbind` exits 1 with the entry named, the procedure, and zero writes.
+  `status()` reports an invalid entry as `modified` without reading it, so `upgrade` and `repair` keep it.
+- **Tests (red before the fix: 15 failures, 1 error):**
+  - `tests/test_projections.py::LedgerTamper`: the three reproductions, plus an unknown kind, a JSON key and a TOML
+    table without `sdlc-`, and an md-region outside the guidance files; each refused with zero writes and reported
+    `modified`;
+  - `::LedgerTamperCli`: `sdlc unbind` exits 1 with every byte unchanged, and `list-installed` reads `modified`.
+- **L-2.** `tests/test_projections.py::EditedMarkdown`: `list-installed` reads `modified`, `repair --yes` and
+  `upgrade --yes` keep the edit (`kept AGENTS.md (codex)`), and `bind` regenerates the section. This passed when
+  written: it pins existing behavior.
+- **Not addressed (optional, LOW):** L-1 (adoption notice), L-3 (wording for a shared path) and the time-of-check gap.
+- **Verification at `baa7a92`:**
+  - `make check`: 1,112 tests OK, exit 0;
+  - `bin/sdlc validate --all --ci --base main`: 34 intents, 0 errors;
+  - `ruff check` clean, and `projections.py` parses as Python 3.9;
+  - `git diff --name-only main` names nothing under `core/`, `guards/`, `resources/`, the corpus or
+    `defaults/protected-paths`;
+  - plan.md's Deviation log records the round-2 change.

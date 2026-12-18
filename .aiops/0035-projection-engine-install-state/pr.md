@@ -2,8 +2,9 @@
 ## Non-destructive projection engine and install-state ledger
 
 **Intent:** `.aiops/0035-projection-engine-install-state/` ([intent](intent.md) · [spec](spec.md) · [plan](plan.md) · [review](review.md)) · [ADR 0008](../../docs/adr/0008-projection-ledger-in-install-state.md)
-**Review:** CHANGES_REQUESTED, 79/100 at `fb46f3dc4033a53b5a64ed65bfb0534a67fc5500`. One HIGH finding is open (the
-removal path trusts the recorded ledger entries); see "Before merge".
+**Review:** round 1 CHANGES_REQUESTED, 79/100 at `fb46f3dc4033a53b5a64ed65bfb0534a67fc5500` (one HIGH finding: the
+removal path trusted the recorded ledger entries). The fix is in `baa7a92`, **awaiting a fresh-context round-2
+review**; see "Review status".
 
 ### What and why
 The harness adapters planned for 0036–0040 need the engine to place content inside files users also own: guidance
@@ -33,21 +34,28 @@ invents its own merging:
 ### Acceptance criteria
 - [x] AC-1: ledger and migration (`tests/test_lifecycle.py::Ledger`, `tests/test_projections.py::BindLedger::test_records_and_adopts`, `tests/test_lifecycle.py::ProjectionLifecycle::test_read_only_commands_leave_bytes`)
 - [x] AC-2: non-destructive merges, with byte-exact round trips for every kind, LF and CRLF (`tests/test_projections.py::FileKinds`, `::JsonKeys`, `::TomlTables`, `::BindLedger::test_unbind_restores_crlf_bytes`)
-- [ ] AC-3: ownership refusals. They hold when planning (`Registry`, `*::test_refusals`, `BindLedger::test_malformed_markers_refused_without_writes`), but **not yet on removal from a tampered ledger** (review H-1)
+- [x] AC-3: ownership refusals, when planning (`Registry`, `*::test_refusals`, `BindLedger::test_malformed_markers_refused_without_writes`) and, since `baa7a92`, on removal and status from a tampered ledger (`LedgerTamper`, `LedgerTamperCli`). Pending round-2 confirmation
 - [x] AC-4: the lifecycle commands on the ledger, and the agent write check (`tests/test_lifecycle.py::ProjectionLifecycle`, `tests/test_projections.py::BindLedger::test_agent_filter`)
-- [x] AC-5: compatibility. `make check` passes 1,107 tests; `bin/sdlc validate --all --ci --base main` reports 34 intents, 0 errors; 23 commands; protected paths untouched (`Boundaries`); hook cold start 24.1–24.2 ms
+- [x] AC-5: compatibility. `make check` passes 1,112 tests at `baa7a92`; `bin/sdlc validate --all --ci --base main` reports 34 intents, 0 errors; 23 commands; protected paths untouched (`Boundaries`); hook cold start 24.1–24.2 ms
 
 ### Deviations from plan
 - `defaults/protected-paths` is left as it is (spec R-11's last bullet): its install-state description is quoted in
   corpus entry `074-init`, so changing it would change the 911-decision corpus. Decided at plan time.
 - `tests/test_bindings.py`: `BindingCLI.setUp` clears the agent markers. These 0033 tests stand for a human's run;
   under `make check` in an agent session, the new agent write check refused one of them. No assertion changed.
+- Review round 1: `projections.validate_entry`/`validate_ledger`, and three test classes, added after the plan's
+  steps to close H-1 and L-2.
 
-### Before merge (review round 2)
-1. H-1: re-validate each recorded entry before `remove()` reads or deletes it, and before `status()` reads it:
-   relative path, no symlinked parent, the `sdlc-` rule or a guidance target, a known kind. Add tests for the three
-   reproduced cases (a path outside the root, a symlinked parent, an unprefixed name).
-2. L-2: ledger-mode tests for an edited Markdown section.
+### Review status
+- **Round 1** (`fb46f3d`): CHANGES_REQUESTED, 79/100. H-1: `remove()`/`status()` trusted recorded entries, so a
+  tampered install-state let `unbind` delete outside the root, through a symlinked parent, or an unprefixed file.
+  L-2: no ledger-mode test for an edited Markdown section.
+- **Fix** (`baa7a92`): recorded entries are re-validated (known kind and harness, a relative path inside the root, no
+  symlinked parent, the `sdlc-` rule or a guidance target). `unbind` refuses with zero writes, and `status`/`list-installed`
+  report `modified` without reading. Covered by `LedgerTamper`, `LedgerTamperCli` and `EditedMarkdown`. Logged in
+  plan.md's Deviation log.
+- **Next:** a fresh-context round-2 review updates review.md's verdict and score. LOW findings L-1 and L-3 and the
+  time-of-check gap remain optional.
 
 ### Risks and rollback
 - **Risk.** A JSON or TOML splice could misread a user's file. Mitigations: whole-file validation before any write,
