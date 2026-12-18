@@ -79,6 +79,7 @@ class Source:
     body: str
     text: str
     front_lines: dict = field(default_factory=dict)
+    dupes: list = field(default_factory=list)
 
 
 def read_front(text):
@@ -87,16 +88,18 @@ def read_front(text):
     m = FM_RE.match(text)
     if not m:
         return None
-    front, lines = {}, {}
+    front, lines, dupes = {}, {}, []
     for n, line in enumerate(m.group(1).split("\n"), start=2):
         key, sep, val = line.partition(":")
         if not sep or not key.strip() or key != key.strip():
             front.setdefault("", None)
             lines.setdefault("", n)
             continue
+        if key in front:
+            dupes.append(key)
         front[key] = val[1:] if val.startswith(" ") else val
         lines[key] = n
-    return front, text[m.end() :], lines
+    return front, text[m.end() :], lines, dupes
 
 
 def _load(path, sid):
@@ -104,8 +107,8 @@ def _load(path, sid):
     parsed = read_front(text)
     if parsed is None:
         return Source(path, sid, {}, text, text)
-    front, body, lines = parsed
-    return Source(path, front.get("id", ""), front, body, text, lines)
+    front, body, lines, dupes = parsed
+    return Source(path, front.get("id", ""), front, body, text, lines, dupes)
 
 
 @dataclass
@@ -126,7 +129,8 @@ def load_agents(root):
     out = []
     for p in sorted(base.glob("*.md")):
         src = _load(p, p.stem)
-        out.append(Agent(src.path, src.id, src.front, src.body, src.text, src.front_lines, _contract(src.front)))
+        out.append(Agent(src.path, src.id, src.front, src.body, src.text, src.front_lines, src.dupes,
+                         _contract(src.front)))
     return out
 
 
@@ -220,6 +224,9 @@ def _check_id(src, expected, kind):
 def _check_keys(src, allowed, required):
     out = []
     if not src.front and not FM_RE.match(src.text):
+        if "\r\n" in src.text:
+            return [Problem(src.path, 1, "", "uses CRLF line endings (canonical sources are LF only)",
+                            "convert the file to LF line endings, then run `make canonical`")]
         return [Problem(src.path, 1, "", "has no front matter", FIX_FRONT)]
     for key in src.front:
         if key not in allowed:
@@ -232,9 +239,13 @@ def _check_keys(src, allowed, required):
     return out
 
 
-CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
-PATTERN_BAD_RE = re.compile(r"[(),\"\x00-\x1f\x7f]")  # what would end a `Bash(…)` entry or a front-matter line
-FIX_VALUE = "write the value on one line, without control characters, then run `make canonical`"
+# C0 and C1 controls and the Unicode line and paragraph separators: YAML 1.1 reads U+0085, U+2028 and U+2029 as line
+# breaks, so any of them could start a new front-matter line in a harness's parser (0036 review round 2, N-2).
+CONTROL_RE = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+# A command pattern is a command-line glob: an allow-list, so nothing in it can close a tools entry or open another
+# (`(`, `)`, `,`), quote, escape or run a shell construct (N-2).
+PATTERN_OK_RE = re.compile(r"[A-Za-z0-9 *._/:=@+-]+")
+FIX_VALUE = "write the value on one line, without control characters or line breaks, then run `make canonical`"
 
 
 def _check_values(src):
@@ -246,12 +257,16 @@ def _check_values(src):
         for item in v if isinstance(v, list) else [v]:
             if isinstance(item, str) and CONTROL_RE.search(item):
                 out.append(Problem(src.path, src.front_lines.get(key, 0), key,
-                                   f"`{key}` holds a control character", FIX_VALUE))
+                                   f"`{key}` holds a control character or line break", FIX_VALUE))
                 break
     args = values.get("arguments")
-    if isinstance(args, str) and '"' in args:
+    if isinstance(args, str) and ('"' in args or "\\" in args):
         out.append(Problem(src.path, src.front_lines.get("arguments", 0), "arguments",
-                           "`arguments` can't contain `\"` (it is rendered in double quotes)", FIX_VALUE))
+                           "`arguments` can't contain `\"` or `\\` (it is rendered in double quotes, where `\\` "
+                           "escapes)", FIX_VALUE))
+    for key in src.dupes:
+        out.append(Problem(src.path, src.front_lines.get(key, 0), key, f"front-matter key `{key}` is given twice",
+                           FIX_FRONT))
     return out
 
 
@@ -307,9 +322,9 @@ def validate_agent(src, known_skills):
                             "[\"git diff*\"]")
         else:
             for pat in cmds:
-                if PATTERN_BAD_RE.search(pat):
-                    bad("commands", f"command pattern `{pat!r}` can't contain a parenthesis, comma, quote or control "
-                                    "character (it would widen the rendered tools)")
+                if not PATTERN_OK_RE.fullmatch(pat):
+                    bad("commands", f"command pattern `{pat!r}` may hold only letters, digits, spaces and `*._/:=@+-` "
+                                    "(anything else could widen the rendered tools)")
     for sid in c.get("skills") if isinstance(c.get("skills"), list) else []:
         if sid not in known_skills:
             bad("skills", f"names no known skill `{sid}`")
@@ -355,36 +370,42 @@ def _document(lines, body):
     return "---\n" + "\n".join(lines) + "\n---\n" + body
 
 
+FIELD_RE = re.compile(r"\{([a-z]+)\}")
+
+
 def _front(spec, fields):
-    """The front-matter lines a mapping's `front` list asks for: [key, template] pairs, `{field}` filled from fields;
-    a pair whose field is absent (None) is left out (R-8: the mapping holds the keys and their order)."""
+    """The front-matter lines a mapping's `front` list asks for: [key, template] pairs, each `{field}` of a template
+    filled from fields in one pass, so a value is never read as a template (0036 review round 2, N-5); a pair whose
+    field is absent (None) is left out (R-8: the mapping holds the keys and their order)."""
     lines = []
     for key, template in spec:
-        value, skip = template, False
-        for name, v in fields.items():
-            if "{" + name + "}" in value:
-                if v is None:
-                    skip = True
-                    break
-                value = value.replace("{" + name + "}", v)
-        if not skip:
-            lines.append(f"{key}: {value}")
+        names = FIELD_RE.findall(template)
+        if any(fields.get(n) is None for n in names if n in fields):
+            continue
+        value = FIELD_RE.sub(lambda m: fields[m.group(1)] if m.group(1) in fields else m.group(0), template)
+        lines.append(f"{key}: {value}")
     return lines
 
 
+def _expected_keys(spec, fields):
+    """The keys _front writes, from the mapping and which fields are present, never from the rendered values."""
+    return [k for k, t in spec if not any(fields.get(n) is None for n in FIELD_RE.findall(t) if n in fields)]
+
+
 def _recheck(text, keys, path, tools=None):
-    """Defense in depth (0036 R3-3): the rendered front matter has exactly the keys asked for, in order, and the tools
-    entry splits back into exactly the tools rendered; anything else means a value broke out of its line."""
+    """Defense in depth (0036 R3-3, N-3): the rendered front matter has exactly the keys asked for, in order, no
+    control character or line break, and the tools entry, split on every comma, is exactly the tools rendered, each one
+    a known tool or a command entry of an allow-listed pattern; anything else means a value broke out of its place."""
     fail = RenderError(f"{path}: a value broke out of its front-matter line or tools entry. Procedure: {FIX_VALUE}.")
     if not text.startswith("---\n") or "\n---\n" not in text[3:]:
         raise fail
     lines = text[4 : text.index("\n---\n", 3)].split("\n")
-    if [ln.split(":", 1)[0] for ln in lines] != keys:
+    if [ln.split(":", 1)[0] for ln in lines] != keys or any(CONTROL_RE.search(ln) for ln in lines):
         raise fail
     if tools is not None:
-        tkey, want = tools
-        got = [ln.split(": ", 1)[-1] for ln in lines if ln.split(":", 1)[0] == tkey]
-        if got != [", ".join(want)] or got[0].split(", ") != want:
+        tkey, want, allowed = tools
+        got = [ln.split(":", 1)[1].strip() for ln in lines if ln.split(":", 1)[0] == tkey]
+        if len(got) != 1 or [t.strip() for t in got[0].split(",")] != want or not set(want) <= allowed:
             raise fail
 
 
@@ -392,12 +413,14 @@ def render_skill(src, mapping):
     """A canonical skill in the harness's format: the mapping's `skill.front` keys, then its invocation line,
     placeholders filled."""
     f, m = src.front, mapping["skill"]
-    lines = _front(m["front"], {"id": f["id"], "description": f["description"], "arguments": f.get("arguments")})
+    fields = {"id": f["id"], "description": f["description"], "arguments": f.get("arguments")}
+    lines, keys = _front(m["front"], fields), _expected_keys(m["front"], fields)
     inv = f.get("invocation")
     if inv:
         lines.append(m["invocation"][inv])
+        keys.append(m["invocation"][inv].split(":", 1)[0])
     text = _fill(_document(lines, src.body), mapping, src.path)
-    _recheck(text, [ln.split(":", 1)[0] for ln in lines], src.path)
+    _recheck(text, keys, src.path)
     return text.encode("utf-8")
 
 
@@ -408,10 +431,14 @@ def render_agent(src, mapping):
     a, c = mapping["agent"], src.contract
     tools = [a["capabilities"][cap] for cap in c["capabilities"]]
     tools += [a["any"]] if c["commands"] == "any" else [a["command"].replace("{pattern}", p) for p in c["commands"]]
-    lines = _front(a["front"], {"id": c["id"], "description": c["description"], "tools": ", ".join(tools)})
+    fields = {"id": c["id"], "description": c["description"], "tools": ", ".join(tools)}
+    lines = _front(a["front"], fields)
     text = _fill(_document(lines, src.body), mapping, src.path)
     tkey = next((k for k, t in a["front"] if "{tools}" in t), None)
-    _recheck(text, [ln.split(":", 1)[0] for ln in lines], src.path, (tkey, tools) if tkey else None)
+    allowed = set(a["capabilities"].values()) | {a["any"]} | {
+        a["command"].replace("{pattern}", p) for p in (c["commands"] if c["commands"] != "any" else [])
+        if PATTERN_OK_RE.fullmatch(p)}
+    _recheck(text, _expected_keys(a["front"], fields), src.path, (tkey, tools, allowed) if tkey else None)
     return text.encode("utf-8")
 
 
