@@ -181,7 +181,7 @@ recorded in the commit message.
     - `test_plugin_enabled_warns`: an `enabledPlugins` entry gives the warning and exit 0.
     - `test_summary_counts`.
   - Covers: AC-2
-- [ ] **S5**: End-to-end integration tests (R-11).
+- [x] **S5**: End-to-end integration tests (R-11).
   - **Fixture repository:** a temporary git repository with `.aiops/` (`sdlc init`) and user files:
     - an `AGENTS.md` with the user's text, in LF and CRLF variants;
     - `.claude/skills/mine/SKILL.md`, `.agents/skills/theirs/SKILL.md` and `.claude/settings.json`.
