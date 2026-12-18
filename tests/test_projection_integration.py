@@ -192,6 +192,221 @@ class AgentRun(Case):
         self.assertIn("25 in .agents/skills", r.stdout)
 
 
+class Round1Case(Case):
+    """Review round 1 (0037): upgrades, repair and list-installed on projected files."""
+
+    ONBOARD = ".agents/skills/sdlc-onboard/SKILL.md"
+    INTENT = ".agents/skills/sdlc-intent/SKILL.md"
+
+    def bumped(self, version="0.7.0"):
+        from unittest import mock
+
+        from sdlc_engine import projections
+
+        return mock.patch.object(projections, "_version", return_value=version)
+
+    def statuses(self):
+        """{(path, harness): status} from the projection rows of `sdlc list-installed`."""
+        from sdlc_engine import lifecycle
+
+        st = json.loads((self.root / ".aiops" / "install-state.json").read_text())
+        rows = {(p, h): s for p, _k, h, s in lifecycle.classify_projections(self.root, st)}
+        out = self.ok("list-installed")
+        for (path, harness), status in rows.items():
+            self.assertRegex(out, rf"{status}\s+{path} \(")
+        return rows
+
+
+class CoOwnedUpgrade(Round1Case):
+    """H-1: a file codex and opencode both own is upgraded when both want the same new bytes."""
+
+    def bind_both(self):
+        self.ok("bind", "codex")
+        self.ok("bind", "opencode")
+
+    def test_version_bump(self):
+        import hashlib
+
+        self.bind_both()
+        with self.bumped():
+            rows = self.statuses()
+            self.assertEqual(rows[(self.ONBOARD, "codex")], "stale")
+            self.assertEqual(rows[(self.ONBOARD, "opencode")], "stale")
+            self.assertEqual(rows[(self.INTENT, "codex")], "current")
+            out = self.ok("upgrade", "--yes")
+            self.assertIn(f"refresh projection {self.ONBOARD}", out)
+            data = (self.root / self.ONBOARD).read_bytes()
+            self.assertIn(b"/tree/v0.7.0/docs/examples/", data)
+            owners = self.ledger()[self.ONBOARD]["owners"]
+            digest = hashlib.sha256(data).hexdigest()
+            self.assertEqual({h: o["sha256"] for h, o in owners.items()}, {"codex": digest, "opencode": digest})
+            self.assertEqual({h: o["version"] for h, o in owners.items()}, {"codex": "0.7.0", "opencode": "0.7.0"})
+            rows = self.statuses()
+            self.assertEqual({rows[(self.ONBOARD, h)] for h in ("codex", "opencode")}, {"current"})
+            self.assertIn("already current", self.ok("bind", "codex"))
+
+    def test_bind_after_bump(self):
+        """`bind codex` after a release replaces the shared file for both owners, as upgrade does."""
+        self.bind_both()
+        with self.bumped():
+            self.ok("bind", "codex")
+            self.assertIn(b"/tree/v0.7.0/", (self.root / self.ONBOARD).read_bytes())
+            rows = self.statuses()
+            self.assertEqual({rows[(self.ONBOARD, h)] for h in ("codex", "opencode")}, {"current"})
+
+    def test_modified_shared_file_kept(self):
+        self.bind_both()
+        p = self.root / self.ONBOARD
+        p.write_bytes(p.read_bytes() + b"mine\n")
+        edited = p.read_bytes()
+        with self.bumped():
+            self.assertEqual(self.statuses()[(self.ONBOARD, "codex")], "modified")
+            self.assertIn(f"kept {self.ONBOARD}", self.ok("upgrade", "--yes"))
+            self.assertEqual(p.read_bytes(), edited)
+
+
+class MissingProjections(Round1Case):
+    """M-1: a harness bound under 0.6.0 (its guidance region only) gets the new files from upgrade and repair."""
+
+    def as_060(self):
+        """bind codex, then leave the ledger and the tree as 0.6.0's bind left them: the AGENTS.md region only."""
+        import shutil
+
+        self.ok("bind", "codex")
+        state = self.root / ".aiops" / "install-state.json"
+        st = json.loads(state.read_text())
+        st["projections"] = {p: e for p, e in st["projections"].items() if p == "AGENTS.md"}
+        state.write_text(json.dumps(st))
+        shutil.rmtree(self.root / ".agents")
+
+    def test_upgrade_projects(self):
+        self.as_060()
+        out = self.ok("upgrade", "--dry-run")
+        self.assertIn(f"+ project {self.INTENT} (file, codex)", out)
+        self.assertFalse((self.root / ".agents").exists())
+        self.ok("upgrade", "--yes")
+        self.assertTrue((self.root / self.INTENT).is_file())
+        self.assertEqual(sorted(self.ledger()[self.INTENT]["owners"]), ["codex"])
+        self.assertEqual(len([p for p in self.ledger() if p.startswith(".agents/")]), 28)
+
+    def test_repair_projects(self):
+        self.as_060()
+        self.assertIn(f"+ project {self.INTENT}", self.ok("repair", "--dry-run"))
+        self.ok("repair", "--yes")
+        self.assertTrue((self.root / self.INTENT).is_file())
+
+    def test_unrecorded_target_left_alone(self):
+        self.as_060()
+        p = self.root / self.INTENT
+        p.parent.mkdir(parents=True)
+        p.write_bytes(b"theirs\n")
+        out = self.ok("upgrade", "--yes")
+        self.assertIn(f"not projected {self.INTENT}", out)
+        self.assertEqual(p.read_bytes(), b"theirs\n")
+        self.assertNotIn(self.INTENT, self.ledger())
+        self.assertTrue((self.root / ".agents/skills/sdlc-plan/SKILL.md").is_file())
+
+
+class LifecycleOnProjections(Round1Case):
+    """M-2 (R-11): list-installed, upgrade and repair on projected files, one owner."""
+
+    def test_modified_kept_and_reported(self):
+        self.ok("bind", "codex")
+        p = self.root / self.INTENT
+        p.write_bytes(p.read_bytes() + b"note\n")
+        edited = p.read_bytes()
+        self.assertEqual(self.statuses()[(self.INTENT, "codex")], "modified")
+        for cmd in (("repair", "--yes"), ("upgrade", "--yes")):
+            with self.subTest(cmd), self.bumped():
+                self.ok(*cmd)
+                self.assertEqual(p.read_bytes(), edited)
+        self.assertIn(f"kept {self.INTENT}", self.ok("unbind", "codex"))
+        self.assertEqual(p.read_bytes(), edited)
+
+    def test_deleted_restored_by_repair(self):
+        self.ok("bind", "codex")
+        p = self.root / self.INTENT
+        data = p.read_bytes()
+        p.unlink()
+        self.assertEqual(self.statuses()[(self.INTENT, "codex")], "missing")
+        self.assertIn(f"restore projection {self.INTENT}", self.ok("repair", "--yes"))
+        self.assertEqual(p.read_bytes(), data)
+        self.assertEqual(self.statuses()[(self.INTENT, "codex")], "current")
+
+    def test_single_owner_upgrade(self):
+        self.ok("bind", "codex")
+        with self.bumped():
+            self.assertEqual(self.statuses()[(self.ONBOARD, "codex")], "stale")
+            self.ok("upgrade", "--yes")
+            self.assertIn(b"/tree/v0.7.0/", (self.root / self.ONBOARD).read_bytes())
+
+
+class Messages(Round1Case):
+    """L-1, L-3, L-5: the duplicate-skill warning, the unbind summary, the no-.aiops/ hint."""
+
+    def setUp(self):
+        super().setUp()
+        self.home = self.root.parent / f"{self.root.name}.home"
+        self.home.mkdir()
+        self.addCleanup(__import__("shutil").rmtree, self.home, True)
+        os.environ["HOME"] = str(self.home)
+
+    def enable(self, base, value=True, name="settings.json"):
+        (base / ".claude").mkdir(exist_ok=True)
+        (base / ".claude" / name).write_text(json.dumps({"enabledPlugins": {"zouj-ai-sdlc@zouj": value}}))
+
+    def test_no_plugin_no_warning(self):
+        self.assertNotIn("appears twice", self.ok("bind", "claude"))
+
+    def test_plugin_enabled_cases(self):
+        from sdlc_engine import projections as P
+
+        self.assertFalse(P.plugin_enabled(self.root))
+        self.enable(self.root, value=False)
+        self.assertFalse(P.plugin_enabled(self.root))
+        self.enable(self.root, name="settings.local.json")
+        self.assertTrue(P.plugin_enabled(self.root))
+        (self.root / ".claude" / "settings.local.json").unlink()
+        self.enable(self.home)
+        self.assertTrue(P.plugin_enabled(self.root))
+        (self.home / ".claude" / "settings.json").unlink()
+        target = self.root.parent / f"{self.root.name}.enabled.json"
+        self.addCleanup(target.unlink)
+        target.write_text(json.dumps({"enabledPlugins": {"zouj-ai-sdlc@zouj": True}}))
+        (self.root / ".claude" / "settings.json").unlink()
+        (self.root / ".claude" / "settings.json").symlink_to(target)
+        self.assertFalse(P.plugin_enabled(self.root), "a symlinked settings file isn't read")
+
+    def test_unbind_shared_summary(self):
+        self.ok("bind", "codex")
+        self.ok("bind", "opencode")
+        out = self.ok("unbind", "codex")
+        self.assertNotIn("Removed 28", out)
+        self.assertIn("Released 28 shared files (still used by opencode)", out)
+        self.assertTrue((self.root / self.INTENT).is_file())
+        self.assertIn("Removed 28 projected files", self.ok("unbind", "opencode"))
+
+    def test_no_aiops_hint_only_after_success(self):
+        import tempfile
+
+        tmp = Path(tempfile.mkdtemp(dir=self.root.parent))
+        self.addCleanup(__import__("shutil").rmtree, tmp, True)
+        subprocess.run(["git", "init", "-q", str(tmp)], check=True, env=self.env)
+        outside = tmp.parent / f"{tmp.name}.outside.md"
+        self.addCleanup(outside.unlink)
+        outside.write_text("x\n")
+        (tmp / "AGENTS.md").symlink_to(outside)
+        os.chdir(tmp)
+        code, out, err = self.sdlc("bind", "codex")
+        self.assertEqual(code, 1, out + err)
+        self.assertNotIn("Skills not projected", out + err)
+        (tmp / "AGENTS.md").unlink()
+        code, out, err = self.sdlc("bind", "codex")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("Skills not projected", out)
+        self.assertLess(out.index("Bound codex guidance"), out.index("Skills not projected"))
+
+
 if __name__ == "__main__":
     import unittest
 

@@ -765,6 +765,20 @@ class Residual0036(unittest.TestCase):
                 self.t.agent("code-reviewer", commands=json.dumps([pat]))
                 self.assertIn("command pattern", self.reasons())
 
+    def test_round1_heads_and_wrappers(self):
+        """0037 review round 1, L-2: interpreter heads by basename and version suffix, wrappers, `find -exec`, and
+        `..` in a script path are refused for a non-implementer; named repository scripts still pass."""
+        refused = ["/bin/sh *", "/usr/bin/python3 *", "python3.12 *", "dash *", "pwsh *", "nohup bash *",
+                   "timeout 5 sh *", "sudo *", "find * -exec *", "python3 ../../tmp/x.py", "bash scripts/../../x.sh",
+                   "/usr/bin/env python3 x/y.py", "command -p sh *"]
+        for pat in refused:
+            with self.subTest(pat):
+                self.t.agent("code-reviewer", commands=json.dumps([pat]))
+                self.assertIn("runs any command", self.reasons())
+        self.t.agent("code-reviewer", commands='["git diff*", "make test*", "python3 scripts/check-bands.py*", '
+                                               '"bash tools/run.sh"]')
+        self.assertEqual(problems(self.t.root), [])
+
     def test_colon_space_refused(self):
         """R-14: `": "` in a pattern is refused for every scope (a YAML mapping inside the rendered tools)."""
         for scope, caps in (("read-only", '["read"]'), ("implementer", '["read", "write", "edit"]')):
