@@ -1714,8 +1714,13 @@ def run_unbind(root, harness, out, err):
         rest = [p for p in removed if p not in md]
         if md:
             out(f"Unbound {harness} guidance from {', '.join(md)}.")
-        if rest:
-            out(f"Removed {len(rest)} projected files: {_counts(rest)}.")
+        shared = [p for p in rest if p in led.ledger]  # L-3: still owned by another harness, so still on disk
+        gone = [p for p in rest if p not in shared]
+        if gone:
+            out(f"Removed {len(gone)} projected files: {_counts(gone)}.")
+        if shared:
+            users = sorted({h for p in shared for h in led.ledger[p].get("owners") or {}})
+            out(f"Released {len(shared)} shared files (still used by {', '.join(users)}): {_counts(shared)}.")
     elif not kept:
         out("No matching managed binding; no changes.")
     return 0
