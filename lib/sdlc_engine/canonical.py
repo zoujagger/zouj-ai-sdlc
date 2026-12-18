@@ -322,10 +322,21 @@ def _runs_anything(pat, heads, schema):
     words = pat.split()
     if not pat.replace("*", "").strip():
         return True
-    head = words[0].lower()
-    if head in {w.lower() for w in schema.get("runners") or []}:
+    if any(w in ("-exec", "-execdir", "-ok", "-okdir") for w in words):  # review round 1, L-2: find runs a command
         return True
-    return head in heads and not (len(words) >= 2 and SCRIPT_PATH_RE.fullmatch(words[1]))
+    head = _head(words[0])
+    if head in {_head(w) for w in schema.get("runners") or []}:
+        return True
+    if head not in {_head(w) for w in heads}:
+        return False
+    script = words[1] if len(words) >= 2 else ""
+    return not (SCRIPT_PATH_RE.fullmatch(script) and ".." not in script.split("/"))
+
+
+def _head(word):
+    """A command word as R-13 compares it (review round 1, L-2): its basename, lower case, without a version
+    suffix, so `/usr/bin/python3.12` and `python3` are both `python`."""
+    return re.sub(r"[0-9][0-9.]*$", "", word.rsplit("/", 1)[-1].lower())
 
 
 def validate_agent(src, known_skills):
@@ -372,8 +383,9 @@ def validate_agent(src, known_skills):
                 elif ": " in pat:  # 0037 R-14: a YAML mapping inside the rendered tools line
                     bad("commands", f"command pattern `{pat!r}` can't contain `: `")
                 elif scope != "implementer" and _runs_anything(pat, heads, schema):
-                    bad("commands", f"command pattern `{pat!r}` runs any command (all wildcards, or led by a shell or "
-                                    "an interpreter); only an `implementer` may, with `commands: any`")
+                    bad("commands", f"command pattern `{pat!r}` runs any command (all wildcards, a "
+                                    "`find -exec`, or led by a wrapper, a shell or an interpreter without a repository "
+                                    "script path); only an `implementer` may, with `commands: any`")
     for sid in c.get("skills") if isinstance(c.get("skills"), list) else []:
         if sid not in known_skills:
             bad("skills", f"names no known skill `{sid}`")
