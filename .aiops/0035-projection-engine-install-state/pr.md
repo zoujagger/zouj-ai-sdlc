@@ -2,9 +2,9 @@
 ## Non-destructive projection engine and install-state ledger
 
 **Intent:** `.aiops/0035-projection-engine-install-state/` ([intent](intent.md) · [spec](spec.md) · [plan](plan.md) · [review](review.md)) · [ADR 0008](../../docs/adr/0008-projection-ledger-in-install-state.md)
-**Review:** round 1 CHANGES_REQUESTED, 79/100 at `fb46f3dc4033a53b5a64ed65bfb0534a67fc5500` (one HIGH finding: the
-removal path trusted the recorded ledger entries). The fix is in `baa7a92`, **awaiting a fresh-context round-2
-review**; see "Review status".
+**Review:** round 2 (fresh-context) **CHANGES_REQUESTED, 79/100** at `b5413da`. Round 1's cases are fixed, but
+tampered owner fields (`seps`, `created_dirs`) still let `unbind` delete user TOML or act outside the root; see
+"Review status".
 
 ### What and why
 The harness adapters planned for 0036–0040 need the engine to place content inside files users also own: guidance
@@ -34,9 +34,9 @@ invents its own merging:
 ### Acceptance criteria
 - [x] AC-1: ledger and migration (`tests/test_lifecycle.py::Ledger`, `tests/test_projections.py::BindLedger::test_records_and_adopts`, `tests/test_lifecycle.py::ProjectionLifecycle::test_read_only_commands_leave_bytes`)
 - [x] AC-2: non-destructive merges, with byte-exact round trips for every kind, LF and CRLF (`tests/test_projections.py::FileKinds`, `::JsonKeys`, `::TomlTables`, `::BindLedger::test_unbind_restores_crlf_bytes`)
-- [x] AC-3: ownership refusals, when planning (`Registry`, `*::test_refusals`, `BindLedger::test_malformed_markers_refused_without_writes`) and, since `baa7a92`, on removal and status from a tampered ledger (`LedgerTamper`, `LedgerTamperCli`). Pending round-2 confirmation
+- [ ] AC-3: ownership refusals. They hold when planning, and for the round-1 tamper cases (`LedgerTamper`, `LedgerTamperCli`), but **not yet for tampered owner fields** (review R2-1 `seps`, R2-2 `created_dirs`)
 - [x] AC-4: the lifecycle commands on the ledger, and the agent write check (`tests/test_lifecycle.py::ProjectionLifecycle`, `tests/test_projections.py::BindLedger::test_agent_filter`)
-- [x] AC-5: compatibility. `make check` passes 1,112 tests at `baa7a92`; `bin/sdlc validate --all --ci --base main` reports 34 intents, 0 errors; 23 commands; protected paths untouched (`Boundaries`); hook cold start 24.1–24.2 ms
+- [x] AC-5: compatibility. `make check` passes 1,112 tests at `b5413da`; `bin/sdlc validate --all --ci --base main` reports 34 intents, 0 errors; 23 commands; protected paths untouched (`Boundaries`); hook cold start 24.1–24.2 ms
 
 ### Deviations from plan
 - `defaults/protected-paths` is left as it is (spec R-11's last bullet): its install-state description is quoted in
@@ -54,8 +54,18 @@ invents its own merging:
   symlinked parent, the `sdlc-` rule or a guidance target). `unbind` refuses with zero writes, and `status`/`list-installed`
   report `modified` without reading. Covered by `LedgerTamper`, `LedgerTamperCli` and `EditedMarkdown`. Logged in
   plan.md's Deviation log.
-- **Next:** a fresh-context round-2 review updates review.md's verdict and score. LOW findings L-1 and L-3 and the
-  time-of-check gap remain optional.
+- **Round 2** (`b5413da`, a fresh-context reviewer): CHANGES_REQUESTED, 79/100.
+  - R2-1 HIGH: a tampered `seps` value makes `unbind` delete a user's TOML table.
+  - R2-2 MEDIUM: a tampered `created_dirs` makes `unbind` remove an empty directory outside the repo.
+  - R2-3 and R2-4 LOW: `created_parents` isn't validated, and a ledger entry that isn't a dict crashes the commands
+    (failing closed).
+  - Both blocking cases were reproduced through the CLI.
+- **Before merge (round 3):**
+  - validate every owner field `remove()` uses (`created_dirs`, `seps`, `created_parents`, `empty_inner`,
+    `created_file`), with `isinstance` guards on entries and owners;
+  - a postcondition on `TomlKind.delete`;
+  - red-first tamper tests for each;
+  - L-1, L-3 and the check-then-write gap recorded in plan.md or the Known gaps.
 
 ### Risks and rollback
 - **Risk.** A JSON or TOML splice could misread a user's file. Mitigations: whole-file validation before any write,

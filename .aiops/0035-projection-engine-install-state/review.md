@@ -1,13 +1,104 @@
 ---
 id: 0035
 verdict: CHANGES_REQUESTED   # PASS | CHANGES_REQUESTED (the human still decides the merge)
-commit: fb46f3dc4033a53b5a64ed65bfb0534a67fc5500
+commit: b5413daf4b1e0d944b324287ff4b6edc032cc7d0
 score: 79/100
-reviewers: code-reviewer, security-reviewer, verifier (roles played inline by the implementing session, not fresh-context)
+reviewers: code-reviewer, security-reviewer (round 2: a fresh-context subagent); verifier (the implementing session)
 created: 2026-12-18
 ---
 
 # Review: Non-destructive projection engine and install-state ledger
+
+## Round 2 (fresh-context): CHANGES_REQUESTED, 79/100 at `b5413da`
+A fresh-context reviewer (a subagent given only the intent folder, ADR 0008, the branch and the checklist) reviewed
+the round-1 fix `baa7a92`. The implementing session then reran its reproductions against the CLI and confirmed each
+one.
+
+The fix closes every case round 1 reproduced. But H-1 isn't fully closed: `validate_entry` checks each entry's kind,
+harness, path and names, not the extra owner fields that `remove()` and each kind's `delete()` act on (`seps`,
+`created_dirs`, `created_parents`, `empty_inner`, `created_file`). A tampered install-state can still make
+`sdlc unbind` delete user content, or act outside the root, while exiting 0.
+
+### Round-2 findings
+- **[HIGH] R2-1 `lib/sdlc_engine/projections.py` `TomlKind.delete`: a tampered `seps` value deletes user TOML.**
+  - **Problem.** The recorded separator is stripped from the text before the owned table with no check on its
+    content; the only postcondition is that the result is TOML the scanner can classify.
+  - **Reproduction, confirmed through the CLI.** `c.toml` is `[user]\nkey = "precious"\n\n[sdlc-x]\na = 1\n`, and
+    the ledger records `seps: {"sdlc-x": "[user]\nkey = \"precious\"\n\n"}` with the table's true hash.
+    `sdlc unbind codex` exits 0 and leaves `c.toml` empty; with `created_file: true` it would unlink the file.
+    `status()` reads `current`.
+  - **Fix.** In `validate_entry`, each `seps` value must match `^(\r?\n){0,2}$` and its key must be a recorded
+    name. In `delete`, add a postcondition: the new text equals the old text minus the owned spans and at most a
+    newline-only separator each; otherwise refuse.
+- **[MEDIUM] R2-2 `projections.py` `remove()`/`_rmdirs`: `created_dirs` isn't validated.**
+  - **Problem.** `Path(root) / "/abs/dir"` is `/abs/dir`, and `../x` also escapes.
+  - **Reproduction, confirmed through the CLI.** An entry whose `created_dirs` names an empty directory outside the
+    repo makes `sdlc unbind codex` exit 0 and remove that directory. Only empty directories can be removed, but it
+    breaks R-5 ("never writes outside the root").
+  - **Fix.** Each `created_dirs` item passes `_parts`, is a proper ancestor of the entry's path, and has no symlinked
+    component. Re-check this in `_rmdirs`.
+- **[LOW] R2-3 `JsonKind.delete`: `created_parents` isn't validated.** A tampered entry can remove a user's parent
+  object once it holds only empty objects (`"user": {"sdlc-x": 1}` loses `user`). The `strip()` postcondition bounds
+  it to such objects. Fix: each item must be a proper prefix of a recorded name. Also require `created_file` to be a
+  bool and each `empty_inner` value to be whitespace only.
+- **[LOW] R2-4 a ledger entry that isn't a dict crashes the commands.** `["codex"]` as an entry gives `AttributeError`
+  and a traceback (exit 1) in `list-installed`, `unbind`, `repair` and `upgrade --dry-run`, at `validate_ledger`,
+  `lifecycle._desired_projections`, `run_unbind`'s path list and `adopt_regions`. It fails closed (install-state bytes
+  unchanged, confirmed), but names no reason or procedure, and `list-installed` doesn't report `modified`. Fix:
+  `isinstance` guards at those sites.
+- **[LOW] R2-5 test-first for `baa7a92` can't be checked from git.** Tests and code share the commit; the red run is
+  the implementer's record.
+- **[LOW] carried over.** L-1 (no adoption notice), L-3 (a shared `file` path reported as removed) and the
+  check-then-write gap (now also between `validate_entry` and `delete`). They are acceptable as LOWs, but should go
+  into plan.md's Deviation log or the Known gaps of `docs/architecture.md`, not only into this review.
+- **Checked and holding:**
+  - `../`, absolute paths, backslashes, `./`, a trailing `/` and `SDLC-` case variants are refused;
+  - a symlinked parent directory is refused;
+  - a symlink as the last path component reads as `missing` for every kind, so nothing outside the root is read or
+    deleted;
+  - `remove(paths=["README.md"])` is refused;
+  - an unknown kind or harness, an owner that isn't a dict, and an md-region outside `AGENTS.md`/`GEMINI.md` are
+    refused;
+  - `run_unbind` validates before the adoption save;
+  - `status()` reports invalid entries as `modified` without reading them;
+  - `upgrade`/`repair` apply only the plugin's own projections, planned through `check`/`_confined`;
+  - the four changed modules parse as Python 3.9.
+
+### Round-2 spec conformance
+| AC | Verdict | Evidence |
+|---|---|---|
+| AC-1 | ✅ met | `test_lifecycle.py::Ledger::*`, `test_projections.py::BindLedger::test_records_and_adopts`, `test_lifecycle.py::ProjectionLifecycle::{test_read_only_commands_leave_bytes, test_repair_and_upgrade_adopt_0033_regions}` |
+| AC-2 | ✅ met | `test_projections.py::FileKinds`, `::JsonKeys::test_round_trip_on_every_fixture`, `::TomlTables::{test_round_trip, test_replace_in_place_keeps_user_tables_after_it}`, `::BindLedger::test_unbind_restores_crlf_bytes` |
+| AC-3 | ⚠️ partial | The plan-time refusals and round 1's cases hold (`LedgerTamper`, `LedgerTamperCli`); a tampered `seps` or `created_dirs` still drives removal of user content, or an action outside the root, without a refusal (R2-1, R2-2) |
+| AC-4 | ✅ met | `test_lifecycle.py::ProjectionLifecycle::*`, `test_projections.py::BindLedger::test_agent_filter`, `::EditedMarkdown::test_bind_regenerates_upgrade_and_repair_keep` |
+| AC-5 | ✅ met | `make check` at `b5413da`: 1,112 tests OK, exit 0. `bin/sdlc validate --all --ci --base main`: 34 intents, 0 errors. `test_cli.py::CliSurface::test_registry_0035`, `BindLedger::test_without_aiops_matches_0033`, `Boundaries::test_protected_paths_untouched`. `git diff --name-only main...HEAD` is empty for `core/`, `guards/`, `resources/`, the corpus and `defaults/protected-paths` |
+
+### Round-2 score
+| Dimension | Weight | Score | Notes |
+|---|---|---|---|
+| Spec conformance | 40 | 35 | AC-3 partial |
+| Security | 25 | 15 | R2-1 HIGH (a tampered `seps` deletes user data); R2-2 MEDIUM (`created_dirs` acts outside the root) |
+| Test quality & test-first | 20 | 16 | The fix's tests don't cover owner fields or non-dict entries; the red run isn't visible in git |
+| Plan conformance | 10 | 9 | Deviations logged |
+| Maintainability | 5 | 4 | |
+| **Total** | 100 | **79** | CHANGES_REQUESTED: below 80, a HIGH open, AC-3 not met |
+
+### Required for round 3
+1. In `validate_entry`, check every owner field that `remove()`/`delete()` use:
+   - `created_dirs`: confined, a proper ancestor of the entry's path, with no symlinked component;
+   - `seps`: newline-only, with keys among the recorded names;
+   - `created_parents`: a proper prefix of a recorded name;
+   - `empty_inner`: whitespace only;
+   - `created_file`: a bool;
+   - the entry and its owners: dicts, guarded at every site that reads the ledger.
+2. Add a postcondition to `TomlKind.delete`: only owned spans and newline-only separators are removed.
+3. Add `LedgerTamper`/`LedgerTamperCli` cases for each, run red before the fix.
+4. Record L-1, L-3 and the check-then-write gap in plan.md's Deviation log or the Known gaps of
+   `docs/architecture.md`. Keep ADR 0008 and the threat-model row accurate.
+
+---
+
+# Round 1 (history)
 
 ## Summary
 The branch adds `lib/sdlc_engine/projections.py`, install-state schema 2 with a `projections` ledger, and ledger-aware
@@ -150,10 +241,9 @@ before the commit.
 4. Log the round-2 changes in plan.md's Deviation log and rerun `make check` and
    `bin/sdlc validate --all --ci --base main`.
 
-## Fixes since this review (awaiting round 2)
+## Fixes after round 1 (reviewed in round 2 above)
 `baa7a92`, `fix(0035): re-validate ledger entries before remove/status`, addresses required changes 1, 2 and 4.
-**This round-1 verdict and score stand until a new review pass.** That pass should be fresh-context: these fixes were
-written by the session that wrote the code and this review.
+Round 2 (above) found that this fix doesn't validate the owner fields `remove()` acts on.
 
 - **H-1.** `projections.validate_entry`/`validate_ledger` check each recorded entry before it is read or deleted:
   - a known kind and harnesses;
