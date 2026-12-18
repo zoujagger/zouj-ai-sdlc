@@ -31,10 +31,11 @@ def drift(root, mapping, gen):
         elif p.read_bytes() != data:
             out.append((rel, "differs from its canonical source"))
     adapter = set(mapping.get("adapter_skills") or [])
-    for p in sorted((root / "skills").glob("*/SKILL.md")):
-        rel = p.relative_to(root).as_posix()
-        if rel not in gen and p.parent.name not in adapter:
-            out.append((rel, "stray (no canonical source, not adapter-side)"))
+    for p in sorted((root / "skills").rglob("*")):  # every file, not only SKILL.md (0036 review round 1, R3-6)
+        rel = p.relative_to(root)
+        if p.is_dir() or rel.as_posix() in gen or (len(rel.parts) > 2 and rel.parts[1] in adapter):
+            continue
+        out.append((rel.as_posix(), "stray (no canonical source, not adapter-side)"))
     for p in sorted((root / "agents").glob("*")):
         rel = p.relative_to(root).as_posix()
         if rel not in gen:

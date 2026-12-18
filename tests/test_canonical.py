@@ -366,6 +366,9 @@ class ClaudeTree(unittest.TestCase):
                                                    "then run `make canonical`")
         skills = sorted(p.parent.name for p in (ROOT / "skills").glob("*/SKILL.md"))
         self.assertEqual(skills, sorted(PORTABLE + ADAPTER_SIDE))
+        strays = [p.relative_to(ROOT).as_posix() for p in (ROOT / "skills").rglob("*") if p.is_file()
+                  and p.relative_to(ROOT).as_posix() not in gen and p.relative_to(ROOT).parts[1] not in ADAPTER_SIDE]
+        self.assertEqual(strays, [], "R3-6: every file under skills/ is generated or adapter-side")
         agents = sorted(p.name for p in (ROOT / "agents").iterdir())
         self.assertEqual(agents, sorted(p.split("/")[-1] for p in gen if p.startswith("agents/")))
         self.assertEqual(len([p for p in gen if p.startswith("skills/")]), 25)
