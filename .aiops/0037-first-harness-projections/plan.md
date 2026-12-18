@@ -68,7 +68,7 @@ recorded in the commit message.
   The warning is printed after a successful `bind claude`; the exit code stays 0.
 
 ## Steps
-- [ ] **S1**: Close 0036's residual LOWs.
+- [x] **S1**: Close 0036's residual LOWs.
   - **R-12:** `scripts/canonical.py`'s `drift()` reports any symlink under `skills/` or `agents/` (`is_symlink()`,
     checked before `is_dir()`), and `ClaudeTree::test_generated_equals_committed` does the same.
   - **R-13:** `validate_agent` refuses, for every scope but `implementer`:
@@ -248,3 +248,4 @@ recorded in the commit message.
 |---|---|---|---|---|
 | 2026-12-18 | S4 (plan time) | Without `.aiops/`, `bind` binds only the guidance md-region and prints an `sdlc init` hint; the file projections need the ledger. The spec's R-6 lists what `desired()` returns but doesn't cover a repo without `.aiops/`. | `run_bind` refuses non-md-region projections without `.aiops/` (`projections.py:1556`). Returning the files there would break 0033's behavior and `test_installed_binding_resources_and_profiles_without_checkout`. | plan |
 | 2026-12-18 | S2 (plan time) | At run time a contract is parsed without `schemas/agent.json` (a `[`-led value is a JSON list) and isn't validated; validation stays a development-time step. | The installed package has no `schemas/agent.json`, and the spec allows only `resources/canonical/` as a new resource. The parity test pins the packaged copy to validated sources. | plan |
+| 2026-12-18 | S1 | R-13 is narrowed: an interpreter-led pattern is allowed for any scope when its next word is one repository script path (`a/b`, optionally ending in `*`, no leading `-` or `/`), as `diagnostician`'s `python3 scripts/check-bands.py*`. A bare interpreter, `-c`, a non-path argument, an all-wildcard pattern and the runners `env` and `xargs` stay refused for every scope but `implementer`. `schemas/agent.json` gains `interpreters` and `runners` lists. | The real `diagnostician` contract (an artifact-writer) names one script with `python3`. Refusing it would change the generated `agents/diagnostician.md`, which must stay byte-identical (spec R-4), and would remove a narrow, reviewed permission. Red first: `Residual0036` 39 failures. | this commit |

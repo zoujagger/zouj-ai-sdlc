@@ -33,12 +33,17 @@ def drift(root, mapping, gen):
     adapter = set(mapping.get("adapter_skills") or [])
     for p in sorted((root / "skills").rglob("*")):  # every file, not only SKILL.md (0036 review round 1, R3-6)
         rel = p.relative_to(root)
+        if p.is_symlink():  # 0037 R-12: whatever it points at, a link is never the generated file
+            out.append((rel.as_posix(), "stray (a symlink; the generated files are regular files)"))
+            continue
         if p.is_dir() or rel.as_posix() in gen or (len(rel.parts) > 2 and rel.parts[1] in adapter):
             continue
         out.append((rel.as_posix(), "stray (no canonical source, not adapter-side)"))
     for p in sorted((root / "agents").glob("*")):
         rel = p.relative_to(root).as_posix()
-        if rel not in gen:
+        if p.is_symlink():
+            out.append((rel, "stray (a symlink; the generated files are regular files)"))
+        elif rel not in gen:
             out.append((rel, "stray (no canonical source)"))
     return out
 

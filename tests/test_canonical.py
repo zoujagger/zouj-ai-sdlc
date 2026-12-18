@@ -369,6 +369,9 @@ class ClaudeTree(unittest.TestCase):
         strays = [p.relative_to(ROOT).as_posix() for p in (ROOT / "skills").rglob("*") if p.is_file()
                   and p.relative_to(ROOT).as_posix() not in gen and p.relative_to(ROOT).parts[1] not in ADAPTER_SIDE]
         self.assertEqual(strays, [], "R3-6: every file under skills/ is generated or adapter-side")
+        links = [p.relative_to(ROOT).as_posix() for d in ("skills", "agents") for p in (ROOT / d).rglob("*")
+                 if p.is_symlink()]
+        self.assertEqual(links, [], "0037 R-12: no symlink under skills/ or agents/")
         agents = sorted(p.name for p in (ROOT / "agents").iterdir())
         self.assertEqual(agents, sorted(p.split("/")[-1] for p in gen if p.startswith("agents/")))
         self.assertEqual(len([p for p in gen if p.startswith("skills/")]), 25)
@@ -685,6 +688,75 @@ class Round3Script(Script):
         text = (ROOT / "canonical" / "skills" / "parallel" / "SKILL.md").read_text()
         self.assertNotIn('claude "', text)
         self.assertIn("{{sdlc:cli}}", text)
+
+
+class Residual0036(unittest.TestCase):
+    """0037 S1: 0036's round-3 LOWs (spec R-12 to R-14)."""
+
+    def setUp(self):
+        self.t = Tree(self)
+        self.t.mapping(MAPPING)
+        self.t.skill("other")
+
+    def reasons(self):
+        return " | ".join(str(p) for p in problems(self.t.root))
+
+    def test_wildcard_and_interpreter_patterns(self):
+        """R-13: an all-wildcard pattern, or one led by a shell or an interpreter, only for an implementer."""
+        bad = ["*", "* *", "bash *", "sh -c x", "python3 x", "node x", "env FOO=1 git", "xargs rm", "Bash *"]
+        for scope, caps in (("read-only", '["read"]'), ("artifact-writer", '["read", "write"]'),
+                            ("docs-writer", '["read", "write"]'), ("test-writer", '["read", "write"]')):
+            for pat in bad:
+                with self.subTest(scope=scope, pat=pat):
+                    self.t.agent("code-reviewer", scope=scope, capabilities=caps, commands=json.dumps([pat]))
+                    self.assertIn("command pattern", self.reasons())
+        for pat in bad:
+            with self.subTest(scope="implementer", pat=pat):
+                self.t.agent("code-reviewer", scope="implementer", capabilities='["read", "write", "edit"]',
+                             commands=json.dumps([pat]))
+                self.assertEqual(problems(self.t.root), [])
+        self.t.agent("code-reviewer", commands='["git diff*", "make check", "npm run test:*", "pytest *", '
+                                               '"python3 scripts/check-bands.py*", "bash tools/run.sh"]')
+        self.assertEqual(problems(self.t.root), [], "a named repository script is not an open interpreter")
+        for pat in ("python3 -c x", "python3 x.py", "bash /*", "python3 */x"):
+            with self.subTest(pat):
+                self.t.agent("code-reviewer", commands=json.dumps([pat]))
+                self.assertIn("command pattern", self.reasons())
+
+    def test_colon_space_refused(self):
+        """R-14: `": "` in a pattern is refused for every scope (a YAML mapping inside the rendered tools)."""
+        for scope, caps in (("read-only", '["read"]'), ("implementer", '["read", "write", "edit"]')):
+            with self.subTest(scope):
+                self.t.agent("code-reviewer", scope=scope, capabilities=caps, commands='["a: b"]')
+                self.assertIn("command pattern", self.reasons())
+
+    def test_real_tree_still_validates(self):
+        self.assertEqual(problems(ROOT), [])
+
+
+class Residual0036Script(Script):
+    """R-12: a symlink under skills/ or agents/ is a stray, whatever it points at; --write never deletes it."""
+
+    def test_symlink_strays(self):
+        import os
+
+        outside = Path(tempfile.mkdtemp(dir=self._tmp.name))
+        (outside / "SKILL.md").write_text("x\n")
+        links = {
+            "skills/rogue": outside,
+            "skills/intent/extra.md": outside / "SKILL.md",
+            "agents/linked.md": outside / "SKILL.md",
+        }
+        for rel, target in links.items():
+            with self.subTest(rel):
+                link = self.root / rel
+                os.symlink(target, link)
+                self.assertDrift(rel)
+                r = self.run_script("--write")
+                self.assertIn("stray", r.stdout + r.stderr)
+                self.assertTrue(link.is_symlink())
+                link.unlink()
+        self.assertEqual(self.run_script("--check").returncode, 0)
 
 
 if __name__ == "__main__":

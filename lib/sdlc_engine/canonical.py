@@ -288,6 +288,21 @@ def _list_of_strings(v, nonempty):
     return isinstance(v, list) and all(isinstance(x, str) and x for x in v) and (bool(v) or not nonempty)
 
 
+SCRIPT_PATH_RE = re.compile(r"[A-Za-z0-9_.][A-Za-z0-9_.-]*(/[A-Za-z0-9_.-]+)+\*?")
+
+
+def _runs_anything(pat, heads, schema):
+    """0037 R-13: a pattern that lets any command run: only wildcards, a runner (`env`, `xargs`) first, or an
+    interpreter first whose next word isn't one repository script (`python3 scripts/x.py*` names a script)."""
+    words = pat.split()
+    if not pat.replace("*", "").strip():
+        return True
+    head = words[0].lower()
+    if head in {w.lower() for w in schema.get("runners") or []}:
+        return True
+    return head in heads and not (len(words) >= 2 and SCRIPT_PATH_RE.fullmatch(words[1]))
+
+
 def validate_agent(src, known_skills):
     schema = agent_schema()
     out = _check_keys(src, schema["front"], schema["front"])
@@ -324,10 +339,16 @@ def validate_agent(src, known_skills):
             bad("commands", "`commands` must be `any` or a JSON list of command-line glob patterns, such as "
                             "[\"git diff*\"]")
         else:
+            heads = {w.lower() for w in schema.get("interpreters") or []}
             for pat in cmds:
                 if not PATTERN_OK_RE.fullmatch(pat):
                     bad("commands", f"command pattern `{pat!r}` may hold only letters, digits, spaces and `*._/:=@+-` "
                                     "(anything else could widen the rendered tools)")
+                elif ": " in pat:  # 0037 R-14: a YAML mapping inside the rendered tools line
+                    bad("commands", f"command pattern `{pat!r}` can't contain `: `")
+                elif scope != "implementer" and _runs_anything(pat, heads, schema):
+                    bad("commands", f"command pattern `{pat!r}` runs any command (all wildcards, or led by a shell or "
+                                    "an interpreter); only an `implementer` may, with `commands: any`")
     for sid in c.get("skills") if isinstance(c.get("skills"), list) else []:
         if sid not in known_skills:
             bad("skills", f"names no known skill `{sid}`")
