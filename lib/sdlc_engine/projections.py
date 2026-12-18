@@ -1629,6 +1629,14 @@ def _human(root, command, paths):
             f"the human runs, in their own terminal: {lifecycle.human_command(command)}")
 
 
+def no_ledger_hint(harness):
+    """The line a guidance-only bind prints without .aiops/ when harness has file projections, else None."""
+    if not any(s.kind == "file" for s in desired(harness)):
+        return None
+    return (f"Skills not projected: this repo has no .aiops/ (the files are recorded in install-state). "
+            f"Run `sdlc init`, then `sdlc bind {harness}` again.")
+
+
 def run_bind(root, harness, dry_run, out, err):
     """`sdlc bind <harness>` with the ledger: exit code. Without .aiops/ the caller keeps 0033's behavior, unless
     a projection needs the ledger (R-10)."""
@@ -1641,10 +1649,8 @@ def run_bind(root, harness, dry_run, out, err):
         if other:
             _refuse(", ".join(other), "this projection is recorded in install-state, and the repo has no .aiops/",
                     "run `sdlc init` first, then bind again")
-        # 0037 plan: the skill and agent files need the ledger, so without .aiops/ bind stays guidance only, as 0033
-        if any(s.kind == "file" for s in specs) and not dry_run:
-            out(f"Skills not projected: this repo has no .aiops/ (the files are recorded in install-state). "
-                f"Run `sdlc init`, then `sdlc bind {harness}` again.")
+        # 0037 plan: the skill and agent files need the ledger, so without .aiops/ bind stays guidance only, as 0033;
+        # the caller prints no_ledger_hint() once that guidance bind succeeded (review round 1, L-5)
         return None
     led = Ledger(root)
     before = led.text()

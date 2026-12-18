@@ -1017,10 +1017,14 @@ def cmd_bind(root, args):
         return 1
     if "--dry-run" in args:
         out(result or "No changes.")
-    elif changed:
+        return 0
+    if changed:
         out(f"Bound {args[0]} guidance in {path.name}.")
     else:
         out(f"{args[0]} guidance is already current in {path.name}.")
+    hint = projections.no_ledger_hint(args[0])  # 0037 review round 1, L-5: only after the guidance bind succeeded
+    if hint:
+        out(hint)
     return 0
 
 
