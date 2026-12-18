@@ -1,11 +1,15 @@
 ---
 id: 0037
 title: First harness projections from canonical sources
-status: Draft          # Draft → Approved (human types `Intent Approved 0037`) · Closed
+status: Approved
 owner: zoujagger
 initiator: zoujagger
 source: User request after 0036 merged (PR #59, 4b16de8); multi-harness roadmap 0035–0040; 0036 review round 3, open LOWs
 created: 2026-12-18
+approved-by: zoujagger <ulrichjagger@gmail.com>
+approved-at: 2026-12-18T14:13:50Z
+approved-via: cli
+approved-sha256: 2eee84cd396b08d0e95ae5caad44221ce4874f1358018ea4aa94841dd9a1e19a
 ---
 
 # Intent: First harness projections from canonical sources
