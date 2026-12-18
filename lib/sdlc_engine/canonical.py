@@ -232,8 +232,31 @@ def _check_keys(src, allowed, required):
     return out
 
 
+CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
+PATTERN_BAD_RE = re.compile(r"[(),\"\x00-\x1f\x7f]")  # what would end a `Bash(…)` entry or a front-matter line
+FIX_VALUE = "write the value on one line, without control characters, then run `make canonical`"
+
+
+def _check_values(src):
+    """No front-matter value or list item can carry a control character (a newline would add a front-matter line
+    to the rendered file), and `arguments`, rendered in double quotes, can't hold one (0036 R3-3)."""
+    out = []
+    values = src.contract if isinstance(src, Agent) else src.front
+    for key, v in values.items():
+        for item in v if isinstance(v, list) else [v]:
+            if isinstance(item, str) and CONTROL_RE.search(item):
+                out.append(Problem(src.path, src.front_lines.get(key, 0), key,
+                                   f"`{key}` holds a control character", FIX_VALUE))
+                break
+    args = values.get("arguments")
+    if isinstance(args, str) and '"' in args:
+        out.append(Problem(src.path, src.front_lines.get("arguments", 0), "arguments",
+                           "`arguments` can't contain `\"` (it is rendered in double quotes)", FIX_VALUE))
+    return out
+
+
 def validate_skill(src, known_skills):
-    out = _check_keys(src, SKILL_KEYS, SKILL_REQUIRED)
+    out = _check_keys(src, SKILL_KEYS, SKILL_REQUIRED) + _check_values(src)
     out += _check_id(src, src.path.parent.name, "folder")
     inv = src.front.get("invocation")
     if inv is not None and inv not in INVOCATIONS:
@@ -251,6 +274,7 @@ def validate_agent(src, known_skills):
     schema = agent_schema()
     out = _check_keys(src, schema["front"], schema["front"])
     out += _check_id(src, src.path.stem, "file name")
+    out += [p for p in _check_values(src) if p.key != "commands"]  # commands: the pattern check below names them
     c, line = src.contract, src.front_lines.get
 
     def bad(key, reason):
@@ -281,6 +305,11 @@ def validate_agent(src, known_skills):
         elif not _list_of_strings(cmds, False):
             bad("commands", "`commands` must be `any` or a JSON list of command-line glob patterns, such as "
                             "[\"git diff*\"]")
+        else:
+            for pat in cmds:
+                if PATTERN_BAD_RE.search(pat):
+                    bad("commands", f"command pattern `{pat!r}` can't contain a parenthesis, comma, quote or control "
+                                    "character (it would widen the rendered tools)")
     for sid in c.get("skills") if isinstance(c.get("skills"), list) else []:
         if sid not in known_skills:
             bad("skills", f"names no known skill `{sid}`")
@@ -326,28 +355,64 @@ def _document(lines, body):
     return "---\n" + "\n".join(lines) + "\n---\n" + body
 
 
+def _front(spec, fields):
+    """The front-matter lines a mapping's `front` list asks for: [key, template] pairs, `{field}` filled from fields;
+    a pair whose field is absent (None) is left out (R-8: the mapping holds the keys and their order)."""
+    lines = []
+    for key, template in spec:
+        value, skip = template, False
+        for name, v in fields.items():
+            if "{" + name + "}" in value:
+                if v is None:
+                    skip = True
+                    break
+                value = value.replace("{" + name + "}", v)
+        if not skip:
+            lines.append(f"{key}: {value}")
+    return lines
+
+
+def _recheck(text, keys, path, tools=None):
+    """Defense in depth (0036 R3-3): the rendered front matter has exactly the keys asked for, in order, and the tools
+    entry splits back into exactly the tools rendered; anything else means a value broke out of its line."""
+    fail = RenderError(f"{path}: a value broke out of its front-matter line or tools entry. Procedure: {FIX_VALUE}.")
+    if not text.startswith("---\n") or "\n---\n" not in text[3:]:
+        raise fail
+    lines = text[4 : text.index("\n---\n", 3)].split("\n")
+    if [ln.split(":", 1)[0] for ln in lines] != keys:
+        raise fail
+    if tools is not None:
+        tkey, want = tools
+        got = [ln.split(": ", 1)[-1] for ln in lines if ln.split(":", 1)[0] == tkey]
+        if got != [", ".join(want)] or got[0].split(", ") != want:
+            raise fail
+
+
 def render_skill(src, mapping):
-    """A canonical skill in the harness's format (Claude Code: name, description, argument-hint, then the
-    invocation line), placeholders filled."""
-    f = src.front
-    lines = [f"name: {f['id']}", f"description: {f['description']}"]
-    if f.get("arguments") is not None:
-        lines.append(f'argument-hint: "{f["arguments"]}"')
+    """A canonical skill in the harness's format: the mapping's `skill.front` keys, then its invocation line,
+    placeholders filled."""
+    f, m = src.front, mapping["skill"]
+    lines = _front(m["front"], {"id": f["id"], "description": f["description"], "arguments": f.get("arguments")})
     inv = f.get("invocation")
     if inv:
-        lines.append(mapping["skill"]["invocation"][inv])
-    return _fill(_document(lines, src.body), mapping, src.path).encode("utf-8")
+        lines.append(m["invocation"][inv])
+    text = _fill(_document(lines, src.body), mapping, src.path)
+    _recheck(text, [ln.split(":", 1)[0] for ln in lines], src.path)
+    return text.encode("utf-8")
 
 
 def render_agent(src, mapping):
-    """A role contract in the harness's format (Claude Code: name, description, tools in the contract's order,
-    model). mission, inputs, outputs, scope and skills aren't rendered for a harness that has no field for them."""
+    """A role contract in the harness's format: the mapping's `agent.front` keys, `{tools}` being the capabilities in
+    the contract's order, then its command patterns. mission, inputs, outputs, scope and skills aren't rendered for a
+    harness that has no field for them."""
     a, c = mapping["agent"], src.contract
     tools = [a["capabilities"][cap] for cap in c["capabilities"]]
     tools += [a["any"]] if c["commands"] == "any" else [a["command"].replace("{pattern}", p) for p in c["commands"]]
-    lines = [f"name: {c['id']}", f"description: {c['description']}", f"tools: {', '.join(tools)}",
-             f"model: {a['model']}"]
-    return _fill(_document(lines, src.body), mapping, src.path).encode("utf-8")
+    lines = _front(a["front"], {"id": c["id"], "description": c["description"], "tools": ", ".join(tools)})
+    text = _fill(_document(lines, src.body), mapping, src.path)
+    tkey = next((k for k, t in a["front"] if "{tools}" in t), None)
+    _recheck(text, [ln.split(":", 1)[0] for ln in lines], src.path, (tkey, tools) if tkey else None)
+    return text.encode("utf-8")
 
 
 def generated(root, mapping):

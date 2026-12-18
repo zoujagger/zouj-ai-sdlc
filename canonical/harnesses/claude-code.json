@@ -18,6 +18,11 @@
   },
   "skill": {
     "path": "skills/{id}/SKILL.md",
+    "front": [
+      ["name", "{id}"],
+      ["description", "{description}"],
+      ["argument-hint", "\"{arguments}\""]
+    ],
     "invocation": {
       "user": "disable-model-invocation: true",
       "model": "user-invocable: false"
@@ -34,6 +39,11 @@
     },
     "command": "Bash({pattern})",
     "any": "Bash",
-    "model": "inherit"
+    "front": [
+      ["name", "{id}"],
+      ["description", "{description}"],
+      ["tools", "{tools}"],
+      ["model", "inherit"]
+    ]
   }
 }
