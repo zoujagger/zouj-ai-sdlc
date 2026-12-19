@@ -77,8 +77,10 @@ Every engine change starts from a failing test (CLAUDE.md rule 2).
 ## Constraints
 - Python ≥ 3.9, standard library only, no new runtime dependency.
 - No change to `lib/sdlc_engine/core/`, `guards/`, `adapters/`, `hooks/`, `tests/fixtures/guard-corpus.json` or
-  `defaults/protected-paths`. Under `lib/sdlc_engine/resources/`, only `resources/canonical/` may change, and only
-  as the byte copy of a changed `canonical/` (the parity test holds).
+  `defaults/protected-paths`. Under `lib/sdlc_engine/resources/`, only two things may change: `resources/canonical/`,
+  as the byte copy of a changed `canonical/` (the parity test holds), and `resources/templates/bindings/gemini.md`,
+  the only source of the `GEMINI.md` guidance region, for the pointer to `AGENTS.md` (amended 2026-12-19, at the
+  maintainer's decision, while drafting the spec).
 - No new CLI command (still 23). A new option only if the spec shows `bind` can't express a choice without it.
 - The plugin's generated `skills/` and `agents/` and `canonical/harnesses/claude-code.json` stay byte-identical, and
   so do the bytes of the `claude`, `codex` and `opencode` projections; only the ledger's owner lists grow when
