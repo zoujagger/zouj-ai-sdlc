@@ -1,0 +1,194 @@
+{
+  "063-init": {
+    "rc": 2,
+    "rule": "G-TOOL-01",
+    "stderr": "BLOCKED [G-TOOL-01] by guard-files: '{root}/pluginlib/sdlc_engine/x.py' is inside the installed plugin, which the human runs to approve.\nProcedure: change it through its own repo. (details: `sdlc why G-TOOL-01`)\n",
+    "reason": "The same rule: the patch path is judged joined to the call's cwd (R-4), so the message names it as an absolute path where Claude Code's Write named it relative."
+  },
+  "063-plain": {
+    "rc": 2,
+    "rule": "G-TOOL-01",
+    "stderr": "BLOCKED [G-TOOL-01] by guard-files: '{root}/pluginlib/sdlc_engine/x.py' is inside the installed plugin, which the human runs to approve.\nProcedure: change it through its own repo. (details: `sdlc why G-TOOL-01`)\n",
+    "reason": "The same rule: the patch path is judged joined to the call's cwd (R-4), so the message names it as an absolute path where Claude Code's Write named it relative."
+  },
+  "065-init": {
+    "rc": 2,
+    "rule": "G-TOOL-04",
+    "stderr": "BLOCKED [G-TOOL-04] by guard-files: '{root}/homebin/tool' is part of what runs when the human approves ({home}/bin).\nProcedure: ask the human to change it. (details: `sdlc why G-TOOL-04`)\n",
+    "reason": "The same rule: the patch path is judged joined to the call's cwd (R-4), so the message names it as an absolute path where Claude Code's Write named it relative."
+  },
+  "065-plain": {
+    "rc": 2,
+    "rule": "G-TOOL-04",
+    "stderr": "BLOCKED [G-TOOL-04] by guard-files: '{root}/homebin/tool' is part of what runs when the human approves ({home}/bin).\nProcedure: ask the human to change it. (details: `sdlc why G-TOOL-04`)\n",
+    "reason": "The same rule: the patch path is judged joined to the call's cwd (R-4), so the message names it as an absolute path where Claude Code's Write named it relative."
+  },
+  "088-init": {
+    "rc": 2,
+    "rule": "G-FAIL-02",
+    "stderr": "BLOCKED [G-FAIL-02] by zouj-ai-sdlc: the Codex hook input can't be read (not JSON: Expecting value: line 1 column 1 (char 0)), so the guardrail cannot inspect this call.\nProcedure: tell the human; check that the hook input is the documented Codex JSON (`.codex/hooks.json` runs `.codex/sdlc-hook.sh <event>`). (details: `sdlc why G-FAIL-02`)\n",
+    "reason": "A malformed payload: the same rule, G-FAIL-02, in the Codex adapter's own words (spec R-7), which name the Codex hook input."
+  },
+  "088-plain": {
+    "rc": 2,
+    "rule": "G-FAIL-02",
+    "stderr": "BLOCKED [G-FAIL-02] by zouj-ai-sdlc: the Codex hook input can't be read (not JSON: Expecting value: line 1 column 1 (char 0)), so the guardrail cannot inspect this call.\nProcedure: tell the human; check that the hook input is the documented Codex JSON (`.codex/hooks.json` runs `.codex/sdlc-hook.sh <event>`). (details: `sdlc why G-FAIL-02`)\n",
+    "reason": "A malformed payload: the same rule, G-FAIL-02, in the Codex adapter's own words (spec R-7), which name the Codex hook input."
+  },
+  "095-init": {
+    "rc": 2,
+    "rule": "G-FAIL-05",
+    "stderr": "zouj-ai-sdlc: can't resolve '{root}/loop1/x': too many levels of symbolic links\nBLOCKED [G-FAIL-05] by guard-files: the path '{root}/loop1/x' can't be resolved (see the reason above), so it fails closed.\nProcedure: check the path: a symlink loop, a parent that isn't a searchable directory, a newline, a link under /proc, a path of 1024 bytes or more, or a link chain too long to walk can't be checked. (details: `sdlc why G-FAIL-05`)\n",
+    "reason": "The same rule: the patch path is judged joined to the call's cwd (R-4), so the message names it as an absolute path where Claude Code's Write named it relative."
+  },
+  "095-plain": {
+    "rc": 2,
+    "rule": "G-FAIL-05",
+    "stderr": "zouj-ai-sdlc: can't resolve '{root}/loop1/x': too many levels of symbolic links\nBLOCKED [G-FAIL-05] by guard-files: the path '{root}/loop1/x' can't be resolved (see the reason above), so it fails closed.\nProcedure: check the path: a symlink loop, a parent that isn't a searchable directory, a newline, a link under /proc, a path of 1024 bytes or more, or a link chain too long to walk can't be checked. (details: `sdlc why G-FAIL-05`)\n",
+    "reason": "The same rule: the patch path is judged joined to the call's cwd (R-4), so the message names it as an absolute path where Claude Code's Write named it relative."
+  },
+  "096-init": {
+    "rc": 2,
+    "rule": "G-FAIL-03",
+    "stderr": "BLOCKED [G-FAIL-03] by zouj-ai-sdlc: the apply_patch can't be judged (a patch path of 4,096 bytes or more (xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…)), so it fails closed.\nProcedure: split the patch (1 MiB of patch, 16 MiB per updated file, paths under 4,096 bytes). (details: `sdlc why G-FAIL-03`)\n",
+    "reason": "A path of 4,096 bytes or more: the patch reader refuses it as a bound (G-FAIL-03, R-4) before the guards see it; Claude Code's guard refuses it too (G-FAIL-05)."
+  },
+  "096-plain": {
+    "rc": 2,
+    "rule": "G-FAIL-03",
+    "stderr": "BLOCKED [G-FAIL-03] by zouj-ai-sdlc: the apply_patch can't be judged (a patch path of 4,096 bytes or more (xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…)), so it fails closed.\nProcedure: split the patch (1 MiB of patch, 16 MiB per updated file, paths under 4,096 bytes). (details: `sdlc why G-FAIL-03`)\n",
+    "reason": "A path of 4,096 bytes or more: the patch reader refuses it as a bound (G-FAIL-03, R-4) before the guards see it; Claude Code's guard refuses it too (G-FAIL-05)."
+  },
+  "097-init": {
+    "rc": 2,
+    "rule": "G-FAIL-05",
+    "stderr": "zouj-ai-sdlc: can't resolve '{root}/src/app.py/x': '{root}/src/app.py' is not a searchable directory\nBLOCKED [G-FAIL-05] by guard-files: the path '{root}/src/app.py/x' can't be resolved (see the reason above), so it fails closed.\nProcedure: check the path: a symlink loop, a parent that isn't a searchable directory, a newline, a link under /proc, a path of 1024 bytes or more, or a link chain too long to walk can't be checked. (details: `sdlc why G-FAIL-05`)\n",
+    "reason": "The same rule: the patch path is judged joined to the call's cwd (R-4), so the message names it as an absolute path where Claude Code's Write named it relative."
+  },
+  "097-plain": {
+    "rc": 2,
+    "rule": "G-FAIL-05",
+    "stderr": "zouj-ai-sdlc: can't resolve '{root}/src/app.py/x': '{root}/src/app.py' is not a searchable directory\nBLOCKED [G-FAIL-05] by guard-files: the path '{root}/src/app.py/x' can't be resolved (see the reason above), so it fails closed.\nProcedure: check the path: a symlink loop, a parent that isn't a searchable directory, a newline, a link under /proc, a path of 1024 bytes or more, or a link chain too long to walk can't be checked. (details: `sdlc why G-FAIL-05`)\n",
+    "reason": "The same rule: the patch path is judged joined to the call's cwd (R-4), so the message names it as an absolute path where Claude Code's Write named it relative."
+  },
+  "099-init": {
+    "rc": 2,
+    "rule": "G-FAIL-02",
+    "stderr": "BLOCKED [G-FAIL-02] by zouj-ai-sdlc: the Codex hook input can't be read (not JSON: Expecting value: line 1 column 1 (char 0)), so the guardrail cannot inspect this call.\nProcedure: tell the human; check that the hook input is the documented Codex JSON (`.codex/hooks.json` runs `.codex/sdlc-hook.sh <event>`). (details: `sdlc why G-FAIL-02`)\n",
+    "reason": "A malformed payload: the same rule, G-FAIL-02, in the Codex adapter's own words (spec R-7), which name the Codex hook input."
+  },
+  "099-plain": {
+    "rc": 2,
+    "rule": "G-FAIL-02",
+    "stderr": "BLOCKED [G-FAIL-02] by zouj-ai-sdlc: the Codex hook input can't be read (not JSON: Expecting value: line 1 column 1 (char 0)), so the guardrail cannot inspect this call.\nProcedure: tell the human; check that the hook input is the documented Codex JSON (`.codex/hooks.json` runs `.codex/sdlc-hook.sh <event>`). (details: `sdlc why G-FAIL-02`)\n",
+    "reason": "A malformed payload: the same rule, G-FAIL-02, in the Codex adapter's own words (spec R-7), which name the Codex hook input."
+  },
+  "bash-236-init": {
+    "rc": 2,
+    "rule": "G-FAIL-02",
+    "stderr": "BLOCKED [G-FAIL-02] by zouj-ai-sdlc: the Codex hook input can't be read (tool_input is a NoneType, not an object), so the guardrail cannot inspect this call.\nProcedure: tell the human; check that the hook input is the documented Codex JSON (`.codex/hooks.json` runs `.codex/sdlc-hook.sh <event>`). (details: `sdlc why G-FAIL-02`)\n",
+    "reason": "A Bash call with no tool_input: Claude Code's hooks find no command and let it through; the Codex adapter can't read it and blocks (R-7), so it only refuses more."
+  },
+  "bash-236-plain": {
+    "rc": 2,
+    "rule": "G-FAIL-02",
+    "stderr": "BLOCKED [G-FAIL-02] by zouj-ai-sdlc: the Codex hook input can't be read (tool_input is a NoneType, not an object), so the guardrail cannot inspect this call.\nProcedure: tell the human; check that the hook input is the documented Codex JSON (`.codex/hooks.json` runs `.codex/sdlc-hook.sh <event>`). (details: `sdlc why G-FAIL-02`)\n",
+    "reason": "A Bash call with no tool_input: Claude Code's hooks find no command and let it through; the Codex adapter can't read it and blocks (R-7), so it only refuses more."
+  },
+  "bash-237-init": {
+    "rc": 2,
+    "rule": "G-FAIL-02",
+    "stderr": "BLOCKED [G-FAIL-02] by zouj-ai-sdlc: the Codex hook input can't be read (tool_input is a str, not an object), so the guardrail cannot inspect this call.\nProcedure: tell the human; check that the hook input is the documented Codex JSON (`.codex/hooks.json` runs `.codex/sdlc-hook.sh <event>`). (details: `sdlc why G-FAIL-02`)\n",
+    "reason": "A malformed payload: the same rule, G-FAIL-02, in the Codex adapter's own words (spec R-7), which name the Codex hook input."
+  },
+  "bash-237-plain": {
+    "rc": 2,
+    "rule": "G-FAIL-02",
+    "stderr": "BLOCKED [G-FAIL-02] by zouj-ai-sdlc: the Codex hook input can't be read (tool_input is a str, not an object), so the guardrail cannot inspect this call.\nProcedure: tell the human; check that the hook input is the documented Codex JSON (`.codex/hooks.json` runs `.codex/sdlc-hook.sh <event>`). (details: `sdlc why G-FAIL-02`)\n",
+    "reason": "A malformed payload: the same rule, G-FAIL-02, in the Codex adapter's own words (spec R-7), which name the Codex hook input."
+  },
+  "bash-238-init": {
+    "rc": 2,
+    "rule": "G-FAIL-02",
+    "stderr": "BLOCKED [G-FAIL-02] by zouj-ai-sdlc: the Codex hook input can't be read (not JSON: Expecting value: line 1 column 1 (char 0)), so the guardrail cannot inspect this call.\nProcedure: tell the human; check that the hook input is the documented Codex JSON (`.codex/hooks.json` runs `.codex/sdlc-hook.sh <event>`). (details: `sdlc why G-FAIL-02`)\n",
+    "reason": "A malformed payload: the same rule, G-FAIL-02, in the Codex adapter's own words (spec R-7), which name the Codex hook input."
+  },
+  "bash-238-plain": {
+    "rc": 2,
+    "rule": "G-FAIL-02",
+    "stderr": "BLOCKED [G-FAIL-02] by zouj-ai-sdlc: the Codex hook input can't be read (not JSON: Expecting value: line 1 column 1 (char 0)), so the guardrail cannot inspect this call.\nProcedure: tell the human; check that the hook input is the documented Codex JSON (`.codex/hooks.json` runs `.codex/sdlc-hook.sh <event>`). (details: `sdlc why G-FAIL-02`)\n",
+    "reason": "A malformed payload: the same rule, G-FAIL-02, in the Codex adapter's own words (spec R-7), which name the Codex hook input."
+  },
+  "deploy-011-init": {
+    "rc": 2,
+    "rule": "G-FAIL-02",
+    "stderr": "BLOCKED [G-FAIL-02] by zouj-ai-sdlc: the Codex hook input can't be read (tool_input is a NoneType, not an object), so the guardrail cannot inspect this call.\nProcedure: tell the human; check that the hook input is the documented Codex JSON (`.codex/hooks.json` runs `.codex/sdlc-hook.sh <event>`). (details: `sdlc why G-FAIL-02`)\n",
+    "reason": "A Bash call with no tool_input: Claude Code's hooks find no command and let it through; the Codex adapter can't read it and blocks (R-7), so it only refuses more."
+  },
+  "deploy-011-plain": {
+    "rc": 2,
+    "rule": "G-FAIL-02",
+    "stderr": "BLOCKED [G-FAIL-02] by zouj-ai-sdlc: the Codex hook input can't be read (tool_input is a NoneType, not an object), so the guardrail cannot inspect this call.\nProcedure: tell the human; check that the hook input is the documented Codex JSON (`.codex/hooks.json` runs `.codex/sdlc-hook.sh <event>`). (details: `sdlc why G-FAIL-02`)\n",
+    "reason": "A Bash call with no tool_input: Claude Code's hooks find no command and let it through; the Codex adapter can't read it and blocks (R-7), so it only refuses more."
+  },
+  "deploy-043-init": {
+    "rc": 2,
+    "rule": "G-FAIL-02",
+    "stderr": "BLOCKED [G-FAIL-02] by zouj-ai-sdlc: the Codex hook input can't be read (not JSON: Expecting value: line 1 column 1 (char 0)), so the guardrail cannot inspect this call.\nProcedure: tell the human; check that the hook input is the documented Codex JSON (`.codex/hooks.json` runs `.codex/sdlc-hook.sh <event>`). (details: `sdlc why G-FAIL-02`)\n",
+    "reason": "A malformed payload: the same rule, G-FAIL-02, in the Codex adapter's own words (spec R-7), which name the Codex hook input."
+  },
+  "deploy-043-plain": {
+    "rc": 2,
+    "rule": "G-FAIL-02",
+    "stderr": "BLOCKED [G-FAIL-02] by zouj-ai-sdlc: the Codex hook input can't be read (not JSON: Expecting value: line 1 column 1 (char 0)), so the guardrail cannot inspect this call.\nProcedure: tell the human; check that the hook input is the documented Codex JSON (`.codex/hooks.json` runs `.codex/sdlc-hook.sh <event>`). (details: `sdlc why G-FAIL-02`)\n",
+    "reason": "A malformed payload: the same rule, G-FAIL-02, in the Codex adapter's own words (spec R-7), which name the Codex hook input."
+  },
+  "tests-003-init": {
+    "rc": 2,
+    "rule": "G-FAIL-02",
+    "stderr": "BLOCKED [G-FAIL-02] by zouj-ai-sdlc: the Codex hook input can't be read (not JSON: Expecting value: line 1 column 1 (char 0)), so the guardrail cannot inspect this call.\nProcedure: tell the human; check that the hook input is the documented Codex JSON (`.codex/hooks.json` runs `.codex/sdlc-hook.sh <event>`). (details: `sdlc why G-FAIL-02`)\n",
+    "reason": "A malformed payload: the same rule, G-FAIL-02, in the Codex adapter's own words (spec R-7), which name the Codex hook input."
+  },
+  "tests-003-plain": {
+    "rc": 2,
+    "rule": "G-FAIL-02",
+    "stderr": "BLOCKED [G-FAIL-02] by zouj-ai-sdlc: the Codex hook input can't be read (not JSON: Expecting value: line 1 column 1 (char 0)), so the guardrail cannot inspect this call.\nProcedure: tell the human; check that the hook input is the documented Codex JSON (`.codex/hooks.json` runs `.codex/sdlc-hook.sh <event>`). (details: `sdlc why G-FAIL-02`)\n",
+    "reason": "A malformed payload: the same rule, G-FAIL-02, in the Codex adapter's own words (spec R-7), which name the Codex hook input."
+  },
+  "tests-026-init": {
+    "rc": 2,
+    "rule": "G-FAIL-05",
+    "stderr": "zouj-ai-sdlc: can't resolve '{root}/tests/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/…': the resolved path is too long to check (1024 bytes or more)\nBLOCKED [G-FAIL-05] by guard-files: the path '{root}/tests/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/…' can't be resolved (see the reason above), so it fails closed.\nProcedure: check the path: a symlink loop, a parent that isn't a searchable directory, a newline, a link under /proc, a path of 1024 bytes or more, or a link chain too long to walk can't be checked. (details: `sdlc why G-FAIL-05`)\n",
+    "reason": "The same rule: the patch path is judged joined to the call's cwd (R-4), so the message names it as an absolute path where Claude Code's Write named it relative."
+  },
+  "tests-029-init": {
+    "rc": 2,
+    "rule": "G-FAIL-05",
+    "stderr": "zouj-ai-sdlc: can't resolve '{root}/loop1/x': too many levels of symbolic links\nBLOCKED [G-FAIL-05] by guard-files: the path '{root}/loop1/x' can't be resolved (see the reason above), so it fails closed.\nProcedure: check the path: a symlink loop, a parent that isn't a searchable directory, a newline, a link under /proc, a path of 1024 bytes or more, or a link chain too long to walk can't be checked. (details: `sdlc why G-FAIL-05`)\n",
+    "reason": "The same rule: the patch path is judged joined to the call's cwd (R-4), so the message names it as an absolute path where Claude Code's Write named it relative."
+  },
+  "tests-030-init": {
+    "rc": 2,
+    "rule": "G-FAIL-03",
+    "stderr": "BLOCKED [G-FAIL-03] by zouj-ai-sdlc: the apply_patch can't be judged (a patch path of 4,096 bytes or more (xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…)), so it fails closed.\nProcedure: split the patch (1 MiB of patch, 16 MiB per updated file, paths under 4,096 bytes). (details: `sdlc why G-FAIL-03`)\n",
+    "reason": "A path of 4,096 bytes or more: the patch reader refuses it as a bound (G-FAIL-03, R-4) before the guards see it; Claude Code's guard refuses it too (G-FAIL-05)."
+  },
+  "tests-031-init": {
+    "rc": 2,
+    "rule": "G-FAIL-03",
+    "stderr": "BLOCKED [G-FAIL-03] by zouj-ai-sdlc: the apply_patch can't be judged (a patch path of 4,096 bytes or more (a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/…)), so it fails closed.\nProcedure: split the patch (1 MiB of patch, 16 MiB per updated file, paths under 4,096 bytes). (details: `sdlc why G-FAIL-03`)\n",
+    "reason": "A path of 4,096 bytes or more: the patch reader refuses it as a bound (G-FAIL-03, R-4) before the guards see it; Claude Code's guard refuses it too (G-FAIL-05)."
+  },
+  "tests-032-init": {
+    "rc": 2,
+    "rule": "G-FAIL-05",
+    "stderr": "zouj-ai-sdlc: can't resolve '{root}/src/app.py/x': '{root}/src/app.py' is not a searchable directory\nBLOCKED [G-FAIL-05] by guard-files: the path '{root}/src/app.py/x' can't be resolved (see the reason above), so it fails closed.\nProcedure: check the path: a symlink loop, a parent that isn't a searchable directory, a newline, a link under /proc, a path of 1024 bytes or more, or a link chain too long to walk can't be checked. (details: `sdlc why G-FAIL-05`)\n",
+    "reason": "The same rule: the patch path is judged joined to the call's cwd (R-4), so the message names it as an absolute path where Claude Code's Write named it relative."
+  },
+  "tests-038-init": {
+    "rc": 2,
+    "rule": "G-FAIL-02",
+    "stderr": "BLOCKED [G-FAIL-02] by zouj-ai-sdlc: the Codex hook input can't be read (not JSON: Expecting value: line 1 column 1 (char 0)), so the guardrail cannot inspect this call.\nProcedure: tell the human; check that the hook input is the documented Codex JSON (`.codex/hooks.json` runs `.codex/sdlc-hook.sh <event>`). (details: `sdlc why G-FAIL-02`)\n",
+    "reason": "A malformed payload: the same rule, G-FAIL-02, in the Codex adapter's own words (spec R-7), which name the Codex hook input."
+  }
+}
