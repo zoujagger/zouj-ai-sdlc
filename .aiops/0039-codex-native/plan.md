@@ -1,0 +1,385 @@
+---
+id: 0039
+title: Full native support for OpenAI Codex (hooks and config)
+status: Approved
+spec: ./spec.md
+created: 2026-12-19
+approved-by: zoujagger <ulrichjagger@gmail.com>
+approved-at: 2026-12-19T13:15:18Z
+approved-via: cli
+approved-sha256: 0f525b854e49771cac4036c2e837c4ab76037b06ed11100c8956b571e9aa932a
+---
+
+# Plan: Full native support for OpenAI Codex (hooks and config)
+
+## Approach
+The steps run from the outside in.
+1. **S1–S2:** the launcher, the templates and the protection of `.codex/`. These are small and independent of the
+   adapter, and they keep `make check` green from the first commit, since S1 also widens the `Boundaries` tests.
+2. **S3–S5:** the adapter, one translation at a time: shell, then `apply_patch`, then MCP, prompt and stop. Each
+   translation is proven against the Claude Code adapter on the same call.
+3. **S6–S7:** the `json-items` ledger kind and `bind codex`.
+4. **S8–S9:** the conformance suite and the projection round trips.
+5. **S10–S11:** docs and verification.
+
+Each step is one TDD cycle: its test is committed red first or, where a test pins wiring that can't fail before it
+exists, a mutant run proves the test catches the fault. The mutant is never committed.
+
+**One finding beyond the spec, for the maintainer's approval with this plan.** R-13 adds two lines to
+`defaults/protected-paths`. The installed engine reads its byte copy,
+`lib/sdlc_engine/resources/defaults/protected-paths`, which is identical today. So R-13 changes a **fourth** file
+under `resources/`, beside the three the maintainer approved (the hook template, the launcher template, the guidance
+line). S2 changes both copies identically. S1's `Boundaries` widening names exactly these four files and also allows
+`defaults/protected-paths`. Approving this plan approves that.
+
+Existing code reused, none of it rewritten:
+- `adapters/claude_code.py`: `to_call` (`:131`), `encode_decision` (`:198`), `_unreadable` (`:203`) and the
+  stop-verify wrapper `_inner_main` (`:249`). The Codex adapter builds Claude-shaped payloads and calls them.
+- `cli_hooks.py`: the gate hooks `pre-bash`/`pre-edit` (`_pre(cli.guards.check_bash|check_edit)`, `:155`), their
+  crash handling and the backstop (`dispatch`, `:163`), and `hook_prompt`'s approval branch (`:81`).
+- `projections.py`: the kind interface (`plan`, `write`, `state`, `delete`, as `JsonKind`, `:904`), the strict JSON
+  reader and splicer (`_strict_loads` `:719`, `_Json` `:809`), `validate_entry`/`_validate_owner` (`:448`, `:501`),
+  `desired()` (`:624`) and `run_bind` (`:1640`).
+- `cli.HUMAN_OWNED_RE` (`cli.py:538`), `cli.APPROVE_RE` (`:37`) and `machine.project_root` (`:64`).
+- `tests/test_projection_integration.py`'s `Case`/`Round1Case` helpers, and `tests/fixtures/guard-corpus.json`
+  (read only).
+
+## Steps
+- [ ] **S1**: The launcher and the hook templates (R-8, R-9; the guidance line of R-14).
+  - **`lib/sdlc_engine/resources/templates/bindings/codex-hook.sh`.** Strictly minimal: no payload parsing and no
+    business logic in shell. It does three things:
+    - picks `/usr/bin/python3` if executable, else `python3`;
+    - with `$ZOUJ_SDLC_LIB` set, runs `"$py" -I -c 'import sys; sys.path.insert(0, sys.argv[1]); from
+      sdlc_engine.adapters.codex import main; sys.exit(main(sys.argv[2:]))' "$ZOUJ_SDLC_LIB" "$1"`. `-I` ignores
+      `PYTHONPATH`, so the path has to be passed. Otherwise it runs `"$py" -I -m sdlc_engine.adapters.codex "$1"`.
+      Stdin passes through, and the working-tree `lib/` is never on the path;
+    - passes 0 and 2 through (`case`). Any other status, and TERM, INT or HUP (`trap`), become exit 2 with a one-line
+      `BLOCKED [G-FAIL-04]` (status) or `[G-FAIL-05]` (signal) message and the procedure: install the engine, or set
+      `ZOUJ_SDLC_LIB`.
+
+    At most 40 lines.
+  - **`lib/sdlc_engine/resources/templates/bindings/codex-hooks.json`.** The three matcher groups of R-9. Each
+    command is `sh "$(git rev-parse --show-toplevel)/.codex/sdlc-hook.sh" <event> || exit 2`.
+  - **`lib/sdlc_engine/resources/defaults/harness-profiles.json`.** The `codex` guidance gains one sentence: with
+    `sdlc bind codex` in an initialized repo, Codex's `PreToolUse` hooks block once the project and the hooks are
+    trusted in `/hooks`. Its `capability` stays `passive`, and "advisory" and "does not synchronously block" stay, as
+    `tests/test_packaging.py` pins them.
+  - **`tests/test_canonical.py::Boundaries`** is widened:
+    - `test_protected_paths_untouched` also excludes `defaults/protected-paths` (R-13), and the four resources files
+      below;
+    - `test_resources_only_canonical_added` also accepts adding the two templates and modifying
+      `defaults/harness-profiles.json` and `defaults/protected-paths` under `resources/`. Nothing else, and no
+      deletion.
+
+    A probe in a scratch clone (another file under `resources/` changed) must still fail both.
+  - **Files:** the three resources files above (create, create, modify), `tests/test_canonical.py` (modify),
+    `tests/test_codex_launcher.py` (create).
+  - **Test first:** `tests/test_codex_launcher.py::Launcher`, red before the files exist. It runs the rendered
+    launcher with `sh` and a fake `sdlc_engine` in a temp `ZOUJ_SDLC_LIB` whose `adapters/codex.main` returns a chosen
+    status or raises:
+    - statuses 0 → 0, 2 → 2, 1 → 2, 3 → 2, and an exception → 2;
+    - no engine anywhere → 2 with `G-FAIL-04`;
+    - `python3` missing from `PATH` with `/usr/bin/python3` absent (`PATH` and a fake root) → 2;
+    - TERM sent mid-run → 2 with `G-FAIL-05`;
+    - a repo-local `lib/sdlc_engine/adapters/codex.py` that would exit 0 is never imported (run from that repo, with
+      no `ZOUJ_SDLC_LIB` and no installed package → 2);
+    - the file has 40 lines or fewer and contains no `jq`, `sed`, `awk`, `grep` or `read`.
+
+    `::HookTemplate` checks the following:
+    - three groups; the matchers of R-9; `timeout` 60, 30 and 600; `statusMessage`s starting with `sdlc-`; every
+      command ending in `|| exit 2`;
+    - each command run by `sh -c` in a directory without the launcher, or outside a git repo, exits 2.
+  - **Mutants**, run once and recorded:
+    - drop the `case` default → a status-1 engine passes;
+    - drop `|| exit 2` from one template command → the missing-launcher case passes.
+  - Covers: AC-1, AC-5
+- [ ] **S2**: Protect `.codex/` (R-13).
+  - **`defaults/protected-paths` and its byte copy `lib/sdlc_engine/resources/defaults/protected-paths`.** Two lines
+    beside `.claude/settings.json`:
+    - `.codex/hooks.json guardrails are human-owned; propose the change in chat`;
+    - `.codex/sdlc-hook.sh guardrails are human-owned; propose the change in chat`.
+  - **`cli.HUMAN_OWNED_RE`** gains `\.codex/hooks\.json$|\.codex/sdlc-hook\.sh$`.
+  - **Files:** the two `protected-paths` copies (modify), `lib/sdlc_engine/cli.py` (modify),
+    `tests/test_codex_protection.py` (create).
+  - **Test first:** `tests/test_codex_protection.py`, red before the change.
+    - Through the Claude Code adapter in an initialized repo, the agent is refused (`G-FILE-03`/`G-FILE-04`, as for
+      `.claude/settings.json`):
+      - a `Write` of `.codex/hooks.json` and of `.codex/sdlc-hook.sh`;
+      - shell writes (`echo x > .codex/sdlc-hook.sh`, `sed -i … .codex/hooks.json`, `rm .codex/sdlc-hook.sh`).
+    - `lifecycle.agent_may_write(root, ".codex/hooks.json")` is False.
+    - A `Write` of `.codex/config.toml` is **not** newly refused (not in R-13).
+    - The packaged copy equals `defaults/protected-paths` byte for byte.
+    - The 911-entry corpus still replays unchanged (it has no `.codex` path).
+  - **Mutant:** remove the launcher line from the packaged copy only → the byte-equality test and an installed-engine
+    case fail.
+  - Covers: AC-3
+- [ ] **S3**: The adapter: entry point, fail-closed handling and shell calls (R-1, R-2, R-3 without `apply_patch`,
+  R-7, R-18).
+  - **`lib/sdlc_engine/adapters/codex.py`:**
+    - **Contract.** `HOOKS = {"pre-tool-use": "zouj-ai-sdlc", "user-prompt-submit": "prompt", "stop":
+      "stop-verify"}` and `CAPABILITIES = {"pre-tool-use": "blocking"}`.
+    - **`to_call(name, data, raw, env)`** returns the core `ToolCall`, built from the translated Claude-shaped payload
+      through `claude_code.to_call`, with `CLAUDE_PROJECT_DIR` set to R-2's root in a copied env.
+    - **`main(argv)`** reads stdin, dispatches by event, and encodes with `claude_code.encode_decision`.
+    - **Shell translation.** `tool_name` in {`Bash`, `shell`, `local_shell`, `exec_command`}. The command is read as
+      R-3 says (string; `[sh|bash|zsh, -c|-lc, script]`; any other list → `shlex.join`; anything else → `G-FAIL-02`),
+      and `workdir`/`cwd` are resolved against the payload's `cwd`.
+    - **Judgment.** guard-bash, then guard-deploy, through `port.decide`, then the gate through
+      `cli_hooks.HOOKS["pre-bash"]` with `cli_hooks._arm_backstop`, as `dispatch` arms it. The first block wins, and
+      exit 2 carries its message.
+    - **Failures.** Any exception is `port.internal` (`G-FAIL-05`), a gate crash is `G-FAIL-01` (`dispatch`'s
+      text), an unknown event or tool is `G-FAIL-05`, and a payload that isn't readable is `G-FAIL-02`.
+  - **`tests/fixtures/codex-payloads/`** (create): `pre-tool-use-bash.json`, `-exec-command-list.json`,
+    `-workdir.json`, `-malformed-*.json`, `user-prompt-submit.json` and `stop.json`. Each has a `"source"` key citing
+    the documented fields (`learn.chatgpt.com/docs/hooks`, 2026-12-19). The adapter drops that key before reading.
+  - **Files:** `lib/sdlc_engine/adapters/codex.py` (create), `tests/fixtures/codex-payloads/*` (create),
+    `tests/test_codex_adapter.py` (create).
+  - **Test first:** `tests/test_codex_adapter.py`, red before the module exists.
+    - `Contract`: `isinstance(codex, contracts.HarnessAdapter)` (structural), `blocking_capable` true for
+      `pre-tool-use` only, and no import of `canonical` or `projections` (`-X importtime`).
+    - `Shell`: for 40 commands drawn from the corpus (blocks and allows, every guard) and every shell `tool_name` and
+      command form, the Codex result (status, stderr) equals the Claude adapter's plus `sdlc hook pre-bash`'s on the
+      equivalent payload. `workdir` changes the result exactly as a `cd` would.
+    - `FailClosed`: malformed stdin, a non-object, a non-string `cwd`, a non-string or non-list command, an unknown
+      `tool_name` and an unknown event each exit 2 with their rule. `port.decide` patched to raise gives `G-FAIL-05`.
+      `guards.check_bash` patched to raise gives `G-FAIL-01`. A watchdog-length command exits 2 within 12 s.
+  - **Mutant:** the outer `except` returning 0 → `FailClosed` fails.
+  - Covers: AC-1
+- [ ] **S4**: `apply_patch`, as a tool and inside the shell (R-4; R-3's `apply_patch` forms).
+  - **`lib/sdlc_engine/adapters/codex_patch.py`** (create), stdlib only:
+    - `parse(text) -> [Op]`, strict per R-4's grammar;
+    - `apply_hunks(old, hunks) -> new`, matching context exactly, then ignoring trailing whitespace, then ignoring
+      surrounding whitespace, as Codex's patch tool seeks;
+    - `PatchError(rule, reason)` for `G-FAIL-02` (malformed: no markers, unknown header, context not found,
+      Update/Delete of a missing file, Add of an existing one, two operations on one path) and `G-FAIL-03` (a patch
+      over 1 MiB, a path of 4,096 bytes or more).
+  - **`codex.py`** translates each operation:
+    - **Add/Update** → a Claude-shaped `Write` with the full new content, run through guard-files, guard-tests (both
+      `port.decide`) and the gate's `pre-edit` (`check_edit`);
+    - **Move** → a `Write` of the destination plus `rm -- <source>`, through S3's shell path;
+    - **Delete** → `rm -- <path>`, through S3's shell path.
+
+    Paths are quoted with `shlex.quote`. A shell command whose first word is `apply_patch`/`applypatch`, with a
+    heredoc body or one argument, is also judged as a patch. A later command-position `apply_patch` (after `;`, `&&`,
+    `|`, inside `bash -c`) is `G-FAIL-05`.
+  - **Files:** `lib/sdlc_engine/adapters/codex_patch.py` (create), `lib/sdlc_engine/adapters/codex.py` (modify),
+    `tests/test_codex_patch.py` (create), `tests/fixtures/codex-payloads/pre-tool-use-apply-patch-*.json` (create).
+  - **Test first:** `tests/test_codex_patch.py`, red before the module exists.
+    - `Grammar`: each well-formed op parses; each malformed form gives its rule and cause; the bounds give
+      `G-FAIL-03`.
+    - `Hunks`: exact, trailing-whitespace and surrounding-whitespace matches; multiple hunks; `*** End of File`;
+      context not found → `G-FAIL-02`.
+    - `Judgment`, in an initialized repo in states 1–4:
+      - an Update of `plan.md` that changes `status:` gives `G-ART-01`, as a Claude `Edit` does;
+      - an Update of a locked code file in state 2 is refused by the gate;
+      - a Delete of `.aiops/0001-x/intent.md` gives `G-ART-05`, as `rm` does;
+      - a Move of a file into `.aiops/` is refused, and a Move of `.aiops/…` away is refused for its source;
+      - a patch with one allowed and one refused op is refused, naming the refused path;
+      - a patch adding `.env` gives the secret rule.
+    - `ShellPatch`: `apply_patch <<'EOF' … EOF` judged as the patch; `x; apply_patch <<'EOF'…` → `G-FAIL-05`;
+      `bash -c "apply_patch …"` → `G-FAIL-05`.
+  - **Mutants:**
+    - Move without the `rm` of its source → a Move of `.aiops/…` away passes;
+    - the loop stopping after the first op → the mixed patch passes.
+  - Covers: AC-1
+- [ ] **S5**: MCP tools, prompt submission and end of turn (R-5, R-6).
+  - **`codex.py`:**
+    - **MCP.** An `mcp__*` tool goes through guard-deploy with the tool name kept.
+    - **Prompt submission.** `user-prompt-submit` matches `cli.APPROVE_RE` only. It then runs `hook_prompt`'s approval
+      branch (`approvals.approve(root, intent, kind, via="prompt")`) and prints
+      `{"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": msg}, "systemMessage":
+      msg}`. `cli.PROFILE_RE` and every other prompt give exit 0 with no output, and nothing happens without
+      `.aiops/`. An error gives exit 0, approves nothing, and writes the message to stderr.
+    - **End of turn.** `stop` runs `claude_code._inner_main("stop-verify")`, so `stop_hook_active` is read first,
+      exactly as in Claude Code.
+  - **Files:** `lib/sdlc_engine/adapters/codex.py` (modify), `tests/test_codex_adapter.py` (modify), the
+    `user-prompt-submit` and `stop` fixtures (modify or create).
+  - **Test first:** red before the change.
+    - `Mcp`: `mcp__x__deploy` and the corpus's MCP entries give the Claude result; `mcp__fs__read` is allowed.
+    - `Prompt`: in a temp repo with a drafted plan, the fixture with `Plan Approved 0001` opens the gate. The approval
+      commit's message, trailer, single-file content and front matter are equal to a Claude `hook_prompt` run's in a
+      twin repo (times masked). `/zouj-ai-sdlc:setup solo` writes nothing (no config change, no commit). `hello`
+      prints nothing. Without `.aiops/`, nothing happens.
+    - `Stop`: with a Makefile whose `check` fails → exit 2 with `G-STOP-01`; with `stop_hook_active: true` and
+      `inner_loop` patched to raise → exit 0 once.
+  - **Mutant:** accept `PROFILE_RE` in the prompt path → the setup case fails.
+  - Covers: AC-2
+- [ ] **S6**: The `json-items` ledger kind (R-11).
+  - **`projections.py`:**
+    - `KINDS` gains `json-items`.
+    - **`class JsonItemsKind`**, with the same interface as `JsonKind`:
+      - `plan` reads with `_strict_loads` (≤ 1 MiB, regular file, no symlink, no duplicate keys);
+      - it appends the item to the array at the pointer, creating the array, the parent keys or the file and recording
+        `created_file`/`created_keys`;
+      - it splices the text through `_Json`, taking the newline (LF/CRLF) and indentation from the file (a new file:
+        LF, two spaces);
+      - it re-parses and compares with the old document plus the item, else refuses.
+    - **`state`:** current when an element equals the recorded value; modified when an element carries the recorded
+      `statusMessage` with another value; missing when there's neither.
+    - **`delete`:** removes exactly the recorded items, then the created keys and file once empty. Postcondition:
+      the parse equals the document before the bind, and the bytes outside the removed spans are unchanged.
+    - **`validate_entry`/`_validate_owner`** check the pointer (`["hooks", <Event>]`), `items` (a list of
+      `{"pointer", "value"}`), that every handler `command` names `.codex/sdlc-hook.sh` and every `statusMessage`
+      starts with `sdlc-`, and that `created_*` are booleans or lists. An invalid entry names no harness (0038 R-7).
+  - **Files:** `lib/sdlc_engine/projections.py` (modify), `tests/test_projections.py` (modify).
+  - **Test first:** `tests/test_projections.py::JsonItems`, red before the kind exists.
+    - Apply into:
+      - no file;
+      - `{}`;
+      - an existing `hooks` with the user's own `PreToolUse` group;
+      - 4-space and tab indentation;
+      - CRLF;
+      - a file with no final newline.
+    - Each result: the user's bytes are kept around the spliced span, it parses, and it holds the item.
+    - A reapply is a noop. Remove gives back the exact bytes in each case.
+    - An edited item is kept and reported `modified`; a deleted one is `missing`.
+    - Refused with nothing written: invalid JSON, duplicate keys, `hooks` not an object, `PreToolUse` not an array,
+      over 1 MiB, a symlink.
+    - `LedgerTamper` cases: a bad pointer, a missing marker, a non-boolean flag.
+  - **Mutants:**
+    - skip the re-parse check while splicing at a wrong offset (a seeded off-by-one) → the byte tests fail;
+    - delete without `created_keys` → the "no file" round trip leaves `{}`.
+  - Covers: AC-3
+- [ ] **S7**: `desired("codex")` and `bind codex` (R-10, R-12, R-14).
+  - **`projections.desired("codex")`** appends, after 0037's specs:
+    - the `file` `.codex/sdlc-hook.sh` (the S1 template);
+    - one `json-items` spec at `.codex/hooks.json` (the S1 template's three items).
+
+    Those two exist for `codex` only. `run_bind` prints R-14's three lines after a bind that wrote hook items.
+    `upgrade` prints that a changed hook needs a new `/hooks` review. Run by the agent, the `.codex/` writes are
+    refused with the human's command (S2's `HUMAN_OWNED_RE`).
+  - **Files:** `lib/sdlc_engine/projections.py` (modify), `tests/test_projections.py` (modify),
+    `tests/test_projection_integration.py` (modify).
+  - **Test first:** red before the change.
+    - `tests/test_projections.py::CodexDesired`:
+      - `desired("codex")` = 0037's specs + those two, in order;
+      - `desired("claude")`, `("gemini")` and `("opencode")` are unchanged: their `file` specs equal those of a
+        copy of `main`'s mapping rendered here, and the 28 `.agents/` files equal `gemini`'s;
+      - nothing under `.codex/agents/` or at `.codex/config.toml`.
+    - `tests/test_projection_integration.py::CodexBind`:
+      - `bind codex` writes the launcher and the three items and prints the trust lines;
+      - a second bind says "already current";
+      - agent-run (`CLAUDECODE=1`, state 4) refuses the `.codex/` paths with `sdlc bind codex` in the human's
+        command, and still binds `.agents/`;
+      - without `.aiops/` it stays guidance-only.
+  - **Mutant:** add the `.codex` specs for `opencode` too → `CodexDesired` fails.
+  - Covers: AC-3
+- [ ] **S8**: The conformance suite (R-15, R-16).
+  - **`tests/test_conformance.py`** replays each of the 911 corpus entries in its setup through both adapters:
+    - the Claude adapter as the corpus records it;
+    - the Codex adapter on R-15's translation:
+      - `Bash` → `Bash`;
+      - `mcp__*` as is;
+      - `Write` → `apply_patch` Add, or Delete + Add when the file exists;
+      - `Edit`/`MultiEdit` → `apply_patch` Update from the file before and after;
+      - `raw` stays malformed.
+
+    It compares status, rule id and stderr.
+  - **The two fixtures:**
+    - `tests/fixtures/codex-unexpressible.json`: entry id → reason. Read/Grep/Glob (guard-read), `NotebookEdit`,
+      guard-deploy's `Write`, and any Claude-only field.
+    - `tests/fixtures/codex-differences.json`: entry id → expected Codex stderr and the reason.
+  - **The checks.** The test fails on:
+    - an unlisted difference;
+    - a listed id that matches or doesn't exist;
+    - an entry in both lists;
+    - a total that isn't 911.
+
+    The counts (compared, unexpressible, listed differences) are written to the Deviation log when the step lands.
+  - **`::Gates`** runs R-16's hand-written cases through both adapters in a repository in states 1 to 5: shell writes
+    to locked code, `status:`/`approved-*` edits, an `.aiops/` delete via patch, and an artifact body update.
+  - **Files:** `tests/test_conformance.py` (create), the two fixtures (create).
+  - **Test first:** integration coverage over S3–S5, declared as such. Its red evidence is the mutants:
+    - a seeded translation fault (`workdir` ignored) → the `cd`-dependent entries differ;
+    - an entry removed from `codex-unexpressible.json` → "not compared" fails;
+    - a stale id added → the stale check fails.
+  - Covers: AC-4
+- [ ] **S9**: Projection round trips (R-17).
+  - **`tests/test_projection_integration.py::CodexRoundTrip`.** The fixture repository holds:
+    - a user `.codex/config.toml` with `[hooks]`, `[[hooks.PreToolUse]]`, comments and CRLF;
+    - a user `.codex/hooks.json` with its own `PreToolUse` group, CRLF;
+    - 0037's user files.
+
+    The cases:
+    - **Orders.** Bind `codex` with each other harness, then unbind in every order of the four, paired as in 0038
+      S6. The tree, `install-state.json` aside, is byte-identical to before. `.codex/config.toml` has the same bytes
+      and `mtime_ns` throughout, and no `.codex/agents/` appears.
+    - **User edits.** An edited item or launcher is kept by `upgrade`, `repair` and `unbind`, and reported
+      `modified`.
+    - **Missing launcher.** A deleted launcher comes back with `repair --yes`.
+    - **Unrecorded content.** Content where the launcher goes is refused with nothing written.
+    - **Version bump.** It marks the items `stale`; `upgrade --yes` replaces them and prints the `/hooks` re-review
+      line.
+    - **Old engine.** `_bound_mappings`/`desired` patched to `main`'s (no `.codex` specs): `list-installed` exits 0,
+      and `unbind codex` refuses the unknown kind with the procedure. This is the documented "unbind before
+      downgrading".
+  - **Timing.** The integration module is measured. The budget is 30 s locally, with the paired-run count as the
+    knob, and any change is logged.
+  - **Files:** `tests/test_projection_integration.py` (modify).
+  - **Test first:** integration coverage over S6–S7, declared as such. Mutant: the `json-items` delete leaving its
+    created `hooks` key → the order runs fail.
+  - Covers: AC-3
+- [ ] **S10**: Docs (R-8's install note, R-14, R-18).
+  - **`README.md`:**
+    - The install and quickstart sections say that Codex hooks need the engine as an installed package or
+      `ZOUJ_SDLC_LIB`. In this repository itself one of the two is needed, since the launcher never reads the
+      working-tree `lib/`.
+    - The `bind` section describes `.codex/hooks.json`, the launcher, the trust model (a trusted project, the
+      `/hooks` review pinned to each hook's hash) and "unbind before downgrading".
+  - **`docs/architecture.md`:**
+    - the session diagram and the adapters paragraph gain the Codex adapter;
+    - the threat model gains rows for agent edits of `.codex/` (R-13), an approval typed in a session the agent
+      starts (no `CLAUDECODE` equivalent), and Codex's undocumented failure handling and hosted tools;
+    - "Left open by 0039" names the shell `apply_patch` forms refused rather than read, the Codex behaviours the
+      fixtures can't prove, and that no live Codex CLI runs in CI.
+  - **`CHANGELOG.md` `[Unreleased]`.**
+  - **Files:** `README.md`, `docs/architecture.md`, `CHANGELOG.md` (modify).
+  - **Test first:** none (docs). `tests/test_docs.py` checks run in S11, and a doc assertion in
+    `CodexBind::test_docs` checks that the README names `ZOUJ_SDLC_LIB` and `/hooks`.
+  - Covers: AC-5
+- [ ] **S11**: Verify the boundaries.
+  - `make check` passes, the 911-decision corpus included.
+  - `bin/sdlc validate --all --ci --base main` reports 0 errors.
+  - **Under `resources/`:** `git diff --name-status main -- lib/sdlc_engine/resources/` lists exactly the two added
+    templates and the two modified defaults.
+  - **Protected and plugin paths:** `git diff --name-only main` lists nothing under `core/`, `guards/`,
+    `.claude-plugin/`, `hooks/`, `skills/`, `agents/`, `adapters/claude_code.py`,
+    `canonical/harnesses/claude-code.json` or the corpus.
+  - **Other constraints:**
+    - `cli.COMMANDS` has 23 entries;
+    - every changed Python file parses as 3.9, stdlib imports only;
+    - `-X importtime` shows no hook importing `canonical` or `projections`.
+  - **Byte check against `git archive main`** in a new scratch directory. `desired()` for `claude`, `gemini` and
+    `opencode`, and codex's 0037 specs, hash identically.
+  - **Files:** none. The evidence goes into the Deviation log and `review.md`.
+  - **Test first:** n/a (verification).
+  - Covers: AC-1, AC-3, AC-5
+
+## Risks
+| Risk | Likelihood | Impact | Mitigation |
+|---|---|---|---|
+| A translation error lets a Codex call through that Claude Code blocks | Medium | High | S8 replays all 911 entries through both adapters, and any unlisted difference fails. S3–S5 each compare with the Claude path on the same call. Seeded mutants prove the tests catch faults. |
+| The `apply_patch` hunk application differs from Codex's, so the judged content isn't what Codex writes | Medium | Medium | The three matching levels follow Codex's documented seek order. A hunk that doesn't apply blocks. The residual (Codex applying where the adapter refused, or the reverse) only ever refuses more. It is documented in Known gaps. |
+| A payload field differs from the documentation (for example, `exec_command`'s `tool_name` or the command's shape) | Medium | Medium | Several names and shapes are accepted (R-3), and an unknown shape blocks. CI uses only documentation fixtures, so "Left open by 0039" names the unproven fields. |
+| The `json-items` splice damages a user's `hooks.json` | Low | High | Re-parse against the old document plus the item before any write. S6 and S9 run byte round trips on LF, CRLF, tabs, 4 spaces and no final newline, and the seeded off-by-one mutant must fail. |
+| The fourth `resources/` file (`defaults/protected-paths`) is seen as scope creep | Medium | Low | Named in the Approach for approval with this plan. S2 keeps the two copies equal with a byte test. |
+| Codex skips a hook changed by `upgrade` until it is reviewed again, so the guards are off meanwhile | High | Medium | `upgrade` and the README say so. It's Codex's trust design and can't be avoided. The CI audit stays the guarantee. |
+| The integration suite grows past its budget | Medium | Low | The paired runs are the knob (0038). Measured in S9, with any change logged. |
+| The launcher picks a planted `python3` when `/usr/bin/python3` is missing | Low | Medium | Same order as the Claude plugin's guards (`/usr/bin/python3` first). Documented in the threat model as the same residual. |
+
+## Test definitions
+| AC | Test (file::name) | Type | Proves |
+|---|---|---|---|
+| AC-1 | `tests/test_codex_launcher.py::Launcher`, `::HookTemplate` | integration | Every launcher or engine failure, and a missing launcher, blocks; the working-tree `lib/` is never imported |
+| AC-1 | `tests/test_codex_adapter.py::Contract`, `::Shell`, `::FailClosed`, `::Mcp` | unit | Shell, `exec_command` and MCP calls decide as Claude Code does; every error blocks with its `G-FAIL` rule; `PreToolUse` alone is declared blocking |
+| AC-1 | `tests/test_codex_patch.py::Grammar`, `::Hunks`, `::Judgment`, `::ShellPatch` | unit | `apply_patch` is parsed strictly and every written, moved or deleted path is judged by the existing rules |
+| AC-2 | `tests/test_codex_adapter.py::Prompt`, `::Stop` | integration | `Plan Approved NNNN` opens the gate with Claude Code's commit and trailer; setup and other prompts do nothing; the stop check blocks and lets a second stop through |
+| AC-3 | `tests/test_codex_protection.py` | integration | The agent can't write `.codex/hooks.json` or the launcher, through Edit/Write or the shell; both `protected-paths` copies are equal |
+| AC-3 | `tests/test_projections.py::JsonItems`, `::CodexDesired` | unit | The `json-items` kind splices and removes only its items, byte for byte; `desired()` adds only the codex hooks and launcher |
+| AC-3 | `tests/test_projection_integration.py::CodexBind`, `::CodexRoundTrip` | integration | `bind codex` installs, reports trust and refuses the agent; every unbind order restores the tree, with `.codex/config.toml` untouched and no agents |
+| AC-4 | `tests/test_conformance.py`, `::Gates` | integration | All 911 entries are compared, listed as not expressible, or listed as differences with reasons; the gate cases agree in states 1–5 |
+| AC-5 | `make check`, `bin/sdlc validate --all --ci --base main`, S11's diff, parse, import and byte checks, `tests/test_canonical.py::Boundaries` | verification | The constraints hold; only the four approved files change under `resources/`; the docs state the limits |
+
+## Deviation log
+| Date | Step | Deviation from plan | Reason | Commit |
+|---|---|---|---|---|
