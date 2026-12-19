@@ -11,9 +11,10 @@ from pathlib import Path
 
 from helpers import RepoCase
 
-HARNESSES = ("claude", "codex", "opencode")
+HARNESSES = ("claude", "codex", "gemini", "opencode")
 USER_FILES = {
     "AGENTS.md": b"# Our agents\n\nHand-written guidance.\n",
+    "GEMINI.md": b"# Our Gemini notes\n\nHand-written too.\n",
     ".claude/skills/mine/SKILL.md": b"---\nname: mine\ndescription: ours\n---\nbody\n",
     ".agents/skills/theirs/SKILL.md": b"---\nname: theirs\ndescription: theirs\n---\nbody\n",
     ".claude/settings.json": b'{"permissions": {"allow": []}}\n',
@@ -64,7 +65,7 @@ class Case(RepoCase):
         for rel, data in USER_FILES.items():
             p = self.root / rel
             p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_bytes(data.replace(b"\n", b"\r\n") if crlf and rel == "AGENTS.md" else data)
+            p.write_bytes(data.replace(b"\n", b"\r\n") if crlf and rel in ("AGENTS.md", "GEMINI.md") else data)
 
     def ledger(self):
         return json.loads((self.root / ".aiops" / "install-state.json").read_text())["projections"]
@@ -76,29 +77,32 @@ class Case(RepoCase):
 
 
 class BindUnbindOrders(Case):
-    """R-8, R-11: every bind order then every unbind order leaves exactly the user's files (36 runs, LF and CRLF)."""
+    """R-8, R-11 (0037), R-9 (0038): bind orders then unbind orders leave exactly the user's files, LF and CRLF.
+    Four harnesses: each of the 24 bind orders is paired once with another of the 24 unbind orders; the three
+    co-owners of .agents/ (codex, gemini, opencode) run their full 6 x 6 product."""
 
-    def test_every_order(self):
+    CO_OWNERS = ("codex", "gemini", "opencode")
+    GUIDANCE = ("AGENTS.md", "GEMINI.md")
+
+    def run_orders(self, harnesses, pairs):
         from sdlc_engine import projections
 
-        desired = {h: {s.path: s.content for s in projections.desired(h) if s.kind == "file"} for h in HARNESSES}
-        self.write_user_files()
-        snapshot = {}
+        desired = {h: {s.path: s.content for s in projections.desired(h) if s.kind == "file"} for h in harnesses}
         runs = 0
-        for n, (binds, unbinds) in enumerate(itertools.product(itertools.permutations(HARNESSES), repeat=2)):
+        for n, (binds, unbinds) in enumerate(pairs):
             crlf = n % 2 == 1
             with self.subTest(binds=binds, unbinds=unbinds, crlf=crlf):
                 self.write_user_files(crlf=crlf)
                 snapshot = tree(self.root)
                 for h in binds:
                     self.ok("bind", h)
-                for h in HARNESSES:
+                for h in harnesses:
                     for path, data in desired[h].items():
                         self.assertEqual((self.root / path).read_bytes(), data, path)
                 shared = self.ledger()[".agents/skills/sdlc-intent/SKILL.md"]["owners"]
-                self.assertEqual(sorted(shared), ["codex", "opencode"])
+                self.assertEqual(sorted(shared), sorted(set(harnesses) & set(self.CO_OWNERS)))
                 for rel, data in USER_FILES.items():
-                    if rel != "AGENTS.md":
+                    if rel not in self.GUIDANCE:
                         self.assertEqual((self.root / rel).read_bytes(), data, rel)
                 for i, h in enumerate(unbinds):
                     self.ok("unbind", h)
@@ -106,16 +110,29 @@ class BindUnbindOrders(Case):
                     for path in desired[h]:
                         owners = [o for o in left if path in desired[o]]
                         self.assertEqual((self.root / path).is_file(), bool(owners), (h, path))
+                        if owners:
+                            self.assertEqual(sorted(self.ledger()[path]["owners"]), sorted(owners), (h, path))
                 self.assertEqual(tree(self.root), snapshot)
-                self.assertFalse({p for p in self.ledger() if p != "AGENTS.md"} & set().union(*desired.values()))
+                left_over = {p for p in self.ledger() if p not in self.GUIDANCE}
+                self.assertFalse(left_over & set().union(*desired.values()))
                 runs += 1
-        self.assertEqual(runs, 36)
+        return runs
+
+    def test_paired_orders(self):
+        orders = list(itertools.permutations(HARNESSES))
+        pairs = [(orders[i], orders[(i + 7) % len(orders)]) for i in range(len(orders))]
+        self.assertEqual(len({u for _b, u in pairs}), 24)
+        self.assertEqual(self.run_orders(HARNESSES, pairs), 24)
+
+    def test_co_owner_product(self):
+        orders = list(itertools.permutations(self.CO_OWNERS))
+        self.assertEqual(self.run_orders(self.CO_OWNERS, list(itertools.product(orders, repeat=2))), 36)
 
     def test_through_bin_sdlc(self):
-        """Twice through the real `bin/sdlc` subprocess (claude, then codex and opencode)."""
+        """Twice through the real `bin/sdlc` subprocess (all four harnesses, 0038 R-9)."""
         self.write_user_files()
         snapshot = tree(self.root)
-        for order in (("claude", "codex", "opencode"), ("opencode", "codex", "claude")):
+        for order in (("claude", "codex", "gemini", "opencode"), ("opencode", "gemini", "codex", "claude")):
             for h in order:
                 r = self.run_sdlc("bind", h)
                 self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -507,6 +524,126 @@ class GeminiPointerUpgrade(Round1Case):
         self.assertTrue(data.startswith(user), data)
         self.assertIn(b"For Gemini CLI, that file is this one, `GEMINI.md`.", data)
         self.assertEqual(self.statuses()[("GEMINI.md", "gemini")], "current")
+
+
+class GeminiLifecycle(Round1Case):
+    """0038 S6 (R-4, R-5, R-9, Rollout & rollback): upgrade, repair, list-installed and unbind, gemini an owner."""
+
+    CO = ("codex", "gemini", "opencode")
+
+    def bind(self, *harnesses):
+        for h in harnesses:
+            self.ok("bind", h)
+
+    def as_guidance_only(self, keep=()):
+        """gemini bound before 0038: its GEMINI.md region and no file ownership (keep: owners that stay)."""
+        import shutil
+
+        state = self.root / ".aiops" / "install-state.json"
+        st = json.loads(state.read_text())
+        for path, entry in list(st["projections"].items()):
+            if entry["kind"] == "file":
+                entry["owners"].pop("gemini", None)
+                if not entry["owners"]:
+                    del st["projections"][path]
+        state.write_text(json.dumps(st))
+        if not keep:
+            shutil.rmtree(self.root / ".agents")
+
+    def test_version_bump_three_owners(self):
+        import hashlib
+
+        self.bind(*self.CO)
+        with self.bumped():
+            rows = self.statuses()
+            self.assertEqual({rows[(self.ONBOARD, h)] for h in self.CO}, {"stale"})
+            self.ok("upgrade", "--yes")
+            digest = hashlib.sha256((self.root / self.ONBOARD).read_bytes()).hexdigest()
+            owners = self.ledger()[self.ONBOARD]["owners"]
+            self.assertEqual({h: (o["sha256"], o["version"]) for h, o in owners.items()},
+                             {h: (digest, "0.7.0") for h in self.CO})
+
+    def test_modified_shared_file_kept(self):
+        self.bind(*self.CO)
+        p = self.root / self.ONBOARD
+        p.write_bytes(p.read_bytes() + b"mine\n")
+        edited = p.read_bytes()
+        with self.bumped():
+            self.assertEqual(self.statuses()[(self.ONBOARD, "gemini")], "modified")
+            for cmd in (("upgrade", "--yes"), ("repair", "--yes")):
+                with self.subTest(cmd):
+                    self.ok(*cmd)
+                    self.assertEqual(p.read_bytes(), edited)
+        self.ok("unbind", "gemini")
+        self.assertEqual(p.read_bytes(), edited)
+        self.assertEqual(self.statuses()[(self.ONBOARD, "codex")], "modified")
+
+    def test_repair_restores(self):
+        for harnesses in (("gemini",), ("gemini", "codex")):
+            with self.subTest(harnesses):
+                self.bind(*harnesses)
+                p = self.root / self.INTENT
+                data = p.read_bytes()
+                p.unlink()
+                self.assertEqual(self.statuses()[(self.INTENT, "gemini")], "missing")
+                self.ok("repair", "--yes")
+                self.assertEqual(p.read_bytes(), data)
+                self.assertEqual(sorted(self.ledger()[self.INTENT]["owners"]), sorted(harnesses))
+                for h in harnesses:
+                    self.ok("unbind", h)
+
+    def test_guidance_only_start(self):
+        self.bind("gemini")
+        self.as_guidance_only()
+        out = self.ok("upgrade", "--dry-run")
+        self.assertEqual(out.count("(file, gemini)"), 28, out)
+        self.assertIn(f"+ project {self.INTENT} (file, gemini)", out)
+        self.assertFalse((self.root / ".agents").exists())
+        self.ok("upgrade", "--yes")
+        self.assertEqual(sorted(self.ledger()[self.INTENT]["owners"]), ["gemini"])
+        self.assertEqual(len([p for p in self.ledger() if p.startswith(".agents/")]), 28)
+        self.assertNotIn("+ project", self.ok("upgrade", "--dry-run"))
+
+    def test_guidance_only_with_codex_bound(self):
+        self.bind("codex", "gemini")
+        self.as_guidance_only(keep=("codex",))
+        p = self.root / self.INTENT
+        before = (p.read_bytes(), p.stat().st_mtime_ns)
+        self.ok("upgrade", "--yes")
+        self.assertEqual(sorted(self.ledger()[self.INTENT]["owners"]), ["codex", "gemini"])
+        self.assertEqual((p.read_bytes(), p.stat().st_mtime_ns), before)
+
+    def test_guidance_only_unrecorded_target_kept(self):
+        self.bind("gemini")
+        self.as_guidance_only()
+        p = self.root / self.INTENT
+        p.parent.mkdir(parents=True)
+        p.write_bytes(b"theirs\n")
+        out = self.ok("upgrade", "--yes")
+        self.assertIn(f"not projected {self.INTENT} (gemini)", out)
+        self.assertEqual(p.read_bytes(), b"theirs\n")
+        self.assertNotIn(self.INTENT, self.ledger())
+
+    def test_engine_without_gemini_in_bind(self):
+        """Rollback: an engine whose agents.json doesn't bind gemini (before 0038) reads a ledger where gemini
+        co-owns the files: list-installed works, unbind gemini releases them and removes its region."""
+        from unittest import mock
+
+        from sdlc_engine import projections
+
+        self.bind("codex", "gemini")
+        real = projections._bound_mappings
+
+        def before_0038(harness):
+            return [] if harness == "gemini" else real(harness)
+
+        with mock.patch.object(projections, "_bound_mappings", side_effect=before_0038):
+            self.ok("list-installed")
+            self.ok("unbind", "gemini")
+        self.assertEqual(sorted(self.ledger()[self.INTENT]["owners"]), ["codex"])
+        self.assertTrue((self.root / self.INTENT).is_file())
+        self.assertNotIn("GEMINI.md", self.ledger())
+        self.assertFalse((self.root / "GEMINI.md").exists())
 
 
 if __name__ == "__main__":
