@@ -16,6 +16,7 @@ is set in this process's environment for the code that reads it. Every failure o
 import io
 import json
 import os
+import re
 import shlex
 import sys
 import tempfile
@@ -24,6 +25,7 @@ from pathlib import Path
 from ..core import port
 from ..core.model import Decision
 from . import claude_code as cc
+from .codex_patch import PatchError, apply_hunks, parse
 
 HOOKS = {"pre-tool-use": "zouj-ai-sdlc", "user-prompt-submit": "prompt", "stop": "stop-verify"}
 # Codex waits for a PreToolUse hook's result before it runs the tool, and blocks it on exit 2 (its documentation).
@@ -31,7 +33,17 @@ HOOKS = {"pre-tool-use": "zouj-ai-sdlc", "user-prompt-submit": "prompt", "stop":
 CAPABILITIES = {"pre-tool-use": "blocking"}
 HOOK = HOOKS["pre-tool-use"]
 SHELL_TOOLS = ("Bash", "shell", "local_shell", "exec_command")
+PATCH_TOOLS = ("apply_patch", "Edit", "Write")  # Codex matches apply_patch as any of the three
 SHELLS = ("sh", "bash", "zsh")
+MAX_FILE = 16 << 20  # bytes of a file an Update reads, to compute its new text
+_AP = r"(?:apply_patch|applypatch)"
+# The one shell form read as a patch: the command is `apply_patch <<DELIM … DELIM`, nothing before or after.
+_HEREDOC_RE = re.compile(rf"\A\s*{_AP}[ \t]+<<-?[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1[ \t]*\n(.*?\n)?\2[ \t]*\n?\s*\Z",
+                         re.S)
+_AP_START_RE = re.compile(rf"\A\s*{_AP}(?![\w-])")
+# apply_patch where a shell runs it as a command: after an operator, a bracket, a quote, `$(` or a wrapper word.
+_AP_COMMAND_RE = re.compile(rf"(?:[;&|(){{}}`'\"\n]|\$\(|(?<![\w-])(?:then|do|else|exec|env|xargs|command|builtin|"
+                            rf"sudo|nice|time|timeout|nohup|eval|sh|bash|zsh)[ \t]+)[ \t]*{_AP}(?![\w-])")
 
 
 class PayloadError(ValueError):
@@ -173,23 +185,122 @@ def _judge_shell(command, cwd, root):
         raise Blocked(message)
 
 
+def _judge_write(path, content, cwd, root):
+    """A file write as Claude Code's Write hooks judge it: guard-files, guard-tests, then the gate's pre-edit."""
+    claude = {"tool_name": "Write", "tool_input": {"file_path": path, "content": content}, "cwd": cwd,
+              "hook_event_name": "PreToolUse"}
+    env = _env(root, cwd)
+    for guard in ("files", "tests"):
+        d = _core(guard, claude, env)
+        if not d.allowed:
+            raise Blocked(d.message())
+    status, message = _gate("pre-edit", claude, root)
+    if status:
+        raise Blocked(message)
 
 
+def _patch_refused(rule, reason):
+    bound = rule == "G-FAIL-03"
+    return Decision.block(
+        rule,
+        HOOK,
+        f"the apply_patch can't be judged ({reason}), so it fails closed.",
+        "split the patch (1 MiB of patch, 16 MiB per updated file, paths under 4,096 bytes)." if bound else
+        "write a well-formed patch (*** Begin Patch … *** End Patch) whose hunks match the current files, or "
+        "make the change another way.",
+    ).message()
 
 
+def _read_file(path, name):
+    try:
+        if os.path.islink(path) or not os.path.isfile(path):
+            raise PatchError("G-FAIL-02", f"'{name}' to update or delete isn't an existing regular file")
+        if os.path.getsize(path) > MAX_FILE:
+            raise PatchError("G-FAIL-03", f"'{name}' is over 16 MiB")
+        with open(path, "rb") as f:
+            return f.read().decode("utf-8", "surrogateescape")
+    except OSError as e:
+        raise PatchError("G-FAIL-02", f"'{name}' can't be read: {e.strerror}") from None
 
 
+def _judge_patch(text, cwd, root):
+    """Every operation of a Codex patch, judged in order (spec R-4): Add and Update as a Write of the file's whole new
+    text, Move as a Write of the destination and an `rm` of the source, Delete as an `rm`. The whole patch is read
+    first: a patch that can't be read or applied blocks before anything is judged."""
+    calls = []
+    try:
+        for op in parse(text):
+            path = os.path.join(cwd, op.path)
+            if op.kind == "add":
+                if os.path.lexists(path):
+                    raise PatchError("G-FAIL-02", f"'{op.path}' to add exists already")
+                calls.append(("write", path, op.content))
+            elif op.kind == "delete":
+                _read_file(path, op.path)
+                calls.append(("rm", op.path, None))
+            else:
+                new = apply_hunks(_read_file(path, op.path), op.hunks, op.path)
+                if op.move_to is not None:
+                    calls.append(("write", os.path.join(cwd, op.move_to), new))
+                    calls.append(("rm", op.path, None))
+                else:
+                    calls.append(("write", path, new))
+    except PatchError as e:
+        raise Blocked(_patch_refused(e.rule, e.reason)) from None
+    for kind, path, content in calls:
+        if kind == "write":
+            _judge_write(path, content, cwd, root)
+        else:
+            _judge_shell("rm -- " + shlex.quote(path), cwd, root)
 
 
+def _shell_patch(command):
+    """The patch text of a shell `apply_patch` (a heredoc, or one argument), None when the command runs no
+    apply_patch, else a block: an apply_patch the adapter can't read (spec R-3)."""
+    unread = Blocked(_refused(
+        "the command runs apply_patch in a form the guard can't read, so it fails closed.",
+        "run apply_patch alone, as `apply_patch <<'EOF'` … `EOF` or with the patch as its one argument, or use the "
+        "apply_patch tool.",
+    ).message())
+    if _AP_START_RE.match(command):
+        m = _HEREDOC_RE.match(command)
+        if m:
+            return m.group(3) or ""
+        try:
+            words = shlex.split(command)
+        except ValueError:
+            raise unread from None
+        if len(words) == 2:
+            return words[1]
+        raise unread
+    if _AP_COMMAND_RE.search(command):
+        raise unread
+    return None
 
 
+def _patch_text(data):
+    ti = data.get("tool_input")
+    if not isinstance(ti, dict):
+        raise PayloadError(f"tool_input is a {type(ti).__name__}, not an object")
+    for key in ("command", "input"):
+        if key in ti:
+            return _string(ti, key, "tool_input")
+    raise PayloadError("tool_input has no patch text (command or input)")
 
 
 def _pre_tool_use(data):
     tool = _string(data, "tool_name")
     if tool in SHELL_TOOLS:
         command, cwd = _shell_call(data)
-        _judge_shell(command, cwd, _root(data["cwd"]))
+        root = _root(data["cwd"])
+        _judge_shell(command, cwd, root)
+        text = _shell_patch(command)
+        if text is not None:
+            _judge_patch(text, cwd, root)
+        return
+    if tool in PATCH_TOOLS:
+        text = _patch_text(data)
+        _judge_patch(text, data["cwd"], _root(data["cwd"]))
         return
     raise Blocked(_refused(
         f"the Codex tool '{tool}' isn't one the guards can judge, so it fails closed.",
