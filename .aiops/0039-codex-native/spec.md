@@ -1,10 +1,14 @@
 ---
 id: 0039
 title: Full native support for OpenAI Codex (hooks and config)
-status: Draft
+status: Approved
 risk: high             # low | medium | high (high: involve the tech lead before approving)
 intent: ./intent.md
 created: 2026-12-19
+approved-by: zoujagger <ulrichjagger@gmail.com>
+approved-at: 2026-12-19T13:09:19Z
+approved-via: cli
+approved-sha256: 6610335c6ddec22b34a1dc3388adb6220070475094adef447a30758fae01d43d
 ---
 
 # Spec: Full native support for OpenAI Codex (hooks and config)
