@@ -101,10 +101,11 @@ class Launcher(Case):
         lib = fake_engine(self.tmp / "lib")
         env = {"PATH": os.environ["PATH"], "FAKE_LOG": str(self.log), "FAKE_MODE": "sleep",
                "ZOUJ_SDLC_LIB": str(lib)}
-        p = subprocess.Popen(["sh", str(LAUNCHER), "pre-tool-use"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                             stderr=subprocess.PIPE, env=env, text=True, start_new_session=True)
-        p.stdin.write("{}")
-        p.stdin.close()
+        payload = self.tmp / "payload.json"  # a file, not a pipe: communicate() on Python 3.12 flushes a closed pipe
+        payload.write_text("{}")
+        with open(payload) as stdin:
+            p = subprocess.Popen(["sh", str(LAUNCHER), "pre-tool-use"], stdin=stdin, stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, env=env, text=True, start_new_session=True)
         deadline = time.time() + 20
         while "ran" not in self.log.read_text() and time.time() < deadline:
             time.sleep(0.05)
