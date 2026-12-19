@@ -47,14 +47,34 @@ _HEREDOC_RE = re.compile(rf"\A\s*{_AP}[ \t]+<<[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9
 _SINGLE_RE = re.compile(rf"\A\s*{_AP}[ \t]+'([^']*)'[ \t]*\n?\s*\Z")
 _DOUBLE_RE = re.compile(rf"\A\s*{_AP}[ \t]+\"([^\"]*)\"[ \t]*\n?\s*\Z")
 _EXPANDS_RE = re.compile(r"[$`\\]")
-# Any other mention of apply_patch, read with the shell's quotes and backslashes removed, is refused, except in a
-# search that can't run it: one grep, rg or git grep/log with no operator, substitution, redirect or `--pre`.
-_AP_NAME_RE = re.compile(r"apply_?patch")
-_SEARCH_RE = re.compile(r"\A\s*(?:e?grep|fgrep|rg|echo|printf|git[ \t]+(?:grep|log))[ \t]")
-_SHELL_META_RE = re.compile(r"[;&|<>()`$\n\\{}]|--pre\b")
+# A word that can run apply_patch: with the shell's quotes and backslashes removed, a word (split at blanks, operators,
+# substitutions, `=` and braces) whose last path component is the name, in any case (APFS and NTFS find it so). A path
+# that only contains the name (`tests/test_apply_patch.py`) can't run it (round 2, R2-4). Any such word outside the
+# forms read above is refused, except in searches that can't run it (round 1, R1-1, R1-2).
+_WORD_SPLIT_RE = re.compile(r"[\s;&|()<>`$={},]+")
+_AP_WORD_RE = re.compile(r"(?:-[A-Za-z]*)?(?:.*/)?apply_?patch", re.I)  # `-Oapply_patch`: a short option's value
+# The searches: each command of the line (split at `;`, `&&`, `||`, `&`, `|`, newlines) one grep, rg, git grep or log,
+# echo or printf; none fed to another program by a pipe into it; no redirect, substitution or brace; and no option
+# that runs a program (`--pre`, `--hostname-bin`, git grep's `-O`/`--open-files-in-pager`, `--ext-diff`,
+# `--textconv`; round 2, R2-3).
+_SEGMENT_SPLIT_RE = re.compile(r"&&|\|\||[;&\n]")
+_SEARCH_RE = re.compile(r"\A\s*(?:e?grep|fgrep|rg|echo|printf|git[ \t]+(?:grep|log))(?:[ \t]|\Z)")
+_SEARCH_META_RE = re.compile(r"[<>()`$\\{}]")
+_RUNS_RE = re.compile(r"(?:\A|\s)(?:--pre\b|--hostname-bin\b|--open-files-in-pager\b|--ext-diff\b|--textconv\b"
+                      r"|-[A-Za-z]*O)")
 # core.worktree moves the top level `git rev-parse --show-toplevel` prints, which the hooks run their launcher from
-# (round 1, R1-4): no command may name it, in any spelling the shell reads as that key.
+# (round 1, R1-4): a command naming it is refused, but a read of it (`git config [--get] core.worktree`, round 2,
+# R2-4), and so is a git command whose config key the shell builds around `core.` or `worktree` (a variable, `$'…'`,
+# a substitution, braces, a glob; round 2, R2-2). A key assembled from words elsewhere (`k=core.work; git config
+# ${k}tree`) isn't seen: the dynamic-word class of the threat model.
 _WORKTREE_RE = re.compile(r"core\.worktree", re.I)
+_GIT_RE = re.compile(r"(?:\A|[^\w.-])(?:git|GIT_CONFIG\w*)(?![\w.-])")
+_KEY_SPLIT_RE = re.compile(r"[\s;&|]+")
+_BUILT_RE = re.compile(r"[$`{}*?\[(]")
+_KEY_PART_RE = re.compile(r"core\.|worktree", re.I)
+_CONFIG_READ_RE = re.compile(
+    r"\A\s*git[ \t]+config(?:[ \t]+get)?(?:[ \t]+(?:--local|--global|--system|--worktree|--show-origin|--show-scope"
+    r"|--get|--get-all|-z|--null))*[ \t]+core\.worktree\s*\Z", re.I)
 
 
 class PayloadError(ValueError):
@@ -120,6 +140,36 @@ def _check_deadline():
 def _unquoted(command):
     """The command as the shell joins its words: quotes and backslashes removed (enough to find a name)."""
     return command.replace("'", "").replace('"', "").replace("\\", "")
+
+
+def _runs_apply_patch(command):
+    """Whether a word of the command, as the shell joins it, can run apply_patch (round 2, R2-4)."""
+    return any(_AP_WORD_RE.fullmatch(w) for w in _WORD_SPLIT_RE.split(_unquoted(command)) if w)
+
+
+def _pure_search(command):
+    """Whether every command of the line is a search or print that can't run what it names (round 2, R2-3, R2-4)."""
+    if _SEARCH_META_RE.search(command) or re.search(r"(?<!\|)\|(?!\|)", command):
+        return False
+    segments = [seg for seg in _SEGMENT_SPLIT_RE.split(command) if seg.strip()]
+    return bool(segments) and all(_SEARCH_RE.match(seg) and not _RUNS_RE.search(seg) for seg in segments)
+
+
+def _worktree_refusal(command):
+    """A reason to refuse a command that sets core.worktree or may (round 1, R1-4; round 2, R2-2), else None."""
+    unq = _unquoted(command)
+    if _WORKTREE_RE.search(unq):
+        return None if _CONFIG_READ_RE.match(command) else "names core.worktree"
+    if _GIT_RE.search(unq):
+        for word in _KEY_SPLIT_RE.split(unq):
+            if word.startswith("--config-env="):
+                word = word[len("--config-env="):]
+            elif re.match(r"GIT_CONFIG_KEY_\w*=", word):
+                word = word.split("=", 1)[1]  # the key is the variable's value
+            key = word.split("=", 1)[0]
+            if _BUILT_RE.search(key) and _KEY_PART_RE.search(key):
+                return f"builds a git config key around core. or worktree ('{word[:80]}')"
+    return None
 
 
 def _protect_engine(root):
@@ -261,28 +311,65 @@ def _read_file(path, name):
         raise PatchError("G-FAIL-02", f"'{name}' can't be read: {e.strerror}") from None
 
 
+def _identity(path, name, seen):
+    """The file's canonical path, after checking that no earlier operation of the patch named the same file: by its
+    real path (links, `..`, absolute or relative) and, for a file that exists, by device and inode (a hard link;
+    round 2, R2-1)."""
+    real = os.path.realpath(path)
+    keys = [real]
+    try:
+        st = os.stat(path)
+        keys.append((st.st_dev, st.st_ino))
+    except OSError:
+        pass
+    for key in keys:
+        if key in seen:
+            raise PatchError("G-FAIL-02", f"'{name}' is the same file as '{seen[key]}', named earlier in the patch")
+    for key in keys:
+        seen[key] = name
+    return real
+
+
 def _judge_patch(text, cwd, root):
     """Every operation of a Codex patch, judged in order (spec R-4): Add and Update as a Write of the file's whole new
     text, Move as a Write of the destination and an `rm` of the source, Delete as an `rm`. The whole patch is read
-    first: a patch that can't be read or applied blocks before anything is judged."""
+    first: a patch that can't be read or applied blocks before anything is judged. Each operation reads the text the
+    earlier ones left, as Codex applies them in order (round 2, R2-1), and no file may be named twice."""
     calls = []
+    seen = {}
+    state = {}  # real path -> the text earlier operations left, or None when they removed the file
+
+    def current(path, real, name):
+        if real in state:
+            if state[real] is None:
+                raise PatchError("G-FAIL-02", f"'{name}' was removed earlier in the patch")
+            return state[real]
+        return _read_file(path, name)
+
     try:
         for op in parse(text):
             _check_deadline()
             path = os.path.join(cwd, op.path)
+            real = _identity(path, op.path, seen)
             if op.kind == "add":
-                if os.path.lexists(path):
+                if state.get(real) is not None or (real not in state and os.path.lexists(path)):
                     raise PatchError("G-FAIL-02", f"'{op.path}' to add exists already")
+                state[real] = op.content
                 calls.append(("write", path, op.content))
             elif op.kind == "delete":
-                _read_file(path, op.path)
+                current(path, real, op.path)
+                state[real] = None
                 calls.append(("rm", op.path, None))
             else:
-                new = apply_hunks(_read_file(path, op.path), op.hunks, op.path, _check_deadline)
+                new = apply_hunks(current(path, real, op.path), op.hunks, op.path, _check_deadline)
                 if op.move_to is not None:
-                    calls.append(("write", os.path.join(cwd, op.move_to), new))
+                    dest = os.path.join(cwd, op.move_to)
+                    state[_identity(dest, op.move_to, seen)] = new
+                    state[real] = None
+                    calls.append(("write", dest, new))
                     calls.append(("rm", op.path, None))
                 else:
+                    state[real] = new
                     calls.append(("write", path, new))
     except PatchError as e:
         raise Blocked(_patch_refused(e.rule, e.reason)) from None
@@ -298,9 +385,9 @@ def _judge_patch(text, cwd, root):
 
 
 def _shell_patch(command):
-    """The patch text of a shell `apply_patch` (a heredoc, or one argument), None when the command runs no
-    apply_patch, else a block: an apply_patch the adapter can't read (spec R-3; round 1, R1-1, R1-2)."""
-    if not _AP_NAME_RE.search(_unquoted(command)):
+    """The patch text of a shell `apply_patch` (a heredoc, or one argument), None when the command can't run
+    apply_patch, else a block: an apply_patch the adapter can't read (spec R-3; round 1, R1-1, R1-2; round 2)."""
+    if not _runs_apply_patch(command):
         return None
     m = _HEREDOC_RE.match(command)
     if m and (m.group(1) or not _EXPANDS_RE.search(m.group(3) or "")):
@@ -311,10 +398,10 @@ def _shell_patch(command):
     m = _DOUBLE_RE.match(command)
     if m and not _EXPANDS_RE.search(m.group(1)):
         return m.group(1)
-    if _SEARCH_RE.match(command) and not _SHELL_META_RE.search(command):
+    if _pure_search(command):
         return None
     raise Blocked(_refused(
-        "the command runs or names apply_patch in a form the guard can't read, so it fails closed.",
+        "the command can run apply_patch in a form the guard can't read, so it fails closed.",
         "run apply_patch alone, as `apply_patch <<'EOF'` … `EOF` or with the patch as its one single-quoted "
         "argument, or use the apply_patch tool.",
     ).message())
@@ -336,9 +423,10 @@ def _pre_tool_use(data):
         command, cwd = _shell_call(data)
         root = _root(data["cwd"])
         _protect_engine(root)
-        if _WORKTREE_RE.search(_unquoted(command)):
+        why = _worktree_refusal(command)
+        if why:
             raise Blocked(_refused(
-                "the command names core.worktree, which would move the work tree the Codex hooks run their launcher "
+                f"the command {why}: core.worktree would move the work tree the Codex hooks run their launcher "
                 "from, so it is refused.",
                 "leave core.worktree to the human; run git from the work tree it belongs to.",
             ).message())

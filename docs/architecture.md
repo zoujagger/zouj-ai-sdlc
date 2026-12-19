@@ -252,7 +252,7 @@ flowchart LR
 | The agent's `upgrade`/`repair` rewrites the CI audit, settings or locked code | run by the agent they write only what the agent could write itself (`cli._agent_blocked`: not human-owned, not protected, not code under the read-only lock) and print the human's terminal command for the rest; they run only in the session's repo (G-SCAF-01), and an inline `SDLC_HOOK_PROFILE=`/`AIOPS_INTENT=` can't lift the lock for them (the guard refuses the line; the engine judges the lock without them) | the pinned sha comes from `installed_plugins.json` or the plugin checkout, both writable by the user; it lands only in human-owned files the human reviews |
 | The approval is reused after the content changes | `approved-sha256` re-closes the gate | none |
 | A review becomes stale | `commit:` plus a diff check outside `.aiops/` | none |
-| The agent turns Codex's guards off (0039) | `.codex/hooks.json`, `.codex/sdlc-hook.sh` and, since round 1 (R1-7), `.codex/config.toml` (where `[features] hooks = false` turns hooks off) are in `defaults/protected-paths` and `cli.HUMAN_OWNED_RE`: Edit/Write, `apply_patch` and shell writes to them are refused, the agent's `bind codex` leaves the hook files to the human and its `unbind codex` is refused. The adapter refuses any command naming `core.worktree`, which would move the top level the hooks find their launcher in (R1-4), and the engine's own import directory, when it isn't project code, is a toolchain path for every call (G-TOOL-04, R1-9). Codex pins its trust to each hook's hash, so a changed hook is skipped until the human reviews it in `/hooks` | the user's `~/.codex/config.toml` and `$CODEX_HOME/hooks.json` aren't protected (outside the repo); a hook Codex skips until reviewed doesn't run: CI's audit is the guarantee |
+| The agent turns Codex's guards off (0039) | `.codex/hooks.json`, `.codex/sdlc-hook.sh` and, since round 1 (R1-7), `.codex/config.toml` (where `[features] hooks = false` turns hooks off) are in `defaults/protected-paths` and `cli.HUMAN_OWNED_RE`: Edit/Write, `apply_patch` and shell writes to them are refused, the agent's `bind codex` leaves the hook files to the human and its `unbind codex` is refused. The adapter refuses a command that names `core.worktree` or builds a git config key around it, which would move the top level the hooks find their launcher in (R1-4, R2-2; a key assembled from unrelated words isn't seen, "Left open by 0039"), and the engine's own import directory, when it isn't project code, is a toolchain path for every call (G-TOOL-04, R1-9). Codex pins its trust to each hook's hash, so a changed hook is skipped until the human reviews it in `/hooks` | the user's `~/.codex/config.toml` and `$CODEX_HOME/hooks.json` aren't protected (outside the repo); a hook Codex skips until reviewed doesn't run: CI's audit is the guarantee |
 | A phrase typed into a Codex session the agent starts, or a script it writes (0039) | none locally: Codex sets no marker like `CLAUDECODE` that the engine could read, and `/zouj-ai-sdlc:setup` isn't accepted there | `codex exec "Plan Approved 0001"` reaches the prompt hook as a prompt, and a script the agent writes (an `apply_patch` Add, then `sh <script>`) can run `sdlc approve`, which the CLI refuses only under Claude Code's markers (round 1, R1-8): under `solo` either makes a well-formed approval commit ([Known gaps](#known-gaps-intent-0006)). Under `team` the role member's review is the control |
 | Codex fails open where the engine can't see (0039) | the launcher maps every failure of a guard call to exit 2, the adapter blocks every payload, tool or patch it can't read, and every call ends within 25 s (at most 1,000 patch operations, the deadline read before each judgment and in each hunk seek; round 1, R1-5), well before Codex's 60 s hook timeout; the hook matcher names every tool the adapter judges | what Codex does with a hook that times out or crashes isn't documented in a form the fixtures can prove; `write_stdin` to a shell `exec_command` started runs commands no hook sees (Codex doesn't re-run PreToolUse for it; R1-6); Codex's own read tools (`read_file`, `grep_files`, `list_dir`, if a build offers them) and hosted tools (web search, image generation) are outside the matcher, so the secret-read guard never sees them (R1-10); a missing `/usr/bin/python3` falls back to the first `python3` on PATH, as the Claude plugin's guards do |
 
@@ -617,12 +617,24 @@ in the "Git commands" entry and the entries below it.
     and `version` on file and symlink owners and refuse control characters, or read harness names only from
     guidance-region entries.
 - **Left open by 0039** (for a later intent), in the Codex adapter and its hooks:
-  - Shell `apply_patch` forms are refused rather than read (`G-FAIL-05`; round 1, R1-1, R1-2): any command whose
-    text, quotes and backslashes removed, names `apply_patch` or `applypatch`, unless it is `apply_patch` alone with
-    a quoted heredoc, an unquoted heredoc or double-quoted argument holding no `$`, backquote or backslash, or one
-    single-quoted argument; a search that can't run it (`grep`, `rg`, `git grep`, `echo` with no operator,
-    substitution or redirect) passes. So a file that merely mentions apply_patch, written by `cat <<EOF`, is refused
-    too. A name assembled at run time (`a=apply; ${a}_patch`) isn't seen, as for `sdlc` (the threat model's class).
+  - Shell `apply_patch` forms are refused rather than read (`G-FAIL-05`; round 1, R1-1, R1-2; round 2, R2-3, R2-4):
+    any command with a word that, quotes and backslashes removed, can run `apply_patch` or `applypatch` (the word's
+    last path component is the name, in any case, also as a short option's value, `-Oapply_patch`), unless it is
+    `apply_patch` alone with a quoted heredoc, an unquoted heredoc or double-quoted argument holding no `$`,
+    backquote or backslash, or one single-quoted argument. Searches pass: each command of the line a `grep`, `rg`,
+    `git grep`, `git log`, `echo` or `printf`, joined by `;`, `&&` or `||`, with no pipe, redirect, substitution or
+    brace and no option that runs a program (`--pre`, `--hostname-bin`, `-O`, `--open-files-in-pager`,
+    `--ext-diff`, `--textconv`). A path that only contains the name (`cat docs/apply_patch.md`,
+    `pytest tests/test_apply_patch.py`) passes. A heredoc body that names it (`cat <<EOF` writing a note about
+    apply_patch) is still refused. Not seen: a name assembled at run time (`a=apply; ${a}_patch`,
+    `$(printf 'appl%s' y_patch)`), ANSI-C quoting (`$'\x61pply_patch'`), and a glob that matches the name
+    (`/usr/bin/appl?_patch`), as for `sdlc` (the threat model's dynamic-word class).
+  - `core.worktree` (round 1, R1-4; round 2, R2-2): a command naming it is refused, but a read
+    (`git config [--get] core.worktree`), and so is a git command whose config key the shell builds around `core.`
+    or `worktree` (`git config core.$x`, `core.$'\x77'orktree`, `core.worktre{e,}`, `"core.$(echo worktree)"`,
+    `GIT_CONFIG_KEY_0=core.$k`). Not seen: a key assembled from words that hold neither (`k=core.work; git config
+    ${k}tree`), the dynamic-word class; a top level moved that way makes the hooks run the agent's launcher, which
+    CI's audit doesn't see but a reviewer of the commit does.
   - Round 1's residuals (R1-6, R1-8, R1-10): `write_stdin` to a shell started by `exec_command` (Codex doesn't re-run
     PreToolUse for it); `sdlc approve` run by a script the agent writes, which no `CLAUDECODE` equivalent backs up
     under Codex; Codex's own read tools outside the matcher. Each is in the threat model; CI's audit and, under
