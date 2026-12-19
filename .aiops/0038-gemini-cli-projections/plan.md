@@ -93,7 +93,7 @@ about 21 s.
     `projections.py:240` replaced by `if False`, both fail. The mutant run and its output are recorded in the
     Deviation log (or in `review.md`), and the mutant is never committed.
   - Covers: AC-4
-- [ ] **S4**: `gemini` co-owns the `.agents/` projections (R-1, R-2, R-4).
+- [x] **S4**: `gemini` co-owns the `.agents/` projections (R-1, R-2, R-4).
   - **`canonical/harnesses/agents.json`:** `bind` becomes `["codex", "gemini", "opencode"]`. Then `make canonical`
     refreshes `lib/sdlc_engine/resources/canonical/harnesses/agents.json`.
   - **The no-`.aiops/` hint (0037 L-5)** follows from `desired()`, so it now covers `gemini` without code. The test
@@ -226,3 +226,4 @@ about 21 s.
 |---|---|---|---|---|
 | 2026-12-19 | S1 | The glob test for the `-exec` family skips a word made only of `*`. | A bare `*` matches every glob, so `ls *`, `sdlc *` and `gh pr diff *` in the shipped contracts were refused. Outside `find` such a word names no option, and under `find` the rule for a `find` with a wildcard refuses it. | S1 commit |
 | 2026-12-19 | S3 | None: mutant run recorded. With the H-1 condition (`projections.py:240`) replaced by `if False`, `SharedReplaceRefused` fails 2 of 2 (`test_co_owner_wants_other_bytes`, `test_owner_shas_differ`); restored, both pass. The mutant was never committed. | Evidence the plan asks for (S3). | S3 commit |
+| 2026-12-19 | S4 | Three 0037 tests that pinned the old `bind` list were updated: `HarnessProjections::test_desired_per_harness` (gemini `(0, ())` → 28 files), `ProjectionRendering::test_mappings_bind` (`agents.json` bind list) in `test_canonical.py`, and none in `Messages`. `LedgerHarnessNames` (S2) was moved above the module's `__main__` block. | R-2 changes what these tests pinned; the plan named `HarnessProjections` and `Messages` but `ProjectionRendering` also pinned the list. | S4 commit |

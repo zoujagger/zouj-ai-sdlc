@@ -933,7 +933,7 @@ class ProjectionRendering(unittest.TestCase):
     def test_mappings_bind(self):
         c = self.c
         self.assertEqual(c.load_mapping(base=self.base, harness="claude-project")["bind"], ["claude"])
-        self.assertEqual(c.load_mapping(base=self.base, harness="agents")["bind"], ["codex", "opencode"])
+        self.assertEqual(c.load_mapping(base=self.base, harness="agents")["bind"], ["codex", "gemini", "opencode"])
         self.assertNotIn("bind", c.load_mapping(base=self.base))
 
     def test_claude_project_paths_and_names(self):

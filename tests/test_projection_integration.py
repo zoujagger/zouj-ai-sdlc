@@ -407,11 +407,6 @@ class Messages(Round1Case):
         self.assertLess(out.index("Bound codex guidance"), out.index("Skills not projected"))
 
 
-if __name__ == "__main__":
-    import unittest
-
-    sys.exit(unittest.main())
-
 
 class LedgerHarnessNames(Round1Case):
     """0038 S2: 0037 review round 2, N-2 (spec R-7). upgrade and repair take the harnesses to project for only from
@@ -439,3 +434,52 @@ class LedgerHarnessNames(Round1Case):
         MissingProjections.as_060(self)
         out = self.ok("repair", "--dry-run")
         self.assertEqual(out.count("+ project "), 28, out)
+
+
+class GeminiBind(Round1Case):
+    """0038 S4 (R-1, R-2, R-4): gemini co-owns the .agents/ projections codex and opencode get."""
+
+    def test_bind_gemini_after_codex(self):
+        self.ok("bind", "codex")
+        paths = self.projected("codex")
+        before = {p: ((self.root / p).read_bytes(), (self.root / p).stat().st_mtime_ns) for p in paths}
+        out = self.ok("bind", "gemini")
+        self.assertEqual(self.projected("gemini"), paths)
+        for p in paths:
+            self.assertEqual(sorted(self.ledger()[p]["owners"]), ["codex", "gemini"], p)
+            self.assertEqual(((self.root / p).read_bytes(), (self.root / p).stat().st_mtime_ns), before[p], p)
+        self.assertIn("GEMINI.md", out)
+        self.assertFalse((self.root / ".gemini").exists())
+
+    def test_bind_gemini_alone(self):
+        from sdlc_engine import projections
+
+        out = self.ok("bind", "gemini")
+        files = {s.path: s.content for s in projections.desired("gemini") if s.kind == "file"}
+        self.assertEqual(len(files), 28)
+        for p, data in files.items():
+            self.assertEqual((self.root / p).read_bytes(), data, p)
+            self.assertEqual(sorted(self.ledger()[p]["owners"]), ["gemini"], p)
+        self.assertIn("25 in .agents/skills", out)
+        self.assertIn("3 in .agents/sdlc-assets", out)
+        self.assertFalse((self.root / ".gemini").exists())
+
+    def test_without_aiops_hint(self):
+        import shutil
+        import tempfile
+
+        tmp = Path(tempfile.mkdtemp(dir=self.root.parent))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        subprocess.run(["git", "init", "-q", str(tmp)], check=True, env=self.env)
+        os.chdir(tmp)
+        code, out, err = self.sdlc("bind", "gemini")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("Bound gemini guidance", out)
+        self.assertIn("Skills not projected", out)
+        self.assertFalse((tmp / ".agents").exists())
+
+
+if __name__ == "__main__":
+    import unittest
+
+    sys.exit(unittest.main())

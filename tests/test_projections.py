@@ -1039,6 +1039,35 @@ class SharedReplaceRefused(TmpRoot):
             self.refused(ledger)
 
 
+class GeminiProjections(unittest.TestCase):
+    """0038 S4 (R-1, R-2): gemini wants exactly codex's .agents/ files, and the bind list can't change any bytes."""
+
+    def files(self, harness):
+        from sdlc_engine import projections as P
+
+        return {s.path: s.content for s in P.desired(harness) if s.kind == "file"}
+
+    def test_desired_gemini_equals_codex_files(self):
+        gemini = self.files("gemini")
+        self.assertEqual(gemini, self.files("codex"))
+        self.assertEqual(len(gemini), 28)
+        self.assertEqual(sum(p.startswith(".agents/skills/") for p in gemini), 25)
+        self.assertEqual(sum(p.startswith(".agents/sdlc-assets/") for p in gemini), 3)
+        self.assertFalse([p for p in gemini if p.startswith(".gemini/") or "/agents/" in p])
+
+    def test_bind_order_irrelevant_to_bytes(self):
+        from sdlc_engine import canonical
+        from sdlc_engine import projections as P
+
+        base = canonical.packaged()
+        mapping = canonical.load_mapping(harness="agents", base=base)
+        self.assertEqual(mapping["bind"], ["codex", "gemini", "opencode"])
+        rendered = canonical.render_projection(mapping, base, P._version())
+        for bind in (["codex", "opencode"], ["opencode"], ["gemini"]):
+            with self.subTest(bind):
+                self.assertEqual(canonical.render_projection({**mapping, "bind": bind}, base, P._version()), rendered)
+
+
 class SharedTargetsRound2(TmpRoot):
     """0036 review round 1: R3-1 (disjoint JSON parents) and R3-2 (a user-edited TOML separator)."""
 
@@ -1194,7 +1223,7 @@ class HarnessProjections(RepoCase):
         want = {"claude": (25 + 12 + 4, (".claude/agents", ".claude/sdlc-assets", ".claude/skills")),
                 "codex": (25 + 3, (".agents/sdlc-assets", ".agents/skills")),
                 "opencode": (25 + 3, (".agents/sdlc-assets", ".agents/skills")),
-                "gemini": (0, ())}
+                "gemini": (25 + 3, (".agents/sdlc-assets", ".agents/skills"))}  # 0038 R-2: was (0, ()) in 0037
         for harness, (count, tops) in want.items():
             with self.subTest(harness):
                 start = time.monotonic()
