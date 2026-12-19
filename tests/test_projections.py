@@ -1288,7 +1288,7 @@ class HarnessProjections(RepoCase):
 
 class Boundaries(unittest.TestCase):
     """0035 R-12 (AC-5): the branch changes nothing under core/, guards/, hooks/, adapters/, the 911-decision corpus
-    or defaults/protected-paths (and its packaged mirror)."""
+    or defaults/protected-paths (and its packaged mirror); 0039 adds exactly ALLOWED_0039."""
 
     PROTECTED = (
         "lib/sdlc_engine/core/", "lib/sdlc_engine/guards/", "lib/sdlc_engine/adapters/", "hooks/",
@@ -1310,8 +1310,14 @@ class Boundaries(unittest.TestCase):
         for args in (("diff", "--name-only", "main...HEAD"), ("diff", "--name-only", "HEAD"),
                      ("ls-files", "--others", "--exclude-standard")):
             changed |= set(git(*args).stdout.split())
-        hits = sorted(c for c in changed if c.startswith(self.PROTECTED))
+        hits = sorted(c for c in changed if c.startswith(self.PROTECTED) and c not in self.ALLOWED_0039)
         self.assertEqual(hits, [])
+
+    # 0039 (its plan: the Codex adapter beside claude_code.py, R-13's two protected-paths lines in both copies)
+    ALLOWED_0039 = frozenset((
+        "lib/sdlc_engine/adapters/codex.py", "lib/sdlc_engine/adapters/codex_patch.py", "defaults/protected-paths",
+        "lib/sdlc_engine/resources/defaults/protected-paths",
+    ))
 
 
 if __name__ == "__main__":

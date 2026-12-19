@@ -93,7 +93,7 @@ Existing code reused, none of it rewritten:
     - drop the `case` default → a status-1 engine passes;
     - drop `|| exit 2` from one template command → the missing-launcher case passes.
   - Covers: AC-1, AC-5
-- [ ] **S2**: Protect `.codex/` (R-13).
+- [x] **S2**: Protect `.codex/` (R-13).
   - **`defaults/protected-paths` and its byte copy `lib/sdlc_engine/resources/defaults/protected-paths`.** Two lines
     beside `.claude/settings.json`:
     - `.codex/hooks.json guardrails are human-owned; propose the change in chat`;
@@ -387,3 +387,5 @@ Existing code reused, none of it rewritten:
 | 2026-12-19 | S1 | `test_canonical.py::Boundaries::test_protected_paths_untouched` also excludes the two new adapter modules, `adapters/codex.py` and `adapters/codex_patch.py`, besides the four approved resources files and `defaults/protected-paths`; every 0039 exclusion landed in S1. | That test guards all of `lib/sdlc_engine/adapters/`, where spec R-1 and R-4 add the two modules; the plan named only the resources files. | S1 commit |
 | 2026-12-19 | S1 | The "no engine" and "no python3" cases run a copy of the launcher with the module name (`sdlc_engine_absent`) or `/usr/bin/python3` renamed, not a host-dependent `skipTest`. The template test also runs each hook command with an `sh` that is bash. | `test_core.Hygiene` forbids a skip whose reason isn't a listed host condition (the first `make check` failed on it). dash exits 2 by itself on a missing script, so without a bash `sh` the `|| exit 2` mutant survived. | S1 commit |
 | 2026-12-19 | S1 | None: evidence. Red first: `test_codex_launcher` 9 failures, 4 errors before the files existed; `Guidance` 1 failure before the guidance line. Mutant 1, the launcher's final `exit 2` made `exit "$rc"`: 7 failures (status 1, 3 and a raise, no engine, no python3, the working-tree cases). Mutant 2, `|| exit 2` dropped from the Stop command: 3 failures (both bash-`sh` cases, the template shape). Both restored, never committed. | Evidence the plan asks for (S1). | S1 commit |
+| 2026-12-19 | S2 | 0035's `test_projections.py::Boundaries::test_protected_paths_untouched` was widened as well, by `ALLOWED_0039`: the two adapter modules and both `protected-paths` copies, nothing else. | It guards `adapters/` and both `protected-paths` copies too; the plan named only `test_canonical.py`'s boundary tests (the second `make check` failed on it). | S2 commit |
+| 2026-12-19 | S2 | None: evidence. Red first: 9 failures, once `Shell`'s two tests ran in state 4 (in state 1 the read-only lock refused the writes, which proved nothing about R-13). Mutant: the launcher line removed from the packaged copy only. `Lists::test_both_copies_list_the_targets` fails; the plan also expected an installed-engine case, but no such test exists, and the byte-equality test is what pins the packaged copy. Restored, never committed. | Evidence the plan asks for (S2). | S2 commit |
