@@ -1211,6 +1211,36 @@ def _items_canon(items):
                              separators=(",", ":")))
 
 
+MAX_DEPTH = 256  # nesting levels of a json-items file the reader recurses into (round 1, R1-14)
+
+
+def _depth(text):
+    """The deepest nesting of `[` and `{` outside strings, in one linear pass (no recursion)."""
+    depth = deepest = 0
+    in_string = escaped = False
+    for ch in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+        elif ch == '"':
+            in_string = True
+        elif ch in "[{":
+            depth += 1
+            deepest = max(deepest, depth)
+        elif ch in "]}":
+            depth -= 1
+    return deepest
+
+
+def _too_deep(spec_path, text):
+    if _depth(text) > MAX_DEPTH:
+        _refuse(spec_path, f"it is nested more than {MAX_DEPTH} levels deep", JSON_FIX.format(path=spec_path))
+
+
 class JsonItemsKind:
     """Owned items appended to arrays of a shared JSON file: each item at its pointer (`["hooks", "PreToolUse"]`), the
     rest of the file byte-identical, the arrays and keys the engine created removed with its last item (spec R-11)."""
@@ -1220,6 +1250,10 @@ class JsonItemsKind:
     def read(self, spec_path, target):
         if target.stat().st_size > MAX_JSON:
             _refuse(spec_path, "it is over 1 MiB", JSON_FIX.format(path=spec_path))
+        try:
+            _too_deep(spec_path, target.read_bytes().decode("utf-8"))
+        except UnicodeDecodeError:
+            pass  # JsonKind.read refuses it with its own reason
         return JsonKind().read(spec_path, target)
 
     @staticmethod
@@ -1336,7 +1370,10 @@ class JsonItemsKind:
         if p.is_symlink() or not p.is_file():
             return "missing"
         try:
-            doc = _strict_loads(p.read_bytes().decode("utf-8"))
+            text = p.read_bytes().decode("utf-8")
+            if _depth(text) > MAX_DEPTH:
+                return "modified"
+            doc = _strict_loads(text)
         except (UnicodeDecodeError, _JsonError):
             return "modified"
         states = set()
@@ -1357,6 +1394,7 @@ class JsonItemsKind:
 
         target = Path(root) / path
         text = target.read_bytes().decode("utf-8")
+        _too_deep(path, text)
         expected = copy.deepcopy(_strict_loads(text))
         j = _Json(text)
         inner = owner.get("empty_inner") or {}

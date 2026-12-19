@@ -20,6 +20,7 @@ import re
 import shlex
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 from ..core import port
@@ -36,14 +37,24 @@ SHELL_TOOLS = ("Bash", "shell", "local_shell", "exec_command")
 PATCH_TOOLS = ("apply_patch", "Edit", "Write")  # Codex matches apply_patch as any of the three
 SHELLS = ("sh", "bash", "zsh")
 MAX_FILE = 16 << 20  # bytes of a file an Update reads, to compute its new text
+DEADLINE_SECONDS = 25  # per pre-tool-use call, well within Codex's 60 s hook timeout (round 1, R1-5)
 _AP = r"(?:apply_patch|applypatch)"
-# The one shell form read as a patch: the command is `apply_patch <<DELIM … DELIM`, nothing before or after.
-_HEREDOC_RE = re.compile(rf"\A\s*{_AP}[ \t]+<<-?[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1[ \t]*\n(.*?\n)?\2[ \t]*\n?\s*\Z",
+# The shell forms read as a patch (R-3; round 1, R1-1, R1-2): `apply_patch` alone with a heredoc, or with one quoted
+# argument, nothing before or after. bash expands an unquoted heredoc and a double-quoted argument, so those are read
+# only when they hold none of `$`, a backquote or a backslash.
+_HEREDOC_RE = re.compile(rf"\A\s*{_AP}[ \t]+<<[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1[ \t]*\n(.*?\n)?\2[ \t]*\n?\s*\Z",
                          re.S)
-_AP_START_RE = re.compile(rf"\A\s*{_AP}(?![\w-])")
-# apply_patch where a shell runs it as a command: after an operator, a bracket, a quote, `$(` or a wrapper word.
-_AP_COMMAND_RE = re.compile(rf"(?:[;&|(){{}}`'\"\n]|\$\(|(?<![\w-])(?:then|do|else|exec|env|xargs|command|builtin|"
-                            rf"sudo|nice|time|timeout|nohup|eval|sh|bash|zsh)[ \t]+)[ \t]*{_AP}(?![\w-])")
+_SINGLE_RE = re.compile(rf"\A\s*{_AP}[ \t]+'([^']*)'[ \t]*\n?\s*\Z")
+_DOUBLE_RE = re.compile(rf"\A\s*{_AP}[ \t]+\"([^\"]*)\"[ \t]*\n?\s*\Z")
+_EXPANDS_RE = re.compile(r"[$`\\]")
+# Any other mention of apply_patch, read with the shell's quotes and backslashes removed, is refused, except in a
+# search that can't run it: one grep, rg or git grep/log with no operator, substitution, redirect or `--pre`.
+_AP_NAME_RE = re.compile(r"apply_?patch")
+_SEARCH_RE = re.compile(r"\A\s*(?:e?grep|fgrep|rg|echo|printf|git[ \t]+(?:grep|log))[ \t]")
+_SHELL_META_RE = re.compile(r"[;&|<>()`$\n\\{}]|--pre\b")
+# core.worktree moves the top level `git rev-parse --show-toplevel` prints, which the hooks run their launcher from
+# (round 1, R1-4): no command may name it, in any spelling the shell reads as that key.
+_WORKTREE_RE = re.compile(r"core\.worktree", re.I)
 
 
 class PayloadError(ValueError):
@@ -97,6 +108,33 @@ def _root(cwd):
     return str(project_root(cwd))
 
 
+_deadline = [None]
+
+
+def _check_deadline():
+    """Block when the call has run DEADLINE_SECONDS (round 1, R1-5); read before each judgment and in hunk seeks."""
+    if _deadline[0] is not None and time.monotonic() > _deadline[0]:
+        raise PatchError("G-FAIL-03", f"the call ran past its {DEADLINE_SECONDS} s deadline")
+
+
+def _unquoted(command):
+    """The command as the shell joins its words: quotes and backslashes removed (enough to find a name)."""
+    return command.replace("'", "").replace('"', "").replace("\\", "")
+
+
+def _protect_engine(root):
+    """Writes to the engine the hooks run, and to the import directory it lives in, are what runs at the next
+    approval (round 1, R1-9): when that directory isn't project code, it joins PATH for this call, so the guards'
+    toolchain rule (G-TOOL-04) covers it as it covers a user-writable PATH directory."""
+    lib = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+    real_root = os.path.realpath(root)
+    if lib == real_root or lib.startswith(real_root + os.sep):
+        return
+    path = os.environ.get("PATH", "")
+    if lib not in path.split(os.pathsep):
+        os.environ["PATH"] = lib + (os.pathsep + path if path else "")
+
+
 def _env(root, cwd):
     """The environment Claude Code's hooks read, for the Codex session: the project root as CLAUDE_PROJECT_DIR, the
     call's directory as PWD."""
@@ -116,7 +154,7 @@ def _shell_call(data):
     for key in ("workdir", "cwd"):
         if key in ti:
             workdir = _string(ti, key, "tool_input")
-            cwd = os.path.normpath(os.path.join(cwd, workdir))
+            cwd = os.path.realpath(os.path.join(cwd, workdir))  # a chdir: the kernel follows links (R1-3)
             break
     return command, cwd
 
@@ -230,6 +268,7 @@ def _judge_patch(text, cwd, root):
     calls = []
     try:
         for op in parse(text):
+            _check_deadline()
             path = os.path.join(cwd, op.path)
             if op.kind == "add":
                 if os.path.lexists(path):
@@ -239,7 +278,7 @@ def _judge_patch(text, cwd, root):
                 _read_file(path, op.path)
                 calls.append(("rm", op.path, None))
             else:
-                new = apply_hunks(_read_file(path, op.path), op.hunks, op.path)
+                new = apply_hunks(_read_file(path, op.path), op.hunks, op.path, _check_deadline)
                 if op.move_to is not None:
                     calls.append(("write", os.path.join(cwd, op.move_to), new))
                     calls.append(("rm", op.path, None))
@@ -248,6 +287,10 @@ def _judge_patch(text, cwd, root):
     except PatchError as e:
         raise Blocked(_patch_refused(e.rule, e.reason)) from None
     for kind, path, content in calls:
+        try:
+            _check_deadline()
+        except PatchError as e:
+            raise Blocked(_patch_refused(e.rule, e.reason)) from None
         if kind == "write":
             _judge_write(path, content, cwd, root)
         else:
@@ -256,26 +299,25 @@ def _judge_patch(text, cwd, root):
 
 def _shell_patch(command):
     """The patch text of a shell `apply_patch` (a heredoc, or one argument), None when the command runs no
-    apply_patch, else a block: an apply_patch the adapter can't read (spec R-3)."""
-    unread = Blocked(_refused(
-        "the command runs apply_patch in a form the guard can't read, so it fails closed.",
-        "run apply_patch alone, as `apply_patch <<'EOF'` … `EOF` or with the patch as its one argument, or use the "
-        "apply_patch tool.",
+    apply_patch, else a block: an apply_patch the adapter can't read (spec R-3; round 1, R1-1, R1-2)."""
+    if not _AP_NAME_RE.search(_unquoted(command)):
+        return None
+    m = _HEREDOC_RE.match(command)
+    if m and (m.group(1) or not _EXPANDS_RE.search(m.group(3) or "")):
+        return m.group(3) or ""
+    m = _SINGLE_RE.match(command)
+    if m:
+        return m.group(1)
+    m = _DOUBLE_RE.match(command)
+    if m and not _EXPANDS_RE.search(m.group(1)):
+        return m.group(1)
+    if _SEARCH_RE.match(command) and not _SHELL_META_RE.search(command):
+        return None
+    raise Blocked(_refused(
+        "the command runs or names apply_patch in a form the guard can't read, so it fails closed.",
+        "run apply_patch alone, as `apply_patch <<'EOF'` … `EOF` or with the patch as its one single-quoted "
+        "argument, or use the apply_patch tool.",
     ).message())
-    if _AP_START_RE.match(command):
-        m = _HEREDOC_RE.match(command)
-        if m:
-            return m.group(3) or ""
-        try:
-            words = shlex.split(command)
-        except ValueError:
-            raise unread from None
-        if len(words) == 2:
-            return words[1]
-        raise unread
-    if _AP_COMMAND_RE.search(command):
-        raise unread
-    return None
 
 
 def _patch_text(data):
@@ -293,14 +335,27 @@ def _pre_tool_use(data):
     if tool in SHELL_TOOLS:
         command, cwd = _shell_call(data)
         root = _root(data["cwd"])
+        _protect_engine(root)
+        if _WORKTREE_RE.search(_unquoted(command)):
+            raise Blocked(_refused(
+                "the command names core.worktree, which would move the work tree the Codex hooks run their launcher "
+                "from, so it is refused.",
+                "leave core.worktree to the human; run git from the work tree it belongs to.",
+            ).message())
         _judge_shell(command, cwd, root)
-        text = _shell_patch(command)
+        argv = data["tool_input"].get("command")
+        if isinstance(argv, list) and len(argv) == 2 and os.path.basename(argv[0]) in ("apply_patch", "applypatch"):
+            text = argv[1]  # no shell reads an argv command: the patch is the argument as given
+        else:
+            text = _shell_patch(command)
         if text is not None:
             _judge_patch(text, cwd, root)
         return
     if tool in PATCH_TOOLS:
         text = _patch_text(data)
-        _judge_patch(text, data["cwd"], _root(data["cwd"]))
+        root = _root(data["cwd"])
+        _protect_engine(root)
+        _judge_patch(text, data["cwd"], root)
         return
     if tool.startswith("mcp__"):  # Claude Code's `mcp__.*deploy.*` matcher runs guard-deploy; its rule allows the rest
         root = _root(data["cwd"])
@@ -339,6 +394,7 @@ def _guard_main():
             if not os.path.isabs(cwd):
                 raise PayloadError("cwd is not an absolute path")
             os.chdir(cwd)
+            _deadline[0] = time.monotonic() + DEADLINE_SECONDS
             _pre_tool_use(data)
         except PayloadError as e:
             return cc.encode_decision(_unreadable(e))

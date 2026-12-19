@@ -17,6 +17,7 @@ The translation (R-15): `Bash` and `mcp__*` calls are sent as they are, with the
 
 import json
 import os
+import re
 import subprocess
 import sys
 import unittest
@@ -47,8 +48,6 @@ class Untranslatable(Exception):
 
 
 def claude_chain(tool):
-    import re
-
     if not isinstance(tool, str):
         return ()
     for matcher, chain in CLAUDE_HOOKS:
@@ -189,6 +188,15 @@ def corpus():
     return json.loads(guard_corpus.FIXTURE.read_text())
 
 
+_CUT_RE = re.compile(r"'[^'\n]*…'")
+
+
+def mask(stderr):
+    """stderr with each quoted text the guards cut short (`'…'`) masked: where the cut falls depends on how long the
+    fixture's path is, so on TMPDIR (round 1, R1-12)."""
+    return _CUT_RE.sub("'…'", stderr)
+
+
 def problems(results, unexpressible, differences):
     """Every way the results and the two lists disagree, as sorted strings; [] when they agree."""
     out = []
@@ -213,7 +221,7 @@ def problems(results, unexpressible, differences):
             d = differences[i]
             if same:
                 out.append(f"{i}: listed as a difference, but both adapters agree")
-            elif (d["rc"], d["rule"], d["stderr"]) != tuple(r["codex"]):
+            elif (d["rc"], d["rule"], mask(d["stderr"])) != (r["codex"][0], r["codex"][1], mask(r["codex"][2])):
                 out.append(f"{i}: Codex says {tuple(r['codex'])!r}, the list says {(d['rc'], d['rule'], d['stderr'])!r}")
         elif not same:
             out.append(f"{i}: unlisted difference: Claude {tuple(r['claude'])!r}, Codex {tuple(r['codex'])!r}")
@@ -335,8 +343,6 @@ class Gates(RepoCase):
         return decisions
 
     def state_number(self):
-        import re
-
         r = self.run_sdlc("status")
         return int(re.search(r"State: ([1-6]) ", r.stdout).group(1))
 

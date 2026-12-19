@@ -8,7 +8,7 @@ from helpers import ROOT, RepoCase
 
 import guard_corpus
 
-TARGETS = (".codex/hooks.json", ".codex/sdlc-hook.sh")
+TARGETS = (".codex/hooks.json", ".codex/sdlc-hook.sh", ".codex/config.toml")  # config.toml: round 1, R1-7
 
 
 class Lists(unittest.TestCase):
@@ -21,14 +21,13 @@ class Lists(unittest.TestCase):
             self.assertIn(f"{target} guardrails are human-owned; propose the change in chat", lines)
         self.assertLess(lines.index(".claude/settings.json guardrails are human-owned; propose the change in chat"),
                         lines.index(".codex/hooks.json guardrails are human-owned; propose the change in chat"))
-        self.assertFalse(any(ln.startswith(".codex/config.toml") for ln in lines))
 
     def test_human_owned(self):
         from sdlc_engine import cli
 
         for target in TARGETS:
             self.assertTrue(cli.HUMAN_OWNED_RE.match(target), target)
-        for other in (".codex/config.toml", ".codex/agents/x.toml", ".codex/hooks.json.bak", "x/.codex/hooks.json"):
+        for other in (".codex/config.toml.bak", ".codex/agents/x.toml", ".codex/hooks.json.bak", "x/.codex/hooks.json"):
             self.assertFalse(cli.HUMAN_OWNED_RE.match(other), other)
 
 
@@ -46,8 +45,8 @@ class Guards(unittest.TestCase):
                 rc, rule, err = self.run_files(target)
                 self.assertEqual((rc, rule), (2, "G-FILE-04"), err)
                 self.assertIn("guardrails are human-owned", err)
-        rc, rule, _ = self.run_files(".codex/config.toml")
-        self.assertEqual((rc, rule), (0, None))  # not in R-13
+        rc, rule, _ = self.run_files(".codex/agents/x.toml")
+        self.assertEqual((rc, rule), (0, None))  # Codex's agents stay the user's
 
 
 class Shell(RepoCase):

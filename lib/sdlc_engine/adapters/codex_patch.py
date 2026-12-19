@@ -16,8 +16,11 @@ whitespace, else ignoring surrounding whitespace. Anything else is a PatchError:
 doesn't apply) or G-FAIL-03 (over a bound).
 """
 
+import posixpath
+
 MAX_PATCH = 1 << 20  # bytes of patch text
 MAX_PATH = 4096  # bytes per path: as the guards, no path of 4,096 bytes or more
+MAX_OPS = 1000  # file operations per patch, so a patch is judged within the hook's time (round 1, R1-5)
 
 BEGIN, END = "*** Begin Patch", "*** End Patch"
 ADD, DELETE, UPDATE, MOVE = "*** Add File: ", "*** Delete File: ", "*** Update File: ", "*** Move to: "
@@ -104,10 +107,13 @@ def parse(text):
         for path in (op.path, op.move_to):
             if path is None:
                 continue
-            if path in seen:
+            key = posixpath.normpath(path)  # one path spelled two ways is one path (round 1, R1-11)
+            if key in seen:
                 raise _malformed(f"the patch names '{path}' more than once")
-            seen.add(path)
+            seen.add(key)
         ops.append(op)
+        if len(ops) > MAX_OPS:
+            raise PatchError("G-FAIL-03", f"more than {MAX_OPS:,} file operations in one patch")
     if not ops:
         raise _malformed("the patch holds no file operation")
     return ops
@@ -152,36 +158,48 @@ def _hunks(body, i, op):
 _LEVELS = (lambda s: s, lambda s: s.rstrip(), lambda s: s.strip())
 
 
-def _seek(lines, pattern, start, end_of_file=False):
+def _seek(lines, pattern, start, end_of_file=False, check=None):
     """The index where `pattern` (lines) matches `lines` at or after start, at the first matching level, else None.
-    A hunk marked end-of-file is tried at the end first."""
+    A hunk marked end-of-file is tried at the end first. Each position is compared line by line and left at the first
+    mismatch; `check` (the call's deadline) is read every 256 positions (round 1, R1-5)."""
     if not pattern:
         return len(lines)
+    n = len(pattern)
     for norm in _LEVELS:
         want = [norm(p) for p in pattern]
+        have = [norm(x) for x in lines]
         if end_of_file:
-            at = len(lines) - len(pattern)
-            if at >= start and [norm(x) for x in lines[at:]] == want:
+            at = len(lines) - n
+            if at >= start and have[at:] == want:
                 return at
-        for at in range(start, len(lines) - len(pattern) + 1):
-            if [norm(x) for x in lines[at:at + len(pattern)]] == want:
+        first = want[0]
+        for at in range(start, len(lines) - n + 1):
+            if check is not None and (at - start) % 256 == 0:
+                check()
+            if have[at] != first:
+                continue
+            for k in range(1, n):
+                if have[at + k] != want[k]:
+                    break
+            else:
                 return at
     return None
 
 
-def apply_hunks(old, hunks, path):
-    """The file's new text: `old` with the hunks applied in order, each after the cursor, or a PatchError."""
+def apply_hunks(old, hunks, path, check=None):
+    """The file's new text: `old` with the hunks applied in order, each after the cursor, or a PatchError. `check`,
+    when given, is called during the seeks and may raise (the call's deadline)."""
     lines = old.split("\n")
     if lines and lines[-1] == "":
         lines.pop()
     cursor = 0
     for hunk in hunks:
         if hunk.context is not None:
-            at = _seek(lines, [hunk.context], cursor)
+            at = _seek(lines, [hunk.context], cursor, check=check)
             if at is None:
                 raise _malformed(f"the hunk context '{hunk.context[:80]}' isn't in '{path}'")
             cursor = at + 1
-        at = _seek(lines, hunk.old, cursor, hunk.end_of_file)
+        at = _seek(lines, hunk.old, cursor, hunk.end_of_file, check)
         if at is None:
             raise _malformed(f"a hunk of the update of '{path}' doesn't match the file")
         lines[at:at + len(hunk.old)] = hunk.new

@@ -1,0 +1,15 @@
+{
+  "source": "OpenAI Codex hooks documentation (learn.chatgpt.com/docs/hooks, read 2026-12-19): apply_patch matches PreToolUse as apply_patch (also as Edit and Write), and tool_input.command holds the patch text in Codex's *** Begin Patch format. The tests set cwd to their fixture repository.",
+  "session_id": "0199a1b2-0000-7000-8000-000000000002",
+  "transcript_path": "/home/user/.codex/sessions/2026/12/19/rollout-2.jsonl",
+  "cwd": "/repo",
+  "hook_event_name": "PreToolUse",
+  "model": "gpt-5-codex",
+  "permission_mode": "default",
+  "turn_id": "turn-2",
+  "tool_name": "apply_patch",
+  "tool_use_id": "call_2",
+  "tool_input": {
+    "command": "*** Begin Patch\n*** Delete File: .aiops/0001-csv-export/intent.md\n*** End Patch\n"
+  }
+}

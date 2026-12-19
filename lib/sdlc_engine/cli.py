@@ -535,10 +535,11 @@ def plugin_version():
 
 # Scaffold files that, once they exist, belong to the human: the approval proof, the signer and guard lists, Claude
 # Code settings, code ownership and CI. `--force` never overwrites them when the agent runs it.
-# 0039 R-13: the Codex hook registration and its launcher decide what Codex enforces.
+# 0039 R-13: the Codex hook registration and its launcher decide what Codex enforces; so does Codex's project config,
+# which can turn hooks off (`[features] hooks = false`, round 1, R1-7).
 HUMAN_OWNED_RE = re.compile(
     r"^(\.aiops/config(\.json$|/)|\.claude/|(\.github/|docs/)?CODEOWNERS$|\.github/workflows/|\.gitlab/"
-    r"|\.codex/hooks\.json$|\.codex/sdlc-hook\.sh$)"
+    r"|\.codex/hooks\.json$|\.codex/sdlc-hook\.sh$|\.codex/config\.toml$)"
 )
 
 

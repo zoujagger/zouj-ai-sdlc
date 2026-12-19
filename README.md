@@ -207,8 +207,15 @@ In a repo with `.aiops/`, `bind codex` also installs the guards for Codex:
   pins that trust to each hook's hash: a hook that `sdlc upgrade` or `sdlc repair` changes is skipped until you review
   it again, and `bind`, `upgrade` and `repair` say so. The hooks are a guardrail; CI's approval audit is
   the hard guarantee.
-- **Yours to change.** Both files are human-owned (`defaults/protected-paths`): run by the agent, `bind codex` writes
-  everything else and prints your terminal command for them, and its `unbind codex` is refused.
+- **Yours to change.** Both files are human-owned (`defaults/protected-paths`), and so is `.codex/config.toml`, where
+  `[features] hooks = false` would turn every hook off (bind never writes it): run by the agent, `bind codex` writes
+  everything else and prints your terminal command for the two files, and its `unbind codex` is refused.
+- **Limits.** Codex sets no `CLAUDECODE` equivalent, so the engine can't tell the agent's commands from yours: a script
+  the agent writes can run `sdlc approve` under `solo`, and a phrase typed into a session it starts (`codex exec`)
+  approves. Commands fed to a running shell with `write_stdin` reach no hook, and neither does any tool outside the
+  matcher (Codex's own read tools, if a build has them). The adapter is tested with documentation fixtures from
+  Codex's hooks page; no live Codex CLI runs in CI. CI's approval audit, and under `team` the role member's review,
+  are what hold.
 - **Unbind before downgrading.** An engine older than 0039 can't read the hook entries in install-state, so it
   refuses `unbind codex`: run `sdlc unbind codex` before you move to an older release.
 
