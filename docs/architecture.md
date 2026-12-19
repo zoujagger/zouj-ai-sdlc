@@ -186,9 +186,10 @@ flowchart LR
   place them through the projection engine as `sdlc-<id>`.
 - **Projection mappings** (0037). A mapping with a `bind` list renders the sources for a consumer repo, not for the
   plugin: `claude-project.json` (bound by `claude`) into `.claude/skills/sdlc-<id>/SKILL.md` and
-  `.claude/agents/sdlc-<id>.md`, `agents.json` (bound by `codex` and `opencode`, one rendering, so the files are
-  co-owned) into `.agents/skills/sdlc-<id>/SKILL.md` with neutral wording and no agents. A projection has no plugin
-  root, so `{{sdlc:plugin-root}}/templates/…` becomes a copied asset under `.claude/sdlc-assets/` or
+  `.claude/agents/sdlc-<id>.md`, `agents.json` (bound by `codex`, `opencode` and, since 0038, `gemini`: one
+  rendering, so the files are co-owned; the `GEMINI.md` guidance region says that the skills' `AGENTS.md` means
+  `GEMINI.md` for Gemini CLI) into `.agents/skills/sdlc-<id>/SKILL.md` with neutral wording and no agents. A
+  projection has no plugin root, so `{{sdlc:plugin-root}}/templates/…` becomes a copied asset under `.claude/sdlc-assets/` or
   `.agents/sdlc-assets/`, and `docs/…` the public repository at the release tag. `desired(harness)` returns them as
   `file` projections after the guidance region, so 0035's ledger rules (co-ownership, kept edits, refused unrecorded
   content) apply unchanged. The engine reads the sources from the plugin root's `canonical/`, else from
@@ -569,11 +570,18 @@ in the "Git commands" entry and the entries below it.
     permission prompts, `claude plugin eval`, and the profile typed "as their whole prompt" (`init`, `onboard`), a
     Claude Code mechanic.
   - The agent's `bind` refusal lists every refused path, about 40 lines for `claude`.
-  - `gemini` gets no skill projection until 0038 chooses between `.agents/skills/` and `.gemini/skills/`.
+  - Closed by 0038: `gemini` co-owns the `.agents/skills/` projections (Gemini CLI reads `.agents/skills/` first).
   - A projected file a release no longer wants (a removed skill) stays on disk and recorded, reported `current`;
     `unbind` removes it. Since review round 1, `upgrade` and `repair` add the ones a bound harness lacks.
   - `agents.json` has no invocation control, so the user-only skills (`deploy`, `release`, …) may be started by the
-    codex or opencode agent itself, with no hook to guard them there.
+    codex, gemini or opencode agent itself, with no hook to guard them there.
+- **Left open by 0038** (for a later intent):
+  - Options of an allowed command that run a program aren't read by the contract check (0038 R-6): `git --ext-diff`
+    or a `-c` alias under `git diff*`, a recipe under `make check*`. The contracts are reviewed under CODEOWNERS.
+  - Gemini CLI sub-agents (`.gemini/agents/*.md`) aren't projected: a read-only contract needs `policy.toml` rules
+    (`subagent = "<name>"`) to stay read-only there, and 0038 writes none.
+  - The Claude-specific prose terms in the shared `.agents/` skills ("the Stop hook", "Plan mode", permission
+    prompts, `claude plugin eval`, "as their whole prompt") stay, for 0039–0040.
 - **Left open by 0035** (for a later intent), in the projection engine, none of them a write the ledger checks allow:
   - `sdlc bind` builds install-state from the scaffold (as `repair` and `upgrade` do) when `.aiops/` exists without
     it, and says nothing about it; the new file shows in the diff, with an `"adopted": true` marker that stays.

@@ -164,7 +164,7 @@ about 21 s.
   - **Test first:** this step is integration coverage over S2, S4 and S5, declared as such. Its red evidence is the
     mutants above.
   - Covers: AC-2
-- [ ] **S7**: Docs.
+- [x] **S7**: Docs.
   - **`docs/architecture.md`:**
     - the "Projection mappings" paragraph: `agents.json` is bound by `codex`, `gemini` and `opencode`;
     - "Left open by 0037": the `gemini` entry closed by 0038;
@@ -230,3 +230,4 @@ about 21 s.
 | 2026-12-19 | S5 | The pointer's line break falls after the first sentence, so the two sentences read as two lines. `GeminiPointer::test_agents_template_unchanged` was green before the change: it guards the other sections, and only `test_region_names_agents_md` and `GeminiPointerUpgrade` were red first. The upgrade test renders the old region by patching `asset_resources.read_text` for the template. | A guard can't be red before the change it guards; the wording is the plan's. | S5 commit |
 | 2026-12-19 | S6 | The gemini lifecycle cases (three-owner version bump, modified shared file, repair alone and with codex, guidance-only start, guidance-only with codex bound, unrecorded target, rollback) went into one new class, `GeminiLifecycle`, not into `CoOwnedUpgrade`, `LifecycleOnProjections` and `MissingProjections`. `test_through_bin_sdlc` also binds `gemini` in both subprocess orders. | One class keeps the gemini setup (`as_guidance_only`) in one place; the cases are the plan's. | S6 commit |
 | 2026-12-19 | S6 | None: mutant runs and timing recorded. Mutant 1, `gemini` dropped from `canonical/harnesses/agents.json`'s `bind`: 66 failures and 6 errors across `GeminiBind` (3/3), `test_paired_orders`, `test_co_owner_product` and `GeminiLifecycle` (7/7). Mutant 2, `lifecycle.py` at S2's parent: `LedgerHarnessNames::test_invalid_entry_plans_nothing` fails for both `repair` and `upgrade`. Both restored, never committed. The module runs in 16.5 s (main: 10.7 s; budget about 21 s), so the paired run count stays at 24. | Evidence the plan asks for (S6). | S6 commit |
+| 2026-12-19 | S7 | The README also says Gemini CLI has no user-only skills (beside Codex and OpenCode), and the CHANGELOG puts N-1 to N-3 under a new `[Unreleased]` `### Fixed`. | Both follow from gemini sharing `agents.json`; the LOWs are fixes, not additions. | S7 commit |
