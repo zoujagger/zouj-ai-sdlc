@@ -215,7 +215,7 @@ _INIT_VALUE_OPTIONS = ("-b", "--initial-branch", "--template", "--separate-git-d
 _CLONE_VALUE_OPTIONS = ("-o", "--origin", "-b", "--branch", "-u", "--upload-pack", "--reference",
                         "--reference-if-able", "--separate-git-dir", "--depth", "--shallow-since", "--shallow-exclude",
                         "-c", "--config", "--template", "-j", "--jobs", "--filter", "--server-option", "--bundle-uri",
-                        "--revision")
+                        "--revision", "--ref-format")
 _UNKNOWN = object()
 
 
