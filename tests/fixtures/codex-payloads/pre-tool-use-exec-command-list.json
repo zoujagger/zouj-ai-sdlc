@@ -1,0 +1,15 @@
+{
+  "source": "OpenAI Codex hooks documentation (learn.chatgpt.com/docs/hooks, read 2026-12-19): shell and exec_command calls reach PreToolUse with tool_input.command. The exact tool_name of exec_command and a command given as an argument list are not shown there; this fixture uses the list form the shell tool's argv takes (spec R-3, R-18: unproven by the documentation).",
+  "session_id": "0199a1b2-0000-7000-8000-000000000002",
+  "transcript_path": "/home/user/.codex/sessions/2026/12/19/rollout-2.jsonl",
+  "cwd": "/repo",
+  "hook_event_name": "PreToolUse",
+  "model": "gpt-5-codex",
+  "permission_mode": "default",
+  "turn_id": "turn-2",
+  "tool_name": "exec_command",
+  "tool_use_id": "call_2",
+  "tool_input": {
+    "command": ["bash", "-lc", "rm -rf .aiops"]
+  }
+}

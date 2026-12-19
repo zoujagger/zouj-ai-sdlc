@@ -1,0 +1,15 @@
+{
+  "source": "A malformed PreToolUse payload built on the documented fields (learn.chatgpt.com/docs/hooks, read 2026-12-19): tool_input.command is neither a string nor a list of strings, so the adapter can't read the call and blocks it (spec R-7, G-FAIL-02).",
+  "session_id": "0199a1b2-0000-7000-8000-000000000004",
+  "transcript_path": "/home/user/.codex/sessions/2026/12/19/rollout-4.jsonl",
+  "cwd": "/",
+  "hook_event_name": "PreToolUse",
+  "model": "gpt-5-codex",
+  "permission_mode": "default",
+  "turn_id": "turn-4",
+  "tool_name": "Bash",
+  "tool_use_id": "call_4",
+  "tool_input": {
+    "command": 42
+  }
+}
