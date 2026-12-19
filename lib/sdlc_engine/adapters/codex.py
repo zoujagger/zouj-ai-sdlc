@@ -141,15 +141,20 @@ def _check_deadline():
         raise PatchError("G-FAIL-03", f"the call ran past its {DEADLINE_SECONDS} s deadline")
 
 
-def _unquoted(command):
-    """The command as the shell joins its words: line continuations joined first (bash reads `apply_\\⏎patch` as
-    one word; round 3, R3-1), then quotes and backslashes removed (enough to find a name)."""
-    return command.replace("\\\n", "").replace("'", "").replace('"', "").replace("\\", "")
+def _readings(command):
+    """The command's words as the shell may join them, quotes and backslashes removed (enough to find a name): once
+    with each backslash-newline joined (bash reads `apply_\\⏎patch` as one word; round 3, R3-1), once as written
+    (an escaped backslash, `echo a\\\\⏎`, or one ending a comment, `#x\\⏎`, joins nothing; round 4, R4-1). A check
+    refuses when either reading names its target."""
+    def strip(text):
+        return text.replace("'", "").replace('"', "").replace("\\", "")
+
+    return strip(command.replace("\\\n", "")), strip(command)
 
 
 def _runs_apply_patch(command):
-    """Whether a word of the command, as the shell joins it, can run apply_patch (round 2, R2-4)."""
-    return any(_AP_WORD_RE.fullmatch(w) for w in _WORD_SPLIT_RE.split(_unquoted(command)) if w)
+    """Whether a word of the command, in either reading, can run apply_patch (round 2, R2-4; round 4, R4-1)."""
+    return any(_AP_WORD_RE.fullmatch(w) for unq in _readings(command) for w in _WORD_SPLIT_RE.split(unq) if w)
 
 
 def _pure_search(command):
@@ -174,8 +179,16 @@ def _runs_program(segment):
 
 
 def _worktree_refusal(command):
-    """A reason to refuse a command that sets core.worktree or may (round 1, R1-4; round 2, R2-2), else None."""
-    unq = _unquoted(command)
+    """A reason to refuse a command that sets core.worktree or may (round 1, R1-4; round 2, R2-2; round 4, R4-1),
+    else None."""
+    for unq in _readings(command):
+        why = _worktree_reading(command, unq)
+        if why:
+            return why
+    return None
+
+
+def _worktree_reading(command, unq):
     if _WORKTREE_RE.search(unq):
         return None if _CONFIG_READ_RE.match(command) else "names core.worktree"
     if _GIT_RE.search(unq):
@@ -187,6 +200,84 @@ def _worktree_refusal(command):
             key = word.split("=", 1)[0]
             if _BUILT_RE.search(key) and _KEY_PART_RE.search(key):
                 return f"builds a git config key around core. or worktree ('{word[:80]}')"
+    return None
+
+
+# R4-2: a repository made inside the session repository (not at its root) is the top level of hooks run from inside
+# it, where the agent can write the launcher. `git init`/`init-db`/`clone` in command position are read for their
+# target; one the adapter can't place (after `cd`, with `-C`, `--git-dir`, `--work-tree`, or an expansion) is refused.
+_COMMAND_SPLIT_RE = re.compile(r"[;&|()\n`]|\$\(")
+_WRAPPERS = ("env", "nice", "nohup", "time", "command", "exec", "builtin", "sudo", "timeout", "stdbuf", "ionice",
+             "chrt", "setsid", "xargs", "sh", "bash", "zsh", "dash", "eval")
+_GIT_VALUE_OPTIONS = ("-c", "--namespace", "--super-prefix", "--config-env")
+_INIT_VALUE_OPTIONS = ("-b", "--initial-branch", "--template", "--separate-git-dir", "--object-format",
+                       "--ref-format")
+_CLONE_VALUE_OPTIONS = ("-o", "--origin", "-b", "--branch", "-u", "--upload-pack", "--reference",
+                        "--reference-if-able", "--separate-git-dir", "--depth", "--shallow-since", "--shallow-exclude",
+                        "-c", "--config", "--template", "-j", "--jobs", "--filter", "--server-option", "--bundle-uri",
+                        "--revision")
+_UNKNOWN = object()
+
+
+def _repository_targets(words, moved):
+    """The directories each `git init`/`clone` among the words makes a repository in (relative to the cwd, or
+    _UNKNOWN), for a git word in command position."""
+    targets = []
+    for i, word in enumerate(words):
+        if os.path.basename(word) != "git":
+            continue
+        before = words[:i]
+        if not all(w in _WRAPPERS or w.startswith("-") or "=" in w or w.isdigit() for w in before):
+            continue
+        j, unknown = i + 1, moved
+        while j < len(words) and words[j].startswith("-"):
+            opt = words[j]
+            if opt == "-C" or opt.startswith(("--git-dir", "--work-tree")):
+                unknown = True
+            j += 2 if opt in _GIT_VALUE_OPTIONS or opt == "-C" else 1
+        if j >= len(words) or words[j] not in ("init", "init-db", "clone"):
+            continue
+        sub, values = words[j], _CLONE_VALUE_OPTIONS if words[j] == "clone" else _INIT_VALUE_OPTIONS
+        args, k = [], j + 1
+        while k < len(words):
+            if words[k] == "--":
+                args.extend(words[k + 1:])
+                break
+            if words[k].startswith("-"):
+                k += 2 if words[k] in values else 1
+                continue
+            args.append(words[k])
+            k += 1
+        if sub == "clone":
+            if len(args) >= 2:
+                target = args[1]
+            elif args:
+                name = re.split(r"[/:]", re.sub(r"(?:/\.git)?/*$", "", args[0]))[-1]
+                target = name[:-4] if name.endswith(".git") else name
+            else:
+                target = ""
+        else:
+            target = args[-1] if args else "."
+        if unknown or not target or re.search(r"[$`*?\[{]", target):
+            targets.append(_UNKNOWN)
+        else:
+            targets.append(os.path.expanduser(target))
+    return targets
+
+
+def _nested_repository_refusal(command, cwd, root):
+    """A reason to refuse a `git init` or `git clone` into a subdirectory of the session repository (round 4, R4-2),
+    else None. Its root and directories outside it are allowed."""
+    real_root = os.path.realpath(root)
+    for unq in _readings(command):
+        moved = bool(re.search(r"(?:\A|[\s;&|(])(?:cd|pushd|popd)(?:\s|\Z)", unq))
+        for segment in _COMMAND_SPLIT_RE.split(unq):
+            for target in _repository_targets(segment.split(), moved):
+                if target is _UNKNOWN:
+                    return "runs git init or clone where the guard can't tell the new repository's directory"
+                real = os.path.realpath(os.path.join(cwd, target))
+                if real != real_root and real.startswith(real_root + os.sep):
+                    return f"makes a repository in '{os.path.relpath(real, real_root)}', inside this one"
     return None
 
 
@@ -447,6 +538,13 @@ def _pre_tool_use(data):
                 f"the command {why}: core.worktree would move the work tree the Codex hooks run their launcher "
                 "from, so it is refused.",
                 "leave core.worktree to the human; run git from the work tree it belongs to.",
+            ).message())
+        why = _nested_repository_refusal(command, cwd, root)
+        if why:
+            raise Blocked(_refused(
+                f"the command {why}: a nested repository would be the top level the Codex hooks run their launcher "
+                "from inside it, so it is refused.",
+                "create the repository outside this one, or ask the human to.",
             ).message())
         _judge_shell(command, cwd, root)
         argv = data["tool_input"].get("command")

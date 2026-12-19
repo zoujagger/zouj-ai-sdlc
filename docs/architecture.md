@@ -626,12 +626,13 @@ in the "Git commands" entry and the entries below it.
     brace and no option that runs a program (`--pre`, `--hostname-bin`, `-O`, `--open-files-in-pager`,
     `--ext-diff`, `--textconv`). A path that only contains the name (`cat docs/apply_patch.md`,
     `pytest tests/test_apply_patch.py`) passes. A heredoc body that names it (`cat <<EOF` writing a note about
-    apply_patch) is still refused. A line continuation is joined first (`apply_\⏎patch`, round 3, R3-1), and a long
+    apply_patch) is still refused. The command is read both joined and as written (a line continuation joins `apply_\⏎patch`, round 3, R3-1;
+    an escaped backslash, `echo a\\⏎`, or one ending a comment, `#x\⏎`, joins nothing, round 4, R4-1), and a long
     option counts by any prefix of two letters or more (`--open=`, git grep's own abbreviations; R3-3). Not seen: a name assembled at run time (`a=apply; ${a}_patch`,
     `$(printf 'appl%s' y_patch)`), ANSI-C quoting (`$'\x61pply_patch'`), and a glob that matches the name
     (`/usr/bin/appl?_patch`), as for `sdlc` (the threat model's dynamic-word class).
   - `core.worktree` (round 1, R1-4; round 2, R2-2; round 3, R3-1, R3-2). Two checks. The adapter refuses a shell
-    command whose text, line continuations joined and quotes and backslashes removed, names it (a read,
+    command whose text, read both joined and as written and quotes and backslashes removed, names it (a read,
     `git config [--get] core.worktree`, passes), or whose git config key the shell builds around `core.` or
     `worktree` (`git config core.$x`, `core.$'\x77'orktree`, `core.worktre{e,}`, `"core.$(echo worktree)"`,
     `GIT_CONFIG_KEY_0=core.$k`). That text check can't see every route: a key assembled from words that hold
@@ -643,6 +644,16 @@ in the "Git commands" entry and the entries below it.
     there makes Codex continue a turn the agent can't fix), so a moved top level can run the agent's script at a
     stop. Not seen: what Codex itself does with a moved top level, should it look for `.codex/` there, it would
     load that directory's hooks, which carry no such check.
+  - A repository inside the session repository (round 4, R4-2): hooks Codex runs from a subdirectory find their
+    launcher at that subdirectory's top level, so a repository made there (`git init src`, then a launcher written
+    at `src/.codex/sdlc-hook.sh`, which `protected-paths` doesn't name) would run the agent's launcher, every guard
+    off. The adapter refuses `git init`, `git init-db` and `git clone` (a clone's default directory included) whose
+    directory is inside the session repository but not its root, and one whose directory it can't place (after
+    `cd`, with `-C`, `--git-dir`, `--work-tree`, or a `$`, backquote or glob in it). Not seen: a repository written
+    file by file (`src/.git/HEAD`, `objects/`, `refs/` through apply_patch or the shell), copied (`cp -r`,
+    `tar -x`) or made by another program; a `git` word out of command position that a shell runs later
+    (`bash -c "$c"`); and Codex's own choice of the hooks' directory, which the fixtures can't show. No hook check
+    reads the parent directory, so a session started inside a submodule keeps working.
   - Found in round 3, outside 0039 (also on main, Claude Code included): `git init --template=<t>` copies the
     template's `hooks/` into `.git/hooks/`, which the `.git/` write guard (G-TOOL-03) reads as no write; the next
     git command the human runs runs them.
