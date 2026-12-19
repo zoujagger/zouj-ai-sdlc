@@ -1,11 +1,15 @@
 ---
 id: 0039
 title: Full native support for OpenAI Codex (hooks and config)
-status: Draft
+status: Approved
 owner: zoujagger
 initiator: zoujagger
 source: User request after 0038 merged (PR #61, 4c3f207); multi-harness roadmap 0035–0040; Codex documentation read 2026-12-19
 created: 2026-12-19
+approved-by: zoujagger <ulrichjagger@gmail.com>
+approved-at: 2026-12-19T12:54:32Z
+approved-via: cli
+approved-sha256: 7038a7266e68bad42b96d03603003e79e637caa43b429eb9dc4cb7d859c1a5e3
 ---
 
 # Intent: Full native support for OpenAI Codex (hooks and config)
