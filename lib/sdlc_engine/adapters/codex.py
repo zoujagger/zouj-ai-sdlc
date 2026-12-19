@@ -302,6 +302,14 @@ def _pre_tool_use(data):
         text = _patch_text(data)
         _judge_patch(text, data["cwd"], _root(data["cwd"]))
         return
+    if tool.startswith("mcp__"):  # Claude Code's `mcp__.*deploy.*` matcher runs guard-deploy; its rule allows the rest
+        root = _root(data["cwd"])
+        claude = {"tool_name": tool, "tool_input": data.get("tool_input"), "cwd": data["cwd"],
+                  "hook_event_name": "PreToolUse"}
+        d = _core("deploy", claude, _env(root, data["cwd"]))
+        if not d.allowed:
+            raise Blocked(d.message())
+        return
     raise Blocked(_refused(
         f"the Codex tool '{tool}' isn't one the guards can judge, so it fails closed.",
         "tell the human; `.codex/hooks.json` sends only shell, apply_patch and MCP tools to the guards.",
@@ -341,12 +349,72 @@ def _guard_main():
     return 0, ""
 
 
+def _prompt_main():
+    """(stdout, stderr) of user-prompt-submit: an `Intent|Spec|Plan Approved [NNNN]` typed as the whole prompt is
+    approved by cli_hooks.hook_prompt's approval branch (approvals.approve, via="prompt"); its message is shown to the
+    human as systemMessage too. `/zouj-ai-sdlc:setup` and every other prompt pass untouched, as does an error: it
+    approves nothing and never blocks the prompt (spec R-6, R-7)."""
+    try:
+        from .. import cli, cli_hooks
+
+        data = _parse(_read())
+        prompt = data.get("prompt")
+        if not isinstance(prompt, str) or not cli.APPROVE_RE.match(prompt):
+            return "", ""
+        cwd = _string(data, "cwd")
+        if not os.path.isabs(cwd) or not os.path.isdir(cwd):
+            raise PayloadError(f"cwd {cwd!r} is not an existing absolute directory")
+        root = _root(cwd)
+        os.environ["CLAUDE_PROJECT_DIR"] = root
+        os.chdir(root)
+        saved = sys.stdout
+        try:
+            sys.stdout = io.StringIO()
+            cli_hooks.hook_prompt({"prompt": prompt, "cwd": cwd})
+            out = sys.stdout.getvalue()
+        finally:
+            sys.stdout = saved
+        if not out.strip():
+            return "", ""
+        response = json.loads(out)
+        response["systemMessage"] = response["hookSpecificOutput"]["additionalContext"]
+        return json.dumps(response), ""
+    except Exception as e:  # noqa: BLE001 - an approval that fails approves nothing; the prompt goes on
+        return "", f"zouj-ai-sdlc user-prompt-submit hook error: {e}; nothing was approved.\n"
 
 
+def _stop_main():
+    """(status, message) of stop: stop-verify as Claude Code runs it (claude_code._inner_main), from the project root
+    found from the payload's cwd. A second consecutive stop (`stop_hook_active`) passes before anything else."""
+    try:
+        raw = _read()
+        if cc._second_stop(raw):
+            return 0, ""
+        try:
+            data = json.loads(raw)
+        except (ValueError, RecursionError):
+            data = None
+        cwd = data.get("cwd") if isinstance(data, dict) else None
+        if isinstance(cwd, str) and os.path.isabs(cwd):
+            os.chdir(_root(cwd))
+        return cc._inner("stop-verify", os.environ)
+    except Exception as e:  # noqa: BLE001 - a crash blocks once, with the reason
+        return 2, cc._inner_failed(e, "stop-verify").message()
 
 
 def main(argv):
     event = argv[0] if argv else ""
+    if event == "user-prompt-submit":
+        out, err = _prompt_main()
+        if out:
+            print(out)
+        if err:
+            cc._emit(err)
+        return 0
+    if event == "stop":
+        status, message = _stop_main()
+        cc._emit_bytes(message)
+        return status
     if event == "pre-tool-use":
         from . import blocking_capable
 

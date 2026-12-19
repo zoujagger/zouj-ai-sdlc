@@ -1,0 +1,11 @@
+{
+  "source": "OpenAI Codex hooks documentation (learn.chatgpt.com/docs/hooks, read 2026-12-19): the common input fields and UserPromptSubmit's turn_id and prompt; additionalContext and systemMessage in the output. The tests set prompt and cwd.",
+  "session_id": "0199a1b2-0000-7000-8000-000000000005",
+  "transcript_path": "/home/user/.codex/sessions/2026/12/19/rollout-5.jsonl",
+  "cwd": "/repo",
+  "hook_event_name": "UserPromptSubmit",
+  "model": "gpt-5-codex",
+  "permission_mode": "default",
+  "turn_id": "turn-5",
+  "prompt": "Plan Approved 0001"
+}

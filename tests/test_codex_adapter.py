@@ -12,9 +12,14 @@ import subprocess
 import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
 from unittest import mock
 
-from helpers import ROOT
+import re
+import shutil
+import tempfile
+
+from helpers import INTENT, PLAN, ROOT, SPEC, RepoCase, git
 
 import guard_corpus
 
@@ -242,6 +247,137 @@ class FailClosed(unittest.TestCase):
                            text=True, cwd=self.fx.root, env=codex_env(self.fx), timeout=20)
         self.assertEqual(r.returncode, 1, r.stderr)  # faulthandler's exit; its trace goes to the gate's own stderr
 
+
+
+class Mcp(unittest.TestCase):
+    def test_corpus_mcp_entries(self):
+        entries = [e for e in json.loads(guard_corpus.FIXTURE.read_text())
+                   if str((e.get("payload") or {}).get("tool_name", "")).startswith("mcp__")]
+        self.assertGreaterEqual(len(entries), 18)
+        for entry in entries:
+            with self.subTest(id=entry["id"]):
+                fx = guard_corpus.Fixture(entry["setup"], None, entry.get("files"))
+                try:
+                    claude = run_claude(fx, "mcp", entry["payload"])
+                    rc, err, _ = run_codex(fx, "pre-tool-use", {**entry["payload"], "cwd": "{root}",
+                                                                "hook_event_name": "PreToolUse"})
+                    self.assertEqual((rc, err), claude)
+                    self.assertEqual(rc, entry["rc"])
+                finally:
+                    fx.close()
+
+    def test_other_mcp_tools_allowed(self):
+        fx = guard_corpus.Fixture("init")
+        try:
+            data = {"hook_event_name": "PreToolUse", "cwd": "{root}", "tool_name": "mcp__fs__read_file",
+                    "tool_input": {"path": "README.md"}}
+            self.assertEqual(run_codex(fx, "pre-tool-use", data)[:2], (0, ""))
+        finally:
+            fx.close()
+
+
+class Prompt(RepoCase):
+    def to_plan(self, root=None):
+        self.write("intent", INTENT)
+        self.approve("intent")
+        self.write("spec", SPEC)
+        self.approve("spec")
+        self.write("plan", PLAN)
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "draft plan")
+
+    def codex(self, prompt, root, run_in=None):
+        data = payload("user-prompt-submit.json")
+        data.update(prompt=prompt, cwd=str(root))
+        r = subprocess.run([sys.executable, "-I", "-c", CODEX, str(LIB), "user-prompt-submit"], input=json.dumps(data),
+                           capture_output=True, text=True, cwd=run_in or root, env=self.env, timeout=60)
+        return r.returncode, r.stdout, r.stderr
+
+    @staticmethod
+    def masked(text, root):
+        return re.sub(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", "<time>", text.replace(str(root), "<root>"))
+
+    def test_approval_as_claude_code(self):
+        self.to_plan()
+        twin = Path(tempfile.mkdtemp(prefix="codex-twin-"))
+        self.addCleanup(shutil.rmtree, twin, True)
+        shutil.copytree(self.root, twin / "repo", symlinks=True)
+        twin = twin / "repo"
+        claude = self.hook("prompt", {"prompt": "Plan Approved 0001", "cwd": str(self.root),
+                                      "hook_event_name": "UserPromptSubmit"},
+                           env={"CLAUDE_PROJECT_DIR": str(self.root)})
+        rc, out, err = self.codex("Plan Approved 0001", twin)
+        self.assertEqual((rc, claude.returncode), (0, 0), err)
+        got = json.loads(out)
+        want = json.loads(claude.stdout)
+        self.assertEqual(self.masked(got["hookSpecificOutput"]["additionalContext"], twin),
+                         self.masked(want["hookSpecificOutput"]["additionalContext"], self.root))
+        self.assertEqual(got["hookSpecificOutput"]["hookEventName"], "UserPromptSubmit")
+        self.assertEqual(got["systemMessage"], got["hookSpecificOutput"]["additionalContext"])
+        self.assertIn("gate OPENED", got["systemMessage"])
+        for repo in (self.root, twin):
+            self.assertEqual(git(repo, "show", "--name-only", "--format=", "HEAD").split(),
+                             [".aiops/0001-csv-export/plan.md"])
+        show = "--format=%an <%ae>%n%B"
+        self.assertEqual(self.masked(git(twin, "show", "-s", show, "HEAD"), twin),
+                         self.masked(git(self.root, "show", "-s", show, "HEAD"), self.root))
+        self.assertIn("AIOps-Approval: plan 0001 sha256=", git(twin, "show", "-s", "--format=%B", "HEAD"))
+        self.assertEqual(self.masked((twin / ".aiops/0001-csv-export/plan.md").read_text(), twin),
+                         self.masked((self.d / "plan.md").read_text(), self.root))
+        self.assertIn("approved-via: prompt", (twin / ".aiops/0001-csv-export/plan.md").read_text())
+
+    def test_other_prompts_do_nothing(self):
+        self.to_plan()
+        head = git(self.root, "rev-parse", "HEAD")
+        for prompt in ("hello", "Plan Approved 0001 please", "/zouj-ai-sdlc:setup solo", "/zouj-ai-sdlc:setup team"):
+            with self.subTest(prompt=prompt):
+                self.assertEqual(self.codex(prompt, self.root), (0, "", ""))
+        self.assertEqual(git(self.root, "rev-parse", "HEAD"), head)
+        self.assertEqual(git(self.root, "status", "--porcelain"), "")
+
+    def test_no_aiops_does_nothing(self):
+        bare = Path(tempfile.mkdtemp(prefix="codex-bare-"))
+        self.addCleanup(shutil.rmtree, bare, True)
+        git(bare, "init", "-q", "-b", "main")
+        for prompt in ("/zouj-ai-sdlc:setup solo", "Plan Approved 0001"):
+            with self.subTest(prompt=prompt):
+                self.assertEqual(self.codex(prompt, bare)[:2], (0, ""))
+        self.assertEqual(sorted(p.name for p in bare.iterdir()), [".git"])
+
+    def test_error_approves_nothing(self):
+        rc, out, err = self.codex("Plan Approved 0001", self.root / "missing", run_in=self.root)
+        self.assertEqual((rc, out), (0, ""))
+        self.assertIn("zouj-ai-sdlc", err)
+
+
+class Stop(RepoCase):
+    def stop(self, active=False, code=None):
+        data = payload("stop.json")
+        data.update(cwd=str(self.root / "src"), stop_hook_active=active)
+        argv = [sys.executable, "-I", "-c", code or CODEX, str(LIB), "stop"]
+        return subprocess.run(argv, input=json.dumps(data), capture_output=True, text=True, cwd=self.root / "src",
+                              env=self.env, timeout=120)
+
+    def test_failing_check_blocks(self):
+        (self.root / "Makefile").write_text("check:\n\t@echo checking; false\n")
+        r = self.stop()
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("G-STOP-01", r.stderr)
+        (self.root / "Makefile").write_text("check:\n\t@true\n")
+        self.assertEqual(self.stop().returncode, 0)
+
+    def test_broken_engine_blocks_once(self):
+        code = ("import sys; sys.path.insert(0, sys.argv[1])\n"
+                "from sdlc_engine import inner_loop\n"
+                "def boom(*a, **k):\n    raise RuntimeError('boom')\n"
+                "inner_loop.stop_verify = boom\n"
+                "from sdlc_engine.adapters.codex import main\n"
+                "sys.exit(main(sys.argv[2:]))")
+        r = self.stop(code=code)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("G-FAIL-05", r.stderr)
+        r = self.stop(active=True, code=code)
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
 
 
 if __name__ == "__main__":
