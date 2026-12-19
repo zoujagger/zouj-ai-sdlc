@@ -36,7 +36,7 @@ Run time baseline: `tests/test_projection_integration.py` takes 10.7 s on main (
 about 21 s.
 
 ## Steps
-- [ ] **S1**: N-1, refuse first-word wildcards and widen the interpreter list (R-6).
+- [x] **S1**: N-1, refuse first-word wildcards and widen the interpreter list (R-6).
   - **`canonical._runs_anything`**, for every scope but `implementer`, returns True for:
     - a first word containing `*`;
     - any word containing `-exec`, `-execdir`, `-ok` or `-okdir`, or that matches one of them as a glob
@@ -224,3 +224,4 @@ about 21 s.
 ## Deviation log
 | Date | Step | Deviation from plan | Reason | Commit |
 |---|---|---|---|---|
+| 2026-12-19 | S1 | The glob test for the `-exec` family skips a word made only of `*`. | A bare `*` matches every glob, so `ls *`, `sdlc *` and `gh pr diff *` in the shipped contracts were refused. Outside `find` such a word names no option, and under `find` the rule for a `find` with a wildcard refuses it. | S1 commit |

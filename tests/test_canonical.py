@@ -790,6 +790,52 @@ class Residual0036(unittest.TestCase):
         self.assertEqual(problems(ROOT), [])
 
 
+class Residual0037(unittest.TestCase):
+    """0038 S1: 0037 review round 2, N-1 (spec R-6): a wildcard in the command word, the `find -exec` family as a
+    glob, a `find` with any wildcard and more interpreters are refused for every scope but `implementer`."""
+
+    SCOPES = (("read-only", '["read"]'), ("artifact-writer", '["read", "write"]'),
+              ("docs-writer", '["read", "write"]'), ("test-writer", '["read", "write"]'))
+
+    def setUp(self):
+        self.t = Tree(self)
+        self.t.mapping(MAPPING)
+        self.t.skill("other")
+
+    def reasons(self):
+        return " | ".join(str(p) for p in problems(self.t.root))
+
+    def refused_but_implementer(self, pats):
+        for scope, caps in self.SCOPES:
+            for pat in pats:
+                with self.subTest(scope=scope, pat=pat):
+                    self.t.agent("code-reviewer", scope=scope, capabilities=caps, commands=json.dumps([pat]))
+                    self.assertIn("runs any command", self.reasons())
+        for pat in pats:
+            with self.subTest(scope="implementer", pat=pat):
+                self.t.agent("code-reviewer", scope="implementer", capabilities='["read", "write", "edit"]',
+                             commands=json.dumps([pat]))
+                self.assertEqual(problems(self.t.root), [])
+
+    def test_first_word_wildcards(self):
+        self.refused_but_implementer(["sh*", "bash*", "python3*", "env*", "sudo*", "/bin/sh*", "s*", "*sh *", "* x"])
+
+    def test_exec_family_and_find(self):
+        self.refused_but_implementer(["find *-exec *", "find . -ex* sh", "find *", "find . -name x*",
+                                      "git log -o*"])
+        self.t.agent("code-reviewer", commands='["git log*", "git diff*", "ls *"]')
+        self.assertEqual(problems(self.t.root), [])
+
+    def test_more_interpreters(self):
+        self.refused_but_implementer(["py *", "pythonw *", "ipython *", "awk *", "gawk *", "mawk *", "nawk *",
+                                      "Rscript *", "julia *"])
+        self.t.agent("code-reviewer", commands='["python3 scripts/check-bands.py*", "make check*"]')
+        self.assertEqual(problems(self.t.root), [])
+
+    def test_real_tree_still_validates(self):
+        self.assertEqual(problems(ROOT), [])
+
+
 class Residual0036Script(Script):
     """R-12: a symlink under skills/ or agents/ is a stray, whatever it points at; --write never deletes it."""
 
