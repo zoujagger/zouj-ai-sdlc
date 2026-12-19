@@ -189,8 +189,9 @@ flowchart LR
   `.claude/agents/sdlc-<id>.md`, `agents.json` (bound by `codex`, `opencode` and, since 0038, `gemini`: one
   rendering, so the files are co-owned; the `GEMINI.md` guidance region says that the skills' `AGENTS.md` means
   `GEMINI.md` for Gemini CLI) into `.agents/skills/sdlc-<id>/SKILL.md` with neutral wording and no agents. A
-  projection has no plugin root, so `{{sdlc:plugin-root}}/templates/…` becomes a copied asset under `.claude/sdlc-assets/` or
-  `.agents/sdlc-assets/`, and `docs/…` the public repository at the release tag. `desired(harness)` returns them as
+  projection has no plugin root, so `{{sdlc:plugin-root}}/templates/…` becomes a copied asset under
+  `.claude/sdlc-assets/` or `.agents/sdlc-assets/`, and `docs/…` the public repository at the release tag.
+  `desired(harness)` returns them as
   `file` projections after the guidance region, so 0035's ledger rules (co-ownership, kept edits, refused unrecorded
   content) apply unchanged. The engine reads the sources from the plugin root's `canonical/`, else from
   `lib/sdlc_engine/resources/canonical/`, a byte copy `make canonical` keeps and a test pins; at run time a contract

@@ -500,7 +500,8 @@ class Boundaries(unittest.TestCase):
             self.skipTest("not a git checkout with main")
         paths = ["lib/sdlc_engine/core", "lib/sdlc_engine/guards", "lib/sdlc_engine/adapters", "hooks",
                  "tests/fixtures/guard-corpus.json", "defaults/protected-paths", "lib/sdlc_engine/resources",
-                 ":(exclude)lib/sdlc_engine/resources/canonical"]  # 0037 R-1: the one allowed addition
+                 ":(exclude)lib/sdlc_engine/resources/canonical",  # 0037 R-1: the one allowed addition
+                 ":(exclude)lib/sdlc_engine/resources/templates/bindings/gemini.md"]  # 0038 R-3 (amended intent)
         out = subprocess.run(["git", "-C", str(ROOT), "diff", "--name-only", "main", "--", *paths],
                              capture_output=True, text=True, check=True).stdout
         self.assertEqual(out, "")
@@ -520,7 +521,9 @@ class Boundaries(unittest.TestCase):
         self.assertIn("0037 —", docs["CHANGELOG.md"])
 
     def test_resources_only_canonical_added(self):
-        """0037 R-1: under resources/, the branch only adds files in canonical/."""
+        """0037 R-1: under resources/, the branch only adds files in canonical/. 0038 (its amended intent): a file in
+        canonical/ may also change (the byte copy of a changed canonical/, which the parity test pins), and so may
+        templates/bindings/gemini.md (R-3); nothing is deleted, and nothing else changes."""
         import subprocess
 
         r = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--verify", "-q", "main"], capture_output=True)
@@ -528,8 +531,11 @@ class Boundaries(unittest.TestCase):
             self.skipTest("not a git checkout with main")
         rows = subprocess.run(["git", "-C", str(ROOT), "diff", "--name-status", "--no-renames", "main...HEAD", "--",
                                "lib/sdlc_engine/resources"], capture_output=True, text=True, check=True).stdout
+        gemini = "lib/sdlc_engine/resources/templates/bindings/gemini.md"
         bad = [ln for ln in rows.splitlines()
-               if not (ln.startswith("A\t") and ln.split("\t", 1)[1].startswith("lib/sdlc_engine/resources/canonical/"))]
+               if not ((ln[:2] in ("A\t", "M\t")
+                        and ln.split("\t", 1)[1].startswith("lib/sdlc_engine/resources/canonical/"))
+                       or ln == "M\t" + gemini)]
         self.assertEqual(bad, [])
 
     def test_hook_cold_start_skips_renderer(self):
