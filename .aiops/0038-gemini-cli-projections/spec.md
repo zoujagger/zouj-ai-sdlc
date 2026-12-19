@@ -1,10 +1,14 @@
 ---
 id: 0038
 title: Gemini CLI projections and residual 0037 LOW follow-ups
-status: Draft
+status: Approved
 risk: low              # low | medium | high (high: involve the tech lead before approving)
 intent: ./intent.md
 created: 2026-12-19
+approved-by: zoujagger <ulrichjagger@gmail.com>
+approved-at: 2026-12-19T10:33:02Z
+approved-via: cli
+approved-sha256: d1f0232d663c862cb440f4923845ba7483d336f90eb7643aa9a08bf1f93867ec
 ---
 
 # Spec: Gemini CLI projections and residual 0037 LOW follow-ups
