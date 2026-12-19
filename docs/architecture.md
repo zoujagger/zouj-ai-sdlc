@@ -583,6 +583,15 @@ in the "Git commands" entry and the entries below it.
     (`subagent = "<name>"`) to stay read-only there, and 0038 writes none.
   - The Claude-specific prose terms in the shared `.agents/` skills ("the Stop hook", "Plan mode", permission
     prompts, `claude plugin eval`, "as their whole prompt") stay, for 0039–0040.
+  - The contract check is a deny list (0038 review round 1, R1-1, also on main): for a non-implementer scope it still
+    accepts runners and interpreters it doesn't list, such as `npx *`, `uv run *`, `nodejs *`, `pypy3 *`, `ssh *`,
+    `fd -x *` and `gfind *`. Next: an allow-list of command words for non-implementers, or at least those names.
+  - `validate_entry` accepts a hand-written `file` or `symlink` entry with empty owner records, or a control
+    character in its path (0038 review round 1, R1-2, from 0035), so such an entry in `install-state.json` still
+    names a harness for `upgrade` and `repair` to project for (a forged `symlink` entry for `claude` made
+    `repair --yes` write 69 files). The agent can't write that file (protected, CODEOWNERS). Next: require `sha256`
+    and `version` on file and symlink owners and refuse control characters, or read harness names only from
+    guidance-region entries.
 - **Left open by 0035** (for a later intent), in the projection engine, none of them a write the ledger checks allow:
   - `sdlc bind` builds install-state from the scaffold (as `repair` and `upgrade` do) when `.aiops/` exists without
     it, and says nothing about it; the new file shows in the diff, with an `"adopted": true` marker that stays.
