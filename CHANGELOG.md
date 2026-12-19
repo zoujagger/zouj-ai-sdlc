@@ -6,6 +6,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 ## [Unreleased]
 
 ### Added
+- **0038 — Gemini CLI projections.** `bind gemini` now also writes, or co-owns, the `.agents/skills/sdlc-<id>/SKILL.md`
+  files and `.agents/sdlc-assets/` templates that `codex` and `opencode` get (one rendering, three owners; Gemini CLI
+  reads `.agents/skills/` natively). No agent files: Gemini sub-agents would need `policy.toml` rules. The `GEMINI.md`
+  guidance region gains one line: the skills' `AGENTS.md` means `GEMINI.md` for Gemini CLI, so a region bound
+  earlier is `stale` until `upgrade`. `upgrade` and `repair` add the files where `gemini` was bound with guidance
+  only. The `claude`, `codex` and `opencode` projections are byte-identical to before.
 - **0037 — First harness projections from canonical sources.** `sdlc bind` now also projects the canonical skills
   and agents as copied files, recorded in the install-state ledger:
   - `bind claude` writes `.claude/skills/sdlc-<id>/SKILL.md` (25), `.claude/agents/sdlc-<id>.md` (12) and the four
@@ -52,6 +58,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
   the target's ledger entry; a 0.6.0 ledger's owner-level copies are still read and moved on the next write.
 - Run by the agent, `bind` and `unbind` now follow the same write check as `upgrade` and `repair`: in a read-only
   state (1–3), or for a human-owned or protected target, they refuse and print the human's terminal command.
+
+### Fixed
+- **0038 — 0037's residual LOWs.**
+  - A role contract's command pattern with a wildcard in its command word (`sh*`, `python3*`, `sudo*`), a `find`
+    with a wildcard (`find *` also matches `find . -exec …`), a word that can match `-exec`/`-ok` as a glob, or led by
+    `py`, `pythonw`, `ipython`, `awk` (and `gawk`, `mawk`, `nawk`), `Rscript` or `julia`, is refused for every scope
+    but `implementer`.
+  - `upgrade` and `repair` read the harnesses to project for only from install-state entries that pass the ledger
+    checks, so an invalid entry adds no file.
+  - Tests now pin the refusal of a shared-file replace when a co-owner wants other bytes or the owners' recorded
+    hashes differ.
 
 ## [0.6.0] - 2026-12-17
 

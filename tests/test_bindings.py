@@ -254,3 +254,28 @@ class BindingCLI(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GeminiPointer(unittest.TestCase):
+    """0038 S5 (spec R-3): the GEMINI.md guidance region says that the shared .agents/ skills' `AGENTS.md` means
+    `GEMINI.md` for Gemini CLI; the other harnesses' sections don't carry it."""
+
+    POINTER = "For Gemini CLI, that file is this one, `GEMINI.md`."
+
+    def test_region_names_agents_md(self):
+        from sdlc_engine import bindings
+
+        _profile, section = bindings._profile_section("gemini")
+        self.assertIn(".agents/skills/sdlc-*/", section)
+        self.assertIn("`AGENTS.md`", section)
+        self.assertIn(self.POINTER, section)
+        self.assertLess(section.index(self.POINTER), section.index("Enforcement is advisory only."))
+
+    def test_agents_template_unchanged(self):
+        from sdlc_engine import bindings
+
+        for harness in ("claude", "codex", "opencode"):
+            with self.subTest(harness):
+                _profile, section = bindings._profile_section(harness)
+                self.assertNotIn("GEMINI.md", section)
+                self.assertNotIn(".agents/skills/", section)

@@ -989,6 +989,85 @@ class SharedTargets(TmpRoot):
                 self.assertEqual(rows[("x/y/c.toml", "codex")], "modified")
 
 
+class SharedReplaceRefused(TmpRoot):
+    """0038 S3: 0037 review round 2, N-3 (spec R-8). A file codex and opencode co-own is replaced only when every
+    owner still has what it recorded and every co-owner wants the new bytes; otherwise refused, nothing written."""
+
+    FILE = ".agents/skills/sdlc-intent/SKILL.md"
+
+    def spec(self, harness, content):
+        from sdlc_engine import projections as P
+
+        return P.Projection(harness, "file", self.FILE, content=content)
+
+    def shared(self):
+        return self.apply(self.spec("codex", b"v1\n"), self.spec("opencode", b"v1\n"))
+
+    def refused(self, ledger):
+        import copy
+
+        from sdlc_engine import projections as P
+
+        before, saves = copy.deepcopy(ledger), len(self.saves)
+        self.assertRefused(lambda: P.plan(self.root, [self.spec("codex", b"v2\n")], ledger),
+                           "shared with opencode", "want different content")
+        self.assertEqual(ledger, before)
+        self.assertEqual(len(self.saves), saves)
+        self.assertEqual((self.root / self.FILE).read_bytes(), b"v1\n")
+
+    def test_co_owner_wants_other_bytes(self):
+        from unittest import mock
+
+        from sdlc_engine import projections as P
+
+        ledger = self.shared()
+        with mock.patch.object(P, "_wants", return_value=b"other\n"):
+            self.refused(ledger)
+        with mock.patch.object(P, "_wants", return_value=b"v2\n"):  # the control: the same bytes move both
+            self.apply(self.spec("codex", b"v2\n"), ledger=ledger)
+        self.assertEqual((self.root / self.FILE).read_bytes(), b"v2\n")
+        self.assertEqual(sorted(ledger[self.FILE]["owners"]), ["codex", "opencode"])
+
+    def test_owner_shas_differ(self):
+        from unittest import mock
+
+        from sdlc_engine import projections as P
+
+        ledger = self.shared()
+        ledger[self.FILE]["owners"]["opencode"]["sha256"] = hashlib.sha256(b"older\n").hexdigest()
+        with mock.patch.object(P, "_wants", return_value=b"v2\n"):
+            self.refused(ledger)
+
+
+class GeminiProjections(unittest.TestCase):
+    """0038 S4 (R-1, R-2): gemini wants exactly codex's .agents/ files, and the bind list can't change any bytes."""
+
+    def files(self, harness):
+        from sdlc_engine import projections as P
+
+        return {s.path: s.content for s in P.desired(harness) if s.kind == "file"}
+
+    def test_desired_gemini_equals_codex_files(self):
+        gemini = self.files("gemini")
+        self.assertEqual(gemini, self.files("codex"))
+        self.assertEqual(len(gemini), 28)
+        self.assertEqual(sum(p.startswith(".agents/skills/") for p in gemini), 25)
+        self.assertEqual(sum(p.startswith(".agents/sdlc-assets/") for p in gemini), 3)
+        self.assertFalse([p for p in gemini if p.startswith(".gemini/") or "/agents/" in p])
+
+    def test_bind_order_irrelevant_to_bytes(self):
+        from sdlc_engine import canonical
+        from sdlc_engine import projections as P
+
+        base = canonical.packaged()
+        mapping = canonical.load_mapping(harness="agents", base=base)
+        self.assertEqual(mapping["bind"], ["codex", "gemini", "opencode"])
+        rendered = canonical.render_projection(mapping, base, P._version())
+        for bind in (["codex", "opencode"], ["opencode"], ["gemini"]):
+            with self.subTest(bind):
+                self.assertEqual(canonical.render_projection({**mapping, "bind": bind}, base, P._version()), rendered)
+
+
 class SharedTargetsRound2(TmpRoot):
     """0036 review round 1: R3-1 (disjoint JSON parents) and R3-2 (a user-edited TOML separator)."""
 
@@ -1144,7 +1223,7 @@ class HarnessProjections(RepoCase):
         want = {"claude": (25 + 12 + 4, (".claude/agents", ".claude/sdlc-assets", ".claude/skills")),
                 "codex": (25 + 3, (".agents/sdlc-assets", ".agents/skills")),
                 "opencode": (25 + 3, (".agents/sdlc-assets", ".agents/skills")),
-                "gemini": (0, ())}
+                "gemini": (25 + 3, (".agents/sdlc-assets", ".agents/skills"))}  # 0038 R-2: was (0, ()) in 0037
         for harness, (count, tops) in want.items():
             with self.subTest(harness):
                 start = time.monotonic()

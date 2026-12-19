@@ -2,6 +2,7 @@
   "harness": "agents",
   "bind": [
     "codex",
+    "gemini",
     "opencode"
   ],
   "adapter_skills": [

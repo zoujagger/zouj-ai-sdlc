@@ -347,14 +347,21 @@ def classify(root, st):
     return dict(sorted(out.items()))
 
 
-def _desired_projections(ledger):
-    """The running plugin's projections for every harness the ledger records (a harness it doesn't know is skipped)."""
+def _desired_projections(root, ledger):
+    """The running plugin's projections for every harness the ledger records (a harness it doesn't know is skipped).
+    Harness names come only from entries validate_entry accepts (0038 R-7, 0037 review round 2, N-2): an entry the
+    engine would never have written is reported by status and refused by unbind, and adds no projection."""
     from . import projections
 
-    owners = [e.get("owners") for e in ledger.values() if isinstance(e, dict)]  # a malformed entry: status says so
-    harnesses = sorted({h for o in owners if isinstance(o, dict) for h in o})
+    harnesses = set()
+    for path, entry in ledger.items():
+        try:
+            projections.validate_entry(root, path, entry)
+        except projections.ProjectionRefused:
+            continue
+        harnesses.update(entry["owners"])
     out = []
-    for harness in harnesses:
+    for harness in sorted(harnesses):
         try:
             out.extend(projections.desired(harness))
         except ValueError:
@@ -368,7 +375,7 @@ def classify_projections(root, st):
     from . import projections
 
     ledger = (st or {}).get("projections") or {}
-    return projections.status(root, ledger, _desired_projections(ledger))
+    return projections.status(root, ledger, _desired_projections(root, ledger))
 
 
 def plan_projections(root, st, agent, statuses):
@@ -380,7 +387,7 @@ def plan_projections(root, st, agent, statuses):
     from . import projections
 
     ledger = st.setdefault("projections", {})
-    wanted = _desired_projections(ledger)
+    wanted = _desired_projections(root, ledger)
     want = {(s.path, s.harness): s for s in wanted}
     specs, human, kept, unplaced = [], [], [], []
 
@@ -462,7 +469,7 @@ def cmd_list_installed(root, args):
 
     preview = json.loads(json.dumps(st.get("projections") or {}))
     adopted = projections.adopt_regions(root, preview)  # a preview only: nothing is written
-    proj = projections.status(root, preview, _desired_projections(preview))
+    proj = projections.status(root, preview, _desired_projections(root, preview))
     if proj:
         out("Projections (engine-managed content in files you may also edit; ADR 0008):")
         for path, kind, harness, status in proj:

@@ -43,6 +43,6 @@
     "commands-wide": "implementer scope only: a pattern of only `*` and spaces, holding a `find` action that runs a command (-exec, -execdir, -ok, -okdir), led by a runner or wrapper (env, xargs, sudo, nohup, timeout, …), or led by an interpreter (compared by its basename without a version suffix: /usr/bin/python3.12 is python) whose next word isn't a repository script path (a/b, no leading `-` or `/`, no `..`)",
     "commands-colon": "no `: ` in any pattern"
   },
-  "interpreters": ["bash", "sh", "zsh", "dash", "ksh", "mksh", "fish", "csh", "tcsh", "pwsh", "powershell", "python", "node", "deno", "bun", "perl", "ruby", "php", "lua", "tclsh", "osascript", "env", "xargs"],
+  "interpreters": ["bash", "sh", "zsh", "dash", "ksh", "mksh", "fish", "csh", "tcsh", "pwsh", "powershell", "python", "node", "deno", "bun", "perl", "ruby", "php", "lua", "tclsh", "osascript", "py", "pythonw", "ipython", "awk", "gawk", "mawk", "nawk", "rscript", "julia", "env", "xargs"],
   "runners": ["env", "xargs", "sudo", "doas", "su", "runuser", "nohup", "timeout", "nice", "ionice", "chrt", "taskset", "setsid", "stdbuf", "unbuffer", "time", "exec", "command", "builtin", "eval", "watch", "parallel", "script", "busybox", "strace"]
 }

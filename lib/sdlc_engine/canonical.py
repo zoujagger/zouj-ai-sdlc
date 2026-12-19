@@ -6,6 +6,7 @@ from them by `scripts/canonical.py` (`make canonical`). Development-time only: n
 this module. Stdlib only, Python >= 3.9.
 """
 
+import fnmatch
 import json
 import re
 from dataclasses import dataclass, field
@@ -322,15 +323,31 @@ def _runs_anything(pat, heads, schema):
     words = pat.split()
     if not pat.replace("*", "").strip():
         return True
-    if any(w in ("-exec", "-execdir", "-ok", "-okdir") for w in words):  # review round 1, L-2: find runs a command
+    if "*" in words[0]:  # 0038 R-6 (0037 N-1): `sh*`, `python3*`, `s*` stand for an interpreter or a runner
+        return True
+    if any(_exec_word(w) for w in words):  # review round 1, L-2: find runs a command; 0038 R-6: as a glob too
         return True
     head = _head(words[0])
+    if head == "find" and "*" in pat:  # 0038 R-6: `find *` also matches `find . -exec sh …`
+        return True
     if head in {_head(w) for w in schema.get("runners") or []}:
         return True
     if head not in {_head(w) for w in heads}:
         return False
     script = words[1] if len(words) >= 2 else ""
     return not (SCRIPT_PATH_RE.fullmatch(script) and ".." not in script.split("/"))
+
+
+EXEC_WORDS = ("-exec", "-execdir", "-ok", "-okdir")
+
+
+def _exec_word(word):
+    """0038 R-6: a word that holds one of find's command options, or that can match one as a glob (`*-exec`,
+    `-ex*`; `PATTERN_OK_RE` admits no `?` or `[`, so `*` is the only wildcard). A word of wildcards alone (`ls *`)
+    names no option of its own: under `find` the rule for a `find` with a wildcard refuses it."""
+    if not word.replace("*", ""):
+        return False
+    return any(e in word or fnmatch.fnmatchcase(e, word) for e in EXEC_WORDS)
 
 
 def _head(word):
@@ -384,8 +401,9 @@ def validate_agent(src, known_skills):
                     bad("commands", f"command pattern `{pat!r}` can't contain `: `")
                 elif scope != "implementer" and _runs_anything(pat, heads, schema):
                     bad("commands", f"command pattern `{pat!r}` runs any command (all wildcards, a "
-                                    "`find -exec`, or led by a wrapper, a shell or an interpreter without a repository "
-                                    "script path); only an `implementer` may, with `commands: any`")
+                                    "wildcard in the command word, a `find -exec` or a `find` with a wildcard, or led "
+                                    "by a wrapper, a shell or an interpreter without a repository script path); write "
+                                    "the command word in full, or only an `implementer` may, with `commands: any`")
     for sid in c.get("skills") if isinstance(c.get("skills"), list) else []:
         if sid not in known_skills:
             bad("skills", f"names no known skill `{sid}`")

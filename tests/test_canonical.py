@@ -500,7 +500,8 @@ class Boundaries(unittest.TestCase):
             self.skipTest("not a git checkout with main")
         paths = ["lib/sdlc_engine/core", "lib/sdlc_engine/guards", "lib/sdlc_engine/adapters", "hooks",
                  "tests/fixtures/guard-corpus.json", "defaults/protected-paths", "lib/sdlc_engine/resources",
-                 ":(exclude)lib/sdlc_engine/resources/canonical"]  # 0037 R-1: the one allowed addition
+                 ":(exclude)lib/sdlc_engine/resources/canonical",  # 0037 R-1: the one allowed addition
+                 ":(exclude)lib/sdlc_engine/resources/templates/bindings/gemini.md"]  # 0038 R-3 (amended intent)
         out = subprocess.run(["git", "-C", str(ROOT), "diff", "--name-only", "main", "--", *paths],
                              capture_output=True, text=True, check=True).stdout
         self.assertEqual(out, "")
@@ -520,7 +521,9 @@ class Boundaries(unittest.TestCase):
         self.assertIn("0037 —", docs["CHANGELOG.md"])
 
     def test_resources_only_canonical_added(self):
-        """0037 R-1: under resources/, the branch only adds files in canonical/."""
+        """0037 R-1: under resources/, the branch only adds files in canonical/. 0038 (its amended intent): a file in
+        canonical/ may also change (the byte copy of a changed canonical/, which the parity test pins), and so may
+        templates/bindings/gemini.md (R-3); nothing is deleted, and nothing else changes."""
         import subprocess
 
         r = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--verify", "-q", "main"], capture_output=True)
@@ -528,8 +531,11 @@ class Boundaries(unittest.TestCase):
             self.skipTest("not a git checkout with main")
         rows = subprocess.run(["git", "-C", str(ROOT), "diff", "--name-status", "--no-renames", "main...HEAD", "--",
                                "lib/sdlc_engine/resources"], capture_output=True, text=True, check=True).stdout
+        gemini = "lib/sdlc_engine/resources/templates/bindings/gemini.md"
         bad = [ln for ln in rows.splitlines()
-               if not (ln.startswith("A\t") and ln.split("\t", 1)[1].startswith("lib/sdlc_engine/resources/canonical/"))]
+               if not ((ln[:2] in ("A\t", "M\t")
+                        and ln.split("\t", 1)[1].startswith("lib/sdlc_engine/resources/canonical/"))
+                       or ln == "M\t" + gemini)]
         self.assertEqual(bad, [])
 
     def test_hook_cold_start_skips_renderer(self):
@@ -790,6 +796,52 @@ class Residual0036(unittest.TestCase):
         self.assertEqual(problems(ROOT), [])
 
 
+class Residual0037(unittest.TestCase):
+    """0038 S1: 0037 review round 2, N-1 (spec R-6): a wildcard in the command word, the `find -exec` family as a
+    glob, a `find` with any wildcard and more interpreters are refused for every scope but `implementer`."""
+
+    SCOPES = (("read-only", '["read"]'), ("artifact-writer", '["read", "write"]'),
+              ("docs-writer", '["read", "write"]'), ("test-writer", '["read", "write"]'))
+
+    def setUp(self):
+        self.t = Tree(self)
+        self.t.mapping(MAPPING)
+        self.t.skill("other")
+
+    def reasons(self):
+        return " | ".join(str(p) for p in problems(self.t.root))
+
+    def refused_but_implementer(self, pats):
+        for scope, caps in self.SCOPES:
+            for pat in pats:
+                with self.subTest(scope=scope, pat=pat):
+                    self.t.agent("code-reviewer", scope=scope, capabilities=caps, commands=json.dumps([pat]))
+                    self.assertIn("runs any command", self.reasons())
+        for pat in pats:
+            with self.subTest(scope="implementer", pat=pat):
+                self.t.agent("code-reviewer", scope="implementer", capabilities='["read", "write", "edit"]',
+                             commands=json.dumps([pat]))
+                self.assertEqual(problems(self.t.root), [])
+
+    def test_first_word_wildcards(self):
+        self.refused_but_implementer(["sh*", "bash*", "python3*", "env*", "sudo*", "/bin/sh*", "s*", "*sh *", "* x"])
+
+    def test_exec_family_and_find(self):
+        self.refused_but_implementer(["find *-exec *", "find . -ex* sh", "find *", "find . -name x*",
+                                      "git log -o*"])
+        self.t.agent("code-reviewer", commands='["git log*", "git diff*", "ls *"]')
+        self.assertEqual(problems(self.t.root), [])
+
+    def test_more_interpreters(self):
+        self.refused_but_implementer(["py *", "pythonw *", "ipython *", "awk *", "gawk *", "mawk *", "nawk *",
+                                      "Rscript *", "julia *"])
+        self.t.agent("code-reviewer", commands='["python3 scripts/check-bands.py*", "make check*"]')
+        self.assertEqual(problems(self.t.root), [])
+
+    def test_real_tree_still_validates(self):
+        self.assertEqual(problems(ROOT), [])
+
+
 class Residual0036Script(Script):
     """R-12: a symlink under skills/ or agents/ is a stray, whatever it points at; --write never deletes it."""
 
@@ -887,7 +939,7 @@ class ProjectionRendering(unittest.TestCase):
     def test_mappings_bind(self):
         c = self.c
         self.assertEqual(c.load_mapping(base=self.base, harness="claude-project")["bind"], ["claude"])
-        self.assertEqual(c.load_mapping(base=self.base, harness="agents")["bind"], ["codex", "opencode"])
+        self.assertEqual(c.load_mapping(base=self.base, harness="agents")["bind"], ["codex", "gemini", "opencode"])
         self.assertNotIn("bind", c.load_mapping(base=self.base))
 
     def test_claude_project_paths_and_names(self):
