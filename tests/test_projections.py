@@ -1320,5 +1320,182 @@ class Boundaries(unittest.TestCase):
     ))
 
 
+GROUP_PRE = {"matcher": "^(Bash)$", "hooks": [{"type": "command", "command": 'sh ".codex/sdlc-hook.sh" pre-tool-use',
+                                              "timeout": 60, "statusMessage": "sdlc-guards"}]}
+GROUP_STOP = {"hooks": [{"type": "command", "command": 'sh ".codex/sdlc-hook.sh" stop', "timeout": 600,
+                         "statusMessage": "sdlc-stop-verify"}]}
+USER_GROUP = '{"matcher": "Bash", "hooks": [{"type": "command", "command": "./mine.sh"}]}'
+
+
+class JsonItems(TmpRoot):
+    """0039 S6 (R-11, AC-3): matcher groups spliced into arrays of a shared `.codex/hooks.json`, removed byte for
+    byte."""
+
+    PATH = ".codex/hooks.json"
+
+    def spec(self, items=None, harness="codex"):
+        from sdlc_engine import projections as P
+
+        items = items if items is not None else ((("hooks", "PreToolUse"), GROUP_PRE), (("hooks", "Stop"), GROUP_STOP))
+        return P.Projection(harness, "json-items", self.PATH, names=tuple(p for p, _ in items),
+                            content=tuple(v for _, v in items))
+
+    def put(self, text):
+        (self.root / ".codex").mkdir(exist_ok=True)
+        (self.root / self.PATH).write_bytes(text.encode())
+        return text.encode()
+
+    FIXTURES = {
+        "empty_object": "{}",
+        "empty_object_nl": "{}\n",
+        "empty_hooks": '{\n  "hooks": {}\n}\n',
+        "empty_array": '{\n  "hooks": {\n    "PreToolUse": []\n  }\n}\n',
+        "user_group": '{\n  "hooks": {\n    "PreToolUse": [\n      ' + USER_GROUP + '\n    ]\n  }\n}\n',
+        "user_group_crlf": ('{\r\n  "hooks": {\r\n    "PreToolUse": [\r\n      ' + USER_GROUP
+                            + '\r\n    ]\r\n  },\r\n  "other": 1\r\n}\r\n'),
+        "indent4": '{\n    "x": true,\n    "hooks": {\n        "Stop": [\n            ' + USER_GROUP + '\n        ]\n    }\n}\n',
+        "tabs": '{\n\t"hooks": {\n\t\t"PreToolUse": [\n\t\t\t' + USER_GROUP + '\n\t\t]\n\t}\n}\n',
+        "no_final_newline": '{\n  "hooks": {\n    "PreToolUse": [\n      ' + USER_GROUP + '\n    ]\n  }\n}',
+        "one_line": '{"hooks": {"PreToolUse": [' + USER_GROUP + '], "Stop": []}}',
+    }
+
+    def expected(self, original):
+        doc = json.loads(original)
+        hooks = doc.setdefault("hooks", {})
+        hooks.setdefault("PreToolUse", []).append(GROUP_PRE)
+        hooks.setdefault("Stop", []).append(GROUP_STOP)
+        return doc
+
+    def test_round_trip_on_every_fixture(self):
+        from sdlc_engine import projections as P
+
+        for label, text in self.FIXTURES.items():
+            with self.subTest(fixture=label):
+                original = self.put(text)
+                ledger = self.apply(self.spec())
+                new = (self.root / self.PATH).read_bytes()
+                self.assertEqual(json.loads(new), self.expected(original))
+                self.assertTrue(new.startswith(original[: original.find(b"[") + 1 if b"[" in original else 1]))
+                if b"\r\n" in original:
+                    self.assertNotIn(b"\n", new.replace(b"\r\n", b""))  # CRLF kept
+                self.assertEqual([r[3] for r in P.status(self.root, ledger)], ["current"])
+                self.assertEqual([a.op for a in P.plan(self.root, [self.spec()], ledger)], ["noop"])
+                removed, kept = P.remove(self.root, "codex", ledger, self.save)
+                self.assertEqual((removed, kept, ledger), ([self.PATH], [], {}))
+                self.assertEqual((self.root / self.PATH).read_bytes(), original)
+
+    def test_indentation_follows_the_file(self):
+        self.put(self.FIXTURES["indent4"])
+        self.apply(self.spec())
+        text = (self.root / self.PATH).read_text()
+        self.assertIn('\n            {\n                "hooks": [', text)  # the Stop array's items, 4 spaces deep
+        self.put(self.FIXTURES["tabs"])
+        self.apply(self.spec(), ledger={})
+        self.assertIn('\n\t\t\t{\n\t\t\t\t"hooks": [', (self.root / self.PATH).read_text())
+
+    def test_greenfield_file_created_and_removed(self):
+        from sdlc_engine import projections as P
+
+        ledger = self.apply(self.spec())
+        text = (self.root / self.PATH).read_text()
+        self.assertEqual(json.loads(text), self.expected("{}"))
+        self.assertTrue(text.startswith('{\n  "hooks": {\n') and text.endswith("}\n"))
+        P.remove(self.root, "codex", ledger, self.save)
+        self.assertEqual(snapshot(self.root), {})
+
+    def test_replace_when_stale(self):
+        from sdlc_engine import projections as P
+
+        original = self.put(self.FIXTURES["user_group"])
+        ledger = self.apply(self.spec())
+        v2 = dict(GROUP_PRE, matcher="^(Bash|shell)$")
+        spec2 = self.spec(((("hooks", "PreToolUse"), v2), (("hooks", "Stop"), GROUP_STOP)))
+        self.assertEqual(P.status(self.root, ledger, desired=[spec2])[0][3], "stale")
+        self.apply(spec2, ledger=ledger)
+        doc = json.loads((self.root / self.PATH).read_text())
+        self.assertEqual(doc["hooks"]["PreToolUse"], [json.loads(USER_GROUP), v2])
+        P.remove(self.root, "codex", ledger, self.save)
+        self.assertEqual((self.root / self.PATH).read_bytes(), original)
+
+    def test_modified_kept_and_missing(self):
+        from sdlc_engine import projections as P
+
+        self.put(self.FIXTURES["user_group"])
+        ledger = self.apply(self.spec())
+        text = (self.root / self.PATH).read_text()
+        (self.root / self.PATH).write_text(text.replace('"timeout": 600', '"timeout": 5'))
+        self.assertEqual(P.status(self.root, ledger)[0][3], "modified")
+        self.assertEqual([a.op for a in P.plan(self.root, [self.spec()], ledger)], ["keep"])
+        self.assertEqual(P.remove(self.root, "codex", ledger, self.save), ([], [self.PATH]))
+        self.put(self.FIXTURES["user_group"])
+        self.assertEqual(P.status(self.root, ledger)[0][3], "missing")
+        self.assertEqual([a.op for a in P.plan(self.root, [self.spec()], ledger)], ["create"])
+
+    def test_refusals(self):
+        unrecorded = '{"hooks": {"Stop": [' + json.dumps(GROUP_STOP) + "]}}\n"
+        for label, text, needle in (
+            ("invalid JSON", '{"hooks": {', "strict JSON"),
+            ("comments", '{"hooks": {} // x\n}', "strict JSON"),
+            ("duplicate keys", '{"hooks": {}, "hooks": {}}', "duplicate key"),
+            ("hooks not an object", '{"hooks": []}', "isn't an object"),
+            ("event not an array", '{"hooks": {"PreToolUse": {}}}', "isn't an array"),
+            ("top level not an object", "[]", "top level"),
+            ("an unrecorded sdlc- group", unrecorded, "not recorded"),
+        ):
+            with self.subTest(label):
+                self.put(text)
+                self.assertRefused(lambda: self.apply(self.spec()), needle)
+        self.put("{" + " " * (1 << 20) + "}")
+        self.assertRefused(lambda: self.apply(self.spec()), "1 MiB")
+        (self.root / self.PATH).unlink()
+        (self.root / "real.json").write_text("{}")
+        os.symlink("../real.json", self.root / self.PATH)
+        self.assertRefused(lambda: self.apply(self.spec()), "symlink")
+
+    def test_check_rules(self):
+        from sdlc_engine import projections as P
+
+        bad_marker = dict(GROUP_PRE, hooks=[dict(GROUP_PRE["hooks"][0], statusMessage="guards")])
+        other_command = dict(GROUP_PRE, hooks=[dict(GROUP_PRE["hooks"][0], command="./run.sh")])
+        for label, items, needle in (
+            ("a marker without sdlc-", ((("hooks", "PreToolUse"), bad_marker),), "sdlc-"),
+            ("a handler that isn't the launcher", ((("hooks", "PreToolUse"), other_command),), "sdlc-hook.sh"),
+            ("an empty pointer", (((), GROUP_PRE),), "pointer"),
+            ("a non-object item", ((("hooks", "Stop"), [1]),), "object"),
+        ):
+            with self.subTest(label):
+                self.assertRefused(lambda: P.plan(self.root, [self.spec(items)], {}), needle)
+
+    def test_ledger_tamper(self):
+        import copy
+
+        from sdlc_engine import projections as P
+
+        good = self.apply(self.spec())
+        entry = good[self.PATH]
+        owner = entry["owners"]["codex"]
+        cases = {
+            "an item without the marker": {**owner, "items": [{"pointer": ["hooks", "Stop"],
+                                                               "value": {"hooks": [{"command": "x"}]}}]},
+            "a bad pointer": {**owner, "items": [{"pointer": "hooks", "value": GROUP_STOP}]},
+            "no items": {**owner, "items": []},
+        }
+        facts = {"a created parent below no pointer": {"created_parents": [["other"]]},
+                 "a non-boolean created_file": {"created_file": "yes"},
+                 "non-whitespace inner text": {"empty_inner": {'["hooks"]': "x"}}}
+        for label, bad in list(cases.items()) + list(facts.items()):
+            with self.subTest(label):
+                ledger = copy.deepcopy(good)
+                if label in cases:
+                    ledger[self.PATH]["owners"]["codex"] = bad
+                else:
+                    ledger[self.PATH].update(bad)
+                snap = snapshot(self.root)
+                with self.assertRaises(P.ProjectionRefused):
+                    P.remove(self.root, "codex", ledger, self.save)
+                self.assertEqual(snapshot(self.root), snap)
+                self.assertEqual([r[3] for r in P.status(self.root, ledger)], ["modified"])
+
+
 if __name__ == "__main__":
     unittest.main()

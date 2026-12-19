@@ -2,7 +2,9 @@
 
 A projection is content the engine places inside a repository on a harness's behalf: a v1 Markdown region
 (`md-region`), `sdlc-*` keys in a JSON file (`json-keys`), whole `sdlc-*` tables in a TOML file (`toml-tables`), an
-`sdlc-*` symlink (`symlink`) or a file under an `sdlc-*` name (`file`). Each one is recorded in install-state's
+`sdlc-*` symlink (`symlink`), a file under an `sdlc-*` name (`file`), or, since 0039, items appended to arrays of a
+shared JSON file (`json-items`: Codex's `.codex/hooks.json` matcher groups, each handler marked by an `sdlc-*`
+statusMessage). Each one is recorded in install-state's
 `projections` object, keyed by path, then by harness, with a hash of what the engine wrote:
 
     {"AGENTS.md": {"kind": "md-region", "owners": {"codex": {"sha256": "…", "version": "…"}}}}
@@ -25,7 +27,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 PREFIX = "sdlc-"
-KINDS = ("md-region", "json-keys", "toml-tables", "symlink", "file")
+KINDS = ("md-region", "json-keys", "toml-tables", "symlink", "file", "json-items")
 SUPPORTED = ("claude", "codex", "gemini", "opencode")
 
 
@@ -45,7 +47,8 @@ class Projection:
     json-keys   names ((key, …), …)         content: (value, …), one per name
     toml-tables names ("a.sdlc-x", …)       content: ("key = value\\n…", …), each table's body
     symlink     names ()                    content: the relative link target
-    file        names ()                    content: the bytes"""
+    file        names ()                    content: the bytes
+    json-items  names ((key, …), …)         content: (item, …), one array item per pointer (0039)"""
 
     harness: str
     kind: str
@@ -147,6 +150,15 @@ def check(spec):
             resolved = posixpath.normpath(posixpath.join(posixpath.dirname(spec.path), target))
             if resolved == ".." or resolved.startswith("../"):
                 _refuse(spec.path, f"the link target {target!r} resolves outside the repository root", BUG)
+    elif spec.kind == "json-items":
+        if not spec.names or len(spec.names) != len(spec.content or ()):
+            _refuse(spec.path, "pointers and items must pair one to one", BUG)
+        for pointer, value in zip(spec.names, spec.content):
+            if not (isinstance(pointer, tuple) and pointer and all(isinstance(k, str) and k for k in pointer)):
+                _refuse(spec.path, f"invalid pointer {pointer!r}", BUG)
+            problem = _item_problem(value)
+            if problem:
+                _refuse(spec.path, problem, prefix if PREFIX in problem else BUG)
     else:
         if not spec.names or len(spec.names) != len(spec.content or ()):
             _refuse(spec.path, "names and content must pair one to one", BUG)
@@ -471,6 +483,8 @@ def validate_entry(root, path, entry):
     elif kind in ("file", "symlink"):
         if not any(part.startswith(PREFIX) for part in parts):
             _refuse(path, f"install-state records a path with no `{PREFIX}` component", LEDGER_FIX)
+    elif kind == "json-items":
+        pass  # its items, pointers and markers: _validate_owner
     else:
         for owner in owners.values():
             names = owner.get("names")
@@ -490,12 +504,13 @@ def validate_entry(root, path, entry):
         _validate_owner(path, kind, owner)
     facts = {k: entry[k] for k in FACTS if k in entry}
     if facts:  # the target's facts (0036 S1): the same checks, against every owner's recorded names
-        names = []
+        names, items = [], []
         for owner in owners.values():
             for name in owner.get("names") or []:
                 if name not in names:
                     names.append(name)
-        _validate_owner(path, kind, {**facts, "names": names})
+            items.extend(owner.get("items") or [])
+        _validate_owner(path, kind, {**facts, "names": names, "items": items})
 
 
 def _validate_owner(path, kind, owner):
@@ -523,6 +538,28 @@ def _validate_owner(path, kind, owner):
         ):
             _refuse(path, "install-state records a table separator that isn't newlines before a recorded table",
                     LEDGER_FIX)
+    if kind == "json-items":
+        items = owner.get("items")
+        if not isinstance(items, list) or not items:
+            _refuse(path, "install-state records no owned items", LEDGER_FIX)
+        for item in items:
+            pointer = item.get("pointer") if isinstance(item, dict) else None
+            if not (isinstance(pointer, list) and pointer and all(isinstance(k, str) and k for k in pointer)):
+                _refuse(path, "install-state records an item whose pointer isn't a list of keys", LEDGER_FIX)
+            problem = _item_problem(item.get("value"))
+            if problem:
+                _refuse(path, f"install-state records an item that isn't the engine's: {problem}", LEDGER_FIX)
+        pointers = [tuple(i["pointer"]) for i in items]
+        parents = owner.get("created_parents", [])
+        if not isinstance(parents, list) or any(
+            not isinstance(pp, list) or not pp or not all(isinstance(k, str) for k in pp)
+            or not any(len(pp) <= len(n) and tuple(pp) == n[: len(pp)] for n in pointers)
+            for pp in parents
+        ):
+            _refuse(path, "install-state records a created parent that isn't on a recorded pointer", LEDGER_FIX)
+        inner = owner.get("empty_inner", {})
+        if not isinstance(inner, dict) or any(not isinstance(v, str) or v.strip() for v in inner.values()):
+            _refuse(path, "install-state records `empty_inner` text that isn't whitespace", LEDGER_FIX)
     if kind == "json-keys":
         names = [tuple(n) for n in owner["names"]]
         parents = owner.get("created_parents", [])
@@ -762,17 +799,20 @@ def _jvalue(t, i):
                 continue
             node["end"] = i + 1
             return node, i + 1
-    if c == "[":
-        i = _ws(t, i + 1)
+    if c == "[":  # since 0039, each element's span too (json-items)
+        node, i = {"type": "arr", "start": i, "items": []}, _ws(t, i + 1)
         if t[i] == "]":
-            return {"type": "arr"}, i + 1
+            node["end"] = i + 1
+            return node, i + 1
         while True:
-            _, i = _jvalue(t, i)
-            i = _ws(t, i)
+            child, vend = _jvalue(t, i)
+            node["items"].append({"vstart": i, "vend": vend, "node": child})
+            i = _ws(t, vend)
             if t[i] == ",":
                 i = _ws(t, i + 1)
                 continue
-            return {"type": "arr"}, i + 1
+            node["end"] = i + 1
+            return node, i + 1
     if c == '"':
         j = i + 1
         while t[j] != '"':
@@ -862,6 +902,43 @@ class _Json:
         if self.unit is not None and "\n" in t[: member["kstart"]]:
             indent = _line_indent(t, member["kstart"])
         self.t = t[: member["vstart"]] + self.dump(value, indent) + t[member["vend"] :]
+
+    def append(self, arr, value):
+        """Append value to the array node arr (0039, json-items); returns the replaced inner text when arr was empty,
+        else None."""
+        t, items = self.t, arr["items"]
+        if items:
+            lead = t[arr["start"] + 1 : items[0]["vstart"]]
+            if "\n" in lead:
+                indent = lead.rsplit("\n", 1)[1]
+                text = "," + self.nl + indent + self.dump(value, indent)
+            else:
+                between = t[items[0]["vend"] : items[1]["vstart"]] if len(items) > 1 else ", "
+                text = between + self.dump(value, None)
+            self.t = t[: items[-1]["vend"]] + text + t[items[-1]["vend"] :]
+            return None
+        inner = t[arr["start"] + 1 : arr["end"] - 1]
+        if self.unit is None:
+            body = self.dump(value, None)
+        else:
+            outer = _line_indent(t, arr["start"])
+            body = self.nl + outer + self.unit + self.dump(value, outer + self.unit) + self.nl + outer
+        self.t = t[: arr["start"] + 1] + body + t[arr["end"] - 1 :]
+        return inner
+
+    def replace_item(self, item, value):
+        t = self.t
+        indent = _line_indent(t, item["vstart"]) if self.unit is not None and "\n" in t[: item["vstart"]] else None
+        self.t = t[: item["vstart"]] + self.dump(value, indent) + t[item["vend"] :]
+
+    def delete_item(self, arr, k, inner=""):
+        t, items = self.t, arr["items"]
+        if len(items) == 1:
+            self.t = t[: arr["start"] + 1] + inner + t[arr["end"] - 1 :]
+        elif k == len(items) - 1:
+            self.t = t[: items[k - 1]["vend"]] + t[items[k]["vend"] :]
+        else:
+            self.t = t[: items[k]["vstart"]] + t[items[k + 1]["vstart"] :]
 
     def delete(self, obj, member, inner=""):
         t, ms = self.t, obj["members"]
@@ -1057,6 +1134,223 @@ class JsonKind:
 
 
 KIND_IMPL["json-keys"] = JsonKind()
+
+
+# ---------------------------------------------------------------- JSON array items (0039: Codex's hooks.json)
+
+HOOK_LAUNCHER = ".codex/sdlc-hook.sh"
+MAX_JSON = 1 << 20
+JSON_FIX = "fix `{path}` by hand (strict JSON, objects down to each event's array), then run the command again"
+
+
+def _item_problem(value):
+    """Why value can't be an owned item, or None: a matcher group whose every handler runs the launcher and carries an
+    `sdlc-` statusMessage, its marker."""
+    if not isinstance(value, dict):
+        return "an owned item must be a JSON object"
+    handlers = value.get("hooks")
+    if not isinstance(handlers, list) or not handlers:
+        return "an owned item has no handlers"
+    for h in handlers:
+        if not isinstance(h, dict) or not isinstance(h.get("statusMessage"), str) or \
+                not h["statusMessage"].startswith(PREFIX):
+            return f"every handler of an owned item carries a statusMessage starting with `{PREFIX}`"
+        if not isinstance(h.get("command"), str) or HOOK_LAUNCHER not in h["command"]:
+            return f"every handler of an owned item runs {HOOK_LAUNCHER}"
+    return None
+
+
+def _markers(value):
+    """The `sdlc-` statusMessages of a JSON value read as a matcher group (anything else: none)."""
+    handlers = value.get("hooks") if isinstance(value, dict) else None
+    if not isinstance(handlers, list):
+        return set()
+    return {h["statusMessage"] for h in handlers if isinstance(h, dict) and isinstance(h.get("statusMessage"), str)
+            and h["statusMessage"].startswith(PREFIX)}
+
+
+def _vacant(v):
+    return v == [] or (isinstance(v, dict) and all(_vacant(x) for x in v.values()))
+
+
+def _items_canon(items):
+    return sha256(json.dumps([[list(p), v] for p, v in items], sort_keys=True, ensure_ascii=False,
+                             separators=(",", ":")))
+
+
+class JsonItemsKind:
+    """Owned items appended to arrays of a shared JSON file: each item at its pointer (`["hooks", "PreToolUse"]`), the
+    rest of the file byte-identical, the arrays and keys the engine created removed with its last item (spec R-11)."""
+
+    name = "json-items"
+
+    def read(self, spec_path, target):
+        if target.stat().st_size > MAX_JSON:
+            _refuse(spec_path, "it is over 1 MiB", JSON_FIX.format(path=spec_path))
+        return JsonKind().read(spec_path, target)
+
+    @staticmethod
+    def array(spec_path, doc, pointer):
+        """The list at pointer in doc, None when a key on the way is missing; refused when a parent isn't an object
+        or the pointer holds something other than an array."""
+        cur = doc
+        for depth, key in enumerate(pointer):
+            if not isinstance(cur, dict):
+                _refuse(spec_path, f"`{'.'.join(pointer[:depth])}` isn't an object", JSON_FIX.format(path=spec_path))
+            if key not in cur:
+                return None
+            cur = cur[key]
+        if not isinstance(cur, list):
+            _refuse(spec_path, f"`{'.'.join(pointer)}` isn't an array", JSON_FIX.format(path=spec_path))
+        return cur
+
+    @staticmethod
+    def node(root_node, pointer):
+        found = _jfind(root_node, pointer)
+        return found[-1][0]["node"]
+
+    def plan(self, root, spec, ledger):
+        import copy
+
+        target = _confined(root, spec)
+        owners = _owners(ledger, spec)
+        others = sorted(h for h in owners if h != spec.harness)
+        if others:
+            _refuse(spec.path, f"{', '.join(others)} records items here", "unbind that harness first")
+        mine = owners.get(spec.harness) or {}
+        facts = _facts(ledger[spec.path]) if spec.path in ledger else {}
+        recorded = {tuple(i["pointer"]): i["value"] for i in mine.get("items") or []}
+        created_file = bool(facts.get("created_file"))
+        if target.exists():
+            old, doc = self.read(spec.path, target)
+        else:
+            old, doc, created_file = None, {}, True
+        created_dirs = sorted(set(facts.get("created_dirs") or []) | set(_missing_dirs(root, spec)))
+        if mine and old is not None and self.state(root, spec.path, mine) == "modified":
+            return Action(spec, "keep", old.encode(), old.encode(), mine)
+        for pointer, value in zip(spec.names, spec.content):
+            marks = _markers(value) | _markers(recorded.get(pointer))
+            for el in self.array(spec.path, doc, pointer) or []:
+                if _markers(el) & marks and el != recorded.get(pointer):
+                    _refuse(spec.path, "a matcher group with its `sdlc-` statusMessage exists and is not recorded in "
+                            "install-state", NOT_RECORDED, name=_pkey(pointer))
+        j = _Json(old if old is not None else "{}")
+        if j.unit is None and not doc:
+            j.unit = "  "
+        expected = copy.deepcopy(doc)
+        created_parents = {tuple(p) for p in facts.get("created_parents") or []}
+        empty_inner = dict(facts.get("empty_inner") or {})
+        for pointer, value in zip(spec.names, spec.content):
+            arr = self.array(spec.path, expected, pointer)
+            if arr is not None and value in arr:
+                continue
+            node = j.parse()
+            prior = recorded.get(pointer)
+            if arr is not None and prior is not None and prior in arr:  # an older item of ours: replaced in place
+                k = arr.index(prior)
+                j.replace_item(self.node(node, pointer)["items"][k], value)
+                arr[k] = value
+            elif arr is not None:
+                inner = j.append(self.node(node, pointer), value)
+                if inner is not None:
+                    empty_inner.setdefault(_pkey(pointer), inner)
+                arr.append(value)
+            else:
+                found = _jfind(node, pointer)
+                depth = len(found)
+                obj = found[-1][0]["node"] if found else node
+                nested = [value]
+                for key in reversed(pointer[depth + 1 :]):
+                    nested = {key: nested}
+                created_parents |= {tuple(pointer[:d]) for d in range(depth + 1, len(pointer) + 1)}
+                inner = j.insert(obj, pointer[depth], nested)
+                if inner is not None:
+                    empty_inner.setdefault(_pkey(pointer[:depth]), inner)
+                cur = expected
+                for key in pointer[:depth]:
+                    cur = cur[key]
+                cur[pointer[depth]] = copy.deepcopy(nested)
+        new = j.t if old is not None else j.t + "\n"
+        try:
+            ok = _strict_loads(new) == expected
+        except _JsonError:
+            ok = False
+        if not ok:
+            _refuse(spec.path, "the merge would change content the engine doesn't own", BUG)
+        items = list(zip(spec.names, spec.content))
+        entry = {
+            "items": [{"pointer": list(p), "value": v} for p, v in items],
+            "sha256": _items_canon(items),
+            "created_parents": sorted(list(p) for p in created_parents),
+            "empty_inner": empty_inner,
+            "created_file": created_file,
+            "created_dirs": created_dirs,
+            "version": _version(),
+        }
+        if old is not None and new == old:
+            return Action(spec, "noop", old.encode(), old.encode(), entry)
+        state = self.state(root, spec.path, mine) if mine else "missing"
+        op = "replace" if mine and state == "current" else "create"
+        return Action(spec, op, old.encode() if old is not None else None, new.encode(), entry)
+
+    def write(self, root, action):
+        target = Path(root) / action.spec.path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write(target, action.new)
+
+    def state(self, root, path, owner):
+        p = Path(root) / path
+        if p.is_symlink() or not p.is_file():
+            return "missing"
+        try:
+            doc = _strict_loads(p.read_bytes().decode("utf-8"))
+        except (UnicodeDecodeError, _JsonError):
+            return "modified"
+        states = set()
+        for item in owner.get("items") or []:
+            ok, arr = _jget(doc, tuple(item["pointer"]))
+            if not ok or not isinstance(arr, list):
+                states.add("missing")
+            elif item["value"] in arr:
+                states.add("current")
+            elif any(_markers(el) & _markers(item["value"]) for el in arr):
+                states.add("modified")
+            else:
+                states.add("missing")
+        return states.pop() if len(states) == 1 else "modified"
+
+    def delete(self, root, path, owner, others):
+        import copy
+
+        target = Path(root) / path
+        text = target.read_bytes().decode("utf-8")
+        expected = copy.deepcopy(_strict_loads(text))
+        j = _Json(text)
+        inner = owner.get("empty_inner") or {}
+        for item in reversed(owner.get("items") or []):
+            pointer, value = tuple(item["pointer"]), item["value"]
+            ok, arr = _jget(expected, pointer)
+            if ok and isinstance(arr, list) and value in arr:
+                k = arr.index(value)
+                j.delete_item(self.node(j.parse(), pointer), k, inner.get(_pkey(pointer), ""))
+                del arr[k]
+        for parent in sorted((tuple(p) for p in owner.get("created_parents") or []), key=len, reverse=True):
+            ok, v = _jget(expected, parent)
+            if ok and _vacant(v):
+                found = _jfind(j.parse(), parent)
+                m, obj = found[-1]
+                j.delete(obj, m, inner.get(_pkey(parent[:-1]), ""))
+                _jdel(expected, parent)
+        if _strict_loads(j.t) != expected:
+            _refuse(path, "removing the items would change content the engine doesn't own", BUG)
+        if owner.get("created_file") and expected == {}:
+            target.unlink()
+        else:
+            atomic_write(target, j.t.encode("utf-8"))
+        return True
+
+
+KIND_IMPL["json-items"] = JsonItemsKind()
 
 
 # ---------------------------------------------------------------- TOML tables, by line
