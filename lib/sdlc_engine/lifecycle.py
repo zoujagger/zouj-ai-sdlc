@@ -405,7 +405,9 @@ def plan_projections(root, st, agent, statuses):
     if "missing" in statuses:
         for spec in wanted:
             entry = ledger.get(spec.path)
-            if spec.kind != "file" or (isinstance(entry, dict) and spec.harness in (entry.get("owners") or {})):
+            # 0039: codex's hook items, like its files, are added to a harness bound before they existed
+            if spec.kind not in ("file", "json-items") or (
+                    isinstance(entry, dict) and spec.harness in (entry.get("owners") or {})):
                 continue
             try:
                 projections.plan(root, [spec], ledger)
@@ -764,6 +766,9 @@ def cmd_repair(root, args):
         out(f"repair refused: {exc}", sys.stderr)
         return 1
     out(f"Repaired: {len(written)} file(s) restored; {STATE} updated. Commit the result.")
+    note = projections.codex_hooks_note(written)
+    if note:
+        out(note)
     return 0
 
 
@@ -1016,6 +1021,9 @@ def cmd_upgrade(root, args):
         f"Upgraded: {len(written)} file(s) written; {STATE} updated. Review the diff and commit it."
         + ("" if not human else " The human finishes the human-owned files and the ref.")
     )
+    note = projections.codex_hooks_note(written)
+    if note:
+        out(note)
     return 0
 
 

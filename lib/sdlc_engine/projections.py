@@ -658,10 +658,40 @@ def remove(root, harness, ledger, save, paths=None):
     return removed, kept
 
 
+CODEX_LAUNCHER, CODEX_HOOKS = ".codex/sdlc-hook.sh", ".codex/hooks.json"
+CODEX_EVENTS = ("PreToolUse", "UserPromptSubmit", "Stop")
+CODEX_NOTE = (
+    "Codex runs these hooks only in a trusted project, after you review them in `/hooks`.\n"
+    "Codex pins that trust to each hook's hash: a hook changed by `sdlc upgrade` or `sdlc repair` is skipped until "
+    "you review it again in `/hooks`.\n"
+    "The hooks are a guardrail; CI's approval audit is the guarantee.\n"
+    "The launcher runs the engine installed for /usr/bin/python3 (or python3), or the one in $ZOUJ_SDLC_LIB, never "
+    "this working tree's."
+)
+
+
+def _codex_hooks():
+    """0039 (R-10): codex's launcher (a `file`) and its three hook matcher groups (one `json-items` projection)."""
+    from . import asset_resources, bindings
+
+    launcher = asset_resources.read_bytes("templates/bindings/codex-hook.sh", plugin_root=bindings.PLUGIN_ROOT)
+    groups = json.loads(asset_resources.read_text("templates/bindings/codex-hooks.json",
+                                                  plugin_root=bindings.PLUGIN_ROOT))["hooks"]
+    return [Projection("codex", "file", CODEX_LAUNCHER, (), launcher),
+            Projection("codex", "json-items", CODEX_HOOKS, tuple(("hooks", e) for e in CODEX_EVENTS),
+                       tuple(groups[e][0] for e in CODEX_EVENTS))]
+
+
+def codex_hooks_note(written):
+    """R-14's lines, when a bind, upgrade or repair wrote codex's hooks or launcher; else None."""
+    return CODEX_NOTE if {CODEX_LAUNCHER, CODEX_HOOKS} & set(written) else None
+
+
 def desired(harness):
     """The projections the running plugin wants for harness: its guidance region (0035), then one `file` per
-    rendered skill, agent and asset of every canonical mapping whose `bind` names it (0037 R-6), sorted by path. An
-    unknown harness raises BindingFormatError, a ValueError."""
+    rendered skill, agent and asset of every canonical mapping whose `bind` names it (0037 R-6), sorted by path,
+    then for codex its launcher and hook items (0039 R-10). An unknown harness raises BindingFormatError, a
+    ValueError."""
     from . import bindings
 
     profile, content = bindings._profile_section(harness)
@@ -671,7 +701,8 @@ def desired(harness):
 
         files.update(canonical.render_projection(mapping, base, _version()))
     return [Projection(harness, "md-region", profile["target"], (harness,), content)] + [
-        Projection(harness, "file", path, (), data) for path, data in sorted(files.items())]
+        Projection(harness, "file", path, (), data) for path, data in sorted(files.items())] + (
+        _codex_hooks() if harness == "codex" else [])
 
 
 def _wants(harness, path):
@@ -702,10 +733,12 @@ def _bound_mappings(harness):
 
 
 def _counts(paths):
-    """`25 in .agents/skills, 3 in .agents/sdlc-assets`: files per top two directories (0037 R-10)."""
+    """`25 in .agents/skills, 3 in .agents/sdlc-assets`: files per top two directories (0037 R-10); a file right
+    under a top directory counts in that directory (`2 in .codex`, 0039)."""
     tally = {}
     for path in paths:
-        top = "/".join(path.split("/")[:2])
+        parts = path.split("/")
+        top = "/".join(parts[:2]) if len(parts) > 2 else parts[0]
         tally[top] = tally.get(top, 0) + 1
     return ", ".join(f"{n} in {top}" for top, n in sorted(tally.items()))
 
@@ -1939,7 +1972,8 @@ def run_bind(root, harness, dry_run, out, err):
     root = Path(root)
     specs = desired(harness)
     if not (root / ".aiops").is_dir():
-        other = [s.path for s in specs if s.kind not in ("md-region", "file")]
+        # 0039 R-12: codex's hook items wait for the ledger, as its files do (guidance only)
+        other = [s.path for s in specs if s.kind not in ("md-region", "file", "json-items")]
         if other:
             _refuse(", ".join(other), "this projection is recorded in install-state, and the repo has no .aiops/",
                     "run `sdlc init` first, then bind again")
@@ -1952,8 +1986,12 @@ def run_bind(root, harness, dry_run, out, err):
     actions = plan(root, specs, led.ledger)
     writes = [a for a in actions if a.op in ("create", "replace")]
     blocked = _blocked(root, sorted({a.spec.path for a in writes}))
-    if blocked:
+    held = [p for p in blocked if p in (CODEX_LAUNCHER, CODEX_HOOKS)]  # 0039 R-13: the rest of the bind goes on
+    if set(blocked) - set(held):
         _refuse(*([blocked[0]] + list(_human(root, f"bind {harness}", blocked))))
+    if held:
+        actions = [a for a in actions if a.spec.path not in held]
+        writes = [a for a in writes if a.spec.path not in held]
     if dry_run:
         import copy
 
@@ -1982,6 +2020,12 @@ def run_bind(root, harness, dry_run, out, err):
         wrote = [p for p in written if p not in guidance]
         out(f"Projected {len(wrote)} files: {_counts(wrote)}." if wrote
             else f"Projected files already current ({_counts(files)}).")
+    if held:
+        reason, procedure = _human(root, f"bind {harness}", held)
+        out(f"  not written: {reason}; {procedure}")
+    note = codex_hooks_note(written)
+    if note:
+        out(note)
     if harness == "claude" and plugin_enabled(root):
         out(TWICE)
     return 0

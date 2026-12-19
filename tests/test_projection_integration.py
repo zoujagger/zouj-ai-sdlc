@@ -461,6 +461,7 @@ class GeminiBind(Round1Case):
         paths = self.projected("codex")
         before = {p: ((self.root / p).read_bytes(), (self.root / p).stat().st_mtime_ns) for p in paths}
         out = self.ok("bind", "gemini")
+        paths = [p for p in paths if not p.startswith(".codex/")]  # 0039: codex's launcher is codex's alone
         self.assertEqual(self.projected("gemini"), paths)
         for p in paths:
             self.assertEqual(sorted(self.ledger()[p]["owners"]), ["codex", "gemini"], p)
@@ -650,3 +651,102 @@ if __name__ == "__main__":
     import unittest
 
     sys.exit(unittest.main())
+
+
+
+class CodexBind(Round1Case):
+    """0039 S7 (R-10, R-12, R-14): `bind codex` writes the launcher and the three hook items beside 0037's files,
+    says what Codex needs before it runs them, and leaves .codex/ to the human when the agent runs it."""
+
+    LAUNCHER, HOOKS = ".codex/sdlc-hook.sh", ".codex/hooks.json"
+    NOTE = ("/hooks", "hash", "guarantee", "ZOUJ_SDLC_LIB")
+
+    def test_bind_writes_hooks(self):
+        from sdlc_engine import projections
+
+        out = self.ok("bind", "codex")
+        specs = {s.path: s for s in projections.desired("codex")}
+        self.assertEqual((self.root / self.LAUNCHER).read_bytes(), specs[self.LAUNCHER].content)
+        doc = json.loads((self.root / self.HOOKS).read_text())
+        self.assertEqual(sorted(doc["hooks"]), ["PreToolUse", "Stop", "UserPromptSubmit"])
+        self.assertEqual(self.ledger()[self.HOOKS]["kind"], "json-items")
+        self.assertEqual(sorted(self.ledger()[self.HOOKS]["owners"]), ["codex"])
+        self.assertEqual(sorted(self.ledger()[self.LAUNCHER]["owners"]), ["codex"])
+        for phrase in self.NOTE:
+            self.assertIn(phrase, out)
+        self.assertFalse((self.root / ".codex" / "config.toml").exists())
+        self.assertFalse((self.root / ".codex" / "agents").exists())
+        again = self.ok("bind", "codex")
+        self.assertIn("already current", again)
+        self.assertIn("2 in .codex", again)
+        self.assertNotIn("review them in `/hooks`", again)
+
+    def test_agent_run_leaves_codex_dir_to_the_human(self):
+        self.to_execution()
+        subprocess.run(["git", "add", "-A"], cwd=self.root, check=True, env=self.env)
+        subprocess.run(["git", "commit", "-qm", "artifacts"], cwd=self.root, check=True, env=self.env)
+        r = self.run_sdlc("bind", "codex", env={"CLAUDECODE": "1", "CLAUDE_PROJECT_DIR": str(self.root)})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue((self.root / ".agents/skills/sdlc-intent/SKILL.md").is_file())
+        self.assertFalse((self.root / ".codex").exists())
+        self.assertIn(".codex/hooks.json", r.stdout)
+        self.assertIn("in their own terminal", r.stdout)
+        self.assertIn("sdlc bind codex", r.stdout)
+        r = self.run_sdlc("bind", "codex")  # the human, in a terminal
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue((self.root / self.LAUNCHER).is_file())
+
+    def test_without_aiops_guidance_only(self):
+        import shutil
+        import tempfile
+
+        tmp = Path(tempfile.mkdtemp(dir=self.root.parent))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        subprocess.run(["git", "init", "-q", str(tmp)], check=True, env=self.env)
+        os.chdir(tmp)
+        code, out, err = self.sdlc("bind", "codex")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("Bound codex guidance", out)
+        self.assertFalse((tmp / ".codex").exists())
+
+    def test_upgrade_says_review_again(self):
+        self.ok("bind", "codex")
+        with self.bumped():
+            self.assertEqual(self.statuses()[(self.HOOKS, "codex")], "current")  # the items' bytes don't change
+        from unittest import mock
+
+        from sdlc_engine import projections
+
+        real = projections.desired
+
+        def changed(harness):
+            specs = real(harness)
+            if harness != "codex":
+                return specs
+            hooks = specs[-1]
+            groups = tuple(dict(g, hooks=[dict(h, timeout=h["timeout"] + 1) for h in g["hooks"]])
+                           for g in hooks.content)
+            return specs[:-1] + [projections.Projection("codex", "json-items", hooks.path, hooks.names, groups)]
+
+        with mock.patch.object(projections, "desired", changed):
+            self.assertEqual(self.statuses()[(self.HOOKS, "codex")], "stale")
+            out = self.ok("upgrade", "--yes")
+            self.assertIn("/hooks", out)
+            self.assertEqual(self.statuses()[(self.HOOKS, "codex")], "current")
+            self.assertEqual(json.loads((self.root / self.HOOKS).read_text())["hooks"]["Stop"][0]["hooks"][0]
+                             ["timeout"], 601)
+
+    def test_upgrade_adds_hooks_to_a_codex_bound_before_0039(self):
+        """A repository bound under 0037-0038 (the .agents/ files only) gets the hooks from `upgrade --yes`."""
+        from unittest import mock
+
+        from sdlc_engine import projections
+
+        real = projections.desired
+        with mock.patch.object(projections, "desired", lambda h: real(h)[:-2] if h == "codex" else real(h)):
+            self.ok("bind", "codex")
+        self.assertFalse((self.root / ".codex").exists())
+        out = self.ok("upgrade", "--yes")
+        self.assertTrue((self.root / self.LAUNCHER).is_file())
+        self.assertIn("PreToolUse", json.loads((self.root / self.HOOKS).read_text())["hooks"])
+        self.assertIn("/hooks", out)

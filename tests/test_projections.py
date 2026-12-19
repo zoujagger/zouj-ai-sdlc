@@ -547,7 +547,11 @@ class BindLedger(RepoCase):
         self.assertIn("unbind codex", r.stderr)
         self.assertIn("### Harness: codex", (self.root / "AGENTS.md").read_text())
         self.to_execution()
-        self.assertEqual(self.run_sdlc("unbind", "codex", env={"CLAUDECODE": "1"}).returncode, 0)
+        # 0039 R-13: codex's hooks and launcher are human-owned, so the agent's unbind is refused even in state 4
+        r = self.run_sdlc("unbind", "codex", env={"CLAUDECODE": "1"})
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn(".codex/hooks.json", r.stderr)
+        self.assertIn("unbind codex", r.stderr)
 
     def test_non_markdown_kinds_need_a_ledger(self):
         import contextlib
@@ -1049,7 +1053,8 @@ class GeminiProjections(unittest.TestCase):
 
     def test_desired_gemini_equals_codex_files(self):
         gemini = self.files("gemini")
-        self.assertEqual(gemini, self.files("codex"))
+        codex = {p: v for p, v in self.files("codex").items() if not p.startswith(".codex/")}  # 0039: its launcher
+        self.assertEqual(gemini, codex)
         self.assertEqual(len(gemini), 28)
         self.assertEqual(sum(p.startswith(".agents/skills/") for p in gemini), 25)
         self.assertEqual(sum(p.startswith(".agents/sdlc-assets/") for p in gemini), 3)
@@ -1230,12 +1235,13 @@ class HarnessProjections(RepoCase):
                 specs = P.desired(harness)
                 self.assertLess(time.monotonic() - start, 0.5)
                 self.assertEqual(specs[0].kind, "md-region")
-                files = specs[1:]
+                files = specs[1:-2] if harness == "codex" else specs[1:]  # 0039: codex's hooks come last
                 self.assertEqual(len(files), count)
                 self.assertTrue(all(s.kind == "file" and "/sdlc-" in "/" + s.path for s in files))
                 self.assertEqual(tuple(sorted({"/".join(s.path.split("/")[:2]) for s in files})), tops)
                 self.assertEqual([s.path for s in files], sorted(s.path for s in files))
-        self.assertEqual([s.content for s in P.desired("codex")[1:]], [s.content for s in P.desired("opencode")[1:]])
+        self.assertEqual([s.content for s in P.desired("codex")[1:-2]],
+                         [s.content for s in P.desired("opencode")[1:]])
 
     def test_bind_codex_then_opencode_coown(self):
         for h in ("codex", "opencode"):
@@ -1276,7 +1282,10 @@ class HarnessProjections(RepoCase):
         self.assertIn("Bound codex guidance in AGENTS.md.", r.stdout)
         self.assertIn("25 in .agents/skills", r.stdout)
         self.assertIn("3 in .agents/sdlc-assets", r.stdout)
-        self.assertLess(len(r.stdout.splitlines()), 6, r.stdout)
+        from sdlc_engine.projections import CODEX_NOTE  # 0039 R-14: the first bind also prints the hooks' note
+
+        self.assertIn(CODEX_NOTE, r.stdout)
+        self.assertLess(len(r.stdout.replace(CODEX_NOTE + "\n", "").splitlines()), 6, r.stdout)
         r = self.run_sdlc("bind", "codex")
         self.assertIn("already current", r.stdout)
         self.assertLess(len(r.stdout.splitlines()), 6, r.stdout)
@@ -1495,6 +1504,43 @@ class JsonItems(TmpRoot):
                     P.remove(self.root, "codex", ledger, self.save)
                 self.assertEqual(snapshot(self.root), snap)
                 self.assertEqual([r[3] for r in P.status(self.root, ledger)], ["modified"])
+
+
+
+class CodexDesired(unittest.TestCase):
+    """0039 S7 (R-10): desired("codex") is 0037's specs, then the launcher and the three hook items; no other harness
+    changes, and nothing targets .codex/config.toml or .codex/agents/."""
+
+    def test_codex(self):
+        from helpers import ROOT
+        from sdlc_engine import projections as P
+
+        bindings = ROOT / "lib" / "sdlc_engine" / "resources" / "templates" / "bindings"
+        specs = P.desired("codex")
+        launcher, hooks = specs[-2:]
+        self.assertEqual((launcher.kind, launcher.path), ("file", ".codex/sdlc-hook.sh"))
+        self.assertEqual(launcher.content, (bindings / "codex-hook.sh").read_bytes())
+        self.assertEqual((hooks.kind, hooks.path), ("json-items", ".codex/hooks.json"))
+        template = json.loads((bindings / "codex-hooks.json").read_text())["hooks"]
+        self.assertEqual(hooks.names, (("hooks", "PreToolUse"), ("hooks", "UserPromptSubmit"), ("hooks", "Stop")))
+        self.assertEqual(hooks.content, tuple(template[event][0] for event in ("PreToolUse", "UserPromptSubmit", "Stop")))
+        self.assertEqual([s.path for s in specs[1:-2]], [s.path for s in P.desired("opencode")[1:]])
+        for spec in specs:
+            P.check(spec)
+
+    def test_other_harnesses_unchanged(self):
+        from sdlc_engine import projections as P
+
+        for harness in P.SUPPORTED:
+            for spec in P.desired(harness):
+                with self.subTest(harness=harness, path=spec.path):
+                    self.assertFalse(spec.path.startswith((".codex/config.toml", ".codex/agents")))
+                    if harness != "codex":
+                        self.assertNotEqual(spec.kind, "json-items")
+                        self.assertFalse(spec.path.startswith(".codex/"))
+        agents = {s.path: s.content for s in P.desired("gemini") if s.kind == "file"}
+        self.assertEqual(len(agents), 28)
+        self.assertEqual({s.path: s.content for s in P.desired("codex")[1:-2]}, agents)
 
 
 if __name__ == "__main__":
