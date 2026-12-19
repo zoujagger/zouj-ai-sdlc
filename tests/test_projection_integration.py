@@ -479,6 +479,36 @@ class GeminiBind(Round1Case):
         self.assertFalse((tmp / ".agents").exists())
 
 
+class GeminiPointerUpgrade(Round1Case):
+    """0038 S5 (R-3): a GEMINI.md region bound before 0038 is stale; upgrade refreshes it and keeps the user's text."""
+
+    OLD = ("# zouj-ai-sdlc repository guidance\n\nFollow the repository's approved SDLC workflow. Treat `.aiops/` "
+           "artifacts and their human approval gates as\nauthoritative. Do not claim that written guidance alone "
+           "blocks tools or grants approval.\n\n{{HARNESS_GUIDANCE}}\n")
+
+    def test_old_region_is_stale_then_refreshed(self):
+        from unittest import mock
+
+        from sdlc_engine import asset_resources, bindings
+
+        user = b"# Ours\n\nGemini notes we wrote.\n"
+        (self.root / "GEMINI.md").write_bytes(user)
+        real = asset_resources.read_text
+
+        def old_template(name, *a, **kw):
+            return self.OLD if name == "templates/bindings/gemini.md" else real(name, *a, **kw)
+
+        with mock.patch.object(bindings.asset_resources, "read_text", side_effect=old_template):
+            self.ok("bind", "gemini")
+        self.assertNotIn(b"that file is this one", (self.root / "GEMINI.md").read_bytes())
+        self.assertEqual(self.statuses()[("GEMINI.md", "gemini")], "stale")
+        self.ok("upgrade", "--yes")
+        data = (self.root / "GEMINI.md").read_bytes()
+        self.assertTrue(data.startswith(user), data)
+        self.assertIn(b"For Gemini CLI, that file is this one, `GEMINI.md`.", data)
+        self.assertEqual(self.statuses()[("GEMINI.md", "gemini")], "current")
+
+
 if __name__ == "__main__":
     import unittest
 

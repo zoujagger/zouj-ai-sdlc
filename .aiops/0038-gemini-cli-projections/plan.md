@@ -116,7 +116,7 @@ about 21 s.
       - `test_bind_gemini_alone`: it writes the 28 files;
       - `test_without_aiops_hint`: without `.aiops/`, bind is guidance-only and prints the hint.
   - Covers: AC-1
-- [ ] **S5**: The `GEMINI.md` pointer (R-3).
+- [x] **S5**: The `GEMINI.md` pointer (R-3).
   - **`lib/sdlc_engine/resources/templates/bindings/gemini.md`** gains one paragraph before `{{HARNESS_GUIDANCE}}`:
     "The SDLC skills under `.agents/skills/sdlc-*/` call this repository's guidance file `AGENTS.md`. For Gemini CLI,
     that file is this one, `GEMINI.md`."
@@ -227,3 +227,4 @@ about 21 s.
 | 2026-12-19 | S1 | The glob test for the `-exec` family skips a word made only of `*`. | A bare `*` matches every glob, so `ls *`, `sdlc *` and `gh pr diff *` in the shipped contracts were refused. Outside `find` such a word names no option, and under `find` the rule for a `find` with a wildcard refuses it. | S1 commit |
 | 2026-12-19 | S3 | None: mutant run recorded. With the H-1 condition (`projections.py:240`) replaced by `if False`, `SharedReplaceRefused` fails 2 of 2 (`test_co_owner_wants_other_bytes`, `test_owner_shas_differ`); restored, both pass. The mutant was never committed. | Evidence the plan asks for (S3). | S3 commit |
 | 2026-12-19 | S4 | Three 0037 tests that pinned the old `bind` list were updated: `HarnessProjections::test_desired_per_harness` (gemini `(0, ())` → 28 files), `ProjectionRendering::test_mappings_bind` (`agents.json` bind list) in `test_canonical.py`, and none in `Messages`. `LedgerHarnessNames` (S2) was moved above the module's `__main__` block. | R-2 changes what these tests pinned; the plan named `HarnessProjections` and `Messages` but `ProjectionRendering` also pinned the list. | S4 commit |
+| 2026-12-19 | S5 | The pointer's line break falls after the first sentence, so the two sentences read as two lines. `GeminiPointer::test_agents_template_unchanged` was green before the change: it guards the other sections, and only `test_region_names_agents_md` and `GeminiPointerUpgrade` were red first. The upgrade test renders the old region by patching `asset_resources.read_text` for the template. | A guard can't be red before the change it guards; the wording is the plan's. | S5 commit |
