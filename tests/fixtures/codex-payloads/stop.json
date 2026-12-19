@@ -1,0 +1,12 @@
+{
+  "source": "OpenAI Codex hooks documentation (learn.chatgpt.com/docs/hooks, read 2026-12-19): the common input fields and Stop's turn_id, stop_hook_active and last_assistant_message; exit 2 makes Codex continue with the reason. The tests set cwd and stop_hook_active.",
+  "session_id": "0199a1b2-0000-7000-8000-000000000006",
+  "transcript_path": "/home/user/.codex/sessions/2026/12/19/rollout-6.jsonl",
+  "cwd": "/repo",
+  "hook_event_name": "Stop",
+  "model": "gpt-5-codex",
+  "permission_mode": "default",
+  "turn_id": "turn-6",
+  "stop_hook_active": false,
+  "last_assistant_message": "Done."
+}

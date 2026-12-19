@@ -6,6 +6,30 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 ## [Unreleased]
 
 ### Added
+- **0039 — Native Codex support: hooks and the approval prompt.** In a repo with `.aiops/`, `bind codex` also writes
+  `.codex/sdlc-hook.sh` (a launcher) and three matcher groups in `.codex/hooks.json`, beside any of your own:
+  - `PreToolUse` judges shell, `exec_command`, `apply_patch` and MCP calls with the same rules as Claude Code's guards
+    and gate guard (`adapters/codex.py`, first block wins); each patch operation is judged as a Write or an `rm`, and
+    any payload, tool or patch it can't read blocks. The 911-decision corpus runs through both adapters
+    (`tests/test_conformance.py`): 726 of the 758 calls Codex can make are decided identically, and the 32 others
+    are blocks, listed with their reasons.
+  - `UserPromptSubmit` accepts `Intent|Spec|Plan Approved NNNN` typed as the whole prompt, with Claude Code's commit
+    and trailer; `Stop` runs `make check`.
+  - The launcher runs `/usr/bin/python3 -I` on `$ZOUJ_SDLC_LIB` or the installed engine, never the working tree's
+    `lib/`, and blocks a guard call it can't run. Codex runs the hooks only in a trusted project, once reviewed in
+    `/hooks`; `bind`, `upgrade` and `repair` say so.
+  - Both files are protected (`defaults/protected-paths`, human-owned): the agent's `bind codex` leaves them to you,
+    and its `unbind codex` is refused. `.codex/config.toml` and `.codex/agents/` are never written.
+  - A new ledger kind, `json-items`, owns items in arrays of a shared JSON file and removes them byte for byte. An
+    engine older than this one refuses `unbind codex`: unbind before downgrading.
+  - `.codex/config.toml` is protected and human-owned too (`[features] hooks = false` would turn the hooks off);
+    bind never writes it.
+  - The guard and prompt hooks block while `git config --get core.worktree` returns a value: a moved top level
+    could make them run a launcher outside the repo.
+  - Limits: Codex sets no `CLAUDECODE` equivalent, so a script the agent writes can run `sdlc approve` under `solo`;
+    `write_stdin` to a running shell and tools outside the matcher reach no hook. The adapter is tested with
+    documentation fixtures; no live Codex CLI runs in CI.
+  - `.agents/` projections and every other harness's files are unchanged; still 23 commands.
 - **0038 — Gemini CLI projections.** `bind gemini` now also writes, or co-owns, the `.agents/skills/sdlc-<id>/SKILL.md`
   files and `.agents/sdlc-assets/` templates that `codex` and `opencode` get (one rendering, three owners; Gemini CLI
   reads `.agents/skills/` natively). No agent files: Gemini sub-agents would need `policy.toml` rules. The `GEMINI.md`

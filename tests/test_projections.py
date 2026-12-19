@@ -547,7 +547,11 @@ class BindLedger(RepoCase):
         self.assertIn("unbind codex", r.stderr)
         self.assertIn("### Harness: codex", (self.root / "AGENTS.md").read_text())
         self.to_execution()
-        self.assertEqual(self.run_sdlc("unbind", "codex", env={"CLAUDECODE": "1"}).returncode, 0)
+        # 0039 R-13: codex's hooks and launcher are human-owned, so the agent's unbind is refused even in state 4
+        r = self.run_sdlc("unbind", "codex", env={"CLAUDECODE": "1"})
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn(".codex/hooks.json", r.stderr)
+        self.assertIn("unbind codex", r.stderr)
 
     def test_non_markdown_kinds_need_a_ledger(self):
         import contextlib
@@ -1049,7 +1053,8 @@ class GeminiProjections(unittest.TestCase):
 
     def test_desired_gemini_equals_codex_files(self):
         gemini = self.files("gemini")
-        self.assertEqual(gemini, self.files("codex"))
+        codex = {p: v for p, v in self.files("codex").items() if not p.startswith(".codex/")}  # 0039: its launcher
+        self.assertEqual(gemini, codex)
         self.assertEqual(len(gemini), 28)
         self.assertEqual(sum(p.startswith(".agents/skills/") for p in gemini), 25)
         self.assertEqual(sum(p.startswith(".agents/sdlc-assets/") for p in gemini), 3)
@@ -1230,12 +1235,13 @@ class HarnessProjections(RepoCase):
                 specs = P.desired(harness)
                 self.assertLess(time.monotonic() - start, 0.5)
                 self.assertEqual(specs[0].kind, "md-region")
-                files = specs[1:]
+                files = specs[1:-2] if harness == "codex" else specs[1:]  # 0039: codex's hooks come last
                 self.assertEqual(len(files), count)
                 self.assertTrue(all(s.kind == "file" and "/sdlc-" in "/" + s.path for s in files))
                 self.assertEqual(tuple(sorted({"/".join(s.path.split("/")[:2]) for s in files})), tops)
                 self.assertEqual([s.path for s in files], sorted(s.path for s in files))
-        self.assertEqual([s.content for s in P.desired("codex")[1:]], [s.content for s in P.desired("opencode")[1:]])
+        self.assertEqual([s.content for s in P.desired("codex")[1:-2]],
+                         [s.content for s in P.desired("opencode")[1:]])
 
     def test_bind_codex_then_opencode_coown(self):
         for h in ("codex", "opencode"):
@@ -1276,7 +1282,10 @@ class HarnessProjections(RepoCase):
         self.assertIn("Bound codex guidance in AGENTS.md.", r.stdout)
         self.assertIn("25 in .agents/skills", r.stdout)
         self.assertIn("3 in .agents/sdlc-assets", r.stdout)
-        self.assertLess(len(r.stdout.splitlines()), 6, r.stdout)
+        from sdlc_engine.projections import CODEX_NOTE  # 0039 R-14: the first bind also prints the hooks' note
+
+        self.assertIn(CODEX_NOTE, r.stdout)
+        self.assertLess(len(r.stdout.replace(CODEX_NOTE + "\n", "").splitlines()), 6, r.stdout)
         r = self.run_sdlc("bind", "codex")
         self.assertIn("already current", r.stdout)
         self.assertLess(len(r.stdout.splitlines()), 6, r.stdout)
@@ -1288,7 +1297,7 @@ class HarnessProjections(RepoCase):
 
 class Boundaries(unittest.TestCase):
     """0035 R-12 (AC-5): the branch changes nothing under core/, guards/, hooks/, adapters/, the 911-decision corpus
-    or defaults/protected-paths (and its packaged mirror)."""
+    or defaults/protected-paths (and its packaged mirror); 0039 adds exactly ALLOWED_0039."""
 
     PROTECTED = (
         "lib/sdlc_engine/core/", "lib/sdlc_engine/guards/", "lib/sdlc_engine/adapters/", "hooks/",
@@ -1310,8 +1319,228 @@ class Boundaries(unittest.TestCase):
         for args in (("diff", "--name-only", "main...HEAD"), ("diff", "--name-only", "HEAD"),
                      ("ls-files", "--others", "--exclude-standard")):
             changed |= set(git(*args).stdout.split())
-        hits = sorted(c for c in changed if c.startswith(self.PROTECTED))
+        hits = sorted(c for c in changed if c.startswith(self.PROTECTED) and c not in self.ALLOWED_0039)
         self.assertEqual(hits, [])
+
+    # 0039 (its plan: the Codex adapter beside claude_code.py, R-13's two protected-paths lines in both copies)
+    ALLOWED_0039 = frozenset((
+        "lib/sdlc_engine/adapters/codex.py", "lib/sdlc_engine/adapters/codex_patch.py", "defaults/protected-paths",
+        "lib/sdlc_engine/resources/defaults/protected-paths",
+    ))
+
+
+GROUP_PRE = {"matcher": "^(Bash)$", "hooks": [{"type": "command", "command": 'sh ".codex/sdlc-hook.sh" pre-tool-use',
+                                              "timeout": 60, "statusMessage": "sdlc-guards"}]}
+GROUP_STOP = {"hooks": [{"type": "command", "command": 'sh ".codex/sdlc-hook.sh" stop', "timeout": 600,
+                         "statusMessage": "sdlc-stop-verify"}]}
+USER_GROUP = '{"matcher": "Bash", "hooks": [{"type": "command", "command": "./mine.sh"}]}'
+
+
+class JsonItems(TmpRoot):
+    """0039 S6 (R-11, AC-3): matcher groups spliced into arrays of a shared `.codex/hooks.json`, removed byte for
+    byte."""
+
+    PATH = ".codex/hooks.json"
+
+    def spec(self, items=None, harness="codex"):
+        from sdlc_engine import projections as P
+
+        items = items if items is not None else ((("hooks", "PreToolUse"), GROUP_PRE), (("hooks", "Stop"), GROUP_STOP))
+        return P.Projection(harness, "json-items", self.PATH, names=tuple(p for p, _ in items),
+                            content=tuple(v for _, v in items))
+
+    def put(self, text):
+        (self.root / ".codex").mkdir(exist_ok=True)
+        (self.root / self.PATH).write_bytes(text.encode())
+        return text.encode()
+
+    FIXTURES = {
+        "empty_object": "{}",
+        "empty_object_nl": "{}\n",
+        "empty_hooks": '{\n  "hooks": {}\n}\n',
+        "empty_array": '{\n  "hooks": {\n    "PreToolUse": []\n  }\n}\n',
+        "user_group": '{\n  "hooks": {\n    "PreToolUse": [\n      ' + USER_GROUP + '\n    ]\n  }\n}\n',
+        "user_group_crlf": ('{\r\n  "hooks": {\r\n    "PreToolUse": [\r\n      ' + USER_GROUP
+                            + '\r\n    ]\r\n  },\r\n  "other": 1\r\n}\r\n'),
+        "indent4": '{\n    "x": true,\n    "hooks": {\n        "Stop": [\n            ' + USER_GROUP + '\n        ]\n    }\n}\n',
+        "tabs": '{\n\t"hooks": {\n\t\t"PreToolUse": [\n\t\t\t' + USER_GROUP + '\n\t\t]\n\t}\n}\n',
+        "no_final_newline": '{\n  "hooks": {\n    "PreToolUse": [\n      ' + USER_GROUP + '\n    ]\n  }\n}',
+        "one_line": '{"hooks": {"PreToolUse": [' + USER_GROUP + '], "Stop": []}}',
+    }
+
+    def expected(self, original):
+        doc = json.loads(original)
+        hooks = doc.setdefault("hooks", {})
+        hooks.setdefault("PreToolUse", []).append(GROUP_PRE)
+        hooks.setdefault("Stop", []).append(GROUP_STOP)
+        return doc
+
+    def test_round_trip_on_every_fixture(self):
+        from sdlc_engine import projections as P
+
+        for label, text in self.FIXTURES.items():
+            with self.subTest(fixture=label):
+                original = self.put(text)
+                ledger = self.apply(self.spec())
+                new = (self.root / self.PATH).read_bytes()
+                self.assertEqual(json.loads(new), self.expected(original))
+                self.assertTrue(new.startswith(original[: original.find(b"[") + 1 if b"[" in original else 1]))
+                if b"\r\n" in original:
+                    self.assertNotIn(b"\n", new.replace(b"\r\n", b""))  # CRLF kept
+                self.assertEqual([r[3] for r in P.status(self.root, ledger)], ["current"])
+                self.assertEqual([a.op for a in P.plan(self.root, [self.spec()], ledger)], ["noop"])
+                removed, kept = P.remove(self.root, "codex", ledger, self.save)
+                self.assertEqual((removed, kept, ledger), ([self.PATH], [], {}))
+                self.assertEqual((self.root / self.PATH).read_bytes(), original)
+
+    def test_indentation_follows_the_file(self):
+        self.put(self.FIXTURES["indent4"])
+        self.apply(self.spec())
+        text = (self.root / self.PATH).read_text()
+        self.assertIn('\n            {\n                "hooks": [', text)  # the Stop array's items, 4 spaces deep
+        self.put(self.FIXTURES["tabs"])
+        self.apply(self.spec(), ledger={})
+        self.assertIn('\n\t\t\t{\n\t\t\t\t"hooks": [', (self.root / self.PATH).read_text())
+
+    def test_greenfield_file_created_and_removed(self):
+        from sdlc_engine import projections as P
+
+        ledger = self.apply(self.spec())
+        text = (self.root / self.PATH).read_text()
+        self.assertEqual(json.loads(text), self.expected("{}"))
+        self.assertTrue(text.startswith('{\n  "hooks": {\n') and text.endswith("}\n"))
+        P.remove(self.root, "codex", ledger, self.save)
+        self.assertEqual(snapshot(self.root), {})
+
+    def test_replace_when_stale(self):
+        from sdlc_engine import projections as P
+
+        original = self.put(self.FIXTURES["user_group"])
+        ledger = self.apply(self.spec())
+        v2 = dict(GROUP_PRE, matcher="^(Bash|shell)$")
+        spec2 = self.spec(((("hooks", "PreToolUse"), v2), (("hooks", "Stop"), GROUP_STOP)))
+        self.assertEqual(P.status(self.root, ledger, desired=[spec2])[0][3], "stale")
+        self.apply(spec2, ledger=ledger)
+        doc = json.loads((self.root / self.PATH).read_text())
+        self.assertEqual(doc["hooks"]["PreToolUse"], [json.loads(USER_GROUP), v2])
+        P.remove(self.root, "codex", ledger, self.save)
+        self.assertEqual((self.root / self.PATH).read_bytes(), original)
+
+    def test_modified_kept_and_missing(self):
+        from sdlc_engine import projections as P
+
+        self.put(self.FIXTURES["user_group"])
+        ledger = self.apply(self.spec())
+        text = (self.root / self.PATH).read_text()
+        (self.root / self.PATH).write_text(text.replace('"timeout": 600', '"timeout": 5'))
+        self.assertEqual(P.status(self.root, ledger)[0][3], "modified")
+        self.assertEqual([a.op for a in P.plan(self.root, [self.spec()], ledger)], ["keep"])
+        self.assertEqual(P.remove(self.root, "codex", ledger, self.save), ([], [self.PATH]))
+        self.put(self.FIXTURES["user_group"])
+        self.assertEqual(P.status(self.root, ledger)[0][3], "missing")
+        self.assertEqual([a.op for a in P.plan(self.root, [self.spec()], ledger)], ["create"])
+
+    def test_refusals(self):
+        unrecorded = '{"hooks": {"Stop": [' + json.dumps(GROUP_STOP) + "]}}\n"
+        for label, text, needle in (
+            ("invalid JSON", '{"hooks": {', "strict JSON"),
+            ("comments", '{"hooks": {} // x\n}', "strict JSON"),
+            ("duplicate keys", '{"hooks": {}, "hooks": {}}', "duplicate key"),
+            ("hooks not an object", '{"hooks": []}', "isn't an object"),
+            ("event not an array", '{"hooks": {"PreToolUse": {}}}', "isn't an array"),
+            ("top level not an object", "[]", "top level"),
+            ("an unrecorded sdlc- group", unrecorded, "not recorded"),
+        ):
+            with self.subTest(label):
+                self.put(text)
+                self.assertRefused(lambda: self.apply(self.spec()), needle)
+        self.put("{" + " " * (1 << 20) + "}")
+        self.assertRefused(lambda: self.apply(self.spec()), "1 MiB")
+        (self.root / self.PATH).unlink()
+        (self.root / "real.json").write_text("{}")
+        os.symlink("../real.json", self.root / self.PATH)
+        self.assertRefused(lambda: self.apply(self.spec()), "symlink")
+
+    def test_check_rules(self):
+        from sdlc_engine import projections as P
+
+        bad_marker = dict(GROUP_PRE, hooks=[dict(GROUP_PRE["hooks"][0], statusMessage="guards")])
+        other_command = dict(GROUP_PRE, hooks=[dict(GROUP_PRE["hooks"][0], command="./run.sh")])
+        for label, items, needle in (
+            ("a marker without sdlc-", ((("hooks", "PreToolUse"), bad_marker),), "sdlc-"),
+            ("a handler that isn't the launcher", ((("hooks", "PreToolUse"), other_command),), "sdlc-hook.sh"),
+            ("an empty pointer", (((), GROUP_PRE),), "pointer"),
+            ("a non-object item", ((("hooks", "Stop"), [1]),), "object"),
+        ):
+            with self.subTest(label):
+                self.assertRefused(lambda: P.plan(self.root, [self.spec(items)], {}), needle)
+
+    def test_ledger_tamper(self):
+        import copy
+
+        from sdlc_engine import projections as P
+
+        good = self.apply(self.spec())
+        entry = good[self.PATH]
+        owner = entry["owners"]["codex"]
+        cases = {
+            "an item without the marker": {**owner, "items": [{"pointer": ["hooks", "Stop"],
+                                                               "value": {"hooks": [{"command": "x"}]}}]},
+            "a bad pointer": {**owner, "items": [{"pointer": "hooks", "value": GROUP_STOP}]},
+            "no items": {**owner, "items": []},
+        }
+        facts = {"a created parent below no pointer": {"created_parents": [["other"]]},
+                 "a non-boolean created_file": {"created_file": "yes"},
+                 "non-whitespace inner text": {"empty_inner": {'["hooks"]': "x"}}}
+        for label, bad in list(cases.items()) + list(facts.items()):
+            with self.subTest(label):
+                ledger = copy.deepcopy(good)
+                if label in cases:
+                    ledger[self.PATH]["owners"]["codex"] = bad
+                else:
+                    ledger[self.PATH].update(bad)
+                snap = snapshot(self.root)
+                with self.assertRaises(P.ProjectionRefused):
+                    P.remove(self.root, "codex", ledger, self.save)
+                self.assertEqual(snapshot(self.root), snap)
+                self.assertEqual([r[3] for r in P.status(self.root, ledger)], ["modified"])
+
+
+
+class CodexDesired(unittest.TestCase):
+    """0039 S7 (R-10): desired("codex") is 0037's specs, then the launcher and the three hook items; no other harness
+    changes, and nothing targets .codex/config.toml or .codex/agents/."""
+
+    def test_codex(self):
+        from helpers import ROOT
+        from sdlc_engine import projections as P
+
+        bindings = ROOT / "lib" / "sdlc_engine" / "resources" / "templates" / "bindings"
+        specs = P.desired("codex")
+        launcher, hooks = specs[-2:]
+        self.assertEqual((launcher.kind, launcher.path), ("file", ".codex/sdlc-hook.sh"))
+        self.assertEqual(launcher.content, (bindings / "codex-hook.sh").read_bytes())
+        self.assertEqual((hooks.kind, hooks.path), ("json-items", ".codex/hooks.json"))
+        template = json.loads((bindings / "codex-hooks.json").read_text())["hooks"]
+        self.assertEqual(hooks.names, (("hooks", "PreToolUse"), ("hooks", "UserPromptSubmit"), ("hooks", "Stop")))
+        self.assertEqual(hooks.content, tuple(template[event][0] for event in ("PreToolUse", "UserPromptSubmit", "Stop")))
+        self.assertEqual([s.path for s in specs[1:-2]], [s.path for s in P.desired("opencode")[1:]])
+        for spec in specs:
+            P.check(spec)
+
+    def test_other_harnesses_unchanged(self):
+        from sdlc_engine import projections as P
+
+        for harness in P.SUPPORTED:
+            for spec in P.desired(harness):
+                with self.subTest(harness=harness, path=spec.path):
+                    self.assertFalse(spec.path.startswith((".codex/config.toml", ".codex/agents")))
+                    if harness != "codex":
+                        self.assertNotEqual(spec.kind, "json-items")
+                        self.assertFalse(spec.path.startswith(".codex/"))
+        agents = {s.path: s.content for s in P.desired("gemini") if s.kind == "file"}
+        self.assertEqual(len(agents), 28)
+        self.assertEqual({s.path: s.content for s in P.desired("codex")[1:-2]}, agents)
 
 
 if __name__ == "__main__":

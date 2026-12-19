@@ -1,0 +1,15 @@
+{
+  "source": "OpenAI Codex hooks documentation (learn.chatgpt.com/docs/hooks, read 2026-12-19): the common input fields (session_id, transcript_path, cwd, hook_event_name, model, permission_mode) and PreToolUse's turn_id, tool_name, tool_use_id and tool_input; for Bash, tool_input.command holds the command. The tests set cwd to their fixture repository.",
+  "session_id": "0199a1b2-0000-7000-8000-000000000001",
+  "transcript_path": "/home/user/.codex/sessions/2026/12/19/rollout-1.jsonl",
+  "cwd": "/repo",
+  "hook_event_name": "PreToolUse",
+  "model": "gpt-5-codex",
+  "permission_mode": "default",
+  "turn_id": "turn-1",
+  "tool_name": "Bash",
+  "tool_use_id": "call_1",
+  "tool_input": {
+    "command": "cat .env"
+  }
+}

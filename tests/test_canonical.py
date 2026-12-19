@@ -460,6 +460,16 @@ class Script(unittest.TestCase):
         self.assertIn("scripts/canonical.py --write", text)
 
 
+# 0039 (plan S1, approved with the plan): the four files under resources/ the Codex projection adds or changes.
+CODEX_RESOURCE_ROWS = (
+    "A\tlib/sdlc_engine/resources/templates/bindings/codex-hook.sh",
+    "A\tlib/sdlc_engine/resources/templates/bindings/codex-hooks.json",
+    "M\tlib/sdlc_engine/resources/defaults/harness-profiles.json",
+    "M\tlib/sdlc_engine/resources/defaults/protected-paths",
+)
+CODEX_RESOURCES = tuple(row.split("\t", 1)[1] for row in CODEX_RESOURCE_ROWS)
+
+
 class Boundaries(unittest.TestCase):
     """Spec R-11 (AC-5): documented, development-time only, and nothing protected changed."""
 
@@ -501,7 +511,10 @@ class Boundaries(unittest.TestCase):
         paths = ["lib/sdlc_engine/core", "lib/sdlc_engine/guards", "lib/sdlc_engine/adapters", "hooks",
                  "tests/fixtures/guard-corpus.json", "defaults/protected-paths", "lib/sdlc_engine/resources",
                  ":(exclude)lib/sdlc_engine/resources/canonical",  # 0037 R-1: the one allowed addition
-                 ":(exclude)lib/sdlc_engine/resources/templates/bindings/gemini.md"]  # 0038 R-3 (amended intent)
+                 ":(exclude)lib/sdlc_engine/resources/templates/bindings/gemini.md",  # 0038 R-3 (amended intent)
+                 *(":(exclude)" + p for p in CODEX_RESOURCES), ":(exclude)defaults/protected-paths",  # 0039 R-13
+                 ":(exclude)lib/sdlc_engine/adapters/codex.py",  # 0039 R-1: the new adapter, beside claude_code.py
+                 ":(exclude)lib/sdlc_engine/adapters/codex_patch.py"]  # 0039 R-4: its apply_patch reader
         out = subprocess.run(["git", "-C", str(ROOT), "diff", "--name-only", "main", "--", *paths],
                              capture_output=True, text=True, check=True).stdout
         self.assertEqual(out, "")
@@ -523,7 +536,8 @@ class Boundaries(unittest.TestCase):
     def test_resources_only_canonical_added(self):
         """0037 R-1: under resources/, the branch only adds files in canonical/. 0038 (its amended intent): a file in
         canonical/ may also change (the byte copy of a changed canonical/, which the parity test pins), and so may
-        templates/bindings/gemini.md (R-3); nothing is deleted, and nothing else changes."""
+        templates/bindings/gemini.md (R-3); 0039: the four CODEX_RESOURCE_ROWS; nothing is deleted, and nothing else
+        changes."""
         import subprocess
 
         r = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--verify", "-q", "main"], capture_output=True)
@@ -535,7 +549,7 @@ class Boundaries(unittest.TestCase):
         bad = [ln for ln in rows.splitlines()
                if not ((ln[:2] in ("A\t", "M\t")
                         and ln.split("\t", 1)[1].startswith("lib/sdlc_engine/resources/canonical/"))
-                       or ln == "M\t" + gemini)]
+                       or ln == "M\t" + gemini or ln in CODEX_RESOURCE_ROWS)]
         self.assertEqual(bad, [])
 
     def test_hook_cold_start_skips_renderer(self):

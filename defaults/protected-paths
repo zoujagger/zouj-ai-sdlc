@@ -13,6 +13,9 @@ go.sum lockfiles are changed by the package manager, not by hand
 .aiops/state/* engine state; changed only through the sdlc CLI and hooks
 .aiops/install-state.json engine-written install record; changed only by sdlc init, setup, upgrade, repair and uninstall
 .claude/settings.json guardrails are human-owned; propose the change in chat
+.codex/hooks.json guardrails are human-owned; propose the change in chat
+.codex/sdlc-hook.sh guardrails are human-owned; propose the change in chat
+.codex/config.toml guardrails are human-owned; propose the change in chat
 governance/* org policy is human-owned
 .github/workflows/deploy.yml production gate is human-owned
 .github/workflows/aiops-gates.yml gate audit is human-owned

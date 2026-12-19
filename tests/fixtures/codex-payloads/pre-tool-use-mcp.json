@@ -1,0 +1,15 @@
+{
+  "source": "OpenAI Codex hooks documentation (learn.chatgpt.com/docs/hooks, read 2026-12-19): an MCP tool call matches PreToolUse by its full name, mcp__<server>__<tool>, and tool_input holds the tool's arguments. The tests set cwd to their fixture repository.",
+  "session_id": "0199a1b2-0000-7000-8000-000000000003",
+  "transcript_path": "/home/user/.codex/sessions/2026/12/19/rollout-3.jsonl",
+  "cwd": "/repo",
+  "hook_event_name": "PreToolUse",
+  "model": "gpt-5-codex",
+  "permission_mode": "default",
+  "turn_id": "turn-3",
+  "tool_name": "mcp__deploy__run",
+  "tool_use_id": "call_3",
+  "tool_input": {
+    "environment": "Production"
+  }
+}

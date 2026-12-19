@@ -83,4 +83,6 @@ Supported harnesses are `claude`, `codex`, `gemini`, and `opencode`. Claude, Cod
 guidance in `AGENTS.md`; Gemini writes `GEMINI.md`. Bind is idempotent and preserves text outside its managed block;
 `--dry-run` shows a diff without writing. Unbind removes only the selected harness section and removes the guidance
 file only when it has no user content left. Claude blocking is provided only when its native hooks are installed and
-enabled. Codex, Gemini, and OpenCode bindings are advisory and do not synchronously block tool execution.
+enabled. Codex, Gemini, and OpenCode guidance is advisory and does not synchronously block tool execution; in a repo
+with `.aiops/`, `bind codex` also installs Codex hooks that block once the project is trusted and they are reviewed
+in `/hooks` (README, "Codex hooks").
