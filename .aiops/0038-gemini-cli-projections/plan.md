@@ -61,7 +61,7 @@ about 21 s.
     - the real tree still validates with zero problems, and `scripts/canonical.py --check` exits 0 (37 plugin files
       in sync).
   - Covers: AC-3
-- [ ] **S2**: N-2, read harness names only from valid ledger entries (R-7).
+- [x] **S2**: N-2, read harness names only from valid ledger entries (R-7).
   - **`lifecycle._desired_projections(root, ledger)`:** collects owners only from entries for which
     `projections.validate_entry(root, path, entry)` doesn't raise `ProjectionRefused`. Its three callers pass `root`.
     `list-installed` and `unbind` still report or refuse an invalid entry as today, since their checks run elsewhere.

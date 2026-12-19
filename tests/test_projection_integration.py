@@ -411,3 +411,31 @@ if __name__ == "__main__":
     import unittest
 
     sys.exit(unittest.main())
+
+
+class LedgerHarnessNames(Round1Case):
+    """0038 S2: 0037 review round 2, N-2 (spec R-7). upgrade and repair take the harnesses to project for only from
+    ledger entries that pass validate_entry, so an invalid entry adds no file."""
+
+    def bogus_only(self):
+        self.ok("bind", "codex")
+        self.ok("unbind", "codex")
+        state = self.root / ".aiops" / "install-state.json"
+        st = json.loads(state.read_text())
+        st["projections"] = {"bogus.md": {"kind": "bogus", "owners": {"codex": {}}}}
+        state.write_text(json.dumps(st))
+
+    def test_invalid_entry_plans_nothing(self):
+        self.bogus_only()
+        for args in (("repair", "--dry-run"), ("upgrade", "--dry-run")):
+            with self.subTest(args):
+                _code, out, err = self.sdlc(*args)
+                self.assertNotIn("+ project", out + err)
+        self.assertRegex(self.ok("list-installed"), r"modified\s+bogus\.md")
+        self.assertFalse((self.root / ".agents").exists())
+
+    def test_valid_entry_plans_missing(self):
+        """The positive control: a valid codex guidance entry with no files plans the 28 codex files."""
+        MissingProjections.as_060(self)
+        out = self.ok("repair", "--dry-run")
+        self.assertEqual(out.count("+ project "), 28, out)
