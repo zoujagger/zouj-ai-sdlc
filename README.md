@@ -205,8 +205,8 @@ In a repo with `.aiops/`, `bind codex` also installs the guards for Codex:
   blocked (`G-FAIL-04`); the prompt and stop hooks then only warn.
 - **Trust.** Codex runs a project's hooks only once the project is trusted and you review them in `/hooks`, and it
   pins that trust to each hook's hash: a hook that `sdlc upgrade` or `sdlc repair` changes is skipped until you review
-  it again, and `bind`, `upgrade` and `repair` say so. The hooks are a guardrail; CI's approval audit is the
-  guarantee.
+  it again, and `bind`, `upgrade` and `repair` say so. The hooks are a guardrail; CI's approval audit is
+  the hard guarantee.
 - **Yours to change.** Both files are human-owned (`defaults/protected-paths`): run by the agent, `bind codex` writes
   everything else and prints your terminal command for them, and its `unbind codex` is refused.
 - **Unbind before downgrading.** An engine older than 0039 can't read the hook entries in install-state, so it
