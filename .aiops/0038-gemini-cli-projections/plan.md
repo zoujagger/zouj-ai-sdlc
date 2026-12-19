@@ -78,7 +78,7 @@ about 21 s.
     - `test_valid_entry_plans_missing` (the positive control): a valid codex `AGENTS.md` md-region entry with no
       files. `repair --dry-run` plans the 28 codex files. This one is green before and after.
   - Covers: AC-4
-- [ ] **S3**: N-3, pin the shared-replace refusal (R-8).
+- [x] **S3**: N-3, pin the shared-replace refusal (R-8).
   - Tests only: `FileKind.plan`'s H-1 branch is already in place.
   - **Files:** `tests/test_projections.py` (modify).
   - **Test first:** `tests/test_projections.py::SharedReplaceRefused`, with two owners (`codex`, `opencode`) of one
@@ -225,3 +225,4 @@ about 21 s.
 | Date | Step | Deviation from plan | Reason | Commit |
 |---|---|---|---|---|
 | 2026-12-19 | S1 | The glob test for the `-exec` family skips a word made only of `*`. | A bare `*` matches every glob, so `ls *`, `sdlc *` and `gh pr diff *` in the shipped contracts were refused. Outside `find` such a word names no option, and under `find` the rule for a `find` with a wildcard refuses it. | S1 commit |
+| 2026-12-19 | S3 | None: mutant run recorded. With the H-1 condition (`projections.py:240`) replaced by `if False`, `SharedReplaceRefused` fails 2 of 2 (`test_co_owner_wants_other_bytes`, `test_owner_shas_differ`); restored, both pass. The mutant was never committed. | Evidence the plan asks for (S3). | S3 commit |

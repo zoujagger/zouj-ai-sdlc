@@ -989,6 +989,56 @@ class SharedTargets(TmpRoot):
                 self.assertEqual(rows[("x/y/c.toml", "codex")], "modified")
 
 
+class SharedReplaceRefused(TmpRoot):
+    """0038 S3: 0037 review round 2, N-3 (spec R-8). A file codex and opencode co-own is replaced only when every
+    owner still has what it recorded and every co-owner wants the new bytes; otherwise refused, nothing written."""
+
+    FILE = ".agents/skills/sdlc-intent/SKILL.md"
+
+    def spec(self, harness, content):
+        from sdlc_engine import projections as P
+
+        return P.Projection(harness, "file", self.FILE, content=content)
+
+    def shared(self):
+        return self.apply(self.spec("codex", b"v1\n"), self.spec("opencode", b"v1\n"))
+
+    def refused(self, ledger):
+        import copy
+
+        from sdlc_engine import projections as P
+
+        before, saves = copy.deepcopy(ledger), len(self.saves)
+        self.assertRefused(lambda: P.plan(self.root, [self.spec("codex", b"v2\n")], ledger),
+                           "shared with opencode", "want different content")
+        self.assertEqual(ledger, before)
+        self.assertEqual(len(self.saves), saves)
+        self.assertEqual((self.root / self.FILE).read_bytes(), b"v1\n")
+
+    def test_co_owner_wants_other_bytes(self):
+        from unittest import mock
+
+        from sdlc_engine import projections as P
+
+        ledger = self.shared()
+        with mock.patch.object(P, "_wants", return_value=b"other\n"):
+            self.refused(ledger)
+        with mock.patch.object(P, "_wants", return_value=b"v2\n"):  # the control: the same bytes move both
+            self.apply(self.spec("codex", b"v2\n"), ledger=ledger)
+        self.assertEqual((self.root / self.FILE).read_bytes(), b"v2\n")
+        self.assertEqual(sorted(ledger[self.FILE]["owners"]), ["codex", "opencode"])
+
+    def test_owner_shas_differ(self):
+        from unittest import mock
+
+        from sdlc_engine import projections as P
+
+        ledger = self.shared()
+        ledger[self.FILE]["owners"]["opencode"]["sha256"] = hashlib.sha256(b"older\n").hexdigest()
+        with mock.patch.object(P, "_wants", return_value=b"v2\n"):
+            self.refused(ledger)
+
+
 class SharedTargetsRound2(TmpRoot):
     """0036 review round 1: R3-1 (disjoint JSON parents) and R3-2 (a user-edited TOML separator)."""
 
