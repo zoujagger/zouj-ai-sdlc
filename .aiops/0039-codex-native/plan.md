@@ -45,7 +45,7 @@ Existing code reused, none of it rewritten:
   (read only).
 
 ## Steps
-- [ ] **S1**: The launcher and the hook templates (R-8, R-9; the guidance line of R-14).
+- [x] **S1**: The launcher and the hook templates (R-8, R-9; the guidance line of R-14).
   - **`lib/sdlc_engine/resources/templates/bindings/codex-hook.sh`.** Strictly minimal: no payload parsing and no
     business logic in shell. It does three things:
     - picks `/usr/bin/python3` if executable, else `python3`;
@@ -383,3 +383,7 @@ Existing code reused, none of it rewritten:
 ## Deviation log
 | Date | Step | Deviation from plan | Reason | Commit |
 |---|---|---|---|---|
+| 2026-12-19 | S1 | The launcher exits 0 with a warning, not 2, when the engine can't run for `user-prompt-submit` or `stop`; `pre-tool-use` still exits 2 on every failure (`test_non_guard_events_never_block_on_a_launch_failure`). | R-8 says every other status becomes exit 2, but Codex reads exit 2 on Stop as "continue", so a missing engine would loop on every stop, and on UserPromptSubmit it would block every prompt; R-7 already has the adapter's prompt errors exit 0. Neither event is a guard (`CAPABILITIES` declares only `pre-tool-use` blocking). | S1 commit |
+| 2026-12-19 | S1 | `test_canonical.py::Boundaries::test_protected_paths_untouched` also excludes the two new adapter modules, `adapters/codex.py` and `adapters/codex_patch.py`, besides the four approved resources files and `defaults/protected-paths`; every 0039 exclusion landed in S1. | That test guards all of `lib/sdlc_engine/adapters/`, where spec R-1 and R-4 add the two modules; the plan named only the resources files. | S1 commit |
+| 2026-12-19 | S1 | The "no engine" and "no python3" cases run a copy of the launcher with the module name (`sdlc_engine_absent`) or `/usr/bin/python3` renamed, not a host-dependent `skipTest`. The template test also runs each hook command with an `sh` that is bash. | `test_core.Hygiene` forbids a skip whose reason isn't a listed host condition (the first `make check` failed on it). dash exits 2 by itself on a missing script, so without a bash `sh` the `|| exit 2` mutant survived. | S1 commit |
+| 2026-12-19 | S1 | None: evidence. Red first: `test_codex_launcher` 9 failures, 4 errors before the files existed; `Guidance` 1 failure before the guidance line. Mutant 1, the launcher's final `exit 2` made `exit "$rc"`: 7 failures (status 1, 3 and a raise, no engine, no python3, the working-tree cases). Mutant 2, `|| exit 2` dropped from the Stop command: 3 failures (both bash-`sh` cases, the template shape). Both restored, never committed. | Evidence the plan asks for (S1). | S1 commit |

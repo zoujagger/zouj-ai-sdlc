@@ -1,0 +1,41 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "^(Bash|shell|local_shell|exec_command|apply_patch|Edit|Write|mcp__.*)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"$(git rev-parse --show-toplevel)/.codex/sdlc-hook.sh\" pre-tool-use || exit 2",
+            "timeout": 60,
+            "statusMessage": "sdlc-guards"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"$(git rev-parse --show-toplevel)/.codex/sdlc-hook.sh\" user-prompt-submit || exit 2",
+            "timeout": 30,
+            "statusMessage": "sdlc-approvals"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"$(git rev-parse --show-toplevel)/.codex/sdlc-hook.sh\" stop || exit 2",
+            "timeout": 600,
+            "statusMessage": "sdlc-stop-verify"
+          }
+        ]
+      }
+    ]
+  }
+}
