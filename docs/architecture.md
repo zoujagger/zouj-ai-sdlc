@@ -12,6 +12,11 @@ Claude Code session
  ├─ PostToolUse Edit|Write▶ sdlc hook post-edit (schema) · post-edit-format.sh* (make format/lint)
  └─ Stop ─────────────────▶ stop-verify.sh* (make check; releases the /fix test lock)
 
+Codex session (0039: `sdlc bind codex` in a repo with .aiops/; a trusted project, the hooks reviewed in /hooks)
+ ├─ PreToolUse shell · apply_patch · mcp__ ▶ .codex/sdlc-hook.sh† pre-tool-use → adapters/codex.py → the chains above
+ ├─ UserPromptSubmit ─────▶ .codex/sdlc-hook.sh† user-prompt-submit → "Plan Approved NNNN" ⇒ approvals.approve()
+ └─ Stop ─────────────────▶ .codex/sdlc-hook.sh† stop → stop-verify (make check)
+
 lib/sdlc_engine/
   artifacts.py   front matter, sections, checkboxes, approval hash (stdlib only)
   machine.py     project root, config, active intent, gate(), evaluate() → Status, lock()
@@ -50,7 +55,10 @@ lib/sdlc_engine/
                  scanner), rules/tests.py (guard-tests), rules/common.py (what they share); contracts.py the port
                  contracts (0028; ForgeAdapter and Review since 0029), imported by no hook
   adapters/      one per execution harness: claude_code.py turns Claude Code hook JSON into a ToolCall and a
-                 Decision into its current exit 0/2 response; other harnesses need their own adapter and declared
+                 Decision into its current exit 0/2 response; codex.py (0039) turns a Codex hook payload into the
+                 payloads Claude Code would send and runs the same chains, first block wins (shell and exec_command
+                 as Bash; each apply_patch operation as a Write or an `rm`, read by codex_patch.py; MCP through
+                 guard-deploy; the typed approval; stop-verify); other harnesses need their own adapter and declared
                  enforcement capabilities
   forges/        one per forge (0029): github.py GitHubForge, the ForgeAdapter the team audit reads reviews through
                  (stdlib urllib, https only, bounded, fails closed); gitlab.py GitLabForge (0030), merge request
@@ -61,6 +69,10 @@ lib/sdlc_engine/
   file, no jq): it runs adapters/claude_code.py with /usr/bin/python3 -I and passes 0 or 2 through; anything else, no
   python3 or a signal blocks (G-FAIL-04/05). post-edit-format and stop-verify test .aiops/ in shell first, so they
   need no python3 in a repo without it.
+† the Codex launcher (0039), a POSIX sh file `bind codex` writes into the consumer repo: it runs
+  sdlc_engine.adapters.codex with /usr/bin/python3 -I (else python3), from $ZOUJ_SDLC_LIB or the installed package,
+  never the working tree's lib/, and passes 0 or 2 through; any other status or a signal blocks a guard call
+  (G-FAIL-04/05), while the prompt and stop hooks only warn.
 ```
 
 ## The governance core (ports and adapters)
@@ -91,6 +103,15 @@ flowchart LR
   capabilities per event (`blocking` for its native PreToolUse callbacks); future integrations must distinguish
   native synchronous blocking from sandboxed execution and passive guidance. Missing/unknown capability data never
   implies a block guarantee. The alias is temporary; removal needs a later approved intent.
+- **The Codex adapter** (0039). `adapters/codex.py` conforms to `HarnessAdapter` and declares only `pre-tool-use`
+  `blocking`. It adds no rule: each Codex call becomes the Claude Code payloads for the same change, judged by
+  `claude_code.to_call` and `core.decide` (guard-bash, guard-deploy, guard-files, guard-tests) and by the gate guard
+  in-process (`cli_hooks.dispatch`, only where `.aiops/` exists, as `engine.sh` does). `apply_patch` is parsed strictly
+  (`codex_patch.py`: 1 MiB of patch, paths under 4,096 bytes, 16 MiB per updated file) and applied in memory with
+  Codex's three matching levels, so an Add or Update is judged as a Write of the file's whole new text, a Move as that
+  Write plus an `rm` of the source, and a Delete as an `rm`. `tests/test_conformance.py` replays the 911-decision
+  corpus through both adapters: 758 calls Codex can make, 726 decided identically, 32 listed differences (all blocks)
+  and 153 calls Codex can't make, each with its reason.
 - **Fail closed at every layer.** A rule's list or path failure is `G-FAIL-06`/`G-FAIL-05`, anything a rule raises is
   `G-FAIL-05`, bad hook JSON is `G-FAIL-02`, and the shell adapter blocks on every status but 0 and 2 (`G-FAIL-04`)
   and on TERM, INT and HUP (`G-FAIL-05`). An exit 2 from python itself (its own usage error, say) passes through
@@ -231,6 +252,9 @@ flowchart LR
 | The agent's `upgrade`/`repair` rewrites the CI audit, settings or locked code | run by the agent they write only what the agent could write itself (`cli._agent_blocked`: not human-owned, not protected, not code under the read-only lock) and print the human's terminal command for the rest; they run only in the session's repo (G-SCAF-01), and an inline `SDLC_HOOK_PROFILE=`/`AIOPS_INTENT=` can't lift the lock for them (the guard refuses the line; the engine judges the lock without them) | the pinned sha comes from `installed_plugins.json` or the plugin checkout, both writable by the user; it lands only in human-owned files the human reviews |
 | The approval is reused after the content changes | `approved-sha256` re-closes the gate | none |
 | A review becomes stale | `commit:` plus a diff check outside `.aiops/` | none |
+| The agent turns Codex's guards off (0039) | `.codex/hooks.json` and `.codex/sdlc-hook.sh` are in `defaults/protected-paths` and `cli.HUMAN_OWNED_RE`: Edit/Write, `apply_patch` and shell writes to them are refused, the agent's `bind codex` leaves them to the human and its `unbind codex` is refused. Codex itself pins its trust to each hook's hash, so a changed hook is skipped until the human reviews it in `/hooks` | `.codex/config.toml` isn't protected (it holds the user's own settings), so a `[hooks]` table there adds hooks beside ours; it can't remove them. A hook Codex skips until reviewed doesn't run: CI's audit is the guarantee |
+| A phrase typed into a Codex session the agent starts (0039) | none locally: Codex sets no marker like `CLAUDECODE` that the engine could read, and `/zouj-ai-sdlc:setup` isn't accepted there | `codex exec "Plan Approved 0001"` reaches the prompt hook as a prompt; under `solo` it approves, as `claude -p` does ([Known gaps](#known-gaps-intent-0006)). Under `team` the role member's review is the control |
+| Codex fails open where the engine can't see (0039) | the launcher maps every failure of a guard call to exit 2, and the adapter blocks every payload, tool or patch it can't read; the hook matcher names every tool the adapter judges | what Codex does with a hook that times out or crashes isn't documented in a form the fixtures can prove; Codex's hosted tools (web search, image generation) and any tool outside the matcher reach no hook; a missing `/usr/bin/python3` falls back to the first `python3` on PATH, as the Claude plugin's guards do |
 
 The local guards are a **deterrent**. The hard guarantee is the CI audit and, under `team`, the role member's pull
 request review it reads. Make `aiops-gates` a required status check (better: a required workflow), require CODEOWNERS
@@ -592,6 +616,20 @@ in the "Git commands" entry and the entries below it.
     `repair --yes` write 69 files). The agent can't write that file (protected, CODEOWNERS). Next: require `sha256`
     and `version` on file and symlink owners and refuse control characters, or read harness names only from
     guidance-region entries.
+- **Left open by 0039** (for a later intent), in the Codex adapter and its hooks:
+  - Shell `apply_patch` forms are refused rather than read (`G-FAIL-05`): after an operator, a bracket, a quote,
+    `$(` or a wrapper word, or with more than one argument; only `apply_patch <<'EOF'` … and `apply_patch '<patch>'`
+    are judged as patches.
+  - What the fixtures can't prove: the payload fields and tool names are read from Codex's documentation
+    (2026-12-19), several shapes accepted and any other refused; that Codex passes the launcher's environment
+    (`ZOUJ_SDLC_LIB`) to hooks; that exit 2 blocks a PreToolUse call and continues a Stop; and how Codex treats a
+    hook that times out. No live Codex CLI runs in CI.
+  - The three hook items are one recorded projection with one hash: an edit to any of them keeps all three on
+    `upgrade`, `repair` and `unbind`.
+  - An engine older than 0039 refuses `unbind codex` (it can't read a `json-items` entry): unbind before
+    downgrading.
+  - The hunk matcher follows Codex's documented seek order; where Codex would apply a hunk the adapter can't, the call
+    is refused, never let through.
 - **Left open by 0035** (for a later intent), in the projection engine, none of them a write the ledger checks allow:
   - `sdlc bind` builds install-state from the scaffold (as `repair` and `upgrade` do) when `.aiops/` exists without
     it, and says nothing about it; the new file shows in the diff, with an `"adopted": true` marker that stays.

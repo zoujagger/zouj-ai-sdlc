@@ -736,6 +736,15 @@ class CodexBind(Round1Case):
             self.assertEqual(json.loads((self.root / self.HOOKS).read_text())["hooks"]["Stop"][0]["hooks"][0]
                              ["timeout"], 601)
 
+    def test_docs(self):
+        """S10 (R-8, R-14): the README says where the launcher finds the engine and what Codex's trust needs."""
+        from helpers import ROOT
+
+        readme = (ROOT / "README.md").read_text()
+        for phrase in ("ZOUJ_SDLC_LIB", "/hooks", ".codex/hooks.json", ".codex/sdlc-hook.sh",
+                       "Unbind before downgrading", "pip install --user"):
+            self.assertIn(phrase, readme)
+
     def test_upgrade_adds_hooks_to_a_codex_bound_before_0039(self):
         """A repository bound under 0037-0038 (the .agents/ files only) gets the hooks from `upgrade --yes`."""
         from unittest import mock

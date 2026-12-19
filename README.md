@@ -87,7 +87,8 @@ All commands: [COMMANDS-QUICK-REF.md](COMMANDS-QUICK-REF.md). Stuck? [TROUBLESHO
 `sdlc feedback`.
 
 ## Quick start
-Requirements: `git`, `make`, `python3` ≥ 3.9 (stdlib only), Claude Code ≥ 2.1.
+Requirements: `git`, `make`, `python3` ≥ 3.9 (stdlib only), Claude Code ≥ 2.1. For Codex's hooks, also the engine
+where the launcher finds it ([Codex hooks](#codex-hooks)).
 
 Install the plugin once (A or B), then configure each repo that should use it.
 
@@ -165,8 +166,10 @@ Changing a profile later is a run in your own terminal: `sdlc setup --profile so
 Use `sdlc bind <harness> [--dry-run]` or `sdlc unbind <harness>` for `claude`, `codex`, `gemini`, or `opencode`.
 Claude, Codex, and OpenCode guidance is written to `AGENTS.md`; Gemini guidance is written to `GEMINI.md`. Bind is
 repeatable, and `--dry-run` previews changes without writing. Unbind removes only the selected managed guidance.
-Only Claude has native synchronous blocking, and only when its plugin hooks are installed and enabled. Codex,
-Gemini, and OpenCode guidance is advisory; it does not block tool execution.
+Claude has native synchronous blocking when its plugin hooks are installed and enabled. Codex blocks through the hooks
+`bind codex` installs in a repo with `.aiops/`, once the project is trusted and the hooks are reviewed
+([Codex hooks](#codex-hooks)). The guidance itself, and all of Gemini's and OpenCode's, is advisory; it does not block
+tool execution.
 
 In a repo with `.aiops/`, bind also copies the engine's skills (and, for Claude, its agents) into the harness's own
 folders, as plain files named `sdlc-<id>` and recorded in `.aiops/install-state.json`:
@@ -186,6 +189,28 @@ so the agent can't bind `claude` for you: it prints the command to run in your o
 After a plugin update, `sdlc upgrade` refreshes the projected files and adds any new ones (`--dry-run` lists them).
 Codex, Gemini CLI and OpenCode have no user-only skills, so their agents may start any projected skill
 (`sdlc-deploy` and `sdlc-release` included) on their own, and no hook guards them there.
+
+#### Codex hooks
+In a repo with `.aiops/`, `bind codex` also installs the guards for Codex:
+- **`.codex/hooks.json`** gets three matcher groups beside your own: `PreToolUse` for shell, `apply_patch` and MCP
+  calls (the same rules as Claude Code's guards; every error blocks), `UserPromptSubmit` (`Intent|Spec|Plan Approved
+  NNNN` typed as your whole prompt approves, as in Claude Code; `/zouj-ai-sdlc:setup` doesn't work there), and `Stop`
+  (`make check`). Each handler's `statusMessage` starts with `sdlc-`. Your own groups, `.codex/config.toml` and
+  `.codex/agents/` are never written.
+- **`.codex/sdlc-hook.sh`** is the launcher those groups run. It starts `/usr/bin/python3 -I` (else `python3`) on the
+  engine in `$ZOUJ_SDLC_LIB`, else on the one installed for that interpreter, and never on the working tree's
+  `lib/`. `-I` skips user site-packages, so a `pip install --user` or a pipx install doesn't count: set
+  `ZOUJ_SDLC_LIB` to the directory holding `sdlc_engine/` (a clone's `lib/`, or the package's `site-packages`) in the
+  environment you start Codex from. This repository too needs one of the two. A guard call the launcher can't run is
+  blocked (`G-FAIL-04`); the prompt and stop hooks then only warn.
+- **Trust.** Codex runs a project's hooks only once the project is trusted and you review them in `/hooks`, and it
+  pins that trust to each hook's hash: a hook that `sdlc upgrade` or `sdlc repair` changes is skipped until you review
+  it again, and `bind`, `upgrade` and `repair` say so. The hooks are a guardrail; CI's approval audit is the
+  guarantee.
+- **Yours to change.** Both files are human-owned (`defaults/protected-paths`): run by the agent, `bind codex` writes
+  everything else and prints your terminal command for them, and its `unbind codex` is refused.
+- **Unbind before downgrading.** An engine older than 0039 can't read the hook entries in install-state, so it
+  refuses `unbind codex`: run `sdlc unbind codex` before you move to an older release.
 
 **Just looking?** Try it in a throwaway repo:
 `mkdir /tmp/sdlc-try && cd /tmp/sdlc-try && git init -q && git commit -q --allow-empty -m init`, start `claude` there

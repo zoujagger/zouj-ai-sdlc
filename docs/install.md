@@ -23,7 +23,9 @@ Run `sdlc bind <harness> [--dry-run]` to create or refresh guidance, or `sdlc un
 binding. The supported ids are `claude`, `codex`, `gemini`, and `opencode`: Claude, Codex, and OpenCode use
 `AGENTS.md`; Gemini uses `GEMINI.md`. Bind preserves user-owned text outside its managed region, and `--dry-run`
 prints a preview without writing. Claude tool blocking comes from native hooks only when installed and enabled.
-Codex, Gemini, and OpenCode bindings provide advisory guidance and never synchronously block tool execution.
+Codex, Gemini, and OpenCode bindings provide advisory guidance, which never synchronously blocks tool execution; in
+a repo with `.aiops/`, `bind codex` also installs Codex hooks that block once the project is trusted and they are
+reviewed in `/hooks` (README, "Codex hooks").
 
 > **Official sources only:** the repository `github.com/zoujagger/zouj-ai-sdlc` and the marketplace/plugin id
 > `zouj-ai-sdlc@zouj`. Copies elsewhere aren't reviewed.
