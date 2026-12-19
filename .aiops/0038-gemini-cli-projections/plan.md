@@ -1,9 +1,13 @@
 ---
 id: 0038
 title: Gemini CLI projections and residual 0037 LOW follow-ups
-status: Draft
+status: Approved
 spec: ./spec.md
 created: 2026-12-19
+approved-by: zoujagger <ulrichjagger@gmail.com>
+approved-at: 2026-12-19T10:46:16Z
+approved-via: cli
+approved-sha256: 697ef23c1f97bda1124dad0f57bead27769d6c605c875d3013588715783d5e52
 ---
 
 # Plan: Gemini CLI projections and residual 0037 LOW follow-ups
