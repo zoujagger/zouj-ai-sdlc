@@ -60,8 +60,12 @@ _AP_WORD_RE = re.compile(r"(?:-[A-Za-z]*)?(?:.*/)?apply_?patch", re.I)  # `-Oapp
 _SEGMENT_SPLIT_RE = re.compile(r"&&|\|\||[;&\n]")
 _SEARCH_RE = re.compile(r"\A\s*(?:e?grep|fgrep|rg|echo|printf|git[ \t]+(?:grep|log))(?:[ \t]|\Z)")
 _SEARCH_META_RE = re.compile(r"[<>()`$\\{}]")
-_RUNS_RE = re.compile(r"(?:\A|\s)(?:--pre\b|--hostname-bin\b|--open-files-in-pager\b|--ext-diff\b|--textconv\b"
-                      r"|-[A-Za-z]*O)")
+_RUNS_SHORT_RE = re.compile(r"(?:\A|\s)-[A-Za-z]*O")
+# git grep and git log take any unambiguous prefix of a long option (round 3, R3-3), so a prefix of one of these, two
+# letters or more (`--op`), counts as it; `--text` is git grep's own option, not a prefix of `--textconv`.
+_RUNS_LONG = ("pre", "hostname-bin", "open-files-in-pager", "ext-diff", "textconv")
+_LONG_OPTION_RE = re.compile(r"(?:\A|\s)--([A-Za-z][\w-]*)")
+_OWN_OPTIONS = ("text",)
 # core.worktree moves the top level `git rev-parse --show-toplevel` prints, which the hooks run their launcher from
 # (round 1, R1-4): a command naming it is refused, but a read of it (`git config [--get] core.worktree`, round 2,
 # R2-4), and so is a git command whose config key the shell builds around `core.` or `worktree` (a variable, `$'…'`,
@@ -138,8 +142,9 @@ def _check_deadline():
 
 
 def _unquoted(command):
-    """The command as the shell joins its words: quotes and backslashes removed (enough to find a name)."""
-    return command.replace("'", "").replace('"', "").replace("\\", "")
+    """The command as the shell joins its words: line continuations joined first (bash reads `apply_\\⏎patch` as
+    one word; round 3, R3-1), then quotes and backslashes removed (enough to find a name)."""
+    return command.replace("\\\n", "").replace("'", "").replace('"', "").replace("\\", "")
 
 
 def _runs_apply_patch(command):
@@ -152,7 +157,20 @@ def _pure_search(command):
     if _SEARCH_META_RE.search(command) or re.search(r"(?<!\|)\|(?!\|)", command):
         return False
     segments = [seg for seg in _SEGMENT_SPLIT_RE.split(command) if seg.strip()]
-    return bool(segments) and all(_SEARCH_RE.match(seg) and not _RUNS_RE.search(seg) for seg in segments)
+    return bool(segments) and all(_SEARCH_RE.match(seg) and not _runs_program(seg) for seg in segments)
+
+
+def _runs_program(segment):
+    """Whether a search's options run a program: a short `-O` (in a bundle too), or a long option or a prefix of one
+    (round 2, R2-3; round 3, R3-3)."""
+    if _RUNS_SHORT_RE.search(segment):
+        return True
+    for name in _LONG_OPTION_RE.findall(segment):
+        if name in _OWN_OPTIONS:
+            continue
+        if any(opt == name or (len(name) >= 2 and opt.startswith(name)) for opt in _RUNS_LONG):
+            return True
+    return False
 
 
 def _worktree_refusal(command):

@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"$(git rev-parse --show-toplevel)/.codex/sdlc-hook.sh\" pre-tool-use || exit 2",
+            "command": "if git config --get core.worktree >/dev/null 2>&1; then echo 'BLOCKED [G-FAIL-05] by sdlc-hook: core.worktree is set, so the hooks may run a launcher outside this repository; the call is blocked.' >&2; echo 'Procedure: tell the human; they check the value and run git config --unset core.worktree in their own terminal.' >&2; exit 2; fi; sh \"$(git rev-parse --show-toplevel)/.codex/sdlc-hook.sh\" pre-tool-use || exit 2",
             "timeout": 60,
             "statusMessage": "sdlc-guards"
           }
@@ -18,7 +18,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"$(git rev-parse --show-toplevel)/.codex/sdlc-hook.sh\" user-prompt-submit || exit 2",
+            "command": "if git config --get core.worktree >/dev/null 2>&1; then echo 'BLOCKED [G-FAIL-05] by sdlc-hook: core.worktree is set, so the hooks may run a launcher outside this repository; the call is blocked.' >&2; echo 'Procedure: tell the human; they check the value and run git config --unset core.worktree in their own terminal.' >&2; exit 2; fi; sh \"$(git rev-parse --show-toplevel)/.codex/sdlc-hook.sh\" user-prompt-submit || exit 2",
             "timeout": 30,
             "statusMessage": "sdlc-approvals"
           }

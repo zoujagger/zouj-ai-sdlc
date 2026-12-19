@@ -173,8 +173,12 @@ class HookTemplate(Case):
                 self.assertEqual(h["type"], "command")
                 self.assertEqual(h["timeout"], timeout)
                 self.assertEqual(h["statusMessage"], status)
-                self.assertEqual(
-                    h["command"], f'sh "$(git rev-parse --show-toplevel)/.codex/sdlc-hook.sh" {arg} || exit 2')
+                launch = f'sh "$(git rev-parse --show-toplevel)/.codex/sdlc-hook.sh" {arg} || exit 2'
+                if event == "Stop":
+                    self.assertEqual(h["command"], launch)
+                else:  # round 3, R3-2: the core.worktree check runs first (test_codex_round3.HookWorktreeCheck)
+                    self.assertTrue(h["command"].startswith("if git config --get core.worktree "), h["command"])
+                    self.assertTrue(h["command"].endswith("; fi; " + launch), h["command"])
         self.assertEqual(hooks["PreToolUse"][0]["matcher"],
                          "^(Bash|shell|local_shell|exec_command|apply_patch|Edit|Write|mcp__.*)$")
         matcher = re.compile(hooks["PreToolUse"][0]["matcher"])

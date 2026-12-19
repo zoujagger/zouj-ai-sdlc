@@ -24,6 +24,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
     engine older than this one refuses `unbind codex`: unbind before downgrading.
   - `.codex/config.toml` is protected and human-owned too (`[features] hooks = false` would turn the hooks off);
     bind never writes it.
+  - The guard and prompt hooks block while `git config --get core.worktree` returns a value: a moved top level
+    could make them run a launcher outside the repo.
   - Limits: Codex sets no `CLAUDECODE` equivalent, so a script the agent writes can run `sdlc approve` under `solo`;
     `write_stdin` to a running shell and tools outside the matcher reach no hook. The adapter is tested with
     documentation fixtures; no live Codex CLI runs in CI.
