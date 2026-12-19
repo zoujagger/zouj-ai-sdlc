@@ -750,3 +750,163 @@ class CodexBind(Round1Case):
         self.assertTrue((self.root / self.LAUNCHER).is_file())
         self.assertIn("PreToolUse", json.loads((self.root / self.HOOKS).read_text())["hooks"])
         self.assertIn("/hooks", out)
+
+
+
+USER_CODEX = {  # a user's own Codex files, CRLF: config.toml with its own [hooks] tables, hooks.json with a group
+    ".codex/config.toml": (b'# our Codex settings\r\nmodel = "gpt-5-codex"\r\n\r\n[hooks]\r\n# a hook of our own\r\n'
+                           b'[[hooks.PreToolUse]]\r\nmatcher = "^Bash$"\r\n\r\n[[hooks.PreToolUse.hooks]]\r\n'
+                           b'type = "command"\r\ncommand = "./scripts/audit.sh"\r\n'),
+    ".codex/hooks.json": (b'{\r\n  "hooks": {\r\n    "PreToolUse": [\r\n      {\r\n        "matcher": "^Bash$",\r\n'
+                          b'        "hooks": [\r\n          {"type": "command", "command": "./scripts/audit.sh"}\r\n'
+                          b'        ]\r\n      }\r\n    ]\r\n  }\r\n}\r\n'),
+}
+
+
+class CodexRoundTrip(Round1Case):
+    """0039 S9 (R-17, AC-3): codex's launcher and hook items beside a user's own .codex/ files: every unbind order
+    restores the tree byte for byte, .codex/config.toml is never written (bytes and mtime) and no .codex/agents/
+    appears; edits are kept, a missing launcher comes back, unrecorded content is refused, a changed template is
+    stale, and an engine without json-items refuses to unbind what it can't read."""
+
+    LAUNCHER, HOOKS, CONFIG = ".codex/sdlc-hook.sh", ".codex/hooks.json", ".codex/config.toml"
+
+    def write_codex_files(self, with_hooks=True):
+        for rel, data in USER_CODEX.items():
+            p = self.root / rel
+            if rel == self.HOOKS and not with_hooks:
+                p.unlink(missing_ok=True)
+                continue
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(data)
+
+    def config_stamp(self):
+        p = self.root / self.CONFIG
+        return p.read_bytes(), p.stat().st_mtime_ns
+
+    def assert_codex_untouched(self, stamp):
+        self.assertEqual(self.config_stamp(), stamp)
+        self.assertFalse((self.root / ".codex" / "agents").exists())
+
+    def test_orders(self):
+        """The 24 bind orders of the four harnesses, each paired with another unbind order; the user's hooks.json is
+        there in half the runs (the engine then adds only its own arrays) and absent in the other half (it creates
+        the file), with LF and CRLF guidance files."""
+        orders = list(itertools.permutations(HARNESSES))
+        pairs = [(orders[i], orders[(i + 5) % len(orders)]) for i in range(len(orders))]
+        self.assertEqual(len({u for _b, u in pairs}), 24)
+        for n, (binds, unbinds) in enumerate(pairs):
+            with_hooks = n % 4 < 2
+            with self.subTest(binds=binds, unbinds=unbinds, with_hooks=with_hooks):
+                self.write_user_files(crlf=n % 2 == 1)
+                self.write_codex_files(with_hooks)
+                snapshot = tree(self.root)
+                stamp = self.config_stamp()
+                for h in binds:
+                    self.ok("bind", h)
+                    self.assert_codex_untouched(stamp)
+                doc = json.loads((self.root / self.HOOKS).read_text())
+                self.assertEqual(len(doc["hooks"]["PreToolUse"]), 2 if with_hooks else 1)
+                self.assertEqual(sorted(doc["hooks"]), ["PreToolUse", "Stop", "UserPromptSubmit"])
+                self.assertEqual((self.root / self.HOOKS).read_bytes().count(b"\r\n") > 0, with_hooks)
+                self.assertTrue((self.root / self.LAUNCHER).is_file())
+                for h in unbinds:
+                    self.ok("unbind", h)
+                    self.assert_codex_untouched(stamp)
+                self.assertEqual(tree(self.root), snapshot)
+                self.assertFalse([p for p in self.ledger() if p.startswith(".codex/")])
+
+    def test_user_edits_kept(self):
+        self.write_codex_files()
+        self.ok("bind", "codex")
+        hooks, launcher = self.root / self.HOOKS, self.root / self.LAUNCHER
+        hooks.write_bytes(hooks.read_bytes().replace(b'"timeout": 600', b'"timeout": 900'))
+        launcher.write_bytes(launcher.read_bytes() + b"# our note\n")
+        edited = hooks.read_bytes(), launcher.read_bytes()
+        rows = self.statuses()
+        self.assertEqual((rows[(self.HOOKS, "codex")], rows[(self.LAUNCHER, "codex")]), ("modified", "modified"))
+        for cmd in (("repair", "--yes"), ("upgrade", "--yes")):
+            with self.subTest(cmd), self.bumped():
+                self.ok(*cmd)
+                self.assertEqual((hooks.read_bytes(), launcher.read_bytes()), edited)
+        out = self.ok("unbind", "codex")
+        self.assertIn(f"kept {self.LAUNCHER}", out)
+        self.assertIn(f"kept {self.HOOKS}", out)
+        # the three items are one recorded projection with one hash: an edit to any keeps all three (0035's rule)
+        self.assertEqual((hooks.read_bytes(), launcher.read_bytes()), edited)
+
+    def test_missing_launcher_restored(self):
+        self.ok("bind", "codex")
+        p = self.root / self.LAUNCHER
+        data = p.read_bytes()
+        p.unlink()
+        self.assertEqual(self.statuses()[(self.LAUNCHER, "codex")], "missing")
+        out = self.ok("repair", "--yes")
+        self.assertIn(f"restore projection {self.LAUNCHER}", out)
+        self.assertIn("review them in `/hooks`", out)
+        self.assertEqual(p.read_bytes(), data)
+
+    def test_unrecorded_launcher_refused(self):
+        p = self.root / self.LAUNCHER
+        p.parent.mkdir(parents=True)
+        p.write_bytes(b"#!/bin/sh\nexit 0\n")
+        before = tree(self.root)
+        code, out, err = self.sdlc("bind", "codex")
+        self.assertEqual(code, 1, out + err)
+        self.assertIn(self.LAUNCHER, err)
+        self.assertIn("Procedure:", err)
+        self.assertEqual(tree(self.root), before)
+
+    def test_version_bump(self):
+        """A version bump leaves the items current (their bytes, so Codex's hash, don't change); a changed template
+        makes them stale, and `upgrade --yes` replaces them and asks for the /hooks review again."""
+        from unittest import mock
+
+        from sdlc_engine import projections
+
+        self.write_codex_files()
+        self.ok("bind", "codex")
+        with self.bumped():
+            self.assertEqual(self.statuses()[(self.HOOKS, "codex")], "current")
+        real = projections.desired
+
+        def changed(harness):
+            specs = real(harness)
+            if harness != "codex":
+                return specs
+            groups = tuple(dict(g, hooks=[dict(h, timeout=h["timeout"] * 2) for h in g["hooks"]])
+                           for g in specs[-1].content)
+            return specs[:-1] + [projections.Projection("codex", "json-items", self.HOOKS, specs[-1].names, groups)]
+
+        with mock.patch.object(projections, "desired", changed), self.bumped():
+            self.assertEqual(self.statuses()[(self.HOOKS, "codex")], "stale")
+            out = self.ok("upgrade", "--yes")
+            self.assertIn("review them in `/hooks`", out)
+            self.assertEqual(self.statuses()[(self.HOOKS, "codex")], "current")
+        doc = json.loads((self.root / self.HOOKS).read_text())
+        self.assertEqual(doc["hooks"]["Stop"][0]["hooks"][0]["timeout"], 1200)
+        self.assertEqual(doc["hooks"]["PreToolUse"][0]["hooks"][0]["command"], "./scripts/audit.sh")
+
+    def test_old_engine(self):
+        """An engine from before 0039 (main's: no json-items kind, no .codex specs) reads the ledger: list-installed
+        exits 0, and `unbind codex` refuses with nothing written; so unbind before downgrading."""
+        from unittest import mock
+
+        from sdlc_engine import projections
+
+        self.write_codex_files()
+        self.ok("bind", "codex")
+        before = tree(self.root), (self.root / ".aiops" / "install-state.json").read_bytes()
+        real = projections.desired
+        old_kinds = tuple(k for k in projections.KINDS if k != "json-items")
+        impl = {k: v for k, v in projections.KIND_IMPL.items() if k != "json-items"}
+        with mock.patch.object(projections, "KINDS", old_kinds), \
+                mock.patch.dict(projections.KIND_IMPL, impl, clear=True), \
+                mock.patch.object(projections, "desired", lambda h: real(h)[:-2] if h == "codex" else real(h)):
+            code, out, err = self.sdlc("list-installed")
+            self.assertEqual(code, 0, out + err)
+            code, out, err = self.sdlc("unbind", "codex")
+            self.assertEqual(code, 1, out + err)
+            self.assertIn(self.HOOKS, err)
+            self.assertIn("Procedure:", err)
+        self.assertEqual((tree(self.root), (self.root / ".aiops" / "install-state.json").read_bytes()), before)
