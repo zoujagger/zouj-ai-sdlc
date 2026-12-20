@@ -1568,6 +1568,45 @@ class Docs(unittest.TestCase):
         ]
         self.assertEqual(found, [], found)
 
+    def test_command_count_in_docs(self):
+        """0041 R-9 (AC-3): README's Standalone CLI section and docs/adoption.md state the CLI's own public command
+        count, read from cli.USAGE (23)."""
+        n = len(self.public_commands())
+        section = self.text("README.md").split("\n### Standalone CLI\n", 1)[1].split("\n### ", 1)[0]
+        for name, text in (("README.md Standalone CLI", section), ("docs/adoption.md", self.text("docs/adoption.md"))):
+            flat = " ".join(text.split())
+            self.assertIn(f"{n} public commands", flat, name)
+            self.assertIsNone(re.search(r"\b(?!%d\b)\d+[- ](?:public )?commands?\b" % n, flat), name)
+
+    COMMAND_DOCS = ("README.md", "COMMANDS-QUICK-REF.md", "TROUBLESHOOTING.md")
+    DEPRECATED_ALIASES = {"pre-edit", "pre-bash", "prompt", "session-start", "post-edit"}
+
+    def test_documented_commands_exist(self):
+        """0041 R-13 (AC-4): every `sdlc <word>` command form in inline code or a fenced block of README.md,
+        docs/*.md, COMMANDS-QUICK-REF.md and TROUBLESHOOTING.md names a key of cli.COMMANDS or `hook`; a deprecated
+        alias only on a line that says "deprecated". `zouj-ai-sdlc`, `sdlc_engine` and `.../sdlc` paths followed by a
+        command are read the same way: the word after `sdlc` is what is checked."""
+        from sdlc_engine import cli
+
+        known = set(cli.COMMANDS) | {"hook"}
+        docs = [*self.COMMAND_DOCS, *sorted(p.relative_to(self.root).as_posix()
+                                            for p in (self.root / "docs").glob("*.md"))]
+        word = re.compile(r"(?<![\w.-])sdlc[ \t]+([a-z][a-z-]*)")
+        bad = []
+        for name in docs:
+            text = self.text(name)
+            code = re.findall(r"(?s)```[^\n]*\n(.*?)```", text) + re.findall(r"`([^`\n]+)`", text)
+            for chunk in code:
+                for line in chunk.splitlines():
+                    for m in word.finditer(line):
+                        w = m.group(1)
+                        if w in known:
+                            continue
+                        if w in self.DEPRECATED_ALIASES and "deprecated" in line.lower():
+                            continue
+                        bad.append(f"{name}: sdlc {w}  ({line.strip()[:80]})")
+        self.assertEqual(bad, [])
+
     POSITIONING = ("a deterministic, local-first, fail-closed ai sdlc governance engine with native adapters for "
                    "claude code, codex cli and opencode, and a standalone cli")
     STALE = ("the only one today", "only adapter today", "signed-approval", "planned for intent 0041")
