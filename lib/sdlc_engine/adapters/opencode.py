@@ -125,6 +125,51 @@ def _judge_read(claude, root, cwd):
         raise Blocked(d.message())
 
 
+def _unpredictable(path, why):
+    return _block(
+        "G-FAIL-05",
+        f"the edit of '{path}' can't be judged: {why}, and OpenCode may then apply it by a looser match (trailing "
+        "whitespace, typographic quotes) whose result the guards can't predict, so it fails closed.",
+        "re-read the file and retry with its exact text (oldString found once, or replaceAll), or use write.",
+    )
+
+
+def _judge_edit(inp, cwd, root):
+    """An `edit` as Claude Code's `Edit` hooks judge it (guard-files, guard-tests, the gate's pre-edit), when its
+    result is the verbatim replacement: `oldString` found exactly once, or at least once with `replaceAll`. OpenCode's
+    fallbacks (v2.6.6, packages/core/src/tool/plugin/edit.ts:43-97) are refused, never guessed (R-4)."""
+    path = _path(inp)
+    old, new = _string(inp, "oldString", "input"), _string(inp, "newString", "input")
+    replace_all = inp.get("replaceAll", False)
+    if replace_all is None:
+        replace_all = False
+    if not isinstance(replace_all, bool):
+        raise PayloadError("replaceAll in input is not a boolean")
+    full = os.path.join(cwd, os.path.expanduser(path))
+    try:
+        if os.path.getsize(full) > codex.MAX_FILE:
+            raise _unpredictable(path, f"the file is over {codex.MAX_FILE >> 20} MiB")
+        with open(full, "rb") as f:
+            text = f.read().decode("utf-8", "surrogateescape")
+    except OSError as e:
+        raise _unpredictable(path, f"the file can't be read ({e.strerror or e})") from None
+    count = text.count(old) if old else 0
+    if count == 0:
+        raise _unpredictable(path, "oldString isn't in the file verbatim")
+    if count > 1 and not replace_all:
+        raise _unpredictable(path, f"oldString is in the file {count} times and replaceAll isn't set")
+    claude = _claude("Edit", {"file_path": path, "old_string": old, "new_string": new, "replace_all": replace_all},
+                     cwd)
+    env = codex._env(root, cwd)
+    for guard in ("files", "tests"):
+        d = codex._core(guard, claude, env)
+        if not d.allowed:
+            raise Blocked(d.message())
+    status, message = codex._gate("pre-edit", claude, root)
+    if status:
+        raise Blocked(message)
+
+
 def _claude(tool, ti, cwd):
     return {"tool_name": tool, "tool_input": ti, "cwd": cwd, "hook_event_name": "PreToolUse"}
 
@@ -164,9 +209,12 @@ def _tool(data):
             ti["glob"] = include
         _judge_read(_claude("Grep" if key == "grep" else "Glob", ti, cwd), root, cwd)
         return
-    if key in ("edit", "patch"):
-        raise _block("G-FAIL-05", f"the OpenCode tool '{name}' can't be judged yet, so it fails closed.",
-                     "use write, or ask the human.")
+    if key == "edit":
+        _judge_edit(inp, cwd, root)
+        return
+    if key == "patch":
+        codex._judge_patch(_string(inp, "patchText", "input"), cwd, root)
+        return
     # Any other name is an MCP tool (`<server>_<tool>`): guard-deploy, as Claude Code's `mcp__.*deploy.*` matcher
     # runs it; its rule allows what isn't a deploy.
     d = codex._core("deploy", _claude("mcp__" + name, inp, cwd), codex._env(root, cwd))

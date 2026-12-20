@@ -141,7 +141,7 @@ Existing code reused, none of it rewritten:
     - `ToolTable`: every class is valid and matches the module.
   - Mutant: the outer `except` returning 0 → `FailClosed` fails.
   - Covers: AC-1
-- [ ] **S4**: `edit`, `patch`, Code Mode and the refused tools (R-4).
+- [x] **S4**: `edit`, `patch`, Code Mode and the refused tools (R-4).
   - **`edit`:** read the file (≤ 16 MiB, as Codex's limit); `oldString` found verbatim exactly once, or at least once
     with `replaceAll`, → Claude `Edit {file_path, old_string, new_string, replace_all}` through guard-files,
     guard-tests and the gate's `pre-edit`; a missing file, no verbatim match or several without `replaceAll` →

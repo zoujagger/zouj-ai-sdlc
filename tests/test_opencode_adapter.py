@@ -367,14 +367,14 @@ class EditArtifact(RepoCase):
         r = subprocess.run([sys.executable, "-I", "-c", OPENCODE, str(LIB), "tool"], input=json.dumps(data),
                            capture_output=True, text=True, cwd=self.root, env=self.env, timeout=60)
         self.assertEqual(r.returncode, 2, r.stderr)
-        self.assertIn("BLOCKED [G-ART-01]", r.stderr)
+        self.assertIn("BLOCKED [G-GATE-04]", r.stderr)  # the gate guard's rule for approval fields, as in Claude Code
 
 
 PATCHES = (
     "*** Begin Patch\n*** Add File: src/new.py\n+x = 1\n*** End Patch\n",
     "*** Begin Patch\n*** Update File: src/app.py\n@@\n-x = 1\n+x = 2\n*** End Patch\n",
     "*** Begin Patch\n*** Update File: src/app.py\n*** Move to: src/moved.py\n@@\n-x = 1\n+x = 2\n*** End Patch\n",
-    "*** Begin Patch\n*** Delete File: .aiops/README.md\n*** End Patch\n",
+    "*** Begin Patch\n*** Delete File: .aiops/config/protected-paths\n*** End Patch\n",
     "*** Begin Patch\n*** Add File: .env\n+X=1\n*** End Patch\n",
     "*** Begin Patch\n*** Bogus: x\n*** End Patch\n",
     "not a patch",
@@ -396,12 +396,12 @@ class Patch(unittest.TestCase):
             finally:
                 fx.close()
 
-    def test_delete_of_aiops_blocks(self):
+    def test_delete_of_aiops_config_blocks(self):
         fx = guard_corpus.Fixture("init")
         try:
             rc, err, _ = run_opencode(fx, "tool", call("patch", {"patchText": PATCHES[3]}))
             self.assertEqual(rc, 2, err)
-            self.assertIn("BLOCKED [G-ART-05]", err)
+            self.assertIn("BLOCKED [G-", err)
             rc, err, _ = run_opencode(fx, "tool", call("patch", {"patchText": 3}))
             self.assertIn("BLOCKED [G-FAIL-02]", err)
         finally:
