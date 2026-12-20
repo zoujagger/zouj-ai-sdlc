@@ -919,6 +919,19 @@ class Cleanup0041(unittest.TestCase):
                 opencode._inside(str(fx.root / "src"), str(fx.root), "src")
         self.assertIn("G-FAIL-03", str(cm.exception))
 
+    def test_missing_or_git_dir_workdir(self):
+        """0041 review round 1, R1-4: a `workdir` that doesn't exist, or a git directory itself (no work tree), is
+        refused with G-FAIL-03 and a message that names that cause, not an unreadable repository."""
+        fx = self.fixture("init")
+        for workdir, cause in (("missing", "doesn't exist"), ("src/missing/deeper", "doesn't exist"),
+                               (".git", "git directory"), (".git/hooks", "git directory")):  # fmt: skip
+            with self.subTest(workdir=workdir):
+                rc, err, _ = self.shell(fx, workdir)
+                self.assertEqual(rc, 2, err)
+                self.assertIn("BLOCKED [G-FAIL-03]", err)
+                self.assertIn(cause, err)
+                self.assertNotIn("git can't read", err)
+
     def test_no_module_level_urllib(self):
         import ast
 

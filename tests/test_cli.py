@@ -1665,14 +1665,24 @@ class Docs(unittest.TestCase):
         e39 = arch.split("- **Left open by 0039**", 1)[1].split("\n- **Left open by", 1)[0]
         nested = " ".join(e39.split("A repository inside the session repository", 1)[1].split("\n  - ", 1)[0].split())
         refused = nested.split("It refuses one whose directory it can't place", 1)[1].split("Not seen", 1)[0]
-        self.assertNotIn("backquote", refused)
+        # the backquote is named only to say why it isn't in the list (review round 1, R1-5)
+        self.assertNotRegex(refused, r"`\$`,\s*backquote|backquote,\s*`\*`")
+        self.assertRegex(refused, r"backquote[^.]*split")
         unseen = nested.split("Not seen", 1)[1]
         self.assertNotIn("`xargs` with options", unseen)
         self.assertIn("xargs -n 1", nested)
-        e40 = " ".join(arch.split("- **Left open by 0040**", 1)[1].split("\n- **Left open by", 1)[0].split())
-        self.assertRegex(e40, r"nested (git )?repo")
-        for piece in ("Claude Code", "Codex", "G-FAIL-05", "G-FAIL-03"):
-            self.assertIn(piece, e40.split("nested", 1)[1].split("\n", 1)[0], piece)
+        section40 = arch.split("- **Left open by 0040**", 1)[1].split("\n- **Left open by", 1)[0]
+        entries = ["- " + e for e in section40.split("\n  - ")[1:]]  # one per bullet, however it is wrapped
+        nested40 = [" ".join(e.split()) for e in entries if "nested repo as the shell `workdir`" in e]
+        self.assertEqual(len(nested40), 1)
+        for piece in ("Claude Code", "Codex", "G-FAIL-05", "G-FAIL-03",
+                      # review round 1, R1-1: the gate guard takes the root from the Bash call's directory, which
+                      # Claude Code keeps between calls, so one `cd` into a nested repo reaches the later calls
+                      "`cd src/inner`", "later"):  # fmt: skip
+            self.assertIn(piece, nested40[0], piece)
+        self.assertNotIn("a session started in the nested repo", nested40[0])
+        for line in section40.splitlines():  # wrapped like the rest of the file (R1-1)
+            self.assertLessEqual(len(line), 120, line[:60])
 
     def test_changelog_unreleased_0041(self):
         """0041 R-11 (AC-5): CHANGELOG.md's Unreleased section, above 0.6.0, names 0041, the positioning phrase and
