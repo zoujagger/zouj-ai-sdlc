@@ -13,9 +13,10 @@ import subprocess
 import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
 from unittest import mock
 
-from helpers import ROOT
+from helpers import ROOT, RepoCase
 
 import guard_corpus
 
@@ -288,6 +289,175 @@ class ToolTable(unittest.TestCase):
         for name in ("shell", "edit", "write", "patch", "read", "grep", "glob"):
             self.assertEqual(tools[name]["class"], "judged")
         self.assertEqual(tools["cd"]["class"], "refused")
+
+
+def run_codex_patch(fx, text):
+    code = "import sys; sys.path.insert(0, sys.argv[1])\nfrom sdlc_engine.adapters.codex import main\nsys.exit(main(sys.argv[2:]))"
+    data = {"hook_event_name": "PreToolUse", "cwd": "{root}", "tool_name": "apply_patch", "tool_input": {"command": text}}
+    r = subprocess.run([sys.executable, "-I", "-c", code, str(LIB), "pre-tool-use"], input=json.dumps(fx.fill(data)),
+                       capture_output=True, text=True, env=oc_env(fx), cwd=fx.root, timeout=60)
+    return r.returncode, fx.unfill(r.stderr)
+
+
+class Edit(unittest.TestCase):
+    """R-4: an `edit` is judged as Claude Code's `Edit` when `oldString` is found verbatim (once, or with
+    `replaceAll`); OpenCode's looser matches (edit.ts:43-97) are refused, never guessed."""
+
+    def setUp(self):
+        self.fx = guard_corpus.Fixture("init")
+        self.addCleanup(self.fx.close)
+        (self.fx.root / "src" / "twice.py").write_text("a = 1\na = 1\n")
+        (self.fx.root / "src" / "ws.py").write_text("x = 1   \ny = \u201cq\u201d\n")
+
+    def both(self, path, old, new, replace_all=None):
+        ti = {"file_path": path, "old_string": old, "new_string": new}
+        inp = {"path": path, "oldString": old, "newString": new}
+        if replace_all is not None:
+            ti["replace_all"] = inp["replaceAll"] = replace_all
+        claude = run_claude(self.fx, "Write", {"tool_name": "Edit", "tool_input": ti, "cwd": "{root}",
+                                               "hook_event_name": "PreToolUse"})
+        return claude, run_opencode(self.fx, "tool", call("edit", inp))[:2]
+
+    def test_verbatim_edits_decide_as_claude(self):
+        for args in (("src/app.py", "", "y = 2\n"), ("{root}/src/app.py", "", "z\n"), (".env", "", "X=1\n"),
+                     ("src/twice.py", "a = 1", "a = 2", True), ("{home}/.bashrc", "", "x\n"),
+                     ("{root}/.aiops/README.md", "", "y\n")):
+            with self.subTest(args=args):
+                if args[1] == "":  # an edit of the whole (empty-marker) content: use the file's own text
+                    path = self.fx.fill(args[0])
+                    if not os.path.isabs(path):
+                        path = str(self.fx.root / path)
+                    old = Path(path).read_text()
+                    if not old:
+                        Path(path).write_text("seed\n")
+                        old = "seed\n"
+                    args = (args[0], old, args[2]) + args[3:]
+                claude, oc = self.both(*args)
+                self.assertEqual(oc, claude)
+
+    def test_unpredictable_edits_refused(self):
+        for path, old, new, ra in (("src/twice.py", "a = 1", "a = 2", None), ("src/twice.py", "a = 1", "b", False),
+                                   ("src/ws.py", "x = 1\n", "x = 2\n", None), ("src/ws.py", 'y = "q"', "y", None),
+                                   ("src/missing.py", "a", "b", None), ("src/app.py", "not there", "b", None)):
+            with self.subTest(path=path, old=old):
+                inp = {"path": path, "oldString": old, "newString": new}
+                if ra is not None:
+                    inp["replaceAll"] = ra
+                rc, err, _ = run_opencode(self.fx, "tool", call("edit", inp))
+                self.assertEqual(rc, 2, err)
+                self.assertIn("BLOCKED [G-FAIL-05]", err)
+                self.assertIn("exact text", err)
+
+    def test_bad_edit_inputs(self):
+        for inp in ({"path": "src/app.py", "oldString": 1, "newString": "b"}, {"path": "src/app.py", "newString": "b"},
+                    {"path": "src/app.py", "oldString": "x", "newString": "b", "replaceAll": "yes"}):
+            with self.subTest(inp=inp):
+                rc, err, _ = run_opencode(self.fx, "tool", call("edit", inp))
+                self.assertEqual(rc, 2, err)
+                self.assertIn("BLOCKED [G-FAIL-02]", err)
+
+
+class EditArtifact(RepoCase):
+    def test_approval_field_edit_refused_as_claude(self):
+        self.to_execution()
+        text = (self.d / "plan.md").read_text()
+        line = next(ln for ln in text.splitlines() if ln.startswith("approved-sha256:"))
+        data = call("edit", {"path": ".aiops/0001-csv-export/plan.md", "oldString": line,
+                             "newString": "approved-sha256: " + "0" * 64}, cwd=str(self.root))
+        r = subprocess.run([sys.executable, "-I", "-c", OPENCODE, str(LIB), "tool"], input=json.dumps(data),
+                           capture_output=True, text=True, cwd=self.root, env=self.env, timeout=60)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("BLOCKED [G-ART-01]", r.stderr)
+
+
+PATCHES = (
+    "*** Begin Patch\n*** Add File: src/new.py\n+x = 1\n*** End Patch\n",
+    "*** Begin Patch\n*** Update File: src/app.py\n@@\n-x = 1\n+x = 2\n*** End Patch\n",
+    "*** Begin Patch\n*** Update File: src/app.py\n*** Move to: src/moved.py\n@@\n-x = 1\n+x = 2\n*** End Patch\n",
+    "*** Begin Patch\n*** Delete File: .aiops/README.md\n*** End Patch\n",
+    "*** Begin Patch\n*** Add File: .env\n+X=1\n*** End Patch\n",
+    "*** Begin Patch\n*** Bogus: x\n*** End Patch\n",
+    "not a patch",
+)
+
+
+class Patch(unittest.TestCase):
+    """R-4: `patch` (v2.6.6's grammar is Codex's, packages/core/src/tool/patch-grammar.txt) is judged as 0039 judges
+    `apply_patch`: the same decisions and messages."""
+
+    def test_as_codex(self):
+        for text in PATCHES:
+            fx = guard_corpus.Fixture("init")
+            try:
+                (fx.root / "src" / "app.py").write_text("x = 1\n")
+                with self.subTest(text=text[:40]):
+                    self.assertEqual(run_opencode(fx, "tool", call("patch", {"patchText": text}))[:2],
+                                     run_codex_patch(fx, text))
+            finally:
+                fx.close()
+
+    def test_delete_of_aiops_blocks(self):
+        fx = guard_corpus.Fixture("init")
+        try:
+            rc, err, _ = run_opencode(fx, "tool", call("patch", {"patchText": PATCHES[3]}))
+            self.assertEqual(rc, 2, err)
+            self.assertIn("BLOCKED [G-ART-05]", err)
+            rc, err, _ = run_opencode(fx, "tool", call("patch", {"patchText": 3}))
+            self.assertIn("BLOCKED [G-FAIL-02]", err)
+        finally:
+            fx.close()
+
+
+class CodeMode(unittest.TestCase):
+    """Each call a Code Mode program makes reaches the hook with codemode: true (tool.ts:372-403): judged alike."""
+
+    def test_codemode_calls_judged(self):
+        fx = guard_corpus.Fixture("init")
+        try:
+            for tool, inp in (("shell", {"command": "rm -rf .aiops"}), ("read", {"path": ".env"}),
+                              ("shell", {"command": "ls"})):
+                with self.subTest(tool=tool):
+                    self.assertEqual(run_opencode(fx, "tool", call(tool, inp, codemode=True))[:2],
+                                     run_opencode(fx, "tool", call(tool, inp))[:2])
+            self.assertEqual(run_opencode(fx, "tool", call("execute", {"code": "x"}, codemode=False))[:2], (0, ""))
+        finally:
+            fx.close()
+
+
+class Refused(unittest.TestCase):
+    def test_refused_tools(self):
+        from sdlc_engine.adapters import opencode
+
+        fx = guard_corpus.Fixture("init")
+        try:
+            names = [n for n, c in opencode.TOOL_CLASSES.items() if c == "refused"]
+            self.assertIn("cd", names)
+            for name in names + ["opencode.session_move", "machine.copy"]:
+                with self.subTest(name=name):
+                    rc, err, _ = run_opencode(fx, "tool", call(name, {"path": "src"}))
+                    self.assertEqual(rc, 2, err)
+                    self.assertIn("BLOCKED [G-FAIL-05]", err)
+                    self.assertIn(f"'{name}'", err)
+            for tool, inp in (("read", {"path": "gpu:/etc/x"}), ("write", {"path": "local:/tmp/x", "content": ""})):
+                with self.subTest(tool=tool):
+                    rc, err, _ = run_opencode(fx, "tool", call(tool, inp))
+                    self.assertEqual(rc, 2, err)
+                    self.assertIn("another machine", err)
+        finally:
+            fx.close()
+
+
+class Aliases(unittest.TestCase):
+    def test_v1_names(self):
+        fx = guard_corpus.Fixture("init")
+        try:
+            self.assertEqual(run_opencode(fx, "tool", call("task", {"prompt": "x"}))[:2], (0, ""))
+            self.assertEqual(run_opencode(fx, "tool", call("bash", {"command": "rm -rf .aiops"}))[:2],
+                             run_opencode(fx, "tool", call("shell", {"command": "rm -rf .aiops"}))[:2])
+            self.assertEqual(run_opencode(fx, "tool", call("read", {"filePath": ".env"}))[:2],
+                             run_opencode(fx, "tool", call("read", {"path": ".env"}))[:2])
+        finally:
+            fx.close()
 
 
 if __name__ == "__main__":
