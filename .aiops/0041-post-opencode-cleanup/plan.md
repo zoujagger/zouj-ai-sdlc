@@ -58,7 +58,7 @@ Where tests go:
       `urllib`.
   - Mutant: drop the `None` branch, and the unreadable case is allowed.
   - Covers: AC-1, AC-5
-- [ ] **S2**: Correct the CLI help and the `legacy-approvals` notice (R-12).
+- [x] **S2**: Correct the CLI help and the `legacy-approvals` notice (R-12).
   - **`cli.USAGE`:**
     - `hook <event>`: "internal harness hook dispatch (called by the plugins and launchers)";
     - the human-only heading: "Human only (refused inside Claude Code, and under `OPENCODE=1`)";
