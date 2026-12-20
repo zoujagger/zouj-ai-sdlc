@@ -1,9 +1,13 @@
 ---
 id: 0040
 title: Full native support for OpenCode (plugin bridge, agents, docs)
-status: Draft
+status: Approved
 spec: ./spec.md
 created: 2026-12-20
+approved-by: zoujagger <ulrichjagger@gmail.com>
+approved-at: 2026-12-20T07:47:34Z
+approved-via: cli
+approved-sha256: a035c40b18e6bd705d8ec7f2d2206d532bb67446b0934324023e0386309a700c
 ---
 
 # Plan: Full native support for OpenCode (plugin bridge, agents, docs)
