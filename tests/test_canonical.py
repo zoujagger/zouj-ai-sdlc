@@ -1128,6 +1128,20 @@ class OpenCodeAgents(unittest.TestCase):
         with self.assertRaises(self.c.RenderError):
             self.c.render_agent(dataclasses.replace(src), broken)
 
+    def test_restricted_never_allows_shell_or_everything(self):
+        """Review round 2, R2-7: a capability mapped to `shell` or `*` for any restricted scope is refused at render
+        time: only the contract's command patterns may allow shell."""
+        import dataclasses
+
+        for scope in ("read-only", "artifact-writer", "docs-writer", "test-writer"):
+            src = next(a for a in self.contracts.values() if a.contract["scope"] == scope)
+            for action in ("shell", "*"):
+                with self.subTest(scope=scope, action=action):
+                    broken = dict(self.mapping, agent=dict(self.mapping["agent"], actions=dict(
+                        self.mapping["agent"]["actions"], search=action)))
+                    with self.assertRaises(self.c.RenderError):
+                        self.c.render_agent(dataclasses.replace(src), broken)
+
     def test_other_mappings_unchanged(self):
         """The claude-project and agents renderings are the same bytes as main's packaged copies render."""
         for harness in ("claude-project", "agents"):

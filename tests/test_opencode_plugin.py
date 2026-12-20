@@ -115,7 +115,7 @@ class Plugin(unittest.TestCase):
         else:
             os.kill(pid, 9)
             self.fail("the launcher's child outlived the timeout")
-        self.assertIn("detached: true", PLUGIN.read_text())
+        self.assertIn('detached: event !== "idle"', PLUGIN.read_text())  # R2-6: idle stays in OpenCode's group
 
     def test_limit_only_lowers(self):
         """A larger SDLC_OPENCODE_LIMIT_MS can't lengthen the 25 s limit; an unparseable one is ignored."""

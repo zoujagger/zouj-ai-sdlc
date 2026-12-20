@@ -52,6 +52,22 @@ class Lists(unittest.TestCase):
             self.assertFalse(cli.HUMAN_OWNED_RE.match(other), other)
 
 
+class Toolchain(unittest.TestCase):
+    """Review round 2, R2-2: OpenCode reads config and `.opencode/` from every directory up to `/`
+    (config/discovery.ts:104-113), so outside the repo they are toolchain paths, in both copies."""
+
+    GLOBS = ("*/.config/opencode/*", "*/opencode.json", "*/opencode.jsonc", "*/.opencode/plugin*/*",
+             "*/.opencode/agent*/*", "*/.opencode/mode*/*")
+
+    def test_both_copies(self):
+        source = (ROOT / "defaults" / "toolchain-paths").read_bytes()
+        packaged = (ROOT / "lib" / "sdlc_engine" / "resources" / "defaults" / "toolchain-paths").read_bytes()
+        self.assertEqual(packaged, source)
+        globs = [ln.split(" ", 1)[0] for ln in source.decode().splitlines() if ln and not ln.startswith("#")]
+        for glob in self.GLOBS:
+            self.assertIn(glob, globs)
+
+
 class Guards(unittest.TestCase):
     """Edit/Write through the Claude Code adapter's guard-files, in an initialized repository."""
 

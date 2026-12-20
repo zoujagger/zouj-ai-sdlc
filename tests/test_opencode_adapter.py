@@ -604,5 +604,98 @@ class Round2(unittest.TestCase):
                         self.assertIn("OpenCode user config", err)
 
 
+class Round3(unittest.TestCase):
+    """Review round 2: R2-1 (OpenCode expands a leading `~` in every file path, file-access.ts:120-129), R2-2 (config
+    and plugins in directories above the repo, read up to `/`), R2-3 (the browser plugin's tools, which read local
+    paths), R2-5 (machine paths as OpenCode parses them, environment/path.ts:57-90, and the `*** Environment ID:`
+    preamble its patch parser ignores, util/src/patch.ts:62-69)."""
+
+    def fixture(self, setup):
+        fx = guard_corpus.Fixture(setup)
+        self.addCleanup(fx.close)
+        for rel in (".bashrc", ".config/opencode/plugins/x.ts"):
+            (fx.home / rel).parent.mkdir(parents=True, exist_ok=True)
+            (fx.home / rel).write_text("old\n")
+        return fx
+
+    def blocked(self, fx, data, pattern):
+        rc, err, _ = run_opencode(fx, "tool", data)
+        self.assertEqual(rc, 2, err)
+        self.assertRegex(err, pattern)
+        return err
+
+    def test_tilde_paths(self):
+        for setup in ("plain", "init"):
+            fx = self.fixture(setup)
+            for target in ("~/.bashrc", "~/.config/opencode/plugins/x.ts", "~/bin/tool", "~/.local/bin/x"):
+                for data in (call("write", {"path": target, "content": "x"}),
+                             call("patch", {"patchText": f"*** Begin Patch\n*** Add File: {target}y\n+x\n*** End Patch\n"})):
+                    with self.subTest(setup=setup, target=target, tool=data["tool"]):
+                        self.blocked(fx, data, r"BLOCKED \[G-(TOOL|FILE)-04\]")
+            for target in ("~/.bashrc", "~/.config/opencode/plugins/x.ts"):
+                with self.subTest(setup=setup, target=target, tool="edit"):
+                    self.blocked(fx, call("edit", {"path": target, "oldString": "old", "newString": "new"}),
+                                 r"BLOCKED \[G-(TOOL|FILE)-04\]")
+            (fx.home / ".ssh").mkdir(exist_ok=True)
+            (fx.home / ".ssh" / "id_ed25519").write_text("k\n")
+            with self.subTest(setup=setup, tool="read"):
+                self.blocked(fx, call("read", {"path": "~/.ssh/id_ed25519"}), r"BLOCKED \[G-SEC-")
+            with self.subTest(setup=setup, tool="patch delete"):
+                self.blocked(fx, call("patch", {"patchText": "*** Begin Patch\n*** Delete File: ~/.bashrc\n*** End Patch\n"}),
+                             r"BLOCKED \[G-")
+
+    def test_config_above_the_repo(self):
+        for setup in ("plain", "init"):
+            fx = self.fixture(setup)
+            for data in (call("shell", {"command": "echo '{}' > ../opencode.jsonc"}),
+                         call("shell", {"command": "echo '{}' > ~/opencode.json"}),
+                         call("shell", {"command": "echo x > ../.opencode/plugins/a.ts"}),
+                         call("write", {"path": "../.opencode/agents/a.md", "content": "x"}),
+                         call("write", {"path": "~/opencode.json", "content": "{}"}),
+                         call("write", {"path": "../.opencode/plugin/b.js", "content": ""})):
+                with self.subTest(setup=setup, data=data["input"]):
+                    self.blocked(fx, data, r"BLOCKED \[G-TOOL-04\]")
+
+    def test_browser_tools(self):
+        from sdlc_engine.adapters import opencode
+
+        fx = self.fixture("init")
+        (fx.root / ".env").write_text("A=1\n")
+        for name in ("browser_files_upload", "browser_files_drop", "browser.files_upload"):
+            with self.subTest(name=name):
+                self.blocked(fx, call(name, {"tabID": "t", "ref": "e1", "paths": ["README.md"]}), r"G-FAIL-05.*'browser")
+        for name, inp in (("browser_tabs_open", {"path": ".env"}), ("browser_navigate", {"tabID": "t", "path": ".env"}),
+                          ("browser.tabs_open", {"path": "~/.ssh/id_ed25519"})):
+            with self.subTest(name=name, inp=inp):
+                self.blocked(fx, call(name, inp), r"BLOCKED \[G-SEC-")
+        for name, inp in (("browser_tabs_open", {"url": "https://example.com"}), ("browser_tabs_open", {"path": "README.md"}),
+                          ("browser_snapshot", {"tabID": "t"}), ("browser_files_list", {"tabID": "t"}),
+                          ("console_watch_watch", {"events": ["x"]})):
+            with self.subTest(name=name, inp=inp):
+                rc, err, _ = run_opencode(fx, "tool", call(name, inp))
+                self.assertEqual(rc, 0, err)
+        table = json.loads(TOOLS.read_text())["tools"]
+        for name in ("browser_files_upload", "browser_files_drop", "browser_tabs_open", "browser_navigate",
+                     "browser_evaluate", "browser_lighthouse", "console_watch_watch", "console_watch_events"):
+            self.assertIn(name, table)
+            self.assertEqual(opencode.TOOL_CLASSES[name], table[name]["class"])
+
+    def test_machine_paths_as_opencode_reads_them(self):
+        fx = self.fixture("plain")
+        for path in ("C:\\x", "notes:1.txt", "local:rel", "a:/x", "http://x/y"):
+            with self.subTest(path=path):
+                rc, err, _ = run_opencode(fx, "tool", call("write", {"path": path, "content": "x"}))
+                self.assertNotIn("another machine", err)
+        for path in ("local:/x", "LOCAL:/x", "gpu:~/p", "ab:/x", "win:C:\\x", "wrk_1:/w", "local:\\x"):
+            with self.subTest(path=path):
+                self.blocked(fx, call("write", {"path": path, "content": "x"}), "another machine")
+        self.blocked(fx, call("shell", {"command": "ls", "workdir": "gpu:~/p"}), "another machine")
+        env = "*** Begin Patch\n*** Environment ID: remote\n*** Add File: {}\n+x\n*** End Patch\n"
+        rc, err, _ = run_opencode(fx, "tool", call("patch", {"patchText": env.format("src/ok.py")}))
+        self.assertEqual(rc, 0, err)
+        (fx.root / ".env").unlink(missing_ok=True)
+        self.blocked(fx, call("patch", {"patchText": env.format(".env")}), r"BLOCKED \[G-SEC-")
+
+
 if __name__ == "__main__":
     unittest.main()
