@@ -399,7 +399,7 @@ class PackageBuild(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             python = self._installed_wheel(Path(tmp))
             result = subprocess.run(
-                [str(python), "-I", "-c", "import sys; from sdlc_engine.adapters import claude_code; assert 'typing' not in sys.modules"],
+                [str(python), "-I", "-c", "import sys; from sdlc_engine.adapters import claude_code, opencode; assert 'typing' not in sys.modules"],
                 cwd=tmp,
                 capture_output=True,
                 text=True,

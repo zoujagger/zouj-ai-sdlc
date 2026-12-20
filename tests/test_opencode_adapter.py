@@ -792,5 +792,79 @@ class Round4(unittest.TestCase):
         self.assertIn("another machine", err)
 
 
+class Round5(unittest.TestCase):
+    """Review round 4: R4-1 (every local path reaches the guards absolute under the cwd, as OpenCode resolves it, so a
+    `./~name` or a link followed by `..` is judged where OpenCode writes; closes R3-6 for OpenCode), R4-2 (a shell
+    `workdir` outside an initialized repo is refused), R4-3 (the browser plugin reads `\\` as `/`, files.ts:100),
+    R4-5 (the adapter's import loads no `typing`)."""
+
+    def fixture(self, setup):
+        fx = guard_corpus.Fixture(setup)
+        self.addCleanup(fx.close)
+        return fx
+
+    def rule(self, fx, data):
+        rc, err, _ = run_opencode(fx, "tool", data)
+        m = re.search(r"BLOCKED \[([A-Z]+-[A-Z]+-\d+)\]", err)
+        return rc, m.group(1) if m else None
+
+    def same(self, fx, spelled, reference):
+        want = self.rule(fx, reference)
+        self.assertEqual(want[0], 2, reference)
+        self.assertEqual(self.rule(fx, spelled), want, spelled)
+
+    def test_dot_tilde_paths(self):
+        fx = self.fixture("init")
+        for spelled, reference in (("./~root/../.aiops/config/protected-paths", ".aiops/config/protected-paths"),
+                                   ("./~root/../src/app.py", "src/app.py"),
+                                   (".//~nobody/../src/app.py", "src/app.py"),
+                                   ("././~x/../.aiops/install-state.json", ".aiops/install-state.json"),
+                                   ("homebin/../src/app.py", "src/app.py")):
+            for tool in ("write", "patch"):
+                with self.subTest(path=spelled, tool=tool):
+                    if tool == "write":
+                        self.same(fx, call("write", {"path": spelled, "content": "x"}),
+                                  call("write", {"path": reference, "content": "x"}))
+                    else:
+                        body = "*** Begin Patch\n*** Update File: {}\n@@\n-x\n+y\n*** End Patch\n"
+                        (fx.root / "src" / "app.py").write_text("x\n")
+                        self.same(fx, call("patch", {"patchText": body.format(spelled)}),
+                                  call("patch", {"patchText": body.format(reference)}))
+        rc, err, _ = run_opencode(fx, "tool", call("read", {"path": "./~root/../README.md"}))
+        self.assertEqual(rc, 0, err)
+
+    def test_workdir_outside_an_initialized_repo(self):
+        fx = self.fixture("init")
+        for workdir, command in (("~", "rm -rf {root}/.aiops"), ("~/x/..", "rm -rf ../repo/.aiops"),
+                                 ("{home}", "echo x > {root}/src/app.py"), ("..", "ls"), ("/", "ls")):
+            with self.subTest(workdir=workdir):
+                rc, err, _ = run_opencode(fx, "tool", call("shell", {"command": command, "workdir": workdir}))
+                self.assertEqual(rc, 2, err)
+                self.assertRegex(err, r"BLOCKED \[G-FAIL-05\].*workdir")
+        for workdir in ("src", ".", "{root}/src", "src/.."):
+            with self.subTest(workdir=workdir):
+                rc, err, _ = run_opencode(fx, "tool", call("shell", {"command": "ls", "workdir": workdir}))
+                self.assertEqual(rc, 0, err)
+        fx = self.fixture("plain")  # no gates to step around
+        rc, err, _ = run_opencode(fx, "tool", call("shell", {"command": "ls", "workdir": "~"}))
+        self.assertEqual(rc, 0, err)
+
+    def test_browser_backslashes(self):
+        fx = self.fixture("init")
+        (fx.root / ".env").write_text("A=1\n")
+        for inp in ({"path": ".\\.env"}, {"path": "src\\..\\.env"}, {"url": f"file://{fx.root}/src%5C..%5C.env"},
+                    {"path": f"file://{fx.root}/src\\..\\.env"}, {"path": "src%5C..%5C.env"}):
+            with self.subTest(inp=inp):
+                rc, err, _ = run_opencode(fx, "tool", call("browser_tabs_open", inp))
+                self.assertEqual(rc, 2, err)
+                self.assertRegex(err, r"BLOCKED \[G-SEC-")
+
+    def test_import_loads_no_typing(self):
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); from sdlc_engine.adapters import opencode; "
+                "assert 'typing' not in sys.modules, 'typing'")
+        r = subprocess.run([sys.executable, "-I", "-c", code, str(ROOT / "lib")], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
