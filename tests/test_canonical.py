@@ -468,6 +468,15 @@ CODEX_RESOURCE_ROWS = (
     "M\tlib/sdlc_engine/resources/defaults/protected-paths",
 )
 CODEX_RESOURCES = tuple(row.split("\t", 1)[1] for row in CODEX_RESOURCE_ROWS)
+# 0040 (plan S1, approved with the plan): the plugin and launcher templates, the `opencode` guidance sentence and the
+# packaged copy of protected-paths (R-13). The agents mapping's byte copy lives under resources/canonical/.
+OPENCODE_RESOURCE_ROWS = (
+    "A\tlib/sdlc_engine/resources/templates/bindings/opencode-hook.sh",
+    "A\tlib/sdlc_engine/resources/templates/bindings/opencode-plugin.ts",
+    "M\tlib/sdlc_engine/resources/defaults/harness-profiles.json",
+    "M\tlib/sdlc_engine/resources/defaults/protected-paths",
+)
+OPENCODE_RESOURCES = tuple(row.split("\t", 1)[1] for row in OPENCODE_RESOURCE_ROWS)
 
 
 class Boundaries(unittest.TestCase):
@@ -514,7 +523,9 @@ class Boundaries(unittest.TestCase):
                  ":(exclude)lib/sdlc_engine/resources/templates/bindings/gemini.md",  # 0038 R-3 (amended intent)
                  *(":(exclude)" + p for p in CODEX_RESOURCES), ":(exclude)defaults/protected-paths",  # 0039 R-13
                  ":(exclude)lib/sdlc_engine/adapters/codex.py",  # 0039 R-1: the new adapter, beside claude_code.py
-                 ":(exclude)lib/sdlc_engine/adapters/codex_patch.py"]  # 0039 R-4: its apply_patch reader
+                 ":(exclude)lib/sdlc_engine/adapters/codex_patch.py",  # 0039 R-4: its apply_patch reader
+                 *(":(exclude)" + p for p in OPENCODE_RESOURCES),  # 0040 S1
+                 ":(exclude)lib/sdlc_engine/adapters/opencode.py"]  # 0040 R-2: the OpenCode adapter
         out = subprocess.run(["git", "-C", str(ROOT), "diff", "--name-only", "main", "--", *paths],
                              capture_output=True, text=True, check=True).stdout
         self.assertEqual(out, "")
@@ -536,7 +547,7 @@ class Boundaries(unittest.TestCase):
     def test_resources_only_canonical_added(self):
         """0037 R-1: under resources/, the branch only adds files in canonical/. 0038 (its amended intent): a file in
         canonical/ may also change (the byte copy of a changed canonical/, which the parity test pins), and so may
-        templates/bindings/gemini.md (R-3); 0039: the four CODEX_RESOURCE_ROWS; nothing is deleted, and nothing else
+        templates/bindings/gemini.md (R-3); 0039: the four CODEX_RESOURCE_ROWS; 0040: the four OPENCODE_RESOURCE_ROWS; nothing is deleted, and nothing else
         changes."""
         import subprocess
 
@@ -549,7 +560,7 @@ class Boundaries(unittest.TestCase):
         bad = [ln for ln in rows.splitlines()
                if not ((ln[:2] in ("A\t", "M\t")
                         and ln.split("\t", 1)[1].startswith("lib/sdlc_engine/resources/canonical/"))
-                       or ln == "M\t" + gemini or ln in CODEX_RESOURCE_ROWS)]
+                       or ln == "M\t" + gemini or ln in CODEX_RESOURCE_ROWS or ln in OPENCODE_RESOURCE_ROWS)]
         self.assertEqual(bad, [])
 
     def test_hook_cold_start_skips_renderer(self):
