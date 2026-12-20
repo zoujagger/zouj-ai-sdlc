@@ -1,0 +1,14 @@
+{
+  "source": "OpenCode v2.6.6 (bd15a6c): the plugin's payload (spec R-3) carries execute.before's {tool, input, codemode, sessionID, agent} (packages/core/src/tool.ts:248-257) and ctx.location.directory as cwd; shell input packages/core/src/tool/plugin/shell.ts:93-103",
+  "expect": 0,
+  "v": 1,
+  "event": "tool",
+  "tool": "shell",
+  "input": {
+    "command": "ls"
+  },
+  "codemode": false,
+  "sessionID": "ses_1",
+  "agent": "build",
+  "cwd": "{root}"
+}

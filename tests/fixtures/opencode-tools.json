@@ -1,0 +1,215 @@
+{
+  "opencode": "v2.6.6",
+  "commit": "bd15a6c20e7fc1af357e209f5627f184e644c40c",
+  "note": "Effective tool names (namespaced tools are <namespace>_<tool>: packages/core/src/tool/AGENTS.md:34), with '.' read as '_'. Any other name is an MCP tool (<server>_<tool>), judged by guard-deploy.",
+  "tools": {
+    "shell": {
+      "class": "judged",
+      "source": "packages/core/src/tool/plugin/shell.ts:35, input :93-103"
+    },
+    "bash": {
+      "class": "judged",
+      "source": "packages/core/src/ V1 name of shell (docs: V1 names deprecated)"
+    },
+    "edit": {
+      "class": "judged",
+      "source": "packages/core/src/tool/plugin/edit.ts:19, input :21-28"
+    },
+    "write": {
+      "class": "judged",
+      "source": "packages/core/src/tool/plugin/write.ts:15, input :18-23"
+    },
+    "patch": {
+      "class": "judged",
+      "source": "packages/core/src/tool/plugin/patch.ts:20, input :22; grammar packages/core/src/tool/patch-grammar.txt"
+    },
+    "read": {
+      "class": "judged",
+      "source": "packages/core/src/tool/plugin/read.ts:18, input :19-20"
+    },
+    "grep": {
+      "class": "judged",
+      "source": "packages/core/src/tool/plugin/grep.ts:17, input :19-25"
+    },
+    "glob": {
+      "class": "judged",
+      "source": "packages/core/src/tool/plugin/glob.ts:16"
+    },
+    "question": {
+      "class": "allowed",
+      "source": "packages/core/src/tool/plugin/question.ts:11"
+    },
+    "todowrite": {
+      "class": "allowed",
+      "source": "packages/core/src/tool/plugin/todo.ts:10"
+    },
+    "skill": {
+      "class": "allowed",
+      "source": "packages/core/src/tool/plugin/skill.ts:10"
+    },
+    "websearch": {
+      "class": "allowed",
+      "source": "packages/core/src/tool/plugin/websearch.ts:13"
+    },
+    "webfetch": {
+      "class": "allowed",
+      "source": "packages/core/src/tool/plugin/webfetch.ts:13"
+    },
+    "wait": {
+      "class": "allowed",
+      "source": "packages/core/src/tool/plugin/wait.ts:15"
+    },
+    "subagent": {
+      "class": "allowed",
+      "source": "packages/core/src/tool/plugin/subagent.ts:19 (the child session's calls reach execute.before)"
+    },
+    "task": {
+      "class": "allowed",
+      "source": "packages/core/src/ V1 name of subagent"
+    },
+    "execute": {
+      "class": "allowed",
+      "source": "packages/core/src/codemode/tool.ts:1075 (each inner call fires execute.before: packages/core/src/tool.ts:372-403)"
+    },
+    "cancel": {
+      "class": "allowed",
+      "source": "packages/core/src/tool/plugin/cancel.ts:14"
+    },
+    "classify": {
+      "class": "allowed",
+      "source": "packages/core/src/tool/plugin/classify.ts:23"
+    },
+    "request_secret": {
+      "class": "allowed",
+      "source": "packages/core/src/tool/plugin/env-secret.ts:14"
+    },
+    "opencode_rename": {
+      "class": "allowed",
+      "source": "packages/core/src/tool/plugin/opencode.ts:121-127 (namespace opencode)"
+    },
+    "opencode_models": {
+      "class": "allowed",
+      "source": "packages/core/src/tool/plugin/opencode.ts:249"
+    },
+    "opencode_worktree_list": {
+      "class": "allowed",
+      "source": "packages/core/src/tool/plugin/opencode.ts:203"
+    },
+    "opencode_artifact_create": {
+      "class": "allowed",
+      "source": "packages/core/src/tool/plugin/artifact.ts:205 (server-side artifact)"
+    },
+    "opencode_artifact_read": {
+      "class": "allowed",
+      "source": "packages/core/src/tool/plugin/artifact.ts:237"
+    },
+    "opencode_artifact_update": {
+      "class": "allowed",
+      "source": "packages/core/src/tool/plugin/artifact.ts:259"
+    },
+    "opencode_artifact_delete": {
+      "class": "allowed",
+      "source": "packages/core/src/tool/plugin/artifact.ts:286"
+    },
+    "opencode_list_mcp_events": {
+      "class": "allowed",
+      "source": "packages/core/src/tool/plugin/mcp-events.ts:33"
+    },
+    "opencode_list_mcp_resources": {
+      "class": "allowed",
+      "source": "packages/core/src/tool/plugin/mcp-resource.ts:22"
+    },
+    "opencode_read_mcp_resource": {
+      "class": "allowed",
+      "source": "packages/core/src/tool/plugin/mcp-resource.ts:59"
+    },
+    "opencode_session_create": {
+      "class": "allowed",
+      "source": "packages/core/src/tool/plugin/cross-session.ts:91 (namespace opencode.session)"
+    },
+    "opencode_session_prompt": {
+      "class": "allowed",
+      "source": "packages/core/src/tool/plugin/cross-session.ts:131"
+    },
+    "opencode_session_interrupt": {
+      "class": "allowed",
+      "source": "packages/core/src/tool/plugin/session-interrupt.ts:34"
+    },
+    "opencode_session_search": {
+      "class": "allowed",
+      "source": "packages/core/src/tool/plugin/session-search.ts:64"
+    },
+    "opencode_session_read": {
+      "class": "allowed",
+      "source": "packages/core/src/tool/plugin/session-search.ts:77"
+    },
+    "automation_create": {
+      "class": "allowed",
+      "source": "packages/core/src/tool/plugin/automation.ts:97 (its sessions' calls reach execute.before)"
+    },
+    "automation_update": {
+      "class": "allowed",
+      "source": "packages/core/src/tool/plugin/automation.ts:109"
+    },
+    "automation_list": {
+      "class": "allowed",
+      "source": "packages/core/src/tool/plugin/automation.ts:122"
+    },
+    "automation_pause": {
+      "class": "allowed",
+      "source": "packages/core/src/tool/plugin/automation.ts:139"
+    },
+    "automation_resume": {
+      "class": "allowed",
+      "source": "packages/core/src/tool/plugin/automation.ts:152"
+    },
+    "automation_delete": {
+      "class": "allowed",
+      "source": "packages/core/src/tool/plugin/automation.ts:166"
+    },
+    "machine_list": {
+      "class": "allowed",
+      "source": "packages/core/src/tool/plugin/machine.ts:199"
+    },
+    "machine_forward": {
+      "class": "allowed",
+      "source": "packages/core/src/tool/plugin/machine.ts:226 (ports only)"
+    },
+    "machine_unforward": {
+      "class": "allowed",
+      "source": "packages/core/src/tool/plugin/machine.ts:250"
+    },
+    "cd": {
+      "class": "refused",
+      "source": "packages/core/src/tool/plugin/cd.ts:13-28: moves the session's directory, which the adapter can't follow"
+    },
+    "opencode_session_move": {
+      "class": "refused",
+      "source": "packages/core/src/tool/plugin/opencode.ts:148-160: moves a session's directory, as cd"
+    },
+    "opencode_worktree_create": {
+      "class": "refused",
+      "source": "packages/core/src/tool/plugin/opencode.ts:189: creates a git worktree the guards don't judge"
+    },
+    "opencode_worktree_remove": {
+      "class": "refused",
+      "source": "packages/core/src/tool/plugin/opencode.ts:218: deletes a worktree's directory unjudged"
+    },
+    "machine_copy": {
+      "class": "refused",
+      "source": "packages/core/src/tool/plugin/machine.ts:208: copies files the guards don't judge"
+    },
+    "machine_move": {
+      "class": "refused",
+      "source": "packages/core/src/tool/plugin/machine.ts:217: moves files unjudged"
+    },
+    "generate_image": {
+      "class": "refused",
+      "source": "packages/core/src/tool/plugin/image-generate.ts:31: writes a file the guards don't judge"
+    },
+    "generate_video": {
+      "class": "refused",
+      "source": "packages/core/src/tool/plugin/video-generate.ts:27: writes a file the guards don't judge"
+    }
+  }
+}

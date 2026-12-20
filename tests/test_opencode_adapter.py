@@ -1,0 +1,294 @@
+"""0040 S3–S5 (spec R-1 to R-7): the OpenCode adapter decides as Claude Code's hooks do.
+
+The plugin relays `{v, event, tool, input, codemode, sessionID, agent, cwd}` (R-3). Each OpenCode call is compared with
+the Claude Code hooks that run for the same tool (`hooks/hooks.json`), in their order: for `shell` guard-bash,
+guard-deploy and `engine.sh pre-bash`; for `write` and `edit` guard-files, guard-tests and `engine.sh pre-edit`; for
+`read`, `grep` and `glob` guard-read; for an MCP tool guard-deploy. Payload fixtures cite OpenCode v2.6.6's source.
+"""
+
+import io
+import json
+import os
+import subprocess
+import sys
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+from helpers import ROOT
+
+import guard_corpus
+
+LIB = ROOT / "lib"
+PAYLOADS = ROOT / "tests" / "fixtures" / "opencode-payloads"
+TOOLS = ROOT / "tests" / "fixtures" / "opencode-tools.json"
+OPENCODE = (
+    "import sys; sys.path.insert(0, sys.argv[1])\n"
+    "from sdlc_engine.adapters.opencode import main\n"
+    "sys.exit(main(sys.argv[2:]))"
+)
+CLAUDE_CHAIN = {
+    "Bash": (("guard-bash.sh", None), ("guard-deploy.sh", None), ("engine.sh", "pre-bash")),
+    "Write": (("guard-files.sh", None), ("guard-tests.sh", None), ("engine.sh", "pre-edit")),
+    "Read": (("guard-read.sh", None),),
+    "mcp": (("guard-deploy.sh", None),),
+}
+
+
+def payload(name):
+    data = json.loads((PAYLOADS / name).read_text())
+    data.pop("source")
+    return data
+
+
+def call(tool, input, cwd="{root}", codemode=False):
+    return {"v": 1, "event": "tool", "tool": tool, "input": input, "codemode": codemode, "sessionID": "ses_1",
+            "agent": "build", "cwd": cwd}
+
+
+def oc_env(fx):
+    return {"PATH": f"{fx.pathdir}:/usr/local/bin:/usr/bin:/bin", "HOME": str(fx.home), "LANG": "C.UTF-8"}
+
+
+def run_opencode(fx, event, data, raw=None, env=None):
+    stdin = raw if raw is not None else json.dumps(fx.fill(data))
+    r = subprocess.run([sys.executable, "-I", "-c", OPENCODE, str(LIB), event], input=stdin, capture_output=True,
+                       text=True, env=env or oc_env(fx), cwd=fx.root, timeout=60)
+    return r.returncode, fx.unfill(r.stderr), r.stdout
+
+
+def run_claude(fx, chain, data):
+    env = {"PATH": f"{fx.pathdir}:/usr/local/bin:/usr/bin:/bin", "HOME": str(fx.home),
+           "CLAUDE_PROJECT_DIR": str(fx.root), "CLAUDE_PLUGIN_ROOT": str(ROOT), "LANG": "C.UTF-8"}
+    stdin = json.dumps(fx.fill(data))
+    for script, arg in CLAUDE_CHAIN[chain]:
+        r = subprocess.run(["bash", str(ROOT / "hooks" / script), *([arg] if arg else [])], input=stdin,
+                           capture_output=True, text=True, env=env, cwd=fx.root, timeout=60)
+        if r.returncode != 0:
+            return r.returncode, fx.unfill(r.stderr)
+    return 0, ""
+
+
+def corpus(hook, tools, n=40):
+    entries = [e for e in json.loads(guard_corpus.FIXTURE.read_text())
+               if e["hook"] == hook and isinstance((e.get("payload") or {}).get("tool_input"), dict)
+               and (e["payload"].get("tool_name") in tools) and "lists" not in e and "raw" not in e]
+    step = max(1, len(entries) // n)
+    return entries[::step][:n]
+
+
+def compare(entry, chain, data):
+    fx = guard_corpus.Fixture(entry["setup"], None, entry.get("files"))
+    try:
+        claude = run_claude(fx, chain, {**entry["payload"], "cwd": "{root}", "hook_event_name": "PreToolUse"})
+        rc, err, _ = run_opencode(fx, "tool", data)
+        return claude, (rc, err)
+    finally:
+        fx.close()
+
+
+class Contract(unittest.TestCase):
+    def test_contract(self):
+        from sdlc_engine.adapters import blocking_capable, opencode
+        from sdlc_engine.core import contracts
+
+        self.assertIsInstance(opencode, contracts.HarnessAdapter)
+        self.assertEqual(set(opencode.HOOKS), {"tool", "idle"})
+        self.assertTrue(blocking_capable(opencode.CAPABILITIES, "tool"))
+        for event in ("idle", "unknown"):
+            self.assertFalse(blocking_capable(opencode.CAPABILITIES, event))
+
+    def test_to_call(self):
+        from sdlc_engine.adapters import opencode
+
+        c = opencode.to_call("bash", call("shell", {"command": "ls"}, cwd="/repo"), "", {"HOME": "/h", "PATH": "/b"})
+        self.assertEqual((c.action, c.content, c.cwd, c.hook), ("shell", "ls", "/repo", "guard-bash"))
+
+    def test_no_renderer_import(self):
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); from sdlc_engine.adapters import opencode; "
+                "bad = [m for m in ('sdlc_engine.canonical', 'sdlc_engine.projections') if m in sys.modules]; "
+                "assert not bad, bad")
+        r = subprocess.run([sys.executable, "-I", "-c", code, str(LIB)], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+
+class Shell(unittest.TestCase):
+    def test_corpus_commands(self):
+        cases = corpus("guard-bash", ("Bash",))
+        self.assertEqual(len(cases), 40)
+        self.assertTrue(any(c["rc"] == 2 for c in cases) and any(c["rc"] == 0 for c in cases))
+        for i, entry in enumerate(cases):
+            tool = ("shell", "bash")[i % 2]  # V1 `bash` read as `shell` (R-4)
+            with self.subTest(id=entry["id"], tool=tool):
+                claude, oc = compare(entry, "Bash", call(tool, {"command": entry["payload"]["tool_input"]["command"]}))
+                self.assertEqual(oc, claude)
+
+    def test_workdir_is_a_cd(self):
+        fx = guard_corpus.Fixture("init")
+        try:
+            for command in ("rm -rf ../.aiops", "rm -rf .aiops", "cat ../.env", "touch x"):
+                with self.subTest(command=command):
+                    a = run_opencode(fx, "tool", call("shell", {"command": command, "workdir": "src"}))
+                    b = run_opencode(fx, "tool", call("shell", {"command": f"cd src && {command}"}))
+                    self.assertEqual(a[0], b[0], a[1] + b[1])
+            self.assertEqual(run_opencode(fx, "tool", call("shell", {"command": "rm -rf ../.aiops",
+                                                                     "workdir": "src"}))[0], 2)
+        finally:
+            fx.close()
+
+    def test_documented_fixtures(self):
+        fx = guard_corpus.Fixture("init")
+        try:
+            for name in sorted(p.name for p in PAYLOADS.glob("tool-*.json")):
+                data = payload(name)
+                want = data.pop("expect")
+                with self.subTest(name=name):
+                    rc, err, _ = run_opencode(fx, "tool", data)
+                    self.assertEqual(rc, want, err)
+                    if rc:
+                        self.assertRegex(err, r"BLOCKED \[[A-Z]+-[A-Z]+-\d+\] by [\w-]+: .*\nProcedure: ")
+        finally:
+            fx.close()
+
+
+class Write(unittest.TestCase):
+    def test_corpus_writes(self):
+        cases = corpus("guard-files", ("Write",), n=30) + corpus("guard-tests", ("Write",), n=10)
+        self.assertGreaterEqual(len(cases), 20)
+        for i, entry in enumerate(cases):
+            ti = entry["payload"]["tool_input"]
+            key = ("path", "filePath")[i % 2]  # V1 `filePath` read as `path` (R-4)
+            with self.subTest(id=entry["id"], key=key):
+                claude, oc = compare(entry, "Write", call("write", {key: ti["file_path"], "content": ti["content"]}))
+                self.assertEqual(oc, claude)
+
+
+class Reads(unittest.TestCase):
+    def test_corpus_reads(self):
+        cases = corpus("guard-read", ("Read", "Grep", "Glob"), n=40)
+        self.assertGreaterEqual(len(cases), 20)
+        for entry in cases:
+            ti, tool = entry["payload"]["tool_input"], entry["payload"]["tool_name"]
+            if tool == "Read":
+                data = call("read", {"path": ti.get("file_path")})
+            elif tool == "Grep":
+                data = call("grep", {k2: ti[k1] for k1, k2 in (("pattern", "pattern"), ("path", "path"),
+                                                                ("glob", "include")) if k1 in ti})
+            else:
+                data = call("glob", {k: ti[k] for k in ("pattern", "path") if k in ti})
+            with self.subTest(id=entry["id"], tool=tool):
+                claude, oc = compare(entry, "Read", data)
+                self.assertEqual(oc, claude)
+
+
+class Mcp(unittest.TestCase):
+    def test_corpus_mcp_entries(self):
+        entries = [e for e in json.loads(guard_corpus.FIXTURE.read_text())
+                   if str((e.get("payload") or {}).get("tool_name", "")).startswith("mcp__")]
+        self.assertGreaterEqual(len(entries), 18)
+        for entry in entries:
+            name = entry["payload"]["tool_name"][len("mcp__"):].replace("__", "_")  # OpenCode's <server>_<tool>
+            with self.subTest(id=entry["id"], name=name):
+                fx = guard_corpus.Fixture(entry["setup"], None, entry.get("files"))
+                try:
+                    claude = run_claude(fx, "mcp", {**entry["payload"], "tool_name": "mcp__" + name})
+                    rc, err, _ = run_opencode(fx, "tool", call(name, entry["payload"]["tool_input"]))
+                    self.assertEqual(rc, entry["rc"], err)
+                    self.assertEqual((rc, err), claude)
+                finally:
+                    fx.close()
+
+    def test_other_mcp_tools_allowed(self):
+        fx = guard_corpus.Fixture("init")
+        try:
+            self.assertEqual(run_opencode(fx, "tool", call("fs_read_file", {"path": "README.md"}))[:2], (0, ""))
+        finally:
+            fx.close()
+
+
+class FailClosed(unittest.TestCase):
+    def setUp(self):
+        self.fx = guard_corpus.Fixture("init")
+        self.addCleanup(self.fx.close)
+
+    def assertBlocked(self, result, rule):
+        rc, err, _ = result
+        self.assertEqual(rc, 2, err)
+        self.assertIn(f"BLOCKED [{rule}]", err)
+        self.assertIn("Procedure:", err)
+
+    def test_unreadable_payloads(self):
+        good = call("shell", {"command": "ls"}, cwd=str(self.fx.root))
+        self.assertEqual(run_opencode(self.fx, "tool", None, raw=json.dumps(good))[0], 0)
+        bad = ["", "not json", "[1]", "null"]
+        for key, value in (("v", 2), ("v", None), ("event", "idle"), ("tool", 3), ("tool", None), ("input", []),
+                           ("input", "ls"), ("cwd", 3), ("cwd", "relative"), ("codemode", "yes"), ("sessionID", 1),
+                           ("agent", None)):
+            bad.append(json.dumps({**good, key: value}))
+        for key in ("v", "tool", "input", "cwd"):
+            bad.append(json.dumps({k: v for k, v in good.items() if k != key}))
+        bad += [json.dumps({**good, "input": {"command": 3}}), json.dumps({**good, "input": {"command": "ls",
+                                                                                             "workdir": 3}}),
+                json.dumps({**good, "tool": "write", "input": {"path": "x"}}),
+                json.dumps({**good, "tool": "read", "input": {}})]
+        for raw in bad:
+            with self.subTest(raw=raw):
+                self.assertBlocked(run_opencode(self.fx, "tool", None, raw=raw), "G-FAIL-02")
+        self.assertBlocked(run_opencode(self.fx, "post", None, raw=json.dumps(good)), "G-FAIL-02")
+        r = subprocess.run([sys.executable, "-I", "-c", OPENCODE, str(LIB)], input=json.dumps(good),
+                           capture_output=True, text=True, cwd=self.fx.root, env=oc_env(self.fx))
+        self.assertEqual(r.returncode, 2, r.stderr)
+
+    def in_process(self, data, patch):
+        from sdlc_engine.adapters import opencode
+
+        err, out = io.StringIO(), io.StringIO()
+        cwd, env = os.getcwd(), dict(os.environ)
+        try:
+            with mock.patch("sys.stdin", io.StringIO(json.dumps(data))), redirect_stderr(err), \
+                    redirect_stdout(out), patch:
+                rc = opencode.main(["tool"])
+        finally:
+            os.chdir(cwd)
+            os.environ.clear()
+            os.environ.update(env)
+        return rc, err.getvalue(), out.getvalue()
+
+    def test_crashes(self):
+        from sdlc_engine import cli_hooks
+
+        def boom(*a, **k):
+            raise RuntimeError("boom")
+
+        data = call("shell", {"command": "ls"}, cwd=str(self.fx.root))
+        self.assertBlocked(self.in_process(data, mock.patch("sdlc_engine.core.port.decide", boom)), "G-FAIL-05")
+        self.assertBlocked(self.in_process(data, mock.patch.dict(cli_hooks.HOOKS, {"pre-bash": boom})), "G-FAIL-01")
+        self.assertBlocked(self.in_process(data, mock.patch("sdlc_engine.adapters.codex._judge_shell", boom)),
+                           "G-FAIL-05")
+
+
+class ToolTable(unittest.TestCase):
+    """R-4: every built-in tool of v2.6.6 has one class, and the module agrees with the fixture."""
+
+    def test_table(self):
+        from sdlc_engine.adapters import opencode
+
+        table = json.loads(TOOLS.read_text())
+        self.assertEqual(table["opencode"], "v2.6.6")
+        self.assertEqual(table["commit"], "bd15a6c20e7fc1af357e209f5627f184e644c40c")
+        tools = table["tools"]
+        self.assertGreaterEqual(len(tools), 40)
+        for name, row in tools.items():
+            with self.subTest(name=name):
+                self.assertIn(row["class"], ("judged", "allowed", "refused"))
+                self.assertTrue(row["source"].startswith("packages/core/src/"), row)
+                self.assertEqual(opencode.TOOL_CLASSES.get(name), row["class"])
+        self.assertEqual(set(opencode.TOOL_CLASSES), set(tools))
+        for name in ("shell", "edit", "write", "patch", "read", "grep", "glob"):
+            self.assertEqual(tools[name]["class"], "judged")
+        self.assertEqual(tools["cd"]["class"], "refused")
+
+
+if __name__ == "__main__":
+    unittest.main()
