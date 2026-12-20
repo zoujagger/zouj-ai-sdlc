@@ -90,10 +90,11 @@ All commands: [COMMANDS-QUICK-REF.md](COMMANDS-QUICK-REF.md). Stuck? [TROUBLESHO
 `sdlc feedback`.
 
 ## Quick start
-Requirements: `git`, `make`, `python3` ≥ 3.9 (stdlib only), Claude Code ≥ 2.1. For Codex's hooks and the OpenCode
-plugin, also the engine where the launcher finds it ([Codex hooks](#codex-hooks), [OpenCode plugin](#opencode-plugin)).
+Requirements for every route: `git`, `make` and `python3` ≥ 3.9 (stdlib only). Each harness has its own route below;
+all of them run the same engine and the same gates, and a repo can use more than one.
 
-Install the plugin once (A or B), then configure each repo that should use it.
+### Claude Code (plugin)
+Requires Claude Code ≥ 2.1. Install the plugin once (A or B), then configure each repo that should use it.
 
 **A. Marketplace (recommended).** Installs a pinned release; Claude Code keeps it in its plugin cache.
 1. Start Claude Code anywhere and add the marketplace at a release tag:
@@ -150,6 +151,125 @@ Install the plugin once (A or B), then configure each repo that should use it.
 5. Check and start: `/zouj-ai-sdlc:status` shows the state card, then
    `/zouj-ai-sdlc:intent "add a health endpoint"` starts your first intent.
 
+**C. For a team, declaratively.** Commit this to `.claude/settings.json` (setup writes it), and Claude Code offers
+the plugin to everyone who opens the repo:
+```json
+{
+  "extraKnownMarketplaces": {
+    "zouj": { "source": { "source": "github", "repo": "zoujagger/zouj-ai-sdlc", "ref": "v0.6.0" } }
+  },
+  "enabledPlugins": { "zouj-ai-sdlc@zouj": true }
+}
+```
+
+> **What you trust:** enabling the plugin trusts github.com/zoujagger/zouj-ai-sdlc at that ref. Its hooks run as you
+> on every tool call, so every command here pins a release tag. Official sources only: this repository and the
+> plugin id `zouj-ai-sdlc@zouj`.
+
+**Just looking?** Try it in a throwaway repo:
+`mkdir /tmp/sdlc-try && cd /tmp/sdlc-try && git init -q && git commit -q --allow-empty -m init`, start `claude` there
+and type `/zouj-ai-sdlc:setup solo`. Commit the scaffold with the command the reply gives
+(`git add … && git commit -m "chore: adopt zouj-ai-sdlc (profile solo)"`). Then run
+`/zouj-ai-sdlc:intent "greet people in French"`, walk the five states, and delete the directory.
+
+Known gaps: the [threat model](docs/architecture.md#threat-model) and the
+[known gaps](docs/architecture.md#known-gaps-intent-0006) (the Claude Code rows and entries).
+
+<a id="codex-hooks"></a>
+### Codex CLI (hooks)
+Requires Codex CLI with hooks, a trusted project whose hooks you review in `/hooks`, and the engine where the launcher
+finds it (below). Set the repo up from your own terminal with the [standalone CLI](#standalone-cli), or with
+`/usr/bin/python3 -I <plugin>/bin/sdlc` from a plugin install: `sdlc setup --profile solo --yes` (or `team`), commit
+the scaffold, then `sdlc bind codex`.
+
+In a repo with `.aiops/`, `bind codex` also installs the guards for Codex:
+- **`.codex/hooks.json`** gets three matcher groups beside your own: `PreToolUse` for shell, `apply_patch` and MCP
+  calls (the same rules as Claude Code's guards; every error blocks), `UserPromptSubmit` (`Intent|Spec|Plan Approved
+  NNNN` typed as your whole prompt approves, as in Claude Code; `/zouj-ai-sdlc:setup` doesn't work there), and `Stop`
+  (`make check`). Each handler's `statusMessage` starts with `sdlc-`. Your own groups, `.codex/config.toml` and
+  `.codex/agents/` are never written.
+- **`.codex/sdlc-hook.sh`** is the launcher those groups run. It starts `/usr/bin/python3 -I` (else `python3`) on the
+  engine in `$ZOUJ_SDLC_LIB`, else on the one installed for that interpreter, and never on the working tree's
+  `lib/`. `-I` skips user site-packages, so a `pip install --user` or a pipx install doesn't count: set
+  `ZOUJ_SDLC_LIB` to the directory holding `sdlc_engine/` (a clone's `lib/`, or the package's `site-packages`) in the
+  environment you start Codex from. This repository too needs one of the two. A guard call the launcher can't run is
+  blocked (`G-FAIL-04`); the prompt and stop hooks then only warn.
+- **Trust.** Codex runs a project's hooks only once the project is trusted and you review them in `/hooks`, and it
+  pins that trust to each hook's hash: a hook that `sdlc upgrade` or `sdlc repair` changes is skipped until you review
+  it again, and `bind`, `upgrade` and `repair` say so. The hooks are a guardrail; CI's approval audit is
+  the hard guarantee.
+- **Yours to change.** Both files are human-owned (`defaults/protected-paths`), and so is `.codex/config.toml`, where
+  `[features] hooks = false` would turn every hook off (bind never writes it): run by the agent, `bind codex` writes
+  everything else and prints your terminal command for the two files, and its `unbind codex` is refused.
+- **Limits.** Codex sets no `CLAUDECODE` equivalent, so the engine can't tell the agent's commands from yours: a script
+  the agent writes can run `sdlc approve` under `solo`, and a phrase typed into a session it starts (`codex exec`)
+  approves. Commands fed to a running shell with `write_stdin` reach no hook, and neither does any tool outside the
+  matcher (Codex's own read tools, if a build has them). The adapter is tested with documentation fixtures from
+  Codex's hooks page; no live Codex CLI runs in CI. CI's approval audit, and under `team` the role member's review,
+  are what hold.
+- **Unbind before downgrading.** An engine older than 0039 can't read the hook entries in install-state, so it
+  refuses `unbind codex`: run `sdlc unbind codex` before you move to an older release.
+
+Known gaps: "Left open by 0039" in [docs/architecture.md](docs/architecture.md#known-gaps-intent-0006), and the
+Codex rows of its threat model.
+
+<a id="opencode-plugin"></a>
+### OpenCode (plugin)
+Requires OpenCode v2.6.6 (it loads project plugins from `.opencode/plugins/`) and the engine where the launcher finds
+it (below). Set the repo up from your own terminal as for Codex (`sdlc setup --profile solo --yes`), commit the
+scaffold, then `sdlc bind opencode`.
+
+In a repo with `.aiops/`, `bind opencode` also installs the guards for OpenCode, written for OpenCode v2.6.6's plugin
+API (the source at that tag is what the adapter was checked against):
+- **`.opencode/plugins/sdlc-zouj.ts`** is a local plugin with no npm dependency (its one import is
+  `node:child_process`). Its `tool.execute.before` hook sends every tool call, Code Mode's inner calls included, to
+  the launcher and refuses the call unless the engine allows it (the same rules as Claude Code's guards and gate
+  guard; `adapters/opencode.py`). A launcher that fails, is missing, is killed or takes over 25 s refuses the call
+  (`G-FAIL-04`). Shell, `edit`, `write`, `patch`, `read`, `grep` and `glob` are judged, an MCP tool goes through the
+  deploy guard, OpenCode's tools that read or ask nothing risky are allowed, and the tools the engine can't follow are
+  refused: `cd`, moving or creating sessions and prompting another session, creating or removing worktrees, copying
+  to other machines, automations (their shell actions run outside the hook), artifacts built from local files, and
+  image or video generation. Of the built-in browser tools, `files_upload` and `files_drop` are refused (they send
+  local files to a page), a file `tabs_open` or `navigate` would show (a `path`, or a `file:` or `workspace:`
+  address, decoded) is judged as a read, and the rest are allowed. A path or `workdir` on another machine
+  (`local:/x`, as OpenCode reads one) is refused. Paths are placed as OpenCode places them: `~` and `~/…` are in the
+  home directory, any other `~name` is a relative name, and `..` is folded before links are followed; where the guards
+  would read a path otherwise, they are given OpenCode's absolute one. A shell `workdir` outside an initialized repo is
+  refused, since the gates find the repo from the command's directory. An `edit` is judged only when its `oldString`
+  is in the file verbatim; OpenCode's looser matches are refused.
+- **`.opencode/sdlc-hook.sh`** is the launcher, run as Codex's is: `/usr/bin/python3 -I` (else `python3`) on the
+  engine in `$ZOUJ_SDLC_LIB`, else on the one installed for that interpreter, never the working tree's `lib/`.
+- **`.opencode/agents/sdlc-<id>.md`** are the engine's 12 role contracts as OpenCode agents, whose `permissions` keep
+  each contract's scope: every agent but the implementer denies every tool first, then allows only what its
+  contract's capabilities name (`read`, `grep`, `glob`, and `edit` for writers) and its listed commands, so a
+  read-only reviewer can't edit, delegate or start a session.
+- **The idle check.** When a session goes idle the plugin runs `make check` and can only warn, in OpenCode's log; it
+  never stops a turn.
+- **No approvals.** Approvals typed in OpenCode are not accepted, and `sdlc approve`, `close` and `unlock` refuse under
+  `OPENCODE=1` (set by OpenCode's shell tool): run them in your own terminal. `OPENCODE=1` is a deterrent only, since a
+  script can unset it; CI's approval audit is the hard guarantee.
+- **Yours to change.** In the repo, `defaults/protected-paths` makes these human-owned at every depth: the launcher
+  (`.opencode/sdlc-hook.sh`), `opencode.json` and `opencode.jsonc` (in the root, in `.opencode/` and in any
+  subdirectory, where OpenCode also reads them), and everything in `.opencode/plugins/`, `.opencode/plugin/`,
+  `.opencode/agents/`, `.opencode/agent/`, `.opencode/modes/` and `.opencode/mode/` (OpenCode loads plugins and agents
+  from all six, and a later agent file of the same name adds rules after ours). Outside it, `defaults/toolchain-paths`
+  refuses in every repo `~/.config/opencode/` (your OpenCode config and plugins) and, in any directory above the
+  repo (OpenCode reads them up to `/`), `opencode.json`, `opencode.jsonc` and a whole `.opencode` folder, so moving
+  or linking one there is refused too. That list applies to shell writes in every session, Claude Code's included,
+  anywhere outside an initialized repo: in a repo without `.aiops/`, a shell write to any of its own `opencode.json`
+  files or into its own `.opencode/` is refused as well (an Edit or Write there passes). Run by the agent,
+  `bind opencode` writes the skills and prints your terminal command for the rest. Bind never writes `opencode.json`,
+  your own plugins or your own agents.
+- **Limits.** OpenCode loads project plugins with no review step, and a plugin it can't load it skips, with the guards
+  then off: check OpenCode's log after each start and upgrade. A plugin you add that loads before ours, OpenCode config
+  under a `$XDG_CONFIG_HOME` other than `~/.config`, or an OpenCode release after v2.6.6 that changes the plugin API,
+  is outside what the engine checks. `webfetch`, `websearch` and the browser's web pages are not guarded, and neither
+  are commands you run in your own shell. The adapter is tested against fixtures read from
+  OpenCode's source; no live OpenCode CLI runs in CI.
+
+Known gaps: "Left open by 0040" in [docs/architecture.md](docs/architecture.md#known-gaps-intent-0006), and the
+OpenCode rows of its threat model.
+
 ### Standalone CLI
 The `sdlc` command is the engine on its own, without a harness: every lifecycle command (state cards, drafts,
 validation, setup, bind, upgrade) and the human-only ones (`approve`, `close`, `unlock`, `uninstall`) in your own
@@ -200,90 +320,7 @@ After a plugin update, `sdlc upgrade` refreshes the projected files and adds any
 Codex, Gemini CLI and OpenCode have no user-only skills, so their agents may start any projected skill
 (`sdlc-deploy` and `sdlc-release` included) on their own, and no hook guards them there.
 
-#### Codex hooks
-In a repo with `.aiops/`, `bind codex` also installs the guards for Codex:
-- **`.codex/hooks.json`** gets three matcher groups beside your own: `PreToolUse` for shell, `apply_patch` and MCP
-  calls (the same rules as Claude Code's guards; every error blocks), `UserPromptSubmit` (`Intent|Spec|Plan Approved
-  NNNN` typed as your whole prompt approves, as in Claude Code; `/zouj-ai-sdlc:setup` doesn't work there), and `Stop`
-  (`make check`). Each handler's `statusMessage` starts with `sdlc-`. Your own groups, `.codex/config.toml` and
-  `.codex/agents/` are never written.
-- **`.codex/sdlc-hook.sh`** is the launcher those groups run. It starts `/usr/bin/python3 -I` (else `python3`) on the
-  engine in `$ZOUJ_SDLC_LIB`, else on the one installed for that interpreter, and never on the working tree's
-  `lib/`. `-I` skips user site-packages, so a `pip install --user` or a pipx install doesn't count: set
-  `ZOUJ_SDLC_LIB` to the directory holding `sdlc_engine/` (a clone's `lib/`, or the package's `site-packages`) in the
-  environment you start Codex from. This repository too needs one of the two. A guard call the launcher can't run is
-  blocked (`G-FAIL-04`); the prompt and stop hooks then only warn.
-- **Trust.** Codex runs a project's hooks only once the project is trusted and you review them in `/hooks`, and it
-  pins that trust to each hook's hash: a hook that `sdlc upgrade` or `sdlc repair` changes is skipped until you review
-  it again, and `bind`, `upgrade` and `repair` say so. The hooks are a guardrail; CI's approval audit is
-  the hard guarantee.
-- **Yours to change.** Both files are human-owned (`defaults/protected-paths`), and so is `.codex/config.toml`, where
-  `[features] hooks = false` would turn every hook off (bind never writes it): run by the agent, `bind codex` writes
-  everything else and prints your terminal command for the two files, and its `unbind codex` is refused.
-- **Limits.** Codex sets no `CLAUDECODE` equivalent, so the engine can't tell the agent's commands from yours: a script
-  the agent writes can run `sdlc approve` under `solo`, and a phrase typed into a session it starts (`codex exec`)
-  approves. Commands fed to a running shell with `write_stdin` reach no hook, and neither does any tool outside the
-  matcher (Codex's own read tools, if a build has them). The adapter is tested with documentation fixtures from
-  Codex's hooks page; no live Codex CLI runs in CI. CI's approval audit, and under `team` the role member's review,
-  are what hold.
-- **Unbind before downgrading.** An engine older than 0039 can't read the hook entries in install-state, so it
-  refuses `unbind codex`: run `sdlc unbind codex` before you move to an older release.
-
-#### OpenCode plugin
-In a repo with `.aiops/`, `bind opencode` also installs the guards for OpenCode, written for OpenCode v2.6.6's plugin
-API (the source at that tag is what the adapter was checked against):
-- **`.opencode/plugins/sdlc-zouj.ts`** is a local plugin with no npm dependency (its one import is
-  `node:child_process`). Its `tool.execute.before` hook sends every tool call, Code Mode's inner calls included, to
-  the launcher and refuses the call unless the engine allows it (the same rules as Claude Code's guards and gate
-  guard; `adapters/opencode.py`). A launcher that fails, is missing, is killed or takes over 25 s refuses the call
-  (`G-FAIL-04`). Shell, `edit`, `write`, `patch`, `read`, `grep` and `glob` are judged, an MCP tool goes through the
-  deploy guard, OpenCode's tools that read or ask nothing risky are allowed, and the tools the engine can't follow are
-  refused: `cd`, moving or creating sessions and prompting another session, creating or removing worktrees, copying
-  to other machines, automations (their shell actions run outside the hook), artifacts built from local files, and
-  image or video generation. Of the built-in browser tools, `files_upload` and `files_drop` are refused (they send
-  local files to a page), a file `tabs_open` or `navigate` would show (a `path`, or a `file:` or `workspace:`
-  address, decoded) is judged as a read, and the rest are allowed. A path or `workdir` on another machine
-  (`local:/x`, as OpenCode reads one) is refused. Paths are placed as OpenCode places them: `~` and `~/…` are in the
-  home directory, any other `~name` is a relative name, and `..` is folded before links are followed; where the guards
-  would read a path otherwise, they are given OpenCode's absolute one. A shell `workdir` outside an initialized repo is
-  refused, since the gates find the repo from the command's directory. An `edit` is judged only when its `oldString`
-  is in the file verbatim; OpenCode's looser matches are refused.
-- **`.opencode/sdlc-hook.sh`** is the launcher, run as Codex's is: `/usr/bin/python3 -I` (else `python3`) on the
-  engine in `$ZOUJ_SDLC_LIB`, else on the one installed for that interpreter, never the working tree's `lib/`.
-- **`.opencode/agents/sdlc-<id>.md`** are the engine's 12 role contracts as OpenCode agents, whose `permissions` keep
-  each contract's scope: every agent but the implementer denies every tool first, then allows only what its
-  contract's capabilities name (`read`, `grep`, `glob`, and `edit` for writers) and its listed commands, so a
-  read-only reviewer can't edit, delegate or start a session.
-- **The idle check.** When a session goes idle the plugin runs `make check` and can only warn, in OpenCode's log; it
-  never stops a turn.
-- **No approvals.** Approvals typed in OpenCode are not accepted, and `sdlc approve`, `close` and `unlock` refuse under
-  `OPENCODE=1` (set by OpenCode's shell tool): run them in your own terminal. `OPENCODE=1` is a deterrent only, since a
-  script can unset it; CI's approval audit is the hard guarantee.
-- **Yours to change.** In the repo, `defaults/protected-paths` makes these human-owned at every depth: the launcher
-  (`.opencode/sdlc-hook.sh`), `opencode.json` and `opencode.jsonc` (in the root, in `.opencode/` and in any
-  subdirectory, where OpenCode also reads them), and everything in `.opencode/plugins/`, `.opencode/plugin/`,
-  `.opencode/agents/`, `.opencode/agent/`, `.opencode/modes/` and `.opencode/mode/` (OpenCode loads plugins and agents
-  from all six, and a later agent file of the same name adds rules after ours). Outside it, `defaults/toolchain-paths`
-  refuses in every repo `~/.config/opencode/` (your OpenCode config and plugins) and, in any directory above the
-  repo (OpenCode reads them up to `/`), `opencode.json`, `opencode.jsonc` and a whole `.opencode` folder, so moving
-  or linking one there is refused too. That list applies to shell writes in every session, Claude Code's included,
-  anywhere outside an initialized repo: in a repo without `.aiops/`, a shell write to any of its own `opencode.json`
-  files or into its own `.opencode/` is refused as well (an Edit or Write there passes). Run by the agent,
-  `bind opencode` writes the skills and prints your terminal command for the rest. Bind never writes `opencode.json`,
-  your own plugins or your own agents.
-- **Limits.** OpenCode loads project plugins with no review step, and a plugin it can't load it skips, with the guards
-  then off: check OpenCode's log after each start and upgrade. A plugin you add that loads before ours, OpenCode config
-  under a `$XDG_CONFIG_HOME` other than `~/.config`, or an OpenCode release after v2.6.6 that changes the plugin API,
-  is outside what the engine checks. `webfetch`, `websearch` and the browser's web pages are not guarded, and neither
-  are commands you run in your own shell. The adapter is tested against fixtures read from
-  OpenCode's source; no live OpenCode CLI runs in CI.
-
-**Just looking?** Try it in a throwaway repo:
-`mkdir /tmp/sdlc-try && cd /tmp/sdlc-try && git init -q && git commit -q --allow-empty -m init`, start `claude` there
-and type `/zouj-ai-sdlc:setup solo`. Commit the scaffold with the command the reply gives
-(`git add … && git commit -m "chore: adopt zouj-ai-sdlc (profile solo)"`). Then run
-`/zouj-ai-sdlc:intent "greet people in French"`, walk the five states, and delete the directory.
-
+### Profiles
 | Profile | Approval proof | For |
 |---|---|---|
 | `solo` | the typed phrase + its approval commit | one developer, trying it out |
@@ -291,7 +328,7 @@ and type `/zouj-ai-sdlc:setup solo`. Commit the scaffold with the command the re
 
 **Good to know:**
 - **Profiles:** they change only how an approval is proven; every gate is the same. Choose with
-  `/zouj-ai-sdlc:setup solo|team`. Under `team`, list each gate's approvers (GitHub logins, or GitLab usernames on
+  `/zouj-ai-sdlc:setup solo|team` in Claude Code, or `sdlc setup --profile solo|team` in your own terminal. Under `team`, list each gate's approvers (GitHub logins, or GitLab usernames on
   GitLab, where `sdlc init --with gitlab` adds the pipeline) in `team.roles` in
   `.aiops/config.json`; a role member then reviews the pull request that brings the approval commit
   ([approver setup](docs/approver-setup.md), [ADR 0006](docs/adr/0006-two-profiles-and-forge-attested-approvals.md)).
@@ -306,23 +343,9 @@ and type `/zouj-ai-sdlc:setup solo`. Commit the scaffold with the command the re
   with `sdlc setup --with <part>`. `dsl` keeps a validated, domain-neutral model of state machines, rules and
   workflows in `domain/`, and every later spec must say what it changes there; `--with all` installs every part
   but `dsl`.
-- **Your own terminal:** `sdlc` is on PATH only inside Claude Code. `sdlc where` prints the command to run there.
+- **Your own terminal:** the Claude Code plugin puts `sdlc` on PATH inside Claude Code only. In your own terminal, use
+  the [standalone CLI](#standalone-cli), or the command `sdlc where` prints.
 - **Without `.aiops/`:** the gates are dormant, but the safety guards are always on.
-
-**C. For a team, declaratively.** Commit this to `.claude/settings.json` (setup writes it), and Claude Code offers
-the plugin to everyone who opens the repo:
-```json
-{
-  "extraKnownMarketplaces": {
-    "zouj": { "source": { "source": "github", "repo": "zoujagger/zouj-ai-sdlc", "ref": "v0.6.0" } }
-  },
-  "enabledPlugins": { "zouj-ai-sdlc@zouj": true }
-}
-```
-
-> **What you trust:** enabling the plugin trusts github.com/zoujagger/zouj-ai-sdlc at that ref. Its hooks run as you
-> on every tool call, so every command here pins a release tag. Official sources only: this repository and the
-> plugin id `zouj-ai-sdlc@zouj`.
 
 Everything else (the terminal-only install, the parts table, configuration): [docs/install.md](docs/install.md).
 

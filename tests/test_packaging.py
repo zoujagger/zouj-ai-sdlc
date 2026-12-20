@@ -56,7 +56,7 @@ class PackageResources(unittest.TestCase):
                     self.assertIn(limit, text)
         readme = " ".join((ROOT / "README.md").read_text().split())
         self.assertIn("| `opencode` | none (the shared `.agents/` skills) | `.opencode/agents/sdlc-<id>.md`", readme)
-        self.assertIn("#### OpenCode plugin", (ROOT / "README.md").read_text())
+        self.assertIn("### OpenCode (plugin)", (ROOT / "README.md").read_text())  # 0041 R-8: a route of its own
 
     def test_runtime_assets_use_package_traversables(self):
         from sdlc_engine import asset_resources

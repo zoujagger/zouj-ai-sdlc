@@ -105,7 +105,7 @@ Where tests go:
       deprecated alias passes only on a line that also says "deprecated". Excluded by a fixed pattern: paths ending
       in `/sdlc`, and `sdlc_engine`.
   - Covers: AC-3, AC-4
-- [ ] **S5**: The README's three harnesses (R-8).
+- [x] **S5**: The README's three harnesses (R-8).
   - **Main features:** the core bullet names the three adapters.
   - **Quick start:**
     - a shared requirements line (`git`, `make`, `python3` ≥ 3.9);
@@ -190,3 +190,4 @@ Where tests go:
 | 2026-12-20 | S3 | The README's Antigravity sentence, and `docs/install.md:30`'s, change in S3 rather than in S5 and S6. 0040's `test_packaging.PackageResources.test_docs_name_native_harnesses` now pins "planned for a later intent" where it pinned "0041" | The rewritten positioning test checks README for every R-6 phrase, and 0040's test pinned the old intent number in both docs | this commit |
 | 2026-12-20 | S3 | README's "How it differs" table says the audit traces "a single-file approval commit (with a role member's review under `team`)", no longer "a signed" one; `claude plugin validate .` passes, with its one existing warning (CLAUDE.md at the plugin root) | R-6's "signed approval where it describes today's audit" | this commit |
 | 2026-12-20 | S4 | `test_documented_commands_exist` was green in the red commit: the scan reads 212 command forms across the docs, and every one names a real command (`legacy-approvals` is still a key of `cli.COMMANDS`). It stays as a regression guard; only `test_command_count_in_docs` was red (README and adoption.md said 21) | The audit found no obsolete invocation in the docs; the stale ones were counts and wording | this commit |
+| 2026-12-20 | S5 | The Quick start now holds, in order, the three routes (Claude Code with its A/B/C installs and "Just looking?"; Codex CLI; OpenCode), then Standalone CLI, Bind, and a new `### Profiles` section with the table and "Good to know". The Codex and OpenCode routes set the repo up with `sdlc setup --profile solo --yes` from the human's terminal (the typed setup command is Claude Code's). 0040's `test_docs_name_native_harnesses` pins `### OpenCode (plugin)` where it pinned `#### OpenCode plugin` | The routes need the setup step a non-Claude user takes; the old heading moved | this commit |
