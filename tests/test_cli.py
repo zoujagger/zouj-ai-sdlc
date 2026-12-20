@@ -1607,6 +1607,29 @@ class Docs(unittest.TestCase):
                         bad.append(f"{name}: sdlc {w}  ({line.strip()[:80]})")
         self.assertEqual(bad, [])
 
+    ROUTES = ("Claude Code (plugin)", "Codex CLI (hooks)", "OpenCode (plugin)")
+
+    def test_readme_harness_routes(self):
+        """0041 R-8 (AC-3): under `## Quick start`, the three harnesses have a route each at one heading level, each
+        with a known-gaps link to docs/architecture.md; the old `#codex-hooks` and `#opencode-plugin` anchors still
+        resolve; Antigravity is only "a later intent"; Gemini CLI is guidance-only."""
+        readme = self.text("README.md")
+        quick = readme.split("\n## Quick start\n", 1)[1].split("\n## ", 1)[0]
+        bodies = {}
+        for route in self.ROUTES:
+            m = re.search(r"(?m)^### " + re.escape(route) + r"\n", quick)
+            self.assertIsNotNone(m, route)
+            bodies[route] = quick[m.end():].split("\n### ", 1)[0]
+        for route, body in bodies.items():
+            with self.subTest(route=route):
+                self.assertRegex(body, r"Known gaps[^\n]*\]\(docs/architecture\.md[^)]*\)")
+        for anchor in ("codex-hooks", "opencode-plugin"):
+            self.assertIn(f'<a id="{anchor}"></a>', readme)
+        flat = " ".join(readme.split())
+        for m in re.finditer(r"Antigravity[^.]*\.", flat):
+            self.assertIn("a later intent", m.group(0))
+        self.assertRegex(flat, r"Gemini CLI[^.]*(guidance only|guidance-only|advisory)")
+
     POSITIONING = ("a deterministic, local-first, fail-closed ai sdlc governance engine with native adapters for "
                    "claude code, codex cli and opencode, and a standalone cli")
     STALE = ("the only one today", "only adapter today", "signed-approval", "planned for intent 0041")
