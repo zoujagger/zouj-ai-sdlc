@@ -699,10 +699,9 @@ def _opencode_files():
     """0040 (R-10): opencode's launcher and plugin, as `file` projections (its agents come through the mapping)."""
     from . import asset_resources, bindings
 
-    read = lambda name: asset_resources.read_bytes(f"templates/bindings/{name}",  # noqa: E731
-                                                   plugin_root=bindings.PLUGIN_ROOT)
-    return [Projection("opencode", "file", OPENCODE_LAUNCHER, (), read("opencode-hook.sh")),
-            Projection("opencode", "file", OPENCODE_PLUGIN, (), read("opencode-plugin.ts"))]
+    return [Projection("opencode", "file", path, (),
+                       asset_resources.read_bytes(f"templates/bindings/{name}", plugin_root=bindings.PLUGIN_ROOT))
+            for path, name in ((OPENCODE_LAUNCHER, "opencode-hook.sh"), (OPENCODE_PLUGIN, "opencode-plugin.ts"))]
 
 
 def opencode_note(written):
