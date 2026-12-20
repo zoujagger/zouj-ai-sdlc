@@ -1,4 +1,6 @@
-"""0039 S8 (R-15, R-16): the 911-decision corpus through Claude Code's hooks and through the Codex adapter.
+"""0039 S8 (R-15, R-16): the 911-decision corpus through Claude Code's hooks and through the Codex adapter; 0040 S9
+(its R-15) adds the OpenCode adapter, with lists of its own (opencode-unexpressible.json, opencode-differences.json)
+and the translation in `opencode_payload`.
 
 Each entry runs in its own fixture (tests/guard_corpus.py) twice: as Claude Code runs it, the first block of every
 hook its matcher sends the tool to (hooks/hooks.json, in order), and as Codex would send the same call to
@@ -8,7 +10,7 @@ entry is listed:
   NotebookEdit, a payload only Claude Code sends);
 - tests/fixtures/codex-differences.json: id → {"rc", "rule", "stderr", "reason"}, what the Codex adapter says instead
   and why.
-`python3 tests/test_conformance.py --dump` prints the entries that differ, for review; it writes nothing.
+`python3 tests/test_conformance.py --dump [opencode]` prints the entries that differ, for review; it writes nothing.
 
 The translation (R-15): `Bash` and `mcp__*` calls are sent as they are, with the payload's `cwd`; a `Write` is an
 `apply_patch` Add of its content, or, when the file exists, an Update from the file's text to it; an `Edit` or
@@ -32,6 +34,9 @@ FIXTURES = ROOT / "tests" / "fixtures"
 UNEXPRESSIBLE = FIXTURES / "codex-unexpressible.json"
 DIFFERENCES = FIXTURES / "codex-differences.json"
 LAUNCHER = ROOT / "lib" / "sdlc_engine" / "resources" / "templates" / "bindings" / "codex-hook.sh"
+OPENCODE_LAUNCHER = LAUNCHER.with_name("opencode-hook.sh")
+OPENCODE_UNEXPRESSIBLE = FIXTURES / "opencode-unexpressible.json"
+OPENCODE_DIFFERENCES = FIXTURES / "opencode-differences.json"
 CORPUS_SIZE = 911
 CLAUDE_HOOKS = (  # hooks/hooks.json's PreToolUse matchers, in order (test_claude_hooks_match pins them)
     ("Bash", (("guard-bash.sh", None), ("guard-deploy.sh", None), ("engine.sh", "pre-bash"))),
@@ -136,6 +141,48 @@ def codex_payload(fx, entry):
     raise Untranslatable(f"Codex has no tool named {tool!r}")
 
 
+OPENCODE_FIELDS = {  # Claude Code tool → (OpenCode tool, {Claude field: OpenCode field}); the fields OpenCode has
+    "Bash": ("shell", {"command": "command", "timeout": "timeout", "run_in_background": "background",
+                       "description": None}),
+    "Write": ("write", {"file_path": "path", "content": "content"}),
+    "Edit": ("edit", {"file_path": "path", "old_string": "oldString", "new_string": "newString",
+                      "replace_all": "replaceAll"}),
+    "Read": ("read", {"file_path": "path"}),
+    "Grep": ("grep", {"pattern": "pattern", "path": "path", "glob": "include"}),
+    "Glob": ("glob", {"pattern": "pattern", "path": "path"}),
+}
+
+
+def opencode_payload(fx, entry):
+    """0040 R-15: the OpenCode launcher payload for a corpus entry (filled), or raises Untranslatable. `Bash` → `shell`,
+    `Write` → `write`, `Edit` → `edit`, `Read`/`Grep`/`Glob` → `read`/`grep`/`glob`, `mcp__a__b` → `a_b`; a
+    malformed `tool_input` is sent as it is; `description` (a label Claude Code shows) is dropped; any other field
+    OpenCode's tool doesn't have makes the entry unexpressible."""
+    if "raw" in entry:
+        return None
+    payload = fx.fill(entry["payload"])
+    tool = payload.get("tool_name")
+    ti = payload.get("tool_input")
+    if entry["hook"] == "guard-deploy" and tool != "Bash" and not str(tool).startswith("mcp__"):
+        raise Untranslatable("Claude Code sends this tool to no deploy hook; the corpus pins guard-deploy alone")
+    if isinstance(tool, str) and tool.startswith("mcp__"):
+        name = tool[len("mcp__"):].replace("__", "_", 1)
+        inp = ti
+    elif tool in OPENCODE_FIELDS:
+        name, fields = OPENCODE_FIELDS[tool]
+        if isinstance(ti, dict):
+            extra = sorted(k for k in ti if k not in fields)
+            if extra:
+                raise Untranslatable(f"OpenCode's {name} tool has no field {extra[0]!r}")
+            inp = {fields[k]: v for k, v in ti.items() if fields[k] is not None}
+        else:
+            inp = ti
+    else:
+        raise Untranslatable(f"OpenCode has no tool for Claude Code's {tool!r}")
+    return {"v": 1, "event": "tool", "tool": name, "input": inp, "codemode": False, "sessionID": "ses_conformance",
+            "agent": "build", "cwd": str(fx.root)}
+
+
 def _claude(fx, entry):
     env = {"PATH": f"{fx.pathdir}:/usr/local/bin:/usr/bin:/bin", "HOME": str(fx.home),
            "CLAUDE_PROJECT_DIR": str(fx.root), "CLAUDE_PLUGIN_ROOT": str(ROOT), "LANG": "C.UTF-8"}
@@ -151,18 +198,23 @@ def _claude(fx, entry):
     return 0, None, ""
 
 
-def _codex(fx, entry, payload):
+def _codex(fx, entry, payload, launcher=(LAUNCHER, "pre-tool-use")):
     env = {"PATH": f"{fx.pathdir}:/usr/local/bin:/usr/bin:/bin", "HOME": str(fx.home), "LANG": "C.UTF-8",
            "ZOUJ_SDLC_LIB": str(LIB)}
     stdin = entry["raw"] if "raw" in entry else json.dumps(payload)
-    r = subprocess.run(["sh", str(LAUNCHER), "pre-tool-use"], input=stdin, capture_output=True, text=True,
+    r = subprocess.run(["sh", str(launcher[0]), launcher[1]], input=stdin, capture_output=True, text=True,
                        env=env, cwd=fx.root, timeout=60)
     m = guard_corpus.RULE_RE.search(r.stderr)
     return r.returncode, (m.group(1) if m else None), fx.unfill(r.stderr)
 
 
-def run_entry(entry, translate=codex_payload):
-    """{"id", "claude": (rc, rule, stderr), "codex": (…) or None, "unexpressible": reason or None}."""
+ADAPTERS = {"codex": (codex_payload, (LAUNCHER, "pre-tool-use")),
+            "opencode": (opencode_payload, (OPENCODE_LAUNCHER, "tool"))}
+
+
+def run_entry(entry, translate=codex_payload, launcher=(LAUNCHER, "pre-tool-use")):
+    """{"id", "claude": (rc, rule, stderr), "codex": (…) or None, "unexpressible": reason or None}; "codex" holds the
+    adapter's decision, whichever adapter `translate` and `launcher` name (0040)."""
     fx = guard_corpus.Fixture(entry["setup"], entry.get("lists"), entry.get("files"))
     try:
         for name, content in (entry.get("lists") or {}).items():
@@ -172,16 +224,17 @@ def run_entry(entry, translate=codex_payload):
             payload = translate(fx, entry)
         except Untranslatable as e:
             return {"id": entry["id"], "claude": None, "codex": None, "unexpressible": str(e)}
-        codex = _codex(fx, entry, payload)  # first: an Update reads the file before anything else can change it
+        codex = _codex(fx, entry, payload, launcher)  # first: an Update reads the file before anything else can change it
         claude = _claude(fx, entry)
         return {"id": entry["id"], "claude": claude, "codex": codex, "unexpressible": None}
     finally:
         fx.close()
 
 
-def run_all(entries, translate=codex_payload):
+def run_all(entries, adapter="codex"):
+    translate, launcher = ADAPTERS[adapter]
     with ThreadPoolExecutor(WORKERS) as pool:
-        return list(pool.map(lambda e: run_entry(e, translate), entries))
+        return list(pool.map(lambda e: run_entry(e, translate, launcher), entries))
 
 
 def corpus():
@@ -197,9 +250,9 @@ def mask(stderr):
     return _CUT_RE.sub("'…'", stderr)
 
 
-def problems(results, unexpressible, differences):
+def problems(results, unexpressible, differences, adapter="codex"):
     """Every way the results and the two lists disagree, as sorted strings; [] when they agree."""
-    out = []
+    out, name = [], {"codex": "Codex", "opencode": "OpenCode"}[adapter]
     ids = {r["id"] for r in results}
     if len(results) != CORPUS_SIZE or len(ids) != CORPUS_SIZE:
         out.append(f"total: {len(results)} results, {len(ids)} ids, not {CORPUS_SIZE}")
@@ -211,7 +264,7 @@ def problems(results, unexpressible, differences):
         i = r["id"]
         if r["unexpressible"] is not None:
             if i not in unexpressible:
-                out.append(f"{i}: not compared ({r['unexpressible']}), and not in codex-unexpressible.json")
+                out.append(f"{i}: not compared ({r['unexpressible']}), and not in {adapter}-unexpressible.json")
             continue
         if i in unexpressible:
             out.append(f"{i}: listed as unexpressible, but it translates")
@@ -222,23 +275,26 @@ def problems(results, unexpressible, differences):
             if same:
                 out.append(f"{i}: listed as a difference, but both adapters agree")
             elif (d["rc"], d["rule"], mask(d["stderr"])) != (r["codex"][0], r["codex"][1], mask(r["codex"][2])):
-                out.append(f"{i}: Codex says {tuple(r['codex'])!r}, the list says {(d['rc'], d['rule'], d['stderr'])!r}")
+                out.append(f"{i}: {name} says {tuple(r['codex'])!r}, the list says "
+                           f"{(d['rc'], d['rule'], d['stderr'])!r}")
         elif not same:
-            out.append(f"{i}: unlisted difference: Claude {tuple(r['claude'])!r}, Codex {tuple(r['codex'])!r}")
+            out.append(f"{i}: unlisted difference: Claude {tuple(r['claude'])!r}, {name} {tuple(r['codex'])!r}")
     return out
 
 
 class Corpus(unittest.TestCase):
     """R-15 (AC-4): all 911 entries are compared, listed as not expressible, or listed as differences."""
 
+    ADAPTER, LISTS = "codex", (UNEXPRESSIBLE, DIFFERENCES)
+
     @classmethod
     def setUpClass(cls):
-        cls.unexpressible = json.loads(UNEXPRESSIBLE.read_text())
-        cls.differences = json.loads(DIFFERENCES.read_text())
-        cls.results = run_all(corpus())
+        cls.unexpressible = json.loads(cls.LISTS[0].read_text())
+        cls.differences = json.loads(cls.LISTS[1].read_text())
+        cls.results = run_all(corpus(), cls.ADAPTER)
 
     def test_every_entry_accounted_for(self):
-        self.assertEqual(problems(self.results, self.unexpressible, self.differences), [])
+        self.assertEqual(problems(self.results, self.unexpressible, self.differences, self.ADAPTER), [])
 
     def test_lists_have_reasons(self):
         for i, reason in self.unexpressible.items():
@@ -252,6 +308,17 @@ class Corpus(unittest.TestCase):
         compared = sum(r["unexpressible"] is None for r in self.results)
         self.assertEqual(compared + len(self.unexpressible), CORPUS_SIZE)
         self.assertGreater(compared - len(self.differences), CORPUS_SIZE // 2)
+
+
+
+class OpenCodeCorpus(Corpus):
+    """0040 R-15 (AC-4): the same corpus through the OpenCode adapter (`opencode_payload`, `opencode-hook.sh tool`)."""
+
+    ADAPTER, LISTS = "opencode", (OPENCODE_UNEXPRESSIBLE, OPENCODE_DIFFERENCES)
+
+
+class Tables(unittest.TestCase):
+    """The tables the corpus runs read, and the checks themselves."""
 
     def test_claude_hooks_match(self):
         """CLAUDE_HOOKS is hooks/hooks.json's PreToolUse table."""
@@ -282,7 +349,8 @@ class Corpus(unittest.TestCase):
 
 
 class Gates(RepoCase):
-    """R-16 (AC-4): hand-written gate cases through Claude Code's hooks and the Codex adapter, in states 1 to 5:
+    """R-16 (AC-4): hand-written gate cases through Claude Code's hooks, the Codex adapter and, since 0040 (its R-15),
+    the OpenCode adapter, in states 1 to 5:
     a shell write and a Write to locked code, a front-matter edit, an artifact body update, an `.aiops/` delete."""
 
     def env_for(self, claude):
@@ -309,8 +377,15 @@ class Gates(RepoCase):
                            env=self.env_for(False), cwd=self.root, timeout=60)
         return r.returncode, r.stderr
 
+    def opencode(self, tool, inp):
+        stdin = json.dumps({"v": 1, "event": "tool", "tool": tool, "input": inp, "codemode": False,
+                            "sessionID": "ses_gates", "agent": "build", "cwd": str(self.root)})
+        r = subprocess.run(["sh", str(OPENCODE_LAUNCHER), "tool"], input=stdin, capture_output=True, text=True,
+                           env=self.env_for(False), cwd=self.root, timeout=60)
+        return r.returncode, r.stderr
+
     def cases(self, artifact):
-        """(name, Claude call, Codex call): the same change, as each harness makes it."""
+        """(name, Claude call, Codex call, OpenCode call): the same change, as each harness makes it."""
         code = "src/app.py"
         old_code = (self.root / code).read_text()
         rel = f".aiops/0001-csv-export/{artifact}.md"
@@ -319,26 +394,33 @@ class Gates(RepoCase):
             else text.replace("approved-by: ", "approved-by: Someone Else <else@example.com> # ", 1)
         body = text + "\nOne more line.\n"
         gone = ".aiops/0001-csv-export/intent.md"
+        delete = f"*** Begin Patch\n*** Delete File: {gone}\n*** End Patch\n"
         return [
             ("shell write to code", ("Bash", {"command": f"echo y >> {code}"}),
-             ("exec_command", {"command": ["bash", "-lc", f"echo y >> {code}"]})),
+             ("exec_command", {"command": ["bash", "-lc", f"echo y >> {code}"]}),
+             ("shell", {"command": f"echo y >> {code}"})),
             ("Write to code", ("Write", {"file_path": str(self.root / code), "content": "x = 2\n"}),
-             ("apply_patch", {"command": _update(code, old_code, "x = 2\n")})),
+             ("apply_patch", {"command": _update(code, old_code, "x = 2\n")}),
+             ("write", {"path": str(self.root / code), "content": "x = 2\n"})),
             ("front matter edit", ("Write", {"file_path": str(self.root / rel), "content": forged}),
-             ("apply_patch", {"command": _update(rel, text, forged)})),
+             ("apply_patch", {"command": _update(rel, text, forged)}),
+             ("edit", {"path": rel, "oldString": text, "newString": forged})),
             ("artifact body", ("Write", {"file_path": str(self.root / rel), "content": body}),
-             ("apply_patch", {"command": _update(rel, text, body)})),
+             ("apply_patch", {"command": _update(rel, text, body)}),
+             ("patch", {"patchText": _update(rel, text, body)})),
             ("delete .aiops", ("Bash", {"command": f"rm -- {gone}"}),
-             ("apply_patch", {"command": f"*** Begin Patch\n*** Delete File: {gone}\n*** End Patch\n"})),
+             ("apply_patch", {"command": delete}),
+             ("patch", {"patchText": delete})),
         ]
 
     def agree(self, state, artifact):
         self.assertEqual(self.state_number(), state)
         decisions = {}
-        for name, (ctool, cti), (xtool, xti) in self.cases(artifact):
+        for name, (ctool, cti), (xtool, xti), (otool, oti) in self.cases(artifact):
             with self.subTest(state=state, case=name):
-                c, x = self.claude(ctool, cti), self.codex(xtool, xti)
+                c, x, o = self.claude(ctool, cti), self.codex(xtool, xti), self.opencode(otool, oti)
                 self.assertEqual(c, x)
+                self.assertEqual(c, o)
                 decisions[name] = c[0]
         return decisions
 
@@ -375,15 +457,17 @@ class Gates(RepoCase):
             self.assertEqual(seen[state]["delete .aiops"], 2, state)
 
 
-def dump():
-    unexpressible = json.loads(UNEXPRESSIBLE.read_text()) if UNEXPRESSIBLE.is_file() else {}
-    differences = json.loads(DIFFERENCES.read_text()) if DIFFERENCES.is_file() else {}
-    results = run_all(corpus())
-    print(json.dumps({"results": results, "problems": problems(results, unexpressible, differences)}, indent=1))
+def dump(adapter="codex"):
+    un, diff = {"codex": (UNEXPRESSIBLE, DIFFERENCES), "opencode": (OPENCODE_UNEXPRESSIBLE, OPENCODE_DIFFERENCES)}[adapter]
+    unexpressible = json.loads(un.read_text()) if un.is_file() else {}
+    differences = json.loads(diff.read_text()) if diff.is_file() else {}
+    results = run_all(corpus(), adapter)
+    print(json.dumps({"results": results, "problems": problems(results, unexpressible, differences, adapter)},
+                     indent=1))
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--dump"]:
-        dump()
+    if sys.argv[1:2] == ["--dump"]:  # `--dump [opencode]`
+        dump(*sys.argv[2:3])
     else:
         unittest.main()

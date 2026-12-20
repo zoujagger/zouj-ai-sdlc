@@ -335,7 +335,21 @@ class Edit(unittest.TestCase):
                 claude, oc = self.both(*args)
                 self.assertEqual(oc, claude)
 
+    def test_guards_decide_before_the_match(self):
+        """0040 S9: an edit the guards refuse is refused with their rule, as in Claude Code, whether or not oldString
+        is in the file: a locked or protected file isn't an edit to re-read and retry (corpus tests-007, tests-021)."""
+        Path(self.fx.root / ".env").write_text("A=1\n")
+        for path in ("src/app.py", ".env", "{root}/.aiops/config.json"):
+            with self.subTest(path=path):
+                claude, oc = self.both(self.fx.fill(path), "not there", "b")
+                self.assertEqual(claude[0], 2, claude)
+                self.assertEqual(oc, claude)
+
     def test_unpredictable_edits_refused(self):
+        plain = guard_corpus.Fixture("plain")  # no .aiops/: no lock decides first
+        self.addCleanup(plain.close)
+        (plain.root / "src" / "twice.py").write_text("a = 1\na = 1\n")
+        (plain.root / "src" / "ws.py").write_text("x = 1   \ny = \u201cq\u201d\n")
         for path, old, new, ra in (("src/twice.py", "a = 1", "a = 2", None), ("src/twice.py", "a = 1", "b", False),
                                    ("src/ws.py", "x = 1\n", "x = 2\n", None), ("src/ws.py", 'y = "q"', "y", None),
                                    ("src/missing.py", "a", "b", None), ("src/app.py", "not there", "b", None)):
@@ -343,7 +357,7 @@ class Edit(unittest.TestCase):
                 inp = {"path": path, "oldString": old, "newString": new}
                 if ra is not None:
                     inp["replaceAll"] = ra
-                rc, err, _ = run_opencode(self.fx, "tool", call("edit", inp))
+                rc, err, _ = run_opencode(plain, "tool", call("edit", inp))
                 self.assertEqual(rc, 2, err)
                 self.assertIn("BLOCKED [G-FAIL-05]", err)
                 self.assertIn("exact text", err)
