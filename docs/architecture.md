@@ -86,19 +86,117 @@ lib/sdlc_engine/
   the Codex one's twin, running sdlc_engine.adapters.opencode; `idle` never blocks.
 ```
 
+## The SDLC lifecycle
+The engine derives each state from the artifacts on every call ([state machine](state-machine.md)); a gate opens only
+on the human's act, the typed phrase in Claude Code or Codex, or `sdlc approve` in their own terminal.
+```mermaid
+stateDiagram-v2
+    direction TB
+
+    [*] --> DraftIntent : sdlc new slug
+
+    state "Intent Phase" as IntentPhase {
+        DraftIntent : intent.md drafted
+        IntentGate : Human-only gate\n(typed phrase or sdlc approve NNNN intent)
+        DraftIntent --> IntentGate : validate passes
+    }
+
+    IntentGate --> DraftSpec : approved by the human
+
+    state "Spec Phase" as SpecPhase {
+        DraftSpec : spec.md drafted
+        SpecGate : Human-only gate\n(typed phrase or sdlc approve NNNN spec)
+        DraftSpec --> SpecGate : validate passes
+    }
+
+    SpecGate --> DraftPlan : approved by the human
+
+    state "Plan Phase" as PlanPhase {
+        DraftPlan : plan.md drafted
+        PlanGate : Human-only gate\n(typed phrase or sdlc approve NNNN plan)
+        DraftPlan --> PlanGate : validate passes
+    }
+
+    PlanGate --> Implementation : approved by the human
+
+    state "Implementation Phase" as ImplPhase {
+        Implementation : TDD steps (red → green → refactor)\nGuarded by harness hooks
+        Implementation --> Implementation : next step
+    }
+
+    Implementation --> PreReview : all plan steps ticked
+
+    PreReview : PRE-REVIEW\n(sdlc draft NNNN review)
+    PreReview --> Review : fresh-context adversarial review
+
+    state Review {
+        direction LR
+        Check : Evaluate ACs & diff
+        Check --> PASS : no blockers
+        Check --> CHANGES_REQUESTED : findings to fix
+    }
+
+    Review --> Implementation : CHANGES_REQUESTED
+    Review --> Done : PASS (the human merges the PR)
+    Done --> [*]
+```
+
 ## The governance core (ports and adapters)
 ```mermaid
-flowchart LR
-  HC[Claude Code hook JSON] --> AC[claude_code.py]
-  HX[Codex hook payload] --> AX[codex.py]
-  HO[OpenCode tool call] --> AO[opencode.py]
-  AC & AX & AO --> T[ToolCall] --> P[core.decide] --> R[rules: read, files, bash, deploy, tests]
-  R --> L[core/lists.py, core/paths.py, secret_scan.py]
-  P --> D[Decision: exit 0 or 2] --> AC & AX & AO
-  AC & AX & AO --> IL[inner_loop.py: make format, lint, check]
+flowchart TB
+    subgraph Entry["Entry points"]
+        direction LR
+        CLI["Standalone CLI<br/><b>sdlc</b> (23 commands)"]
+        CC["Claude Code<br/><i>plugin + hooks + agents/skills</i>"]
+        CX["Codex CLI<br/><i>hooks + patch + agents/skills</i>"]
+        OC["OpenCode<br/><i>plugin + launcher + agents/skills</i>"]
+    end
+
+    subgraph Adapters["Native adapters (adapters/)"]
+        direction LR
+        A_CC["claude_code.py"]
+        A_CX["codex.py<br/>codex_patch.py"]
+        A_OC["opencode.py<br/><i>tool calls · nested-repo check</i>"]
+    end
+
+    subgraph Core["Deterministic, fail-closed core (core/ & guards/)"]
+        direction TB
+        DISPATCH["Hook Dispatch<br/><i>(sdlc hook)</i>"]
+        GUARDS["Guards & Checks<br/><i>G-FAIL-03 · G-FAIL-05 · G-FILE-06</i>"]
+        SM["SDLC State Machine<br/><i>intent → spec → plan → review → done</i>"]
+        AUTH["Human-Only Gate<br/><i>CLI approvals refused under<br/>Claude Code · OPENCODE=1</i>"]
+    end
+
+    subgraph Storage["Local state (Git / Disk)"]
+        direction LR
+        AIOPS[".aiops/XXXX-slug/<br/><i>intent.md · spec.md · plan.md · review.md</i>"]
+        GIT[("Local Git repo<br/><i>zero cloud · zero daemon</i>")]
+    end
+
+    CC --> A_CC
+    CX --> A_CX
+    OC --> A_OC
+
+    A_CC --> DISPATCH
+    A_CX --> DISPATCH
+    A_OC --> DISPATCH
+    CLI --> SM
+    CLI --> AUTH
+
+    DISPATCH --> GUARDS
+    GUARDS --> SM
+    GUARDS --> AUTH
+
+    SM --> AIOPS
+    AUTH --> AIOPS
+    AIOPS --- GIT
 ```
 The adapters live in `lib/sdlc_engine/adapters/`; `codex.py` and `opencode.py` turn their calls into the payloads
-`claude_code.py` reads and run the same chains, and `codex_patch.py` is their shared patch reader.
+`claude_code.py` reads and run the same chains, and `codex_patch.py` is their shared patch reader. Inside the core,
+each guard call becomes a `ToolCall` that `core.decide` turns into a `Decision` (exit 0 or 2): the rules (read, files,
+bash, deploy, tests) match through `core/lists.py`, `core/paths.py` and `secret_scan.py`, and `inner_loop.py` runs
+`make format`, `lint` and `check` for the adapters. The diagram's human-only gate is the CLI's refusal under Claude
+Code's markers and `OPENCODE=1`; Codex sets no marker ([threat model](#threat-model)).
 - **One source of truth.** A rule decides on a normalized `ToolCall` (an action, its paths with their roles, the
   content, the roots, home and PATH directories), never on a harness payload: no module under `core/` reads
   `tool_input`, a `CLAUDE_*` variable or the environment (a test checks it). Supporting another coding agent means
@@ -676,29 +774,28 @@ in the "Git commands" entry and the entries below it.
     there makes Codex continue a turn the agent can't fix), so a moved top level can run the agent's script at a
     stop. Not seen: what Codex itself does with a moved top level, should it look for `.codex/` there, it would
     load that directory's hooks, which carry no such check.
-  - A repository inside the session repository (round 4, R4-2; round 5, R5-2): hooks Codex runs from a
-    subdirectory find their launcher at that subdirectory's top level, so a repository made there (`git init src`,
-    then a launcher written at `src/.codex/sdlc-hook.sh`, which `protected-paths` doesn't name) would run the agent's
-    launcher, every guard off. The adapter refuses `git init`, `git init-db` and `git clone` (a clone's default
-    directory included) when `git` stands first in its command, after assignments, options and the wrappers it
-    knows (`env`, `nice`, `nohup`, `time`, `command`, `exec`, `builtin`, `sudo`, `timeout`, `stdbuf`, `ionice`,
-    `chrt`, `setsid`, `xargs`, `sh`, `bash`, `zsh`, `dash`, `eval`), and its directory, the last argument after the
-    options it knows, is inside the session repository but not its root. It refuses one whose directory it can't
-    place: after `cd`, `pushd` or `popd`; with `-C`, `--git-dir=` or `--work-tree=` (the `=` forms); or with a `$`,
-    `*`, `?`, `[` or `{` in the target word, and reads `git` under `xargs` with its options (`xargs -n 1 git init
-    src`, `xargs -I{} git init {}` are refused; 0041 R-4, which also dropped the backquote from this list: the
-    command is split at backquotes before any target word is read). Not seen (round 5, R5-2): `git` after a shell keyword
-    (`if git init src`, `{ git init src; }`, `! git …`, `do git …`), a wrapper not in that list or with options of
-    its own (`exec -a x git …`, `timeout -s KILL 5 git …`, `doas git …`), a git word another program runs
-    (`find -exec`), a directory `xargs` appends from its input (`echo src | xargs -n 1 git init`), a directory set by
-    the environment (`GIT_DIR=src/.git git init`,
-    `export GIT_DIR=…`, `GIT_WORK_TREE=`), the space-separated options (`git --git-dir src/.git init`,
-    `--work-tree src`), a target produced by a substitution (`` git init `echo src` ``, `git init $(echo src)`: the
-    substitution is cut off as a command of its own, leaving no target word), a value option it doesn't know, a
-    repository written file by file (`src/.git/HEAD`, `objects/`, `refs/` through apply_patch or the shell), copied
-    (`cp -r`, `tar -x`) or made by another program, a `git` word a shell runs later (`bash -c "$c"`), and Codex's
-    own choice of the hooks' directory, which the fixtures can't show. No hook check reads the parent directory,
-    so a session started inside a submodule keeps working.
+  - A repository inside the session repository (round 4, R4-2; round 5, R5-2): hooks Codex runs from a subdirectory find
+    their launcher at that subdirectory's top level, so a repository made there (`git init src`, then a launcher written
+    at `src/.codex/sdlc-hook.sh`, which `protected-paths` doesn't name) would run the agent's launcher, every guard off.
+    The adapter refuses `git init`, `git init-db` and `git clone` (a clone's default directory included) when `git`
+    stands first in its command, after assignments, options and the wrappers it knows (`env`, `nice`, `nohup`, `time`,
+    `command`, `exec`, `builtin`, `sudo`, `timeout`, `stdbuf`, `ionice`, `chrt`, `setsid`, `xargs`, `sh`, `bash`, `zsh`,
+    `dash`, `eval`), and its directory, the last argument after the options it knows, is inside the session repository
+    but not its root. It refuses one whose directory it can't place: after `cd`, `pushd` or `popd`; with `-C`,
+    `--git-dir=` or `--work-tree=` (the `=` forms); or with a `$`, `*`, `?`, `[` or `{` in the target word, and reads
+    `git` under `xargs` with its options (`xargs -n 1 git init src`, `xargs -I{} git init {}` are refused; 0041 R-4,
+    which also dropped the backquote from this list: the command is split at backquotes before any target word is read).
+    Not seen (round 5, R5-2): `git` after a shell keyword (`if git init src`, `{ git init src; }`, `! git …`, `do git
+    …`), a wrapper not in that list or with options of its own (`exec -a x git …`, `timeout -s KILL 5 git …`, `doas git
+    …`), a git word another program runs (`find -exec`), a directory `xargs` appends from its input (`echo src | xargs
+    -n 1 git init`), a directory set by the environment (`GIT_DIR=src/.git git init`, `export GIT_DIR=…`,
+    `GIT_WORK_TREE=`), the space-separated options (`git --git-dir src/.git init`, `--work-tree src`), a target produced
+    by a substitution (`` git init `echo src` ``, `git init $(echo src)`: the substitution is cut off as a command of
+    its own, leaving no target word), a value option it doesn't know, a repository written file by file
+    (`src/.git/HEAD`, `objects/`, `refs/` through apply_patch or the shell), copied (`cp -r`, `tar -x`) or made by
+    another program, a `git` word a shell runs later (`bash -c "$c"`), and Codex's own choice of the hooks' directory,
+    which the fixtures can't show. No hook check reads the parent directory, so a session started inside a submodule
+    keeps working.
   - Found in round 5, outside 0039 (decided the same way on main): `git init --separate-git-dir=src/g .` at the
     root moves the git directory to `src/g`, out from under the `.git/` write guard (G-TOOL-03), which reads `.git/`
     only.
@@ -751,15 +848,15 @@ in the "Git commands" entry and the entries below it.
     the command's directory, so a command run from outside would be judged with the gates off. The Codex adapter, and
     Claude Code when its session starts outside the repo, have the same behavior on main; a `cd` inside the command is
     followed by the guards in all three.
-  - A nested repo as the shell `workdir` (review round 5, R5-1; closed for OpenCode by 0041): the gate guard takes
-    the repo root from the call's directory (`guards/bash.py`, `project_root(cwd)`), so a command run inside a git
-    repository nested in the session repo (`src/inner` with its own `.git`) is judged from that repo, without
-    `.aiops/`, with the gates off. OpenCode refuses such a `workdir` (`G-FAIL-05`), and refuses with `G-FAIL-03` one
-    that doesn't exist, one inside a git directory, and one whose repository git can't read (a failure, a timeout or
-    a broken `.git`). Claude Code keeps the gap, as on main: its Bash tool keeps the current directory between calls,
-    so one allowed `cd src/inner` (a `cd` is no write) turns the gates off for every later Bash call of the session,
-    not only for a session started there. Codex keeps it for a command it runs from there. A `cd` inside a command is
-    followed by the guards in all three, but only for the rest of that command.
+  - A nested repo as the shell `workdir` (review round 5, R5-1; closed for OpenCode by 0041): the gate guard takes the
+    repo root from the call's directory (`guards/bash.py`, `project_root(cwd)`), so a command run inside a git
+    repository nested in the session repo (`src/inner` with its own `.git`) is judged from that repo, without `.aiops/`,
+    with the gates off. OpenCode refuses such a `workdir` (`G-FAIL-05`), and refuses with `G-FAIL-03` one that doesn't
+    exist, one inside a git directory, and one whose repository git can't read (a failure, a timeout or a broken
+    `.git`). Claude Code keeps the gap, as on main: its Bash tool keeps the current directory between calls, so one
+    allowed `cd src/inner` (a `cd` is no write) turns the gates off for every later call (Bash, and Edit/Write, whose
+    gate reads the same cwd) of the session, not only for a session started there. Codex keeps it for a command it runs
+    from there. A `cd` inside a command is followed by the guards in all three, but only for the rest of that command.
   - The browser's file paths are judged in every spelling the plugin reads (a `path`, a `file:` or `workspace:`
     address, percent-decoded, a line suffix dropped); a `workspace:` address with no path is refused. The plugin itself
     shows only files inside the workspace, and no hidden or secret file loads in a page.

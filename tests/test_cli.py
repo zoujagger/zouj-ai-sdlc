@@ -1171,7 +1171,7 @@ class Docs(unittest.TestCase):
 
     def test_help_names_the_harnesses(self):
         """0041 R-12 (AC-4): the help calls `hook` a harness dispatch, names OPENCODE=1 among the human-only
-        refusals, no longer mentions signers, and names 0.7.0 as the removal release of the deprecated forms; it still
+        refusals, no longer mentions signers, and names 0.8.0 (0.7.0 until its release) as the removal release of the deprecated forms; it still
         lists the 23 public commands."""
         import contextlib
         import io
@@ -1182,7 +1182,7 @@ class Docs(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             self.assertEqual(cli.main(["--help"]), 0)
         text = " ".join(out.getvalue().split())
-        for piece in ("OPENCODE=1", "removed in 0.7.0", "harness hook dispatch"):
+        for piece in ("OPENCODE=1", "removed in 0.8.0", "harness hook dispatch"):
             self.assertIn(piece, text)
         for piece in ("signers", "Claude hook dispatch"):
             self.assertNotIn(piece, text)
@@ -1192,7 +1192,7 @@ class Docs(unittest.TestCase):
         with contextlib.redirect_stderr(err):
             self.assertEqual(cli.main(["legacy-approvals"]), 1)
         self.assertIn("retired in 0.5.0", err.getvalue())
-        self.assertIn("removed in 0.7.0", err.getvalue())
+        self.assertIn("removed in 0.8.0", err.getvalue())
 
     R9_DOCS = (
         "README.md", "COMMANDS-QUICK-REF.md", "CLAUDE.md", "REVIEW.md", "TROUBLESHOOTING.md", "SECURITY.md",
@@ -1685,13 +1685,14 @@ class Docs(unittest.TestCase):
             self.assertLessEqual(len(line), 120, line[:60])
 
     def test_changelog_unreleased_0041(self):
-        """0041 R-11 (AC-5): CHANGELOG.md's Unreleased section, above 0.6.0, names 0041, the positioning phrase and
-        the 0.7.0 removal of the deprecated hook aliases; no released section names 0041."""
+        """0041 R-11 (AC-5): CHANGELOG.md's section for 0041's release, above 0.6.0 (Unreleased until 0.7.0, then
+        0.7.0), names 0041, the positioning phrase and the removal of the deprecated hook aliases (moved to 0.8.0 at 0.7.0); no earlier
+        section names 0041."""
         log = self.text("CHANGELOG.md")
-        unreleased = log.split("\n## [Unreleased]\n", 1)[1].split("\n## [0.6.0]", 1)[0]
+        unreleased = log.split("\n## [0.7.0] - ", 1)[1].split("\n## [0.6.0]", 1)[0]
         flat = " ".join(unreleased.split())
         for piece in ("0041", "native adapters for Claude Code, Codex CLI and OpenCode, and a standalone CLI",
-                      "removed in 0.7.0", "G-FAIL-05", "G-FAIL-03"):  # fmt: skip
+                      "removed in 0.8.0", "G-FAIL-05", "G-FAIL-03"):  # fmt: skip
             self.assertIn(piece, flat, piece)
         self.assertNotIn("0041", log.split("\n## [0.6.0]", 1)[1])
 
@@ -2130,7 +2131,7 @@ class Docs(unittest.TestCase):
         import re
 
         version = json.loads(self.text(".claude-plugin/plugin.json"))["version"]
-        self.assertEqual(version, "0.6.0")  # 0031–0033: harness contract, distribution, and bindings
+        self.assertEqual(version, "0.7.0")  # 0034–0041: canonical sources, projections, Codex and OpenCode adapters
         manifest = json.loads(self.text(".claude-plugin/plugin.json"))
         self.assertEqual(manifest["license"], "AGPL-3.0-or-later")  # the LICENSE file since PR #36
         self.assertIn(version, json.loads(self.text("defaults/scaffold-history.json")))
@@ -2283,7 +2284,7 @@ class Docs(unittest.TestCase):
         self.assertIn(f"checkout v{version}\n", readme)
         self.assertIn(f'"ref": "v{version}"', readme)
         self.assertIn(f"**Status: {version}.**", readme)  # 0021: the status line and its stability promise
-        self.assertIn("stable within 0.6.x", readme)
+        self.assertIn("stable within 0.7.x", readme)
         self.assertNotIn("v0.3.0", readme)
         self.assertNotIn("v0.4.0", readme)
         self.assertNotIn("v0.4.1", readme)

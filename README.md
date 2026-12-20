@@ -1,6 +1,6 @@
 # zouj-ai-sdlc
 
-> **Status: 0.6.0.** The gates, the guards and the artifact formats are stable within 0.6.x; the
+> **Status: 0.7.0.** The gates, the guards and the artifact formats are stable within 0.7.x; the
 > [CHANGELOG](CHANGELOG.md) names every change. Feedback welcome.
 
 <p align="center"><img src="docs/demo/demo.gif" alt="Claude blocked before a plan, a human approves each gate, Claude runs TDD" width="900"></p>
@@ -15,6 +15,19 @@ zouj-ai-sdlc is a deterministic, local-first, fail-closed AI SDLC governance eng
 Code, Codex CLI and OpenCode, and a standalone CLI. It ships as a [Claude Code](https://code.claude.com) plugin, as
 the hooks and plugin `sdlc bind` installs for Codex CLI and OpenCode, and as the `sdlc` command, and brings structure,
 discipline, and verifiable controls to AI-assisted software development.
+
+```mermaid
+flowchart LR
+    H["Claude Code · Codex CLI<br/>OpenCode"]
+    A["Native Adapters"]
+    G["Fail-Closed Core<br/><i>guards & state machine</i>"]
+    CLI["Standalone CLI<br/><i>(human-only approvals)</i>"]
+    S[("Local Git &<br/>.aiops/")]
+
+    H --> A --> G --> S
+    CLI --> G
+```
+The layers, the adapters and what each harness enforces: [architecture](docs/architecture.md).
 
 It orchestrates the software development lifecycle through a deterministic state machine backed by Markdown
 artifacts versioned in Git. Each stage builds on validated outputs from the previous one, while human approval gates
@@ -99,7 +112,7 @@ Requires Claude Code ≥ 2.1. Install the plugin once (A or B), then configure e
 **A. Marketplace (recommended).** Installs a pinned release; Claude Code keeps it in its plugin cache.
 1. Start Claude Code anywhere and add the marketplace at a release tag:
    ```text
-   /plugin marketplace add zoujagger/zouj-ai-sdlc@v0.6.0
+   /plugin marketplace add zoujagger/zouj-ai-sdlc@v0.7.0
    ```
 2. Install the plugin from it:
    ```text
@@ -107,7 +120,7 @@ Requires Claude Code ≥ 2.1. Install the plugin once (A or B), then configure e
    ```
    From a terminal instead:
    ```bash
-   claude plugin marketplace add zoujagger/zouj-ai-sdlc@v0.6.0
+   claude plugin marketplace add zoujagger/zouj-ai-sdlc@v0.7.0
    claude plugin install zouj-ai-sdlc@zouj
    ```
 3. Restart Claude Code and check it's enabled: `/plugin list` shows `zouj-ai-sdlc@zouj`.
@@ -116,7 +129,7 @@ Requires Claude Code ≥ 2.1. Install the plugin once (A or B), then configure e
 1. Clone it and check out a release tag:
    ```bash
    git clone https://github.com/zoujagger/zouj-ai-sdlc.git ~/src/zouj-ai-sdlc
-   git -C ~/src/zouj-ai-sdlc checkout v0.6.0
+   git -C ~/src/zouj-ai-sdlc checkout v0.7.0
    ```
 2. Either load it for one session, from your project:
    ```bash
@@ -156,7 +169,7 @@ the plugin to everyone who opens the repo:
 ```json
 {
   "extraKnownMarketplaces": {
-    "zouj": { "source": { "source": "github", "repo": "zoujagger/zouj-ai-sdlc", "ref": "v0.6.0" } }
+    "zouj": { "source": { "source": "github", "repo": "zoujagger/zouj-ai-sdlc", "ref": "v0.7.0" } }
   },
   "enabledPlugins": { "zouj-ai-sdlc@zouj": true }
 }
@@ -281,12 +294,12 @@ uvx --from zouj-ai-sdlc==X.Y.Z sdlc --help
 pipx install zouj-ai-sdlc==X.Y.Z
 ```
 
-The `sdlc` console command has the 23 public commands `sdlc --help` lists, with their flags and exit codes. Harness
-hook dispatch stays in the internal `sdlc hook <event>` namespace; the direct event aliases (`pre-edit`, `pre-bash`,
-`prompt`, `session-start`, `post-edit`) are deprecated and will be removed in 0.7.0. The Codex and OpenCode launchers that
-`sdlc bind` installs find the engine through `$ZOUJ_SDLC_LIB` or the package installed for `/usr/bin/python3` (else
-`python3`); a `pipx` install doesn't count for them ([Codex hooks](#codex-hooks)). PyPI publication happens on a
-release tag.
+The `sdlc` console command has the 23 public commands `sdlc --help` lists, with their flags and exit codes. Harness hook
+dispatch stays in the internal `sdlc hook <event>` namespace; the direct event aliases (`pre-edit`, `pre-bash`,
+`prompt`, `session-start`, `post-edit`) are deprecated and will be removed in 0.8.0. The Codex and OpenCode launchers
+that `sdlc bind` installs find the engine through `$ZOUJ_SDLC_LIB` or the package installed for `/usr/bin/python3` (else
+`python3`); a `pipx` install doesn't count for them ([Codex hooks](#codex-hooks)). PyPI publication happens on a release
+tag.
 
 Changing a profile later is a run in your own terminal: `sdlc setup --profile solo|team`.
 
