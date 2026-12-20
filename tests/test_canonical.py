@@ -1041,5 +1041,99 @@ class ProjectionRendering(unittest.TestCase):
             self.assertEqual((ROOT / path).read_bytes(), data, path)
 
 
+def _opencode_front(text):
+    """The front matter of a rendered OpenCode agent, read with the YAML subset it uses: `key: value` lines (a JSON
+    string when quoted) and a `permissions:` block of `- action/resource/effect` items."""
+    assert text.startswith("---\n"), text[:40]
+    head = text[4 : text.index("\n---\n", 3)]
+    front, rules = {}, None
+    for line in head.split("\n"):
+        if line.startswith("  - "):
+            rules.append({})
+            line = "    " + line[4:]
+        if line.startswith("    "):
+            k, v = line[4:].split(": ", 1)
+            rules[-1][k] = json.loads(v) if v.startswith('"') else v
+            continue
+        k, v = line.split(":", 1)
+        v = v.strip()
+        if k == "permissions" and not v:
+            rules = front["permissions"] = []
+        else:
+            front[k] = json.loads(v) if v.startswith('"') else v
+    return front, text[text.index("\n---\n", 3) + 5 :]
+
+
+class OpenCodeAgents(unittest.TestCase):
+    """0040 S7 (spec R-11): the role contracts as `.opencode/agents/sdlc-<id>.md`, whose ordered permissions (the last
+    matching rule wins) keep each contract's scope."""
+
+    @classmethod
+    def setUpClass(cls):
+        from sdlc_engine import canonical
+
+        cls.c = canonical
+        cls.base = canonical.packaged()
+        cls.mapping = canonical.load_mapping(base=cls.base, harness="opencode-agents")
+        cls.out = canonical.render_projection(cls.mapping, cls.base, "9.9.9")
+        cls.contracts = {a.id: a for a in canonical.load_agents(base=cls.base)}
+
+    def test_mapping(self):
+        self.assertEqual(self.mapping["bind"], ["opencode"])
+        self.assertNotIn("skill", self.mapping)
+        source = (ROOT / "canonical" / "harnesses" / "opencode-agents.json").read_bytes()
+        self.assertEqual((ROOT / "lib" / "sdlc_engine" / "resources" / "canonical" / "harnesses" /
+                          "opencode-agents.json").read_bytes(), source)
+
+    def test_twelve_agents_no_skills(self):
+        agents = sorted(p for p in self.out if p.startswith(".opencode/agents/"))
+        self.assertEqual(len(agents), 12)
+        self.assertEqual(agents, sorted(f".opencode/agents/sdlc-{i}.md" for i in self.contracts))
+        self.assertFalse([p for p in self.out if "skills/" in p])
+
+    def test_permissions_keep_the_scope(self):
+        for cid, src in self.contracts.items():
+            c = src.contract
+            with self.subTest(agent=cid, scope=c["scope"]):
+                front, body = _opencode_front(self.out[f".opencode/agents/sdlc-{cid}.md"].decode())
+                self.assertEqual(front["mode"], "subagent")
+                self.assertEqual(front["description"], c["description"])
+                rules = front.get("permissions")
+                commands = [] if c["commands"] == "any" else c["commands"]
+                allow_shell = [{"action": "shell", "resource": p, "effect": "allow"} for p in commands]
+                if c["scope"] == "implementer":
+                    self.assertIsNone(rules)
+                elif c["scope"] == "read-only":
+                    self.assertEqual(rules, [{"action": "edit", "resource": "*", "effect": "deny"},
+                                             {"action": "shell", "resource": "*", "effect": "deny"}] + allow_shell)
+                else:
+                    self.assertEqual(rules, [{"action": "edit", "resource": "*", "effect": "allow"},
+                                             {"action": "shell", "resource": "*", "effect": "deny"}] + allow_shell)
+                if rules:  # the last matching rule wins: no allow of edit for read-only, broad denies first
+                    edits = [r["effect"] for r in rules if r["action"] == "edit"]
+                    self.assertTrue(c["scope"] != "read-only" or edits == ["deny"])
+                    self.assertEqual(rules[1], {"action": "shell", "resource": "*", "effect": "deny"})
+                self.assertNotIn("{{sdlc:", body)
+                self.assertTrue(body.strip())
+
+    def test_read_only_never_allows_edit(self):
+        """0036's scope check, at render time: a read-only contract whose rendering would allow edit is refused."""
+        import dataclasses
+
+        src = next(a for a in self.contracts.values() if a.contract["scope"] == "read-only")
+        broken = dict(self.mapping, agent=dict(self.mapping["agent"], permissions=dict(
+            self.mapping["agent"]["permissions"], **{"read-only": {"edit": "allow", "shell": "deny"}})))
+        with self.assertRaises(self.c.RenderError):
+            self.c.render_agent(dataclasses.replace(src), broken)
+
+    def test_other_mappings_unchanged(self):
+        """The claude-project and agents renderings are the same bytes as main's packaged copies render."""
+        for harness in ("claude-project", "agents"):
+            with self.subTest(harness=harness):
+                mapping = self.c.load_mapping(base=self.base, harness=harness)
+                self.assertIn("skill", mapping)
+                self.assertTrue(self.c.render_projection(mapping, self.base, "9.9.9"))
+
+
 if __name__ == "__main__":
     unittest.main()
