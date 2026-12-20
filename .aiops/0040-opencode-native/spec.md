@@ -1,10 +1,14 @@
 ---
 id: 0040
 title: Full native support for OpenCode (plugin bridge, agents, docs)
-status: Draft
+status: Approved
 risk: high             # low | medium | high (high: involve the tech lead before approving)
 intent: ./intent.md
 created: 2026-12-20
+approved-by: zoujagger <ulrichjagger@gmail.com>
+approved-at: 2026-12-20T07:43:30Z
+approved-via: cli
+approved-sha256: ed5c0bc411bd8886a485e3c12b051a9f057dd320e4d71e74fc896f96bd75c23e
 ---
 
 # Spec: Full native support for OpenCode (plugin bridge, agents, docs)
