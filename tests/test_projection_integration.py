@@ -681,7 +681,8 @@ class OpenCodeBind(Round1Case):
                 r = self.run_sdlc("bind", "opencode", env=marker)
                 self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
                 self.assertTrue((self.root / ".agents/skills/sdlc-intent/SKILL.md").is_file())
-                self.assertFalse((self.root / ".opencode").exists())
+                for held in (self.LAUNCHER, self.PLUGIN, ".opencode/plugins", ".opencode/agents"):
+                    self.assertFalse((self.root / held).exists(), held)  # the template asset isn't protected
                 self.assertIn(".opencode/plugins/sdlc-zouj.ts", r.stdout)
                 self.assertIn("in their own terminal", r.stdout)
                 self.assertIn("sdlc bind opencode", r.stdout)

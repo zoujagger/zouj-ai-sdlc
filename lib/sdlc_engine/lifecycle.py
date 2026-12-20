@@ -766,7 +766,7 @@ def cmd_repair(root, args):
         out(f"repair refused: {exc}", sys.stderr)
         return 1
     out(f"Repaired: {len(written)} file(s) restored; {STATE} updated. Commit the result.")
-    note = projections.codex_hooks_note(written)
+    note = projections.hooks_note(written)
     if note:
         out(note)
     return 0
@@ -1021,7 +1021,7 @@ def cmd_upgrade(root, args):
         f"Upgraded: {len(written)} file(s) written; {STATE} updated. Review the diff and commit it."
         + ("" if not human else " The human finishes the human-owned files and the ref.")
     )
-    note = projections.codex_hooks_note(written)
+    note = projections.hooks_note(written)
     if note:
         out(note)
     return 0

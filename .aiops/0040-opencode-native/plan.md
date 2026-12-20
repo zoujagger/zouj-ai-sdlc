@@ -194,7 +194,7 @@ Existing code reused, none of it rewritten:
     byte-identical to `main`.
   - Mutant: emit the `read-only` deny after the allows → the ordering test fails.
   - Covers: AC-3
-- [ ] **S8**: `desired("opencode")` and `bind opencode` (R-10, R-12, R-14).
+- [x] **S8**: `desired("opencode")` and `bind opencode` (R-10, R-12, R-14).
   - **`projections.py`:** `_opencode_files()` returns the launcher and the plugin as `file` projections;
     `desired("opencode")` adds them after the mapped files (the 12 agents come through S7's mapping);
     `opencode_note(written)` returns R-14's lines when the plugin or launcher was written. Without `.aiops/`, bind
@@ -285,3 +285,4 @@ Existing code reused, none of it rewritten:
 | 2026-12-20 | S7 | `desired("opencode")` gains the 12 agents in S7, not S8, so S7 updates the tests that pinned it (`test_projections.HarnessProjections`, `CodexDesired`: the shared files are compared by their `.agents/` prefix; `test_projection_integration.Messages`: the unbind count by pattern) | `desired()` renders every mapping whose `bind` names the harness (0037 R-6), so the new mapping changes it at once | this commit |
 | 2026-12-20 | S7 | The agents mapping puts the one template its agents reference (`templates/docs/release-notes.md`, from release-manager) in `.opencode/sdlc-assets/`, not `.agents/sdlc-assets/` | Keeps the 28 shared `.agents/` files exactly the 0037 set (R-10) instead of adding a 29th that only opencode owns | this commit |
 | 2026-12-20 | S7 | `test_projections.Boundaries` gains `ALLOWED_0040` (`adapters/opencode.py`) | Its protected-path list includes `lib/sdlc_engine/adapters/`; S3 widened only `test_canonical.Boundaries` and missed this one, which S7's test run found | this commit |
+| 2026-12-20 | S8 | The note is printed through a new `projections.hooks_note(written)` (codex's and opencode's notes) at the three sites that printed `codex_hooks_note`: `projections.run_bind` and `lifecycle`'s upgrade and repair; `cli.py` isn't changed. An agent-run bind holds back every blocked `.opencode/` path (`projections._held`), as it holds `.codex/`'s | Those are where 0039 prints its note; the plan named `cli.py` by mistake | this commit |
