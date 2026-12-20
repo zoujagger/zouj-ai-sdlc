@@ -166,7 +166,7 @@ Existing code reused, none of it rewritten:
     the `/fix` lock released; a crash → exit 0); `::NoApprovals` (no code path reads a message, and `Plan Approved
     0001` in any payload field opens nothing; a static check that the module never names `approvals.approve`).
   - Covers: AC-2
-- [ ] **S6**: The plugin's behavior under `node` (R-8, R-16).
+- [x] **S6**: The plugin's behavior under `node` (R-8, R-16).
   - Files: `tests/test_opencode_plugin.py` (create), `tests/fixtures/opencode-plugin-harness.mjs` (create: imports
     the copied plugin, builds a fake `ctx` with `tool.hook`, `session.hook` and `location`, and a stub launcher
     chosen per case)
@@ -281,3 +281,4 @@ Existing code reused, none of it rewritten:
 | Date | Step | Deviation from plan | Reason | Commit |
 |---|---|---|---|---|
 | 2026-12-20 | S4 | `EditArtifact` expects `G-GATE-04`, not the plan's `G-ART-01`; `Patch`'s delete case deletes `.aiops/config/protected-paths`, not `.aiops/README.md` | An edit of `approved-sha256` is refused by the gate guard as `G-GATE-04` in Claude Code too (the adapter reuses it); `.aiops/README.md` isn't an artifact, so deleting it is allowed on both harnesses. Logged after the S4 commit (b0479b9), not in it | this commit |
+| 2026-12-20 | S6 | The plugin passes an exit 2 on as the engine's refusal only when its stderr starts with `BLOCKED [`; any other exit 2 is `G-FAIL-04` quoting it (S1's template changed) | S6 found that `/bin/sh` exits 2 for a missing launcher, so its error reached OpenCode without a rule id or procedure (still a block) | this commit |

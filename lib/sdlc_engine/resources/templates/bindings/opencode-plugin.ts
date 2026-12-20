@@ -76,8 +76,9 @@ async function judge(ctx, event) {
   }
   const r = await run(project, "tool", payload, limit(TOOL_LIMIT_MS))
   if (r.status === 0) return
-  if (r.status === 2) throw new Error(r.err.trim() || "BLOCKED [G-FAIL-04] by sdlc-zouj: refused with no reason.")
-  throw blocked(r.why || "the launcher exited with status " + r.status)
+  // Only the engine's own refusal is passed on: /bin/sh also exits 2 for a missing launcher.
+  if (r.status === 2 && r.err.startsWith("BLOCKED [")) throw new Error(r.err.trim())
+  throw blocked(r.why || "the launcher exited with status " + r.status + (r.err ? " (" + r.err.trim() + ")" : ""))
 }
 
 let idleRunning = false
