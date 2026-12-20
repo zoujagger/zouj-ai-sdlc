@@ -1674,6 +1674,17 @@ class Docs(unittest.TestCase):
         for piece in ("Claude Code", "Codex", "G-FAIL-05", "G-FAIL-03"):
             self.assertIn(piece, e40.split("nested", 1)[1].split("\n", 1)[0], piece)
 
+    def test_changelog_unreleased_0041(self):
+        """0041 R-11 (AC-5): CHANGELOG.md's Unreleased section, above 0.6.0, names 0041, the positioning phrase and
+        the 0.7.0 removal of the deprecated hook aliases; no released section names 0041."""
+        log = self.text("CHANGELOG.md")
+        unreleased = log.split("\n## [Unreleased]\n", 1)[1].split("\n## [0.6.0]", 1)[0]
+        flat = " ".join(unreleased.split())
+        for piece in ("0041", "native adapters for Claude Code, Codex CLI and OpenCode, and a standalone CLI",
+                      "removed in 0.7.0", "G-FAIL-05", "G-FAIL-03"):  # fmt: skip
+            self.assertIn(piece, flat, piece)
+        self.assertNotIn("0041", log.split("\n## [0.6.0]", 1)[1])
+
     POSITIONING = ("a deterministic, local-first, fail-closed ai sdlc governance engine with native adapters for "
                    "claude code, codex cli and opencode, and a standalone cli")
     STALE = ("the only one today", "only adapter today", "signed-approval", "planned for intent 0041")
