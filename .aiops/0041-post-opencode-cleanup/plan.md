@@ -92,7 +92,7 @@ Where tests go:
     - 0024's overclaiming and Main-features checks still hold.
     - The two `plugin.json` copies are byte-identical.
   - Covers: AC-2
-- [ ] **S4**: The CLI as the docs name it (R-9, R-13).
+- [x] **S4**: The CLI as the docs name it (R-9, R-13).
   - The README's Standalone CLI section and `docs/adoption.md` say "23 public commands", give the install routes,
     and say that the launchers find the engine through `$ZOUJ_SDLC_LIB` or the installed package.
   - Every command form the scan rejects is corrected, or marked deprecated where it names an alias.
@@ -189,3 +189,4 @@ Where tests go:
 | 2026-12-20 | S1 | Mutant run: dropping the `None` branch (a git failure read as "no nested repo") makes `test_unreadable_workdir_repo` fail | The planned mutant, recorded | da09652 |
 | 2026-12-20 | S3 | The README's Antigravity sentence, and `docs/install.md:30`'s, change in S3 rather than in S5 and S6. 0040's `test_packaging.PackageResources.test_docs_name_native_harnesses` now pins "planned for a later intent" where it pinned "0041" | The rewritten positioning test checks README for every R-6 phrase, and 0040's test pinned the old intent number in both docs | this commit |
 | 2026-12-20 | S3 | README's "How it differs" table says the audit traces "a single-file approval commit (with a role member's review under `team`)", no longer "a signed" one; `claude plugin validate .` passes, with its one existing warning (CLAUDE.md at the plugin root) | R-6's "signed approval where it describes today's audit" | this commit |
+| 2026-12-20 | S4 | `test_documented_commands_exist` was green in the red commit: the scan reads 212 command forms across the docs, and every one names a real command (`legacy-approvals` is still a key of `cli.COMMANDS`). It stays as a regression guard; only `test_command_count_in_docs` was red (README and adoption.md said 21) | The audit found no obsolete invocation in the docs; the stale ones were counts and wording | this commit |

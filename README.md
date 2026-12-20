@@ -151,17 +151,22 @@ Install the plugin once (A or B), then configure each repo that should use it.
    `/zouj-ai-sdlc:intent "add a health endpoint"` starts your first intent.
 
 ### Standalone CLI
-The native Claude Code plugin remains the recommended path for Claude hooks and skills. For terminal-only use,
-install the packaged CLI after a release is published to PyPI. Pin an exact release version:
+The `sdlc` command is the engine on its own, without a harness: every lifecycle command (state cards, drafts,
+validation, setup, bind, upgrade) and the human-only ones (`approve`, `close`, `unlock`, `uninstall`) in your own
+terminal. Inside Claude Code it is on PATH through the plugin; elsewhere, install the packaged CLI once a release is
+published to PyPI, pinned to an exact version:
 
 ```bash
 uvx --from zouj-ai-sdlc==X.Y.Z sdlc --help
 pipx install zouj-ai-sdlc==X.Y.Z
 ```
 
-The `sdlc` console command keeps the 21 public commands and their existing flags and exit codes. Harness hook
-dispatch stays in the internal `sdlc hook <event>` namespace; direct Claude event aliases are deprecated. PyPI
-publication happens on a release tag, not during development of this change.
+The `sdlc` console command has the 23 public commands `sdlc --help` lists, with their flags and exit codes. Harness
+hook dispatch stays in the internal `sdlc hook <event>` namespace; the direct event aliases (`pre-edit`, `pre-bash`,
+`prompt`, `session-start`, `post-edit`) are deprecated and removed in 0.7.0. The Codex and OpenCode launchers that
+`sdlc bind` installs find the engine through `$ZOUJ_SDLC_LIB` or the package installed for `/usr/bin/python3` (else
+`python3`); a `pipx` install doesn't count for them ([Codex hooks](#codex-hooks)). PyPI publication happens on a
+release tag.
 
 Changing a profile later is a run in your own terminal: `sdlc setup --profile solo|team`.
 
