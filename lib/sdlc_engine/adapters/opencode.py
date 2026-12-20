@@ -1,0 +1,225 @@
+"""The OpenCode adapter (0040): an OpenCode tool call relayed by the plugin → the calls Claude Code's hooks would judge
+→ exit 0 (allow) or 2 (block, the message on stderr).
+
+`.opencode/plugins/sdlc-zouj.ts` (`sdlc bind opencode`) relays OpenCode v2.6.6's `tool.execute.before` event to
+`.opencode/sdlc-hook.sh`, which runs `python3 -I -m sdlc_engine.adapters.opencode <tool|idle>` with
+`{"v": 1, "event", "tool", "input", "codemode", "sessionID", "agent", "cwd"}` on stdin (spec R-3). It decides nothing
+itself: each call is translated into the payload Claude Code would send (`Bash`, `Write`, `Edit`, `Read`, `Grep`,
+`Glob`, an `mcp__` name) and judged by the code the Codex adapter already runs (`adapters/codex.py`: the governance
+core through `claude_code.to_call`, then the gate guard through `cli_hooks`). Rule ids, messages and procedures are
+the engine's own. Every failure of a `tool` call blocks (R-6); `idle` runs `make check` and never blocks (R-5).
+Nothing here reads a user message or approves a gate: OpenCode accepts no typed approval (R-7).
+"""
+
+import json
+import os
+import re
+import sys
+import time
+
+from ..core import port
+from ..core.model import Decision
+from . import claude_code as cc
+from . import codex
+from .codex import Blocked, PayloadError
+
+HOOKS = {"tool": "zouj-ai-sdlc", "idle": "stop-verify"}
+# The plugin awaits the tool hook before OpenCode runs the tool; a throw refuses that call (v2.6.6,
+# packages/core/src/plugin/hooks.ts:25). Idle only warns.
+CAPABILITIES = {"tool": "blocking"}
+HOOK = HOOKS["tool"]
+VERSION = 1
+
+J, A, R = "judged", "allowed", "refused"
+# Every built-in tool of OpenCode v2.6.6, by effective name (tests/fixtures/opencode-tools.json cites each source).
+TOOL_CLASSES = {
+    "shell": J, "bash": J, "edit": J, "write": J, "patch": J, "read": J, "grep": J, "glob": J,
+    "question": A, "todowrite": A, "skill": A, "websearch": A, "webfetch": A, "wait": A, "subagent": A, "task": A,
+    "execute": A, "cancel": A, "classify": A, "request_secret": A, "opencode_rename": A, "opencode_models": A,
+    "opencode_worktree_list": A, "opencode_artifact_create": A, "opencode_artifact_read": A,
+    "opencode_artifact_update": A, "opencode_artifact_delete": A, "opencode_list_mcp_events": A,
+    "opencode_list_mcp_resources": A, "opencode_read_mcp_resource": A, "opencode_session_create": A,
+    "opencode_session_prompt": A, "opencode_session_interrupt": A, "opencode_session_search": A,
+    "opencode_session_read": A, "automation_create": A, "automation_update": A, "automation_list": A,
+    "automation_pause": A, "automation_resume": A, "automation_delete": A, "machine_list": A, "machine_forward": A,
+    "machine_unforward": A,
+    "cd": R, "opencode_session_move": R, "opencode_worktree_create": R, "opencode_worktree_remove": R,
+    "machine_copy": R, "machine_move": R, "generate_image": R, "generate_video": R,
+}  # fmt: skip
+REFUSED_WHY = {
+    "cd": "it moves the session's working directory, which the guards can't follow",
+    "opencode_session_move": "it moves a session's working directory, which the guards can't follow",
+    "opencode_worktree_create": "it creates a git worktree the guards don't judge",
+    "opencode_worktree_remove": "it deletes a worktree's directory the guards don't judge",
+    "machine_copy": "it copies files the guards don't judge",
+    "machine_move": "it moves files the guards don't judge",
+    "generate_image": "it writes a file the guards don't judge",
+    "generate_video": "it writes a file the guards don't judge",
+}
+_MACHINE_PATH_RE = re.compile(r"\A[A-Za-z0-9_-]+:")  # `local:/x`, `gpu:~/p`, `wrk_…:/w` (cd.ts:15-16)
+
+
+def _block(rule, reason, procedure):
+    return Blocked(Decision.block(rule, HOOK, reason, procedure).message())
+
+
+def _unreadable(e):
+    return Decision.block(
+        "G-FAIL-02",
+        HOOK,
+        f"the OpenCode tool call can't be read ({e}), so the guardrail cannot inspect it.",
+        "tell the human; check that `.opencode/plugins/sdlc-zouj.ts` is the one `sdlc bind opencode` wrote and that "
+        "OpenCode is v2.6.6 or a release with the same plugin API.",
+    )
+
+
+def _string(data, key, where="the payload"):
+    return codex._string(data, key, where)
+
+
+def _optional(data, key, where="input"):
+    if key not in data or data[key] is None:
+        return None
+    return _string(data, key, where)
+
+
+def _payload(data, event):
+    """The relayed call (spec R-3), its shape checked: anything else is G-FAIL-02."""
+    if data.get("v") != VERSION or isinstance(data.get("v"), bool):
+        raise PayloadError(f"v is {data.get('v')!r}, not {VERSION}")
+    if data.get("event") != event:
+        raise PayloadError(f"event is {data.get('event')!r}, not {event!r}")
+    _string(data, "tool")
+    if not isinstance(data.get("input"), dict):
+        raise PayloadError(f"input is a {type(data.get('input')).__name__}, not an object")
+    if not isinstance(data.get("codemode"), bool):
+        raise PayloadError("codemode is not a boolean")
+    _string(data, "sessionID")
+    _string(data, "agent")
+    cwd = _string(data, "cwd")
+    if not os.path.isabs(cwd) or not os.path.isdir(cwd):
+        raise PayloadError(f"cwd {cwd!r} is not an existing absolute directory")
+    return data
+
+
+def _path(inp, keys=("path", "filePath"), required=True):
+    """A tool's file path (V1 `filePath` read as `path`), as given: the guards resolve it from the call's directory,
+    as they do Claude Code's. A path on another machine (`gpu:/x`) is refused: the guards judge this one."""
+    for key in keys:
+        if key in inp and inp[key] is not None:
+            path = _string(inp, key, "input")
+            break
+    else:
+        if required:
+            raise PayloadError(f"input has no {keys[0]}")
+        return None
+    if _MACHINE_PATH_RE.match(path):
+        raise _block("G-FAIL-05", f"the path '{path}' names another machine, which the guards can't inspect, so the "
+                     "call fails closed.", "work on this machine's files, or ask the human.")
+    return path
+
+
+def _judge_read(claude, root, cwd):
+    d = codex._core("read", claude, codex._env(root, cwd))
+    if not d.allowed:
+        raise Blocked(d.message())
+
+
+def _claude(tool, ti, cwd):
+    return {"tool_name": tool, "tool_input": ti, "cwd": cwd, "hook_event_name": "PreToolUse"}
+
+
+def _tool(data):
+    name = data["tool"]
+    key = name.replace(".", "_")
+    inp, cwd = data["input"], data["cwd"]
+    root = codex._root(cwd)
+    codex._protect_engine(root)
+    cls = TOOL_CLASSES.get(key)
+    if cls == A:
+        return
+    if cls == R:
+        raise _block("G-FAIL-05", f"the OpenCode tool '{name}' is refused: {REFUSED_WHY[key]}.",
+                     "do it with the shell or file tools, which the guards judge, or ask the human.")
+    if key in ("shell", "bash"):
+        command = _string(inp, "command", "input")
+        workdir = _optional(inp, "workdir")
+        if workdir is not None:
+            cwd = os.path.realpath(os.path.join(cwd, os.path.expanduser(workdir)))  # a chdir follows links
+        codex._judge_shell(command, cwd, root)
+        return
+    if key == "write":
+        codex._judge_write(_path(inp), _string(inp, "content", "input"), cwd, root)
+        return
+    if key == "read":
+        _judge_read(_claude("Read", {"file_path": _path(inp)}, cwd), root, cwd)
+        return
+    if key in ("grep", "glob"):
+        ti = {"pattern": _string(inp, "pattern", "input")}
+        path = _path(inp, required=False)
+        if path is not None:
+            ti["path"] = path
+        include = _optional(inp, "include") if key == "grep" else None
+        if include is not None:
+            ti["glob"] = include
+        _judge_read(_claude("Grep" if key == "grep" else "Glob", ti, cwd), root, cwd)
+        return
+    if key in ("edit", "patch"):
+        raise _block("G-FAIL-05", f"the OpenCode tool '{name}' can't be judged yet, so it fails closed.",
+                     "use write, or ask the human.")
+    # Any other name is an MCP tool (`<server>_<tool>`): guard-deploy, as Claude Code's `mcp__.*deploy.*` matcher
+    # runs it; its rule allows what isn't a deploy.
+    d = codex._core("deploy", _claude("mcp__" + name, inp, cwd), codex._env(root, cwd))
+    if not d.allowed:
+        raise Blocked(d.message())
+
+
+def _tool_main():
+    try:
+        try:
+            data = _payload(codex._parse(codex._read()), "tool")
+            os.chdir(data["cwd"])
+            codex._deadline[0] = time.monotonic() + codex.DEADLINE_SECONDS
+            _tool(data)
+        except PayloadError as e:
+            return cc.encode_decision(_unreadable(e))
+    except Blocked as b:
+        return 2, b.message
+    except Exception as e:  # noqa: BLE001 - anything else fails closed
+        return cc.encode_decision(port.internal(e, HOOK))
+    return 0, ""
+
+
+def to_call(name, data, raw, env):
+    """The core ToolCall guard `name` judges for an OpenCode `shell` call (the HarnessAdapter contract): the
+    Claude-shaped `Bash` payload, with the project root as CLAUDE_PROJECT_DIR."""
+    inp = data.get("input") if isinstance(data, dict) else None
+    if not isinstance(inp, dict):
+        raise cc.PayloadError("input is not an object")
+    cwd = data.get("cwd")
+    claude = _claude("Bash", {"command": inp.get("command")}, cwd)
+    env = dict(env)
+    env.setdefault("CLAUDE_PROJECT_DIR", cwd if isinstance(cwd, str) else "")
+    return cc.to_call(name, claude, json.dumps(claude), env)
+
+
+def main(argv):
+    event = argv[0] if argv else ""
+    if event == "tool":
+        from . import blocking_capable
+
+        if not blocking_capable(CAPABILITIES, event):  # never false as declared; kept as claude_code.main does
+            status, message = cc.encode_decision(Decision.block(
+                "G-FAIL-05", HOOK, f"the OpenCode event '{event}' does not declare native synchronous blocking, so "
+                "the guard fails closed.", "tell the human."))
+        else:
+            status, message = _tool_main()
+    else:
+        status, message = cc.encode_decision(_unreadable(f"unknown event {event!r}"))
+    if message:
+        cc._emit(message if message.endswith("\n") else message + "\n")
+    return status
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -113,7 +113,7 @@ Existing code reused, none of it rewritten:
     - the packaged copy equals `defaults/protected-paths` byte for byte; the corpus replays unchanged.
   - Mutant: drop `.opencode/plugin/*` (singular) → the shadowing case passes.
   - Covers: AC-2, AC-3
-- [ ] **S3**: The adapter: entry point, payload, fail-closed handling, `shell`, `write`, reads and MCP (R-1 to R-4,
+- [x] **S3**: The adapter: entry point, payload, fail-closed handling, `shell`, `write`, reads and MCP (R-1 to R-4,
   R-6).
   - **`lib/sdlc_engine/adapters/opencode.py`:** `HOOKS = {"tool": "zouj-ai-sdlc", "idle": "stop-verify"}`,
     `CAPABILITIES = {"tool": "blocking"}`, `to_call`, `main`. It reads R-3's payload; the root is `codex._root(cwd)`.

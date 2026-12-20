@@ -13,7 +13,6 @@ import subprocess
 import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
-from pathlib import Path
 from unittest import mock
 
 from helpers import ROOT
@@ -185,8 +184,9 @@ class Reads(unittest.TestCase):
 class Mcp(unittest.TestCase):
     def test_corpus_mcp_entries(self):
         entries = [e for e in json.loads(guard_corpus.FIXTURE.read_text())
-                   if str((e.get("payload") or {}).get("tool_name", "")).startswith("mcp__")]
-        self.assertGreaterEqual(len(entries), 18)
+                   if str((e.get("payload") or {}).get("tool_name", "")).startswith("mcp__")
+                   and isinstance(e["payload"].get("tool_input"), dict)]  # OpenCode's input is always an object
+        self.assertGreaterEqual(len(entries), 12)
         for entry in entries:
             name = entry["payload"]["tool_name"][len("mcp__"):].replace("__", "_")  # OpenCode's <server>_<tool>
             with self.subTest(id=entry["id"], name=name):
