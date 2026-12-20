@@ -169,6 +169,7 @@ class RepoCase(unittest.TestCase):
             not in (
                 "CLAUDECODE",
                 "CLAUDE_CODE_CHILD_SESSION",
+                "OPENCODE",  # 0040 R-7: an agent marker, as the two above
                 "AIOPS_INTENT",
                 "SDLC_HOOK_PROFILE",
                 "CLAUDE_PROJECT_DIR",
