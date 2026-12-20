@@ -89,12 +89,16 @@ lib/sdlc_engine/
 ## The governance core (ports and adapters)
 ```mermaid
 flowchart LR
-  H[harness payload] --> A[adapter: adapters/claude_code.py] --> T[ToolCall]
-  T --> P[core.decide] --> R[rules: read, files, bash, deploy, tests]
+  HC[Claude Code hook JSON] --> AC[claude_code.py]
+  HX[Codex hook payload] --> AX[codex.py]
+  HO[OpenCode tool call] --> AO[opencode.py]
+  AC & AX & AO --> T[ToolCall] --> P[core.decide] --> R[rules: read, files, bash, deploy, tests]
   R --> L[core/lists.py, core/paths.py, secret_scan.py]
-  P --> D[Decision] --> A
-  A --> IL[inner_loop.py: make format, lint, check]
+  P --> D[Decision: exit 0 or 2] --> AC & AX & AO
+  AC & AX & AO --> IL[inner_loop.py: make format, lint, check]
 ```
+The adapters live in `lib/sdlc_engine/adapters/`; `codex.py` and `opencode.py` turn their calls into the payloads
+`claude_code.py` reads and run the same chains, and `codex_patch.py` is their shared patch reader.
 - **One source of truth.** A rule decides on a normalized `ToolCall` (an action, its paths with their roles, the
   content, the roots, home and PATH directories), never on a harness payload: no module under `core/` reads
   `tool_input`, a `CLAUDE_*` variable or the environment (a test checks it). Supporting another coding agent means
@@ -102,8 +106,9 @@ flowchart LR
 - **The boundaries.** The Governance Core decides; a Harness Adapter translates execution-client events and its
   response protocol; personas and roles in `agents/` provide instructions; provider/runtime adapters select model
   backends or orchestration. These are separate concerns. `HarnessAdapter` applies to tool/guard evaluation in
-  `adapters/`. The `cli.py` prompt, session-start, post-edit, stop, approval and setup hooks remain a separate,
-  Claude-facing hook surface in this scope; its CLI cleanup is sequenced for intent 0032.
+  `adapters/`, for all three harnesses. The `cli.py` hook events (prompt, session-start, post-edit, stop, approval
+  and setup) are a separate surface: Claude Code calls each of them; Codex's launcher calls the prompt and stop
+  events; OpenCode's plugin calls only the stop check, and has no approval route.
 - **The contracts** (0028, renamed in 0031). `core/contracts.py` writes down, as `typing.Protocol` classes checked
   structurally, what an implementation provides: `HarnessAdapter` (`HOOKS`, `CAPABILITIES`, `to_call`, `main`:
   `adapters/claude_code.py` conforms), and the temporary `AgentAdapter` = `HarnessAdapter` compatibility alias,
@@ -195,8 +200,9 @@ flowchart LR
   Git versions both the artifacts and the approvals.
 - **Skills advise, hooks decide.** The skills (Superpowers-style: trigger descriptions, checklists, red-flag tables)
   make violations rare. The hooks make the important ones close to impossible.
-- **Gates dormant by default.** The SDLC gate hooks exit 0 when the repo has no `.aiops/`, so installing the plugin
-  user-wide is safe. The safety guards (secret reads, force-push, history, production, and Edit/Write and shell writes to secrets
+- **Gates dormant by default.** The SDLC gate hooks exit 0 when the repo has no `.aiops/`, so installing the Claude
+  Code plugin user-wide is safe (the Codex and OpenCode hooks exist only where `sdlc bind` wrote them, in a repo with
+  `.aiops/`). The safety guards (secret reads, force-push, history, production, and Edit/Write and shell writes to secrets
   outside the repo, the toolchain and the installed plugin) are always on: in a repo without `.aiops/`,
   `engine.sh` still runs `pre-bash`, and `check_bash` runs only those safety checks (`gates=False`) plus the
   human-only text checks, the same as in an initialized repo (0026,
@@ -213,8 +219,9 @@ flowchart LR
   there exits 0 at once.
 - **Fail closed.** If the gate guard crashes, it blocks the call and says so, because a guard that errors must never silently allow.
 - **Stdlib only.** Hooks run on every tool call, so the engine needs no `pip install` and starts fast.
-- **Approval through the prompt.** A tool call can't author a user prompt, so a phrase typed as the whole prompt is the
-  cleanest proof of human intent available inside a session. `CLAUDECODE=1` is set for hooks too, so the CLI's
+- **Approval through the prompt** (Claude Code and Codex; OpenCode has no approval route). A tool call can't author a
+  user prompt, so a phrase typed as the whole prompt is the cleanest proof of human intent available inside a
+  session, and a terminal's `sdlc approve` works under every harness. In Claude Code, `CLAUDECODE=1` is set for hooks too, so the CLI's
   `approve` refuses it, while the prompt hook calls the engine in-process. A repo's **first profile** is set the same
   way, by the typed `/zouj-ai-sdlc:setup <profile>` (which in a fresh repo also writes the core scaffold), so `solo`
   needs no terminal: [ADR 0003](adr/0003-first-profile-by-typed-setup-command.md).
@@ -678,10 +685,13 @@ in the "Git commands" entry and the entries below it.
     `chrt`, `setsid`, `xargs`, `sh`, `bash`, `zsh`, `dash`, `eval`), and its directory, the last argument after the
     options it knows, is inside the session repository but not its root. It refuses one whose directory it can't
     place: after `cd`, `pushd` or `popd`; with `-C`, `--git-dir=` or `--work-tree=` (the `=` forms); or with a `$`,
-    backquote, `*`, `?`, `[` or `{` in the target word. Not seen (round 5, R5-2): `git` after a shell keyword
+    `*`, `?`, `[` or `{` in the target word, and reads `git` under `xargs` with its options (`xargs -n 1 git init
+    src`, `xargs -I{} git init {}` are refused; 0041 R-4, which also dropped the backquote from this list: the
+    command is split at backquotes before any target word is read). Not seen (round 5, R5-2): `git` after a shell keyword
     (`if git init src`, `{ git init src; }`, `! git …`, `do git …`), a wrapper not in that list or with options of
     its own (`exec -a x git …`, `timeout -s KILL 5 git …`, `doas git …`), a git word another program runs
-    (`find -exec`, `xargs` with options), a directory set by the environment (`GIT_DIR=src/.git git init`,
+    (`find -exec`), a directory `xargs` appends from its input (`echo src | xargs -n 1 git init`), a directory set by
+    the environment (`GIT_DIR=src/.git git init`,
     `export GIT_DIR=…`, `GIT_WORK_TREE=`), the space-separated options (`git --git-dir src/.git init`,
     `--work-tree src`), a target produced by a substitution (`` git init `echo src` ``, `git init $(echo src)`: the
     substitution is cut off as a command of its own, leaving no target word), a value option it doesn't know, a
@@ -741,6 +751,15 @@ in the "Git commands" entry and the entries below it.
     the command's directory, so a command run from outside would be judged with the gates off. The Codex adapter, and
     Claude Code when its session starts outside the repo, have the same behavior on main; a `cd` inside the command is
     followed by the guards in all three.
+  - A nested repo as the shell `workdir` (review round 5, R5-1; closed for OpenCode by 0041): the gate guard takes
+    the repo root from the call's directory (`guards/bash.py`, `project_root(cwd)`), so a command run inside a git
+    repository nested in the session repo (`src/inner` with its own `.git`) is judged from that repo, without
+    `.aiops/`, with the gates off. OpenCode refuses such a `workdir` (`G-FAIL-05`), and refuses with `G-FAIL-03` one
+    that doesn't exist, one inside a git directory, and one whose repository git can't read (a failure, a timeout or
+    a broken `.git`). Claude Code keeps the gap, as on main: its Bash tool keeps the current directory between calls,
+    so one allowed `cd src/inner` (a `cd` is no write) turns the gates off for every later Bash call of the session,
+    not only for a session started there. Codex keeps it for a command it runs from there. A `cd` inside a command is
+    followed by the guards in all three, but only for the rest of that command.
   - The browser's file paths are judged in every spelling the plugin reads (a `path`, a `file:` or `workspace:`
     address, percent-decoded, a line suffix dropped); a `workspace:` address with no path is refused. The plugin itself
     shows only files inside the workspace, and no hidden or secret file loads in a page.
@@ -784,7 +803,12 @@ running as you can still change your global git config or put a program earlier 
 forge an approval commit but not the review CI requires.
 
 ## Limits and decisions
-- Plugins can't ship permission rules (plugin `settings.json` supports only `agent` and `subagentStatusLine`), so
-  unattended state 4 needs allow-rules in the repo's `.claude/settings.json` (`.aiops/README.md`).
-- Claude Code's own Plan mode is optional. The engine's read-only lock *is* the programmatic plan state.
+- Claude Code: plugins can't ship permission rules (plugin `settings.json` supports only `agent` and
+  `subagentStatusLine`), so unattended state 4 needs allow-rules in the repo's `.claude/settings.json`
+  (`.aiops/README.md`).
+- Claude Code: its own Plan mode is optional. The engine's read-only lock *is* the programmatic plan state, under
+  every harness.
+- Codex CLI and OpenCode: their limits (trust and hook review, no approval marker, no approval route under OpenCode,
+  a plugin OpenCode skips) are in the [threat model](#threat-model)'s 0039 and 0040 rows and in "Left open by 0039"
+  and "Left open by 0040" under [Known gaps](#known-gaps-intent-0006).
 - Gate approvals are per artifact. A second (tech-lead) approval for `risk: high` specs is an open question (`.aiops/0001-*/spec.md`).

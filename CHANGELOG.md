@@ -95,6 +95,20 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
   or option (still 23); `uninstall`, `core/`, `guards/` and the 911-decision corpus are unchanged.
 
 ### Changed
+- **0041 — Post-OpenCode cleanup: one positioning, a route per harness.**
+  - The README, `CLAUDE.md`, both `plugin.json` copies, `marketplace.json` and `pyproject.toml` (now with keywords)
+    describe the project as "a deterministic, local-first, fail-closed AI SDLC governance engine with native adapters
+    for Claude Code, Codex CLI and OpenCode, and a standalone CLI", in place of "Claude Code as its first native
+    adapter (the only one today)". Approvals are unsigned since 0.5.0, so the audit is no longer called signed.
+  - The README Quick start has a route per harness (Claude Code, Codex CLI, OpenCode), each with its known-gaps
+    link; `#codex-hooks` and `#opencode-plugin` still resolve. Google Antigravity CLI is planned for a later intent.
+  - The Standalone CLI section and `docs/adoption.md` state the 23 public commands and how the Codex and OpenCode
+    launchers find the engine. The architecture's ports-and-adapters diagram names the three adapters, and the
+    onboarding docs label the Claude Code steps as its route.
+  - `sdlc --help`: `hook <event>` is the internal harness hook dispatch, the human-only commands are refused under
+    `OPENCODE=1` too, and the deprecated hook aliases (`pre-edit`, `pre-bash`, `prompt`, `session-start`,
+    `post-edit`) and the `legacy-approvals` notice will be removed in 0.7.0 (`sdlc --help` marks them "removed in
+    0.7.0").
 - **0037 S1 (0036 review LOWs):** `make canonical --check` reports a symlink under `skills/` or `agents/` as a stray;
   a role contract other than `implementer` may not list a command pattern of only wildcards, led by `env` or
   `xargs`, or led by a shell or an interpreter unless a repository script path follows (`python3 scripts/x.py*`);
@@ -106,6 +120,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
   state (1–3), or for a human-owned or protected target, they refuse and print the human's terminal command.
 
 ### Fixed
+- **0041 — 0040's review residuals.**
+  - OpenCode: a shell `workdir` inside a git repository nested in the session repo is refused (`G-FAIL-05`), since
+    the gate guard would judge it from that repo with the gates off; a `workdir` whose repository git can't read (a
+    failure, a timeout, a broken `.git`) is refused too (`G-FAIL-03`). Claude Code and Codex keep the gap, as
+    documented in the architecture's known gaps.
+  - `adapters/opencode.py` imports `urllib.parse` only where the browser tools need it again (0040 R4-5).
+  - "Left open by 0039" no longer counts a backquote in the target word among the refused forms, and names the
+    `xargs` input directory as the unseen form, where it said `xargs` with options was unseen.
 - **0038 — 0037's residual LOWs.**
   - A role contract's command pattern with a wildcard in its command word (`sh*`, `python3*`, `sudo*`), a `find`
     with a wildcard (`find *` also matches `find . -exec …`), a word that can match `-exec`/`-ok` as a glob, or led by

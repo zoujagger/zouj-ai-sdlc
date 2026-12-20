@@ -65,7 +65,7 @@ Lifecycle (any user or agent)
   draft <id> spec|plan|review  create the next artifact from its template (only when its input is approved)
   use <id>                   make an intent the active one (branch names feat/NNNN-* win over this)
   validate [id] [--all] [--ci] [--base REF]  check artifacts against schemas/; --ci also audits approval
-                             commits (signers, legacy list and config read from REF when given)
+                             commits (profile, roles and config read from REF when given)
   lock                       /fix: lock test files after the human approved the failing test
   init [--stack python|node|go] [--with PARTS] [--force]   scaffold this repo: the core files (.aiops/, Makefile
                              contract, CI audit, REVIEW.md), plus opt-in PARTS (review, maintain, deploy,
@@ -81,12 +81,12 @@ Lifecycle (any user or agent)
   doctor                     check tools and wiring
   bind <harness> [--dry-run]  add or refresh harness guidance (claude|codex|gemini|opencode)
   unbind <harness>           remove only this engine-managed harness guidance
-  hook <event>               internal Claude hook dispatch (normally called by the plugin)
+  hook <event>               internal harness hook dispatch (called by the plugins and launchers)
 
-Deprecated hook aliases (use `sdlc hook <event>`):
+Deprecated hook aliases (use `sdlc hook <event>`; removed in 0.7.0):
   pre-edit · pre-bash · prompt · session-start · post-edit
 
-Human only (refused inside Claude Code)
+Human only (refused inside Claude Code, and under `OPENCODE=1`)
   uninstall [--yes]          remove the plugin's unmodified scaffold files (never .aiops/NNNN-*); --dry-run: anyone
   approve <id> intent|spec|plan   open a gate (same as typing `Plan Approved NNNN` in the prompt)
   close <id>                 close an intent without implementing it
@@ -368,7 +368,8 @@ def cmd_legacy_approvals(root, args):
     """Retired in 0.5.0 (0029): approvals are no longer signed, so there is no legacy list to keep."""
     out(
         "`sdlc legacy-approvals` was retired in 0.5.0: approvals are no longer signed, so CI keeps no legacy list. "
-        "Delete .aiops/config/legacy-approvals in a reviewed change (`sdlc doctor` lists it).",
+        "Delete .aiops/config/legacy-approvals in a reviewed change (`sdlc doctor` lists it). "
+        "This notice is removed in 0.7.0.",
         sys.stderr,
     )
     return 1

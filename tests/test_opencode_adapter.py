@@ -793,8 +793,10 @@ class Round4(unittest.TestCase):
 
 
 class Round5(unittest.TestCase):
-    """Review round 4: R4-1 (every local path reaches the guards absolute under the cwd, as OpenCode resolves it, so a
-    `./~name` or a link followed by `..` is judged where OpenCode writes; closes R3-6 for OpenCode), R4-2 (a shell
+    """Review round 4: R4-1 (a path reaches the guards as OpenCode's absolute path where their reading could differ:
+    after a `~` expansion, when a component starts with `~`, or when a `..` folds elsewhere than `realpath` lands; so
+    `./~name` and a link followed by `..` are judged where OpenCode writes, closing R3-6 for OpenCode; any other path
+    goes as written, 0041 R-3), R4-2 (a shell
     `workdir` outside an initialized repo is refused), R4-3 (the browser plugin reads `\\` as `/`, files.ts:100),
     R4-5 (the adapter's import loads no `typing`)."""
 
@@ -869,6 +871,76 @@ class Round5(unittest.TestCase):
                 "assert 'typing' not in sys.modules, 'typing'")
         r = subprocess.run([sys.executable, "-I", "-c", code, str(ROOT / "lib")], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
+
+
+class Cleanup0041(unittest.TestCase):
+    """0041 R-1 (a shell `workdir` in a nested git repo is refused, and one whose repo git can't read; review round 5,
+    R5-1) and R-2 (no module-level `urllib` import; R5-2)."""
+
+    def fixture(self, setup):
+        fx = guard_corpus.Fixture(setup)
+        self.addCleanup(fx.close)
+        return fx
+
+    def shell(self, fx, workdir, command="ls"):
+        return run_opencode(fx, "tool", call("shell", {"command": command, "workdir": workdir}))
+
+    def test_nested_repo_workdir(self):
+        fx = self.fixture("init")
+        subprocess.run(["git", "init", "-q", str(fx.root / "nested")], check=True)
+        (fx.root / "nested" / "sub").mkdir()
+        for workdir in ("nested", "nested/sub", "src/../nested", "{root}/nested"):
+            with self.subTest(workdir=workdir):
+                rc, err, _ = self.shell(fx, workdir, "rm -rf ../.aiops")
+                self.assertEqual(rc, 2, err)
+                self.assertIn("BLOCKED [G-FAIL-05]", err)
+                self.assertIn("nested", err)
+        for workdir in ("src", ".", "{root}"):
+            with self.subTest(workdir=workdir):
+                rc, err, _ = self.shell(fx, workdir)
+                self.assertEqual(rc, 0, err)
+        fx = self.fixture("plain")
+        subprocess.run(["git", "init", "-q", str(fx.root / "nested")], check=True)
+        rc, err, _ = self.shell(fx, "nested")
+        self.assertEqual(rc, 0, err)
+
+    def test_unreadable_workdir_repo(self):
+        fx = self.fixture("init")
+        (fx.root / "broken").mkdir()
+        (fx.root / "broken" / ".git").write_text("gitdir: /nonexistent/gitdir\n")
+        rc, err, _ = self.shell(fx, "broken")
+        self.assertEqual(rc, 2, err)
+        self.assertIn("BLOCKED [G-FAIL-03]", err)
+        from sdlc_engine import machine
+        from sdlc_engine.adapters import opencode
+
+        with mock.patch.object(machine, "git", return_value=None):
+            with self.assertRaises(opencode.Blocked) as cm:
+                opencode._inside(str(fx.root / "src"), str(fx.root), "src")
+        self.assertIn("G-FAIL-03", str(cm.exception))
+
+    def test_missing_or_git_dir_workdir(self):
+        """0041 review round 1, R1-4: a `workdir` that doesn't exist, or a git directory itself (no work tree), is
+        refused with G-FAIL-03 and a message that names that cause, not an unreadable repository."""
+        fx = self.fixture("init")
+        for workdir, cause in (("missing", "doesn't exist"), ("src/missing/deeper", "doesn't exist"),
+                               (".git", "git directory"), (".git/hooks", "git directory")):  # fmt: skip
+            with self.subTest(workdir=workdir):
+                rc, err, _ = self.shell(fx, workdir)
+                self.assertEqual(rc, 2, err)
+                self.assertIn("BLOCKED [G-FAIL-03]", err)
+                self.assertIn(cause, err)
+                self.assertNotIn("git can't read", err)
+
+    def test_no_module_level_urllib(self):
+        import ast
+
+        tree = ast.parse((ROOT / "lib" / "sdlc_engine" / "adapters" / "opencode.py").read_text())
+        for node in tree.body:
+            names = [a.name for a in node.names] if isinstance(node, ast.Import) else \
+                [node.module or ""] if isinstance(node, ast.ImportFrom) else []
+            for name in names:
+                self.assertFalse(name.startswith("urllib"), name)
 
 
 if __name__ == "__main__":

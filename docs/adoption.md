@@ -4,10 +4,11 @@ The playbook's advice is to start small: pick one play, run it by hand, then cod
 page is that advice for zouj-ai-sdlc. Each step works without the next one, and every step from 1 up runs the same
 workflow with a human at every gate. There is no step without the gates.
 
-The native Claude Code plugin provides the hooks and skills. For terminal-only use after a tagged PyPI release,
-install the standalone CLI with a pinned version: `uvx --from zouj-ai-sdlc==X.Y.Z sdlc` or
-`pipx install zouj-ai-sdlc==X.Y.Z`. These invoke the same 21-command public CLI; Claude hook events stay under the
-internal `sdlc hook <event>` namespace.
+Each harness has its own route: the native Claude Code plugin (hooks, skills and agents), or `sdlc bind codex` and
+`sdlc bind opencode` in a repo with `.aiops/` for Codex CLI's hooks and OpenCode's plugin ([install](install.md)).
+For terminal-only use after a tagged PyPI release, install the standalone CLI with a pinned version:
+`uvx --from zouj-ai-sdlc==X.Y.Z sdlc` or `pipx install zouj-ai-sdlc==X.Y.Z`. These invoke the same 23 public
+commands; harness hook events stay under the internal `sdlc hook <event>` namespace.
 
 | Step | You get | You do | Move up when |
 |---|---|---|---|

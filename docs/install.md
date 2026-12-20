@@ -3,12 +3,19 @@
 The short version is in the [README](../README.md#quick-start). This page has the details: the setup command, the
 install paths, the scaffold parts, the profiles and the per-repo configuration.
 
-Requirements: `git`, `make`, `python3` ≥ 3.9 (stdlib only), Claude Code ≥ 2.1. `gh` and `jq` are optional. Check your
-installed release with `/plugin list`.
+Requirements: `git`, `make`, `python3` ≥ 3.9 (stdlib only); for the Claude Code route, Claude Code ≥ 2.1 (check your
+installed release with `/plugin list`); for Codex CLI and OpenCode, the engine where their launcher finds it
+([Codex hooks](../README.md#codex-hooks), [OpenCode plugin](../README.md#opencode-plugin)). `gh` and `jq` are optional.
+The setup command, the marketplace and `.claude/settings.json` below are the Claude Code route; under Codex CLI and
+OpenCode, set a repo up with `sdlc setup --profile solo|team` in your own terminal, then `sdlc bind codex` or
+`sdlc bind opencode`.
 
 ## Standalone CLI installation
-The native Claude Code plugin is the path for Claude skills and enforcing hook behavior. To run the standalone CLI
-after a tagged release is published to PyPI, use an exact version pin:
+The standalone CLI is the engine without a harness: setup, bind and the human-only commands in your own terminal.
+The Codex and OpenCode launchers don't run it: they start `/usr/bin/python3 -I` (else `python3`) on the engine in
+`$ZOUJ_SDLC_LIB` or the one installed for that interpreter, so a `uvx` or `pipx` install doesn't count for them
+([Codex hooks](../README.md#codex-hooks)), and the native Claude Code plugin carries its own. To install the CLI after
+a tagged release is published to PyPI, use an exact version pin:
 
 ```bash
 uvx --from zouj-ai-sdlc==X.Y.Z sdlc --help
@@ -27,7 +34,7 @@ Codex, Gemini, and OpenCode bindings provide advisory guidance, which never sync
 a repo with `.aiops/`, `bind codex` also installs Codex hooks that block once the project is trusted and they are
 reviewed in `/hooks` (README, "Codex hooks"), and `bind opencode` installs the OpenCode plugin
 (`.opencode/plugins/sdlc-zouj.ts`, its launcher and the `sdlc-` agents; README, "OpenCode plugin"). That is native
-support for `claude`, `codex` and `opencode`; Google Antigravity CLI is planned for intent 0041.
+support for `claude`, `codex` and `opencode`; Google Antigravity CLI is planned for a later intent.
 
 The OpenCode plugin is written for OpenCode v2.6.6. Its launcher, like Codex's, runs the engine in `$ZOUJ_SDLC_LIB` or
 the one installed for `/usr/bin/python3` (the package above), never the working tree's. Its limits: OpenCode skips a

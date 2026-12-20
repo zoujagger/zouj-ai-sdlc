@@ -42,20 +42,21 @@ class PackageResources(unittest.TestCase):
 
     def test_docs_name_native_harnesses(self):
         """0040 S11 (R-14, AC-5): README.md and docs/install.md name claude, codex and opencode as native, Google
-        Antigravity CLI as planned for 0041, the OpenCode version the plugin is written for, and its limits."""
+        Antigravity CLI as planned for a later intent (0041 R-6: 0041 became the cleanup intent), the OpenCode version
+        the plugin is written for, and its limits."""
         for name in ("README.md", "docs/install.md"):
             text = " ".join((ROOT / name).read_text().split())
             with self.subTest(doc=name):
                 self.assertIn("native support for `claude`, `codex` and `opencode`", text)
                 self.assertIn("Google Antigravity CLI", text)
-                self.assertIn("0041", text)
+                self.assertIn("Google Antigravity CLI is planned for a later intent", text)
                 self.assertIn("v2.6.6", text)
                 self.assertIn("OpenCode plugin", text)
                 for limit in ("skips", "OPENCODE=1", "no live OpenCode", "only warn"):
                     self.assertIn(limit, text)
         readme = " ".join((ROOT / "README.md").read_text().split())
         self.assertIn("| `opencode` | none (the shared `.agents/` skills) | `.opencode/agents/sdlc-<id>.md`", readme)
-        self.assertIn("#### OpenCode plugin", (ROOT / "README.md").read_text())
+        self.assertIn("### OpenCode (plugin)", (ROOT / "README.md").read_text())  # 0041 R-8: a route of its own
 
     def test_runtime_assets_use_package_traversables(self):
         from sdlc_engine import asset_resources

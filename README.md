@@ -11,9 +11,10 @@
 **Coding agents skip steps.** They write code before anyone agreed on what to build, approve their own plans, and
 call work done when the tests are red. Instructions in a prompt ask them not to; nothing stops them.
 
-zouj-ai-sdlc is a deterministic AI SDLC governance engine. Claude Code is its first native adapter, and the only one
-today: the engine ships as a [Claude Code](https://code.claude.com) plugin that brings structure, discipline, and
-verifiable controls to AI-assisted software development.
+zouj-ai-sdlc is a deterministic, local-first, fail-closed AI SDLC governance engine with native adapters for Claude
+Code, Codex CLI and OpenCode, and a standalone CLI. It ships as a [Claude Code](https://code.claude.com) plugin, as
+the hooks and plugin `sdlc bind` installs for Codex CLI and OpenCode, and as the `sdlc` command, and brings structure,
+discipline, and verifiable controls to AI-assisted software development.
 
 It orchestrates the software development lifecycle through a deterministic state machine backed by Markdown
 artifacts versioned in Git. Each stage builds on validated outputs from the previous one, while human approval gates
@@ -26,8 +27,9 @@ auditable.
 
 - **Category:** a deterministic AI SDLC governance engine: its core decides each guarded tool call from the artifacts,
   the rules and the call, never from the model's judgment.
-- **Current implementation:** Claude Code, its first native adapter and the only one today, packaged as a Claude Code
-  plugin (skills, agents and hooks) around the `sdlc` engine (Python, stdlib only, no third-party packages).
+- **Current implementation:** three native harness adapters around one `sdlc` engine (Python, stdlib only, no
+  third-party packages): the Claude Code plugin (skills, agents and hooks), the Codex CLI hooks and the OpenCode plugin
+  that `sdlc bind` installs. Gemini CLI gets guidance only (advisory).
 - **Core mechanism:** a deterministic state machine whose state is derived on every call from Markdown artifacts and
   Git, never stored.
 - **Engineering practices:** specification-driven development; a test-first step for each planned change (proof
@@ -36,7 +38,7 @@ auditable.
   ([details](docs/sdlc.md#engineering-practices)).
 - **Workflow model:** Anthropic's *AI-Native SDLC Playbook* ([playbook mapping](docs/sdlc.md)).
 - **Objective:** more predictable, traceable and auditable AI-assisted development; the local hooks are a deterrent,
-  not a sandbox, and the signed-approval CI audit is the hard guarantee ([what is enforced](docs/enforcement.md)).
+  not a sandbox, and the approval audit in CI is the hard guarantee ([what is enforced](docs/enforcement.md)).
 
 ```mermaid
 flowchart TD
@@ -50,8 +52,9 @@ flowchart TD
 
 **Main features**
 - **The governance core (hexagonal).** One port, `core.decide(ToolCall) -> Decision`. An adapter per coding agent turns
-  its hook payload into a `ToolCall` and the `Decision` back into the agent's allow or block;
-  `lib/sdlc_engine/adapters/claude_code.py` is the only adapter today, and the rules never read a harness payload
+  its hook payload into a `ToolCall` and the `Decision` back into the agent's allow or block:
+  `lib/sdlc_engine/adapters/claude_code.py`, `adapters/codex.py` and `adapters/opencode.py`, while the rules never read
+  a harness payload
   ([ports and adapters](docs/architecture.md#the-governance-core-ports-and-adapters)).
 - **Human-in-the-loop gates.** intent → spec → plan → implement → review: a gate opens on the human's typed phrase or
   `sdlc approve`, the human merges, and code is read-only until the plan is approved
@@ -87,10 +90,11 @@ All commands: [COMMANDS-QUICK-REF.md](COMMANDS-QUICK-REF.md). Stuck? [TROUBLESHO
 `sdlc feedback`.
 
 ## Quick start
-Requirements: `git`, `make`, `python3` ≥ 3.9 (stdlib only), Claude Code ≥ 2.1. For Codex's hooks and the OpenCode
-plugin, also the engine where the launcher finds it ([Codex hooks](#codex-hooks), [OpenCode plugin](#opencode-plugin)).
+Requirements for every route: `git`, `make` and `python3` ≥ 3.9 (stdlib only). Each harness has its own route below;
+all of them run the same engine and the same gates, and a repo can use more than one.
 
-Install the plugin once (A or B), then configure each repo that should use it.
+### Claude Code (plugin)
+Requires Claude Code ≥ 2.1. Install the plugin once (A or B), then configure each repo that should use it.
 
 **A. Marketplace (recommended).** Installs a pinned release; Claude Code keeps it in its plugin cache.
 1. Start Claude Code anywhere and add the marketplace at a release tag:
@@ -147,52 +151,37 @@ Install the plugin once (A or B), then configure each repo that should use it.
 5. Check and start: `/zouj-ai-sdlc:status` shows the state card, then
    `/zouj-ai-sdlc:intent "add a health endpoint"` starts your first intent.
 
-### Standalone CLI
-The native Claude Code plugin remains the recommended path for Claude hooks and skills. For terminal-only use,
-install the packaged CLI after a release is published to PyPI. Pin an exact release version:
-
-```bash
-uvx --from zouj-ai-sdlc==X.Y.Z sdlc --help
-pipx install zouj-ai-sdlc==X.Y.Z
+**C. For a team, declaratively.** Commit this to `.claude/settings.json` (setup writes it), and Claude Code offers
+the plugin to everyone who opens the repo:
+```json
+{
+  "extraKnownMarketplaces": {
+    "zouj": { "source": { "source": "github", "repo": "zoujagger/zouj-ai-sdlc", "ref": "v0.6.0" } }
+  },
+  "enabledPlugins": { "zouj-ai-sdlc@zouj": true }
+}
 ```
 
-The `sdlc` console command keeps the 21 public commands and their existing flags and exit codes. Harness hook
-dispatch stays in the internal `sdlc hook <event>` namespace; direct Claude event aliases are deprecated. PyPI
-publication happens on a release tag, not during development of this change.
+> **What you trust:** enabling the plugin trusts github.com/zoujagger/zouj-ai-sdlc at that ref. Its hooks run as you
+> on every tool call, so every command here pins a release tag. Official sources only: this repository and the
+> plugin id `zouj-ai-sdlc@zouj`.
 
-Changing a profile later is a run in your own terminal: `sdlc setup --profile solo|team`.
+**Just looking?** Try it in a throwaway repo:
+`mkdir /tmp/sdlc-try && cd /tmp/sdlc-try && git init -q && git commit -q --allow-empty -m init`, start `claude` there
+and type `/zouj-ai-sdlc:setup solo`. Commit the scaffold with the command the reply gives
+(`git add … && git commit -m "chore: adopt zouj-ai-sdlc (profile solo)"`). Then run
+`/zouj-ai-sdlc:intent "greet people in French"`, walk the five states, and delete the directory.
 
-### Bind repository guidance to a harness
-Use `sdlc bind <harness> [--dry-run]` or `sdlc unbind <harness>` for `claude`, `codex`, `gemini`, or `opencode`.
-Claude, Codex, and OpenCode guidance is written to `AGENTS.md`; Gemini guidance is written to `GEMINI.md`. Bind is
-repeatable, and `--dry-run` previews changes without writing. Unbind removes only the selected managed guidance.
-The engine has native support for `claude`, `codex` and `opencode`: Claude has native synchronous blocking when its
-plugin hooks are installed and enabled. Codex blocks through the hooks `bind codex` installs in a repo with `.aiops/`,
-once the project is trusted and the hooks are reviewed ([Codex hooks](#codex-hooks)), and OpenCode through the plugin
-`bind opencode` installs there ([OpenCode plugin](#opencode-plugin)). The guidance itself, and all of Gemini's, is
-advisory; it does not block tool execution. Google Antigravity CLI is planned for intent 0041.
+Known gaps: the [threat model](docs/architecture.md#threat-model) and the
+[known gaps](docs/architecture.md#known-gaps-intent-0006) (the Claude Code rows and entries).
 
-In a repo with `.aiops/`, bind also copies the engine's skills (and, for Claude and OpenCode, its agents) into the
-harness's own folders, as plain files named `sdlc-<id>` and recorded in `.aiops/install-state.json`:
+<a id="codex-hooks"></a>
+### Codex CLI (hooks)
+Requires Codex CLI with hooks, a trusted project whose hooks you review in `/hooks`, and the engine where the launcher
+finds it (below). Set the repo up from your own terminal with the [standalone CLI](#standalone-cli), or with
+`/usr/bin/python3 -I <plugin>/bin/sdlc` from a plugin install: `sdlc setup --profile solo --yes` (or `team`), commit
+the scaffold, then `sdlc bind codex`.
 
-| Harness | Skills | Agents | Templates they reference |
-|---|---|---|---|
-| `claude` | `.claude/skills/sdlc-<id>/SKILL.md`, invoked as `/sdlc-<id>` | `.claude/agents/sdlc-<id>.md` | `.claude/sdlc-assets/` |
-| `codex`, `gemini`, `opencode` (shared) | `.agents/skills/sdlc-<id>/SKILL.md` | none | `.agents/sdlc-assets/` |
-| `opencode` | none (the shared `.agents/` skills) | `.opencode/agents/sdlc-<id>.md` | `.opencode/sdlc-assets/` |
-
-Gemini CLI reads `.agents/skills/` itself. The skills name `AGENTS.md` as the guidance file; the `GEMINI.md` region
-bind writes says that, for Gemini CLI, this means `GEMINI.md`.
-
-Your own files there are never touched: a file you edited is kept on unbind, and a path holding content the engine
-didn't write is refused. If the plugin is enabled in the same repo, each skill appears twice (`/zouj-ai-sdlc:<id>`
-and `/sdlc-<id>`), and `bind claude` says so. Keep both, or run `sdlc unbind claude`. The `.claude/` folder is yours,
-so the agent can't bind `claude` for you: it prints the command to run in your own terminal.
-After a plugin update, `sdlc upgrade` refreshes the projected files and adds any new ones (`--dry-run` lists them).
-Codex, Gemini CLI and OpenCode have no user-only skills, so their agents may start any projected skill
-(`sdlc-deploy` and `sdlc-release` included) on their own, and no hook guards them there.
-
-#### Codex hooks
 In a repo with `.aiops/`, `bind codex` also installs the guards for Codex:
 - **`.codex/hooks.json`** gets three matcher groups beside your own: `PreToolUse` for shell, `apply_patch` and MCP
   calls (the same rules as Claude Code's guards; every error blocks), `UserPromptSubmit` (`Intent|Spec|Plan Approved
@@ -221,7 +210,15 @@ In a repo with `.aiops/`, `bind codex` also installs the guards for Codex:
 - **Unbind before downgrading.** An engine older than 0039 can't read the hook entries in install-state, so it
   refuses `unbind codex`: run `sdlc unbind codex` before you move to an older release.
 
-#### OpenCode plugin
+Known gaps: "Left open by 0039" in [docs/architecture.md](docs/architecture.md#known-gaps-intent-0006), and the
+Codex rows of its threat model.
+
+<a id="opencode-plugin"></a>
+### OpenCode (plugin)
+Requires OpenCode v2.6.6 (it loads project plugins from `.opencode/plugins/`) and the engine where the launcher finds
+it (below). Set the repo up from your own terminal as for Codex (`sdlc setup --profile solo --yes`), commit the
+scaffold, then `sdlc bind opencode`.
+
 In a repo with `.aiops/`, `bind opencode` also installs the guards for OpenCode, written for OpenCode v2.6.6's plugin
 API (the source at that tag is what the adapter was checked against):
 - **`.opencode/plugins/sdlc-zouj.ts`** is a local plugin with no npm dependency (its one import is
@@ -270,12 +267,60 @@ API (the source at that tag is what the adapter was checked against):
   are commands you run in your own shell. The adapter is tested against fixtures read from
   OpenCode's source; no live OpenCode CLI runs in CI.
 
-**Just looking?** Try it in a throwaway repo:
-`mkdir /tmp/sdlc-try && cd /tmp/sdlc-try && git init -q && git commit -q --allow-empty -m init`, start `claude` there
-and type `/zouj-ai-sdlc:setup solo`. Commit the scaffold with the command the reply gives
-(`git add … && git commit -m "chore: adopt zouj-ai-sdlc (profile solo)"`). Then run
-`/zouj-ai-sdlc:intent "greet people in French"`, walk the five states, and delete the directory.
+Known gaps: "Left open by 0040" in [docs/architecture.md](docs/architecture.md#known-gaps-intent-0006), and the
+OpenCode rows of its threat model.
 
+### Standalone CLI
+The `sdlc` command is the engine on its own, without a harness: every lifecycle command (state cards, drafts,
+validation, setup, bind, upgrade) and the human-only ones (`approve`, `close`, `unlock`, `uninstall`) in your own
+terminal. Inside Claude Code it is on PATH through the native Claude Code plugin; elsewhere, install the packaged CLI once a release is
+published to PyPI, pinned to an exact version:
+
+```bash
+uvx --from zouj-ai-sdlc==X.Y.Z sdlc --help
+pipx install zouj-ai-sdlc==X.Y.Z
+```
+
+The `sdlc` console command has the 23 public commands `sdlc --help` lists, with their flags and exit codes. Harness
+hook dispatch stays in the internal `sdlc hook <event>` namespace; the direct event aliases (`pre-edit`, `pre-bash`,
+`prompt`, `session-start`, `post-edit`) are deprecated and will be removed in 0.7.0. The Codex and OpenCode launchers that
+`sdlc bind` installs find the engine through `$ZOUJ_SDLC_LIB` or the package installed for `/usr/bin/python3` (else
+`python3`); a `pipx` install doesn't count for them ([Codex hooks](#codex-hooks)). PyPI publication happens on a
+release tag.
+
+Changing a profile later is a run in your own terminal: `sdlc setup --profile solo|team`.
+
+### Bind repository guidance to a harness
+Use `sdlc bind <harness> [--dry-run]` or `sdlc unbind <harness>` for `claude`, `codex`, `gemini`, or `opencode`.
+Claude, Codex, and OpenCode guidance is written to `AGENTS.md`; Gemini guidance is written to `GEMINI.md`. Bind is
+repeatable, and `--dry-run` previews changes without writing. Unbind removes only the selected managed guidance.
+The engine has native support for `claude`, `codex` and `opencode`: Claude has native synchronous blocking when its
+plugin hooks are installed and enabled. Codex blocks through the hooks `bind codex` installs in a repo with `.aiops/`,
+once the project is trusted and the hooks are reviewed ([Codex hooks](#codex-hooks)), and OpenCode through the plugin
+`bind opencode` installs there ([OpenCode plugin](#opencode-plugin)). The guidance itself, and all of Gemini's, is
+advisory; it does not block tool execution. Google Antigravity CLI is planned for a later intent.
+
+In a repo with `.aiops/`, bind also copies the engine's skills (and, for Claude and OpenCode, its agents) into the
+harness's own folders, as plain files named `sdlc-<id>` and recorded in `.aiops/install-state.json`:
+
+| Harness | Skills | Agents | Templates they reference |
+|---|---|---|---|
+| `claude` | `.claude/skills/sdlc-<id>/SKILL.md`, invoked as `/sdlc-<id>` | `.claude/agents/sdlc-<id>.md` | `.claude/sdlc-assets/` |
+| `codex`, `gemini`, `opencode` (shared) | `.agents/skills/sdlc-<id>/SKILL.md` | none | `.agents/sdlc-assets/` |
+| `opencode` | none (the shared `.agents/` skills) | `.opencode/agents/sdlc-<id>.md` | `.opencode/sdlc-assets/` |
+
+Gemini CLI reads `.agents/skills/` itself. The skills name `AGENTS.md` as the guidance file; the `GEMINI.md` region
+bind writes says that, for Gemini CLI, this means `GEMINI.md`.
+
+Your own files there are never touched: a file you edited is kept on unbind, and a path holding content the engine
+didn't write is refused. If the plugin is enabled in the same repo, each skill appears twice (`/zouj-ai-sdlc:<id>`
+and `/sdlc-<id>`), and `bind claude` says so. Keep both, or run `sdlc unbind claude`. The `.claude/` folder is yours,
+so the agent can't bind `claude` for you: it prints the command to run in your own terminal.
+After a plugin update, `sdlc upgrade` refreshes the projected files and adds any new ones (`--dry-run` lists them).
+Codex, Gemini CLI and OpenCode have no user-only skills, so their agents may start any projected skill
+(`sdlc-deploy` and `sdlc-release` included) on their own, and no hook guards them there.
+
+### Profiles
 | Profile | Approval proof | For |
 |---|---|---|
 | `solo` | the typed phrase + its approval commit | one developer, trying it out |
@@ -283,7 +328,7 @@ and type `/zouj-ai-sdlc:setup solo`. Commit the scaffold with the command the re
 
 **Good to know:**
 - **Profiles:** they change only how an approval is proven; every gate is the same. Choose with
-  `/zouj-ai-sdlc:setup solo|team`. Under `team`, list each gate's approvers (GitHub logins, or GitLab usernames on
+  `/zouj-ai-sdlc:setup solo|team` in Claude Code, or `sdlc setup --profile solo|team` in your own terminal. Under `team`, list each gate's approvers (GitHub logins, or GitLab usernames on
   GitLab, where `sdlc init --with gitlab` adds the pipeline) in `team.roles` in
   `.aiops/config.json`; a role member then reviews the pull request that brings the approval commit
   ([approver setup](docs/approver-setup.md), [ADR 0006](docs/adr/0006-two-profiles-and-forge-attested-approvals.md)).
@@ -298,23 +343,9 @@ and type `/zouj-ai-sdlc:setup solo`. Commit the scaffold with the command the re
   with `sdlc setup --with <part>`. `dsl` keeps a validated, domain-neutral model of state machines, rules and
   workflows in `domain/`, and every later spec must say what it changes there; `--with all` installs every part
   but `dsl`.
-- **Your own terminal:** `sdlc` is on PATH only inside Claude Code. `sdlc where` prints the command to run there.
+- **Your own terminal:** the Claude Code plugin puts `sdlc` on PATH inside Claude Code only. In your own terminal, use
+  the [standalone CLI](#standalone-cli), or the command `sdlc where` prints.
 - **Without `.aiops/`:** the gates are dormant, but the safety guards are always on.
-
-**C. For a team, declaratively.** Commit this to `.claude/settings.json` (setup writes it), and Claude Code offers
-the plugin to everyone who opens the repo:
-```json
-{
-  "extraKnownMarketplaces": {
-    "zouj": { "source": { "source": "github", "repo": "zoujagger/zouj-ai-sdlc", "ref": "v0.6.0" } }
-  },
-  "enabledPlugins": { "zouj-ai-sdlc@zouj": true }
-}
-```
-
-> **What you trust:** enabling the plugin trusts github.com/zoujagger/zouj-ai-sdlc at that ref. Its hooks run as you
-> on every tool call, so every command here pins a release tag. Official sources only: this repository and the
-> plugin id `zouj-ai-sdlc@zouj`.
 
 Everything else (the terminal-only install, the parts table, configuration): [docs/install.md](docs/install.md).
 
@@ -347,10 +378,10 @@ Skill and prompt workflows describe a good process and hope the model follows it
 | Planning states | the model may start coding early | code is read-only until the plan is approved |
 | Where state lives | the conversation | derived from Markdown artifacts and git on every call |
 | Definition of done | the model says so | with uncommitted changes outside `.aiops/state/` (or a `/fix` test lock), the Stop hook runs `make check` and a failure blocks the stop (`G-STOP-01`); it's skipped on a clean tree and in the cases listed in [what is enforced](docs/enforcement.md) |
-| Audit | none | CI traces every open gate to a signed, single-file approval commit |
+| Audit | none | CI traces every open gate to a single-file approval commit (with a role member's review under `team`) |
 | Drift | a changed plan goes unnoticed | editing an approved artifact re-closes its gate |
 
-Local hooks are a strong deterrent, not a sandbox; the signed-approval CI audit is the hard guarantee. Details:
+Local hooks are a strong deterrent, not a sandbox; the approval audit in CI is the hard guarantee. Details:
 [what is enforced](docs/enforcement.md) · [threat model](docs/architecture.md#threat-model).
 
 ## Lifecycle

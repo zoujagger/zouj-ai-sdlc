@@ -1160,6 +1160,40 @@ class Docs(unittest.TestCase):
     def text(self, rel):
         return (self.root / rel).read_text()
 
+    @staticmethod
+    def public_commands():
+        """The commands `sdlc --help` lists, read from cli.USAGE: one per line indented by two spaces, the deprecated
+        aliases' line (joined by `·`) excluded (0041 R-9, R-12)."""
+        from sdlc_engine import cli
+
+        return {m.group(1) for line in cli.USAGE.splitlines() if "·" not in line
+                for m in [re.match(r"  ([a-z][a-z-]*)(?: |$)", line)] if m}
+
+    def test_help_names_the_harnesses(self):
+        """0041 R-12 (AC-4): the help calls `hook` a harness dispatch, names OPENCODE=1 among the human-only
+        refusals, no longer mentions signers, and names 0.7.0 as the removal release of the deprecated forms; it still
+        lists the 23 public commands."""
+        import contextlib
+        import io
+
+        from sdlc_engine import cli
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(cli.main(["--help"]), 0)
+        text = " ".join(out.getvalue().split())
+        for piece in ("OPENCODE=1", "removed in 0.7.0", "harness hook dispatch"):
+            self.assertIn(piece, text)
+        for piece in ("signers", "Claude hook dispatch"):
+            self.assertNotIn(piece, text)
+        self.assertEqual(self.public_commands(), (set(cli.COMMANDS) - {"legacy-approvals"}) | {"hook"})
+        self.assertEqual(len(self.public_commands()), 23)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(cli.main(["legacy-approvals"]), 1)
+        self.assertIn("retired in 0.5.0", err.getvalue())
+        self.assertIn("removed in 0.7.0", err.getvalue())
+
     R9_DOCS = (
         "README.md", "COMMANDS-QUICK-REF.md", "CLAUDE.md", "REVIEW.md", "TROUBLESHOOTING.md", "SECURITY.md",
         "docs/approver-setup.md", "docs/adoption.md", "docs/governance.md", "docs/architecture.md",
@@ -1534,19 +1568,157 @@ class Docs(unittest.TestCase):
         ]
         self.assertEqual(found, [], found)
 
+    def test_command_count_in_docs(self):
+        """0041 R-9 (AC-3): README's Standalone CLI section and docs/adoption.md state the CLI's own public command
+        count, read from cli.USAGE (23)."""
+        n = len(self.public_commands())
+        section = self.text("README.md").split("\n### Standalone CLI\n", 1)[1].split("\n### ", 1)[0]
+        for name, text in (("README.md Standalone CLI", section), ("docs/adoption.md", self.text("docs/adoption.md"))):
+            flat = " ".join(text.split())
+            self.assertIn(f"{n} public commands", flat, name)
+            self.assertIsNone(re.search(r"\b(?!%d\b)\d+[- ](?:public )?commands?\b" % n, flat), name)
+
+    COMMAND_DOCS = ("README.md", "COMMANDS-QUICK-REF.md", "TROUBLESHOOTING.md")
+    DEPRECATED_ALIASES = {"pre-edit", "pre-bash", "prompt", "session-start", "post-edit"}
+
+    def test_documented_commands_exist(self):
+        """0041 R-13 (AC-4): every `sdlc <word>` command form in inline code or a fenced block of README.md,
+        docs/*.md, COMMANDS-QUICK-REF.md and TROUBLESHOOTING.md names a key of cli.COMMANDS or `hook`; a deprecated
+        alias only on a line that says "deprecated". `zouj-ai-sdlc`, `sdlc_engine` and `.../sdlc` paths followed by a
+        command are read the same way: the word after `sdlc` is what is checked."""
+        from sdlc_engine import cli
+
+        known = set(cli.COMMANDS) | {"hook"}
+        docs = [*self.COMMAND_DOCS, *sorted(p.relative_to(self.root).as_posix()
+                                            for p in (self.root / "docs").glob("*.md"))]
+        word = re.compile(r"(?<![\w.-])sdlc[ \t]+([a-z][a-z-]*)")
+        bad = []
+        for name in docs:
+            text = self.text(name)
+            code = re.findall(r"(?s)```[^\n]*\n(.*?)```", text) + re.findall(r"`([^`\n]+)`", text)
+            for chunk in code:
+                for line in chunk.splitlines():
+                    for m in word.finditer(line):
+                        w = m.group(1)
+                        if w in known:
+                            continue
+                        if w in self.DEPRECATED_ALIASES and "deprecated" in line.lower():
+                            continue
+                        bad.append(f"{name}: sdlc {w}  ({line.strip()[:80]})")
+        self.assertEqual(bad, [])
+
+    ROUTES = ("Claude Code (plugin)", "Codex CLI (hooks)", "OpenCode (plugin)")
+
+    def test_readme_harness_routes(self):
+        """0041 R-8 (AC-3): under `## Quick start`, the three harnesses have a route each at one heading level, each
+        with a known-gaps link to docs/architecture.md; the old `#codex-hooks` and `#opencode-plugin` anchors still
+        resolve; Antigravity is only "a later intent"; Gemini CLI is guidance-only."""
+        readme = self.text("README.md")
+        quick = readme.split("\n## Quick start\n", 1)[1].split("\n## ", 1)[0]
+        bodies = {}
+        for route in self.ROUTES:
+            m = re.search(r"(?m)^### " + re.escape(route) + r"\n", quick)
+            self.assertIsNotNone(m, route)
+            bodies[route] = quick[m.end():].split("\n### ", 1)[0]
+        for route, body in bodies.items():
+            with self.subTest(route=route):
+                self.assertRegex(body, r"Known gaps[^\n]*\]\(docs/architecture\.md[^)]*\)")
+        for anchor in ("codex-hooks", "opencode-plugin"):
+            self.assertIn(f'<a id="{anchor}"></a>', readme)
+        flat = " ".join(readme.split())
+        for m in re.finditer(r"Antigravity[^.]*\.", flat):
+            self.assertIn("a later intent", m.group(0))
+        self.assertRegex(flat, r"Gemini CLI[^.]*(guidance only|guidance-only|advisory)")
+
+    def onboarding_docs(self):
+        return [*sorted(p.relative_to(self.root).as_posix() for p in (self.root / "docs").glob("*.md")),
+                "COMMANDS-QUICK-REF.md", "TROUBLESHOOTING.md"]
+
+    def test_docs_stale_phrases(self):
+        """0041 R-6 (AC-2): no stale positioning phrase in docs/*.md, COMMANDS-QUICK-REF.md or TROUBLESHOOTING.md;
+        approvals are unsigned since 0.5.0, so no "signed approval" describes today's audit."""
+        for name in self.onboarding_docs():
+            flat = " ".join(self.text(name).lower().split())
+            for stale in (*self.STALE, "signed approval", "signed, single-file"):
+                self.assertNotIn(stale, flat, f"{name}: {stale}")
+
+    def test_architecture_names_the_adapters(self):
+        """0041 R-10 (AC-3): the ports-and-adapters Mermaid block names every harness adapter in
+        lib/sdlc_engine/adapters/ (read from the directory; the helpers codex_patch.py and __init__.py excluded)."""
+        arch = self.text("docs/architecture.md")
+        section = arch.split("\n## The governance core (ports and adapters)\n", 1)[1]
+        block = re.search(r"(?s)```mermaid\n(.*?)```", section).group(1)
+        adapters = sorted(p.name for p in (self.root / "lib/sdlc_engine/adapters").glob("*.py")
+                          if p.name not in ("codex_patch.py", "__init__.py"))
+        self.assertEqual(adapters, ["claude_code.py", "codex.py", "opencode.py"])
+        for name in adapters:
+            self.assertIn(name, block, name)
+        flat = " ".join(section.split("\n## ", 1)[0].split())
+        self.assertNotIn("Claude-facing hook surface in this scope", flat)
+
+    def test_known_gap_corrections(self):
+        """0041 R-4 (R6-1) and R-1's docs (AC-5): "Left open by 0039" no longer counts a backquote in the target word
+        among the refused forms (the splitter cuts at backquotes first) nor `xargs` with options among the unseen ones
+        (`xargs -n 1`, `xargs -I{}` are refused); "Left open by 0040" names the nested-repo workdir gap Claude Code and
+        Codex keep, and OpenCode's two refusals (G-FAIL-05, G-FAIL-03)."""
+        arch = self.text("docs/architecture.md")
+        e39 = arch.split("- **Left open by 0039**", 1)[1].split("\n- **Left open by", 1)[0]
+        nested = " ".join(e39.split("A repository inside the session repository", 1)[1].split("\n  - ", 1)[0].split())
+        refused = nested.split("It refuses one whose directory it can't place", 1)[1].split("Not seen", 1)[0]
+        # the backquote is named only to say why it isn't in the list (review round 1, R1-5)
+        self.assertNotRegex(refused, r"`\$`,\s*backquote|backquote,\s*`\*`")
+        self.assertRegex(refused, r"backquote[^.]*split")
+        unseen = nested.split("Not seen", 1)[1]
+        self.assertNotIn("`xargs` with options", unseen)
+        self.assertIn("xargs -n 1", nested)
+        section40 = arch.split("- **Left open by 0040**", 1)[1].split("\n- **Left open by", 1)[0]
+        entries = ["- " + e for e in section40.split("\n  - ")[1:]]  # one per bullet, however it is wrapped
+        nested40 = [" ".join(e.split()) for e in entries if "nested repo as the shell `workdir`" in e]
+        self.assertEqual(len(nested40), 1)
+        for piece in ("Claude Code", "Codex", "G-FAIL-05", "G-FAIL-03",
+                      # review round 1, R1-1: the gate guard takes the root from the Bash call's directory, which
+                      # Claude Code keeps between calls, so one `cd` into a nested repo reaches the later calls
+                      "`cd src/inner`", "later"):  # fmt: skip
+            self.assertIn(piece, nested40[0], piece)
+        self.assertNotIn("a session started in the nested repo", nested40[0])
+        for line in section40.splitlines():  # wrapped like the rest of the file (R1-1)
+            self.assertLessEqual(len(line), 120, line[:60])
+
+    def test_changelog_unreleased_0041(self):
+        """0041 R-11 (AC-5): CHANGELOG.md's Unreleased section, above 0.6.0, names 0041, the positioning phrase and
+        the 0.7.0 removal of the deprecated hook aliases; no released section names 0041."""
+        log = self.text("CHANGELOG.md")
+        unreleased = log.split("\n## [Unreleased]\n", 1)[1].split("\n## [0.6.0]", 1)[0]
+        flat = " ".join(unreleased.split())
+        for piece in ("0041", "native adapters for Claude Code, Codex CLI and OpenCode, and a standalone CLI",
+                      "removed in 0.7.0", "G-FAIL-05", "G-FAIL-03"):  # fmt: skip
+            self.assertIn(piece, flat, piece)
+        self.assertNotIn("0041", log.split("\n## [0.6.0]", 1)[1])
+
+    POSITIONING = ("a deterministic, local-first, fail-closed ai sdlc governance engine with native adapters for "
+                   "claude code, codex cli and opencode, and a standalone cli")
+    STALE = ("the only one today", "only adapter today", "signed-approval", "planned for intent 0041")
+
     def test_governance_engine_positioning(self):
-        """0024 AC-1/AC-2 (replacing 0019's check of the old identity): the project is stated as a deterministic AI SDLC
-        governance engine with Claude Code as its first native adapter, the only one today, in both manifests,
-        CLAUDE.md and the README, with no overclaiming; the README presents the four main features, each linked,
-        before the setup routes; the engineering practices keep their reference section (0019)."""
-        phrase, first, only = "deterministic ai sdlc governance engine", "first native adapter", "the only one today"
+        """0041 R-5..R-7 (AC-2), replacing 0024's "first native adapter, the only one today": the README, CLAUDE.md,
+        both plugin.json copies and marketplace.json state the accepted phrase, pyproject.toml's description holds it
+        without the article, none of them says a stale phrase (R-6), and 0024's checks stay: no overclaiming, the four
+        main features, each linked, before the setup routes; the engineering practices keep their section (0019)."""
         manifest = json.loads(self.text(".claude-plugin/plugin.json"))["description"]
         market = json.loads(self.text(".claude-plugin/marketplace.json"))["plugins"][0]["description"]
         readme, claude = self.text("README.md"), self.text("CLAUDE.md")
+        self.assertEqual(self.text("lib/sdlc_engine/resources/.claude-plugin/plugin.json"),
+                         self.text(".claude-plugin/plugin.json"))
+        pyproject = re.search(r'(?m)^description = "([^"]*)"', self.text("pyproject.toml")).group(1)
+        self.assertIn(self.POSITIONING[2:], " ".join(pyproject.lower().split()))
+        self.assertIn("keywords", self.text("pyproject.toml"))
         for name, text in (("plugin.json", manifest), ("marketplace.json", market), ("CLAUDE.md", claude),
-                           ("README.md", readme)):  # fmt: skip
-            for piece in (phrase, first, only):
-                self.assertIn(piece, " ".join(text.lower().split()), f"{name}: {piece}")
+                           ("README.md", readme), ("pyproject.toml", pyproject)):  # fmt: skip
+            flat = " ".join(text.lower().split())
+            if name != "pyproject.toml":
+                self.assertIn(self.POSITIONING, flat, name)
+            for stale in self.STALE:
+                self.assertNotIn(stale, flat, f"{name}: {stale}")
         for text in (manifest, market):
             for word in ("orchestration", "guarantee", "sandbox", "zero-dependency"):
                 self.assertNotIn(word, text.lower(), word)
@@ -1561,7 +1733,8 @@ class Docs(unittest.TestCase):
         self.assertEqual(len(bullets), 4, "four main features")
         for b in bullets:
             self.assertRegex(b, r"\]\([^)]+\)", f"each feature links its reference: {b[:60]}")
-        for piece in ("core.decide", "ToolCall", "Decision", "adapters/claude_code.py", "G-TEST-02", "G-FAIL-",
+        for piece in ("core.decide", "ToolCall", "Decision", "adapters/claude_code.py", "adapters/codex.py",
+                      "adapters/opencode.py", "G-TEST-02", "G-FAIL-",
                       "docs/architecture.md#the-governance-core-ports-and-adapters", "docs/state-machine.md",
                       "docs/enforcement.md", "intent → spec → plan → implement → review"):  # fmt: skip
             self.assertIn(piece, top, piece)
