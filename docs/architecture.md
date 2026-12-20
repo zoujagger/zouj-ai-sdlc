@@ -128,7 +128,7 @@ flowchart LR
   Bash, `write` as a Write, `patch` with Codex's patch reader (OpenCode's grammar is the same), `read`/`grep`/`glob` by
   guard-read, and `edit` as an Edit by the guards, then only when its `oldString` is in the file verbatim (once, or
   with `replaceAll`): OpenCode's looser matches are refused (`G-FAIL-05`). `tests/fixtures/opencode-tools.json` lists
-  OpenCode v2.6.6's 52 built-in tool names, each judged, allowed or refused, with the source line it was read from;
+  OpenCode v2.6.6's 99 built-in tool names (52 core tools, the browser plugin's 43 and the 4 console watches), each judged, allowed or refused, with the source line it was read from;
   any other name is an MCP tool. The corpus replays through it too: 894 calls OpenCode can make, 861 decided
   identically, 33 listed differences (all blocks) and 17 calls it can't make. The idle event runs stop-verify and only
   warns; there is no approval route, and the CLI's human gates refuse under `OPENCODE=1`.
@@ -715,8 +715,17 @@ in the "Git commands" entry and the entries below it.
     copying to other machines, automations, artifacts built from local files and image or video generation are
     refused: they change a directory the adapter can't follow or run work outside `execute.before`. An automation the
     human created can still be resumed (`automation_resume`), and runs the human's own commands.
-  - `~/.config/opencode/` is refused as written; OpenCode's config under another `$XDG_CONFIG_HOME`, its global
-    `~/.agents/` and `~/.claude/` sources and a system config directory aren't listed.
+  - `~/.config/opencode/`, and OpenCode config and `.opencode/` folders in any directory above the repo, are refused
+    (`defaults/toolchain-paths`; review round 2, R2-2); OpenCode's config under another `$XDG_CONFIG_HOME`, its global
+    `~/.agents/` and `~/.claude/` sources and a system config directory aren't listed. In a repo without `.aiops/`,
+    that list also refuses a shell write to the repo's own `opencode.json` (stricter than needed: an Edit/Write there
+    passes).
+  - A symlink made by an earlier command reaches a protected `.opencode/` path under another name (`ln -s .opencode q`,
+    then a write or patch of `q/plugins/x.ts`), as a `c -> .claude` link reaches `c/settings.json` in Claude Code on
+    main: a later call judges the link's name, not its target (review round 2, R2-4).
+  - The browser's `files_get`, `screenshot`, `trace_stop`, `cpu_stop` and `heap_snapshot` save files where OpenCode
+    chooses, not where the model asks; `evaluate` runs script in the web page, not on this machine. They are allowed.
+  - `~user/…` isn't expanded, as OpenCode doesn't expand it either: it is a relative name.
   - `webfetch` and `websearch` are allowed unguarded, as Claude Code's WebFetch is; commands the human runs in their
     own shell reach no hook.
   - A plugin the human installs that loads before ours (`.opencode/plugin/` sorts first, user-level plugins), a

@@ -283,7 +283,7 @@ class ToolTable(unittest.TestCase):
         for name, row in tools.items():
             with self.subTest(name=name):
                 self.assertIn(row["class"], ("judged", "allowed", "refused"))
-                self.assertTrue(row["source"].startswith("packages/core/src/"), row)
+                self.assertTrue(row["source"].startswith(("packages/core/src/", "packages/plugin-browser/src/")), row)
                 self.assertEqual(opencode.TOOL_CLASSES.get(name), row["class"])
         self.assertEqual(set(opencode.TOOL_CLASSES), set(tools))
         for name in ("shell", "edit", "write", "patch", "read", "grep", "glob"):
@@ -627,9 +627,11 @@ class Round3(unittest.TestCase):
     def test_tilde_paths(self):
         for setup in ("plain", "init"):
             fx = self.fixture(setup)
+            adds = {"~/.bashrc": "~/.zshrc", "~/.config/opencode/plugins/x.ts": "~/.config/opencode/plugins/y.ts"}
             for target in ("~/.bashrc", "~/.config/opencode/plugins/x.ts", "~/bin/tool", "~/.local/bin/x"):
+                add = adds.get(target, target)  # an Add names a file that doesn't exist yet
                 for data in (call("write", {"path": target, "content": "x"}),
-                             call("patch", {"patchText": f"*** Begin Patch\n*** Add File: {target}y\n+x\n*** End Patch\n"})):
+                             call("patch", {"patchText": f"*** Begin Patch\n*** Add File: {add}\n+x\n*** End Patch\n"})):
                     with self.subTest(setup=setup, target=target, tool=data["tool"]):
                         self.blocked(fx, data, r"BLOCKED \[G-(TOOL|FILE)-04\]")
             for target in ("~/.bashrc", "~/.config/opencode/plugins/x.ts"):
@@ -653,8 +655,8 @@ class Round3(unittest.TestCase):
                          call("write", {"path": "../.opencode/agents/a.md", "content": "x"}),
                          call("write", {"path": "~/opencode.json", "content": "{}"}),
                          call("write", {"path": "../.opencode/plugin/b.js", "content": ""})):
-                with self.subTest(setup=setup, data=data["input"]):
-                    self.blocked(fx, data, r"BLOCKED \[G-TOOL-04\]")
+                with self.subTest(setup=setup, data=data["input"]):  # or, initialized, the nested protected glob
+                    self.blocked(fx, data, r"BLOCKED \[G-(TOOL|FILE)-04\]")
 
     def test_browser_tools(self):
         from sdlc_engine.adapters import opencode

@@ -528,6 +528,9 @@ def _permissions(src, agent):
     allowed = list(dict.fromkeys(actions[cap] for cap in c["capabilities"]))
     if scope == "read-only" and ("edit" in allowed or "*" in allowed):
         raise RenderError(f"{src.path}: a read-only contract would be allowed to edit. Procedure: {FIX_MAPPING}.")
+    if "shell" in allowed or "*" in allowed:  # review round 2, R2-7: only the command patterns may allow shell
+        raise RenderError(f"{src.path}: a capability would allow every command or every tool. "
+                          f"Procedure: {FIX_MAPPING}.")
     commands = [] if c["commands"] == "any" else c["commands"]
     if any(not PATTERN_OK_RE.fullmatch(p) for p in commands):
         raise RenderError(f"{src.path}: a command pattern can't be rendered as a permission. Procedure: {FIX_VALUE}.")

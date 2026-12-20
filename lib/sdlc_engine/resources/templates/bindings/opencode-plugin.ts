@@ -34,15 +34,18 @@ function run(project, event, payload, ms) {
       resolve({ status, out, err, why })
     }
     let child
+    // a tool call's launcher gets its own process group, so a timeout ends the engine it started too; idle's stays in
+    // OpenCode's, so a Ctrl-C that ends OpenCode ends its `make check`
+    const opts = { cwd: project, detached: event !== "idle" }
     try {
-      // its own process group, so a timeout ends the engine it started too
-      child = spawn("/bin/sh", [project + "/.opencode/sdlc-hook.sh", event], { cwd: project, detached: true })
+      child = spawn("/bin/sh", [project + "/.opencode/sdlc-hook.sh", event], opts)
     } catch (e) {
       finish(null, "the launcher could not start (" + String(e) + ")")
       return
     }
     timer = setTimeout(() => {
       try {
+        if (!opts.detached) throw new Error("no group")
         process.kill(-child.pid, "SIGKILL")
       } catch (e) {
         try {

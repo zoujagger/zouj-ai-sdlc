@@ -13,7 +13,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
     `adapters/opencode.py`, which judges shell, `edit`, `write`, `patch`, `read`, `grep` and `glob` with the same rules
     as Claude Code's guards and gate guard, sends any other name to the deploy guard as an MCP tool, and refuses the
     tools it can't follow (`cd`, sessions, worktrees, machine copies, automations, artifacts from local files) and
-    paths on another machine. A launcher that fails, is missing, is killed or takes over 25 s refuses the call, and
+    paths on another machine (as OpenCode parses them); a leading `~` is expanded as OpenCode does, and the browser
+    plugin's file uploads are refused and its file paths judged as reads. A launcher that fails, is missing, is killed or takes over 25 s refuses the call, and
     its process group is killed. The 911-decision corpus runs through it too: 861 of the 894 calls
     OpenCode can make are decided identically, and the 33 others are blocks, listed with their reasons.
   - The agents' `permissions` keep each contract's scope: every agent but the implementer denies every tool first, then
@@ -21,8 +22,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
   - The idle event runs `make check` and only warns, in OpenCode's log. There is no approval route in OpenCode, and
     `sdlc approve`, `close` and `unlock` refuse under `OPENCODE=1`.
   - The launcher, `opencode.json`/`opencode.jsonc` and the `.opencode/` plugin and agent folders are protected and
-    human-owned at every depth, and `~/.config/opencode/` is a toolchain path; bind never writes `opencode.json` or the
-    user's own plugins and agents.
+    human-owned at every depth, and `~/.config/opencode/` and OpenCode config above the repo are toolchain paths;
+    bind never writes `opencode.json` or the user's own plugins and agents.
   - Limits: OpenCode loads project plugins without review and skips one it can't load; `webfetch`/`websearch` aren't
     guarded; no live OpenCode CLI runs in CI.
 - **0039 — Native Codex support: hooks and the approval prompt.** In a repo with `.aiops/`, `bind codex` also writes

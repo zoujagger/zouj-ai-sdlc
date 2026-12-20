@@ -45,6 +45,18 @@ TOOL_CLASSES = {
     "machine_unforward": A,
     "cd": R, "opencode_session_move": R, "opencode_worktree_create": R, "opencode_worktree_remove": R,
     "machine_copy": R, "machine_move": R, "generate_image": R, "generate_video": R,
+    # review round 2, R2-3: the built-in browser plugin (packages/plugin-browser) and the console watches
+    "browser_tabs_list": A, "browser_tabs_open": J, "browser_tabs_focus": A, "browser_tabs_close": A,
+    "browser_navigate": J, "browser_reload": A, "browser_frames": A, "browser_snapshot": A, "browser_find": A,
+    "browser_evaluate": A, "browser_click": A, "browser_fill": A, "browser_select": A, "browser_check": A,
+    "browser_press": A, "browser_scroll": A, "browser_wait": A, "browser_screenshot": A, "browser_dialog": A,
+    "browser_files_upload": R, "browser_files_drop": R, "browser_files_list": A, "browser_files_get": A,
+    "browser_console": A, "browser_network_list": A, "browser_network_get": A, "browser_trace_start": A,
+    "browser_trace_stop": A, "browser_trace_analyze": A, "browser_cpu_start": A, "browser_cpu_analyze": A,
+    "browser_heap_snapshot": A, "browser_heap_summary": A, "browser_heap_query": A, "browser_heap_object": A,
+    "browser_heap_compare": A, "browser_lighthouse": A, "browser_back": A, "browser_forward": A, "browser_stop": A,
+    "browser_hover": A, "browser_drag": A, "browser_cpu_stop": A, "console_watch_watch": A,
+    "console_watch_unwatch": A, "console_watch_watches": A, "console_watch_events": A,
 }  # fmt: skip
 REFUSED_WHY = {
     "cd": "it moves the session's working directory, which the guards can't follow",
@@ -63,17 +75,58 @@ REFUSED_WHY = {
                                "loaded",
     "opencode_artifact_create": "it reads local files into an artifact the guards don't judge",
     "opencode_artifact_update": "it reads local files into an artifact the guards don't judge",
+    "browser_files_upload": "it sends local files to a web page, which the secret-read guard can't judge",
+    "browser_files_drop": "it sends local files to a web page, which the secret-read guard can't judge",
 }
-_MACHINE_PATH_RE = re.compile(r"\A[A-Za-z0-9_-]+:")  # `local:/x`, `gpu:~/p`, `wrk_…:/w` (cd.ts:15-16)
+# A path on another machine, as OpenCode v2.6.6 reads one (environment/path.ts:57-90): `<prefix>:<rest>`, the prefix
+# two characters or more and machine-like (OpenCode refuses a typo too), the rest rooted and not `//` (a URL). So
+# `local:/x`, `GPU:/w`, `gpu:~/p`, `win:C:\x` and `wrk_…:/w` are; `C:\x`, `notes:1.txt` and `local:rel` are local names
+# (review round 2, R2-5).
+_MACHINE_PREFIX_RE = re.compile(r"\A[A-Za-z][A-Za-z0-9._-]{1,62}\Z")
+_ROOTED_REST_RE = re.compile(r"\A(?:/(?!/)|~|[A-Za-z]:[\\/]|\\)")
+_PATCH_PATH_RE = re.compile(r"\A(\s*\*\*\* (?:Add File|Delete File|Update File|Move to): )(.*?)(\r?)\Z")
+
+
+def _machine(path):
+    colon = path.find(":")
+    return colon > 1 and bool(_MACHINE_PREFIX_RE.match(path[:colon]) and _ROOTED_REST_RE.match(path[colon + 1 :]))
+
+
+def _home(path):
+    """A leading `~` or `~/` as OpenCode expands it in every file path (v2.6.6, file-access.ts:120-129): the home
+    directory; `~user` and any other text stay as given (review round 2, R2-1)."""
+    if path == "~":
+        return os.path.expanduser("~")
+    if path.startswith("~/"):
+        return os.path.join(os.path.expanduser("~"), path[2:])
+    return path
 
 
 def _local(path, what="path"):
     """A path on another machine (`local:/x`, `gpu:~/p`) is refused: the guards judge this machine's paths, and the
-    adapter would read it as a relative name (review round 1, R1-3)."""
-    if _MACHINE_PATH_RE.match(path):
+    adapter would read it as a relative name (review round 1, R1-3). Else the path with its `~` expanded."""
+    if _machine(path):
         raise _block("G-FAIL-05", f"the {what} '{path}' names another machine, which the guards can't inspect, so the "
                      "call fails closed.", "work on this machine's files, or ask the human.")
-    return path
+    return _home(path)
+
+
+def _patch_text(text):
+    """The patch as OpenCode applies it (util/src/patch.ts:62-69): an `*** Environment ID:` preamble right after
+    `*** Begin Patch` is ignored, and each file path is local, its `~` expanded (R2-1, R2-5). A path on another machine
+    is refused (R1-3)."""
+    lines = text.split("\n")
+    begin = next((i for i, ln in enumerate(lines) if ln.strip()), None)
+    out = []
+    for i, line in enumerate(lines):
+        if begin is not None and i == begin + 1 and line.strip().startswith("*** Environment ID:") and \
+                line.strip()[len("*** Environment ID:"):].strip():
+            continue
+        m = _PATCH_PATH_RE.match(line)
+        if m:
+            line = m.group(1) + _local(m.group(2).strip()) + m.group(3)
+        out.append(line)
+    return "\n".join(out)
 
 
 def _block(rule, reason, procedure):
@@ -205,7 +258,7 @@ def _tool(data):
         command = _string(inp, "command", "input")
         workdir = _optional(inp, "workdir")
         if workdir is not None:
-            _local(workdir, "workdir")
+            workdir = _local(workdir, "workdir")
             cwd = os.path.realpath(os.path.join(cwd, os.path.expanduser(workdir)))  # a chdir follows links
         codex._judge_shell(command, cwd, root)
         return
@@ -229,16 +282,12 @@ def _tool(data):
         _judge_edit(inp, cwd, root)
         return
     if key == "patch":
-        text = _string(inp, "patchText", "input")
-        try:
-            ops = codex.parse(text)
-        except codex.PatchError:
-            ops = []  # the judge below refuses what can't be read
-        for op in ops:
-            _local(op.path)
-            if op.move_to is not None:
-                _local(op.move_to)
-        codex._judge_patch(text, cwd, root)
+        codex._judge_patch(_patch_text(_string(inp, "patchText", "input")), cwd, root)
+        return
+    if key in ("browser_tabs_open", "browser_navigate"):  # a `path` shows a local file to the person: a read (R2-3)
+        path = _path(inp, keys=("path",), required=False)
+        if path is not None:
+            _judge_read(_claude("Read", {"file_path": path}, cwd), root, cwd)
         return
     # Any other name is an MCP tool (`<server>_<tool>`): guard-deploy, as Claude Code's `mcp__.*deploy.*` matcher
     # runs it; its rule allows what isn't a deploy.
