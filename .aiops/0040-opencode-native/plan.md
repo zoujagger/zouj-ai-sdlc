@@ -92,7 +92,7 @@ Existing code reused, none of it rewritten:
     `@opencode/` imports. Red before the files exist.
   - Mutant: drop the launcher's `case` default → a status-1 engine passes `tool`.
   - Covers: AC-1, AC-2, AC-5
-- [ ] **S2**: Protect `.opencode/` and add the `OPENCODE=1` marker (R-7, R-13).
+- [x] **S2**: Protect `.opencode/` and add the `OPENCODE=1` marker (R-7, R-13).
   - **`defaults/protected-paths` and `lib/sdlc_engine/resources/defaults/protected-paths`:** eight lines beside the
     `.codex/` ones, reason "guardrails are human-owned; propose the change in chat": `.opencode/sdlc-hook.sh`,
     `.opencode/plugins/*`, `.opencode/plugin/*`, `.opencode/agents/sdlc-*`, `opencode.json`, `opencode.jsonc`,

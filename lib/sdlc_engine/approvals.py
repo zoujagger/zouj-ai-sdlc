@@ -20,8 +20,18 @@ TRAILER = "AIOps-Approval"
 CLAUDE_TRAILER_RE = re.compile(r"^Co-Authored-By:.*\bClaude\b", re.I | re.M)
 
 
+def agent_marker():
+    """The coding agent whose session marker is set: "claude" (CLAUDECODE, CLAUDE_CODE_CHILD_SESSION), "opencode"
+    (OPENCODE=1, which OpenCode v2.6.6 sets in its shell tool's environment: 0040 R-7), else None."""
+    if os.environ.get("CLAUDECODE") == "1" or os.environ.get("CLAUDE_CODE_CHILD_SESSION") == "1":
+        return "claude"
+    if os.environ.get("OPENCODE") == "1":
+        return "opencode"
+    return None
+
+
 def running_under_agent():
-    return os.environ.get("CLAUDECODE") == "1" or os.environ.get("CLAUDE_CODE_CHILD_SESSION") == "1"
+    return agent_marker() is not None
 
 
 def approver(root):

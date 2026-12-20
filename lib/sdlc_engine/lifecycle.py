@@ -1084,7 +1084,7 @@ def cmd_uninstall(root, args):
         return 1
     if approvals.running_under_agent() and not opts["--dry-run"]:
         out(
-            cli.HUMAN_ONLY.replace("this is a human gate", "uninstall is human-only")
+            cli.human_only().replace("this is a human gate", "uninstall is human-only")
             + " Preview it with `sdlc uninstall --dry-run`.",
             sys.stderr,
         )

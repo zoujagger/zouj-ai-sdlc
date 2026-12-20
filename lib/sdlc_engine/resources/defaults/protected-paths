@@ -16,6 +16,14 @@ go.sum lockfiles are changed by the package manager, not by hand
 .codex/hooks.json guardrails are human-owned; propose the change in chat
 .codex/sdlc-hook.sh guardrails are human-owned; propose the change in chat
 .codex/config.toml guardrails are human-owned; propose the change in chat
+.opencode/sdlc-hook.sh guardrails are human-owned; propose the change in chat
+.opencode/plugins/* guardrails are human-owned; propose the change in chat
+.opencode/plugin/* guardrails are human-owned; propose the change in chat
+.opencode/agents/sdlc-* guardrails are human-owned; propose the change in chat
+opencode.json guardrails are human-owned; propose the change in chat
+opencode.jsonc guardrails are human-owned; propose the change in chat
+.opencode/opencode.json guardrails are human-owned; propose the change in chat
+.opencode/opencode.jsonc guardrails are human-owned; propose the change in chat
 governance/* org policy is human-owned
 .github/workflows/deploy.yml production gate is human-owned
 .github/workflows/aiops-gates.yml gate audit is human-owned
