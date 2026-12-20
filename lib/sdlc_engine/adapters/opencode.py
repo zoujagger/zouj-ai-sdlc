@@ -147,8 +147,16 @@ def _inside(cwd, root, workdir):
     # (0041 R-1, review round 5, R5-1). Inside a work tree git always names a top: no answer is refused.
     from .. import machine
 
+    if not os.path.isdir(cwd):  # review round 1, R1-4: name the cause
+        raise _block("G-FAIL-03", f"the workdir '{workdir}' doesn't exist or isn't a directory, so the repository it "
+                     "would be in can't be read and the call fails closed.", "run the command from an existing "
+                     "directory of the session repo.")
     nested = machine.git(cwd, "rev-parse", "--show-toplevel")
     if not nested:
+        if machine.git(cwd, "rev-parse", "--is-inside-git-dir") == "true":
+            raise _block("G-FAIL-03", f"the workdir '{workdir}' is inside a git directory, which has no work tree for "
+                         "the gates to judge from, so the call fails closed.", "run the command from the session "
+                         "repo's work tree.")
         raise _block("G-FAIL-03", f"the workdir '{workdir}' is in a repository git can't read (a failure, a timeout or "
                      "a broken .git), so a nested repo can't be ruled out and the call fails closed.",
                      "run the command from the session repo's own directories, or ask the human to repair it.")

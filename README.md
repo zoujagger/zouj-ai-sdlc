@@ -283,7 +283,7 @@ pipx install zouj-ai-sdlc==X.Y.Z
 
 The `sdlc` console command has the 23 public commands `sdlc --help` lists, with their flags and exit codes. Harness
 hook dispatch stays in the internal `sdlc hook <event>` namespace; the direct event aliases (`pre-edit`, `pre-bash`,
-`prompt`, `session-start`, `post-edit`) are deprecated and removed in 0.7.0. The Codex and OpenCode launchers that
+`prompt`, `session-start`, `post-edit`) are deprecated and will be removed in 0.7.0. The Codex and OpenCode launchers that
 `sdlc bind` installs find the engine through `$ZOUJ_SDLC_LIB` or the package installed for `/usr/bin/python3` (else
 `python3`); a `pipx` install doesn't count for them ([Codex hooks](#codex-hooks)). PyPI publication happens on a
 release tag.

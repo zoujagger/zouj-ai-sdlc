@@ -11,9 +11,11 @@ OpenCode, set a repo up with `sdlc setup --profile solo|team` in your own termin
 `sdlc bind opencode`.
 
 ## Standalone CLI installation
-The standalone CLI is the engine without a harness: setup, bind and the human-only commands in your own terminal,
-and the engine the Codex and OpenCode launchers can run (the native Claude Code plugin carries its own). To install it after a tagged release is published to PyPI,
-use an exact version pin:
+The standalone CLI is the engine without a harness: setup, bind and the human-only commands in your own terminal.
+The Codex and OpenCode launchers don't run it: they start `/usr/bin/python3 -I` (else `python3`) on the engine in
+`$ZOUJ_SDLC_LIB` or the one installed for that interpreter, so a `uvx` or `pipx` install doesn't count for them
+([Codex hooks](../README.md#codex-hooks)), and the native Claude Code plugin carries its own. To install the CLI after
+a tagged release is published to PyPI, use an exact version pin:
 
 ```bash
 uvx --from zouj-ai-sdlc==X.Y.Z sdlc --help

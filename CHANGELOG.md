@@ -107,7 +107,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
     onboarding docs label the Claude Code steps as its route.
   - `sdlc --help`: `hook <event>` is the internal harness hook dispatch, the human-only commands are refused under
     `OPENCODE=1` too, and the deprecated hook aliases (`pre-edit`, `pre-bash`, `prompt`, `session-start`,
-    `post-edit`) and the `legacy-approvals` notice are removed in 0.7.0.
+    `post-edit`) and the `legacy-approvals` notice will be removed in 0.7.0 (`sdlc --help` marks them "removed in
+    0.7.0").
 - **0037 S1 (0036 review LOWs):** `make canonical --check` reports a symlink under `skills/` or `agents/` as a stray;
   a role contract other than `implementer` may not list a command pattern of only wildcards, led by `env` or
   `xargs`, or led by a shell or an interpreter unless a repository script path follows (`python3 scripts/x.py*`);

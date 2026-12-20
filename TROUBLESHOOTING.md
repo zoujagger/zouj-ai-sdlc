@@ -5,7 +5,7 @@ fix. The slash commands and `/plugin` checks below are the Claude Code route; fo
 [Codex hooks](README.md#codex-hooks) and [OpenCode plugin](README.md#opencode-plugin) (OpenCode has no approval route:
 approve with `sdlc approve` in your own terminal). If you're stuck, `sdlc feedback` prints the issue links and a summary to paste (it sends nothing).
 
-## Typing `Intent Approved NNNN` (or Spec/Plan) does nothing (Claude Code, Codex CLI)
+## Typing `Intent Approved NNNN` (or Spec/Plan) does nothing (Claude Code)
 - **The phrase must be the whole message:** `Plan Approved 0003`, nothing before or after it.
 - **The plugin must be loaded in that Claude Code session.** Check with `/plugin list`. A session started before
   install, or one using another plugin directory, won't see the phrase.

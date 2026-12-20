@@ -686,8 +686,8 @@ in the "Git commands" entry and the entries below it.
     options it knows, is inside the session repository but not its root. It refuses one whose directory it can't
     place: after `cd`, `pushd` or `popd`; with `-C`, `--git-dir=` or `--work-tree=` (the `=` forms); or with a `$`,
     `*`, `?`, `[` or `{` in the target word, and reads `git` under `xargs` with its options (`xargs -n 1 git init
-    src`, `xargs -I{} git init {}` are refused; 0041 R-4, which also dropped a quote character from this list: the
-    command is split at it before any target word is read). Not seen (round 5, R5-2): `git` after a shell keyword
+    src`, `xargs -I{} git init {}` are refused; 0041 R-4, which also dropped the backquote from this list: the
+    command is split at backquotes before any target word is read). Not seen (round 5, R5-2): `git` after a shell keyword
     (`if git init src`, `{ git init src; }`, `! git …`, `do git …`), a wrapper not in that list or with options of
     its own (`exec -a x git …`, `timeout -s KILL 5 git …`, `doas git …`), a git word another program runs
     (`find -exec`), a directory `xargs` appends from its input (`echo src | xargs -n 1 git init`), a directory set by
@@ -751,7 +751,15 @@ in the "Git commands" entry and the entries below it.
     the command's directory, so a command run from outside would be judged with the gates off. The Codex adapter, and
     Claude Code when its session starts outside the repo, have the same behavior on main; a `cd` inside the command is
     followed by the guards in all three.
-  - A nested repo as the shell `workdir` (review round 5, R5-1; closed for OpenCode by 0041): a `workdir` inside a git repository nested in the session repo (`src/inner` with its own `.git`) would have the gate guard find that repo, without `.aiops/`, and judge the command with the gates off. OpenCode refuses it (`G-FAIL-05`), and refuses a `workdir` whose repository git can't read, by a failure, a timeout or a broken `.git` (`G-FAIL-03`). Claude Code (a session started in the nested repo) and Codex (a command run there) keep the gap, as on main; a `cd` into a nested repo inside the command is judged as a `cd` by all three.
+  - A nested repo as the shell `workdir` (review round 5, R5-1; closed for OpenCode by 0041): the gate guard takes
+    the repo root from the call's directory (`guards/bash.py`, `project_root(cwd)`), so a command run inside a git
+    repository nested in the session repo (`src/inner` with its own `.git`) is judged from that repo, without
+    `.aiops/`, with the gates off. OpenCode refuses such a `workdir` (`G-FAIL-05`), and refuses with `G-FAIL-03` one
+    that doesn't exist, one inside a git directory, and one whose repository git can't read (a failure, a timeout or
+    a broken `.git`). Claude Code keeps the gap, as on main: its Bash tool keeps the current directory between calls,
+    so one allowed `cd src/inner` (a `cd` is no write) turns the gates off for every later Bash call of the session,
+    not only for a session started there. Codex keeps it for a command it runs from there. A `cd` inside a command is
+    followed by the guards in all three, but only for the rest of that command.
   - The browser's file paths are judged in every spelling the plugin reads (a `path`, a `file:` or `workspace:`
     address, percent-decoded, a line suffix dropped); a `workspace:` address with no path is refused. The plugin itself
     shows only files inside the workspace, and no hidden or secret file loads in a page.
