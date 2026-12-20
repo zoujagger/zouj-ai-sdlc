@@ -217,7 +217,7 @@ Existing code reused, none of it rewritten:
   - Test first: the suite with empty lists fails on every untranslatable entry; the lists are then filled, each entry
     with its reason, and the counts recorded in the Deviation log.
   - Covers: AC-4
-- [ ] **S10**: Round trips (R-17).
+- [x] **S10**: Round trips (R-17).
   - Files: `tests/test_projection_integration.py` (modify)
   - Test first: `::OpenCodeRoundTrip`: a repo with a user `opencode.json` (LF, then CRLF), a user
     `.opencode/plugins/mine.ts` and a user `.opencode/agents/mine.md`; `bind opencode`, the other harnesses, then
@@ -288,3 +288,4 @@ Existing code reused, none of it rewritten:
 | 2026-12-20 | S8 | The note is printed through a new `projections.hooks_note(written)` (codex's and opencode's notes) at the three sites that printed `codex_hooks_note`: `projections.run_bind` and `lifecycle`'s upgrade and repair; `cli.py` isn't changed. An agent-run bind holds back every blocked `.opencode/` path (`projections._held`), as it holds `.codex/`'s | Those are where 0039 prints its note; the plan named `cli.py` by mistake | this commit |
 | 2026-12-20 | S9 | Counts: of the 911 entries, 894 replay through OpenCode (828 decided identically, 33 listed differences, all blocks: 11 non-JSON texts and 3 mistyped fields refused by both with each adapter's own G-FAIL-02 message, 8 MCP names spelled `<server>_<tool>`, 7 calls with no tool input and 4 with a non-object input that the adapter refuses as unreadable), and 17 can't be made (`MultiEdit`, `NotebookEdit`, payloads naming no tool, Claude-only fields, guard-deploy-only entries) | Recorded as S9 asks | this commit |
 | 2026-12-20 | S9 | `adapters/opencode.py`'s `_judge_edit` runs the guards before the verbatim match, so a refused edit carries the guard's rule (G-LOCK-01, G-FILE-04, G-SEC-04) instead of G-FAIL-05's "re-read and retry"; `Edit.test_unpredictable_edits_refused` moves to a fixture without `.aiops/` | Corpus entries tests-007 and tests-021 showed the misleading procedure; both orders refuse the call | this commit |
+| 2026-12-20 | S10 | The round-trip tests passed when first run, so there was no red commit; a mutant (the plugin's path set to the user's `.opencode/plugins/mine.ts`) fails all 24 orders | S7 and S8 had built what they check; the mutant shows the tests can fail | this commit |

@@ -692,6 +692,93 @@ class OpenCodeBind(Round1Case):
         self.assertTrue((self.root / self.LAUNCHER).is_file())
 
 
+USER_OPENCODE = {  # a user's own OpenCode files: its config (LF or CRLF), a plugin and an agent of its own
+    "opencode.json": b'{\n  "$schema": "https://opencode.ai/config.json",\n  "plugin": ["our-plugin"]\n}\n',
+    ".opencode/plugins/mine.ts": b'export default { id: "mine", setup: async () => {} }\n',
+    ".opencode/agents/mine.md": b"---\ndescription: ours\nmode: subagent\n---\nOur own agent.\n",
+}
+
+
+class OpenCodeRoundTrip(Round1Case):
+    """0040 S10 (R-17, AC-3): opencode's plugin, launcher and agents beside a user's own OpenCode files: every unbind
+    order restores the tree byte for byte, the user's files are never written (bytes and mtime), edits are kept, a
+    missing launcher comes back, and unrecorded content at the plugin's path is refused."""
+
+    LAUNCHER, PLUGIN, AGENT = ".opencode/sdlc-hook.sh", ".opencode/plugins/sdlc-zouj.ts", \
+        ".opencode/agents/sdlc-architect.md"
+
+    def write_opencode_files(self, crlf=False):
+        for rel, data in USER_OPENCODE.items():
+            p = self.root / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(data.replace(b"\n", b"\r\n") if crlf and rel == "opencode.json" else data)
+
+    def stamps(self):
+        return {rel: ((self.root / rel).read_bytes(), (self.root / rel).stat().st_mtime_ns) for rel in USER_OPENCODE}
+
+    def test_orders(self):
+        """The 24 bind orders of the four harnesses, each paired with another unbind order, opencode.json LF and CRLF."""
+        orders = list(itertools.permutations(HARNESSES))
+        pairs = [(orders[i], orders[(i + 7) % len(orders)]) for i in range(len(orders))]
+        self.assertEqual(len({u for _b, u in pairs}), 24)
+        for n, (binds, unbinds) in enumerate(pairs):
+            with self.subTest(binds=binds, unbinds=unbinds):
+                self.write_user_files(crlf=n % 2 == 1)
+                self.write_opencode_files(crlf=n % 2 == 0)
+                snapshot = tree(self.root)
+                stamps = self.stamps()
+                for h in binds:
+                    self.ok("bind", h)
+                    self.assertEqual(self.stamps(), stamps)
+                for rel in (self.LAUNCHER, self.PLUGIN, self.AGENT):
+                    self.assertTrue((self.root / rel).is_file(), rel)
+                for h in unbinds:
+                    self.ok("unbind", h)
+                    self.assertEqual(self.stamps(), stamps)
+                self.assertEqual(tree(self.root), snapshot)
+                self.assertFalse([p for p in self.ledger() if p.startswith(".opencode/")])
+
+    def test_user_edits_kept(self):
+        self.write_opencode_files()
+        self.ok("bind", "opencode")
+        plugin, agent = self.root / self.PLUGIN, self.root / self.AGENT
+        plugin.write_bytes(plugin.read_bytes() + b"// our note\n")
+        agent.write_bytes(agent.read_bytes() + b"\nOur addition.\n")
+        edited = plugin.read_bytes(), agent.read_bytes()
+        rows = self.statuses()
+        self.assertEqual((rows[(self.PLUGIN, "opencode")], rows[(self.AGENT, "opencode")]), ("modified", "modified"))
+        for cmd in (("repair", "--yes"), ("upgrade", "--yes")):
+            with self.subTest(cmd), self.bumped():
+                self.ok(*cmd)
+                self.assertEqual((plugin.read_bytes(), agent.read_bytes()), edited)
+        out = self.ok("unbind", "opencode")
+        self.assertIn(f"kept {self.PLUGIN}", out)
+        self.assertIn(f"kept {self.AGENT}", out)
+        self.assertEqual((plugin.read_bytes(), agent.read_bytes()), edited)
+
+    def test_missing_launcher_restored(self):
+        self.ok("bind", "opencode")
+        p = self.root / self.LAUNCHER
+        data = p.read_bytes()
+        p.unlink()
+        self.assertEqual(self.statuses()[(self.LAUNCHER, "opencode")], "missing")
+        out = self.ok("repair", "--yes")
+        self.assertIn(f"restore projection {self.LAUNCHER}", out)
+        self.assertIn("no review step", out)
+        self.assertEqual(p.read_bytes(), data)
+
+    def test_unrecorded_plugin_refused(self):
+        p = self.root / self.PLUGIN
+        p.parent.mkdir(parents=True)
+        p.write_bytes(b'export default { id: "sdlc-zouj", setup: async () => {} }\n')
+        before = tree(self.root)
+        code, out, err = self.sdlc("bind", "opencode")
+        self.assertEqual(code, 1, out + err)
+        self.assertIn(self.PLUGIN, err)
+        self.assertIn("Procedure:", err)
+        self.assertEqual(tree(self.root), before)
+
+
 if __name__ == "__main__":
     import unittest
 
