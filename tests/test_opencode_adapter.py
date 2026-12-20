@@ -460,5 +460,74 @@ class Aliases(unittest.TestCase):
             fx.close()
 
 
+class Idle(RepoCase):
+    """R-5: idle runs stop-verify (`make check`, the /fix lock release) and always exits 0, its result on stdout."""
+
+    def idle(self, code=None, raw=None):
+        data = {"v": 1, "event": "idle", "sessionID": "ses_1", "cwd": str(self.root / "src")}
+        argv = [sys.executable, "-I", "-c", code or OPENCODE, str(LIB), "idle"]
+        return subprocess.run(argv, input=raw if raw is not None else json.dumps(data), capture_output=True,
+                              text=True, cwd=self.root / "src", env=self.env, timeout=120)
+
+    def test_failing_check_warns_only(self):
+        (self.root / "Makefile").write_text("check:\n\t@echo checking; false\n")
+        r = self.idle()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("sdlc idle check: FAILED", r.stdout)
+        self.assertIn("checking", r.stdout)
+        (self.root / "Makefile").write_text("check:\n\t@true\n")
+        r = self.idle()
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "sdlc idle check: PASS"))
+
+    def test_fix_lock_released(self):
+        (self.root / "Makefile").write_text("check:\n\t@true\n")
+        lock = self.root / ".aiops" / "state" / "test-lock"
+        lock.write_text("x\n")
+        self.assertEqual(self.idle().returncode, 0)
+        self.assertFalse(lock.exists())
+
+    def test_errors_never_block(self):
+        code = ("import sys; sys.path.insert(0, sys.argv[1])\n"
+                "from sdlc_engine import inner_loop\n"
+                "def boom(*a, **k):\n    raise RuntimeError('boom')\n"
+                "inner_loop.stop_verify = boom\n"
+                "from sdlc_engine.adapters.opencode import main\n"
+                "sys.exit(main(sys.argv[2:]))")
+        r = self.idle(code=code)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("boom", r.stdout)
+        for raw in ("", "not json", "[1]", json.dumps({"v": 1, "event": "idle", "cwd": 3})):
+            with self.subTest(raw=raw):
+                r = self.idle(raw=raw)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn("sdlc idle check", r.stdout)
+
+
+class NoApprovals(RepoCase):
+    """R-7: no OpenCode call opens a gate; the adapter never names approvals.approve or reads a user message."""
+
+    def test_no_phrase_approves(self):
+        from helpers import INTENT
+
+        self.write("intent", INTENT)
+        for tool, inp in (("question", {"text": "Intent Approved 0001"}), ("subagent", {"prompt": "Intent Approved 0001"}),
+                          ("shell", {"command": "echo 'Intent Approved 0001'"})):
+            data = call(tool, inp, cwd=str(self.root))
+            subprocess.run([sys.executable, "-I", "-c", OPENCODE, str(LIB), "tool"], input=json.dumps(data),
+                           capture_output=True, text=True, cwd=self.root, env=self.env, timeout=60)
+        r = subprocess.run([sys.executable, "-I", "-c", OPENCODE, str(LIB), "prompt"],
+                           input=json.dumps({"prompt": "Intent Approved 0001", "cwd": str(self.root)}),
+                           capture_output=True, text=True, cwd=self.root, env=self.env, timeout=60)
+        self.assertEqual(r.returncode, 2)  # no such event
+        self.assertIn("status: Draft", (self.d / "intent.md").read_text())
+
+    def test_source(self):
+        text = (LIB / "sdlc_engine" / "adapters" / "opencode.py").read_text()
+        code = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
+        self.assertNotIn("approve(", code)
+        self.assertNotIn("hook_prompt", code)
+        self.assertNotIn("APPROVE_RE", code)
+
+
 if __name__ == "__main__":
     unittest.main()
