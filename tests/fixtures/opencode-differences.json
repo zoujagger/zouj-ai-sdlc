@@ -1,1 +1,200 @@
-{}
+{
+ "088-init": {
+  "rc": 2,
+  "rule": "G-FAIL-02",
+  "stderr": "BLOCKED [G-FAIL-02] by zouj-ai-sdlc: the OpenCode tool call can't be read (not JSON: Expecting value: line 1 column 1 (char 0)), so the guardrail cannot inspect it.\nProcedure: tell the human; check that `.opencode/plugins/sdlc-zouj.ts` is the one `sdlc bind opencode` wrote and that OpenCode is v2.6.6 or a release with the same plugin API. (details: `sdlc why G-FAIL-02`)\n",
+  "reason": "text that isn't JSON: both refuse it with G-FAIL-02, each adapter naming its own hook and harness"
+ },
+ "088-plain": {
+  "rc": 2,
+  "rule": "G-FAIL-02",
+  "stderr": "BLOCKED [G-FAIL-02] by zouj-ai-sdlc: the OpenCode tool call can't be read (not JSON: Expecting value: line 1 column 1 (char 0)), so the guardrail cannot inspect it.\nProcedure: tell the human; check that `.opencode/plugins/sdlc-zouj.ts` is the one `sdlc bind opencode` wrote and that OpenCode is v2.6.6 or a release with the same plugin API. (details: `sdlc why G-FAIL-02`)\n",
+  "reason": "text that isn't JSON: both refuse it with G-FAIL-02, each adapter naming its own hook and harness"
+ },
+ "099-init": {
+  "rc": 2,
+  "rule": "G-FAIL-02",
+  "stderr": "BLOCKED [G-FAIL-02] by zouj-ai-sdlc: the OpenCode tool call can't be read (not JSON: Expecting value: line 1 column 1 (char 0)), so the guardrail cannot inspect it.\nProcedure: tell the human; check that `.opencode/plugins/sdlc-zouj.ts` is the one `sdlc bind opencode` wrote and that OpenCode is v2.6.6 or a release with the same plugin API. (details: `sdlc why G-FAIL-02`)\n",
+  "reason": "text that isn't JSON: both refuse it with G-FAIL-02, each adapter naming its own hook and harness"
+ },
+ "099-plain": {
+  "rc": 2,
+  "rule": "G-FAIL-02",
+  "stderr": "BLOCKED [G-FAIL-02] by zouj-ai-sdlc: the OpenCode tool call can't be read (not JSON: Expecting value: line 1 column 1 (char 0)), so the guardrail cannot inspect it.\nProcedure: tell the human; check that `.opencode/plugins/sdlc-zouj.ts` is the one `sdlc bind opencode` wrote and that OpenCode is v2.6.6 or a release with the same plugin API. (details: `sdlc why G-FAIL-02`)\n",
+  "reason": "text that isn't JSON: both refuse it with G-FAIL-02, each adapter naming its own hook and harness"
+ },
+ "bash-236-init": {
+  "rc": 2,
+  "rule": "G-FAIL-02",
+  "stderr": "BLOCKED [G-FAIL-02] by zouj-ai-sdlc: the OpenCode tool call can't be read (input is a NoneType, not an object), so the guardrail cannot inspect it.\nProcedure: tell the human; check that `.opencode/plugins/sdlc-zouj.ts` is the one `sdlc bind opencode` wrote and that OpenCode is v2.6.6 or a release with the same plugin API. (details: `sdlc why G-FAIL-02`)\n",
+  "reason": "no tool input: OpenCode's plugin always sends the tool's input object, so the adapter refuses a call without one (G-FAIL-02) where Claude Code's hooks have nothing to judge; stricter"
+ },
+ "bash-236-plain": {
+  "rc": 2,
+  "rule": "G-FAIL-02",
+  "stderr": "BLOCKED [G-FAIL-02] by zouj-ai-sdlc: the OpenCode tool call can't be read (input is a NoneType, not an object), so the guardrail cannot inspect it.\nProcedure: tell the human; check that `.opencode/plugins/sdlc-zouj.ts` is the one `sdlc bind opencode` wrote and that OpenCode is v2.6.6 or a release with the same plugin API. (details: `sdlc why G-FAIL-02`)\n",
+  "reason": "no tool input: OpenCode's plugin always sends the tool's input object, so the adapter refuses a call without one (G-FAIL-02) where Claude Code's hooks have nothing to judge; stricter"
+ },
+ "bash-237-init": {
+  "rc": 2,
+  "rule": "G-FAIL-02",
+  "stderr": "BLOCKED [G-FAIL-02] by zouj-ai-sdlc: the OpenCode tool call can't be read (input is a str, not an object), so the guardrail cannot inspect it.\nProcedure: tell the human; check that `.opencode/plugins/sdlc-zouj.ts` is the one `sdlc bind opencode` wrote and that OpenCode is v2.6.6 or a release with the same plugin API. (details: `sdlc why G-FAIL-02`)\n",
+  "reason": "a tool input whose fields aren't the right type: both refuse it with G-FAIL-02, the adapter naming OpenCode's field and its own hook"
+ },
+ "bash-237-plain": {
+  "rc": 2,
+  "rule": "G-FAIL-02",
+  "stderr": "BLOCKED [G-FAIL-02] by zouj-ai-sdlc: the OpenCode tool call can't be read (input is a str, not an object), so the guardrail cannot inspect it.\nProcedure: tell the human; check that `.opencode/plugins/sdlc-zouj.ts` is the one `sdlc bind opencode` wrote and that OpenCode is v2.6.6 or a release with the same plugin API. (details: `sdlc why G-FAIL-02`)\n",
+  "reason": "a tool input whose fields aren't the right type: both refuse it with G-FAIL-02, the adapter naming OpenCode's field and its own hook"
+ },
+ "bash-238-init": {
+  "rc": 2,
+  "rule": "G-FAIL-02",
+  "stderr": "BLOCKED [G-FAIL-02] by zouj-ai-sdlc: the OpenCode tool call can't be read (not JSON: Expecting value: line 1 column 1 (char 0)), so the guardrail cannot inspect it.\nProcedure: tell the human; check that `.opencode/plugins/sdlc-zouj.ts` is the one `sdlc bind opencode` wrote and that OpenCode is v2.6.6 or a release with the same plugin API. (details: `sdlc why G-FAIL-02`)\n",
+  "reason": "text that isn't JSON: both refuse it with G-FAIL-02, each adapter naming its own hook and harness"
+ },
+ "bash-238-plain": {
+  "rc": 2,
+  "rule": "G-FAIL-02",
+  "stderr": "BLOCKED [G-FAIL-02] by zouj-ai-sdlc: the OpenCode tool call can't be read (not JSON: Expecting value: line 1 column 1 (char 0)), so the guardrail cannot inspect it.\nProcedure: tell the human; check that `.opencode/plugins/sdlc-zouj.ts` is the one `sdlc bind opencode` wrote and that OpenCode is v2.6.6 or a release with the same plugin API. (details: `sdlc why G-FAIL-02`)\n",
+  "reason": "text that isn't JSON: both refuse it with G-FAIL-02, each adapter naming its own hook and harness"
+ },
+ "deploy-003-init": {
+  "rc": 2,
+  "rule": "G-DEPLOY-02",
+  "stderr": "BLOCKED [G-DEPLOY-02] by guard-deploy: MCP tool mcp__deploy_run targets production.\nReason: production is a human gate. The agent stops at staging.\nProcedure: run /zouj-ai-sdlc:deploy to produce the handoff note; a named approver then approves the 'production'\nenvironment in the GitHub 'deploy' workflow, or runs 'make deploy ENV=prod' themselves. (details: `sdlc why G-DEPLOY-02`)\n",
+  "reason": "OpenCode names an MCP tool `<server>_<tool>`, so the message names mcp__<server>_<tool> where Claude Code's names mcp__<server>__<tool>; the same rule refuses it"
+ },
+ "deploy-003-plain": {
+  "rc": 2,
+  "rule": "G-DEPLOY-02",
+  "stderr": "BLOCKED [G-DEPLOY-02] by guard-deploy: MCP tool mcp__deploy_run targets production.\nReason: production is a human gate. The agent stops at staging.\nProcedure: run /zouj-ai-sdlc:deploy to produce the handoff note; a named approver then approves the 'production'\nenvironment in the GitHub 'deploy' workflow, or runs 'make deploy ENV=prod' themselves. (details: `sdlc why G-DEPLOY-02`)\n",
+  "reason": "OpenCode names an MCP tool `<server>_<tool>`, so the message names mcp__<server>_<tool> where Claude Code's names mcp__<server>__<tool>; the same rule refuses it"
+ },
+ "deploy-010-init": {
+  "rc": 2,
+  "rule": "G-DEPLOY-02",
+  "stderr": "BLOCKED [G-DEPLOY-02] by guard-deploy: MCP tool mcp__cloud_deploy targets production.\nReason: production is a human gate. The agent stops at staging.\nProcedure: run /zouj-ai-sdlc:deploy to produce the handoff note; a named approver then approves the 'production'\nenvironment in the GitHub 'deploy' workflow, or runs 'make deploy ENV=prod' themselves. (details: `sdlc why G-DEPLOY-02`)\n",
+  "reason": "OpenCode names an MCP tool `<server>_<tool>`, so the message names mcp__<server>_<tool> where Claude Code's names mcp__<server>__<tool>; the same rule refuses it"
+ },
+ "deploy-010-plain": {
+  "rc": 2,
+  "rule": "G-DEPLOY-02",
+  "stderr": "BLOCKED [G-DEPLOY-02] by guard-deploy: MCP tool mcp__cloud_deploy targets production.\nReason: production is a human gate. The agent stops at staging.\nProcedure: run /zouj-ai-sdlc:deploy to produce the handoff note; a named approver then approves the 'production'\nenvironment in the GitHub 'deploy' workflow, or runs 'make deploy ENV=prod' themselves. (details: `sdlc why G-DEPLOY-02`)\n",
+  "reason": "OpenCode names an MCP tool `<server>_<tool>`, so the message names mcp__<server>_<tool> where Claude Code's names mcp__<server>__<tool>; the same rule refuses it"
+ },
+ "deploy-011-init": {
+  "rc": 2,
+  "rule": "G-FAIL-02",
+  "stderr": "BLOCKED [G-FAIL-02] by zouj-ai-sdlc: the OpenCode tool call can't be read (input is a NoneType, not an object), so the guardrail cannot inspect it.\nProcedure: tell the human; check that `.opencode/plugins/sdlc-zouj.ts` is the one `sdlc bind opencode` wrote and that OpenCode is v2.6.6 or a release with the same plugin API. (details: `sdlc why G-FAIL-02`)\n",
+  "reason": "no tool input: OpenCode's plugin always sends the tool's input object, so the adapter refuses a call without one (G-FAIL-02) where Claude Code's hooks have nothing to judge; stricter"
+ },
+ "deploy-011-plain": {
+  "rc": 2,
+  "rule": "G-FAIL-02",
+  "stderr": "BLOCKED [G-FAIL-02] by zouj-ai-sdlc: the OpenCode tool call can't be read (input is a NoneType, not an object), so the guardrail cannot inspect it.\nProcedure: tell the human; check that `.opencode/plugins/sdlc-zouj.ts` is the one `sdlc bind opencode` wrote and that OpenCode is v2.6.6 or a release with the same plugin API. (details: `sdlc why G-FAIL-02`)\n",
+  "reason": "no tool input: OpenCode's plugin always sends the tool's input object, so the adapter refuses a call without one (G-FAIL-02) where Claude Code's hooks have nothing to judge; stricter"
+ },
+ "deploy-033-init": {
+  "rc": 2,
+  "rule": "G-DEPLOY-02",
+  "stderr": "BLOCKED [G-DEPLOY-02] by guard-deploy: MCP tool mcp__x_deploy targets production.\nReason: production is a human gate. The agent stops at staging.\nProcedure: run /zouj-ai-sdlc:deploy to produce the handoff note; a named approver then approves the 'production'\nenvironment in the GitHub 'deploy' workflow, or runs 'make deploy ENV=prod' themselves. (details: `sdlc why G-DEPLOY-02`)\n",
+  "reason": "OpenCode names an MCP tool `<server>_<tool>`, so the message names mcp__<server>_<tool> where Claude Code's names mcp__<server>__<tool>; the same rule refuses it"
+ },
+ "deploy-033-plain": {
+  "rc": 2,
+  "rule": "G-DEPLOY-02",
+  "stderr": "BLOCKED [G-DEPLOY-02] by guard-deploy: MCP tool mcp__x_deploy targets production.\nReason: production is a human gate. The agent stops at staging.\nProcedure: run /zouj-ai-sdlc:deploy to produce the handoff note; a named approver then approves the 'production'\nenvironment in the GitHub 'deploy' workflow, or runs 'make deploy ENV=prod' themselves. (details: `sdlc why G-DEPLOY-02`)\n",
+  "reason": "OpenCode names an MCP tool `<server>_<tool>`, so the message names mcp__<server>_<tool> where Claude Code's names mcp__<server>__<tool>; the same rule refuses it"
+ },
+ "deploy-034-init": {
+  "rc": 2,
+  "rule": "G-DEPLOY-02",
+  "stderr": "BLOCKED [G-DEPLOY-02] by guard-deploy: MCP tool mcp__x_deploy targets production.\nReason: production is a human gate. The agent stops at staging.\nProcedure: run /zouj-ai-sdlc:deploy to produce the handoff note; a named approver then approves the 'production'\nenvironment in the GitHub 'deploy' workflow, or runs 'make deploy ENV=prod' themselves. (details: `sdlc why G-DEPLOY-02`)\n",
+  "reason": "OpenCode names an MCP tool `<server>_<tool>`, so the message names mcp__<server>_<tool> where Claude Code's names mcp__<server>__<tool>; the same rule refuses it"
+ },
+ "deploy-034-plain": {
+  "rc": 2,
+  "rule": "G-DEPLOY-02",
+  "stderr": "BLOCKED [G-DEPLOY-02] by guard-deploy: MCP tool mcp__x_deploy targets production.\nReason: production is a human gate. The agent stops at staging.\nProcedure: run /zouj-ai-sdlc:deploy to produce the handoff note; a named approver then approves the 'production'\nenvironment in the GitHub 'deploy' workflow, or runs 'make deploy ENV=prod' themselves. (details: `sdlc why G-DEPLOY-02`)\n",
+  "reason": "OpenCode names an MCP tool `<server>_<tool>`, so the message names mcp__<server>_<tool> where Claude Code's names mcp__<server>__<tool>; the same rule refuses it"
+ },
+ "deploy-037-init": {
+  "rc": 2,
+  "rule": "G-FAIL-02",
+  "stderr": "BLOCKED [G-FAIL-02] by zouj-ai-sdlc: the OpenCode tool call can't be read (input is a str, not an object), so the guardrail cannot inspect it.\nProcedure: tell the human; check that `.opencode/plugins/sdlc-zouj.ts` is the one `sdlc bind opencode` wrote and that OpenCode is v2.6.6 or a release with the same plugin API. (details: `sdlc why G-FAIL-02`)\n",
+  "reason": "a tool input that isn't an object: OpenCode's tools take an object, so the adapter refuses the call as unreadable (G-FAIL-02) before guard-deploy reads it; still refused"
+ },
+ "deploy-037-plain": {
+  "rc": 2,
+  "rule": "G-FAIL-02",
+  "stderr": "BLOCKED [G-FAIL-02] by zouj-ai-sdlc: the OpenCode tool call can't be read (input is a str, not an object), so the guardrail cannot inspect it.\nProcedure: tell the human; check that `.opencode/plugins/sdlc-zouj.ts` is the one `sdlc bind opencode` wrote and that OpenCode is v2.6.6 or a release with the same plugin API. (details: `sdlc why G-FAIL-02`)\n",
+  "reason": "a tool input that isn't an object: OpenCode's tools take an object, so the adapter refuses the call as unreadable (G-FAIL-02) before guard-deploy reads it; still refused"
+ },
+ "deploy-038-init": {
+  "rc": 2,
+  "rule": "G-FAIL-02",
+  "stderr": "BLOCKED [G-FAIL-02] by zouj-ai-sdlc: the OpenCode tool call can't be read (input is a list, not an object), so the guardrail cannot inspect it.\nProcedure: tell the human; check that `.opencode/plugins/sdlc-zouj.ts` is the one `sdlc bind opencode` wrote and that OpenCode is v2.6.6 or a release with the same plugin API. (details: `sdlc why G-FAIL-02`)\n",
+  "reason": "a tool input that isn't an object: OpenCode's tools take an object, so the adapter refuses the call as unreadable (G-FAIL-02) before guard-deploy reads it; still refused"
+ },
+ "deploy-038-plain": {
+  "rc": 2,
+  "rule": "G-FAIL-02",
+  "stderr": "BLOCKED [G-FAIL-02] by zouj-ai-sdlc: the OpenCode tool call can't be read (input is a list, not an object), so the guardrail cannot inspect it.\nProcedure: tell the human; check that `.opencode/plugins/sdlc-zouj.ts` is the one `sdlc bind opencode` wrote and that OpenCode is v2.6.6 or a release with the same plugin API. (details: `sdlc why G-FAIL-02`)\n",
+  "reason": "a tool input that isn't an object: OpenCode's tools take an object, so the adapter refuses the call as unreadable (G-FAIL-02) before guard-deploy reads it; still refused"
+ },
+ "deploy-039-init": {
+  "rc": 2,
+  "rule": "G-FAIL-02",
+  "stderr": "BLOCKED [G-FAIL-02] by zouj-ai-sdlc: the OpenCode tool call can't be read (input is a NoneType, not an object), so the guardrail cannot inspect it.\nProcedure: tell the human; check that `.opencode/plugins/sdlc-zouj.ts` is the one `sdlc bind opencode` wrote and that OpenCode is v2.6.6 or a release with the same plugin API. (details: `sdlc why G-FAIL-02`)\n",
+  "reason": "no tool input: OpenCode's plugin always sends the tool's input object, so the adapter refuses a call without one (G-FAIL-02) where Claude Code's hooks have nothing to judge; stricter"
+ },
+ "deploy-039-plain": {
+  "rc": 2,
+  "rule": "G-FAIL-02",
+  "stderr": "BLOCKED [G-FAIL-02] by zouj-ai-sdlc: the OpenCode tool call can't be read (input is a NoneType, not an object), so the guardrail cannot inspect it.\nProcedure: tell the human; check that `.opencode/plugins/sdlc-zouj.ts` is the one `sdlc bind opencode` wrote and that OpenCode is v2.6.6 or a release with the same plugin API. (details: `sdlc why G-FAIL-02`)\n",
+  "reason": "no tool input: OpenCode's plugin always sends the tool's input object, so the adapter refuses a call without one (G-FAIL-02) where Claude Code's hooks have nothing to judge; stricter"
+ },
+ "deploy-043-init": {
+  "rc": 2,
+  "rule": "G-FAIL-02",
+  "stderr": "BLOCKED [G-FAIL-02] by zouj-ai-sdlc: the OpenCode tool call can't be read (not JSON: Expecting value: line 1 column 1 (char 0)), so the guardrail cannot inspect it.\nProcedure: tell the human; check that `.opencode/plugins/sdlc-zouj.ts` is the one `sdlc bind opencode` wrote and that OpenCode is v2.6.6 or a release with the same plugin API. (details: `sdlc why G-FAIL-02`)\n",
+  "reason": "text that isn't JSON: both refuse it with G-FAIL-02, each adapter naming its own hook and harness"
+ },
+ "deploy-043-plain": {
+  "rc": 2,
+  "rule": "G-FAIL-02",
+  "stderr": "BLOCKED [G-FAIL-02] by zouj-ai-sdlc: the OpenCode tool call can't be read (not JSON: Expecting value: line 1 column 1 (char 0)), so the guardrail cannot inspect it.\nProcedure: tell the human; check that `.opencode/plugins/sdlc-zouj.ts` is the one `sdlc bind opencode` wrote and that OpenCode is v2.6.6 or a release with the same plugin API. (details: `sdlc why G-FAIL-02`)\n",
+  "reason": "text that isn't JSON: both refuse it with G-FAIL-02, each adapter naming its own hook and harness"
+ },
+ "tests-003-init": {
+  "rc": 2,
+  "rule": "G-FAIL-02",
+  "stderr": "BLOCKED [G-FAIL-02] by zouj-ai-sdlc: the OpenCode tool call can't be read (not JSON: Expecting value: line 1 column 1 (char 0)), so the guardrail cannot inspect it.\nProcedure: tell the human; check that `.opencode/plugins/sdlc-zouj.ts` is the one `sdlc bind opencode` wrote and that OpenCode is v2.6.6 or a release with the same plugin API. (details: `sdlc why G-FAIL-02`)\n",
+  "reason": "text that isn't JSON: both refuse it with G-FAIL-02, each adapter naming its own hook and harness"
+ },
+ "tests-003-plain": {
+  "rc": 2,
+  "rule": "G-FAIL-02",
+  "stderr": "BLOCKED [G-FAIL-02] by zouj-ai-sdlc: the OpenCode tool call can't be read (not JSON: Expecting value: line 1 column 1 (char 0)), so the guardrail cannot inspect it.\nProcedure: tell the human; check that `.opencode/plugins/sdlc-zouj.ts` is the one `sdlc bind opencode` wrote and that OpenCode is v2.6.6 or a release with the same plugin API. (details: `sdlc why G-FAIL-02`)\n",
+  "reason": "text that isn't JSON: both refuse it with G-FAIL-02, each adapter naming its own hook and harness"
+ },
+ "tests-036-init": {
+  "rc": 2,
+  "rule": "G-FAIL-02",
+  "stderr": "BLOCKED [G-FAIL-02] by zouj-ai-sdlc: the OpenCode tool call can't be read (input is a NoneType, not an object), so the guardrail cannot inspect it.\nProcedure: tell the human; check that `.opencode/plugins/sdlc-zouj.ts` is the one `sdlc bind opencode` wrote and that OpenCode is v2.6.6 or a release with the same plugin API. (details: `sdlc why G-FAIL-02`)\n",
+  "reason": "no tool input: OpenCode's plugin always sends the tool's input object, so the adapter refuses a call without one (G-FAIL-02) where Claude Code's hooks have nothing to judge; stricter"
+ },
+ "tests-037-init": {
+  "rc": 2,
+  "rule": "G-FAIL-02",
+  "stderr": "BLOCKED [G-FAIL-02] by zouj-ai-sdlc: the OpenCode tool call can't be read (path in input is a list, not a string), so the guardrail cannot inspect it.\nProcedure: tell the human; check that `.opencode/plugins/sdlc-zouj.ts` is the one `sdlc bind opencode` wrote and that OpenCode is v2.6.6 or a release with the same plugin API. (details: `sdlc why G-FAIL-02`)\n",
+  "reason": "a tool input whose fields aren't the right type: both refuse it with G-FAIL-02, the adapter naming OpenCode's field and its own hook"
+ },
+ "tests-038-init": {
+  "rc": 2,
+  "rule": "G-FAIL-02",
+  "stderr": "BLOCKED [G-FAIL-02] by zouj-ai-sdlc: the OpenCode tool call can't be read (not JSON: Expecting value: line 1 column 1 (char 0)), so the guardrail cannot inspect it.\nProcedure: tell the human; check that `.opencode/plugins/sdlc-zouj.ts` is the one `sdlc bind opencode` wrote and that OpenCode is v2.6.6 or a release with the same plugin API. (details: `sdlc why G-FAIL-02`)\n",
+  "reason": "text that isn't JSON: both refuse it with G-FAIL-02, each adapter naming its own hook and harness"
+ }
+}

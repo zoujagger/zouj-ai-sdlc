@@ -135,9 +135,10 @@ def _unpredictable(path, why):
 
 
 def _judge_edit(inp, cwd, root):
-    """An `edit` as Claude Code's `Edit` hooks judge it (guard-files, guard-tests, the gate's pre-edit), when its
-    result is the verbatim replacement: `oldString` found exactly once, or at least once with `replaceAll`. OpenCode's
-    fallbacks (v2.6.6, packages/core/src/tool/plugin/edit.ts:43-97) are refused, never guessed (R-4)."""
+    """An `edit` as Claude Code's `Edit` hooks judge it (guard-files, guard-tests, the gate's pre-edit), then allowed
+    only when its result is the verbatim replacement: `oldString` found exactly once, or at least once with
+    `replaceAll`. OpenCode's fallbacks (v2.6.6, packages/core/src/tool/plugin/edit.ts:43-97) are refused, never
+    guessed (R-4). The guards come first, so an edit they refuse gets their rule whatever the file holds (0040 S9)."""
     path = _path(inp)
     old, new = _string(inp, "oldString", "input"), _string(inp, "newString", "input")
     replace_all = inp.get("replaceAll", False)
@@ -145,6 +146,16 @@ def _judge_edit(inp, cwd, root):
         replace_all = False
     if not isinstance(replace_all, bool):
         raise PayloadError("replaceAll in input is not a boolean")
+    claude = _claude("Edit", {"file_path": path, "old_string": old, "new_string": new, "replace_all": replace_all},
+                     cwd)
+    env = codex._env(root, cwd)
+    for guard in ("files", "tests"):
+        d = codex._core(guard, claude, env)
+        if not d.allowed:
+            raise Blocked(d.message())
+    status, message = codex._gate("pre-edit", claude, root)
+    if status:
+        raise Blocked(message)
     full = os.path.join(cwd, os.path.expanduser(path))
     try:
         if os.path.getsize(full) > codex.MAX_FILE:
@@ -158,16 +169,6 @@ def _judge_edit(inp, cwd, root):
         raise _unpredictable(path, "oldString isn't in the file verbatim")
     if count > 1 and not replace_all:
         raise _unpredictable(path, f"oldString is in the file {count} times and replaceAll isn't set")
-    claude = _claude("Edit", {"file_path": path, "old_string": old, "new_string": new, "replace_all": replace_all},
-                     cwd)
-    env = codex._env(root, cwd)
-    for guard in ("files", "tests"):
-        d = codex._core(guard, claude, env)
-        if not d.allowed:
-            raise Blocked(d.message())
-    status, message = codex._gate("pre-edit", claude, root)
-    if status:
-        raise Blocked(message)
 
 
 def _claude(tool, ti, cwd):

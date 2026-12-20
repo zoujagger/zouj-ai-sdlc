@@ -1,1 +1,19 @@
-{}
+{
+ "080-init": "OpenCode's edit tool has no field 'content'",
+ "080-plain": "OpenCode's edit tool has no field 'content'",
+ "081-init": "OpenCode has no tool for Claude Code's 'NotebookEdit'",
+ "081-plain": "OpenCode has no tool for Claude Code's 'NotebookEdit'",
+ "082-init": "OpenCode has no tool for Claude Code's 'MultiEdit'",
+ "082-plain": "OpenCode has no tool for Claude Code's 'MultiEdit'",
+ "bash-234-init": "the payload names no tool, a shape only a broken Claude Code hook call has: OpenCode's plugin always sends the tool's name",
+ "bash-234-plain": "the payload names no tool, a shape only a broken Claude Code hook call has: OpenCode's plugin always sends the tool's name",
+ "deploy-040-init": "Claude Code sends this tool to no deploy hook; the corpus pins guard-deploy alone",
+ "deploy-040-plain": "Claude Code sends this tool to no deploy hook; the corpus pins guard-deploy alone",
+ "deploy-041-init": "Claude Code sends this tool to no deploy hook; the corpus pins guard-deploy alone",
+ "deploy-041-plain": "Claude Code sends this tool to no deploy hook; the corpus pins guard-deploy alone",
+ "deploy-042-init": "Claude Code sends this tool to no deploy hook; the corpus pins guard-deploy alone",
+ "deploy-042-plain": "Claude Code sends this tool to no deploy hook; the corpus pins guard-deploy alone",
+ "tests-033-init": "OpenCode has no tool for Claude Code's 'MultiEdit'",
+ "tests-034-init": "OpenCode has no tool for Claude Code's 'NotebookEdit'",
+ "tests-035-init": "the payload names no tool, a shape only a broken Claude Code hook call has: OpenCode's plugin always sends the tool's name"
+}

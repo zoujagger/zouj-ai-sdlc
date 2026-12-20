@@ -207,7 +207,7 @@ Existing code reused, none of it rewritten:
     `gemini` byte-identical to `main`'s); `test_projection_integration.py::OpenCodeBind` (bind writes the 14 files and
     the note; an agent-run bind refuses the protected paths and prints the human's command).
   - Covers: AC-3
-- [ ] **S9**: The conformance suite (R-15).
+- [x] **S9**: The conformance suite (R-15).
   - **`tests/test_conformance.py`:** `opencode_payload(fx, entry)` translates `Bash` → `shell`, `Write` → `write`,
     `Edit` → `edit`, `Read`/`Grep`/`Glob` → `read`/`grep`/`glob`, `mcp__a__b` → `a_b`, malformed stays malformed;
     `Untranslatable` for `MultiEdit`, `NotebookEdit` and Claude-only fields. `Corpus` runs once per adapter;
@@ -286,3 +286,5 @@ Existing code reused, none of it rewritten:
 | 2026-12-20 | S7 | The agents mapping puts the one template its agents reference (`templates/docs/release-notes.md`, from release-manager) in `.opencode/sdlc-assets/`, not `.agents/sdlc-assets/` | Keeps the 28 shared `.agents/` files exactly the 0037 set (R-10) instead of adding a 29th that only opencode owns | this commit |
 | 2026-12-20 | S7 | `test_projections.Boundaries` gains `ALLOWED_0040` (`adapters/opencode.py`) | Its protected-path list includes `lib/sdlc_engine/adapters/`; S3 widened only `test_canonical.Boundaries` and missed this one, which S7's test run found | this commit |
 | 2026-12-20 | S8 | The note is printed through a new `projections.hooks_note(written)` (codex's and opencode's notes) at the three sites that printed `codex_hooks_note`: `projections.run_bind` and `lifecycle`'s upgrade and repair; `cli.py` isn't changed. An agent-run bind holds back every blocked `.opencode/` path (`projections._held`), as it holds `.codex/`'s | Those are where 0039 prints its note; the plan named `cli.py` by mistake | this commit |
+| 2026-12-20 | S9 | Counts: of the 911 entries, 894 replay through OpenCode (828 decided identically, 33 listed differences, all blocks: 11 non-JSON texts and 3 mistyped fields refused by both with each adapter's own G-FAIL-02 message, 8 MCP names spelled `<server>_<tool>`, 7 calls with no tool input and 4 with a non-object input that the adapter refuses as unreadable), and 17 can't be made (`MultiEdit`, `NotebookEdit`, payloads naming no tool, Claude-only fields, guard-deploy-only entries) | Recorded as S9 asks | this commit |
+| 2026-12-20 | S9 | `adapters/opencode.py`'s `_judge_edit` runs the guards before the verbatim match, so a refused edit carries the guard's rule (G-LOCK-01, G-FILE-04, G-SEC-04) instead of G-FAIL-05's "re-read and retry"; `Edit.test_unpredictable_edits_refused` moves to a fixture without `.aiops/` | Corpus entries tests-007 and tests-021 showed the misleading procedure; both orders refuse the call | this commit |
