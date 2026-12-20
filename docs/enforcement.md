@@ -1,5 +1,9 @@
 # What is enforced (and how)
 
+The table describes the Claude Code route. Codex CLI (0039) and OpenCode (0040) run the same rules through their
+adapters, with the differences in the [threat model](architecture.md#threat-model) and the
+[known gaps](architecture.md#known-gaps-intent-0006): OpenCode has no approval route, and its idle check only warns.
+
 | Rule | Mechanism |
 |---|---|
 | Only a human opens a gate | A `UserPromptSubmit` hook accepts the phrase only as the *whole* prompt. It stamps `approved-by/at/via/sha256` and commits the file alone (unsigned since 0.5.0), with an `AIOps-Approval:` trailer; under `team` CI also needs a role member's pull request review. These are blocked: edits to `status`/`approved-*`/`id`, disguised `sdlc approve` calls, env-marker tampering and forged trailers |

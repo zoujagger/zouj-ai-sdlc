@@ -3,7 +3,10 @@
 > "The loop keeps running. Human judgement stays above it."
 
 The playbook's six stages, **Plan → Design → Build → Test → Deploy → Maintain → (a new intent, back to Plan)**, map
-onto the plugin's five enforced states plus optional Deploy and Maintain skills that feed new intents back in.
+onto the plugin's five enforced states plus optional Deploy and Maintain skills that feed new intents back in. The
+`/zouj-ai-sdlc:<skill>` commands below are the Claude Code route; under Codex CLI and OpenCode the same skills are the
+`sdlc-<id>` files `sdlc bind` projects, and a gate opens by the phrase in Codex or by `sdlc approve` in your own
+terminal.
 
 | Playbook stage | zouj-ai-sdlc | Artifact | Human gate | Enforced by |
 |---|---|---|---|---|

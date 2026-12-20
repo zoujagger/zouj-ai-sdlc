@@ -273,7 +273,7 @@ OpenCode rows of its threat model.
 ### Standalone CLI
 The `sdlc` command is the engine on its own, without a harness: every lifecycle command (state cards, drafts,
 validation, setup, bind, upgrade) and the human-only ones (`approve`, `close`, `unlock`, `uninstall`) in your own
-terminal. Inside Claude Code it is on PATH through the plugin; elsewhere, install the packaged CLI once a release is
+terminal. Inside Claude Code it is on PATH through the native Claude Code plugin; elsewhere, install the packaged CLI once a release is
 published to PyPI, pinned to an exact version:
 
 ```bash

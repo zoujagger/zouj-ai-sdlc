@@ -16,7 +16,8 @@ class HarnessAdapterDocs(unittest.TestCase):
         self.assertIn("persona", architecture.lower())
         self.assertIn("provider", architecture.lower())
         self.assertIn("cli.py", architecture)
-        self.assertIn("Claude-facing", architecture)
+        # 0041 R-10: the hook surface is no longer "Claude-facing"; each harness's use of it is named
+        self.assertIn("OpenCode's plugin calls only the stop check", " ".join(architecture.split()))
 
         self.assertIn("0031", roadmap)
         self.assertIn("0032", roadmap)

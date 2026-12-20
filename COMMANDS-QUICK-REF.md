@@ -1,7 +1,8 @@
 # Commands quick reference
 
-Type `/` in Claude Code to see them. Each command belongs to a stage of the AI-Native SDLC Playbook, and only a human
-opens a gate (✋). The engine itself is `sdlc` (see `sdlc --help`).
+The Claude Code route: type `/` in Claude Code to see them. Under Codex CLI and OpenCode the same skills are the
+`sdlc-<id>` skills `sdlc bind` projects into `.agents/skills/`. Each command belongs to a stage of the AI-Native SDLC
+Playbook, and only a human opens a gate (✋). The engine itself is `sdlc` (see `sdlc --help`).
 
 ## Get started
 | Command | What it does |

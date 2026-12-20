@@ -3,12 +3,17 @@
 The short version is in the [README](../README.md#quick-start). This page has the details: the setup command, the
 install paths, the scaffold parts, the profiles and the per-repo configuration.
 
-Requirements: `git`, `make`, `python3` ≥ 3.9 (stdlib only), Claude Code ≥ 2.1. `gh` and `jq` are optional. Check your
-installed release with `/plugin list`.
+Requirements: `git`, `make`, `python3` ≥ 3.9 (stdlib only); for the Claude Code route, Claude Code ≥ 2.1 (check your
+installed release with `/plugin list`); for Codex CLI and OpenCode, the engine where their launcher finds it
+([Codex hooks](../README.md#codex-hooks), [OpenCode plugin](../README.md#opencode-plugin)). `gh` and `jq` are optional.
+The setup command, the marketplace and `.claude/settings.json` below are the Claude Code route; under Codex CLI and
+OpenCode, set a repo up with `sdlc setup --profile solo|team` in your own terminal, then `sdlc bind codex` or
+`sdlc bind opencode`.
 
 ## Standalone CLI installation
-The native Claude Code plugin is the path for Claude skills and enforcing hook behavior. To run the standalone CLI
-after a tagged release is published to PyPI, use an exact version pin:
+The standalone CLI is the engine without a harness: setup, bind and the human-only commands in your own terminal,
+and the engine the Codex and OpenCode launchers can run (the native Claude Code plugin carries its own). To install it after a tagged release is published to PyPI,
+use an exact version pin:
 
 ```bash
 uvx --from zouj-ai-sdlc==X.Y.Z sdlc --help
