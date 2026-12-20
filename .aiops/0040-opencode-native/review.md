@@ -1,152 +1,107 @@
 ---
 id: 0040
-verdict: CHANGES_REQUESTED   # PASS | CHANGES_REQUESTED (the human still decides the merge)
-commit: 698250da842751eb993183deec921b1e03a9d13f
-score: 78/100
-reviewers: code-reviewer, security-reviewer (fresh-context subagent, round 4)
+verdict: PASS   # PASS | CHANGES_REQUESTED (the human still decides the merge)
+commit: fe4932ba3f3ad7047b8b2a6a57e6b85fcfa0c4f6
+score: 90/100
+reviewers: code-reviewer, security-reviewer (fresh-context subagent, round 5)
 created: 2026-12-20
 ---
 
-# Review: Full native support for OpenCode (plugin bridge, agents, docs) (round 4)
+# Review: Full native support for OpenCode (plugin bridge, agents, docs) (round 5)
 
 ## Summary
-Round 4 reviews `698250d` against `main` (`05f3ab7`), and `c2c79b8..698250d` in detail: `438a274` (red tests) and
-`698250d` (fixes), 11 files, +228/−55. I checked each fix against OpenCode v2.6.6's source (`bd15a6c2`, re-fetched:
-`file-access.ts:120-129`, `tool/plugin/shell.ts:440-492`, `plugin-browser/src/{tools.ts,files.ts,rpc.ts,preview-path.ts}`)
-and tried to bypass it through the real adapter (`tests/guard_corpus.Fixture`, `run_opencode`, `run_claude`,
-`run_codex`). The probes are in `/tmp/claude-1000/s/165273592053/scratchpad/r4/` (round 3's were gone).
+Round 5 reviews `fe4932b` against `main` (`05f3ab7`), and `dd17088..fe4932b` in detail: `094dac9` (red tests) and
+`fe4932b` (fixes), 7 files, +143/−23. I checked each fix against OpenCode v2.6.6's source (`bd15a6c2`, re-fetched:
+`file-access.ts:120-129` with `util/src/fs-util.ts:250` (`windowsPath` is a no-op off Windows),
+`tool/plugin/shell.ts:475-492`, `plugin-browser/src/{files.ts:74-103,tools.ts:110,318-340}`) and tried to bypass it
+through the real adapter (`tests/guard_corpus.Fixture`, `run_opencode`, `run_claude`). Probes:
+`/tmp/claude-1000/s/165273592053/scratchpad/r5/probe{1..5}.py`.
 
-What round 4 confirms closed: R3-2, R3-4 (table), R3-5 and R3-6's parity claim; R3-1 for the spellings its tests
-name (`~//bin/tool`, `~root/..`, `workdir` folded before links); R3-3 for every spelling but backslashes. Boundaries
-are clean, the red-then-green sequence is reproduced (26 red, 216 green in the five OpenCode-related modules).
+All five Round-4 findings are closed. R4-1's narrowed rewrite (only where the guards' reading could differ) holds
+against every spelling I tried; R4-2's refusal holds for every workdir outside the repo's path. One new LOW: a
+`workdir` *inside* the repo's path but in a nested git repository (a submodule, or one the agent makes with
+`git init nested`, allowed on main too) is judged with the gates off, the same as Claude Code with its Bash cwd in
+that directory and Codex's `workdir` on `main`. Two NITs on wording.
 
-What stays open:
-- **R4-1 [HIGH].** R3-1's `~user` route still works when the path doesn't *start* with `~`: `_home` tests the raw
-  text, but `pathlib` drops a leading `./`, so `./~root/../.aiops/config/protected-paths` and `./~root/../src/app.py`
-  reach the guards as `~root/…`, which they expand to `/root/…`. Both writes exit 0 in an initialized repo. Round 3's
-  record named this exact spelling.
-- **R4-2 [MEDIUM].** A shell `workdir` outside the session repo turns the gates off for that call: the gate guard finds
-  the project from the payload's cwd. `rm -rf <root>/.aiops` with `workdir: "~"` exits 0. Same in the Codex adapter on
-  `main`; not documented.
-- R4-3 [LOW] backslash spellings of a browser path; R4-4 [LOW] doc/plan wording (R3-6 inverted, R3-1 overclaimed);
-  R4-5 [NIT].
+**Verdict: PASS, 90/100.** No BLOCKER, every AC met; the open LOW has parity with `main` for both other harnesses.
 
-**Verdict: CHANGES_REQUESTED, 78/100.** No BLOCKER, but R4-1 is HIGH (a one-call write of a human-owned file and of
-locked code) and leaves AC-1 unmet.
-
-## Round 3 findings
+## Round 4 findings
 | Finding | Status | Evidence |
 |---|---|---|
-| R3-1 [HIGH] paths not placed as OpenCode places them | ⚠️ partly closed (R4-1) | `opencode.py:97-108` (`_home`), `:311-314` (`workdir`). `~//bin/tool`, `~///.zshrc`, `~/./bin/tool`, `~root/../../home/bin/tool` → G-TOOL-04 in `plain` and `init`; `~root/../src/app.py` (write, edit, patch Add and Move to) → G-LOCK-01 in `init`; `~/../repo/src/app.py` → G-LOCK-01; `~\x` is a relative name (G-LOCK-01 at the root, as OpenCode places it). `workdir` `~root/..`, `homebin/..`, `~root/../src/..`, `./~root/..`, `src/../~root/..`, `<root>/homebin/..` with `rm -rf .aiops` → G-ART-05; `workdir` `~//bin` and `homebin` with `echo x > tool` → G-TOOL-04. `normpath` then `realpath` matches node's `path.resolve` then the kernel's chdir (checked `//etc`, `/a/b/../../../x`, `/r/~x/..`). Reads are safe in every spelling (`read`/`grep` of `./~root/../.env`, `…/secrets/x`, `…/id.pem` → G-SEC-06). **Not closed:** `write ./~root/../src/app.py` and `write ./~root/../.aiops/config/protected-paths` exit 0 in `init` (`.//~nobody/…`, `././~x/…` the same); see R4-1 |
-| R3-2 [MEDIUM] whole `.opencode` folder above the repo | ✅ closed | `defaults/toolchain-paths:22-23` = packaged copy (`test_both_copies`), two `*` at most. G-TOOL-04 (or G-SEC-03 / G-FILE-05 first) in `plain` and `init`: `mv ../outside/.opencode ~/`, `mv … ..`, `mv -t ~ …`, `cp -r … ~`, `cp -rT d ~/.opencode`, `rsync -a … ~/`, `rsync -a d/ ~/.opencode/`, `tar -xf a.tar -C ..` / `-C ~` (member `.opencode/plugins/p.ts`), `install -D x ../.opencode/plugins/p.ts`, `ln -s … ~`, `ln -s … ..`, `cd .. && mv outside/d .opencode`, `mkdir ~/.opencode`; `write ../.opencode`, `write ~/.opencode/plugins/p.ts`, patch Add `../.opencode/plugins/p.ts`. Side effects match the docs (`README.md:256-261`, `architecture.md:718-724`): in `plain`, shell writes into the repo's own `.opencode/` and to `sub/opencode.json` are G-TOOL-04 (Claude Code's guard-bash too), an Edit/Write there passes; in `init` the repo's own `.opencode/` is judged by the gates only (`commands.py:884-886`), not the toolchain list. Also refused: `rm -rf ../outside/.opencode` (a delete is a shell write: covered by "a shell write … into a `.opencode/` folder"). `git clone`, `cp -r` and writes elsewhere outside the repo pass |
-| R3-3 [LOW] browser `url` and encoded forms | ⚠️ closed but for backslashes (R4-3) | `opencode.py:138-181`. G-SEC-06 (or G-FAIL-05) for `file://<root>/.env`, `file:.env`, `FILE:.env`, ` file:.env `, `file:///./<root>/.env`, `file://localhost<root>/.env`, `file:<root>/.env?q=1`, `#x`, `.e%6ev`, `.env%3A12`, `%2eenv`, `.env:12`, `.env#L3`, `workspace://ses_1/.env`, `?x`, `#frag`, `WORKSPACE://SES_1/.env`, `file:~/.ssh/…`, `file://<home>/.ssh/…`; `workspace://` and `workspace:ses_1/.env` refused. Web URLs pass (`https://example.com`, `example.com/.env`, `https://…/file:.env`). `%252eenv` passes, correctly (node decodes once: the literal `%2eenv`). **Not closed:** `.\.env`, `src\..\.env`, `file://<root>/src%5C..%5C.env` (R4-3) |
-| R3-4 [LOW] `fill_form`, docs | ✅ closed for the table; docs see R4-4 | `rpc.ts:292-666` `Operations` has 44 `operation(…)` names; the table's 44 `browser_*` keys equal them exactly, and `TOOL_CLASSES` equals the fixture's 100 keys (74 allowed, 16 refused, 10 judged). `architecture.md:131` says 100 / 44. The `opencode.json` side effect is now worded fully (R3-2 row). The `~user` sentence (`architecture.md:730-732`, `README.md:238-239`, `CHANGELOG.md:16`) is true for `~name/…` but not for `./~name/…` (R4-1) |
-| R3-5 [NIT] | ✅ closed | `_MACHINE_PREFIX_RE` (`opencode.py:87`) accepts `wrk_` + any length (`test_workspace_ids_of_any_length`, 80 chars). `test_idle_stays_in_opencode_group` runs the plugin under node with a stub that prints its and its parent's process group: equal for `idle`, different for `tool`; it passes. The three left-as-is items (header-like context lines, heredoc/indented patches, the render deny list) are logged in the R3-5 row, all fail closed |
-| R3-6 [LOW] directory link + `..` | ✅ closed (documented), wording see R4-4 | `architecture.md:733-735`. Parity is true: Claude Code's chain (`run_claude`, working-tree hooks, unchanged from `main`) allows `Write <root>/homebin/../src/app.py` in `init` (exit 0) and blocks `<root>/src/app.py` (exit 2) |
+| R4-1 [HIGH] `./~name`, `.//~name`, `././~x`, link + `..` | ✅ closed | `opencode.py:98-120` (`_home`). `Round5.test_dot_tilde_paths` (write and patch, same rule as the plain path). Probe 1 (`init`), write / patch / edit each blocked: `lf/../.aiops/config.json` (link to a file, then `..`), `dl/../…` (dangling link), `deep/hb/../../src/app.py` and `…/.aiops/config.json` (link later in the path), `homebin/x/../../src/app.py`, `src/../homebin/../src/app.py`, absolute and `//`-prefixed `<root>/homebin/../src/app.py`, `loop1/../…` (G-FAIL-05), `./src/./app.py`, `src//app.py`, `src/app.py/`, `self/…` and `ai/config.json` (links to the repo and `.aiops`), `./~/../src/app.py`, `~/../repo/src/app.py`, a NUL byte (folded away by `normpath`, then G-LOCK-01; node would refuse it), a 1,500-level path (G-FAIL-05/03). Reasoning: a path that isn't rewritten has no `~` component, and either no `..` (lexical = physical up to links, which both sides follow) or `realpath(full) == realpath(normpath(full))`, so the guards' physical form equals OpenCode's and their lexical form is OpenCode's text. A loop or a `ValueError` falls to the folded text. `edit`'s own read (`os.path.join(cwd, path)`) reads the rewritten path, the file OpenCode edits. grep/glob `path` and patch `Move to` go through the same `_local`. The decide-then-judge window is the guards' own TOCTOU (a race against OpenCode's write exists either way), not a new one |
+| R4-2 [MEDIUM] `workdir` outside an initialized repo | ✅ closed (one residual: R5-1) | `opencode.py:132-144` (`_inside`), `:336-341`. `Round5.test_workdir_outside_an_initialized_repo`. Probe 2: `repo2` sibling (prefix trap), `../repo2`, `<root>/src/../../repo2`, `<root>/..`, a link out of the repo (`outlink` → home), `../..` from `src` → G-FAIL-05; a link from home into the repo, `<root>` itself, `.`, `src`, `..` from `src` → allowed and judged (`rm -rf .aiops` → G-ART-05). No workdir: `cd ~ && rm -rf <root>/.aiops`, `cd ~ && rm -rf ../repo/.aiops`, `cd / ; echo x > <root>/src/app.py` → G-ART-05 / G-LOCK-02 (the gate keeps the session root). Plain repo: `workdir: "~"` allowed, safety guards still on (`echo x > bin/tool` → G-TOOL-04). Legitimate use: only a workdir outside the repo is lost, and the message names the `cd` alternative. Docs (`architecture.md:740-743`, `README.md:240-241`) state Codex's and Claude Code's behavior on main; checked: Claude Code's chain allows `rm -rf <root>/.aiops` with its cwd in home (exit 0) |
+| R4-3 [LOW] browser backslashes | ✅ closed | `opencode.py:198-206`. `Round5.test_browser_backslashes`. Probe 5, `tabs_open` and `navigate` → G-SEC-06: `.\.env`, `src\..\.env`, `src%5c..%5c.env`, `.\.env:12`, `.\.env#L3`, `file:.%5C.env`, `workspace://x/src\..\.env`, `workspace://x/src%5C..%5C.env`, `src\\..\\.env`, `src/..\.env`, ` .\.env `, `FILE://localhost<root>/src%5C..%5C.env`; `README.md` and `https://…\b` pass. Matches `files.ts:97-101` (`fileURLToPath` decodes, then every `\` → `/`); judging the raw and decoded forms of a plain path too is stricter than the plugin, never laxer |
+| R4-4 [LOW] R3-6 and `~name` wording | ✅ closed | `architecture.md:736-739`: Claude Code writes where the text folds, the guards judge where the file system lands, closed for OpenCode by R4-1. `~name` wording (`README.md:238-241`, `architecture.md:731-735`, `CHANGELOG.md:16-17`) matches `_home`; "which they would expand themselves even after `./`" is right (`Path("./~root/..")` drops `./`, then `expanduser`). The plan's R3-6 row is corrected |
+| R4-5 [NIT] | ✅ closed (see R5-2) | `test_packaging.py:402` imports `claude_code, opencode`; `Round5.test_import_loads_no_typing` passes (no `typing` on 3.12 or 3.14). `urllib.parse` at `opencode.py:19`, parses as 3.9. The R3-1..R3-3 row now says the tests were corrected before the red commit; `git diff --stat 438a274 698250d -- tests` shows only the fixture's `fill_form` row, so it's accurate |
 
 ## Spec conformance
 | AC | Verdict | Evidence (test, path:line) |
 |---|---|---|
-| AC-1 | ❌ not met | `test_opencode_adapter` (incl. `Round2`–`Round4`) passes. R-4/R-6 require each route judged where OpenCode acts or refused; R4-1 shows a write judged at `/root/…` that OpenCode makes at `<cwd>/…`, and R4-2 a shell call judged with the gates off that OpenCode runs against the repo. R4-3 is a smaller case of the same class |
-| AC-2 | ✅ met | `test_opencode_plugin` passes (node), now with a real idle process-group run. Idle only warns; `OPENCODE=1` refusals unchanged |
-| AC-3 | ✅ met | `test_canonical`, `test_projections` OpenCode cases pass; no change this round |
-| AC-4 | ✅ met | 911 = 861 identical + 33 listed differences + 17 unexpressible; corpus and replay untouched (`git diff 05f3ab7..698250d -- tests/fixtures/guard-corpus.json` empty) |
-| AC-5 | ✅ met (docs: R4-4) | `git diff 05f3ab7..698250d` is empty for `lib/sdlc_engine/core/`, `guards/`, `adapters/claude_code.py`, `codex.py`, `codex_patch.py`, the Codex templates, `.claude-plugin/`, `hooks/`, `skills/`, `agents/` and `guard-corpus.json`. 23 CLI commands (`cli.py` untouched this round). Every changed `.py` parses with `ast.parse(feature_version=(3, 9))`; `lib/` imports only the stdlib and the package (`urllib.parse` new, stdlib). Importing `adapters.opencode` under `python3.12 -I` doesn't load `typing` |
+| AC-1 | ✅ met | `test_opencode_adapter` (Round2–Round5) passes. R4-1 and R4-3 close the remaining paths judged elsewhere than OpenCode acts; R4-2 refuses the one-parameter gate bypass. R5-1 (nested repo) is the parity residual Claude Code and Codex have on main |
+| AC-2 | ✅ met | `test_opencode_plugin` passes (node); no plugin change this round |
+| AC-3 | ✅ met | `test_projection_integration`, `test_opencode_protection` pass; no projection change this round |
+| AC-4 | ✅ met | `test_conformance` passes: 911 = 861 identical + 33 listed differences + 17 unexpressible. Narrowing R4-1 keeps the corpus messages (making every path absolute changed 20 messages and `tests-009-init`'s rule, per the R4-1 row) |
+| AC-5 | ✅ met | `git diff 05f3ab7..fe4932b` is empty for `lib/sdlc_engine/core/`, `guards/`, `adapters/claude_code.py`, `codex.py`, `codex_patch.py`, the Codex templates (`resources/templates/bindings/codex-*`), `.claude-plugin/`, `hooks/`, `skills/`, `agents/` and `tests/fixtures/guard-corpus.json`. `sdlc --help`: 23 commands. Every changed `.py` parses with `ast.parse(feature_version=(3, 9))`; `opencode.py` imports only the stdlib (`json`, `os`, `re`, `sys`, `time`, `urllib.parse`, `pathlib`) and the package. `bin/sdlc validate --all --ci --base main`: 39 intents, 0 errors (3 pre-existing scope warnings). Docs: README "OpenCode plugin", `docs/install.md`, architecture and CHANGELOG match the code and don't overclaim, except R5-1's one sentence |
 
 ## Security
-- **R4-1 [HIGH] `lib/sdlc_engine/adapters/opencode.py:97-108` (`_home`), with `guards/paths.py:48` (`_rel`,
-  unchanged) and the core's lexical path: a relative path that `pathlib` reduces to a leading `~name` is still
-  expanded by the guards.**
-  - `_home` rewrites only text that starts with `~`. `./~root/../x`, `.//~nobody/../x` and `././~x/../x` are passed
-    raw; `Path("./~root/../src/app.py")` is `~root/../src/app.py`, and `.expanduser()` makes it `/root/../src/app.py`
-    = `/src/app.py`. OpenCode's `resolvePath` (`file-access.ts:120-129`) expands only `~` and `~/`, so it writes
-    `<cwd>/src/app.py`.
-  - Probes (`r4/p1.py`, `init`, no active intent), each exit 0 while the plain spelling is refused:
-    `write ./~root/../src/app.py` (G-LOCK-01 missed), `write ./~root/../.aiops/config/protected-paths` (G-FILE-04
-    missed). `~root`, `~nobody`, `~daemon` exist on every Linux system; an unknown name fails closed (G-FAIL-01).
-    Toolchain and secret checks still hold (they also judge the lexical form; `./~root/../../home/bin/tool` →
-    G-TOOL-04), so this is the gates' route. A patch's paths and `edit` are safe in practice (the patch reader
-    normalises; `edit` reads the file at `<cwd>/~root/…`, which fails closed unless a `~root` directory exists).
-  - Exploit: in any initialized repo, an OpenCode session empties the human-owned
-    `.aiops/config/protected-paths` or writes locked code with one `write` call. Round 3's R3-1 text named this
-    spelling ("`./~root/../src/app.py` too, because `Path` drops the `./`"); the Round4 tests cover only `~root/..`.
-  - → Fix: hand the guards an absolute, lexically folded path for every local path, as OpenCode does:
-    `os.path.normpath(os.path.join(cwd, expanded))` where `expanded` is `home` for `~`, `home + "/" + rest` for `~/…`,
-    else the path itself. Nothing then starts with `~`, and R3-6's `homebin/..` is judged where OpenCode writes,
-    too. Add red tests for `./~root/../…`, `.//~nobody/../…` (write, edit, patch, read, grep, glob).
-- **R4-2 [MEDIUM] `opencode.py:311-315` (shell `workdir`), with `guards/bash.py:196` (`project_root(cwd)`): a
-  `workdir` outside the session repo turns the SDLC gates off for that call.**
-  - The gate guard finds the project from the payload's cwd; the adapter sets that to the resolved `workdir`. Outside
-    the repo there is no `.aiops/`, so only the safety checks run.
-  - Probes (`r4/p2.py`, `r4/p3.py`, `init`): `{"command": "rm -rf <root>/.aiops", "workdir": "~"}`,
-    `{"command": "rm -rf ../repo/.aiops", "workdir": "~/x/.."}`, `"workdir": "<root>/.."` with `rm -rf repo/.aiops`,
-    and `echo x > <root>/.aiops/config/protected-paths` or `> <root>/src/app.py` with `workdir: "<home>"` all exit 0.
-    The same command with `cd <home> && …` is G-ART-05 (the guard tracks `cd`).
-  - Parity: the Codex adapter on `main` does the same with its `workdir` (`codex.py:313-316`; `r4/p7.py` exit 0),
-    and Claude Code's chain allows it when its payload `cwd` is outside the repo. OpenCode makes it a single
-    parameter on any call. It is not listed under "Left open by 0040" (or 0039).
-  - → Fix: when the session repo (the payload's `cwd`) is initialized, refuse a `workdir` that resolves outside it
-    (G-FAIL-05: "run the command from the repo; use absolute paths"), or judge the gate with the session root. At
-    least, document it under "Left open by 0040" with its Codex/Claude parity.
-- **R4-3 [LOW] `opencode.py:173-181` (`_browser_names`): backslashes in a browser path.** The plugin's `localPath`
-  (`plugin-browser/src/files.ts:100`) turns every `\` into `/` on every platform, then resolves. `tabs_open` with
-  `{"path": ".\\.env"}`, `{"path": "src\\..\\.env"}`, `{"url": "file://<root>/src%5C..%5C.env"}` or
-  `{"path": "file://<root>/src\\..\\.env"}` exits 0 (`r4/p4.py`); OpenCode shows `<root>/.env` (`node` check:
-  `file:///r/src%5C..%5C.env` → `/r/.env`). Shown to the person, after OpenCode's own read permission, as R3-3. → Fix:
-  also judge each spelling with `\` replaced by `/` (after decoding); add the four cases to `test_browser_addresses`.
-- **R4-4 [LOW] docs and plan wording.**
-  - `docs/architecture.md:733-735` and the plan's R3-6 row say a `homebin/../src/app.py` write "is judged where the
-    text folds to, not where the file system lands". It is the reverse: the guards resolve physically
-    (`homebin` → `~/bin`, then `..` → `~/src/app.py`), while OpenCode and Claude Code write the lexically folded
-    `<root>/src/app.py`. The parity claim itself is right.
-  - "any other `~name` is a relative name" (`README.md:238-239`, `architecture.md:730-732`, `CHANGELOG.md:16`, the
-    R3-1 row) overclaims until R4-1 is fixed.
-  - → Fix: invert the R3-6 sentence ("judged where the file system lands, `~/src/app.py`, not where the text folds,
-    where the harness writes"); re-word R3-1 after R4-1's fix.
-- **R4-5 [NIT]**
-  - `_browser_names` expands `~/…` though the plugin's `entry` doesn't (`files.ts:87`, `resolve(directory, plain)`):
-    stricter, so a block, never a miss.
-  - `urllib.parse` is imported lazily "so other calls don't pay for it", but `pathlib` already loads it on 3.12
-    (`'urllib.parse' in sys.modules` after importing the adapter). Harmless.
-  - `test_installed_hook_import_does_not_load_typing` covers only `claude_code`; `opencode` doesn't load `typing`
-    (checked by hand), but no test pins it.
-  - The plan's last red-test-fix row says the tests were fixed "when the fix went green", but `438a274..698250d`
-    changes only the fixture's `fill_form` entry: the fixes were in the red commit already. Wording only.
+- **[LOW] `lib/sdlc_engine/adapters/opencode.py:140-141` (`_inside`): a `workdir` inside the repo's path but in a
+  nested git repository is judged with the gates off (R5-1).**
+  - `_inside` compares paths only, while the gate guard finds the project from the command's directory
+    (`machine.project_root`, `git rev-parse --show-toplevel`). In a nested repository (a submodule, a vendored
+    checkout, or one the agent makes) that top has no `.aiops/`, so only the safety checks run.
+  - Exploit (probe 3, `init`, locked): `shell {"command": "git init nested"}` → exit 0 (as on main: `git init` isn't
+    a gated write); then `{"command": "rm -rf ../.aiops", "workdir": "nested"}`, `echo x > ../src/app.py` and
+    `echo x > ../.aiops/config.json` with that workdir → exit 0. The same command as `cd nested && rm -rf ../.aiops`
+    with no workdir → G-ART-05.
+  - Parity: Claude Code's chain on main allows the same with its Bash cwd in `nested` (probe 4: exit 0 for both),
+    which a persisted `cd nested` gives it, and Codex's `workdir` (`codex.py:313-316`) has no check at all. So not
+    laxer than main; CI's audit is the guarantee.
+  - → Fix: in `_inside`, also refuse when `codex._root(cwd)` (the workdir's top) isn't the session root, or judge the
+    gate with the session root; add the nested-repo case to `test_workdir_outside_an_initialized_repo`. Else list it
+    under "Left open by 0040" and qualify `architecture.md:740` / `README.md:240` ("outside the repo, or in a nested
+    repository inside it, judged with the gates off").
+- **[NIT] `opencode.py:19`: the comment "pathlib loads it already: no cost for the hooks" holds on 3.9–3.12, not on
+  3.14 (R5-2).** `/usr/bin/python3` here is 3.14.6, the launcher's first choice; there `pathlib` doesn't import
+  `urllib.parse`, and the module-top import costs about 4–7 ms per tool call (`-X importtime`: `urllib.parse` 4.2–6.7
+  ms cumulative, with `ipaddress`). The plan's R4-5 row says "on 3.9 too" only. → Fix: reword the comment and row, or
+  keep the import lazy in `_browser_files`/`_browser_names`.
+- **[NIT] `tests/test_opencode_adapter.py:796`: `Round5`'s docstring still says "every local path reaches the guards
+  absolute" (R5-3)**, the first R4-1 wording; the code and the R4-1 row narrow it. → Fix: reword.
 - **Checked and fine:**
-  - `normpath` agrees with node's `path.resolve` on the forms tried (`//etc`, excess `..`, `~x/..`); the `workdir`'s
-    `realpath(normpath(…))` equals OpenCode's lexical `target.absolute` followed by the kernel's chdir.
-  - `*/.opencode` and `*/.opencode/*` keep the list usable (no G-FAIL-06) and only add blocks.
-  - Browser names: table = `rpc.ts` `Operations` exactly; MCP names unchanged.
-  - Writes into `.opencode/` inside an initialized repo are judged by the gates, not by the toolchain list.
+  - `_home`'s rewrite rule against node's `path.resolve` (lexical) followed by the kernel (physical): see the R4-1
+    row. Off Windows, `FSUtil.windowsPath` returns its input, so `\` is a literal name character on both sides.
+  - `workdir`: `realpath(normpath(join(cwd, …)))` is OpenCode's lexical `target.absolute` then the chdir; a relative
+    workdir joins the call's cwd (the line was unchanged this round).
+  - The browser path is resolved from `ctx.location.directory` (`tools.ts:110`), the session directory the payload
+    carries as `cwd`.
 
 ## Plan conformance
-- `bin/sdlc status 0040`: gates open, 12/12 Steps, 34 Deviation-log rows (12 for S4–S12, 7 round 1, 8 round 2,
-  7 round 3).
-- The round-3 rows match the diff for R3-2, R3-3, R3-4 and R3-5. To correct: R3-1's row claims "any other `~name…`"
-  is placed under the cwd, which `./~name` isn't (R4-1); R3-6's row has the inverted wording (R4-4); the last row's
-  "found when the fix went green" (R4-5).
-- Nothing out of scope: `adapters/opencode.py`, the two toolchain lists, the fixture, three test files, README,
-  CHANGELOG, architecture and the plan's Deviation log.
+- 39 Deviation-log rows (12 for S4–S12, 7 round 1, 8 round 2, 7 round 3, 5 round 4), each checked against the diff.
+- R4-1's row logs the deviation from "every path absolute" with a reason that holds (corpus parity of messages and
+  one rule order) and no path I could find where the narrowed rule misjudges.
+- R4-2's row says the relative-workdir regression test "passed before this round too": confirmed (it passes on
+  `094dac9`'s tree, and the join line is unchanged by `fe4932b`). It pins behavior; it isn't a red test, and the row
+  says so.
+- R4-5's row: "on 3.9 too" is true, but the no-cost claim fails on 3.14 (R5-2).
+- Nothing out of scope: `adapters/opencode.py`, two test files, README, CHANGELOG, architecture and the plan's
+  Deviation log.
 
 ## Test-first evidence
-- Red commit `438a274` (3 test files) precedes `698250d`. Reproduced on its tree (`git archive`):
-  `test_opencode_adapter.Round4 test_opencode_protection test_opencode_plugin` → 26 tests, `FAILED (failures=25,
-  errors=1)`, matching the reported 26. `438a274..698250d` changes no test, only the fixture's new row.
-- At `698250d` on python3.12: `test_opencode_adapter test_opencode_protection test_opencode_plugin test_canonical
-  test_projections` → 216 tests, OK.
-- Not repeated: the full suite (implementer: 1,480 tests, only the 8 accepted `PackageBuild` failures) and
-  `bin/sdlc validate --all --ci --base main` (implementer: 39 intents, 0 errors). `bin/sdlc validate 0040` is run on
-  this record.
-- `Toolchain.GLOBS` moving from six folder lines to `*/.opencode` + `*/.opencode/*` is a superset (every old path
-  still matches), so the test isn't weaker. The idle group check went from a text match to a run: stronger.
-- Missing tests: `./~name/…` paths (R4-1), a `workdir` outside the repo (R4-2), backslash browser paths (R4-3).
+- Red commit `094dac9` precedes `fe4932b`. Reproduced on its tree (`git archive`): `test_opencode_adapter.Round5` →
+  4 tests, `FAILED (failures=18)` (5 browser, 8 path, 5 workdir), matching the reported 18.
+  `test_import_loads_no_typing` passed on red too (the adapter loaded no `typing` before; it pins that).
+- `094dac9..fe4932b` changes tests only by adding the relative-workdir assertion (5 lines); no test was weakened.
+- At `fe4932b` on python3.12: `test_opencode_adapter test_opencode_launcher test_opencode_plugin
+  test_opencode_protection test_projection_integration test_conformance` → 137 tests, OK (183 s).
+- Not repeated: the full suite (implementer: 1,484 tests, only the 8 accepted `PackageBuild` failures).
+- Missing test: a nested repository as `workdir` (R5-1).
 
 ## Score
 | Dimension | Weight | Score | Notes |
 |---|---|---|---|
-| Spec conformance | 40 | 32 | AC-2 to AC-5 met. AC-1 not met: `./~name` paths (R4-1), `workdir` outside the repo (R4-2), browser backslashes (R4-3) |
-| Security | 25 | 16 | R3-2, R3-5, R3-6 closed; R3-1 and R3-3 mostly closed. One HIGH (R4-1, R3-1's own named spelling), one MEDIUM (R4-2, parity with Codex on main but undocumented), one LOW |
-| Test quality & test-first | 20 | 17 | Red (26) then green, reproduced; idle group now a real run. The new tests cover the reported spellings only |
-| Plan conformance | 10 | 8 | 34 rows; R3-1 and R3-6 rows inaccurate (R4-4) |
-| Maintainability | 5 | 5 | Small, commented fixes; `_browser_files` mirrors `files.ts` closely |
-| **Total** | 100 | 78 | CHANGES_REQUESTED: below 80, AC-1 not met, one HIGH |
+| Spec conformance | 40 | 37 | AC-1 to AC-5 met; R5-1's residual matches main for Claude Code and Codex |
+| Security | 25 | 21 | R4-1 (HIGH), R4-2 (MEDIUM), R4-3 closed and probed; one LOW left (R5-1, parity with main, undocumented) |
+| Test quality & test-first | 20 | 18 | Red (18) then green, reproduced; tests cover each named spelling for write and patch. No nested-repo case |
+| Plan conformance | 10 | 9 | 39 accurate rows, the deviation from the request logged with its reason; R4-5 row's cost claim (R5-2) |
+| Maintainability | 5 | 5 | Small, commented changes; `_home` states its rule |
+| **Total** | 100 | 90 | PASS: no BLOCKER, every AC met, ≥ 80 |
