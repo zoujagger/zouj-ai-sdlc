@@ -87,8 +87,8 @@ All commands: [COMMANDS-QUICK-REF.md](COMMANDS-QUICK-REF.md). Stuck? [TROUBLESHO
 `sdlc feedback`.
 
 ## Quick start
-Requirements: `git`, `make`, `python3` ≥ 3.9 (stdlib only), Claude Code ≥ 2.1. For Codex's hooks, also the engine
-where the launcher finds it ([Codex hooks](#codex-hooks)).
+Requirements: `git`, `make`, `python3` ≥ 3.9 (stdlib only), Claude Code ≥ 2.1. For Codex's hooks and the OpenCode
+plugin, also the engine where the launcher finds it ([Codex hooks](#codex-hooks), [OpenCode plugin](#opencode-plugin)).
 
 Install the plugin once (A or B), then configure each repo that should use it.
 
@@ -166,18 +166,20 @@ Changing a profile later is a run in your own terminal: `sdlc setup --profile so
 Use `sdlc bind <harness> [--dry-run]` or `sdlc unbind <harness>` for `claude`, `codex`, `gemini`, or `opencode`.
 Claude, Codex, and OpenCode guidance is written to `AGENTS.md`; Gemini guidance is written to `GEMINI.md`. Bind is
 repeatable, and `--dry-run` previews changes without writing. Unbind removes only the selected managed guidance.
-Claude has native synchronous blocking when its plugin hooks are installed and enabled. Codex blocks through the hooks
-`bind codex` installs in a repo with `.aiops/`, once the project is trusted and the hooks are reviewed
-([Codex hooks](#codex-hooks)). The guidance itself, and all of Gemini's and OpenCode's, is advisory; it does not block
-tool execution.
+The engine has native support for `claude`, `codex` and `opencode`: Claude has native synchronous blocking when its
+plugin hooks are installed and enabled. Codex blocks through the hooks `bind codex` installs in a repo with `.aiops/`,
+once the project is trusted and the hooks are reviewed ([Codex hooks](#codex-hooks)), and OpenCode through the plugin
+`bind opencode` installs there ([OpenCode plugin](#opencode-plugin)). The guidance itself, and all of Gemini's, is
+advisory; it does not block tool execution. Google Antigravity CLI is planned for intent 0041.
 
-In a repo with `.aiops/`, bind also copies the engine's skills (and, for Claude, its agents) into the harness's own
-folders, as plain files named `sdlc-<id>` and recorded in `.aiops/install-state.json`:
+In a repo with `.aiops/`, bind also copies the engine's skills (and, for Claude and OpenCode, its agents) into the
+harness's own folders, as plain files named `sdlc-<id>` and recorded in `.aiops/install-state.json`:
 
 | Harness | Skills | Agents | Templates they reference |
 |---|---|---|---|
 | `claude` | `.claude/skills/sdlc-<id>/SKILL.md`, invoked as `/sdlc-<id>` | `.claude/agents/sdlc-<id>.md` | `.claude/sdlc-assets/` |
 | `codex`, `gemini`, `opencode` (shared) | `.agents/skills/sdlc-<id>/SKILL.md` | none | `.agents/sdlc-assets/` |
+| `opencode` | none (the shared `.agents/` skills) | `.opencode/agents/sdlc-<id>.md` | `.opencode/sdlc-assets/` |
 
 Gemini CLI reads `.agents/skills/` itself. The skills name `AGENTS.md` as the guidance file; the `GEMINI.md` region
 bind writes says that, for Gemini CLI, this means `GEMINI.md`.
@@ -218,6 +220,35 @@ In a repo with `.aiops/`, `bind codex` also installs the guards for Codex:
   are what hold.
 - **Unbind before downgrading.** An engine older than 0039 can't read the hook entries in install-state, so it
   refuses `unbind codex`: run `sdlc unbind codex` before you move to an older release.
+
+#### OpenCode plugin
+In a repo with `.aiops/`, `bind opencode` also installs the guards for OpenCode, written for OpenCode v2.6.6's plugin
+API (the source at that tag is what the adapter was checked against):
+- **`.opencode/plugins/sdlc-zouj.ts`** is a local plugin with no npm dependency (its one import is
+  `node:child_process`). Its `tool.execute.before` hook sends every tool call, Code Mode's inner calls included, to
+  the launcher and refuses the call unless the engine allows it (the same rules as Claude Code's guards and gate
+  guard; `adapters/opencode.py`). A launcher that fails, is missing, is killed or takes over 25 s refuses the call
+  (`G-FAIL-04`). Shell, `edit`, `write`, `patch`, `read`, `grep` and `glob` are judged, an MCP tool goes through the
+  deploy guard, OpenCode's tools that read or ask nothing risky are allowed, and the tools the engine can't follow
+  (`cd`, moving a session, creating worktrees, copying to other machines) are refused. An `edit` is judged only when
+  its `oldString` is in the file verbatim; OpenCode's looser matches are refused.
+- **`.opencode/sdlc-hook.sh`** is the launcher, run as Codex's is: `/usr/bin/python3 -I` (else `python3`) on the
+  engine in `$ZOUJ_SDLC_LIB`, else on the one installed for that interpreter, never the working tree's `lib/`.
+- **`.opencode/agents/sdlc-<id>.md`** are the engine's 12 role contracts as OpenCode agents, whose `permissions` keep
+  each contract's scope: a read-only reviewer can't edit and runs only its listed commands.
+- **The idle check.** When a session goes idle the plugin runs `make check` and can only warn, in OpenCode's log; it
+  never stops a turn.
+- **No approvals.** Approvals typed in OpenCode are not accepted, and `sdlc approve`, `close` and `unlock` refuse under
+  `OPENCODE=1` (set by OpenCode's shell tool): run them in your own terminal. `OPENCODE=1` is a deterrent only, since a
+  script can unset it; CI's approval audit is the hard guarantee.
+- **Yours to change.** The plugin, the launcher, the `sdlc-` agents, both plugin folders and every `opencode.json` or
+  `opencode.jsonc` are human-owned (`defaults/protected-paths`): run by the agent, `bind opencode` writes the skills
+  and prints your terminal command for the rest. Bind never writes `opencode.json`, your own plugins or your own agents.
+- **Limits.** OpenCode loads project plugins with no review step, and a plugin it can't load it skips, with the guards
+  then off: check OpenCode's log after each start and upgrade. A plugin you add that loads before ours, or an OpenCode
+  release after v2.6.6 that changes the plugin API, is outside what the engine checks. `webfetch` and `websearch` are
+  not guarded, and neither are commands you run in your own shell. The adapter is tested against fixtures read from
+  OpenCode's source; no live OpenCode CLI runs in CI.
 
 **Just looking?** Try it in a throwaway repo:
 `mkdir /tmp/sdlc-try && cd /tmp/sdlc-try && git init -q && git commit -q --allow-empty -m init`, start `claude` there

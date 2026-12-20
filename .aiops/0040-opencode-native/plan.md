@@ -225,7 +225,7 @@ Existing code reused, none of it rewritten:
     writing (bytes and mtime); an edited plugin or agent is kept and reported `modified`; `repair` restores a deleted
     launcher; unrecorded content at the plugin path is refused.
   - Covers: AC-3
-- [ ] **S11**: Docs (R-14, AC-5).
+- [x] **S11**: Docs (R-14, AC-5).
   - **`README.md`:** the bind section names native support for `claude`, `codex` and `opencode`; an "OpenCode plugin"
     subsection beside "Codex hooks" (what `bind opencode` writes, R-14's notes, idle warnings in OpenCode's log,
     approvals not accepted, the pinned version); Google Antigravity CLI planned for 0041; the projection table gains
@@ -289,3 +289,5 @@ Existing code reused, none of it rewritten:
 | 2026-12-20 | S9 | Counts: of the 911 entries, 894 replay through OpenCode (828 decided identically, 33 listed differences, all blocks: 11 non-JSON texts and 3 mistyped fields refused by both with each adapter's own G-FAIL-02 message, 8 MCP names spelled `<server>_<tool>`, 7 calls with no tool input and 4 with a non-object input that the adapter refuses as unreadable), and 17 can't be made (`MultiEdit`, `NotebookEdit`, payloads naming no tool, Claude-only fields, guard-deploy-only entries) | Recorded as S9 asks | this commit |
 | 2026-12-20 | S9 | `adapters/opencode.py`'s `_judge_edit` runs the guards before the verbatim match, so a refused edit carries the guard's rule (G-LOCK-01, G-FILE-04, G-SEC-04) instead of G-FAIL-05's "re-read and retry"; `Edit.test_unpredictable_edits_refused` moves to a fixture without `.aiops/` | Corpus entries tests-007 and tests-021 showed the misleading procedure; both orders refuse the call | this commit |
 | 2026-12-20 | S10 | The round-trip tests passed when first run, so there was no red commit; a mutant (the plugin's path set to the user's `.opencode/plugins/mine.ts`) fails all 24 orders | S7 and S8 had built what they check; the mutant shows the tests can fail | this commit |
+| 2026-12-20 | S11 | `tests/test_core.py`'s `Hygiene.ALLOWED_SKIPS` gains the node skip from S6 (a host condition; under `CI` the tests fail instead) | S6 added a skip this hygiene test refuses unless listed; found when S11 ran the doc-reading modules | this commit |
+| 2026-12-20 | S11 | The README keeps "Claude Code is its first native adapter, and the only one today" in its opening and positioning lines; Codex and OpenCode are named natively in the bind section, Requirements and the OpenCode plugin section | `test_cli.Docs.test_governance_engine_positioning` pins that wording in the README, both plugin manifests and CLAUDE.md (0024); changing it means editing the manifests and the human-owned CLAUDE.md, outside this plan | this commit |

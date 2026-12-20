@@ -17,6 +17,11 @@ Codex session (0039: `sdlc bind codex` in a repo with .aiops/; a trusted project
  ├─ UserPromptSubmit ─────▶ .codex/sdlc-hook.sh† user-prompt-submit → "Plan Approved NNNN" ⇒ approvals.approve()
  └─ Stop ─────────────────▶ .codex/sdlc-hook.sh† stop → stop-verify (make check)
 
+OpenCode session (0040: `sdlc bind opencode` in a repo with .aiops/; OpenCode v2.6.6 loads .opencode/plugins/)
+ ├─ tool.execute.before ──▶ .opencode/plugins/sdlc-zouj.ts‡ → .opencode/sdlc-hook.sh‡ tool → adapters/opencode.py
+ │                            → the chains above (a thrown error refuses the call)
+ └─ experimental.idle ────▶ .opencode/sdlc-hook.sh‡ idle → stop-verify (make check), a warning in OpenCode's log
+
 lib/sdlc_engine/
   artifacts.py   front matter, sections, checkboxes, approval hash (stdlib only)
   machine.py     project root, config, active intent, gate(), evaluate() → Status, lock()
@@ -58,8 +63,10 @@ lib/sdlc_engine/
                  Decision into its current exit 0/2 response; codex.py (0039) turns a Codex hook payload into the
                  payloads Claude Code would send and runs the same chains, first block wins (shell and exec_command
                  as Bash; each apply_patch operation as a Write or an `rm`, read by codex_patch.py; MCP through
-                 guard-deploy; the typed approval; stop-verify); other harnesses need their own adapter and declared
-                 enforcement capabilities
+                 guard-deploy; the typed approval; stop-verify); opencode.py (0040) does the same for an OpenCode
+                 tool call (shell, edit, write, patch, read, grep, glob; any other name an MCP tool through
+                 guard-deploy; a fixed table allows or refuses OpenCode's own tools), with no approvals; other
+                 harnesses need their own adapter and declared enforcement capabilities
   forges/        one per forge (0029): github.py GitHubForge, the ForgeAdapter the team audit reads reviews through
                  (stdlib urllib, https only, bounded, fails closed); gitlab.py GitLabForge (0030), merge request
                  approvals with each approval's head derived from the versions; `forges.select` picks one
@@ -73,6 +80,10 @@ lib/sdlc_engine/
   sdlc_engine.adapters.codex with /usr/bin/python3 -I (else python3), from $ZOUJ_SDLC_LIB or the installed package,
   never the working tree's lib/, and passes 0 or 2 through; any other status or a signal blocks a guard call
   (G-FAIL-04/05), while the prompt and stop hooks only warn.
+‡ the OpenCode plugin and launcher (0040), which `bind opencode` writes: the plugin is plain JavaScript with one
+  import (`node:child_process`) that spawns the launcher per call, with 25 s to answer, and refuses the call on any
+  outcome but exit 0 (an exit 2 passes the engine's `BLOCKED` text on; anything else is G-FAIL-04). The launcher is
+  the Codex one's twin, running sdlc_engine.adapters.opencode; `idle` never blocks.
 ```
 
 ## The governance core (ports and adapters)
@@ -112,6 +123,15 @@ flowchart LR
   Write plus an `rm` of the source, and a Delete as an `rm`. `tests/test_conformance.py` replays the 911-decision
   corpus through both adapters: 758 calls Codex can make, 726 decided identically, 32 listed differences (all blocks)
   and 153 calls Codex can't make, each with its reason.
+- **The OpenCode adapter** (0040). `adapters/opencode.py` conforms to `HarnessAdapter` and declares only `tool`
+  `blocking`. It adds no rule either and reuses the Codex adapter's helpers: `shell` (with its `workdir`) is judged as
+  Bash, `write` as a Write, `patch` with Codex's patch reader (OpenCode's grammar is the same), `read`/`grep`/`glob` by
+  guard-read, and `edit` as an Edit by the guards, then only when its `oldString` is in the file verbatim (once, or
+  with `replaceAll`): OpenCode's looser matches are refused (`G-FAIL-05`). `tests/fixtures/opencode-tools.json` lists
+  OpenCode v2.6.6's 52 built-in tool names, each judged, allowed or refused, with the source line it was read from;
+  any other name is an MCP tool. The corpus replays through it too: 894 calls OpenCode can make, 828 decided
+  identically, 33 listed differences (all blocks) and 17 calls it can't make. The idle event runs stop-verify and only
+  warns; there is no approval route, and the CLI's human gates refuse under `OPENCODE=1`.
 - **Fail closed at every layer.** A rule's list or path failure is `G-FAIL-06`/`G-FAIL-05`, anything a rule raises is
   `G-FAIL-05`, bad hook JSON is `G-FAIL-02`, and the shell adapter blocks on every status but 0 and 2 (`G-FAIL-04`)
   and on TERM, INT and HUP (`G-FAIL-05`). An exit 2 from python itself (its own usage error, say) passes through
@@ -254,6 +274,8 @@ flowchart LR
 | A review becomes stale | `commit:` plus a diff check outside `.aiops/` | none |
 | The agent turns Codex's guards off (0039) | `.codex/hooks.json`, `.codex/sdlc-hook.sh` and, since round 1 (R1-7), `.codex/config.toml` (where `[features] hooks = false` turns hooks off) are in `defaults/protected-paths` and `cli.HUMAN_OWNED_RE`: Edit/Write, `apply_patch` and shell writes to them are refused, the agent's `bind codex` leaves the hook files to the human and its `unbind codex` is refused. The adapter refuses a command that names `core.worktree` or builds a git config key around it (line continuations joined), which would move the top level the hooks find their launcher in (R1-4, R2-2, R3-1), and the PreToolUse and UserPromptSubmit hook commands block while `git config --get core.worktree` returns a value, however it was set (R3-2; "Left open by 0039"), and the engine's own import directory, when it isn't project code, is a toolchain path for every call (G-TOOL-04, R1-9). Codex pins its trust to each hook's hash, so a changed hook is skipped until the human reviews it in `/hooks` | the user's `~/.codex/config.toml` and `$CODEX_HOME/hooks.json` aren't protected (outside the repo); a hook Codex skips until reviewed doesn't run: CI's audit is the guarantee |
 | A phrase typed into a Codex session the agent starts, or a script it writes (0039) | none locally: Codex sets no marker like `CLAUDECODE` that the engine could read, and `/zouj-ai-sdlc:setup` isn't accepted there | `codex exec "Plan Approved 0001"` reaches the prompt hook as a prompt, and a script the agent writes (an `apply_patch` Add, then `sh <script>`) can run `sdlc approve`, which the CLI refuses only under Claude Code's markers (round 1, R1-8): under `solo` either makes a well-formed approval commit ([Known gaps](#known-gaps-intent-0006)). Under `team` the role member's review is the control |
+| The agent turns OpenCode's guards off (0040) | the plugin, the launcher, `.opencode/plugins/`, `.opencode/plugin/` (OpenCode loads both, `plugin/` first, and the first plugin of an id wins), the `sdlc-` agents and the four `opencode.json`/`opencode.jsonc` locations are in `defaults/protected-paths` and `cli.HUMAN_OWNED_RE`: Edit/Write, `patch` and shell writes to them are refused, and the agent's `bind opencode` leaves them to the human | OpenCode loads a project plugin with no review step and skips one it can't load (logged, then the guards are off); a plugin the human adds that loads first, or a user-level plugin or config outside the repo, isn't seen; CI's audit is the guarantee |
+| A phrase typed into OpenCode, or the agent's `sdlc approve` there (0040) | no approval route: the adapter has no prompt hook, and `sdlc approve`, `close` and `unlock` refuse under `OPENCODE=1`, which OpenCode's shell tool sets | `OPENCODE=1` is a deterrent: a script the agent writes can unset it and approve under `solo`; under `team` the role member's review is the control |
 | Codex fails open where the engine can't see (0039) | the launcher maps every failure of a guard call to exit 2, the adapter blocks every payload, tool or patch it can't read, and every call ends within 25 s (at most 1,000 patch operations, the deadline read before each judgment and in each hunk seek; round 1, R1-5), well before Codex's 60 s hook timeout; the hook matcher names every tool the adapter judges | what Codex does with a hook that times out or crashes isn't documented in a form the fixtures can prove; `write_stdin` to a shell `exec_command` started runs commands no hook sees (Codex doesn't re-run PreToolUse for it; R1-6); Codex's own read tools (`read_file`, `grep_files`, `list_dir`, if a build offers them) and hosted tools (web search, image generation) are outside the matcher, so the secret-read guard never sees them (R1-10); a missing `/usr/bin/python3` falls back to the first `python3` on PATH, as the Claude plugin's guards do |
 
 The local guards are a **deterrent**. The hard guarantee is the CI audit and, under `team`, the role member's pull
@@ -686,6 +708,18 @@ in the "Git commands" entry and the entries below it.
     downgrading.
   - The hunk matcher follows Codex's documented seek order; where Codex would apply a hunk the adapter can't, the call
     is refused, never let through.
+- **Left open by 0040** (for a later intent), in the OpenCode adapter and plugin:
+  - `edit` calls whose `oldString` OpenCode would match loosely (trailing spaces, typographic quotes; v2.6.6's
+    `edit.ts:43-97`) are refused rather than judged; the agent retries with the file's exact text.
+  - `cd` (under OpenCode's machines flag), moving a session, creating or removing worktrees and copying to other
+    machines are refused: the adapter can't follow the directory they change.
+  - `webfetch` and `websearch` are allowed unguarded, as Claude Code's WebFetch is; commands the human runs in their
+    own shell reach no hook.
+  - A plugin the human installs that loads before ours (`.opencode/plugin/` sorts first, user-level plugins), a
+    plugin OpenCode fails to load (skipped, logged), and OpenCode releases after v2.6.6 that change the plugin API:
+    the engine can't check them, so `bind`, `upgrade` and `repair` say to read OpenCode's log.
+  - The adapter is tested with fixtures read from OpenCode's source at v2.6.6 and a fake plugin context under node;
+    no live OpenCode CLI runs in CI.
 - **Left open by 0035** (for a later intent), in the projection engine, none of them a write the ledger checks allow:
   - `sdlc bind` builds install-state from the scaffold (as `repair` and `upgrade` do) when `.aiops/` exists without
     it, and says nothing about it; the new file shows in the diff, with an `"adopted": true` marker that stays.

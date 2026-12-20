@@ -6,6 +6,23 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 ## [Unreleased]
 
 ### Added
+- **0040 — Native OpenCode support: a plugin, its launcher and agents.** In a repo with `.aiops/`, `bind opencode`
+  also writes `.opencode/plugins/sdlc-zouj.ts` (a local plugin, written for OpenCode v2.6.6, no npm dependency),
+  `.opencode/sdlc-hook.sh` (its launcher) and the 12 role contracts as `.opencode/agents/sdlc-<id>.md`:
+  - The plugin's `tool.execute.before` hook sends every tool call (Code Mode's inner calls included) to
+    `adapters/opencode.py`, which judges shell, `edit`, `write`, `patch`, `read`, `grep` and `glob` with the same rules
+    as Claude Code's guards and gate guard, sends any other name to the deploy guard as an MCP tool, and refuses the
+    tools it can't follow (`cd`, session moves, worktrees, machine copies). A launcher that fails, is missing, is
+    killed or takes over 25 s refuses the call. The 911-decision corpus runs through it too: 828 of the 894 calls
+    OpenCode can make are decided identically, and the 33 others are blocks, listed with their reasons.
+  - The agents' `permissions` keep each contract's scope: read-only contracts can't edit, writers can't run commands
+    beyond their list.
+  - The idle event runs `make check` and only warns, in OpenCode's log. There is no approval route in OpenCode, and
+    `sdlc approve`, `close` and `unlock` refuse under `OPENCODE=1`.
+  - The plugin, the launcher, both plugin folders, the `sdlc-` agents and every `opencode.json`/`opencode.jsonc` are
+    protected and human-owned; bind never writes `opencode.json` or the user's own plugins and agents.
+  - Limits: OpenCode loads project plugins without review and skips one it can't load; `webfetch`/`websearch` aren't
+    guarded; no live OpenCode CLI runs in CI.
 - **0039 — Native Codex support: hooks and the approval prompt.** In a repo with `.aiops/`, `bind codex` also writes
   `.codex/sdlc-hook.sh` (a launcher) and three matcher groups in `.codex/hooks.json`, beside any of your own:
   - `PreToolUse` judges shell, `exec_command`, `apply_patch` and MCP calls with the same rules as Claude Code's guards

@@ -25,7 +25,14 @@ binding. The supported ids are `claude`, `codex`, `gemini`, and `opencode`: Clau
 prints a preview without writing. Claude tool blocking comes from native hooks only when installed and enabled.
 Codex, Gemini, and OpenCode bindings provide advisory guidance, which never synchronously blocks tool execution; in
 a repo with `.aiops/`, `bind codex` also installs Codex hooks that block once the project is trusted and they are
-reviewed in `/hooks` (README, "Codex hooks").
+reviewed in `/hooks` (README, "Codex hooks"), and `bind opencode` installs the OpenCode plugin
+(`.opencode/plugins/sdlc-zouj.ts`, its launcher and the `sdlc-` agents; README, "OpenCode plugin"). That is native
+support for `claude`, `codex` and `opencode`; Google Antigravity CLI is planned for intent 0041.
+
+The OpenCode plugin is written for OpenCode v2.6.6. Its launcher, like Codex's, runs the engine in `$ZOUJ_SDLC_LIB` or
+the one installed for `/usr/bin/python3` (the package above), never the working tree's. Its limits: OpenCode skips a
+plugin it can't load, so check its log; approvals aren't accepted there (`sdlc approve` refuses under `OPENCODE=1`);
+the idle check runs `make check` and can only warn; and no live OpenCode CLI runs in CI.
 
 > **Official sources only:** the repository `github.com/zoujagger/zouj-ai-sdlc` and the marketplace/plugin id
 > `zouj-ai-sdlc@zouj`. Copies elsewhere aren't reviewed.
