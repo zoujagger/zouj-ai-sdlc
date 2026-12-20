@@ -238,6 +238,26 @@ def _tool_main():
     return 0, ""
 
 
+def _idle_main():
+    """(stdout text) of idle: stop-verify as Claude Code's Stop hook runs it (`make check`, the /fix lock release), from
+    the project root found from the payload's cwd. It never blocks: a failure, a crash or an unreadable payload is
+    reported in the text, and the plugin logs it (R-5, R-8)."""
+    try:
+        data = codex._parse(codex._read())
+        if data.get("v") != VERSION or data.get("event") != "idle":
+            raise PayloadError("not an idle event of the v1 payload")
+        cwd = _string(data, "cwd")
+        if not os.path.isabs(cwd) or not os.path.isdir(cwd):
+            raise PayloadError(f"cwd {cwd!r} is not an existing absolute directory")
+        os.chdir(codex._root(cwd))
+        status, message = cc._inner("stop-verify", os.environ)
+    except Exception as e:  # noqa: BLE001 - an idle check that can't run is reported, never a block
+        return f"sdlc idle check: not run ({type(e).__name__}: {e})\n"
+    if status == 0:
+        return "sdlc idle check: PASS\n"
+    return "sdlc idle check: FAILED\n" + (message if message.endswith("\n") else message + "\n")
+
+
 def to_call(name, data, raw, env):
     """The core ToolCall guard `name` judges for an OpenCode `shell` call (the HarnessAdapter contract): the
     Claude-shaped `Bash` payload, with the project root as CLAUDE_PROJECT_DIR."""
@@ -253,6 +273,10 @@ def to_call(name, data, raw, env):
 
 def main(argv):
     event = argv[0] if argv else ""
+    if event == "idle":
+        sys.stdout.write(_idle_main())
+        sys.stdout.flush()
+        return 0
     if event == "tool":
         from . import blocking_capable
 

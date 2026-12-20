@@ -158,7 +158,7 @@ Existing code reused, none of it rewritten:
     malformed), `::CodeMode`, `::Refused` (`cd`), `::Aliases`.
   - Mutant: accept a trailing-whitespace match → the looser-match case passes.
   - Covers: AC-1
-- [ ] **S5**: Idle, and no approvals (R-5, R-7).
+- [x] **S5**: Idle, and no approvals (R-5, R-7).
   - **`idle`:** runs stop-verify through `claude_code`'s wrapper (`make check`, the `/fix` lock release) and always
     exits 0, printing `sdlc idle check: PASS` or the failure's summary on stdout. A crash prints the error and exits 0.
   - Files: `lib/sdlc_engine/adapters/opencode.py`, `tests/test_opencode_adapter.py` (modify)
