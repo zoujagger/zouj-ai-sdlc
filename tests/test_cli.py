@@ -1568,19 +1568,30 @@ class Docs(unittest.TestCase):
         ]
         self.assertEqual(found, [], found)
 
+    POSITIONING = ("a deterministic, local-first, fail-closed ai sdlc governance engine with native adapters for "
+                   "claude code, codex cli and opencode, and a standalone cli")
+    STALE = ("the only one today", "only adapter today", "signed-approval", "planned for intent 0041")
+
     def test_governance_engine_positioning(self):
-        """0024 AC-1/AC-2 (replacing 0019's check of the old identity): the project is stated as a deterministic AI SDLC
-        governance engine with Claude Code as its first native adapter, the only one today, in both manifests,
-        CLAUDE.md and the README, with no overclaiming; the README presents the four main features, each linked,
-        before the setup routes; the engineering practices keep their reference section (0019)."""
-        phrase, first, only = "deterministic ai sdlc governance engine", "first native adapter", "the only one today"
+        """0041 R-5..R-7 (AC-2), replacing 0024's "first native adapter, the only one today": the README, CLAUDE.md,
+        both plugin.json copies and marketplace.json state the accepted phrase, pyproject.toml's description holds it
+        without the article, none of them says a stale phrase (R-6), and 0024's checks stay: no overclaiming, the four
+        main features, each linked, before the setup routes; the engineering practices keep their section (0019)."""
         manifest = json.loads(self.text(".claude-plugin/plugin.json"))["description"]
         market = json.loads(self.text(".claude-plugin/marketplace.json"))["plugins"][0]["description"]
         readme, claude = self.text("README.md"), self.text("CLAUDE.md")
+        self.assertEqual(self.text("lib/sdlc_engine/resources/.claude-plugin/plugin.json"),
+                         self.text(".claude-plugin/plugin.json"))
+        pyproject = re.search(r'(?m)^description = "([^"]*)"', self.text("pyproject.toml")).group(1)
+        self.assertIn(self.POSITIONING[2:], " ".join(pyproject.lower().split()))
+        self.assertIn("keywords", self.text("pyproject.toml"))
         for name, text in (("plugin.json", manifest), ("marketplace.json", market), ("CLAUDE.md", claude),
-                           ("README.md", readme)):  # fmt: skip
-            for piece in (phrase, first, only):
-                self.assertIn(piece, " ".join(text.lower().split()), f"{name}: {piece}")
+                           ("README.md", readme), ("pyproject.toml", pyproject)):  # fmt: skip
+            flat = " ".join(text.lower().split())
+            if name != "pyproject.toml":
+                self.assertIn(self.POSITIONING, flat, name)
+            for stale in self.STALE:
+                self.assertNotIn(stale, flat, f"{name}: {stale}")
         for text in (manifest, market):
             for word in ("orchestration", "guarantee", "sandbox", "zero-dependency"):
                 self.assertNotIn(word, text.lower(), word)
@@ -1595,7 +1606,8 @@ class Docs(unittest.TestCase):
         self.assertEqual(len(bullets), 4, "four main features")
         for b in bullets:
             self.assertRegex(b, r"\]\([^)]+\)", f"each feature links its reference: {b[:60]}")
-        for piece in ("core.decide", "ToolCall", "Decision", "adapters/claude_code.py", "G-TEST-02", "G-FAIL-",
+        for piece in ("core.decide", "ToolCall", "Decision", "adapters/claude_code.py", "adapters/codex.py",
+                      "adapters/opencode.py", "G-TEST-02", "G-FAIL-",
                       "docs/architecture.md#the-governance-core-ports-and-adapters", "docs/state-machine.md",
                       "docs/enforcement.md", "intent → spec → plan → implement → review"):  # fmt: skip
             self.assertIn(piece, top, piece)
