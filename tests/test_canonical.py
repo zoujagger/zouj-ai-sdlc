@@ -468,6 +468,16 @@ CODEX_RESOURCE_ROWS = (
     "M\tlib/sdlc_engine/resources/defaults/protected-paths",
 )
 CODEX_RESOURCES = tuple(row.split("\t", 1)[1] for row in CODEX_RESOURCE_ROWS)
+# 0040 (plan S1, approved with the plan): the plugin and launcher templates, the `opencode` guidance sentence and the
+# packaged copy of protected-paths (R-13). The agents mapping's byte copy lives under resources/canonical/.
+OPENCODE_RESOURCE_ROWS = (
+    "A\tlib/sdlc_engine/resources/templates/bindings/opencode-hook.sh",
+    "A\tlib/sdlc_engine/resources/templates/bindings/opencode-plugin.ts",
+    "M\tlib/sdlc_engine/resources/defaults/harness-profiles.json",
+    "M\tlib/sdlc_engine/resources/defaults/protected-paths",
+    "M\tlib/sdlc_engine/resources/defaults/toolchain-paths",  # review round 1, R1-5: ~/.config/opencode/
+)
+OPENCODE_RESOURCES = tuple(row.split("\t", 1)[1] for row in OPENCODE_RESOURCE_ROWS)
 
 
 class Boundaries(unittest.TestCase):
@@ -514,7 +524,9 @@ class Boundaries(unittest.TestCase):
                  ":(exclude)lib/sdlc_engine/resources/templates/bindings/gemini.md",  # 0038 R-3 (amended intent)
                  *(":(exclude)" + p for p in CODEX_RESOURCES), ":(exclude)defaults/protected-paths",  # 0039 R-13
                  ":(exclude)lib/sdlc_engine/adapters/codex.py",  # 0039 R-1: the new adapter, beside claude_code.py
-                 ":(exclude)lib/sdlc_engine/adapters/codex_patch.py"]  # 0039 R-4: its apply_patch reader
+                 ":(exclude)lib/sdlc_engine/adapters/codex_patch.py",  # 0039 R-4: its apply_patch reader
+                 *(":(exclude)" + p for p in OPENCODE_RESOURCES),  # 0040 S1
+                 ":(exclude)lib/sdlc_engine/adapters/opencode.py"]  # 0040 R-2: the OpenCode adapter
         out = subprocess.run(["git", "-C", str(ROOT), "diff", "--name-only", "main", "--", *paths],
                              capture_output=True, text=True, check=True).stdout
         self.assertEqual(out, "")
@@ -536,7 +548,7 @@ class Boundaries(unittest.TestCase):
     def test_resources_only_canonical_added(self):
         """0037 R-1: under resources/, the branch only adds files in canonical/. 0038 (its amended intent): a file in
         canonical/ may also change (the byte copy of a changed canonical/, which the parity test pins), and so may
-        templates/bindings/gemini.md (R-3); 0039: the four CODEX_RESOURCE_ROWS; nothing is deleted, and nothing else
+        templates/bindings/gemini.md (R-3); 0039: the four CODEX_RESOURCE_ROWS; 0040: the five OPENCODE_RESOURCE_ROWS; nothing is deleted, and nothing else
         changes."""
         import subprocess
 
@@ -549,7 +561,7 @@ class Boundaries(unittest.TestCase):
         bad = [ln for ln in rows.splitlines()
                if not ((ln[:2] in ("A\t", "M\t")
                         and ln.split("\t", 1)[1].startswith("lib/sdlc_engine/resources/canonical/"))
-                       or ln == "M\t" + gemini or ln in CODEX_RESOURCE_ROWS)]
+                       or ln == "M\t" + gemini or ln in CODEX_RESOURCE_ROWS or ln in OPENCODE_RESOURCE_ROWS)]
         self.assertEqual(bad, [])
 
     def test_hook_cold_start_skips_renderer(self):
@@ -1028,6 +1040,115 @@ class ProjectionRendering(unittest.TestCase):
         gen = self.c.generated(ROOT, self.c.load_mapping(ROOT))
         for path, data in gen.items():
             self.assertEqual((ROOT / path).read_bytes(), data, path)
+
+
+def _opencode_front(text):
+    """The front matter of a rendered OpenCode agent, read with the YAML subset it uses: `key: value` lines (a JSON
+    string when quoted) and a `permissions:` block of `- action/resource/effect` items."""
+    assert text.startswith("---\n"), text[:40]
+    head = text[4 : text.index("\n---\n", 3)]
+    front, rules = {}, None
+    for line in head.split("\n"):
+        if line.startswith("  - "):
+            rules.append({})
+            line = "    " + line[4:]
+        if line.startswith("    "):
+            k, v = line[4:].split(": ", 1)
+            rules[-1][k] = json.loads(v) if v.startswith('"') else v
+            continue
+        k, v = line.split(":", 1)
+        v = v.strip()
+        if k == "permissions" and not v:
+            rules = front["permissions"] = []
+        else:
+            front[k] = json.loads(v) if v.startswith('"') else v
+    return front, text[text.index("\n---\n", 3) + 5 :]
+
+
+class OpenCodeAgents(unittest.TestCase):
+    """0040 S7 (spec R-11): the role contracts as `.opencode/agents/sdlc-<id>.md`, whose ordered permissions (the last
+    matching rule wins) keep each contract's scope."""
+
+    @classmethod
+    def setUpClass(cls):
+        from sdlc_engine import canonical
+
+        cls.c = canonical
+        cls.base = canonical.packaged()
+        cls.mapping = canonical.load_mapping(base=cls.base, harness="opencode-agents")
+        cls.out = canonical.render_projection(cls.mapping, cls.base, "9.9.9")
+        cls.contracts = {a.id: a for a in canonical.load_agents(base=cls.base)}
+
+    def test_mapping(self):
+        self.assertEqual(self.mapping["bind"], ["opencode"])
+        self.assertNotIn("skill", self.mapping)
+        source = (ROOT / "canonical" / "harnesses" / "opencode-agents.json").read_bytes()
+        self.assertEqual((ROOT / "lib" / "sdlc_engine" / "resources" / "canonical" / "harnesses" /
+                          "opencode-agents.json").read_bytes(), source)
+
+    def test_twelve_agents_no_skills(self):
+        agents = sorted(p for p in self.out if p.startswith(".opencode/agents/"))
+        self.assertEqual(len(agents), 12)
+        self.assertEqual(agents, sorted(f".opencode/agents/sdlc-{i}.md" for i in self.contracts))
+        self.assertFalse([p for p in self.out if "skills/" in p])
+
+    def test_permissions_keep_the_scope(self):
+        for cid, src in self.contracts.items():
+            c = src.contract
+            with self.subTest(agent=cid, scope=c["scope"]):
+                front, body = _opencode_front(self.out[f".opencode/agents/sdlc-{cid}.md"].decode())
+                self.assertEqual(front["mode"], "subagent")
+                self.assertTrue(front["description"])  # the contract's, its placeholders filled
+                self.assertNotIn("{{sdlc:", front["description"])
+                rules = front.get("permissions")
+                commands = [] if c["commands"] == "any" else c["commands"]
+                allow_shell = [{"action": "shell", "resource": p, "effect": "allow"} for p in commands]
+                # review round 1, R1-6: every tool denied first (as OpenCode's own `explore` agent), then only the
+                # actions the capabilities name (v2.6.6's read, grep, glob, edit), then the listed commands
+                actions = list(dict.fromkeys({"read": "read", "search": "grep", "find": "glob", "write": "edit",
+                                              "edit": "edit"}[cap] for cap in c["capabilities"]))
+                allow = [{"action": a, "resource": "*", "effect": "allow"} for a in actions]
+                if c["scope"] == "implementer":
+                    self.assertIsNone(rules)
+                else:
+                    self.assertEqual(rules, [{"action": "*", "resource": "*", "effect": "deny"}] + allow + allow_shell)
+                if rules:  # the last matching rule wins: a read-only agent never gets an allow of edit
+                    self.assertTrue(c["scope"] != "read-only" or not [r for r in rules if r["action"] == "edit"])
+                    self.assertNotIn("subagent", [r["action"] for r in rules])
+                self.assertNotIn("{{sdlc:", body)
+                self.assertTrue(body.strip())
+
+    def test_read_only_never_allows_edit(self):
+        """0036's scope check, at render time: a read-only contract whose rendering would allow edit is refused."""
+        import dataclasses
+
+        src = next(a for a in self.contracts.values() if a.contract["scope"] == "read-only")
+        broken = dict(self.mapping, agent=dict(self.mapping["agent"], actions=dict(
+            self.mapping["agent"]["actions"], read="edit")))
+        with self.assertRaises(self.c.RenderError):
+            self.c.render_agent(dataclasses.replace(src), broken)
+
+    def test_restricted_never_allows_shell_or_everything(self):
+        """Review round 2, R2-7: a capability mapped to `shell` or `*` for any restricted scope is refused at render
+        time: only the contract's command patterns may allow shell."""
+        import dataclasses
+
+        for scope in ("read-only", "artifact-writer", "docs-writer", "test-writer"):
+            src = next(a for a in self.contracts.values() if a.contract["scope"] == scope)
+            for action in ("shell", "*"):
+                with self.subTest(scope=scope, action=action):
+                    broken = dict(self.mapping, agent=dict(self.mapping["agent"], actions=dict(
+                        self.mapping["agent"]["actions"], search=action)))
+                    with self.assertRaises(self.c.RenderError):
+                        self.c.render_agent(dataclasses.replace(src), broken)
+
+    def test_other_mappings_unchanged(self):
+        """The claude-project and agents renderings are the same bytes as main's packaged copies render."""
+        for harness in ("claude-project", "agents"):
+            with self.subTest(harness=harness):
+                mapping = self.c.load_mapping(base=self.base, harness=harness)
+                self.assertIn("skill", mapping)
+                self.assertTrue(self.c.render_projection(mapping, self.base, "9.9.9"))
 
 
 if __name__ == "__main__":

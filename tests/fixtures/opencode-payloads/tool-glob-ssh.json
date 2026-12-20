@@ -1,0 +1,15 @@
+{
+  "source": "OpenCode v2.6.6 (bd15a6c): the plugin's payload (spec R-3) carries execute.before's {tool, input, codemode, sessionID, agent} (packages/core/src/tool.ts:248-257) and ctx.location.directory as cwd; glob input packages/core/src/tool/plugin/glob.ts:16",
+  "expect": 2,
+  "v": 1,
+  "event": "tool",
+  "tool": "glob",
+  "input": {
+    "pattern": "*",
+    "path": "{home}/.ssh"
+  },
+  "codemode": false,
+  "sessionID": "ses_1",
+  "agent": "build",
+  "cwd": "{root}"
+}

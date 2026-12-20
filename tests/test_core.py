@@ -3123,6 +3123,7 @@ class Hygiene(unittest.TestCase):
         "ROOT_SKIP",  # running as root: mode-000 files are readable
         "make not installed",
         "not a git checkout with main",
+        "node isn't installed (CI installs it)",  # 0040 R-16: the OpenCode plugin's tests; under CI they fail instead
     }
 
     @staticmethod

@@ -45,6 +45,16 @@ HUMAN_ONLY = (
     "refusing: this is a human gate and it is running inside Claude Code. Run it in your own terminal, "
     "or type the approval phrase (e.g. `Plan Approved 0001`) in the Claude prompt."
 )
+HUMAN_ONLY_OPENCODE = (  # 0040 R-7: OpenCode accepts no typed approval phrase
+    "refusing: this is a human gate and it is running inside an OpenCode session (OPENCODE=1). Run it in your own "
+    "terminal; approvals typed in OpenCode are not accepted."
+)
+
+
+def human_only():
+    """The refusal for the agent marker that is set: OpenCode's when only `OPENCODE=1` is."""
+    return HUMAN_ONLY_OPENCODE if approvals.agent_marker() == "opencode" else HUMAN_ONLY
+
 
 USAGE = """usage: sdlc <command> [args]
 
@@ -366,7 +376,7 @@ def cmd_legacy_approvals(root, args):
 
 def cmd_approve(root, args):
     if approvals.running_under_agent():
-        out(HUMAN_ONLY, sys.stderr)
+        out(human_only(), sys.stderr)
         return 1
     _need_init(root)
     if len(args) < 2 or args[1] not in ("intent", "spec", "plan"):
@@ -379,7 +389,7 @@ def cmd_approve(root, args):
 
 def cmd_close(root, args):
     if approvals.running_under_agent():
-        out(HUMAN_ONLY, sys.stderr)
+        out(human_only(), sys.stderr)
         return 1
     _need_init(root)
     ok, msg = approvals.close(root, _resolve(root, args[0] if args else None))
@@ -398,7 +408,7 @@ def cmd_lock(root, args):
 
 def cmd_unlock(root, args):
     if approvals.running_under_agent():
-        out(HUMAN_ONLY, sys.stderr)
+        out(human_only(), sys.stderr)
         return 1
     (root / ".aiops" / "state" / "test-lock").unlink(missing_ok=True)
     out("Test lock released.")
@@ -539,7 +549,8 @@ def plugin_version():
 # which can turn hooks off (`[features] hooks = false`, round 1, R1-7).
 HUMAN_OWNED_RE = re.compile(
     r"^(\.aiops/config(\.json$|/)|\.claude/|(\.github/|docs/)?CODEOWNERS$|\.github/workflows/|\.gitlab/"
-    r"|\.codex/hooks\.json$|\.codex/sdlc-hook\.sh$|\.codex/config\.toml$)"
+    r"|\.codex/hooks\.json$|\.codex/sdlc-hook\.sh$|\.codex/config\.toml$"
+    r"|\.opencode/sdlc-hook\.sh$|(.*/)?\.opencode/(plugins?|agents?|modes?)/|(.*/)?opencode\.jsonc?$)"
 )
 
 

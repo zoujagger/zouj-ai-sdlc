@@ -1227,7 +1227,9 @@ class HarnessProjections(RepoCase):
 
         want = {"claude": (25 + 12 + 4, (".claude/agents", ".claude/sdlc-assets", ".claude/skills")),
                 "codex": (25 + 3, (".agents/sdlc-assets", ".agents/skills")),
-                "opencode": (25 + 3, (".agents/sdlc-assets", ".agents/skills")),
+                # 0040 R-10, R-11: the shared skills, then the 12 agents and the one template they reference
+                "opencode": (25 + 3 + 12 + 1, (".agents/sdlc-assets", ".agents/skills", ".opencode/agents",
+                                              ".opencode/sdlc-assets")),
                 "gemini": (25 + 3, (".agents/sdlc-assets", ".agents/skills"))}  # 0038 R-2: was (0, ()) in 0037
         for harness, (count, tops) in want.items():
             with self.subTest(harness):
@@ -1235,13 +1237,13 @@ class HarnessProjections(RepoCase):
                 specs = P.desired(harness)
                 self.assertLess(time.monotonic() - start, 0.5)
                 self.assertEqual(specs[0].kind, "md-region")
-                files = specs[1:-2] if harness == "codex" else specs[1:]  # 0039: codex's hooks come last
+                files = specs[1:-2] if harness in ("codex", "opencode") else specs[1:]  # 0039, 0040: hooks last
                 self.assertEqual(len(files), count)
                 self.assertTrue(all(s.kind == "file" and "/sdlc-" in "/" + s.path for s in files))
                 self.assertEqual(tuple(sorted({"/".join(s.path.split("/")[:2]) for s in files})), tops)
                 self.assertEqual([s.path for s in files], sorted(s.path for s in files))
         self.assertEqual([s.content for s in P.desired("codex")[1:-2]],
-                         [s.content for s in P.desired("opencode")[1:]])
+                         [s.content for s in P.desired("opencode")[1:] if s.path.startswith(".agents/")])
 
     def test_bind_codex_then_opencode_coown(self):
         for h in ("codex", "opencode"):
@@ -1319,7 +1321,7 @@ class Boundaries(unittest.TestCase):
         for args in (("diff", "--name-only", "main...HEAD"), ("diff", "--name-only", "HEAD"),
                      ("ls-files", "--others", "--exclude-standard")):
             changed |= set(git(*args).stdout.split())
-        hits = sorted(c for c in changed if c.startswith(self.PROTECTED) and c not in self.ALLOWED_0039)
+        hits = sorted(c for c in changed if c.startswith(self.PROTECTED) and c not in self.ALLOWED_0039 | self.ALLOWED_0040)
         self.assertEqual(hits, [])
 
     # 0039 (its plan: the Codex adapter beside claude_code.py, R-13's two protected-paths lines in both copies)
@@ -1327,6 +1329,8 @@ class Boundaries(unittest.TestCase):
         "lib/sdlc_engine/adapters/codex.py", "lib/sdlc_engine/adapters/codex_patch.py", "defaults/protected-paths",
         "lib/sdlc_engine/resources/defaults/protected-paths",
     ))
+    # 0040 (spec R-2): the OpenCode adapter beside codex.py; R-13's lines go in the two protected-paths copies above
+    ALLOWED_0040 = frozenset(("lib/sdlc_engine/adapters/opencode.py",))
 
 
 GROUP_PRE = {"matcher": "^(Bash)$", "hooks": [{"type": "command", "command": 'sh ".codex/sdlc-hook.sh" pre-tool-use',
@@ -1507,6 +1511,41 @@ class JsonItems(TmpRoot):
 
 
 
+class OpenCodeDesired(unittest.TestCase):
+    """0040 S8 (R-10): desired("opencode") is 0037's specs and S7's agents, then the launcher and the plugin; the other
+    harnesses don't change, and nothing targets OpenCode's config or the user's own plugins and agents."""
+
+    def test_opencode(self):
+        from helpers import ROOT
+        from sdlc_engine import projections as P
+
+        bindings = ROOT / "lib" / "sdlc_engine" / "resources" / "templates" / "bindings"
+        specs = P.desired("opencode")
+        launcher, plugin = specs[-2:]
+        self.assertEqual((launcher.kind, launcher.path), ("file", ".opencode/sdlc-hook.sh"))
+        self.assertEqual(launcher.content, (bindings / "opencode-hook.sh").read_bytes())
+        self.assertEqual((plugin.kind, plugin.path), ("file", ".opencode/plugins/sdlc-zouj.ts"))
+        self.assertEqual(plugin.content, (bindings / "opencode-plugin.ts").read_bytes())
+        paths = [s.path for s in specs]
+        self.assertEqual(len([p for p in paths if p.startswith(".opencode/agents/sdlc-")]), 12)
+        for p in paths:
+            self.assertNotRegex(p, r"(^|/)opencode\.jsonc?$")
+            self.assertFalse(p.startswith(".opencode/") and "/sdlc-" not in "/" + p, p)
+        for spec in specs:
+            P.check(spec)
+
+    def test_note(self):
+        from sdlc_engine import projections as P
+
+        self.assertIsNone(P.opencode_note([".agents/skills/sdlc-intent/SKILL.md"]))
+        for written in ([".opencode/plugins/sdlc-zouj.ts"], [".opencode/sdlc-hook.sh"]):
+            note = P.opencode_note(written)
+            for phrase in ("no review step", "OpenCode's log", "only warn", "approvals", "guarantee", "v2.6.6"):
+                self.assertIn(phrase, note)
+        self.assertIn(P.opencode_note([".opencode/sdlc-hook.sh"]), P.hooks_note([".opencode/sdlc-hook.sh"]))
+        self.assertIsNone(P.hooks_note(["x"]))
+
+
 class CodexDesired(unittest.TestCase):
     """0039 S7 (R-10): desired("codex") is 0037's specs, then the launcher and the three hook items; no other harness
     changes, and nothing targets .codex/config.toml or .codex/agents/."""
@@ -1524,7 +1563,8 @@ class CodexDesired(unittest.TestCase):
         template = json.loads((bindings / "codex-hooks.json").read_text())["hooks"]
         self.assertEqual(hooks.names, (("hooks", "PreToolUse"), ("hooks", "UserPromptSubmit"), ("hooks", "Stop")))
         self.assertEqual(hooks.content, tuple(template[event][0] for event in ("PreToolUse", "UserPromptSubmit", "Stop")))
-        self.assertEqual([s.path for s in specs[1:-2]], [s.path for s in P.desired("opencode")[1:]])
+        self.assertEqual([s.path for s in specs[1:-2]],
+                         [s.path for s in P.desired("opencode")[1:] if s.path.startswith(".agents/")])
         for spec in specs:
             P.check(spec)
 

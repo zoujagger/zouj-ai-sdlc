@@ -16,3 +16,8 @@
 */.local/bin/* user PATH
 */.claude/plugins/* installed plugins
 */.claude/settings.json Claude Code settings
+*/.config/opencode/* OpenCode user config and plugins (they can turn the OpenCode guard off)
+*/opencode.json OpenCode config and plugins in a directory above the repo (OpenCode reads them up to /)
+*/opencode.jsonc OpenCode config and plugins in a directory above the repo (OpenCode reads them up to /)
+*/.opencode OpenCode config and plugins in a directory above the repo (OpenCode reads them up to /)
+*/.opencode/* OpenCode config and plugins in a directory above the repo (OpenCode reads them up to /)

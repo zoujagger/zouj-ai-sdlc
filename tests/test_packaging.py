@@ -40,6 +40,23 @@ class PackageResources(unittest.TestCase):
                 self.assertIn("advisory", profiles[harness]["guidance"].lower())
                 self.assertIn("does not synchronously block", profiles[harness]["guidance"].lower())
 
+    def test_docs_name_native_harnesses(self):
+        """0040 S11 (R-14, AC-5): README.md and docs/install.md name claude, codex and opencode as native, Google
+        Antigravity CLI as planned for 0041, the OpenCode version the plugin is written for, and its limits."""
+        for name in ("README.md", "docs/install.md"):
+            text = " ".join((ROOT / name).read_text().split())
+            with self.subTest(doc=name):
+                self.assertIn("native support for `claude`, `codex` and `opencode`", text)
+                self.assertIn("Google Antigravity CLI", text)
+                self.assertIn("0041", text)
+                self.assertIn("v2.6.6", text)
+                self.assertIn("OpenCode plugin", text)
+                for limit in ("skips", "OPENCODE=1", "no live OpenCode", "only warn"):
+                    self.assertIn(limit, text)
+        readme = " ".join((ROOT / "README.md").read_text().split())
+        self.assertIn("| `opencode` | none (the shared `.agents/` skills) | `.opencode/agents/sdlc-<id>.md`", readme)
+        self.assertIn("#### OpenCode plugin", (ROOT / "README.md").read_text())
+
     def test_runtime_assets_use_package_traversables(self):
         from sdlc_engine import asset_resources
 
@@ -382,7 +399,7 @@ class PackageBuild(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             python = self._installed_wheel(Path(tmp))
             result = subprocess.run(
-                [str(python), "-I", "-c", "import sys; from sdlc_engine.adapters import claude_code; assert 'typing' not in sys.modules"],
+                [str(python), "-I", "-c", "import sys; from sdlc_engine.adapters import claude_code, opencode; assert 'typing' not in sys.modules"],
                 cwd=tmp,
                 capture_output=True,
                 text=True,

@@ -21,6 +21,6 @@
     "capability": "passive",
     "target": "AGENTS.md",
     "template": "templates/bindings/agents.md",
-    "guidance": "Enforcement is advisory only. This guidance does not synchronously block tool execution."
+    "guidance": "Enforcement is advisory only. This guidance does not synchronously block tool execution. With `sdlc bind opencode` in an initialized repo, the `.opencode/plugins/sdlc-zouj.ts` plugin blocks tool calls once OpenCode loads it; OpenCode skips a plugin it can't load, and CI's approval audit stays the guarantee."
   }
 }

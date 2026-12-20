@@ -1,0 +1,53 @@
+{
+  "harness": "opencode-agents",
+  "bind": [
+    "opencode"
+  ],
+  "note": "0040 R-11: OpenCode v2.6.6 project agents (.opencode/agents/<name>.md: description, mode, an ordered permissions list whose last matching rule wins). Agents only: the skills come from agents.json. Its assets go to .opencode/sdlc-assets/, so the 28 shared .agents/ files stay the 0037 set. Review round 1 (R1-6): a restricted scope denies every tool first, as OpenCode's own explore agent does, then allows the actions its capabilities map to (`actions`) and its listed commands.",
+  "placeholders": {
+    "args": "the request the skill was given",
+    "command": {
+      "*": "sdlc-{arg}",
+      "setup": "sdlc setup"
+    },
+    "guidance-file": "AGENTS.md",
+    "settings-file": "the agent's settings file",
+    "ask-tool": "your agent's question tool",
+    "delegate": "agent",
+    "harness": "your coding agent",
+    "write-tools": "file edits",
+    "cli": "<your-agent-cli>"
+  },
+  "assets": ".opencode/sdlc-assets",
+  "plugin_root": {
+    "templates/": "{assets}/templates/",
+    "docs/": "https://github.com/zoujagger/zouj-ai-sdlc/tree/v{version}/docs/"
+  },
+  "agent": {
+    "path": ".opencode/agents/sdlc-{id}.md",
+    "front": [
+      [
+        "description",
+        "{qdescription}"
+      ],
+      [
+        "mode",
+        "subagent"
+      ]
+    ],
+    "permissions": {
+      "read-only": "restricted",
+      "artifact-writer": "restricted",
+      "docs-writer": "restricted",
+      "test-writer": "restricted",
+      "implementer": null
+    },
+    "actions": {
+      "read": "read",
+      "search": "grep",
+      "find": "glob",
+      "write": "edit",
+      "edit": "edit"
+    }
+  }
+}

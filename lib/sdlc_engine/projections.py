@@ -682,6 +682,45 @@ def _codex_hooks():
                        tuple(groups[e][0] for e in CODEX_EVENTS))]
 
 
+OPENCODE_LAUNCHER, OPENCODE_PLUGIN = ".opencode/sdlc-hook.sh", ".opencode/plugins/sdlc-zouj.ts"
+OPENCODE_NOTE = (
+    "OpenCode loads project plugins with no review step: .opencode/plugins/sdlc-zouj.ts runs at OpenCode's next start.\n"
+    "If OpenCode can't load the plugin it skips it and the guards are off: check OpenCode's log after each start and "
+    "upgrade (written for OpenCode v2.6.6's plugin API).\n"
+    "The idle check runs `make check` and can only warn, in OpenCode's log; approvals typed in OpenCode are not "
+    "accepted (run `sdlc approve` in your own terminal).\n"
+    "The plugin is a guardrail; CI's approval audit is the guarantee.\n"
+    "The launcher runs the engine installed for /usr/bin/python3 (or python3), or the one in $ZOUJ_SDLC_LIB, never "
+    "this working tree's."
+)
+
+
+def _opencode_files():
+    """0040 (R-10): opencode's launcher and plugin, as `file` projections (its agents come through the mapping)."""
+    from . import asset_resources, bindings
+
+    return [Projection("opencode", "file", path, (),
+                       asset_resources.read_bytes(f"templates/bindings/{name}", plugin_root=bindings.PLUGIN_ROOT))
+            for path, name in ((OPENCODE_LAUNCHER, "opencode-hook.sh"), (OPENCODE_PLUGIN, "opencode-plugin.ts"))]
+
+
+def opencode_note(written):
+    """R-14's lines, when a bind, upgrade or repair wrote opencode's plugin or launcher; else None."""
+    return OPENCODE_NOTE if {OPENCODE_LAUNCHER, OPENCODE_PLUGIN} & set(written) else None
+
+
+def hooks_note(written):
+    """Every harness note the written paths call for (codex's hooks, opencode's plugin), or None."""
+    notes = [n for n in (codex_hooks_note(written), opencode_note(written)) if n]
+    return "\n".join(notes) or None
+
+
+def _held(path):
+    """The human-owned harness files an agent-run bind leaves to the human while the rest goes on (0039 R-13, 0040
+    R-13): codex's hooks and launcher, and opencode's launcher, plugins and sdlc- agents."""
+    return path in (CODEX_LAUNCHER, CODEX_HOOKS) or path.startswith(".opencode/")
+
+
 def codex_hooks_note(written):
     """R-14's lines, when a bind, upgrade or repair wrote codex's hooks or launcher; else None."""
     return CODEX_NOTE if {CODEX_LAUNCHER, CODEX_HOOKS} & set(written) else None
@@ -690,7 +729,7 @@ def codex_hooks_note(written):
 def desired(harness):
     """The projections the running plugin wants for harness: its guidance region (0035), then one `file` per
     rendered skill, agent and asset of every canonical mapping whose `bind` names it (0037 R-6), sorted by path,
-    then for codex its launcher and hook items (0039 R-10). An unknown harness raises BindingFormatError, a
+    then for codex its launcher and hook items (0039 R-10), for opencode its launcher and plugin (0040 R-10). An unknown harness raises BindingFormatError, a
     ValueError."""
     from . import bindings
 
@@ -702,7 +741,7 @@ def desired(harness):
         files.update(canonical.render_projection(mapping, base, _version()))
     return [Projection(harness, "md-region", profile["target"], (harness,), content)] + [
         Projection(harness, "file", path, (), data) for path, data in sorted(files.items())] + (
-        _codex_hooks() if harness == "codex" else [])
+        _codex_hooks() if harness == "codex" else _opencode_files() if harness == "opencode" else [])
 
 
 def _wants(harness, path):
@@ -2024,7 +2063,7 @@ def run_bind(root, harness, dry_run, out, err):
     actions = plan(root, specs, led.ledger)
     writes = [a for a in actions if a.op in ("create", "replace")]
     blocked = _blocked(root, sorted({a.spec.path for a in writes}))
-    held = [p for p in blocked if p in (CODEX_LAUNCHER, CODEX_HOOKS)]  # 0039 R-13: the rest of the bind goes on
+    held = [p for p in blocked if _held(p)]  # 0039, 0040 R-13: the rest of the bind goes on
     if set(blocked) - set(held):
         _refuse(*([blocked[0]] + list(_human(root, f"bind {harness}", blocked))))
     if held:
@@ -2061,7 +2100,7 @@ def run_bind(root, harness, dry_run, out, err):
     if held:
         reason, procedure = _human(root, f"bind {harness}", held)
         out(f"  not written: {reason}; {procedure}")
-    note = codex_hooks_note(written)
+    note = hooks_note(written)
     if note:
         out(note)
     if harness == "claude" and plugin_enabled(root):

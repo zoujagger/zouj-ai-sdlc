@@ -401,7 +401,8 @@ class Messages(Round1Case):
         self.assertNotIn("Removed 28", out)
         self.assertIn("Released 28 shared files (still used by opencode)", out)
         self.assertTrue((self.root / self.INTENT).is_file())
-        self.assertIn("Removed 28 projected files", self.ok("unbind", "opencode"))
+        out = self.ok("unbind", "opencode")  # 0040: opencode's own agents and plugin files besides the shared 28
+        self.assertRegex(out, r"Removed \d+ projected files: 3 in \.agents/sdlc-assets, 25 in \.agents/skills, ")
 
     def test_no_aiops_hint_only_after_success(self):
         import tempfile
@@ -645,6 +646,137 @@ class GeminiLifecycle(Round1Case):
         self.assertTrue((self.root / self.INTENT).is_file())
         self.assertNotIn("GEMINI.md", self.ledger())
         self.assertFalse((self.root / "GEMINI.md").exists())
+
+
+class OpenCodeBind(Round1Case):
+    """0040 S8 (R-10, R-12, R-14): `bind opencode` writes the plugin, the launcher and the 12 agents beside 0037's
+    files and says what OpenCode does with them; run by the agent (OPENCODE=1 or Claude Code), it leaves them to the
+    human (R-13)."""
+
+    LAUNCHER, PLUGIN = ".opencode/sdlc-hook.sh", ".opencode/plugins/sdlc-zouj.ts"
+    NOTE = ("no review step", "OpenCode's log", "only warn", "guarantee")
+
+    def test_bind_writes_plugin_and_agents(self):
+        from sdlc_engine import projections
+
+        out = self.ok("bind", "opencode")
+        specs = {s.path: s for s in projections.desired("opencode")}
+        for path in (self.LAUNCHER, self.PLUGIN, ".opencode/agents/sdlc-architect.md"):
+            self.assertEqual((self.root / path).read_bytes(), specs[path].content)
+            self.assertEqual(sorted(self.ledger()[path]["owners"]), ["opencode"])
+        for phrase in self.NOTE:
+            self.assertIn(phrase, out)
+        for absent in ("opencode.json", "opencode.jsonc", ".opencode/opencode.json"):
+            self.assertFalse((self.root / absent).exists())
+        again = self.ok("bind", "opencode")
+        self.assertIn("already current", again)
+        self.assertNotIn("no review step", again)
+
+    def test_agent_run_leaves_opencode_files_to_the_human(self):
+        self.to_execution()
+        subprocess.run(["git", "add", "-A"], cwd=self.root, check=True, env=self.env)
+        subprocess.run(["git", "commit", "-qm", "artifacts"], cwd=self.root, check=True, env=self.env)
+        for marker in ({"OPENCODE": "1"}, {"CLAUDECODE": "1", "CLAUDE_PROJECT_DIR": str(self.root)}):
+            with self.subTest(marker=marker):
+                r = self.run_sdlc("bind", "opencode", env=marker)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertTrue((self.root / ".agents/skills/sdlc-intent/SKILL.md").is_file())
+                for held in (self.LAUNCHER, self.PLUGIN, ".opencode/plugins", ".opencode/agents"):
+                    self.assertFalse((self.root / held).exists(), held)  # the template asset isn't protected
+                self.assertIn(".opencode/plugins/sdlc-zouj.ts", r.stdout)
+                self.assertIn("in their own terminal", r.stdout)
+                self.assertIn("sdlc bind opencode", r.stdout)
+        r = self.run_sdlc("bind", "opencode")  # the human, in a terminal
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue((self.root / self.PLUGIN).is_file())
+        self.assertTrue((self.root / self.LAUNCHER).is_file())
+
+
+USER_OPENCODE = {  # a user's own OpenCode files: its config (LF or CRLF), a plugin and an agent of its own
+    "opencode.json": b'{\n  "$schema": "https://opencode.ai/config.json",\n  "plugin": ["our-plugin"]\n}\n',
+    ".opencode/plugins/mine.ts": b'export default { id: "mine", setup: async () => {} }\n',
+    ".opencode/agents/mine.md": b"---\ndescription: ours\nmode: subagent\n---\nOur own agent.\n",
+}
+
+
+class OpenCodeRoundTrip(Round1Case):
+    """0040 S10 (R-17, AC-3): opencode's plugin, launcher and agents beside a user's own OpenCode files: every unbind
+    order restores the tree byte for byte, the user's files are never written (bytes and mtime), edits are kept, a
+    missing launcher comes back, and unrecorded content at the plugin's path is refused."""
+
+    LAUNCHER, PLUGIN, AGENT = ".opencode/sdlc-hook.sh", ".opencode/plugins/sdlc-zouj.ts", \
+        ".opencode/agents/sdlc-architect.md"
+
+    def write_opencode_files(self, crlf=False):
+        for rel, data in USER_OPENCODE.items():
+            p = self.root / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(data.replace(b"\n", b"\r\n") if crlf and rel == "opencode.json" else data)
+
+    def stamps(self):
+        return {rel: ((self.root / rel).read_bytes(), (self.root / rel).stat().st_mtime_ns) for rel in USER_OPENCODE}
+
+    def test_orders(self):
+        """The 24 bind orders of the four harnesses, each paired with another unbind order, opencode.json LF and CRLF."""
+        orders = list(itertools.permutations(HARNESSES))
+        pairs = [(orders[i], orders[(i + 7) % len(orders)]) for i in range(len(orders))]
+        self.assertEqual(len({u for _b, u in pairs}), 24)
+        for n, (binds, unbinds) in enumerate(pairs):
+            with self.subTest(binds=binds, unbinds=unbinds):
+                self.write_user_files(crlf=n % 2 == 1)
+                self.write_opencode_files(crlf=n % 2 == 0)
+                snapshot = tree(self.root)
+                stamps = self.stamps()
+                for h in binds:
+                    self.ok("bind", h)
+                    self.assertEqual(self.stamps(), stamps)
+                for rel in (self.LAUNCHER, self.PLUGIN, self.AGENT):
+                    self.assertTrue((self.root / rel).is_file(), rel)
+                for h in unbinds:
+                    self.ok("unbind", h)
+                    self.assertEqual(self.stamps(), stamps)
+                self.assertEqual(tree(self.root), snapshot)
+                self.assertFalse([p for p in self.ledger() if p.startswith(".opencode/")])
+
+    def test_user_edits_kept(self):
+        self.write_opencode_files()
+        self.ok("bind", "opencode")
+        plugin, agent = self.root / self.PLUGIN, self.root / self.AGENT
+        plugin.write_bytes(plugin.read_bytes() + b"// our note\n")
+        agent.write_bytes(agent.read_bytes() + b"\nOur addition.\n")
+        edited = plugin.read_bytes(), agent.read_bytes()
+        rows = self.statuses()
+        self.assertEqual((rows[(self.PLUGIN, "opencode")], rows[(self.AGENT, "opencode")]), ("modified", "modified"))
+        for cmd in (("repair", "--yes"), ("upgrade", "--yes")):
+            with self.subTest(cmd), self.bumped():
+                self.ok(*cmd)
+                self.assertEqual((plugin.read_bytes(), agent.read_bytes()), edited)
+        out = self.ok("unbind", "opencode")
+        self.assertIn(f"kept {self.PLUGIN}", out)
+        self.assertIn(f"kept {self.AGENT}", out)
+        self.assertEqual((plugin.read_bytes(), agent.read_bytes()), edited)
+
+    def test_missing_launcher_restored(self):
+        self.ok("bind", "opencode")
+        p = self.root / self.LAUNCHER
+        data = p.read_bytes()
+        p.unlink()
+        self.assertEqual(self.statuses()[(self.LAUNCHER, "opencode")], "missing")
+        out = self.ok("repair", "--yes")
+        self.assertIn(f"restore projection {self.LAUNCHER}", out)
+        self.assertIn("no review step", out)
+        self.assertEqual(p.read_bytes(), data)
+
+    def test_unrecorded_plugin_refused(self):
+        p = self.root / self.PLUGIN
+        p.parent.mkdir(parents=True)
+        p.write_bytes(b'export default { id: "sdlc-zouj", setup: async () => {} }\n')
+        before = tree(self.root)
+        code, out, err = self.sdlc("bind", "opencode")
+        self.assertEqual(code, 1, out + err)
+        self.assertIn(self.PLUGIN, err)
+        self.assertIn("Procedure:", err)
+        self.assertEqual(tree(self.root), before)
 
 
 if __name__ == "__main__":

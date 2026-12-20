@@ -6,6 +6,28 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 ## [Unreleased]
 
 ### Added
+- **0040 — Native OpenCode support: a plugin, its launcher and agents.** In a repo with `.aiops/`, `bind opencode`
+  also writes `.opencode/plugins/sdlc-zouj.ts` (a local plugin, written for OpenCode v2.6.6, no npm dependency),
+  `.opencode/sdlc-hook.sh` (its launcher) and the 12 role contracts as `.opencode/agents/sdlc-<id>.md`:
+  - The plugin's `tool.execute.before` hook sends every tool call (Code Mode's inner calls included) to
+    `adapters/opencode.py`, which judges shell, `edit`, `write`, `patch`, `read`, `grep` and `glob` with the same rules
+    as Claude Code's guards and gate guard, sends any other name to the deploy guard as an MCP tool, and refuses the
+    tools it can't follow (`cd`, sessions, worktrees, machine copies, automations, artifacts from local files) and
+    paths on another machine (as OpenCode parses them) or a shell `workdir` outside an initialized repo; paths are
+    placed as OpenCode places them (`~/`, `~name`, `..` before links), and the browser plugin's file uploads are refused and the files it would show (a `path`, a
+    `file:` or `workspace:` address) judged as reads. A launcher that fails, is missing, is killed or takes over 25 s
+    refuses the call, and its process group is killed. The 911-decision corpus runs through it too: 861 of the 894 calls
+    OpenCode can make are decided identically, and the 33 others are blocks, listed with their reasons.
+  - The agents' `permissions` keep each contract's scope: every agent but the implementer denies every tool first, then
+    allows what its capabilities name and its listed commands, so read-only contracts can't edit or delegate.
+  - The idle event runs `make check` and only warns, in OpenCode's log. There is no approval route in OpenCode, and
+    `sdlc approve`, `close` and `unlock` refuse under `OPENCODE=1`.
+  - The launcher, `opencode.json`/`opencode.jsonc` and the `.opencode/` plugin and agent folders are protected and
+    human-owned at every depth, and `~/.config/opencode/` and OpenCode config and `.opencode` folders above the repo
+    are toolchain paths (in a repo without `.aiops/`, that also refuses shell writes to its own);
+    bind never writes `opencode.json` or the user's own plugins and agents.
+  - Limits: OpenCode loads project plugins without review and skips one it can't load; `webfetch`/`websearch` aren't
+    guarded; no live OpenCode CLI runs in CI.
 - **0039 — Native Codex support: hooks and the approval prompt.** In a repo with `.aiops/`, `bind codex` also writes
   `.codex/sdlc-hook.sh` (a launcher) and three matcher groups in `.codex/hooks.json`, beside any of your own:
   - `PreToolUse` judges shell, `exec_command`, `apply_patch` and MCP calls with the same rules as Claude Code's guards
