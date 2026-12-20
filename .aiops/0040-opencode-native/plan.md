@@ -280,3 +280,4 @@ Existing code reused, none of it rewritten:
 ## Deviation log
 | Date | Step | Deviation from plan | Reason | Commit |
 |---|---|---|---|---|
+| 2026-12-20 | S4 | `EditArtifact` expects `G-GATE-04`, not the plan's `G-ART-01`; `Patch`'s delete case deletes `.aiops/config/protected-paths`, not `.aiops/README.md` | An edit of `approved-sha256` is refused by the gate guard as `G-GATE-04` in Claude Code too (the adapter reuses it); `.aiops/README.md` isn't an artifact, so deleting it is allowed on both harnesses. Logged after the S4 commit (b0479b9), not in it | this commit |
