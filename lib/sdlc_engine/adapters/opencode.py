@@ -16,6 +16,7 @@ import os
 import re
 import sys
 import time
+import urllib.parse  # pathlib loads it already: no cost for the hooks (R4-5)
 
 from ..core import port
 from ..core.model import Decision
@@ -97,14 +98,25 @@ def _machine(path):
 def _home(path, cwd):
     """A path placed as OpenCode places it (v2.6.6, file-access.ts:120-129): `~` is the home directory and `~/rest` is
     `rest` under it, whatever slashes follow (node's `path.join` keeps the home, where `os.path.join` would drop it for
-    `~//bin`; review round 2, R2-1, round 3, R3-1). Any other `~…` (`~root/..`) is a relative name to OpenCode, so the
-    guards get it under the cwd, never one they would expand themselves (R3-1)."""
+    `~//bin`; review rounds 2 and 3, R2-1, R3-1); any other path is resolved from the cwd with `..` folded lexically,
+    as node's `path.resolve` does. Where the guards could read the text otherwise, they get that resolved path, absolute
+    (review round 4, R4-1): after a `~` expansion, when a component starts with `~` (they would expand `./~root/..`
+    themselves), and when a `..` folds elsewhere than the file system lands (a link before it, `homebin/..`: R3-6).
+    Any other path goes as given, so their messages quote what the model wrote, as Claude Code's do."""
     if path == "~":
         return os.path.expanduser("~")
     if path.startswith("~/"):
-        return os.path.expanduser("~").rstrip("/") + "/" + path[2:].lstrip("/")
-    if path.startswith("~"):
-        return os.path.normpath(os.path.join(cwd, path))  # node's path.resolve folds `..` lexically, as here
+        return os.path.normpath(os.path.expanduser("~").rstrip("/") + "/" + path[2:].lstrip("/"))
+    parts = path.split("/")
+    if any(p.startswith("~") for p in parts):
+        return os.path.normpath(os.path.join(cwd, path))
+    if ".." in parts:
+        full = os.path.join(cwd, path)
+        try:
+            if os.path.realpath(full) != os.path.realpath(os.path.normpath(full)):
+                return os.path.normpath(full)
+        except (OSError, ValueError):
+            return os.path.normpath(full)  # what the file system can't place, the text does; the guards judge it
     return path
 
 
@@ -115,6 +127,21 @@ def _local(path, cwd, what="path"):
         raise _block("G-FAIL-05", f"the {what} '{path}' names another machine, which the guards can't inspect, so the "
                      "call fails closed.", "work on this machine's files, or ask the human.")
     return _home(path, cwd)
+
+
+def _inside(cwd, root, workdir):
+    """In an initialized repo, a shell `workdir` outside it is refused: the gate guard finds the repo from the
+    command's directory, so a command run from outside would be judged with the gates off (review round 4, R4-2).
+    The command itself may still `cd` anywhere: the guards follow that."""
+    from pathlib import Path
+
+    from .. import cli
+
+    top = os.path.realpath(root)
+    if cli.initialized(Path(root)) and cwd != top and not cwd.startswith(top.rstrip("/") + "/"):
+        raise _block("G-FAIL-05", f"the workdir '{workdir}' is outside the repo, where the gates can't judge the "
+                     "command, so the call fails closed.", "run the command from inside the repo (a `cd` in the "
+                     "command itself is judged), or ask the human.")
 
 
 def _patch_text(text, cwd):
@@ -145,8 +172,6 @@ def _browser_files(inp, cwd):
     `path`, its percent-encoding decoded and a line suffix (`:12`, `#L3`) dropped. Every spelling is judged, raw and
     decoded, so none is laxer than another; a `workspace:` address that names no path is refused (review round 3,
     R3-3). A web address in `url` names no local file."""
-    import urllib.parse
-
     path = _optional(inp, "path")
     url = _optional(inp, "url")
     value = (path if path is not None else url or "").strip()
@@ -171,10 +196,10 @@ def _browser_files(inp, cwd):
 
 
 def _browser_names(value, cwd):
-    import urllib.parse  # only here: the other calls don't pay for it
-
     found = []
-    for spelled in {value, urllib.parse.unquote(value)}:
+    decoded = urllib.parse.unquote(value)
+    # the plugin reads every `\` as `/` (files.ts:100): each spelling is judged both ways (review round 4, R4-3)
+    for spelled in {value, decoded, value.replace("\\", "/"), decoded.replace("\\", "/")}:
         for name in {spelled, _LINE_SUFFIX_RE.sub("", spelled)}:
             if name:
                 found.append(_local(name, cwd))
@@ -312,6 +337,7 @@ def _tool(data):
         if workdir is not None:
             # OpenCode resolves the workdir lexically, `..` folded first (shell.ts:489); the chdir then follows links
             cwd = os.path.realpath(os.path.normpath(os.path.join(cwd, _local(workdir, cwd, "workdir"))))
+            _inside(cwd, root, workdir)
         codex._judge_shell(command, cwd, root)
         return
     if key == "write":

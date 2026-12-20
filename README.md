@@ -236,8 +236,10 @@ API (the source at that tag is what the adapter was checked against):
   local files to a page), a file `tabs_open` or `navigate` would show (a `path`, or a `file:` or `workspace:`
   address, decoded) is judged as a read, and the rest are allowed. A path or `workdir` on another machine
   (`local:/x`, as OpenCode reads one) is refused. Paths are placed as OpenCode places them: `~` and `~/…` are in the
-  home directory, any other `~name` is a relative name, and a `workdir`'s `..` is folded before links are followed. An `edit` is judged only when its `oldString` is in the file verbatim;
-  OpenCode's looser matches are refused.
+  home directory, any other `~name` is a relative name, and `..` is folded before links are followed; where the guards
+  would read a path otherwise, they are given OpenCode's absolute one. A shell `workdir` outside an initialized repo is
+  refused, since the gates find the repo from the command's directory. An `edit` is judged only when its `oldString`
+  is in the file verbatim; OpenCode's looser matches are refused.
 - **`.opencode/sdlc-hook.sh`** is the launcher, run as Codex's is: `/usr/bin/python3 -I` (else `python3`) on the
   engine in `$ZOUJ_SDLC_LIB`, else on the one installed for that interpreter, never the working tree's `lib/`.
 - **`.opencode/agents/sdlc-<id>.md`** are the engine's 12 role contracts as OpenCode agents, whose `permissions` keep

@@ -13,8 +13,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
     `adapters/opencode.py`, which judges shell, `edit`, `write`, `patch`, `read`, `grep` and `glob` with the same rules
     as Claude Code's guards and gate guard, sends any other name to the deploy guard as an MCP tool, and refuses the
     tools it can't follow (`cd`, sessions, worktrees, machine copies, automations, artifacts from local files) and
-    paths on another machine (as OpenCode parses them); paths are placed as OpenCode places them (`~/`, `~name`, a
-    `workdir`'s `..`), and the browser plugin's file uploads are refused and the files it would show (a `path`, a
+    paths on another machine (as OpenCode parses them) or a shell `workdir` outside an initialized repo; paths are
+    placed as OpenCode places them (`~/`, `~name`, `..` before links), and the browser plugin's file uploads are refused and the files it would show (a `path`, a
     `file:` or `workspace:` address) judged as reads. A launcher that fails, is missing, is killed or takes over 25 s
     refuses the call, and its process group is killed. The 911-decision corpus runs through it too: 861 of the 894 calls
     OpenCode can make are decided identically, and the 33 others are blocks, listed with their reasons.

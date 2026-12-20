@@ -845,6 +845,11 @@ class Round5(unittest.TestCase):
             with self.subTest(workdir=workdir):
                 rc, err, _ = run_opencode(fx, "tool", call("shell", {"command": "ls", "workdir": workdir}))
                 self.assertEqual(rc, 0, err)
+        # a relative workdir is read from the call's cwd, not the engine's own: from src, `..` is the repo
+        rc, err, _ = run_opencode(fx, "tool", call("shell", {"command": "rm -rf .aiops", "workdir": ".."},
+                                                   cwd="{root}/src"))
+        self.assertEqual(rc, 2, err)
+        self.assertIn("BLOCKED [G-ART-05]", err)
         fx = self.fixture("plain")  # no gates to step around
         rc, err, _ = run_opencode(fx, "tool", call("shell", {"command": "ls", "workdir": "~"}))
         self.assertEqual(rc, 0, err)

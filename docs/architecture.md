@@ -128,7 +128,8 @@ flowchart LR
   Bash, `write` as a Write, `patch` with Codex's patch reader (OpenCode's grammar is the same), `read`/`grep`/`glob` by
   guard-read, and `edit` as an Edit by the guards, then only when its `oldString` is in the file verbatim (once, or
   with `replaceAll`): OpenCode's looser matches are refused (`G-FAIL-05`). `tests/fixtures/opencode-tools.json` lists
-  OpenCode v2.6.6's 100 built-in tool names (52 core tools, the browser plugin's 44 and the 4 console watches), each judged, allowed or refused, with the source line it was read from;
+  OpenCode v2.6.6's 100 built-in tool names (52 core tools, the browser plugin's 44 and the 4 console watches),
+  each judged, allowed or refused, with the source line it was read from;
   any other name is an MCP tool. The corpus replays through it too: 894 calls OpenCode can make, 861 decided
   identically, 33 listed differences (all blocks) and 17 calls it can't make. The idle event runs stop-verify and only
   warns; there is no approval route, and the CLI's human gates refuse under `OPENCODE=1`.
@@ -727,12 +728,19 @@ in the "Git commands" entry and the entries below it.
     main: a later call judges the link's name, not its target (review round 2, R2-4).
   - The browser's `files_get`, `screenshot`, `trace_stop`, `cpu_stop` and `heap_snapshot` save files where OpenCode
     chooses, not where the model asks; `evaluate` runs script in the web page, not on this machine. They are allowed.
-  - Paths are placed as OpenCode places them (review round 3, R3-1): `~` and `~/…` (any slashes after the `~`) are in
-    the home directory, any other `~name/…` is a relative name, given to the guards under the cwd (they would expand
-    `~user` themselves), and a `workdir`'s `..` is folded before its links are followed.
+  - Paths are placed as OpenCode places them (review rounds 3 and 4, R3-1, R4-1): `~` and `~/…` (any slashes after the
+    `~`) are in the home directory, any other `~name/…` is a relative name, and `..` is folded before links are
+    followed, as node's `path.resolve` does. Where the guards could read a path otherwise (after a `~` expansion, a
+    component starting with `~`, which they would expand themselves even after `./`, or a `..` after a link), the
+    adapter gives them OpenCode's absolute path; any other path goes as written, so their messages quote it.
   - A link to a directory followed by `..` in a write's path (`homebin/../src/app.py`, where `homebin` links to
-    `~/bin`) is judged where the text folds to, not where the file system lands (review round 3, R3-6); Claude Code's
-    guards do the same on main.
+    `~/bin`): Claude Code writes where the text folds to (`src/app.py`), while its guards judge where the file system
+    lands (`~/src/app.py`), so on main that write passes the lock (review round 3, R3-6). The OpenCode adapter closes it
+    for OpenCode's tools by giving the guards the folded path (R4-1); Claude Code and Codex keep it.
+  - A shell `workdir` outside an initialized repo is refused (review round 4, R4-2): the gate guard finds the repo from
+    the command's directory, so a command run from outside would be judged with the gates off. The Codex adapter, and
+    Claude Code when its session starts outside the repo, have the same behavior on main; a `cd` inside the command is
+    followed by the guards in all three.
   - The browser's file paths are judged in every spelling the plugin reads (a `path`, a `file:` or `workspace:`
     address, percent-decoded, a line suffix dropped); a `workspace:` address with no path is refused. The plugin itself
     shows only files inside the workspace, and no hidden or secret file loads in a page.
