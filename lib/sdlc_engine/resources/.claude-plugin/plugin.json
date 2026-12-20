@@ -1,7 +1,7 @@
 {
   "name": "zouj-ai-sdlc",
   "version": "0.6.0",
-  "description": "Deterministic AI SDLC governance engine, with Claude Code as its first native adapter (the only one today): a Python core decides every guarded tool call and fails closed, human approval gates (intent → spec → plan → implement → review) over Git-versioned Markdown artifacts, a test lock for TDD, and a signed-approval audit in CI.",
+  "description": "A deterministic, local-first, fail-closed AI SDLC governance engine with native adapters for Claude Code, Codex CLI and OpenCode, and a standalone CLI. This plugin is its Claude Code adapter: a Python core decides every guarded tool call and fails closed, human approval gates (intent → spec → plan → implement → review) over Git-versioned Markdown artifacts, a test lock for TDD, and an approval audit in CI.",
   "author": {
     "name": "zoujagger"
   },
@@ -15,6 +15,9 @@
     "spec-driven",
     "human-in-the-loop",
     "governance",
-    "hooks"
+    "hooks",
+    "claude-code",
+    "codex",
+    "opencode"
   ]
 }

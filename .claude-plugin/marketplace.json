@@ -6,7 +6,7 @@
     {
       "name": "zouj-ai-sdlc",
       "source": "./",
-      "description": "Deterministic AI SDLC governance engine, with Claude Code as its first native adapter (the only one today): human approval gates (intent → spec → plan → implement → review), a test lock and fail-closed guards."
+      "description": "A deterministic, local-first, fail-closed AI SDLC governance engine with native adapters for Claude Code, Codex CLI and OpenCode, and a standalone CLI; this plugin is its Claude Code adapter: human approval gates (intent → spec → plan → implement → review), a test lock and fail-closed guards."
     }
   ]
 }

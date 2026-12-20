@@ -11,9 +11,10 @@
 **Coding agents skip steps.** They write code before anyone agreed on what to build, approve their own plans, and
 call work done when the tests are red. Instructions in a prompt ask them not to; nothing stops them.
 
-zouj-ai-sdlc is a deterministic AI SDLC governance engine. Claude Code is its first native adapter, and the only one
-today: the engine ships as a [Claude Code](https://code.claude.com) plugin that brings structure, discipline, and
-verifiable controls to AI-assisted software development.
+zouj-ai-sdlc is a deterministic, local-first, fail-closed AI SDLC governance engine with native adapters for Claude
+Code, Codex CLI and OpenCode, and a standalone CLI. It ships as a [Claude Code](https://code.claude.com) plugin, as
+the hooks and plugin `sdlc bind` installs for Codex CLI and OpenCode, and as the `sdlc` command, and brings structure,
+discipline, and verifiable controls to AI-assisted software development.
 
 It orchestrates the software development lifecycle through a deterministic state machine backed by Markdown
 artifacts versioned in Git. Each stage builds on validated outputs from the previous one, while human approval gates
@@ -26,8 +27,9 @@ auditable.
 
 - **Category:** a deterministic AI SDLC governance engine: its core decides each guarded tool call from the artifacts,
   the rules and the call, never from the model's judgment.
-- **Current implementation:** Claude Code, its first native adapter and the only one today, packaged as a Claude Code
-  plugin (skills, agents and hooks) around the `sdlc` engine (Python, stdlib only, no third-party packages).
+- **Current implementation:** three native harness adapters around one `sdlc` engine (Python, stdlib only, no
+  third-party packages): the Claude Code plugin (skills, agents and hooks), the Codex CLI hooks and the OpenCode plugin
+  that `sdlc bind` installs. Gemini CLI gets guidance only (advisory).
 - **Core mechanism:** a deterministic state machine whose state is derived on every call from Markdown artifacts and
   Git, never stored.
 - **Engineering practices:** specification-driven development; a test-first step for each planned change (proof
@@ -36,7 +38,7 @@ auditable.
   ([details](docs/sdlc.md#engineering-practices)).
 - **Workflow model:** Anthropic's *AI-Native SDLC Playbook* ([playbook mapping](docs/sdlc.md)).
 - **Objective:** more predictable, traceable and auditable AI-assisted development; the local hooks are a deterrent,
-  not a sandbox, and the signed-approval CI audit is the hard guarantee ([what is enforced](docs/enforcement.md)).
+  not a sandbox, and the approval audit in CI is the hard guarantee ([what is enforced](docs/enforcement.md)).
 
 ```mermaid
 flowchart TD
@@ -50,8 +52,9 @@ flowchart TD
 
 **Main features**
 - **The governance core (hexagonal).** One port, `core.decide(ToolCall) -> Decision`. An adapter per coding agent turns
-  its hook payload into a `ToolCall` and the `Decision` back into the agent's allow or block;
-  `lib/sdlc_engine/adapters/claude_code.py` is the only adapter today, and the rules never read a harness payload
+  its hook payload into a `ToolCall` and the `Decision` back into the agent's allow or block:
+  `lib/sdlc_engine/adapters/claude_code.py`, `adapters/codex.py` and `adapters/opencode.py`, while the rules never read
+  a harness payload
   ([ports and adapters](docs/architecture.md#the-governance-core-ports-and-adapters)).
 - **Human-in-the-loop gates.** intent → spec → plan → implement → review: a gate opens on the human's typed phrase or
   `sdlc approve`, the human merges, and code is read-only until the plan is approved
@@ -170,7 +173,7 @@ The engine has native support for `claude`, `codex` and `opencode`: Claude has n
 plugin hooks are installed and enabled. Codex blocks through the hooks `bind codex` installs in a repo with `.aiops/`,
 once the project is trusted and the hooks are reviewed ([Codex hooks](#codex-hooks)), and OpenCode through the plugin
 `bind opencode` installs there ([OpenCode plugin](#opencode-plugin)). The guidance itself, and all of Gemini's, is
-advisory; it does not block tool execution. Google Antigravity CLI is planned for intent 0041.
+advisory; it does not block tool execution. Google Antigravity CLI is planned for a later intent.
 
 In a repo with `.aiops/`, bind also copies the engine's skills (and, for Claude and OpenCode, its agents) into the
 harness's own folders, as plain files named `sdlc-<id>` and recorded in `.aiops/install-state.json`:
@@ -347,10 +350,10 @@ Skill and prompt workflows describe a good process and hope the model follows it
 | Planning states | the model may start coding early | code is read-only until the plan is approved |
 | Where state lives | the conversation | derived from Markdown artifacts and git on every call |
 | Definition of done | the model says so | with uncommitted changes outside `.aiops/state/` (or a `/fix` test lock), the Stop hook runs `make check` and a failure blocks the stop (`G-STOP-01`); it's skipped on a clean tree and in the cases listed in [what is enforced](docs/enforcement.md) |
-| Audit | none | CI traces every open gate to a signed, single-file approval commit |
+| Audit | none | CI traces every open gate to a single-file approval commit (with a role member's review under `team`) |
 | Drift | a changed plan goes unnoticed | editing an approved artifact re-closes its gate |
 
-Local hooks are a strong deterrent, not a sandbox; the signed-approval CI audit is the hard guarantee. Details:
+Local hooks are a strong deterrent, not a sandbox; the approval audit in CI is the hard guarantee. Details:
 [what is enforced](docs/enforcement.md) · [threat model](docs/architecture.md#threat-model).
 
 ## Lifecycle

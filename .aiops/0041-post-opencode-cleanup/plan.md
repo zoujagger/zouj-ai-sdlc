@@ -73,7 +73,7 @@ Where tests go:
     - The set of command names in the help (outside the deprecated line) plus `hook` equals `cli.COMMANDS` without
       `legacy-approvals`, plus `hook`: 23.
   - Covers: AC-4
-- [ ] **S3**: Positioning (R-5, R-6, R-7).
+- [x] **S3**: Positioning (R-5, R-6, R-7).
   - **The phrase** goes into:
     - the README intro and its "Current implementation" bullet;
     - `CLAUDE.md` line 3, which also names Claude Code as one of the three adapters and keeps the plugin wording;
@@ -186,3 +186,6 @@ Where tests go:
 ## Deviation log
 | Date | Step | Deviation from plan | Reason | Commit |
 |---|---|---|---|---|
+| 2026-12-20 | S1 | Mutant run: dropping the `None` branch (a git failure read as "no nested repo") makes `test_unreadable_workdir_repo` fail | The planned mutant, recorded | da09652 |
+| 2026-12-20 | S3 | The README's Antigravity sentence, and `docs/install.md:30`'s, change in S3 rather than in S5 and S6. 0040's `test_packaging.PackageResources.test_docs_name_native_harnesses` now pins "planned for a later intent" where it pinned "0041" | The rewritten positioning test checks README for every R-6 phrase, and 0040's test pinned the old intent number in both docs | this commit |
+| 2026-12-20 | S3 | README's "How it differs" table says the audit traces "a single-file approval commit (with a role member's review under `team`)", no longer "a signed" one; `claude plugin validate .` passes, with its one existing warning (CLAUDE.md at the plugin root) | R-6's "signed approval where it describes today's audit" | this commit |

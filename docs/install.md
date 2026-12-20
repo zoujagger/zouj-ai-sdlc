@@ -27,7 +27,7 @@ Codex, Gemini, and OpenCode bindings provide advisory guidance, which never sync
 a repo with `.aiops/`, `bind codex` also installs Codex hooks that block once the project is trusted and they are
 reviewed in `/hooks` (README, "Codex hooks"), and `bind opencode` installs the OpenCode plugin
 (`.opencode/plugins/sdlc-zouj.ts`, its launcher and the `sdlc-` agents; README, "OpenCode plugin"). That is native
-support for `claude`, `codex` and `opencode`; Google Antigravity CLI is planned for intent 0041.
+support for `claude`, `codex` and `opencode`; Google Antigravity CLI is planned for a later intent.
 
 The OpenCode plugin is written for OpenCode v2.6.6. Its launcher, like Codex's, runs the engine in `$ZOUJ_SDLC_LIB` or
 the one installed for `/usr/bin/python3` (the package above), never the working tree's. Its limits: OpenCode skips a

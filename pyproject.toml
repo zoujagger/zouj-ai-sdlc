@@ -5,7 +5,8 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "zouj-ai-sdlc"
 version = "0.6.0"
-description = "Deterministic AI SDLC governance engine with a native Claude Code integration"
+description = "Deterministic, local-first, fail-closed AI SDLC governance engine with native adapters for Claude Code, Codex CLI and OpenCode, and a standalone CLI"
+keywords = ["ai-sdlc", "governance", "claude-code", "codex", "opencode", "tdd", "spec-driven-development"]
 readme = "README.md"
 requires-python = ">=3.9"
 license = "AGPL-3.0-or-later"
