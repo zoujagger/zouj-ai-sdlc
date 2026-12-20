@@ -1160,6 +1160,40 @@ class Docs(unittest.TestCase):
     def text(self, rel):
         return (self.root / rel).read_text()
 
+    @staticmethod
+    def public_commands():
+        """The commands `sdlc --help` lists, read from cli.USAGE: one per line indented by two spaces, the deprecated
+        aliases' line (joined by `·`) excluded (0041 R-9, R-12)."""
+        from sdlc_engine import cli
+
+        return {m.group(1) for line in cli.USAGE.splitlines() if "·" not in line
+                for m in [re.match(r"  ([a-z][a-z-]*)(?: |$)", line)] if m}
+
+    def test_help_names_the_harnesses(self):
+        """0041 R-12 (AC-4): the help calls `hook` a harness dispatch, names OPENCODE=1 among the human-only
+        refusals, no longer mentions signers, and names 0.7.0 as the removal release of the deprecated forms; it still
+        lists the 23 public commands."""
+        import contextlib
+        import io
+
+        from sdlc_engine import cli
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(cli.main(["--help"]), 0)
+        text = " ".join(out.getvalue().split())
+        for piece in ("OPENCODE=1", "removed in 0.7.0", "harness hook dispatch"):
+            self.assertIn(piece, text)
+        for piece in ("signers", "Claude hook dispatch"):
+            self.assertNotIn(piece, text)
+        self.assertEqual(self.public_commands(), (set(cli.COMMANDS) - {"legacy-approvals"}) | {"hook"})
+        self.assertEqual(len(self.public_commands()), 23)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(cli.main(["legacy-approvals"]), 1)
+        self.assertIn("retired in 0.5.0", err.getvalue())
+        self.assertIn("removed in 0.7.0", err.getvalue())
+
     R9_DOCS = (
         "README.md", "COMMANDS-QUICK-REF.md", "CLAUDE.md", "REVIEW.md", "TROUBLESHOOTING.md", "SECURITY.md",
         "docs/approver-setup.md", "docs/adoption.md", "docs/governance.md", "docs/architecture.md",
