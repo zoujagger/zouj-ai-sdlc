@@ -3,7 +3,7 @@
   "bind": [
     "opencode"
   ],
-  "note": "0040 R-11: OpenCode v2.6.6 project agents (.opencode/agents/<name>.md: description, mode, an ordered permissions list whose last matching rule wins). Agents only: the skills come from agents.json. Its assets go to .opencode/sdlc-assets/, so the 28 shared .agents/ files stay the 0037 set.",
+  "note": "0040 R-11: OpenCode v2.6.6 project agents (.opencode/agents/<name>.md: description, mode, an ordered permissions list whose last matching rule wins). Agents only: the skills come from agents.json. Its assets go to .opencode/sdlc-assets/, so the 28 shared .agents/ files stay the 0037 set. Review round 1 (R1-6): a restricted scope denies every tool first, as OpenCode's own explore agent does, then allows the actions its capabilities map to (`actions`) and its listed commands.",
   "placeholders": {
     "args": "the request the skill was given",
     "command": {
@@ -36,23 +36,18 @@
       ]
     ],
     "permissions": {
-      "read-only": {
-        "edit": "deny",
-        "shell": "deny"
-      },
-      "artifact-writer": {
-        "edit": "allow",
-        "shell": "deny"
-      },
-      "docs-writer": {
-        "edit": "allow",
-        "shell": "deny"
-      },
-      "test-writer": {
-        "edit": "allow",
-        "shell": "deny"
-      },
+      "read-only": "restricted",
+      "artifact-writer": "restricted",
+      "docs-writer": "restricted",
+      "test-writer": "restricted",
       "implementer": null
+    },
+    "actions": {
+      "read": "read",
+      "search": "grep",
+      "find": "glob",
+      "write": "edit",
+      "edit": "edit"
     }
   }
 }

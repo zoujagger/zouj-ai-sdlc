@@ -35,15 +35,20 @@ function run(project, event, payload, ms) {
     }
     let child
     try {
-      child = spawn("/bin/sh", [project + "/.opencode/sdlc-hook.sh", event], { cwd: project })
+      // its own process group, so a timeout ends the engine it started too
+      child = spawn("/bin/sh", [project + "/.opencode/sdlc-hook.sh", event], { cwd: project, detached: true })
     } catch (e) {
       finish(null, "the launcher could not start (" + String(e) + ")")
       return
     }
     timer = setTimeout(() => {
       try {
-        child.kill("SIGKILL")
-      } catch (e) {}
+        process.kill(-child.pid, "SIGKILL")
+      } catch (e) {
+        try {
+          child.kill("SIGKILL")
+        } catch (e2) {}
+      }
       finish(null, "the engine gave no answer within " + ms / 1000 + " s")
     }, ms)
     child.stdout.on("data", (d) => (out += d))

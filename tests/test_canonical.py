@@ -475,6 +475,7 @@ OPENCODE_RESOURCE_ROWS = (
     "A\tlib/sdlc_engine/resources/templates/bindings/opencode-plugin.ts",
     "M\tlib/sdlc_engine/resources/defaults/harness-profiles.json",
     "M\tlib/sdlc_engine/resources/defaults/protected-paths",
+    "M\tlib/sdlc_engine/resources/defaults/toolchain-paths",  # review round 1, R1-5: ~/.config/opencode/
 )
 OPENCODE_RESOURCES = tuple(row.split("\t", 1)[1] for row in OPENCODE_RESOURCE_ROWS)
 
@@ -547,7 +548,7 @@ class Boundaries(unittest.TestCase):
     def test_resources_only_canonical_added(self):
         """0037 R-1: under resources/, the branch only adds files in canonical/. 0038 (its amended intent): a file in
         canonical/ may also change (the byte copy of a changed canonical/, which the parity test pins), and so may
-        templates/bindings/gemini.md (R-3); 0039: the four CODEX_RESOURCE_ROWS; 0040: the four OPENCODE_RESOURCE_ROWS; nothing is deleted, and nothing else
+        templates/bindings/gemini.md (R-3); 0039: the four CODEX_RESOURCE_ROWS; 0040: the five OPENCODE_RESOURCE_ROWS; nothing is deleted, and nothing else
         changes."""
         import subprocess
 

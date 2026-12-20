@@ -509,28 +509,33 @@ def render_skill(src, mapping):
     return text.encode("utf-8")
 
 
-def _permissions(src, table):
-    """0040 R-11: the OpenCode `permissions` block for the contract's scope, as YAML lines: the scope's broad `edit` and
-    `shell` rules first, then an allow of `shell` per command pattern (the last matching rule wins). An implementer
-    (None) gets no block. A scope the mapping doesn't name, a pattern outside PATTERN_OK_RE, or a read-only scope whose
-    rules would allow `edit` is a RenderError (0036's scope check, at render time)."""
-    c = src.contract
+def _permissions(src, agent):
+    """0040 R-11: the OpenCode `permissions` block for the contract's scope, as YAML lines. A `restricted` scope denies
+    every tool first (`*`, as OpenCode v2.6.6's own `explore` agent does; review round 1, R1-6), then allows the
+    actions its capabilities map to (`agent.actions`), then `shell` for each command pattern (the last matching rule
+    wins). An implementer (None) gets no block. A scope the mapping doesn't name, a capability with no action, a
+    pattern outside PATTERN_OK_RE, or a read-only scope that would be allowed to edit is a RenderError (0036's scope
+    check, at render time)."""
+    c, table, actions = src.contract, agent["permissions"], agent["actions"]
     scope = c.get("scope")
-    if scope not in table:
+    if scope not in table or table[scope] not in (None, "restricted"):
         raise RenderError(f"{src.path}: the harness mapping has no permissions for scope `{scope}`. "
                           f"Procedure: {FIX_MAPPING}.")
-    rules = table[scope]
-    if rules is None:
+    if table[scope] is None:
         return []
-    if scope == "read-only" and rules.get("edit") != "deny":
+    if any(cap not in actions for cap in c["capabilities"]):
+        raise RenderError(f"{src.path}: the harness mapping has no action for a capability. Procedure: {FIX_MAPPING}.")
+    allowed = list(dict.fromkeys(actions[cap] for cap in c["capabilities"]))
+    if scope == "read-only" and ("edit" in allowed or "*" in allowed):
         raise RenderError(f"{src.path}: a read-only contract would be allowed to edit. Procedure: {FIX_MAPPING}.")
     commands = [] if c["commands"] == "any" else c["commands"]
     if any(not PATTERN_OK_RE.fullmatch(p) for p in commands):
         raise RenderError(f"{src.path}: a command pattern can't be rendered as a permission. Procedure: {FIX_VALUE}.")
-    items = [("edit", "*", rules["edit"]), ("shell", "*", rules["shell"])] + [("shell", p, "allow") for p in commands]
+    items = [("*", "*", "deny")] + [(a, "*", "allow") for a in allowed] + [("shell", p, "allow") for p in commands]
     lines = ["permissions:"]
     for action, resource, effect in items:
-        lines += [f"  - action: {action}", f"    resource: {json.dumps(resource)}", f"    effect: {effect}"]
+        lines += [f"  - action: {json.dumps(action) if action == '*' else action}", f"    resource: {json.dumps(resource)}",
+                  f"    effect: {effect}"]
     return lines
 
 
@@ -541,7 +546,7 @@ def _render_opencode_agent(src, mapping):
     fields = {"id": c["id"], "qdescription": json.dumps(c["description"])}
     lines = _front(a["front"], fields)
     _recheck(_fill(_document(lines, ""), mapping, src.path), _expected_keys(a["front"], fields), src.path)
-    text = _fill(_document(lines + _permissions(src, a["permissions"]), src.body), mapping, src.path)
+    text = _fill(_document(lines + _permissions(src, a), src.body), mapping, src.path)
     return text.encode("utf-8")
 
 

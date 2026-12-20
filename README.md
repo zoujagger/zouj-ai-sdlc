@@ -229,24 +229,34 @@ API (the source at that tag is what the adapter was checked against):
   the launcher and refuses the call unless the engine allows it (the same rules as Claude Code's guards and gate
   guard; `adapters/opencode.py`). A launcher that fails, is missing, is killed or takes over 25 s refuses the call
   (`G-FAIL-04`). Shell, `edit`, `write`, `patch`, `read`, `grep` and `glob` are judged, an MCP tool goes through the
-  deploy guard, OpenCode's tools that read or ask nothing risky are allowed, and the tools the engine can't follow
-  (`cd`, moving a session, creating worktrees, copying to other machines) are refused. An `edit` is judged only when
-  its `oldString` is in the file verbatim; OpenCode's looser matches are refused.
+  deploy guard, OpenCode's tools that read or ask nothing risky are allowed, and the tools the engine can't follow are
+  refused: `cd`, moving or creating sessions and prompting another session, creating or removing worktrees, copying
+  to other machines, automations (their shell actions run outside the hook), artifacts built from local files, and
+  image or video generation. A path or `workdir` on another machine (`local:/x`) is refused. An `edit` is judged only
+  when its `oldString` is in the file verbatim; OpenCode's looser matches are refused.
 - **`.opencode/sdlc-hook.sh`** is the launcher, run as Codex's is: `/usr/bin/python3 -I` (else `python3`) on the
   engine in `$ZOUJ_SDLC_LIB`, else on the one installed for that interpreter, never the working tree's `lib/`.
 - **`.opencode/agents/sdlc-<id>.md`** are the engine's 12 role contracts as OpenCode agents, whose `permissions` keep
-  each contract's scope: a read-only reviewer can't edit and runs only its listed commands.
+  each contract's scope: every agent but the implementer denies every tool first, then allows only what its
+  contract's capabilities name (`read`, `grep`, `glob`, and `edit` for writers) and its listed commands, so a
+  read-only reviewer can't edit, delegate or start a session.
 - **The idle check.** When a session goes idle the plugin runs `make check` and can only warn, in OpenCode's log; it
   never stops a turn.
 - **No approvals.** Approvals typed in OpenCode are not accepted, and `sdlc approve`, `close` and `unlock` refuse under
   `OPENCODE=1` (set by OpenCode's shell tool): run them in your own terminal. `OPENCODE=1` is a deterrent only, since a
   script can unset it; CI's approval audit is the hard guarantee.
-- **Yours to change.** The plugin, the launcher, the `sdlc-` agents, both plugin folders and every `opencode.json` or
-  `opencode.jsonc` are human-owned (`defaults/protected-paths`): run by the agent, `bind opencode` writes the skills
-  and prints your terminal command for the rest. Bind never writes `opencode.json`, your own plugins or your own agents.
+- **Yours to change.** In the repo, `defaults/protected-paths` makes these human-owned at every depth: the launcher
+  (`.opencode/sdlc-hook.sh`), `opencode.json` and `opencode.jsonc` (in the root, in `.opencode/` and in any
+  subdirectory, where OpenCode also reads them), and everything in `.opencode/plugins/`, `.opencode/plugin/`,
+  `.opencode/agents/`, `.opencode/agent/`, `.opencode/modes/` and `.opencode/mode/` (OpenCode loads plugins and agents
+  from all six, and a later agent file of the same name adds rules after ours). Outside it, `~/.config/opencode/`
+  (your OpenCode config and plugins) is a toolchain path in every repo (`defaults/toolchain-paths`). Run by the agent,
+  `bind opencode` writes the skills and prints your terminal command for the rest. Bind never writes `opencode.json`,
+  your own plugins or your own agents.
 - **Limits.** OpenCode loads project plugins with no review step, and a plugin it can't load it skips, with the guards
-  then off: check OpenCode's log after each start and upgrade. A plugin you add that loads before ours, or an OpenCode
-  release after v2.6.6 that changes the plugin API, is outside what the engine checks. `webfetch` and `websearch` are
+  then off: check OpenCode's log after each start and upgrade. A plugin you add that loads before ours, OpenCode config
+  under a `$XDG_CONFIG_HOME` other than `~/.config`, or an OpenCode release after v2.6.6 that changes the plugin API,
+  is outside what the engine checks. `webfetch` and `websearch` are
   not guarded, and neither are commands you run in your own shell. The adapter is tested against fixtures read from
   OpenCode's source; no live OpenCode CLI runs in CI.
 

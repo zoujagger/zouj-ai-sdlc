@@ -36,11 +36,11 @@ TOOL_CLASSES = {
     "shell": J, "bash": J, "edit": J, "write": J, "patch": J, "read": J, "grep": J, "glob": J,
     "question": A, "todowrite": A, "skill": A, "websearch": A, "webfetch": A, "wait": A, "subagent": A, "task": A,
     "execute": A, "cancel": A, "classify": A, "request_secret": A, "opencode_rename": A, "opencode_models": A,
-    "opencode_worktree_list": A, "opencode_artifact_create": A, "opencode_artifact_read": A,
-    "opencode_artifact_update": A, "opencode_artifact_delete": A, "opencode_list_mcp_events": A,
-    "opencode_list_mcp_resources": A, "opencode_read_mcp_resource": A, "opencode_session_create": A,
-    "opencode_session_prompt": A, "opencode_session_interrupt": A, "opencode_session_search": A,
-    "opencode_session_read": A, "automation_create": A, "automation_update": A, "automation_list": A,
+    "opencode_worktree_list": A, "opencode_artifact_create": R, "opencode_artifact_read": A,
+    "opencode_artifact_update": R, "opencode_artifact_delete": A, "opencode_list_mcp_events": A,
+    "opencode_list_mcp_resources": A, "opencode_read_mcp_resource": A, "opencode_session_create": R,
+    "opencode_session_prompt": R, "opencode_session_interrupt": A, "opencode_session_search": A,
+    "opencode_session_read": A, "automation_create": R, "automation_update": R, "automation_list": A,
     "automation_pause": A, "automation_resume": A, "automation_delete": A, "machine_list": A, "machine_forward": A,
     "machine_unforward": A,
     "cd": R, "opencode_session_move": R, "opencode_worktree_create": R, "opencode_worktree_remove": R,
@@ -55,8 +55,25 @@ REFUSED_WHY = {
     "machine_move": "it moves files the guards don't judge",
     "generate_image": "it writes a file the guards don't judge",
     "generate_video": "it writes a file the guards don't judge",
+    # review round 1, R1-1, R1-2, R1-7: these run work outside `execute.before`
+    "automation_create": "an automation's shell action runs through OpenCode's own shell, which no guard sees",
+    "automation_update": "an automation's shell action runs through OpenCode's own shell, which no guard sees",
+    "opencode_session_create": "it starts a session in a directory where this plugin may not be loaded",
+    "opencode_session_prompt": "it runs another session's turn, which may be in a directory where this plugin isn't "
+                               "loaded",
+    "opencode_artifact_create": "it reads local files into an artifact the guards don't judge",
+    "opencode_artifact_update": "it reads local files into an artifact the guards don't judge",
 }
 _MACHINE_PATH_RE = re.compile(r"\A[A-Za-z0-9_-]+:")  # `local:/x`, `gpu:~/p`, `wrk_…:/w` (cd.ts:15-16)
+
+
+def _local(path, what="path"):
+    """A path on another machine (`local:/x`, `gpu:~/p`) is refused: the guards judge this machine's paths, and the
+    adapter would read it as a relative name (review round 1, R1-3)."""
+    if _MACHINE_PATH_RE.match(path):
+        raise _block("G-FAIL-05", f"the {what} '{path}' names another machine, which the guards can't inspect, so the "
+                     "call fails closed.", "work on this machine's files, or ask the human.")
+    return path
 
 
 def _block(rule, reason, procedure):
@@ -113,10 +130,7 @@ def _path(inp, keys=("path", "filePath"), required=True):
         if required:
             raise PayloadError(f"input has no {keys[0]}")
         return None
-    if _MACHINE_PATH_RE.match(path):
-        raise _block("G-FAIL-05", f"the path '{path}' names another machine, which the guards can't inspect, so the "
-                     "call fails closed.", "work on this machine's files, or ask the human.")
-    return path
+    return _local(path)
 
 
 def _judge_read(claude, root, cwd):
@@ -191,6 +205,7 @@ def _tool(data):
         command = _string(inp, "command", "input")
         workdir = _optional(inp, "workdir")
         if workdir is not None:
+            _local(workdir, "workdir")
             cwd = os.path.realpath(os.path.join(cwd, os.path.expanduser(workdir)))  # a chdir follows links
         codex._judge_shell(command, cwd, root)
         return
@@ -214,7 +229,16 @@ def _tool(data):
         _judge_edit(inp, cwd, root)
         return
     if key == "patch":
-        codex._judge_patch(_string(inp, "patchText", "input"), cwd, root)
+        text = _string(inp, "patchText", "input")
+        try:
+            ops = codex.parse(text)
+        except codex.PatchError:
+            ops = []  # the judge below refuses what can't be read
+        for op in ops:
+            _local(op.path)
+            if op.move_to is not None:
+                _local(op.move_to)
+        codex._judge_patch(text, cwd, root)
         return
     # Any other name is an MCP tool (`<server>_<tool>`): guard-deploy, as Claude Code's `mcp__.*deploy.*` matcher
     # runs it; its rule allows what isn't a deploy.

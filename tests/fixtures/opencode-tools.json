@@ -96,7 +96,7 @@
       "source": "packages/core/src/tool/plugin/opencode.ts:203"
     },
     "opencode_artifact_create": {
-      "class": "allowed",
+      "class": "refused",
       "source": "packages/core/src/tool/plugin/artifact.ts:205 (server-side artifact)"
     },
     "opencode_artifact_read": {
@@ -104,7 +104,7 @@
       "source": "packages/core/src/tool/plugin/artifact.ts:237"
     },
     "opencode_artifact_update": {
-      "class": "allowed",
+      "class": "refused",
       "source": "packages/core/src/tool/plugin/artifact.ts:259"
     },
     "opencode_artifact_delete": {
@@ -124,11 +124,11 @@
       "source": "packages/core/src/tool/plugin/mcp-resource.ts:59"
     },
     "opencode_session_create": {
-      "class": "allowed",
+      "class": "refused",
       "source": "packages/core/src/tool/plugin/cross-session.ts:91 (namespace opencode.session)"
     },
     "opencode_session_prompt": {
-      "class": "allowed",
+      "class": "refused",
       "source": "packages/core/src/tool/plugin/cross-session.ts:131"
     },
     "opencode_session_interrupt": {
@@ -144,11 +144,11 @@
       "source": "packages/core/src/tool/plugin/session-search.ts:77"
     },
     "automation_create": {
-      "class": "allowed",
+      "class": "refused",
       "source": "packages/core/src/tool/plugin/automation.ts:97 (its sessions' calls reach execute.before)"
     },
     "automation_update": {
-      "class": "allowed",
+      "class": "refused",
       "source": "packages/core/src/tool/plugin/automation.ts:109"
     },
     "automation_list": {

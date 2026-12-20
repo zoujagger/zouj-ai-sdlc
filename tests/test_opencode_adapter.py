@@ -598,8 +598,10 @@ class Round2(unittest.TestCase):
                 with self.subTest(setup=setup, data=data["input"]):
                     rc, err, _ = run_opencode(fx, "tool", data)
                     self.assertEqual(rc, 2, err)
-                    self.assertIn("BLOCKED [G-TOOL-04]", err)
-                    self.assertIn("OpenCode user config", err)
+                    # the toolchain rule, or in an initialized repo the nested `*/opencode.json` glob first
+                    self.assertRegex(err, r"BLOCKED \[G-(TOOL|FILE)-04\]")
+                    if setup == "plain" and data["tool"] == "write":
+                        self.assertIn("OpenCode user config", err)
 
 
 if __name__ == "__main__":

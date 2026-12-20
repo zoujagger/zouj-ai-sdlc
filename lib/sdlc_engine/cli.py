@@ -550,7 +550,7 @@ def plugin_version():
 HUMAN_OWNED_RE = re.compile(
     r"^(\.aiops/config(\.json$|/)|\.claude/|(\.github/|docs/)?CODEOWNERS$|\.github/workflows/|\.gitlab/"
     r"|\.codex/hooks\.json$|\.codex/sdlc-hook\.sh$|\.codex/config\.toml$"
-    r"|\.opencode/sdlc-hook\.sh$|\.opencode/plugins?/|\.opencode/agents/sdlc-|(\.opencode/)?opencode\.jsonc?$)"
+    r"|\.opencode/sdlc-hook\.sh$|(.*/)?\.opencode/(plugins?|agents?|modes?)/|(.*/)?opencode\.jsonc?$)"
 )
 
 
