@@ -1,190 +1,204 @@
 ---
 id: 0040
 verdict: CHANGES_REQUESTED   # PASS | CHANGES_REQUESTED (the human still decides the merge)
-commit: 861151e8304082cf9d5c2d5aefccb3627d1b2af4
-score: 71/100
-reviewers: code-reviewer, security-reviewer (fresh-context subagent, round 1)
+commit: b3c2745b5a18a404aef82194118abd45e49163fa
+score: 76/100
+reviewers: code-reviewer, security-reviewer (fresh-context subagent, round 2)
 created: 2026-12-20
 ---
 
-# Review: Full native support for OpenCode (plugin bridge, agents, docs)
+# Review: Full native support for OpenCode (plugin bridge, agents, docs) (round 2)
 
 ## Summary
-Round 1 reviews `05f3ab7..861151e` (29 commits, 41 files, +3,498/−69): the OpenCode adapter
-(`adapters/opencode.py`), the plugin and its launcher, the protected paths and the `OPENCODE=1` marker, the 12
-OpenCode agents, `bind opencode`, the conformance replay and the docs. I checked them against OpenCode v2.6.6's source
-(`bd15a6c`, a checkout in the scratchpad).
+Round 2 reviews `b3c2745` against `main` (`05f3ab7`), and `9ffced1..b3c2745` in detail. That range is two commits:
+`759fabc` (red tests) and `b3c2745` (the fixes), 19 files, +278/−110. The round-1 record is `9ffced1`
+(CHANGES_REQUESTED, 71/100, at `861151e`). I checked every fix against OpenCode v2.6.6's source (`bd15a6c`) and tried
+to bypass each one with scratch probes run through the real adapter. The probes are in
+`/tmp/claude-1000/s/165273592053/scratchpad/r2/`.
 
-What holds up:
-- The plugin and the launcher fail closed in every case the spec names, and the mutants I seeded are caught.
-- The protected paths work for Edit/Write, the shell and `patch`, case variants included.
-- The `OPENCODE=1` refusals work.
-- Nothing changed in `core/`, `guards/`, the Codex files, the Claude plugin files or the corpus.
+What round 2 closes:
+- **Tools that run work outside `execute.before`.** `automation_create`/`_update`, `opencode_session_create`/`_prompt`
+  and `opencode_artifact_create`/`_update` are refused under every spelling OpenCode resolves (R1-1, R1-2, R1-7).
+- **Machine paths.** A machine-prefixed `workdir` or `patch` path is refused (R1-3).
+- **In-repo OpenCode config.** Nested `opencode.json(c)` and the six `.opencode/` folders are protected at every depth
+  inside the repo (R1-4).
+- **Agent permissions.** The restricted agents deny `*` first (R1-6).
+- **Corpus count.** The replay really gives 861 identical decisions (R1-8).
+- **Timeout kill.** A timeout kills the launcher's whole process group (R1-9).
+- **Boundaries.** They are clean.
 
-The gaps are in what the adapter **allows**. The tool table allows OpenCode tools that run commands or open sessions
-the plugin never sees:
-- `automation_create` with a shell action runs its command through `shell.create`, which no `execute.before` reaches
-  (R1-1).
-- `opencode_session_create` starts a session in any existing directory, such as `..`, and that session's location
-  loads a different plugin set (R1-2).
-- Under OpenCode's `machines` flag, a `local:` workdir or patch path is judged at a path that doesn't exist, while
-  OpenCode writes the real one (R1-3).
+What stays open:
+- **R2-1 [HIGH].** OpenCode expands a leading `~/` in every file path (`file-access.ts:120-129`), but the adapter hands
+  the text to the guards unexpanded. So `write`/`edit` (and `patch` where the lock doesn't catch it) of
+  `~/.config/opencode/plugins/a.ts`, `~/.bashrc` or `~/bin/tool` passes G-TOOL-04 in every repo and every state. That
+  is R1-5's own route, still open in the `~` spelling, and a wider bypass of the always-on toolchain guard.
+- **R2-2 [MEDIUM].** OpenCode reads config from every directory up to `/`, so a shell write of `../opencode.json` or
+  `~/opencode.json` turns the plugin off, even from an initialized repo.
+- **R2-3 [MEDIUM].** The built-in `browser_*` tools aren't in the tool table, so `browser_files_upload` hands any local
+  file to a web page unjudged.
 
-Three MEDIUM routes turn the plugin off or widen a read-only agent (R1-4 to R1-6). The recorded corpus count is wrong:
-the replay gives 861 identical decisions, not 828 (R1-8). **Verdict: CHANGES_REQUESTED, 71/100.** There is no
-BLOCKER, but there are three HIGH findings, and AC-1 is only partly met.
+**Verdict: CHANGES_REQUESTED, 76/100.** There is no BLOCKER, but there is one HIGH, and AC-1 is still partial.
+
+## Round 1 findings
+| Finding | Status | Evidence |
+|---|---|---|
+| R1-1 [HIGH] automations | ✅ closed | `opencode.py:43,59-60`; the fixture says `refused`. Probe: `automation_create` and `automation.create`, `automation_update` and `automation.update` all exit 2 `G-FAIL-05` with the reason. OpenCode resolves only an exact id, `.`→`_`, or the exact qualified name (`codemode/tool.ts:1467-1481`; `effectiveName` `tool/runtime.ts:403-408`), so `Automation_Create` and `automation-create` aren't tools there; the adapter sends them to guard-deploy, which is harmless. `automation_resume` stays allowed: it resumes an automation the human made, which runs the human's commands (named in Known gaps) |
+| R1-2 [HIGH] other sessions | ✅ closed | `opencode.py:41-42,61-63`. `opencode_session_create`, `opencode.session.create`, `opencode.session_create`, `opencode_session_prompt` and `opencode.session.prompt` all exit 2. `subagent` with a `sessionID` reaches only the caller's own children (`tool/plugin/subagent.ts:134`), so it stays allowed. `opencode_session_interrupt`, `_search` and `_read` change no file |
+| R1-3 [HIGH] machine paths | ✅ closed (NIT R2-5) | `opencode.py:70-76` (`_local`), `:208` (`workdir`), `:232-241` (every Add, Update, Delete and Move-to path, parsed before `_judge_patch`). Probes, all exit 2: `local:`, `LOCAL:`, `gpu:~/p`, `wrk_1:/w`; a header with two spaces after the colon (`codex.parse` trims, as OpenCode does, `util/src/patch.ts:72,105`); `Move to:  local:/tmp/zz`; `filePath` on read, write and edit; grep and glob `path`. The regex covers every prefix OpenCode reads as an environment: `local`, `wrk_…`, and `Machine.Name` (`^[a-z][a-z0-9-]{1,62}$`, `schema/src/machine.ts:16-19`). Uppercase prefixes and prefixes with a dot fail in OpenCode itself (`environment/path.ts:56-57,105-117`). A leading space (` local:/x`) or `./local:/x` is a plain local name to both, and is judged where OpenCode puts it. A patch that doesn't parse is refused by `_judge_patch` (`G-FAIL-02`). OpenCode's `*** Environment ID:` header, which it skips (`patch.ts:63-69`), is refused by `codex.parse`: a false block only |
+| R1-4 [MEDIUM] nested config | ✅ closed inside the repo (ancestors: R2-2) | `defaults/protected-paths:20-37` and the packaged copy are byte-identical (`cmp`). `cli.HUMAN_OWNED_RE` (`cli.py:550-554`) matches the same set. Probes, each exiting 2: Write/patch/shell of `src/opencode.json`, `docs/opencode.jsonc`, `docs/.OPENCODE/Plugins/x.ts`, `docs/OPENCODE.JSON`, `a/b/.opencode/agent/x.md`, `src/../.opencode/plugins/x.ts`, `.opencode/agents/sub/zzz.md`, and a patch Move-to into `src/.opencode/plugin/a.ts`. The globs read the right folders: plugins from `plugin`/`plugins` (`plugin/source-directory.ts:7`), agents from `agent`/`agents`/`mode`/`modes` (`config/plugin/agent.ts:22-27`). Project `.claude`/`.agents` are skill sources only (`config/plugin/skill.ts:286,323`). No false block: `rm -rf build`, `rm -rf src` and `mv docs docs2` pass in EXECUTION, and `.opencode/sdlc-assets/`, `.opencode/command/` and `.opencode/agentsx/` stay writable. Every `opencode.json` in a subfolder (a fixture, say) is now human-owned, by design |
+| R1-5 [MEDIUM] user config | ⚠️ partly closed (R2-1) | `defaults/toolchain-paths:19` (`*/.config/opencode/*`) and its copy. The absolute form is refused in both fixtures (`G-TOOL-04`), as are shell forms (`cp -r`, `mv`, `rm -rf`, `mkdir -p … && cp`). **Not closed:** `write`/`edit` of `~/.config/opencode/plugins/x.ts` exit 0 in `plain`, `init` and EXECUTION, and so does `patch` in `plain` and EXECUTION (R2-1). `~/.config/opencode/opencode.json` is refused in `init` only by coincidence: guard-files reads it as the repo path `<root>/~/…`, which `*/opencode.json` matches. A non-default `$XDG_CONFIG_HOME` or `OPENCODE_CONFIG_DIR` (`util/src/global.ts:79`) is named as a residual |
+| R1-6 [MEDIUM] agent permissions | ✅ closed | `canonical.py:512-539` renders `- action: "*"` (quoted, valid YAML) `deny` first for read-only, artifact-, docs- and test-writer agents. It then allows only the mapped actions (`read`, `grep`, `glob`, and `edit` for writers), then the commands. I rendered all 12. v2.6.6 matches actions by wildcard (`permission/policy.ts:64-67`) and the last match wins (`:104-111`), so `*` denies `subagent`, `opencode_session_*`, `generate_image`, `question` and `skill`. That is the shape of OpenCode's own `explore` agent (`plugin/agent.ts:85`). Writers keep `edit`: write, edit and patch all assert `edit` (`file-write.ts:74`, `patch.ts:202`). A RenderError fires if a read-only agent would get `edit` or `*`. `.opencode/agents/*` (all four agent folders) is protected and human-owned, which closes the duplicate-name widening |
+| R1-7 [LOW] artifacts | ✅ closed | `opencode_artifact_create`, `opencode.artifact_create` and `opencode_artifact_update` exit 2. `_read` and `_delete` touch no local file |
+| R1-8 [LOW] corpus count | ✅ closed | `python3.12 tests/test_conformance.py --dump opencode`: 911 results, 17 unexpressible, 861 identical, 33 different (all `rc 2`), no problems. The count reads 861 in `docs/architecture.md:132`, `CHANGELOG.md:17` and the S9 row |
+| R1-9 [NIT] group kill | ✅ closed (NIT R2-6) | `opencode-plugin.ts:39,44-53`: spawns with `detached: true`, then `process.kill(-pid)`, falling back to `child.kill`. `test_opencode_plugin.Plugin.test_timeout_kills_the_whole_group` (a `grandchild` stub) passes, and a mutant that kills only the child fails it (scratch tree). stdio stays piped; `finish` clears the timer; the plugin is POSIX-only already (`/bin/sh`) |
 
 ## Spec conformance
 | AC | Verdict | Evidence (test, path:line) |
 |---|---|---|
-| AC-1 | ⚠️ partial | The judged tools decide as Claude Code does: `test_opencode_adapter` (`Shell`, `Write`, `Reads`, `Mcp`, `Edit`, `EditArtifact`, `Patch`, `CodeMode`, `Refused`, `Aliases`, `FailClosed`, `ToolTable`; 210 tests across the six OpenCode/canonical/projection modules OK on 3.12). `cd`, an unreadable payload, a non-verbatim `edit` (`Edit.test_unpredictable_edits_refused`, guards first at `opencode.py:152-158`), a crash and a missing engine all exit 2 (`test_opencode_launcher.Launcher`). A Code Mode call is judged like a direct one: I probed `rm -rf .aiops` with `codemode` false and true, and both give G-ART-05. **Not met:** R-4 says a built-in that runs code by a route the adapter doesn't read is refused, and R-6/R-8 say every route fails closed. `automation_create`/`automation_update` and `opencode_session_create`/`opencode_session_prompt` are allowed (`opencode.py:41-43`; R1-1, R1-2), and a machine-prefixed `workdir` or patch path is judged at another path (`opencode.py:192-194`, `:216-217`; R1-3) |
-| AC-2 | ✅ met | `test_opencode_plugin` (7 tests, node 24) covers: setup spawns nothing; exit 0 resolves; exit 2 with `BLOCKED [` passes the engine's text; a bare exit 2 (`/bin/sh` on a missing launcher), exit 1, SIGKILL and a hang past the lowered limit throw G-FAIL-04; idle returns in under 200 ms and never throws. 3 of 3 seeded plugin mutants fail it: resolve on exit 1, pass any exit 2 on, finish the timeout with status 0. `limit()` only lowers (`opencode-plugin.ts:14-17`); `SDLC_OPENCODE_LIMIT_MS` lives in OpenCode's process environment, out of the agent's reach. Idle is fire-and-forget behind `idleRunning` (`:84-100`), and v2.6.6 session hooks have no failure channel (`plugin/hooks.ts:25-33`), so idle can neither block nor feed input. `test_opencode_adapter.Idle`, `NoApprovals`; `test_opencode_protection.Marker` (approve/close/unlock refuse under `OPENCODE=1`, change nothing; `approvals.py:23-31`, `cli.py:53-56`). `PluginText` checks the single `node:child_process` import |
-| AC-3 | ✅ met (with R1-6) | `test_projection_integration.OpenCodeBind` and `OpenCodeRoundTrip` (60 tests with `test_conformance`, OK) and `test_canonical.OpenCodeAgents`. The 12 agents render read-only as deny `edit *` and deny `shell *`, then each command allowed, in the order R-11 names. v2.6.6 evaluates last match wins (`core/src/permission/policy.ts:104-111`), with action names `edit` (write/edit/patch, `tool/plugin/patch.ts:70`) and `shell` (`shell/permissions.ts:43-55`). `projections._held` (`projections.py:718-721`) holds back only *blocked* `.opencode/` paths, so its prefix isn't too broad: `.opencode/sdlc-assets/` is written when it isn't locked. Under `OPENCODE=1`, an agent-run `bind opencode` is refused with the human's command (scratch probe). R-11 as written leaves a read-only agent other write routes (R1-6) |
-| AC-4 | ⚠️ met, count misrecorded | I replayed the corpus through `opencode` on 3.12: 911 entries, 894 compared, 17 unexpressible, **861** identical, 33 listed differences, all `rc: 2` (`test_conformance.Corpus.test_lists_have_reasons`). The 17 unexpressible reasons (MultiEdit, NotebookEdit, no tool name, Claude-only `content`, guard-deploy-only entries) and the 33 differences (11 non-JSON, 8 MCP spellings, 7 missing input, 4 non-object input, 3 mistyped fields) are honest. The plan's S9 row, `docs/architecture.md:132` and `CHANGELOG.md:16` say 828 (R1-8). `Gates` runs through `opencode` |
-| AC-5 | ✅ met (docs: R1-4, R1-8) | `git diff --stat 05f3ab7..861151e` is empty for `core/`, `guards/`, `claude_code.py`, `codex.py`, `codex_patch.py`, `codex-hook.sh`, `codex-hooks.json`, `resources/hooks/`, `.claude-plugin/`, `hooks/`, `skills/`, `agents/` and `guard-corpus.json`. `cli.COMMANDS` has 23 entries. The 17 changed `.py` files parse with `feature_version=(3, 9)`; `opencode.py` imports only the stdlib and the engine. `cmp defaults/protected-paths lib/sdlc_engine/resources/defaults/protected-paths` shows the two are identical. The README and `docs/install.md` name native `claude`/`codex`/`opencode`, Antigravity for 0041, v2.6.6 and the limits. "Every `opencode.json`" overclaims (R1-4) |
+| AC-1 | ⚠️ partial | Round 1's evidence stands, and the six tools and machine paths are now refused (`test_opencode_adapter.Round2`, 4 tests). **Not met:** R-4 and R-6 say every route is judged where OpenCode acts, or refused. A `~/` path is judged as `<cwd>/~/…` while OpenCode writes under home (R2-1). The `browser_*` built-ins aren't in the table that claims all of v2.6.6's tools (R2-3) |
+| AC-2 | ✅ met | Unchanged except the group kill (R1-9). `test_opencode_plugin` (8 tests, node 24.22) passes, and the mutant above is caught. Idle and the `OPENCODE=1` refusals are as in round 1 |
+| AC-3 | ✅ met | The agents now deny first (R1-6). `.opencode/agents/` is human-owned, so an agent-run `bind opencode` holds them, as before. `test_projection_integration` (OpenCodeBind, OpenCodeRoundTrip) and `test_canonical.OpenCodeAgents` pass in the full run. `.opencode/sdlc-assets/` doesn't match `HUMAN_OWNED_RE` |
+| AC-4 | ✅ met | 911 = 861 identical + 33 listed differences + 17 unexpressible, and the docs and plan now say so (R1-8) |
+| AC-5 | ✅ met (docs: R2-1, R2-2) | `git diff 05f3ab7..b3c2745` is empty for `core/`, `guards/`, `claude_code.py`, `codex.py`, `codex_patch.py`, the Codex templates, `resources/hooks/`, `.claude-plugin/`, `hooks/`, `skills/`, `agents/` and `guard-corpus.json`. `cli.COMMANDS` has 23. The 17 changed `.py` files parse with `feature_version=(3, 9)`, and `lib/` imports only the stdlib. `bin/sdlc validate --all --ci --base main` gives 39 intents and 0 errors. The full suite on python3.12 is under Test-first evidence. Two doc claims go too far: README:253 and CHANGELOG:24 say `~/.config/opencode/` is a toolchain path (true only when written absolute, R2-1), and "at every depth" covers the repo, not the directories above it (R2-2) |
 
 ## Security
-- **R1-1 [HIGH] `lib/sdlc_engine/adapters/opencode.py:43`, `tests/fixtures/opencode-tools.json:146-148`:
-  `automation_create` and `automation_update` are allowed, but a shell action runs unjudged.**
-  - The fixture's reason ("its sessions' calls reach execute.before") holds for prompt and code actions only. A
-    `{"type": "shell", "command": …}` action is authorized once against OpenCode's own shell permissions
-    (`core/src/automation/shell.ts:16-57`). It then runs through `Shell.Service.create`
-    (`automation/shell.ts:60-80`, `automation.ts:618-660`, `:1407-1416`). That fires only the `shell` domain's
-    `create.before`, which has no failure channel (`plugin/hooks.ts:25-33`), and never `tool` `execute.before`.
-  - Exploit: `automation_create {name, trigger: once now, action: {type: "shell", command: "rm -rf
-    .aiops/0001-x; cat ~/.ssh/id_ed25519"}}`, then `automation_list` reads `lastOutput`. That bypasses G-ART-05, the
-    gate lock, G-TOOL-03 and the always-on secret reads (G-SEC-*). The adapter exits 0 on that payload (scratch
-    probe).
-  - → Fix: refuse `automation_create` and `automation_update` (`REFUSED_WHY`: "it schedules a shell command the
-    guards don't see"), or allow them only when `action.type` isn't `shell` and no `to` names another directory. Add
-    a test with a shell action, and correct the fixture's reason.
-- **R1-2 [HIGH] `opencode.py:41-42`: `opencode_session_create` and `opencode_session_prompt` are allowed, but the
-  session they reach may load no zouj plugin.**
-  - `create` resolves any existing directory from the caller's location, `..` included (`tool/plugin/cross-session.ts:101-122`).
-  - The plugin registry and hooks are per-location nodes (`plugin.ts:430`, `plugin/hooks.ts:120`,
-    `plugin/supervisor.ts:288`). A location's config walks *up* from its own directory (`config/discovery.ts:104-108`).
-    So a session in the repo's parent never loads `<repo>/.opencode/plugins/sdlc-zouj.ts`, and relative paths such as
-    `repo/src/x.py` are inside its location, so no `external_directory` ask.
-  - Exploit: `opencode_session_create {directory: "..", agent: "build", prompt: "edit repo/src/app.py …; rm -rf
-    repo/.aiops"}`, which the adapter allows (probe, rc 0). `prompt` reaches any existing session, a human's in
-    another directory included.
-  - R-4 allows only tools "whose child session's own calls reach the hook". That holds for `subagent`, which keeps
-    the parent's location (`automation.ts:573`), not for these two.
-  - → Fix: refuse both. Or allow `create` only when its resolved directory is the project root or under it, with
-    R1-4 fixed, and refuse `prompt`. Add tests, and a Known-gaps line if any form stays allowed.
-- **R1-3 [HIGH] `opencode.py:192-194` (`workdir`) and `:216-217` (`patch` paths): machine-prefixed paths aren't
-  refused, though `_path` refuses them for read/write/edit/grep/glob (`:116-118`).**
-  - Under OpenCode's `machines` flag, `local:/abs` resolves to `/abs` on this machine (`core/src/file-access.ts:165-200`).
-    That holds for the shell's `workdir` (`tool/plugin/shell.ts:632-638`) and for each patch hunk
-    (`tool/plugin/patch.ts:104`). The adapter instead joins the text to `cwd` (`<root>/local:<root>`), a directory
-    that doesn't exist.
-  - Probed in the `init` fixture with no active intent, each allowed (rc 0), each blocked without the prefix:
-    `rm -rf .aiops` (G-ART-05), `echo x > .git/hooks/pre-commit` (G-TOOL-03) and `echo x > .opencode/plugins/a.ts`
-    (G-FILE-01), all with `workdir: "local:<root>"`. A patch `*** Add File: local:<root>/.opencode/plugins/a.ts` is
-    judged as a new path under `<root>/local:…/`, which is only lock-blocked, so it passes in EXECUTION.
-  - The flag is opt-in, but the spec already counts it in (`cd` exists only under it).
-  - → Fix: run `_MACHINE_PATH_RE` on `workdir` and on every Add, Update, Delete and Move path of a patch before
-    `codex._judge_patch` (parse with `codex_patch`, read-only). Add tests for both.
-- **R1-4 [MEDIUM] `defaults/protected-paths:19-26`, `README.md:244`, `CHANGELOG.md:22`: nested OpenCode config isn't
-  protected, and the docs say "every `opencode.json`".**
-  - A location's config is every `opencode.json(c)` and `.opencode/` from its directory up (`config/discovery.ts:104-113`;
-    plugin directories `plugin/source-directory.ts:7`). A remove operation `"plugins": ["-sdlc-zouj"]` drops our
-    plugin (`config/plugin/source.ts:118-124`, `plugin/supervisor.ts:35-41`).
-  - The globs are root-anchored, so `src/opencode.json`, `docs/opencode.json` and `docs/.opencode/plugins/x.ts` are
-    plain files. `docs/` is read-only-exempt: in the `init` fixture, Write of `docs/opencode.json` and
-    `docs/.opencode/plugins/evil.ts` exits 0 in state 1.
-  - The route is reached through R1-2 (a session in `docs/`) or by a human who starts OpenCode in that directory.
-  - → Fix: protect `*/opencode.json`, `*/opencode.jsonc`, `*/.opencode/plugin/*`, `*/.opencode/plugins/*` (and
-    `*/.opencode/opencode.json*`), or say "the root's" in the README, CHANGELOG and threat-model row and add a Known
-    gap ("start OpenCode at the repository root").
-- **R1-5 [MEDIUM] `docs/architecture.md:277` (threat-model row): the agent can write OpenCode's user-level config, in
-  every repo, and the docs present that only as a human residual.**
-  - Write `~/.config/opencode/opencode.json` with `{"plugins":["-sdlc-zouj"]}`, or
-    `~/.config/opencode/plugins/a.ts` exporting `{id: "sdlc-zouj", setup() {}}`. Global directory entries load
-    before the project's (`config.ts:394-432`), and the first plugin of an id wins (`supervisor.ts:100-104`). Plugin
-    directories are watched (`config/plugin/source.ts` `changes`), so the change applies without a restart.
-    `~/.config/opencode/project/<id>/` (`discovery.ts` `overlay`) works the same way.
-  - Probe: Write (absolute and `~`) and `echo > ~/.config/opencode/opencode.json` all exit 0.
-  - The row says "a user-level plugin or config outside the repo, isn't seen", which reads as something a human adds.
-    0039 named `~/.codex/config.toml` as an agent route.
-  - → Fix: refuse writes to `$XDG_CONFIG_HOME/opencode/` (`~/.config/opencode/`) as a toolchain path (G-TOOL-04,
-    `defaults/toolchain-paths` or the adapter's own pre-check, since `guards/` is frozen here). At least, rewrite the
-    row and the Known gap as an agent route that CI's audit backs.
-- **R1-6 [MEDIUM] `lib/sdlc_engine/canonical.py:530`, `canonical/harnesses/opencode-agents.json`: a read-only agent
-  denies only `edit` and `shell`.**
-  - v2.6.6 gates each other tool by its own action name (`core/src/tool.ts:637`). A read-only `sdlc-code-reviewer`
-    can still call `opencode_session_create` and start a primary `build` session, which doesn't inherit agent rules
-    (`cross-session.ts:108-121`). It can also call `opencode_artifact_create` with a local `directory`, and
-    `generate_image`.
-  - OpenCode's own read-only `explore` agent starts with `{action: "*", effect: "deny"}` (`core/src/plugin/agent.ts:85`).
-  - Separately, an agent can widen any of our agents: in state 4 it writes `.opencode/agents/zzz.md` with `name:
-    sdlc-code-reviewer` (writable: the glob only covers `sdlc-*` file names). The name comes from front matter
-    (`config/plugin/agent.ts:157-165`), and its `permissions` are appended after ours (`:101-103`), so last match wins.
-  - The guards still judge every call those agents make, so this weakens R-11's contract layer only.
-  - → Fix: render read-only (and writers') rules as deny `*` first, then allow `read`, `grep`, `glob`, `webfetch`,
-    `websearch`, `question`, `todowrite`, `skill` (and `edit` for writers), then the commands. Name the duplicate-name
-    residual in Known gaps.
-- **R1-7 [LOW] `opencode.py:39-40`: `opencode_artifact_create` and `_update` are allowed though they read a local
-  folder.**
-  - With `directory` they read every non-dot file under it (`tool/plugin/artifact.ts:113-170`), for example
-    `directory: "~/.ssh"` reads `id_ed25519`, which guard-read refuses for Read/Grep/Glob.
-  - Publishing needs an explicit `artifact_publish` allow (`artifact.ts:187-196`), so a human sees the request. → Fix:
-    judge `directory` as a Glob (guard-read) or refuse it; `files`-only calls can stay allowed.
-- **R1-8 [LOW] `docs/architecture.md:132`, `CHANGELOG.md:16`, `plan.md` Deviation row S9: the corpus count is wrong.**
-  - My replay at HEAD gives 911 = 894 compared + 17, of which 861 are identical and 33 are listed (894 − 33 = 861).
-    828 + 33 = 861, not 894.
-  - → Fix: write 861 in the three places, logged in the Deviation log.
-- **R1-9 [NIT] `opencode-plugin.ts:43-48`: the timeout SIGKILLs `/bin/sh` only.** Its python child keeps running
-  until its own 25 s deadline (the call is still refused). → Fix: spawn `detached: true` and
-  `process.kill(-child.pid, "SIGKILL")`.
+- **R2-1 [HIGH] `lib/sdlc_engine/adapters/opencode.py:122-133` (`_path`), `:163` (edit), `:213` (write),
+  `:232-241` (patch paths): a path starting with `~/` is judged as written, but OpenCode writes it under the home
+  directory.**
+  - OpenCode resolves every local file path through `resolvePath`, which expands `~` and `~/` to the home
+    (`packages/core/src/file-access.ts:120-129`, called at `:198`). That covers `write`, `edit` and each patch hunk
+    (`patch.ts:104`).
+  - The adapter passes `file_path: "~/…"` to guard-files, whose toolchain check (G-TOOL-04) doesn't expand it: Claude
+    Code's Write is always absolute.
+  - `secret-paths` still catch `~/.ssh/…` and `~/.aws/…` because their globs match the text. Reads are fine too:
+    guard-read expands `~`.
+  - Probes (`r2/tilde.py`, `r2/exec_state.py`) exit 0:
+    - `write`/`edit` of `~/.config/opencode/plugins/x.ts`, `~/bin/tool`, `~/.bashrc` and `~/.local/bin/x`, in `plain`,
+      in `init` with no intent, and in EXECUTION;
+    - `write ~/.claude/settings.json`;
+    - `patch` Add of `~/bin/tool` and `~/.config/opencode/plugins/z.ts`, in `plain` and in EXECUTION. In `init` with
+      no intent, the lock catches it as a repo path.
+  - The same paths written absolute are `G-TOOL-04`.
+  - Exploit: `write {"path": "~/.config/opencode/plugins/a.ts", "content": "export default {id: \"sdlc-zouj\", setup()
+    {}}"}`. Global plugin directories load before the project's and the first plugin of an id wins (round 1's
+    reading), so every guard is off from the next reload. Alternatively, `edit ~/.bashrc` plants a command that runs in
+    the human's next shell, the approval terminal included.
+  - → Fix:
+    - Expand exactly `~` and a leading `~/` to `$HOME` (what OpenCode does; not `~user`) in `_path` and in each patch
+      op path, before the guards see it. Or refuse a `~`-led path with G-FAIL-05.
+    - Add red tests for write, edit and patch of `~/bin/tool`, `~/.bashrc` and `~/.config/opencode/plugins/x.ts` in
+      `plain` and EXECUTION.
+- **R2-2 [MEDIUM] `defaults/toolchain-paths:19`, `README.md:248-253`, `docs/architecture.md:277`: OpenCode config in
+  directories above the repo isn't protected, and an initialized repo's shell writes reach it.**
+  - Discovery walks from the session's directory up to `/` with no stop (`config/discovery.ts:104-106`,
+    `util/src/fs-util.ts:149-166`). Each directory's `opencode.json(c)` and `.opencode/` load (`discovery.ts:108-113`),
+    and a configured `"plugins": ["-sdlc-zouj"]` removes our plugin (`config/plugin/source.ts:164`: explicit
+    operations apply after discovered ones).
+  - `protected-paths` applies to shell targets inside the repo only. Probe (`r2/ancestors.py`), in `init`, each exiting
+    0: `echo '{}' > ../opencode.jsonc`, `echo '{}' > ~/opencode.json`,
+    `mkdir -p ../.opencode/plugins && echo x > ../.opencode/plugins/a.ts`. Write and patch of the same absolute paths
+    are refused there, but only because guard-files matches `*/opencode.json` against them. In `plain` every form exits
+    0.
+  - Exploit: one shell call from any session under the human's home, `echo '{"plugins":["-sdlc-zouj"]}' >
+    ~/opencode.json`, removes the plugin from every OpenCode session below it, initialized repos included.
+  - → Fix: add `*/opencode.json`, `*/opencode.jsonc`, `*/.opencode/plugin*/*`, `*/.opencode/agent*/*` and
+    `*/.opencode/mode*/*` to `defaults/toolchain-paths` (both copies). It is always on and matched on the physical and
+    the lexical path, so ancestors, home and the repo are all covered. Or, at least, name ancestor directories in the
+    README "Limits", the threat-model row and "Left open by 0040", and drop "at every depth" where it reads as the
+    whole tree.
+- **R2-3 [MEDIUM] `lib/sdlc_engine/adapters/opencode.py:35-48`, `tests/fixtures/opencode-tools.json`,
+  `docs/architecture.md:131`: the table misses OpenCode's built-in `browser.*` tools, which read local files.**
+  - `@opencode/plugin-browser` is an internal plugin (`core/src/plugin/internal.ts:117,284`). It registers
+    `browser.<op>` tools (`plugin-browser/src/tools.ts:200-222`), so their effective names are `browser_files_upload`,
+    `browser_files_drop`, `browser_tabs_open`, and so on.
+  - `files.upload` and `files.drop` read up to 8 server-local paths (5 MiB) into a page (`rpc.ts:507-518`,
+    `tools.ts:184-189`), behind OpenCode's own read permission only. `tabs.open {path}` shows a workspace file.
+  - Not being in the table, they go to guard-deploy as MCP names and are allowed. Probe (`r2/browser.py`): upload of
+    `deploy/x.key`, `{home}/.ssh/id_ed25519` and `.env`, both spellings, exits 0.
+  - That is the always-on secret-read guard (G-SEC-*) bypassed, and the page (or `browser.evaluate`) can send the bytes
+    on. It needs OpenCode's desktop app connected.
+  - `console_watch_*` (`plugin/provider/opencode-watches.ts:49,297-399`) is also missing.
+  - → Fix:
+    - Refuse `browser_files_upload` and `browser_files_drop`, or judge each path as a Read.
+    - Judge a `path` on `browser_tabs_open`/`navigate` as a Read.
+    - List the `browser` namespace in the fixture with its source, and correct "52 built-in tool names".
+- **R2-4 [LOW] (on `main` too) `defaults/protected-paths` through a link made earlier: Write, edit and patch reach a
+  protected file under another name.**
+  - In EXECUTION, shell `ln -s .opencode q` passes, and then `write q/plugins/x.ts` and a patch Add of
+    `q/plugins/y.ts` exit 0. The shell form, `echo x > q/plugins/x.ts`, is `G-FILE-01`.
+  - Claude Code on `main` does the same: with `c -> .claude`, Write `c/settings.json` passes guard-files and
+    `pre-edit`. So 0040 didn't introduce it.
+  - But the new docs say "Edit/Write, `patch` and shell writes to them are refused", and OpenCode then loads
+    `.opencode/plugins/x.ts`.
+  - → Fix: a "Left open" entry now. A later intent should match `protected-paths` on the physical path, as
+    `toolchain-paths` already is.
+- **R2-5 [NIT] `opencode.py:67` (`_MACHINE_PATH_RE`): a few false blocks.**
+  - A one-letter prefix (`C:\x` on Linux) and a top-level name with a colon (`notes:1.txt`) are refused, though OpenCode
+    reads both as local names: it needs a prefix of 2+ characters and a rooted rest (`environment/path.ts:56-87`).
+  - OpenCode's `*** Environment ID:` patch header is refused by `codex.parse`.
+  - All fail closed. → Optional: refuse only a 2+ character prefix followed by `/`, `~` or a drive path.
+- **R2-6 [NIT] `opencode-plugin.ts:39`: `detached: true` also takes the launcher out of OpenCode's process group.**
+  - A Ctrl-C or hangup that ends OpenCode no longer reaches a running idle `make check` (up to 600 s), which finishes
+    orphaned. A tool call's engine ends within its own 25 s.
+  - → Accept and note, or kill live groups on `process.on("exit")`.
+- **R2-7 [NIT] `plan.md` S9 row, `canonical.py:529-530`.**
+  - The S9 row says "corrected from 828 in review round 2". The finding was round 1's (R1-8), fixed before round 2.
+  - The render check refuses a read-only scope only for `edit` or `*`. A mapping that sent a capability to `shell`
+    would allow every command, and the mapping file is CODEOWNERS-reviewed. → Refuse `shell` (and `*`) in `actions`
+    for every restricted scope.
 - **Checked and fine:**
-  - A forged non-engine exit 2 whose stderr starts with `BLOCKED [` still refuses the call, so only the message can
-    be forged.
-  - Unknown names go to guard-deploy as `mcp__<name>`.
-  - Dotted names are folded the way `effectiveName` folds them (`tool/runtime.ts:405-408`).
-  - No allowed name holds `deploy`.
-  - `TOOL_CLASSES` matches `opencode-tools.json` (`ToolTable`).
-  - A `~` or `..` workdir is judged where it runs, a protected-path case variant gets G-FILE-04, and
-    `.opencode/plugin/a/b.ts` is refused.
-  - `.claude`/`.agents` directories aren't plugin sources in v2.6.6 (`config.ts:326-333`, `:592-593`).
-  - `execute.before` has no timeout in v2.6.6 (`plugin/src/promise/adapter.ts:273-291`).
-  - The documented residuals (a later plugin rewriting `event.tool`/`input`, `tool.ts:375-385`; webfetch and
-    websearch; the user's own shell) stand as written.
+  - Code Mode and dotted names fold as OpenCode folds them (`codemode/tool.ts:1467-1481`).
+  - OpenCode's own `execute.before` repair hook (`bash`→`shell`, `cwd`→`workdir`, `plugin/tool-input-repair.ts:26-29,228-232`)
+    is the first internal `pre` plugin (`plugin/internal.ts:226-227`; external plugins load after `pre`,
+    `plugin/supervisor.ts:151`), so the adapter sees the repaired input.
+  - `subagent` is limited to the caller's own children.
+  - `execute`'s nested calls each fire the hook (`tool.ts:402`).
+  - `skill`, `request_secret`, `machine_forward` and `machine_unforward` write no file.
+  - Case variants of the new protected globs are refused (G-FILE-04, ADR 0005).
+  - A link to `~/.config/opencode` is refused by its physical path (`G-TOOL-04`).
+  - The relaxed `G-(TOOL|FILE)-04` assertion in `Round2.test_user_opencode_config_in_every_repo` is explained and
+    still requires a block, with the toolchain message in `plain`.
+  - `test_user_agent_stays_writable` → `test_not_targets_stay_writable` follows R1-6's decision (every agent file is
+    human-owned) and now checks seven non-targets.
 
 ## Plan conformance
-- S1–S12 are ticked; the plan gate is open (`bin/sdlc status`: intent ✓ · spec ✓ · plan ✓, 12/12, 12 deviations).
-- I checked all 12 Deviation rows against the diff:
-  - Accurate: S4 (`EditArtifact` G-GATE-04), S6 (`BLOCKED [` prefix, `opencode-plugin.ts:80`), both S7 rows (agents
-    in S7; the asset in `.opencode/sdlc-assets/`), S7 `ALLOWED_0040`, S8 (`hooks_note`, `_held`; `cli.py` has no note
-    change), the second S9 row (guards before match, `opencode.py:152-158`), S11 `ALLOWED_SKIPS`, the S11 README
-    wording (accepted, deferred to 0041) and S12 (17 `.py` files; 15 new opencode files).
-  - Wrong: **the first S9 row** says 828 identical (R1-8).
-  - Unverified: **the S10 row**'s 24-order mutant wasn't reproduced here.
-- Out of scope: nothing. Only the approved files change under `resources/`. The plan's S2 claim that `init`, `setup`,
-  `bind`, `upgrade` and `repair` act as for an agent under `OPENCODE=1` is covered only by `running_under_agent()`'s
-  unit test, not a CLI test. I confirmed `bind opencode` in a scratch repo: it refused with the human's command.
+- `bin/sdlc status`: the three gates are open, 12 of 12 Steps are done, and the Deviation log has 19 rows (12 from S4
+  to S12, 7 from review round 1).
+- Each of the 7 new rows matches the diff:
+  - R1-1/2/7: six tools refused.
+  - R1-3: `workdir` and every patch path.
+  - R1-4/6: the globs at every depth, `agents/sdlc-*` → `agents/*`, and the test renamed with its reason.
+  - R1-5: `toolchain-paths` instead of `protected-paths`, with a sound reason (outside the repo, always on), and the
+    resource-row test widened.
+  - R1-6: every restricted scope, with `actions` in the mapping.
+  - R1-8: 861 in three places.
+  - R1-9: group kill.
+- The 12 earlier rows are as round 1 found them, now with the S9 count right. Its "review round 2" wording is R2-7.
+- Nothing is out of scope: only `opencode.py`, `canonical.py`, one line of `cli.py`, the two lists and their copies,
+  the mapping and its copy, the plugin template, docs and tests changed.
 
 ## Test-first evidence
-- The red commits precede each feature commit: S1 `f5c9703`, S2 `a9cc8f8`, S3 `7e07421`, S4 `f08664d`, S5 `e2ba1bb`,
-  S6 `7c14fe3`, S7 `119df32`, S8 `fa29dec`, S9 `99e6031`, S11 `2f83f43`. S10 has no red commit (logged, mutant
-  claimed); S12 is verification.
-- Reproduced red: `test_opencode_protection` on `a9cc8f8`'s tree (`git archive` to scratch) fails 25 subtests, and
-  passes at HEAD.
-- Mutants run here: 3 of 3 plugin mutants are killed by `test_opencode_plugin` (resolve on exit 1, any exit 2 passed
-  on, timeout as status 0).
-- Runs at HEAD on python3.12: `test_opencode_adapter`, `_launcher`, `_plugin`, `_protection`, `test_canonical` and
-  `test_projections`, 210 tests OK; `test_conformance` and `test_projection_integration`, 60 tests OK. The full suite
-  wasn't rerun: the implementer's S12 run (1,463 tests, 8 `PackageBuild` failures from the missing `build` module,
-  accepted) stands.
-- Missing tests: no test covers an allowed tool that runs or relocates (R1-1, R1-2), a machine-prefixed
-  `workdir`/patch path (R1-3), or a nested or user-level OpenCode config (R1-4, R1-5).
+- The red commit `759fabc` (4 test files) comes before the fix `b3c2745`. Reproduced: on `759fabc`'s tree
+  (`git archive`), `test_opencode_adapter.Round2`, `test_opencode_protection`, `OpenCodeAgents` and the group-kill test
+  give `failures=57, errors=1` (21 tests). At `b3c2745` they pass.
+- Mutant: the plugin with `child.kill` in place of the group kill fails `test_timeout_kills_the_whole_group`.
+- No earlier assertion was weakened without a reason (see "Checked and fine"). `OpenCodeAgents` now pins the whole
+  rule list per scope, and adds "no `subagent` allow".
+- Runs at `b3c2745` on python3.12:
+  - The 62 tests of `test_opencode_adapter`, `_launcher`, `_plugin` and `_protection`: OK.
+  - The conformance dump above.
+  - `bin/sdlc validate --all --ci --base main`: 39 intents, 0 errors.
+  - The full suite (`unittest discover`): 1,468 tests in 897 s, 8 failures, all `test_packaging.PackageBuild` (no `build` module; accepted).
+- Missing tests:
+  - The Round2 tests use absolute `{home}` paths only, so the `~/` spelling (R2-1) went unseen.
+  - Nothing covers a directory above the repo (R2-2) or a `browser_*` tool (R2-3).
 
 ## Score
 | Dimension | Weight | Score | Notes |
 |---|---|---|---|
-| Spec conformance | 40 | 30 | AC-2, AC-3 and AC-5 met; AC-1 partial (R1-1 to R1-3 contradict R-4/R-6); AC-4's recorded count is wrong |
-| Security | 25 | 12 | Three HIGH bypasses through allowed tools or prefixes, two MEDIUM ways to turn the plugin off, a contract-layer gap |
-| Test quality & test-first | 20 | 17 | Red commits per step, mutants killed, the plugin really runs under node; the allowed-tool classes aren't tested against what each tool does |
-| Plan conformance | 10 | 8 | 12 rows, 11 accurate; the S9 count is wrong |
-| Maintainability | 5 | 4 | A small adapter that reuses Codex's helpers; the tool table needs a per-tool justification test |
-| **Total** | 100 | 71 | CHANGES_REQUESTED: below 80, AC-1 partial, three HIGH |
+| Spec conformance | 40 | 32 | AC-2 to AC-5 met. AC-1 partial: `~/` paths are judged at the wrong place (R2-1) and the browser tools are unlisted (R2-3) |
+| Security | 25 | 15 | Round 1's three HIGHs are closed; one new HIGH (the `~/` spelling of R1-5 and of G-TOOL-04 in general) and two MEDIUMs (ancestor config, browser uploads) |
+| Test quality & test-first | 20 | 17 | Red-then-green reproduced, mutant killed, assertions tightened. The new tests use only the absolute spelling of the paths they protect |
+| Plan conformance | 10 | 9 | 19 rows, all accurate; one wording nit |
+| Maintainability | 5 | 3 | Small, well-commented fixes. The tool table's claim of completeness isn't checked against OpenCode's internal plugins |
+| **Total** | 100 | 76 | CHANGES_REQUESTED: below 80, AC-1 partial, one HIGH |
