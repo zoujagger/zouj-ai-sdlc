@@ -1237,7 +1237,7 @@ class HarnessProjections(RepoCase):
                 specs = P.desired(harness)
                 self.assertLess(time.monotonic() - start, 0.5)
                 self.assertEqual(specs[0].kind, "md-region")
-                files = specs[1:-2] if harness == "codex" else specs[1:]  # 0039: codex's hooks come last
+                files = specs[1:-2] if harness in ("codex", "opencode") else specs[1:]  # 0039, 0040: hooks last
                 self.assertEqual(len(files), count)
                 self.assertTrue(all(s.kind == "file" and "/sdlc-" in "/" + s.path for s in files))
                 self.assertEqual(tuple(sorted({"/".join(s.path.split("/")[:2]) for s in files})), tops)
@@ -1509,6 +1509,41 @@ class JsonItems(TmpRoot):
                 self.assertEqual(snapshot(self.root), snap)
                 self.assertEqual([r[3] for r in P.status(self.root, ledger)], ["modified"])
 
+
+
+class OpenCodeDesired(unittest.TestCase):
+    """0040 S8 (R-10): desired("opencode") is 0037's specs and S7's agents, then the launcher and the plugin; the other
+    harnesses don't change, and nothing targets OpenCode's config or the user's own plugins and agents."""
+
+    def test_opencode(self):
+        from helpers import ROOT
+        from sdlc_engine import projections as P
+
+        bindings = ROOT / "lib" / "sdlc_engine" / "resources" / "templates" / "bindings"
+        specs = P.desired("opencode")
+        launcher, plugin = specs[-2:]
+        self.assertEqual((launcher.kind, launcher.path), ("file", ".opencode/sdlc-hook.sh"))
+        self.assertEqual(launcher.content, (bindings / "opencode-hook.sh").read_bytes())
+        self.assertEqual((plugin.kind, plugin.path), ("file", ".opencode/plugins/sdlc-zouj.ts"))
+        self.assertEqual(plugin.content, (bindings / "opencode-plugin.ts").read_bytes())
+        paths = [s.path for s in specs]
+        self.assertEqual(len([p for p in paths if p.startswith(".opencode/agents/sdlc-")]), 12)
+        for p in paths:
+            self.assertNotRegex(p, r"(^|/)opencode\.jsonc?$")
+            self.assertFalse(p.startswith(".opencode/") and "/sdlc-" not in "/" + p, p)
+        for spec in specs:
+            P.check(spec)
+
+    def test_note(self):
+        from sdlc_engine import projections as P
+
+        self.assertIsNone(P.opencode_note([".agents/skills/sdlc-intent/SKILL.md"]))
+        for written in ([".opencode/plugins/sdlc-zouj.ts"], [".opencode/sdlc-hook.sh"]):
+            note = P.opencode_note(written)
+            for phrase in ("no review step", "OpenCode's log", "only warn", "approvals", "guarantee", "v2.6.6"):
+                self.assertIn(phrase, note)
+        self.assertIn(P.opencode_note([".opencode/sdlc-hook.sh"]), P.hooks_note([".opencode/sdlc-hook.sh"]))
+        self.assertIsNone(P.hooks_note(["x"]))
 
 
 class CodexDesired(unittest.TestCase):

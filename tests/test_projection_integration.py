@@ -648,6 +648,49 @@ class GeminiLifecycle(Round1Case):
         self.assertFalse((self.root / "GEMINI.md").exists())
 
 
+class OpenCodeBind(Round1Case):
+    """0040 S8 (R-10, R-12, R-14): `bind opencode` writes the plugin, the launcher and the 12 agents beside 0037's
+    files and says what OpenCode does with them; run by the agent (OPENCODE=1 or Claude Code), it leaves them to the
+    human (R-13)."""
+
+    LAUNCHER, PLUGIN = ".opencode/sdlc-hook.sh", ".opencode/plugins/sdlc-zouj.ts"
+    NOTE = ("no review step", "OpenCode's log", "only warn", "guarantee")
+
+    def test_bind_writes_plugin_and_agents(self):
+        from sdlc_engine import projections
+
+        out = self.ok("bind", "opencode")
+        specs = {s.path: s for s in projections.desired("opencode")}
+        for path in (self.LAUNCHER, self.PLUGIN, ".opencode/agents/sdlc-architect.md"):
+            self.assertEqual((self.root / path).read_bytes(), specs[path].content)
+            self.assertEqual(sorted(self.ledger()[path]["owners"]), ["opencode"])
+        for phrase in self.NOTE:
+            self.assertIn(phrase, out)
+        for absent in ("opencode.json", "opencode.jsonc", ".opencode/opencode.json"):
+            self.assertFalse((self.root / absent).exists())
+        again = self.ok("bind", "opencode")
+        self.assertIn("already current", again)
+        self.assertNotIn("no review step", again)
+
+    def test_agent_run_leaves_opencode_files_to_the_human(self):
+        self.to_execution()
+        subprocess.run(["git", "add", "-A"], cwd=self.root, check=True, env=self.env)
+        subprocess.run(["git", "commit", "-qm", "artifacts"], cwd=self.root, check=True, env=self.env)
+        for marker in ({"OPENCODE": "1"}, {"CLAUDECODE": "1", "CLAUDE_PROJECT_DIR": str(self.root)}):
+            with self.subTest(marker=marker):
+                r = self.run_sdlc("bind", "opencode", env=marker)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertTrue((self.root / ".agents/skills/sdlc-intent/SKILL.md").is_file())
+                self.assertFalse((self.root / ".opencode").exists())
+                self.assertIn(".opencode/plugins/sdlc-zouj.ts", r.stdout)
+                self.assertIn("in their own terminal", r.stdout)
+                self.assertIn("sdlc bind opencode", r.stdout)
+        r = self.run_sdlc("bind", "opencode")  # the human, in a terminal
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue((self.root / self.PLUGIN).is_file())
+        self.assertTrue((self.root / self.LAUNCHER).is_file())
+
+
 if __name__ == "__main__":
     import unittest
 
