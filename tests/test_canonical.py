@@ -527,7 +527,9 @@ class Boundaries(unittest.TestCase):
                  ":(exclude)lib/sdlc_engine/adapters/codex_patch.py",  # 0039 R-4: its apply_patch reader
                  *(":(exclude)" + p for p in OPENCODE_RESOURCES),  # 0040 S1
                  ":(exclude)lib/sdlc_engine/adapters/opencode.py",  # 0040 R-2: the OpenCode adapter
-                 ":(exclude)lib/sdlc_engine/resources/.claude-plugin/plugin.json"]  # 0041 R-5: the positioning
+                 ":(exclude)lib/sdlc_engine/resources/.claude-plugin/plugin.json",  # 0041 R-5: the positioning
+                 # a release adds its version to the byte copy of defaults/scaffold-history.json (0.7.0)
+                 ":(exclude)lib/sdlc_engine/resources/defaults/scaffold-history.json"]
         out = subprocess.run(["git", "-C", str(ROOT), "diff", "--name-only", "main", "--", *paths],
                              capture_output=True, text=True, check=True).stdout
         self.assertEqual(out, "")
@@ -563,7 +565,8 @@ class Boundaries(unittest.TestCase):
                if not ((ln[:2] in ("A\t", "M\t")
                         and ln.split("\t", 1)[1].startswith("lib/sdlc_engine/resources/canonical/"))
                        or ln == "M\t" + gemini or ln in CODEX_RESOURCE_ROWS or ln in OPENCODE_RESOURCE_ROWS
-                       or ln == "M\tlib/sdlc_engine/resources/.claude-plugin/plugin.json")]  # 0041 R-5
+                       or ln == "M\tlib/sdlc_engine/resources/.claude-plugin/plugin.json"  # 0041 R-5
+                       or ln == "M\tlib/sdlc_engine/resources/defaults/scaffold-history.json")]  # a release (0.7.0)
         self.assertEqual(bad, [])
 
     def test_hook_cold_start_skips_renderer(self):

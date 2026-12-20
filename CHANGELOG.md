@@ -5,6 +5,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-20
+
+This release completes intents 0034–0041: harness-neutral next steps, a projection engine with an install-state
+ledger, canonical skills and agent role contracts, projections for Claude Code, Codex CLI, Gemini CLI and OpenCode,
+native Codex CLI hooks and a native OpenCode plugin, and a post-OpenCode cleanup. Claude Code, Codex CLI and OpenCode
+now each have a native adapter; Gemini CLI gets guidance and skills only (advisory).
+
 ### Added
 - **0040 — Native OpenCode support: a plugin, its launcher and agents.** In a repo with `.aiops/`, `bind opencode`
   also writes `.opencode/plugins/sdlc-zouj.ts` (a local plugin, written for OpenCode v2.6.6, no npm dependency),
@@ -95,6 +102,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
   or option (still 23); `uninstall`, `core/`, `guards/` and the 911-decision corpus are unchanged.
 
 ### Changed
+- **0034 — Harness-neutral next steps.** `sdlc status`, `sdlc next`, the review output and the review template name
+  the next action with its intent id in words every harness can follow ("Implement the approved plan for intent
+  0001", `sdlc draft <id> review`), not as `/zouj-ai-sdlc:*` slash commands; those stay in the Claude Code plugin's
+  own docs and skills.
 - **0041 — Post-OpenCode cleanup: one positioning, a route per harness.**
   - The README, `CLAUDE.md`, both `plugin.json` copies, `marketplace.json` and `pyproject.toml` (now with keywords)
     describe the project as "a deterministic, local-first, fail-closed AI SDLC governance engine with native adapters
@@ -107,8 +118,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
     onboarding docs label the Claude Code steps as its route.
   - `sdlc --help`: `hook <event>` is the internal harness hook dispatch, the human-only commands are refused under
     `OPENCODE=1` too, and the deprecated hook aliases (`pre-edit`, `pre-bash`, `prompt`, `session-start`,
-    `post-edit`) and the `legacy-approvals` notice will be removed in 0.7.0 (`sdlc --help` marks them "removed in
-    0.7.0").
+    `post-edit`) and the `legacy-approvals` notice stay in 0.7.0 and will be removed in 0.8.0 (`sdlc --help` marks
+    them "removed in 0.8.0"; 0041 had planned 0.7.0).
 - **0037 S1 (0036 review LOWs):** `make canonical --check` reports a symlink under `skills/` or `agents/` as a stray;
   a role contract other than `implementer` may not list a command pattern of only wildcards, led by `env` or
   `xargs`, or led by a shell or an interpreter unless a repository script path follows (`python3 scripts/x.py*`);
@@ -1442,7 +1453,8 @@ First release as a Claude Code plugin. Earlier history is the `ai-native-sdlc-te
 - `scripts/bootstrap.sh`, `new-intent.sh`, `doctor.sh`, `validate-template.sh` and `run-evals.py` (replaced by `sdlc init`,
   `sdlc new`, `sdlc doctor`, `make check` and `claude plugin eval`). The template-only workflows have moved to the scaffold.
 
-[Unreleased]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.4.4...v0.5.0

@@ -83,7 +83,7 @@ Lifecycle (any user or agent)
   unbind <harness>           remove only this engine-managed harness guidance
   hook <event>               internal harness hook dispatch (called by the plugins and launchers)
 
-Deprecated hook aliases (use `sdlc hook <event>`; removed in 0.7.0):
+Deprecated hook aliases (use `sdlc hook <event>`; removed in 0.8.0):
   pre-edit · pre-bash · prompt · session-start · post-edit
 
 Human only (refused inside Claude Code, and under `OPENCODE=1`)
@@ -369,7 +369,7 @@ def cmd_legacy_approvals(root, args):
     out(
         "`sdlc legacy-approvals` was retired in 0.5.0: approvals are no longer signed, so CI keeps no legacy list. "
         "Delete .aiops/config/legacy-approvals in a reviewed change (`sdlc doctor` lists it). "
-        "This notice is removed in 0.7.0.",
+        "This notice is removed in 0.8.0.",
         sys.stderr,
     )
     return 1

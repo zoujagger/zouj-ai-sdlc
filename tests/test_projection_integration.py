@@ -215,7 +215,7 @@ class Round1Case(Case):
     ONBOARD = ".agents/skills/sdlc-onboard/SKILL.md"
     INTENT = ".agents/skills/sdlc-intent/SKILL.md"
 
-    def bumped(self, version="0.7.0"):
+    def bumped(self, version="0.8.0"):  # a release past the current one (0.7.0 since its release)
         from unittest import mock
 
         from sdlc_engine import projections
@@ -253,11 +253,11 @@ class CoOwnedUpgrade(Round1Case):
             out = self.ok("upgrade", "--yes")
             self.assertIn(f"refresh projection {self.ONBOARD}", out)
             data = (self.root / self.ONBOARD).read_bytes()
-            self.assertIn(b"/tree/v0.7.0/docs/examples/", data)
+            self.assertIn(b"/tree/v0.8.0/docs/examples/", data)
             owners = self.ledger()[self.ONBOARD]["owners"]
             digest = hashlib.sha256(data).hexdigest()
             self.assertEqual({h: o["sha256"] for h, o in owners.items()}, {"codex": digest, "opencode": digest})
-            self.assertEqual({h: o["version"] for h, o in owners.items()}, {"codex": "0.7.0", "opencode": "0.7.0"})
+            self.assertEqual({h: o["version"] for h, o in owners.items()}, {"codex": "0.8.0", "opencode": "0.8.0"})
             rows = self.statuses()
             self.assertEqual({rows[(self.ONBOARD, h)] for h in ("codex", "opencode")}, {"current"})
             self.assertIn("already current", self.ok("bind", "codex"))
@@ -267,7 +267,7 @@ class CoOwnedUpgrade(Round1Case):
         self.bind_both()
         with self.bumped():
             self.ok("bind", "codex")
-            self.assertIn(b"/tree/v0.7.0/", (self.root / self.ONBOARD).read_bytes())
+            self.assertIn(b"/tree/v0.8.0/", (self.root / self.ONBOARD).read_bytes())
             rows = self.statuses()
             self.assertEqual({rows[(self.ONBOARD, h)] for h in ("codex", "opencode")}, {"current"})
 
@@ -355,7 +355,7 @@ class LifecycleOnProjections(Round1Case):
         with self.bumped():
             self.assertEqual(self.statuses()[(self.ONBOARD, "codex")], "stale")
             self.ok("upgrade", "--yes")
-            self.assertIn(b"/tree/v0.7.0/", (self.root / self.ONBOARD).read_bytes())
+            self.assertIn(b"/tree/v0.8.0/", (self.root / self.ONBOARD).read_bytes())
 
 
 class Messages(Round1Case):
@@ -563,7 +563,7 @@ class GeminiLifecycle(Round1Case):
             digest = hashlib.sha256((self.root / self.ONBOARD).read_bytes()).hexdigest()
             owners = self.ledger()[self.ONBOARD]["owners"]
             self.assertEqual({h: (o["sha256"], o["version"]) for h, o in owners.items()},
-                             {h: (digest, "0.7.0") for h in self.CO})
+                             {h: (digest, "0.8.0") for h in self.CO})
 
     def test_modified_shared_file_kept(self):
         self.bind(*self.CO)
