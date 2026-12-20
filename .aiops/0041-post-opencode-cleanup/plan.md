@@ -34,7 +34,7 @@ Where tests go:
 - the CLI and docs tests in `tests/test_cli.py`'s `Docs` class, beside 0024's positioning test, which S3 rewrites.
 
 ## Steps
-- [ ] **S1**: Refuse a `workdir` in a nested git repo, make `urllib.parse` lazy again, and correct the `Round5`
+- [x] **S1**: Refuse a `workdir` in a nested git repo, make `urllib.parse` lazy again, and correct the `Round5`
   docstring (R-1, R-2, R-3).
   - **`_inside`.** In an initialized session repo, after the path test, run `machine.git(cwd, "rev-parse",
     "--show-toplevel")` from the resolved `workdir`:

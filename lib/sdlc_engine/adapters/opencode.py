@@ -16,7 +16,6 @@ import os
 import re
 import sys
 import time
-import urllib.parse  # pathlib loads it already: no cost for the hooks (R4-5)
 
 from ..core import port
 from ..core.model import Decision
@@ -138,10 +137,25 @@ def _inside(cwd, root, workdir):
     from .. import cli
 
     top = os.path.realpath(root)
-    if cli.initialized(Path(root)) and cwd != top and not cwd.startswith(top.rstrip("/") + "/"):
+    if not cli.initialized(Path(root)) or cwd == top:
+        return
+    if not cwd.startswith(top.rstrip("/") + "/"):
         raise _block("G-FAIL-05", f"the workdir '{workdir}' is outside the repo, where the gates can't judge the "
                      "command, so the call fails closed.", "run the command from inside the repo (a `cd` in the "
                      "command itself is judged), or ask the human.")
+    # A nested git repo is a repo of its own to the gate guard, which finds the repo from the command's directory
+    # (0041 R-1, review round 5, R5-1). Inside a work tree git always names a top: no answer is refused.
+    from .. import machine
+
+    nested = machine.git(cwd, "rev-parse", "--show-toplevel")
+    if not nested:
+        raise _block("G-FAIL-03", f"the workdir '{workdir}' is in a repository git can't read (a failure, a timeout or "
+                     "a broken .git), so a nested repo can't be ruled out and the call fails closed.",
+                     "run the command from the session repo's own directories, or ask the human to repair it.")
+    if os.path.realpath(nested) != top:
+        raise _block("G-FAIL-05", f"the workdir '{workdir}' is in the nested git repository '{nested}', where the "
+                     "gates can't judge the command, so the call fails closed.", "run the command from the session "
+                     "repo (a `cd` in the command itself is judged), or ask the human.")
 
 
 def _patch_text(text, cwd):
@@ -172,6 +186,8 @@ def _browser_files(inp, cwd):
     `path`, its percent-encoding decoded and a line suffix (`:12`, `#L3`) dropped. Every spelling is judged, raw and
     decoded, so none is laxer than another; a `workspace:` address that names no path is refused (review round 3,
     R3-3). A web address in `url` names no local file."""
+    import urllib.parse  # here, not at module level: Python 3.14's pathlib no longer loads it (0041 R-2)
+
     path = _optional(inp, "path")
     url = _optional(inp, "url")
     value = (path if path is not None else url or "").strip()
@@ -196,6 +212,8 @@ def _browser_files(inp, cwd):
 
 
 def _browser_names(value, cwd):
+    import urllib.parse  # see _browser_files
+
     found = []
     decoded = urllib.parse.unquote(value)
     # the plugin reads every `\` as `/` (files.ts:100): each spelling is judged both ways (review round 4, R4-3)
