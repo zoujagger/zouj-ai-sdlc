@@ -98,7 +98,10 @@ plugin that fails to load (R-2). The maintainer (zoujagger) is the tech-lead rev
   `G-FAIL-02`; any exception is `G-FAIL-05`; a gate-guard crash is `G-FAIL-01`. Each exits 2 with `BLOCKED [rule]
   by <guard>: <reason>` and `Procedure: …` on stderr, `claude_code.encode_decision`'s encoding.
 - **R-7 No approvals.** Nothing in the adapter reads user messages or calls `approvals.approve`. The docs say that
-  approvals happen in Claude Code, Codex or the terminal (decision 5).
+  approvals happen in Claude Code, Codex or the terminal (decision 5). As a deterrent, the CLI also treats
+  `OPENCODE=1` as an agent marker beside `CLAUDECODE` and `CLAUDE_CODE_CHILD_SESSION`, so `sdlc approve`, `close` and
+  `unlock` refuse there with the reason and the procedure (run it in your own terminal). This is a `cli.py` change
+  only; the guards are unchanged, so an agent that unsets the variable isn't caught (maintainer, 2026-12-20).
 
 ### The plugin and the launcher
 - **R-8 `.opencode/plugins/sdlc-zouj.ts`.** At most 120 lines, a `file` projection, written in the subset of
@@ -137,14 +140,14 @@ plugin that fails to load (R-2). The maintainer (zoujagger) is the tech-lead rev
   current, stale, modified or missing, every 0035 rule included. A user's `opencode.json`/`opencode.jsonc`, their own
   plugins and agents are never opened for writing. `unbind opencode` restores every file byte for byte.
 - **R-13 Who may write `.opencode/`.** The plugin and the launcher decide what OpenCode enforces, and OpenCode loads
-  any `.ts` in either plugin directory, keeping the first plugin of an id (R-1). So, subject to the maintainer's
-  approval (Open questions), `defaults/protected-paths` and `cli.HUMAN_OWNED_RE` gain `.opencode/sdlc-hook.sh`,
+  any `.ts` in either plugin directory, keeping the first plugin of an id (R-1). So (approved by the maintainer,
+  2026-12-20) `defaults/protected-paths` and `cli.HUMAN_OWNED_RE` gain `.opencode/sdlc-hook.sh`,
   `.opencode/plugins/**`, `.opencode/plugin/**`, `.opencode/agents/sdlc-*`, and the project config files
   `opencode.json`, `opencode.jsonc`, `.opencode/opencode.json`, `.opencode/opencode.jsonc` (a config can disable a
   plugin). An agent-run `bind`, `upgrade` or `repair` prints the human's command for them, as for `.codex/`.
 - **R-14 What `bind opencode` says** after writing the plugin: OpenCode loads project plugins with no review step;
   a plugin that fails to load is skipped, so the guards are off until it loads (check OpenCode's log); idle checks
-  only warn; approvals are not accepted in OpenCode; CI's approval audit is the guarantee.
+  only warn, in OpenCode's log alone; approvals are not accepted in OpenCode; CI's approval audit is the guarantee.
 
 ### Conformance
 - **R-15 Corpus replay.** `tests/test_conformance.py` replays `tests/fixtures/guard-corpus.json` (unchanged) through
@@ -174,7 +177,8 @@ plugin that fails to load (R-2). The maintainer (zoujagger) is the tech-lead rev
   exits 2. (R-1 to R-4, R-6, R-9)
 - **AC-2** The plugin relays and fails closed: a block, any launcher failure or a timeout throws from
   `execute.before`; `setup` spawns nothing; `experimental.idle` runs `make check` and only logs a warning; no prompt
-  opens a gate in OpenCode; the plugin imports only `node:child_process`. (R-5, R-7, R-8, R-16)
+  opens a gate in OpenCode, and `sdlc approve`, `close` and `unlock` refuse under `OPENCODE=1`; the plugin imports
+  only `node:child_process`. (R-5, R-7, R-8, R-16)
 - **AC-3** `sdlc bind opencode` in a repository with a user `opencode.json` (LF and CRLF), plugin and agent adds the
   plugin, the launcher and the 12 `sdlc-` agents, recorded in the ledger, with permissions matching each contract's
   scope, and prints R-14's notes; the user files and the other harnesses' projections stay byte-identical; every
@@ -197,7 +201,9 @@ plugin that fails to load (R-2). The maintainer (zoujagger) is the tech-lead rev
 - **New resources:** `lib/sdlc_engine/resources/templates/bindings/opencode-plugin.ts` and `opencode-hook.sh`;
   `canonical/harnesses/opencode-agents.json` (and its byte copy under `resources/canonical/`); the `opencode` guidance
   sentence in `harness-profiles.json`. 0038's `Boundaries` tests widen for exactly these (Open questions). [AC-3, AC-5]
-- **`defaults/protected-paths` and `cli.HUMAN_OWNED_RE`:** R-13's entries, if approved. [AC-3]
+- **`defaults/protected-paths` and `cli.HUMAN_OWNED_RE`:** R-13's entries (approved). [AC-3]
+- **`cli.py` agent markers:** `OPENCODE=1` joins `CLAUDECODE` and `CLAUDE_CODE_CHILD_SESSION` for the human-only
+  commands (R-7, approved). [AC-2]
 - **Test fixtures (new):** `tests/fixtures/opencode-payloads/` (each with its `source` citation at v2.6.6),
   `opencode-tools.json`, `opencode-unexpressible.json`, `opencode-differences.json`. `guard-corpus.json` is
   unchanged. [AC-1, AC-4]
@@ -222,12 +228,13 @@ plugin that fails to load (R-2). The maintainer (zoujagger) is the tech-lead rev
   `.opencode/plugins/`, sorted by path, keeps the first plugin of an id, and runs hooks in order, so an agent-written
   plugin could take the id `sdlc-zouj` first (`.opencode/plugin/` sorts before `plugins/`) or rewrite a call's input
   after our hook; a project config can disable the plugin. Mitigation: R-13. Residual: a later plugin the human
-  installs can still rewrite inputs after ours. (maintainer: approve R-13)
+  installs can still rewrite inputs after ours. (decided: the maintainer approved R-13 on 2026-12-20)
 - ⚠️ **The engine is imported from the agent's reach.** As 0039 R-8: `$ZOUJ_SDLC_LIB`, then the installed package,
   never the working tree. (decided in 0039)
 - ⚠️ **The session marker.** `OPENCODE=1` is set only in the `shell` tool's environment, and the agent can unset it
-  (`env -u OPENCODE`), which G-ENV-02 doesn't read (guards unchanged). Typed approvals stay off (decision 5).
-  Whether the CLI should also refuse `approve`, `close` and `unlock` under `OPENCODE=1` is an open question.
+  (`env -u OPENCODE`), which G-ENV-02 doesn't read (guards unchanged). Typed approvals stay off (decision 5), and
+  the CLI refuses `approve`, `close` and `unlock` under `OPENCODE=1` as a deterrent (R-7). (decided: maintainer,
+  2026-12-20)
 - ⚠️ **Calls the hook doesn't see or can't predict.** Decision 7's residuals, narrowed by the source reading:
   `subagent` child sessions' calls do reach the hook (hooks are per server, not per session) and Code Mode's do if
   the plan confirms it (R-4); `webfetch` and `websearch` are unguarded, as in Claude Code; the `cd` tool and
@@ -275,19 +282,14 @@ sequenceDiagram
   the plugin failing to load.
 
 ## Open questions
-- [ ] **Protect `.opencode/`?** Approve R-13's entries in `defaults/protected-paths` and `cli.HUMAN_OWNED_RE`
-      (`.opencode/sdlc-hook.sh`, `.opencode/plugins/**`, `.opencode/plugin/**`, `.opencode/agents/sdlc-*`,
-      `opencode.json`, `opencode.jsonc`, `.opencode/opencode.json`, `.opencode/opencode.jsonc`)? Recommended: yes.
-      A guard data file outside `core/` and `guards/`, as 0039's R-13. (zoujagger)
-- [ ] **Refuse human-only commands under `OPENCODE=1`?** v2.6.6 sets `OPENCODE=1` in the agent's shell. Adding it to
-      the CLI's agent markers (beside `CLAUDECODE`) makes `sdlc approve|close|unlock` refuse there, a `cli.py` change
-      with no guard change; unsetting it isn't caught. Recommended: yes, as a deterrent. (zoujagger)
-- [ ] **The `cd` tool.** Refuse it (R-4), since the adapter can't follow the session's directory? It exists only
-      under OpenCode's experimental `machines` flag. Recommended: refuse. (zoujagger)
-- [ ] **Where does the idle warning go?** OpenCode's log only (R-8), since a synthetic message would restart the agent
-      and a failing hook fails the execution, both of which decision 6 rules out. Recommended: log only, and the docs
-      say so. (zoujagger)
-- [ ] **Widen 0038's `Boundaries` tests** for exactly the new resources (plugin template, launcher template,
-      `opencode-agents.json` and its copy, the `opencode` guidance sentence)? Recommended: yes. (zoujagger)
-- [ ] **Who reviews this high-risk spec?** Proposed: the maintainer, as the tech-lead reviewer, as for 0039.
-      (zoujagger)
+Answered by the maintainer (zoujagger), the tech-lead reviewer, on 2026-12-20, before approval:
+- [x] **Protect `.opencode/`?** **Approved:** `.opencode/sdlc-hook.sh`, `.opencode/plugins/**`, `.opencode/plugin/**`,
+      `.opencode/agents/sdlc-*`, `opencode.json`, `opencode.jsonc`, `.opencode/opencode.json` and
+      `.opencode/opencode.jsonc` join `defaults/protected-paths` and `cli.HUMAN_OWNED_RE` (R-13).
+- [x] **Refuse human-only commands under `OPENCODE=1`?** **Approved, as a deterrent:** `sdlc approve`, `close` and
+      `unlock` refuse when `OPENCODE=1` is set, in `cli.py` only; the guards are untouched (R-7).
+- [x] **The `cd` tool.** **Refused** (R-4).
+- [x] **Where does the idle warning go?** **OpenCode's log only**, and the docs say so (R-8, R-14).
+- [x] **Widen 0038's `Boundaries` tests?** **Approved**, strictly for the exact new resources: the plugin template,
+      the launcher template, `opencode-agents.json` and its byte copy, and the `opencode` guidance sentence.
+- [x] **Who reviews this high-risk spec?** **The maintainer is the tech-lead reviewer**, as for 0039.
