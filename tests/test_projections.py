@@ -1227,7 +1227,9 @@ class HarnessProjections(RepoCase):
 
         want = {"claude": (25 + 12 + 4, (".claude/agents", ".claude/sdlc-assets", ".claude/skills")),
                 "codex": (25 + 3, (".agents/sdlc-assets", ".agents/skills")),
-                "opencode": (25 + 3, (".agents/sdlc-assets", ".agents/skills")),
+                # 0040 R-10, R-11: the shared skills, then the 12 agents and the one template they reference
+                "opencode": (25 + 3 + 12 + 1, (".agents/sdlc-assets", ".agents/skills", ".opencode/agents",
+                                              ".opencode/sdlc-assets")),
                 "gemini": (25 + 3, (".agents/sdlc-assets", ".agents/skills"))}  # 0038 R-2: was (0, ()) in 0037
         for harness, (count, tops) in want.items():
             with self.subTest(harness):
@@ -1241,7 +1243,7 @@ class HarnessProjections(RepoCase):
                 self.assertEqual(tuple(sorted({"/".join(s.path.split("/")[:2]) for s in files})), tops)
                 self.assertEqual([s.path for s in files], sorted(s.path for s in files))
         self.assertEqual([s.content for s in P.desired("codex")[1:-2]],
-                         [s.content for s in P.desired("opencode")[1:]])
+                         [s.content for s in P.desired("opencode")[1:] if s.path.startswith(".agents/")])
 
     def test_bind_codex_then_opencode_coown(self):
         for h in ("codex", "opencode"):
@@ -1319,7 +1321,7 @@ class Boundaries(unittest.TestCase):
         for args in (("diff", "--name-only", "main...HEAD"), ("diff", "--name-only", "HEAD"),
                      ("ls-files", "--others", "--exclude-standard")):
             changed |= set(git(*args).stdout.split())
-        hits = sorted(c for c in changed if c.startswith(self.PROTECTED) and c not in self.ALLOWED_0039)
+        hits = sorted(c for c in changed if c.startswith(self.PROTECTED) and c not in self.ALLOWED_0039 | self.ALLOWED_0040)
         self.assertEqual(hits, [])
 
     # 0039 (its plan: the Codex adapter beside claude_code.py, R-13's two protected-paths lines in both copies)
@@ -1327,6 +1329,8 @@ class Boundaries(unittest.TestCase):
         "lib/sdlc_engine/adapters/codex.py", "lib/sdlc_engine/adapters/codex_patch.py", "defaults/protected-paths",
         "lib/sdlc_engine/resources/defaults/protected-paths",
     ))
+    # 0040 (spec R-2): the OpenCode adapter beside codex.py; R-13's lines go in the two protected-paths copies above
+    ALLOWED_0040 = frozenset(("lib/sdlc_engine/adapters/opencode.py",))
 
 
 GROUP_PRE = {"matcher": "^(Bash)$", "hooks": [{"type": "command", "command": 'sh ".codex/sdlc-hook.sh" pre-tool-use',
@@ -1524,7 +1528,8 @@ class CodexDesired(unittest.TestCase):
         template = json.loads((bindings / "codex-hooks.json").read_text())["hooks"]
         self.assertEqual(hooks.names, (("hooks", "PreToolUse"), ("hooks", "UserPromptSubmit"), ("hooks", "Stop")))
         self.assertEqual(hooks.content, tuple(template[event][0] for event in ("PreToolUse", "UserPromptSubmit", "Stop")))
-        self.assertEqual([s.path for s in specs[1:-2]], [s.path for s in P.desired("opencode")[1:]])
+        self.assertEqual([s.path for s in specs[1:-2]],
+                         [s.path for s in P.desired("opencode")[1:] if s.path.startswith(".agents/")])
         for spec in specs:
             P.check(spec)
 

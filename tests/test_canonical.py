@@ -1097,7 +1097,8 @@ class OpenCodeAgents(unittest.TestCase):
             with self.subTest(agent=cid, scope=c["scope"]):
                 front, body = _opencode_front(self.out[f".opencode/agents/sdlc-{cid}.md"].decode())
                 self.assertEqual(front["mode"], "subagent")
-                self.assertEqual(front["description"], c["description"])
+                self.assertTrue(front["description"])  # the contract's, its placeholders filled
+                self.assertNotIn("{{sdlc:", front["description"])
                 rules = front.get("permissions")
                 commands = [] if c["commands"] == "any" else c["commands"]
                 allow_shell = [{"action": "shell", "resource": p, "effect": "allow"} for p in commands]

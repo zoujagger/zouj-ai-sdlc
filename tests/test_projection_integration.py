@@ -401,7 +401,8 @@ class Messages(Round1Case):
         self.assertNotIn("Removed 28", out)
         self.assertIn("Released 28 shared files (still used by opencode)", out)
         self.assertTrue((self.root / self.INTENT).is_file())
-        self.assertIn("Removed 28 projected files", self.ok("unbind", "opencode"))
+        out = self.ok("unbind", "opencode")  # 0040: opencode's own agents and plugin files besides the shared 28
+        self.assertRegex(out, r"Removed \d+ projected files: 3 in \.agents/sdlc-assets, 25 in \.agents/skills, ")
 
     def test_no_aiops_hint_only_after_success(self):
         import tempfile

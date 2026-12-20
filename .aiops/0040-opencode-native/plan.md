@@ -177,7 +177,7 @@ Existing code reused, none of it rewritten:
     while S1's template lacks a case.
   - Mutant: resolve on a non-zero exit → the exit-1 case fails.
   - Covers: AC-2
-- [ ] **S7**: The agents mapping (R-11).
+- [x] **S7**: The agents mapping (R-11).
   - **`canonical/harnesses/opencode-agents.json`** (bind `opencode`, agents only, no `skill` key): path
     `.opencode/agents/sdlc-{id}.md`, front `description`, `mode: subagent` and `permissions`.
   - **`lib/sdlc_engine/canonical.py`:** `render_projection` skips skills for a mapping with no `skill` key;
@@ -282,3 +282,6 @@ Existing code reused, none of it rewritten:
 |---|---|---|---|---|
 | 2026-12-20 | S4 | `EditArtifact` expects `G-GATE-04`, not the plan's `G-ART-01`; `Patch`'s delete case deletes `.aiops/config/protected-paths`, not `.aiops/README.md` | An edit of `approved-sha256` is refused by the gate guard as `G-GATE-04` in Claude Code too (the adapter reuses it); `.aiops/README.md` isn't an artifact, so deleting it is allowed on both harnesses. Logged after the S4 commit (b0479b9), not in it | this commit |
 | 2026-12-20 | S6 | The plugin passes an exit 2 on as the engine's refusal only when its stderr starts with `BLOCKED [`; any other exit 2 is `G-FAIL-04` quoting it (S1's template changed) | S6 found that `/bin/sh` exits 2 for a missing launcher, so its error reached OpenCode without a rule id or procedure (still a block) | this commit |
+| 2026-12-20 | S7 | `desired("opencode")` gains the 12 agents in S7, not S8, so S7 updates the tests that pinned it (`test_projections.HarnessProjections`, `CodexDesired`: the shared files are compared by their `.agents/` prefix; `test_projection_integration.Messages`: the unbind count by pattern) | `desired()` renders every mapping whose `bind` names the harness (0037 R-6), so the new mapping changes it at once | this commit |
+| 2026-12-20 | S7 | The agents mapping puts the one template its agents reference (`templates/docs/release-notes.md`, from release-manager) in `.opencode/sdlc-assets/`, not `.agents/sdlc-assets/` | Keeps the 28 shared `.agents/` files exactly the 0037 set (R-10) instead of adding a 29th that only opencode owns | this commit |
+| 2026-12-20 | S7 | `test_projections.Boundaries` gains `ALLOWED_0040` (`adapters/opencode.py`) | Its protected-path list includes `lib/sdlc_engine/adapters/`; S3 widened only `test_canonical.Boundaries` and missed this one, which S7's test run found | this commit |
