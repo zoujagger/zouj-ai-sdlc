@@ -1,0 +1,278 @@
+---
+id: 0040
+title: Full native support for OpenCode (plugin bridge, agents, docs)
+status: Draft
+spec: ./spec.md
+created: 2026-12-20
+---
+
+# Plan: Full native support for OpenCode (plugin bridge, agents, docs)
+
+## Approach
+The steps follow 0039's order, from the outside in:
+1. **S1–S2:** the launcher, the plugin and guidance templates, the protection of `.opencode/` and the `OPENCODE=1`
+   marker. They are small and independent of the adapter. S1 widens the `Boundaries` tests, so `make check` stays
+   green from the first commit.
+2. **S3–S5:** the adapter, one translation at a time: shell, write, reads and MCP; then `edit`, `patch`, Code Mode and
+   the refusals; then idle. Each translation is proven against the Claude Code adapter on the same call.
+3. **S6:** the plugin's behavior under `node`.
+4. **S7–S8:** the agents mapping, then `desired("opencode")` and `bind opencode`.
+5. **S9–S10:** the conformance suite and the round trips.
+6. **S11–S12:** docs and verification.
+
+Each step is one TDD cycle: its test is committed red first or, where a test pins wiring that can't fail before it
+exists, a mutant run proves the test catches the fault. The mutant is never committed.
+
+**What the source reading for the plan settled (spec R-4's "the plan confirms").** At v2.6.6 (`bd15a6c`):
+- **`patch`:** the grammar (`packages/core/src/tool/patch-grammar.txt`) is the one `codex_patch` reads: Begin/End
+  Patch, Add/Delete/Update File, Move to, `@@` context, ` `/`-`/`+` lines and End of File. `patch` reuses 0039's
+  judgment unchanged.
+- **Code Mode:** each call a Code Mode program makes fires `execute.before` with `codemode: true`
+  (`packages/core/src/tool.ts:372-384`, and `:402-403`: "A nested call is its own call, with its own before hook").
+  A call re-run after a suspend reuses its first run's outcome; a refused call never had one. So `execute` is
+  **allowed**, and its calls are judged one by one.
+- **`edit`:** OpenCode matches `oldString` exactly first, then line by line, ignoring trailing whitespace and
+  normalizing typographic quotes, dashes and spaces (`tool/plugin/edit.ts:43-97`). R-4's rule stands: only a verbatim
+  match is predictable, so any other match is refused (`G-FAIL-05`, with the procedure). This is stricter than
+  OpenCode and never laxer (Risks).
+
+**Two findings beyond the spec, for the maintainer's approval with this plan.**
+- **The packaged copy of `protected-paths`.** As in 0039, the installed engine reads
+  `lib/sdlc_engine/resources/defaults/protected-paths`, a byte copy of `defaults/protected-paths`. R-13 therefore
+  changes that file under `resources/` too. S1's `Boundaries` widening names it beside the approved files, and S2
+  keeps both copies equal with a byte test.
+- **Glob syntax.** `protected-paths` uses bash glob syntax, in which `*` also matches `/`. Spec R-13's
+  `.opencode/plugins/**` and `.opencode/plugin/**` are written `.opencode/plugins/*` and `.opencode/plugin/*`, which
+  cover every depth (as `.git/*` does). S2's test proves a nested path is refused.
+
+`OPENCODE=1` joins `approvals.running_under_agent()` (`lib/sdlc_engine/approvals.py:23`), the one function behind
+the CLI's agent checks. So besides `approve`, `close` and `unlock` (`cli.py:368`, `:381`, `:400`), `init`, `setup`,
+`bind`, `upgrade` and `repair` also act as they do for an agent when run from OpenCode's shell (`cli.py:469`, `:750`,
+`:929`, `lifecycle.py:715`): they skip human-owned files and print the human's command. That follows from spec R-7's
+"an agent marker beside `CLAUDECODE`"; S2 tests it.
+
+Existing code reused, none of it rewritten:
+- `adapters/codex.py`: `_judge_shell` (`:372`), `_judge_write` (`:385`), `_judge_patch` (`:442`), `_core` (`:332`),
+  `_gate` (`:346`), `_env` (`:297`), `_root` (`:129`), `Blocked`, `PayloadError`, `DEADLINE_SECONDS`, read only.
+  Codex's own refusals (`_runs_apply_patch`, `_worktree_refusal`, `_nested_repository_refusal`) are not called.
+- `adapters/claude_code.py`: `to_call`, `encode_decision`, and the stop-verify wrapper.
+- `projections.py`: `desired()` (`:690`), `_codex_hooks` (`:673`) as the pattern for `_opencode_files`, and
+  `codex_hooks_note` (`:685`) for `opencode_note`.
+- `canonical.py`: `render_projection` (`:556`) and `render_agent` (`:516`).
+- `tests/test_conformance.py`'s `run_entry(entry, translate=…)` (`:164`), `problems()` (`:200`) and `Gates` (`:284`),
+  and `tests/test_projection_integration.py`'s helpers.
+
+## Steps
+- [ ] **S1**: The launcher, the plugin and guidance templates, and the `Boundaries` widening (R-8, R-9, R-14).
+  - **`lib/sdlc_engine/resources/templates/bindings/opencode-hook.sh`:** 0039's launcher with the module
+    `sdlc_engine.adapters.opencode` and the events `tool` and `idle`. At most 40 lines; any status but 0 and 2, a
+    missing engine or a signal is exit 2 for `tool` and exit 0 with a message for `idle`.
+  - **`lib/sdlc_engine/resources/templates/bindings/opencode-plugin.ts`:** spec R-8's plugin, at most 120 lines,
+    no type syntax, one import (`node:child_process`). It spawns `/bin/sh <project>/.opencode/sdlc-hook.sh <event>`
+    with `ctx.location.project.directory` as the project, writes `{v: 1, event, tool, input, codemode, sessionID,
+    agent, cwd: ctx.location.directory}` on stdin, resolves on exit 0 and throws on anything else or after 25 s (the
+    child killed). Idle is started without being awaited and logs its result with `console.warn`.
+  - **`lib/sdlc_engine/resources/defaults/harness-profiles.json`:** the `opencode` guidance gains one sentence: with
+    `sdlc bind opencode` in an initialized repo, the plugin blocks tool calls once OpenCode loads it. Its
+    `capability` stays `passive`, and "advisory" stays (`tests/test_packaging.py:37-40`).
+  - **`tests/test_canonical.py::Boundaries`:** widened for exactly the plugin and launcher templates,
+    `harness-profiles.json`, `canonical/harnesses/opencode-agents.json` and its byte copy under
+    `resources/canonical/`, and `resources/defaults/protected-paths` (Approach). A probe in a scratch clone (another
+    file under `resources/` changed) must still fail.
+  - Files: the three resources files (create, create, modify), `tests/test_canonical.py` (modify),
+    `tests/test_opencode_launcher.py` (create)
+  - Test first: `tests/test_opencode_launcher.py::Launcher` runs the launcher with `sh` and a fake `sdlc_engine` in a
+    temporary `ZOUJ_SDLC_LIB`: statuses 0 → 0, 2 → 2, 1 → 2, an exception → 2, no engine → 2 with `G-FAIL-04`, TERM →
+    2 with `G-FAIL-05`; `idle` with a broken engine → 0 with the message; a working-tree `lib/` that would allow is
+    never imported. `::PluginText` checks the line count, the single import, the absence of type syntax and of
+    `@opencode/` imports. Red before the files exist.
+  - Mutant: drop the launcher's `case` default → a status-1 engine passes `tool`.
+  - Covers: AC-1, AC-2, AC-5
+- [ ] **S2**: Protect `.opencode/` and add the `OPENCODE=1` marker (R-7, R-13).
+  - **`defaults/protected-paths` and `lib/sdlc_engine/resources/defaults/protected-paths`:** eight lines beside the
+    `.codex/` ones, reason "guardrails are human-owned; propose the change in chat": `.opencode/sdlc-hook.sh`,
+    `.opencode/plugins/*`, `.opencode/plugin/*`, `.opencode/agents/sdlc-*`, `opencode.json`, `opencode.jsonc`,
+    `.opencode/opencode.json`, `.opencode/opencode.jsonc`.
+  - **`cli.HUMAN_OWNED_RE`** gains `\.opencode/sdlc-hook\.sh$|\.opencode/plugins?/|\.opencode/agents/sdlc-|
+    (\.opencode/)?opencode\.jsonc?$`.
+  - **`approvals.running_under_agent()`** also returns True for `OPENCODE=1`. The refusal messages name the marker
+    they saw and keep the procedure (run the command in your own terminal).
+  - Files: the two `protected-paths` copies, `lib/sdlc_engine/cli.py`, `lib/sdlc_engine/approvals.py` (modify),
+    `tests/test_opencode_protection.py` (create)
+  - Test first: `tests/test_opencode_protection.py`, red before the change:
+    - through the Claude Code adapter in an initialized repo, a `Write` and shell writes (`echo x >`, `sed -i`, `rm`,
+      `cp` into) of each protected path are refused, including a nested `.opencode/plugins/a/b.ts`; a `Write` of a
+      user agent `.opencode/agents/mine.md` is not newly refused;
+    - `lifecycle.agent_may_write` is False for each path;
+    - with `OPENCODE=1` and no Claude marker, `sdlc approve`, `close` and `unlock` exit non-zero with the refusal
+      and change nothing; without it (and without the Claude markers) `approve` works as before;
+    - the packaged copy equals `defaults/protected-paths` byte for byte; the corpus replays unchanged.
+  - Mutant: drop `.opencode/plugin/*` (singular) → the shadowing case passes.
+  - Covers: AC-2, AC-3
+- [ ] **S3**: The adapter: entry point, payload, fail-closed handling, `shell`, `write`, reads and MCP (R-1 to R-4,
+  R-6).
+  - **`lib/sdlc_engine/adapters/opencode.py`:** `HOOKS = {"tool": "zouj-ai-sdlc", "idle": "stop-verify"}`,
+    `CAPABILITIES = {"tool": "blocking"}`, `to_call`, `main`. It reads R-3's payload; the root is `codex._root(cwd)`.
+    - `shell` (and V1 `bash`): `command` must be a string; `workdir` resolved against `cwd` as Codex's is; judged by
+      `codex._judge_shell`.
+    - `write`: `Write {file_path, content}` through `codex._judge_write`; `path`, or V1 `filePath`.
+    - `read`, `grep`, `glob`: `Read {file_path}`, `Grep {pattern, path, glob: include}`, `Glob {pattern, path}`
+      through guard-read (`codex._core("read", …)`).
+    - Any name not in the tool table: `mcp__<name>` through guard-deploy.
+    - The tool table, `tests/fixtures/opencode-tools.json`: every built-in tool id of v2.6.6's
+      `packages/core/src/tool/plugin/*.ts`, each with its class (judged, allowed, refused) and source file. The
+      adapter loads its classes from a module constant, and a test checks the two agree.
+    - Failures: R-6. The 25 s deadline (`codex.DEADLINE_SECONDS`) and the gate's watchdog and backstop apply.
+  - **`tests/fixtures/opencode-payloads/`:** one payload per tool and shape, each with a `"source"` key citing the
+    v2.6.6 file and lines it relies on (R-1); the adapter drops the key.
+  - Files: `lib/sdlc_engine/adapters/opencode.py`, `tests/fixtures/opencode-payloads/*`,
+    `tests/fixtures/opencode-tools.json`, `tests/test_opencode_adapter.py` (create)
+  - Test first: `tests/test_opencode_adapter.py`, red before the module exists:
+    - `Contract`: conforms to `contracts.HarnessAdapter`; `blocking_capable` for `tool` only; no import of
+      `canonical` or `projections` (`-X importtime`);
+    - `Shell`, `Write`, `Reads`, `Mcp`: for 40 corpus commands and every read, write and MCP shape, the result
+      (status, rule, message) equals the Claude adapter's on the equivalent call; `workdir` acts as a `cd`;
+    - `FailClosed`: malformed stdin, a non-object, a missing or wrong-typed field, `v` ≠ 1, an unknown event each
+      exit 2 with their rule; `port.decide` raising gives `G-FAIL-05`; a gate crash gives `G-FAIL-01`;
+    - `ToolTable`: every class is valid and matches the module.
+  - Mutant: the outer `except` returning 0 → `FailClosed` fails.
+  - Covers: AC-1
+- [ ] **S4**: `edit`, `patch`, Code Mode and the refused tools (R-4).
+  - **`edit`:** read the file (≤ 16 MiB, as Codex's limit); `oldString` found verbatim exactly once, or at least once
+    with `replaceAll`, → Claude `Edit {file_path, old_string, new_string, replace_all}` through guard-files,
+    guard-tests and the gate's `pre-edit`; a missing file, no verbatim match or several without `replaceAll` →
+    `G-FAIL-05`, "OpenCode may apply this edit by a looser match the guard can't predict", procedure "re-read the file
+    and retry with its exact text".
+  - **`patch`:** `patchText` through `codex._judge_patch`.
+  - **Code Mode:** a payload with `codemode: true` is judged like any other; `execute` is allowed (Approach).
+  - **Refused:** `cd`, and every built-in the table classes as refused, with `G-FAIL-05` naming the tool.
+  - **V1 aliases:** `bash`, `task`, `filePath`.
+  - Files: `lib/sdlc_engine/adapters/opencode.py`, `tests/fixtures/opencode-payloads/*` (modify),
+    `tests/test_opencode_adapter.py` (modify)
+  - Test first: `::Edit` (verbatim, `replaceAll`, an artifact's `status:` edited → `G-ART-01` as in Claude Code, a
+    whitespace-only or typographic-quote match → `G-FAIL-05`), `::Patch` (Add, Update, Move, Delete of an artifact,
+    malformed), `::CodeMode`, `::Refused` (`cd`), `::Aliases`.
+  - Mutant: accept a trailing-whitespace match → the looser-match case passes.
+  - Covers: AC-1
+- [ ] **S5**: Idle, and no approvals (R-5, R-7).
+  - **`idle`:** runs stop-verify through `claude_code`'s wrapper (`make check`, the `/fix` lock release) and always
+    exits 0, printing `sdlc idle check: PASS` or the failure's summary on stdout. A crash prints the error and exits 0.
+  - Files: `lib/sdlc_engine/adapters/opencode.py`, `tests/test_opencode_adapter.py` (modify)
+  - Test first: `::Idle` (a failing `make check` → exit 0 with the failure printed; a passing one → exit 0 with PASS;
+    the `/fix` lock released; a crash → exit 0); `::NoApprovals` (no code path reads a message, and `Plan Approved
+    0001` in any payload field opens nothing; a static check that the module never names `approvals.approve`).
+  - Covers: AC-2
+- [ ] **S6**: The plugin's behavior under `node` (R-8, R-16).
+  - Files: `tests/test_opencode_plugin.py` (create), `tests/fixtures/opencode-plugin-harness.mjs` (create: imports
+    the copied plugin, builds a fake `ctx` with `tool.hook`, `session.hook` and `location`, and a stub launcher
+    chosen per case)
+  - Test first: with `node` on PATH (CI's `setup-node` 22; skipped locally with a note when absent): `setup`
+    registers exactly the two hooks and spawns nothing; exit 0 resolves; exit 2 throws with the engine's stderr;
+    exit 1, a missing launcher, a killed child and a hang past the timeout (lowered by an env variable the harness
+    sets only in the test) each throw `G-FAIL-04`; idle returns before the launcher finishes and never throws. Red
+    while S1's template lacks a case.
+  - Mutant: resolve on a non-zero exit → the exit-1 case fails.
+  - Covers: AC-2
+- [ ] **S7**: The agents mapping (R-11).
+  - **`canonical/harnesses/opencode-agents.json`** (bind `opencode`, agents only, no `skill` key): path
+    `.opencode/agents/sdlc-{id}.md`, front `description`, `mode: subagent` and `permissions`.
+  - **`lib/sdlc_engine/canonical.py`:** `render_projection` skips skills for a mapping with no `skill` key;
+    `render_agent` renders a `{permissions}` placeholder from the contract's scope and commands as R-11's ordered
+    list (YAML block sequence of `action`/`resource`/`effect`). The 0036 scope check rejects a rendering that would
+    let a `read-only` contract `edit`.
+  - **`make canonical`:** copies the mapping to `lib/sdlc_engine/resources/canonical/harnesses/`; the byte test pins
+    it. Claude Code's `agents/` and `skills/` stay byte-identical.
+  - Files: `canonical/harnesses/opencode-agents.json` and its copy (create), `lib/sdlc_engine/canonical.py`
+    (modify), `tests/test_canonical.py` (modify)
+  - Test first: `::OpenCodeAgents`: 12 files; each `read-only` file denies `edit` and `shell` before allowing its
+    commands; writers allow `edit` and deny `shell` before their commands; the implementer has no rule; the YAML
+    parses (a stdlib reader for this subset) and its body equals the contract's prompt; the other mappings' output is
+    byte-identical to `main`.
+  - Mutant: emit the `read-only` deny after the allows → the ordering test fails.
+  - Covers: AC-3
+- [ ] **S8**: `desired("opencode")` and `bind opencode` (R-10, R-12, R-14).
+  - **`projections.py`:** `_opencode_files()` returns the launcher and the plugin as `file` projections;
+    `desired("opencode")` adds them after the mapped files (the 12 agents come through S7's mapping);
+    `opencode_note(written)` returns R-14's lines when the plugin or launcher was written. Without `.aiops/`, bind
+    stays guidance-only, as since 0037.
+  - **`cli.py`:** `bind`, `upgrade` and `repair` print `opencode_note` as they print `codex_hooks_note`.
+  - **`harness-profiles.json`'s region wording** for `opencode` is the only `AGENTS.md` change.
+  - Files: `lib/sdlc_engine/projections.py`, `lib/sdlc_engine/cli.py` (modify), `tests/test_projections.py`,
+    `tests/test_projection_integration.py` (modify)
+  - Test first: `test_projections.py::OpenCodeDesired` (the new paths, and `desired()` of `claude`, `codex` and
+    `gemini` byte-identical to `main`'s); `test_projection_integration.py::OpenCodeBind` (bind writes the 14 files and
+    the note; an agent-run bind refuses the protected paths and prints the human's command).
+  - Covers: AC-3
+- [ ] **S9**: The conformance suite (R-15).
+  - **`tests/test_conformance.py`:** `opencode_payload(fx, entry)` translates `Bash` → `shell`, `Write` → `write`,
+    `Edit` → `edit`, `Read`/`Grep`/`Glob` → `read`/`grep`/`glob`, `mcp__a__b` → `a_b`, malformed stays malformed;
+    `Untranslatable` for `MultiEdit`, `NotebookEdit` and Claude-only fields. `Corpus` runs once per adapter;
+    `Gates` runs its states through `opencode` too.
+  - Files: `tests/test_conformance.py` (modify), `tests/fixtures/opencode-unexpressible.json`,
+    `tests/fixtures/opencode-differences.json` (create)
+  - Test first: the suite with empty lists fails on every untranslatable entry; the lists are then filled, each entry
+    with its reason, and the counts recorded in the Deviation log.
+  - Covers: AC-4
+- [ ] **S10**: Round trips (R-17).
+  - Files: `tests/test_projection_integration.py` (modify)
+  - Test first: `::OpenCodeRoundTrip`: a repo with a user `opencode.json` (LF, then CRLF), a user
+    `.opencode/plugins/mine.ts` and a user `.opencode/agents/mine.md`; `bind opencode`, the other harnesses, then
+    every unbind order leave the tree byte-identical (`install-state.json` aside) and the user files unopened for
+    writing (bytes and mtime); an edited plugin or agent is kept and reported `modified`; `repair` restores a deleted
+    launcher; unrecorded content at the plugin path is refused.
+  - Covers: AC-3
+- [ ] **S11**: Docs (R-14, AC-5).
+  - **`README.md`:** the bind section names native support for `claude`, `codex` and `opencode`; an "OpenCode plugin"
+    subsection beside "Codex hooks" (what `bind opencode` writes, R-14's notes, idle warnings in OpenCode's log,
+    approvals not accepted, the pinned version); Google Antigravity CLI planned for 0041; the projection table gains
+    the agents row.
+  - **`docs/install.md`:** the same, shorter, plus the engine install note (package or `ZOUJ_SDLC_LIB`).
+  - **`docs/architecture.md`:** the OpenCode adapter in the hook map and the adapters paragraph; threat-model rows
+    (the plugin skipped on load failure, shadowing and R-13, the session marker); "Left open by 0040" in Known gaps
+    (looser `edit` matches refused, `cd` refused, `webfetch`/`websearch` unguarded, the user's own shell, plugins the
+    human installs after ours, OpenCode releases after v2.6.6, source fixtures and no live OpenCode in CI).
+  - **`CHANGELOG.md`:** the entry.
+  - Files: the four docs (modify)
+  - Test first: `tests/test_packaging.py` (modify): the README and `docs/install.md` name `opencode` as native, name
+    0041 for Antigravity and v2.6.6; the `opencode` guidance keeps "advisory".
+  - Covers: AC-5
+- [ ] **S12**: Verify the boundaries.
+  - `make check` under `python3.12`; `bin/sdlc validate --all --ci --base main`; `git diff main --stat` shows no change
+    under `lib/sdlc_engine/core/`, `lib/sdlc_engine/guards/`, `.claude-plugin/`, `hooks/`, `skills/`, `agents/`,
+    `adapters/claude_code.py`, `adapters/codex.py`, `adapters/codex_patch.py`, the Codex templates or
+    `tests/fixtures/guard-corpus.json`; still 23 commands; every changed Python file parses with
+    `ast.parse(feature_version=(3, 9))` and imports only the stdlib; the 28 `.agents/` files and the other harnesses'
+    projections are byte-identical to `main`'s.
+  - Files: none (verification; findings go to the Deviation log)
+  - Test first: the checks above, each recorded with its output in the review.
+  - Covers: AC-5
+
+## Risks
+| Risk | Likelihood | Impact | Mitigation |
+|---|---|---|---|
+| A translation error lets an OpenCode call through that Claude Code blocks | Medium | High | S9 replays all 911 entries; any unlisted difference fails. S3–S4 compare each translation with the Claude path; seeded mutants prove the tests bite. |
+| OpenCode skips the plugin after a load error, so the guards are silently off | Medium | High | Pinned to v2.6.6's API, run under `node` in S6, no import beyond `node:child_process`; `bind` says to check OpenCode's log; the docs and Known gaps state it. CI's audit stays the guarantee. |
+| An OpenCode release after v2.6.6 changes the hook's payload or `experimental.idle` | High | Medium | An unknown payload shape blocks (`G-FAIL-02`); the docs name v2.6.6; idle failures never block. |
+| Refusing non-verbatim `edit` matches annoys users | Medium | Low | The message gives the procedure; it only ever refuses more. Logged as a Known gap. |
+| An agent-written plugin shadows or rewrites ours | Low | High | S2's protected paths cover both plugin directories at every depth; the mutant proves the singular one. Plugins the human installs remain a documented residual. |
+| `OPENCODE=1` changes how `init`, `setup` and `bind` behave from OpenCode's shell | Medium | Low | It is the agent behavior they already have under Claude Code (Approach); S2 tests it, and the docs say to run them in your own terminal. |
+| `node` is missing locally, so S6 skips | Medium | Low | CI runs `setup-node` 22 and S6 fails there if skipped (the test asserts `node` exists when `CI` is set). |
+| The integration suite grows past its budget | Medium | Low | Paired runs are the knob (0038, 0039); measured in S10, any change logged. |
+
+## Test definitions
+| AC | Test (file::name) | Type | Proves |
+|---|---|---|---|
+| AC-1 | `tests/test_opencode_launcher.py::Launcher` | integration | Every launcher or engine failure blocks a tool call; the working-tree `lib/` is never imported |
+| AC-1 | `tests/test_opencode_adapter.py::Contract`, `::Shell`, `::Write`, `::Reads`, `::Mcp`, `::FailClosed`, `::ToolTable` | unit | Each OpenCode tool decides as Claude Code does; every error blocks with its `G-FAIL` rule; only `tool` is declared blocking |
+| AC-1 | `tests/test_opencode_adapter.py::Edit`, `::Patch`, `::CodeMode`, `::Refused`, `::Aliases` | unit | `edit` and `patch` judge every path they write; unpredictable edits and `cd` are refused; V1 names are read |
+| AC-2 | `tests/test_opencode_adapter.py::Idle`, `::NoApprovals`; `tests/test_opencode_protection.py` (marker cases) | integration | Idle runs `make check` and never blocks; no prompt opens a gate; `approve`, `close`, `unlock` refuse under `OPENCODE=1` |
+| AC-2 | `tests/test_opencode_plugin.py`, `tests/test_opencode_launcher.py::PluginText` | integration | The plugin throws on every block, failure and timeout, spawns nothing at setup, and imports only `node:child_process` |
+| AC-3 | `tests/test_opencode_protection.py` | integration | The agent can't write the plugin directories, launcher, `sdlc-` agents or OpenCode config; both `protected-paths` copies are equal |
+| AC-3 | `tests/test_canonical.py::OpenCodeAgents`, `tests/test_projections.py::OpenCodeDesired` | unit | The 12 agents' permissions match their scopes; `desired()` adds only OpenCode's files |
+| AC-3 | `tests/test_projection_integration.py::OpenCodeBind`, `::OpenCodeRoundTrip` | integration | `bind opencode` installs and notes; every unbind order restores the tree; user config, plugins and agents are untouched |
+| AC-4 | `tests/test_conformance.py::Corpus` (per adapter), `::Gates` | integration | All 911 entries are compared or listed with reasons, for `codex` and `opencode`; the gate cases agree in states 1–5 |
+| AC-5 | `make check` (`python3.12`), `bin/sdlc validate --all --ci --base main`, S12's checks, `tests/test_canonical.py::Boundaries`, `tests/test_packaging.py` | verification | The constraints hold; only the approved files change under `resources/`; the docs state native support and its limits |
+
+## Deviation log
+| Date | Step | Deviation from plan | Reason | Commit |
+|---|---|---|---|---|
