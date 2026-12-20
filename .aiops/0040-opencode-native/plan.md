@@ -67,7 +67,7 @@ Existing code reused, none of it rewritten:
   and `tests/test_projection_integration.py`'s helpers.
 
 ## Steps
-- [ ] **S1**: The launcher, the plugin and guidance templates, and the `Boundaries` widening (R-8, R-9, R-14).
+- [x] **S1**: The launcher, the plugin and guidance templates, and the `Boundaries` widening (R-8, R-9, R-14).
   - **`lib/sdlc_engine/resources/templates/bindings/opencode-hook.sh`:** 0039's launcher with the module
     `sdlc_engine.adapters.opencode` and the events `tool` and `idle`. At most 40 lines; any status but 0 and 2, a
     missing engine or a signal is exit 2 for `tool` and exit 0 with a message for `idle`.
