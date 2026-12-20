@@ -1,11 +1,15 @@
 ---
 id: 0040
 title: Full native support for OpenCode (plugin bridge, agents, docs)
-status: Draft
+status: Approved
 owner: zoujagger
 initiator: zoujagger
 source: User request after 0039 merged (PR #62, 05f3ab7); multi-harness roadmap 0035–0040, 0040 pivoted to OpenCode; OpenCode documentation read 2026-12-20
 created: 2026-12-20
+approved-by: zoujagger <ulrichjagger@gmail.com>
+approved-at: 2026-12-20T07:32:42Z
+approved-via: cli
+approved-sha256: a72d84f57ea1c3118e81afd5ca67819d7b1416dcbd3fc2014848d1157c633366
 ---
 
 # Intent: Full native support for OpenCode (plugin bridge, agents, docs)
