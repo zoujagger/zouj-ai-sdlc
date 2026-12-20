@@ -28,6 +28,7 @@ case "$STUB_MODE" in
   sleep) sleep 30 ;;
   kill) kill -9 $$ ;;
   grandchild) sh -c 'echo $$ > "$STUB_LOG.child"; exec sleep 30' & wait ;;
+  pgid) { ps -o pgid= -p $$; ps -o pgid= -p $PPID; } > "$STUB_LOG.pgid.$1" ;;
   idleout) echo "sdlc idle check: FAILED"; echo "make: *** [check] Error 1"; sleep 0.3; exit 0 ;;
 esac
 exit 0
@@ -115,7 +116,16 @@ class Plugin(unittest.TestCase):
         else:
             os.kill(pid, 9)
             self.fail("the launcher's child outlived the timeout")
-        self.assertIn('detached: event !== "idle"', PLUGIN.read_text())  # R2-6: idle stays in OpenCode's group
+
+    def test_idle_stays_in_opencode_group(self):
+        """Review round 2, R2-6 (run since round 3, R3-5): the idle launcher shares OpenCode's process group, so a
+        Ctrl-C reaches its `make check`; a tool call's launcher leads a group of its own, for the timeout kill."""
+        self.run_plugin("idle", "pgid", WAIT_MS="1500")
+        own, parent = (self.tmp / "log.pgid.idle").read_text().split()
+        self.assertEqual(own, parent)
+        self.run_plugin("tool", "pgid")
+        own, parent = (self.tmp / "log.pgid.tool").read_text().split()
+        self.assertNotEqual(own, parent)
 
     def test_limit_only_lowers(self):
         """A larger SDLC_OPENCODE_LIMIT_MS can't lengthen the 25 s limit; an unparseable one is ignored."""

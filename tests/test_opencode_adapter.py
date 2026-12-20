@@ -8,6 +8,7 @@ guard-deploy and `engine.sh pre-bash`; for `write` and `edit` guard-files, guard
 
 import io
 import json
+import re
 import os
 import subprocess
 import sys
@@ -697,6 +698,98 @@ class Round3(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         (fx.root / ".env").unlink(missing_ok=True)
         self.blocked(fx, call("patch", {"patchText": env.format(".env")}), r"BLOCKED \[G-SEC-")
+
+
+class Round4(unittest.TestCase):
+    """Review round 3: R3-1 (paths placed as OpenCode places them: `~/` joined to the home directory, `~user` a relative
+    name, a `workdir` folded before links are followed, shell.ts:489), R3-2 (a whole `.opencode` folder put above the
+    repo), R3-3 (a `file:` or `workspace:` address, a line suffix and percent-encoding in the browser's path,
+    plugin-browser files.ts:74-103), R3-4 (`browser_fill_form`), R3-5 (workspace ids of any length)."""
+
+    def fixture(self, setup):
+        fx = guard_corpus.Fixture(setup)
+        self.addCleanup(fx.close)
+        self.assertTrue((fx.root / "homebin").is_symlink())  # the fixture's link to {home}/bin
+        return fx
+
+    def rule(self, fx, data):
+        rc, err, _ = run_opencode(fx, "tool", data)
+        m = re.search(r"BLOCKED \[([A-Z]+-[A-Z]+-\d+)\]", err)
+        return rc, m.group(1) if m else None
+
+    def same(self, fx, spelled, reference):
+        want = self.rule(fx, reference)
+        self.assertEqual(want[0], 2, reference)
+        self.assertEqual(self.rule(fx, spelled), want, spelled)
+
+    def test_paths_placed_as_opencode_places_them(self):
+        for setup in ("plain", "init"):
+            fx = self.fixture(setup)
+            pairs = [("~//bin/tool", "~/bin/tool"), ("~///.zshrc", "~/.zshrc")]
+            if setup == "init":
+                pairs += [("~root/../.aiops/config/protected-paths", ".aiops/config/protected-paths"),
+                          ("~root/../.aiops/install-state.json", ".aiops/install-state.json")]
+            for spelled, reference in pairs:
+                with self.subTest(setup=setup, path=spelled):
+                    self.same(fx, call("write", {"path": spelled, "content": "x"}),
+                              call("write", {"path": reference, "content": "x"}))
+                    self.same(fx, call("patch", {"patchText": f"*** Begin Patch\n*** Add File: {spelled}\n+x\n*** End Patch\n"}),
+                              call("patch", {"patchText": f"*** Begin Patch\n*** Add File: {reference}\n+x\n*** End Patch\n"}))
+            if setup == "init":
+                for workdir in ("~root/..", "homebin/..", "~root/../src/.."):
+                    with self.subTest(setup=setup, workdir=workdir):
+                        self.same(fx, call("shell", {"command": "rm -rf .aiops", "workdir": workdir}),
+                                  call("shell", {"command": "rm -rf .aiops", "workdir": "."}))
+        fx = self.fixture("plain")
+        rc, err, _ = run_opencode(fx, "tool", call("write", {"path": "~root/x.txt", "content": "x"}))
+        self.assertEqual(rc, 0, err)  # a relative name under the cwd, as OpenCode reads it
+
+    def test_opencode_folder_above_the_repo(self):
+        for setup in ("plain", "init"):
+            fx = self.fixture(setup)
+            # sources outside the repo, so only the destination decides (a source in the repo meets the lock first)
+            for command in ("mv ../outside/d ../.opencode", "ln -s ../outside/d ../.opencode",
+                            "cp -r ../outside/d/plugins ../.opencode/", "mv ../outside/d ~/.opencode",
+                            "cp -r ../outside/d ../../.opencode", "mv ../outside/d/plugins ../.opencode/plugins"):
+                with self.subTest(setup=setup, command=command):
+                    rc, err, _ = run_opencode(fx, "tool", call("shell", {"command": command}))
+                    self.assertEqual(rc, 2, err)
+                    self.assertRegex(err, r"BLOCKED \[G-(TOOL|FILE)-0[45]\]")
+
+    def test_browser_addresses(self):
+        fx = self.fixture("init")
+        (fx.root / ".env").write_text("A=1\n")
+        for name, inp in (("browser_tabs_open", {"url": f"file://{fx.root}/.env"}),
+                          ("browser_tabs_open", {"url": "file:.env"}), ("browser_tabs_open", {"url": "FILE:.env"}),
+                          ("browser_navigate", {"tabID": "t", "url": f"file://{fx.root}/%2eenv"}),
+                          ("browser_tabs_open", {"path": "%2eenv"}), ("browser_tabs_open", {"path": ".env:12"}),
+                          ("browser_tabs_open", {"path": ".env#L3"}),
+                          ("browser_tabs_open", {"url": "workspace://ses_1/.env"}),
+                          ("browser_navigate", {"tabID": "t", "path": f"file://{fx.root}/.env"})):
+            with self.subTest(name=name, inp=inp):
+                rc, err, _ = run_opencode(fx, "tool", call(name, inp))
+                self.assertEqual(rc, 2, err)
+                self.assertRegex(err, r"BLOCKED \[G-(SEC|FAIL)-")
+        for inp in ({"url": "https://example.com/file:.env"}, {"url": "https://example.com/?p=%2eenv"},
+                    {"path": "README.md"}, {"url": f"file://{fx.root}/README.md"}):
+            with self.subTest(inp=inp):
+                rc, err, _ = run_opencode(fx, "tool", call("browser_tabs_open", inp))
+                self.assertEqual(rc, 0, err)
+
+    def test_fill_form_and_the_count(self):
+        from sdlc_engine.adapters import opencode
+
+        table = json.loads(TOOLS.read_text())["tools"]
+        self.assertEqual(table["browser_fill_form"]["class"], "allowed")
+        self.assertEqual(opencode.TOOL_CLASSES["browser_fill_form"], opencode.A)
+        self.assertEqual(len(table), 100)
+        self.assertIn("100 built-in tool names", (ROOT / "docs" / "architecture.md").read_text())
+
+    def test_workspace_ids_of_any_length(self):
+        fx = self.fixture("plain")
+        rc, err, _ = run_opencode(fx, "tool", call("write", {"path": "wrk_" + "a" * 80 + ":/w", "content": "x"}))
+        self.assertEqual(rc, 2, err)
+        self.assertIn("another machine", err)
 
 
 if __name__ == "__main__":

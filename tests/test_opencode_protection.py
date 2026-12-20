@@ -56,8 +56,9 @@ class Toolchain(unittest.TestCase):
     """Review round 2, R2-2: OpenCode reads config and `.opencode/` from every directory up to `/`
     (config/discovery.ts:104-113), so outside the repo they are toolchain paths, in both copies."""
 
-    GLOBS = ("*/.config/opencode/*", "*/opencode.json", "*/opencode.jsonc",  # at most two `*` per pattern (G-FAIL-06)
-             *(f"*/.opencode/{d}/*" for d in ("plugins", "plugin", "agents", "agent", "modes", "mode")))
+    # at most two `*` per pattern (G-FAIL-06); the whole `.opencode` folder, so moving or linking one in is refused too
+    # (review round 3, R3-2: it replaced round 2's six folder lines, which it covers)
+    GLOBS = ("*/.config/opencode/*", "*/opencode.json", "*/opencode.jsonc", "*/.opencode", "*/.opencode/*")
 
     def test_both_copies(self):
         source = (ROOT / "defaults" / "toolchain-paths").read_bytes()
