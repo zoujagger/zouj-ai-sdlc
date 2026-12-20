@@ -543,5 +543,64 @@ class NoApprovals(RepoCase):
         self.assertNotIn("APPROVE_RE", code)
 
 
+class Round2(unittest.TestCase):
+    """Review round 1: R1-1, R1-2, R1-7 (tools that run commands, start sessions the plugin may not load in, or read
+    local files, all outside `execute.before`), R1-3 (machine-prefixed `workdir` and patch paths) and R1-5 (the
+    user's OpenCode config and plugins, in every repo)."""
+
+    REFUSED = ("automation_create", "automation_update", "opencode_session_create", "opencode_session_prompt",
+               "opencode_artifact_create", "opencode_artifact_update")
+
+    def setUp(self):
+        self.fx = guard_corpus.Fixture("init")
+        self.addCleanup(self.fx.close)
+
+    def refused(self, data, phrase):
+        rc, err, _ = run_opencode(self.fx, "tool", data)
+        self.assertEqual(rc, 2, err)
+        self.assertIn("BLOCKED [G-FAIL-05]", err)
+        self.assertIn(phrase, err)
+
+    def test_tools_refused(self):
+        from sdlc_engine.adapters import opencode
+
+        table = json.loads(TOOLS.read_text())["tools"]
+        for name in self.REFUSED:
+            with self.subTest(name=name):
+                self.assertEqual(opencode.TOOL_CLASSES[name], "refused")
+                self.assertEqual(table[name]["class"], "refused")
+                self.assertTrue(opencode.REFUSED_WHY[name])
+                self.refused(call(name, {"title": "x", "directory": "{root}", "actions": []}), f"'{name}'")
+
+    def test_machine_workdir(self):
+        for command in ("rm -rf .aiops", "echo x > .git/hooks/pre-commit", "ls"):
+            for workdir in ("local:{root}", "gpu:~/p", "wrk_1:/w"):
+                with self.subTest(command=command, workdir=workdir):
+                    self.refused(call("shell", {"command": command, "workdir": workdir}), "another machine")
+
+    def test_machine_patch_paths(self):
+        for text in ("*** Begin Patch\n*** Add File: local:/tmp/x\n+x\n*** End Patch\n",
+                     "*** Begin Patch\n*** Delete File: local:{root}/.aiops/README.md\n*** End Patch\n",
+                     "*** Begin Patch\n*** Update File: src/app.py\n*** Move to: local:/tmp/y.py\n@@\n-x = 1\n+x = 2\n"
+                     "*** End Patch\n",
+                     "*** Begin Patch\n*** Add File: src/ok.py\n+x\n*** Add File: gpu:/x\n+y\n*** End Patch\n"):
+            with self.subTest(text=text):
+                self.refused(call("patch", {"patchText": text}), "another machine")
+
+    def test_user_opencode_config_in_every_repo(self):
+        for setup in ("init", "plain"):
+            fx = guard_corpus.Fixture(setup)
+            self.addCleanup(fx.close)
+            for data in (call("write", {"path": "{home}/.config/opencode/opencode.json", "content": "{}"}),
+                         call("write", {"path": "{home}/.config/opencode/plugins/x.ts", "content": ""}),
+                         call("shell", {"command": "echo x > ~/.config/opencode/plugin/x.ts"}),
+                         call("shell", {"command": "rm ~/.config/opencode/opencode.jsonc"})):
+                with self.subTest(setup=setup, data=data["input"]):
+                    rc, err, _ = run_opencode(fx, "tool", data)
+                    self.assertEqual(rc, 2, err)
+                    self.assertIn("BLOCKED [G-TOOL-04]", err)
+                    self.assertIn("OpenCode user config", err)
+
+
 if __name__ == "__main__":
     unittest.main()

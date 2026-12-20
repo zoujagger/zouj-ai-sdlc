@@ -1102,18 +1102,18 @@ class OpenCodeAgents(unittest.TestCase):
                 rules = front.get("permissions")
                 commands = [] if c["commands"] == "any" else c["commands"]
                 allow_shell = [{"action": "shell", "resource": p, "effect": "allow"} for p in commands]
+                # review round 1, R1-6: every tool denied first (as OpenCode's own `explore` agent), then only the
+                # actions the capabilities name (v2.6.6's read, grep, glob, edit), then the listed commands
+                actions = list(dict.fromkeys({"read": "read", "search": "grep", "find": "glob", "write": "edit",
+                                              "edit": "edit"}[cap] for cap in c["capabilities"]))
+                allow = [{"action": a, "resource": "*", "effect": "allow"} for a in actions]
                 if c["scope"] == "implementer":
                     self.assertIsNone(rules)
-                elif c["scope"] == "read-only":
-                    self.assertEqual(rules, [{"action": "edit", "resource": "*", "effect": "deny"},
-                                             {"action": "shell", "resource": "*", "effect": "deny"}] + allow_shell)
                 else:
-                    self.assertEqual(rules, [{"action": "edit", "resource": "*", "effect": "allow"},
-                                             {"action": "shell", "resource": "*", "effect": "deny"}] + allow_shell)
-                if rules:  # the last matching rule wins: no allow of edit for read-only, broad denies first
-                    edits = [r["effect"] for r in rules if r["action"] == "edit"]
-                    self.assertTrue(c["scope"] != "read-only" or edits == ["deny"])
-                    self.assertEqual(rules[1], {"action": "shell", "resource": "*", "effect": "deny"})
+                    self.assertEqual(rules, [{"action": "*", "resource": "*", "effect": "deny"}] + allow + allow_shell)
+                if rules:  # the last matching rule wins: a read-only agent never gets an allow of edit
+                    self.assertTrue(c["scope"] != "read-only" or not [r for r in rules if r["action"] == "edit"])
+                    self.assertNotIn("subagent", [r["action"] for r in rules])
                 self.assertNotIn("{{sdlc:", body)
                 self.assertTrue(body.strip())
 
@@ -1122,8 +1122,8 @@ class OpenCodeAgents(unittest.TestCase):
         import dataclasses
 
         src = next(a for a in self.contracts.values() if a.contract["scope"] == "read-only")
-        broken = dict(self.mapping, agent=dict(self.mapping["agent"], permissions=dict(
-            self.mapping["agent"]["permissions"], **{"read-only": {"edit": "allow", "shell": "deny"}})))
+        broken = dict(self.mapping, agent=dict(self.mapping["agent"], actions=dict(
+            self.mapping["agent"]["actions"], read="edit")))
         with self.assertRaises(self.c.RenderError):
             self.c.render_agent(dataclasses.replace(src), broken)
 

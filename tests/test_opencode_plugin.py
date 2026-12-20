@@ -27,6 +27,7 @@ case "$STUB_MODE" in
   1) exit 1 ;;
   sleep) sleep 30 ;;
   kill) kill -9 $$ ;;
+  grandchild) sh -c 'echo $$ > "$STUB_LOG.child"; exec sleep 30' & wait ;;
   idleout) echo "sdlc idle check: FAILED"; echo "make: *** [check] Error 1"; sleep 0.3; exit 0 ;;
 esac
 exit 0
@@ -95,6 +96,26 @@ class Plugin(unittest.TestCase):
         out = self.run_plugin("tool")
         self.assertEqual(out["outcome"], "thrown")
         self.assertIn("BLOCKED [G-FAIL-04]", out["message"])
+
+    def test_timeout_kills_the_whole_group(self):
+        """Review round 1, R1-9: on a timeout the plugin kills the launcher's process group, so the engine it started
+        doesn't run on after the call is refused."""
+        import time
+
+        out = self.run_plugin("tool", "grandchild", SDLC_OPENCODE_LIMIT_MS="800")
+        self.assertEqual(out["outcome"], "thrown", out)
+        self.assertIn("BLOCKED [G-FAIL-04]", out["message"])
+        pid = int((self.tmp / "log.child").read_text())
+        for _ in range(50):
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.05)
+        else:
+            os.kill(pid, 9)
+            self.fail("the launcher's child outlived the timeout")
+        self.assertIn("detached: true", PLUGIN.read_text())
 
     def test_limit_only_lowers(self):
         """A larger SDLC_OPENCODE_LIMIT_MS can't lengthen the 25 s limit; an unparseable one is ignored."""

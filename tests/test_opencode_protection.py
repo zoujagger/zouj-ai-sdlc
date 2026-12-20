@@ -14,13 +14,23 @@ from helpers import ROOT, RepoCase
 import guard_corpus
 
 REASON = "guardrails are human-owned; propose the change in chat"
-LISTED = (".opencode/sdlc-hook.sh", ".opencode/plugins/*", ".opencode/plugin/*", ".opencode/agents/sdlc-*",
-          "opencode.json", "opencode.jsonc", ".opencode/opencode.json", ".opencode/opencode.jsonc")
+# Review round 1 (R1-4, R1-6): OpenCode reads config and `.opencode/` directories from every directory between a
+# session's location and the root (v2.6.6, packages/core/src/config/discovery.ts:99-108), and agents from `agent/`,
+# `agents/`, `mode/` and `modes/` (config/plugin/agent.ts:22-27), where a later file of the same name appends
+# permissions after ours: so every depth and every agent file is listed.
+DIRS = ("plugins", "plugin", "agents", "agent", "modes", "mode")
+LISTED = (".opencode/sdlc-hook.sh", *(f"{top}.opencode/{d}/*" for d in DIRS for top in ("", "*/")),
+          "opencode.json", "opencode.jsonc", ".opencode/opencode.json", ".opencode/opencode.jsonc", "*/opencode.json",
+          "*/opencode.jsonc")
 TARGETS = (".opencode/sdlc-hook.sh", ".opencode/plugins/sdlc-zouj.ts", ".opencode/plugins/a/b.ts",
            ".opencode/plugin/x.ts", ".opencode/plugin/deep/y.js", ".opencode/agents/sdlc-architect.md",
-           "opencode.json", "opencode.jsonc", ".opencode/opencode.json", ".opencode/opencode.jsonc")
-NOT_TARGETS = (".opencode/agents/mine.md", ".opencode/opencode.json.bak", "docs/opencode.json.md",
-               "x/opencode.jsonc.txt", ".opencode/sdlc-hook.sh.bak")
+           "opencode.json", "opencode.jsonc", ".opencode/opencode.json", ".opencode/opencode.jsonc",
+           "docs/opencode.json", "src/opencode.jsonc", "src/.opencode/plugins/a.ts", "a/b/.opencode/plugin/x.js",
+           ".opencode/agents/mine.md", ".opencode/agents/zzz.md", ".opencode/agent/x.md", ".opencode/mode/x.md",
+           ".opencode/modes/x.md", "src/.opencode/agents/x.md", "docs/.opencode/opencode.json")
+NOT_TARGETS = (".opencode/opencode.json.bak", "docs/opencode.json.md", "x/opencode.jsonc.txt",
+               ".opencode/sdlc-hook.sh.bak", ".opencode/agentsx/y.md", ".opencode/sdlc-assets/templates/x.md",
+               "src/.opencode-notes/plugins/x.ts")
 
 
 class Lists(unittest.TestCase):
@@ -57,9 +67,11 @@ class Guards(unittest.TestCase):
                 self.assertEqual((rc, rule), (2, "G-FILE-04"), err)
                 self.assertIn("guardrails are human-owned", err)
 
-    def test_user_agent_stays_writable(self):
-        rc, rule, _ = self.run_files(".opencode/agents/mine.md")
-        self.assertEqual((rc, rule), (0, None))
+    def test_not_targets_stay_writable(self):
+        for other in NOT_TARGETS:
+            with self.subTest(other=other):
+                rc, rule, err = self.run_files(other)
+                self.assertEqual((rc, rule), (0, None), err)
 
 
 class Shell(RepoCase):
@@ -73,7 +85,9 @@ class Shell(RepoCase):
             (self.root / target).write_text("x\n")
         for cmd in ("echo x > .opencode/sdlc-hook.sh", "sed -i s/a/b/ opencode.json", "rm .opencode/plugins/sdlc-zouj.ts",
                     "cp /dev/null .opencode/plugin/x.ts", "echo x > .opencode/plugins/a/b.ts",
-                    "rm .opencode/agents/sdlc-architect.md", "echo '{}' > .opencode/opencode.jsonc"):
+                    "rm .opencode/agents/sdlc-architect.md", "echo '{}' > .opencode/opencode.jsonc",
+                    "echo '{}' > docs/opencode.json", "echo x > src/.opencode/plugins/a.ts",
+                    "echo x > .opencode/agents/zzz.md", "cp /dev/null .opencode/modes/x.md"):
             with self.subTest(cmd=cmd):
                 r = self.hook("pre-bash", self.hook_input("Bash", command=cmd))
                 self.assertEqual(r.returncode, 2, r.stderr)
