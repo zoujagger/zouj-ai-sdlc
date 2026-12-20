@@ -1630,6 +1630,50 @@ class Docs(unittest.TestCase):
             self.assertIn("a later intent", m.group(0))
         self.assertRegex(flat, r"Gemini CLI[^.]*(guidance only|guidance-only|advisory)")
 
+    def onboarding_docs(self):
+        return [*sorted(p.relative_to(self.root).as_posix() for p in (self.root / "docs").glob("*.md")),
+                "COMMANDS-QUICK-REF.md", "TROUBLESHOOTING.md"]
+
+    def test_docs_stale_phrases(self):
+        """0041 R-6 (AC-2): no stale positioning phrase in docs/*.md, COMMANDS-QUICK-REF.md or TROUBLESHOOTING.md;
+        approvals are unsigned since 0.5.0, so no "signed approval" describes today's audit."""
+        for name in self.onboarding_docs():
+            flat = " ".join(self.text(name).lower().split())
+            for stale in (*self.STALE, "signed approval", "signed, single-file"):
+                self.assertNotIn(stale, flat, f"{name}: {stale}")
+
+    def test_architecture_names_the_adapters(self):
+        """0041 R-10 (AC-3): the ports-and-adapters Mermaid block names every harness adapter in
+        lib/sdlc_engine/adapters/ (read from the directory; the helpers codex_patch.py and __init__.py excluded)."""
+        arch = self.text("docs/architecture.md")
+        section = arch.split("\n## The governance core (ports and adapters)\n", 1)[1]
+        block = re.search(r"(?s)```mermaid\n(.*?)```", section).group(1)
+        adapters = sorted(p.name for p in (self.root / "lib/sdlc_engine/adapters").glob("*.py")
+                          if p.name not in ("codex_patch.py", "__init__.py"))
+        self.assertEqual(adapters, ["claude_code.py", "codex.py", "opencode.py"])
+        for name in adapters:
+            self.assertIn(name, block, name)
+        flat = " ".join(section.split("\n## ", 1)[0].split())
+        self.assertNotIn("Claude-facing hook surface in this scope", flat)
+
+    def test_known_gap_corrections(self):
+        """0041 R-4 (R6-1) and R-1's docs (AC-5): "Left open by 0039" no longer counts a backquote in the target word
+        among the refused forms (the splitter cuts at backquotes first) nor `xargs` with options among the unseen ones
+        (`xargs -n 1`, `xargs -I{}` are refused); "Left open by 0040" names the nested-repo workdir gap Claude Code and
+        Codex keep, and OpenCode's two refusals (G-FAIL-05, G-FAIL-03)."""
+        arch = self.text("docs/architecture.md")
+        e39 = arch.split("- **Left open by 0039**", 1)[1].split("\n- **Left open by", 1)[0]
+        nested = " ".join(e39.split("A repository inside the session repository", 1)[1].split("\n  - ", 1)[0].split())
+        refused = nested.split("It refuses one whose directory it can't place", 1)[1].split("Not seen", 1)[0]
+        self.assertNotIn("backquote", refused)
+        unseen = nested.split("Not seen", 1)[1]
+        self.assertNotIn("`xargs` with options", unseen)
+        self.assertIn("xargs -n 1", nested)
+        e40 = " ".join(arch.split("- **Left open by 0040**", 1)[1].split("\n- **Left open by", 1)[0].split())
+        self.assertRegex(e40, r"nested (git )?repo")
+        for piece in ("Claude Code", "Codex", "G-FAIL-05", "G-FAIL-03"):
+            self.assertIn(piece, e40.split("nested", 1)[1].split("\n", 1)[0], piece)
+
     POSITIONING = ("a deterministic, local-first, fail-closed ai sdlc governance engine with native adapters for "
                    "claude code, codex cli and opencode, and a standalone cli")
     STALE = ("the only one today", "only adapter today", "signed-approval", "planned for intent 0041")
