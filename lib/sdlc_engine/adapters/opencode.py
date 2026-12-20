@@ -46,6 +46,7 @@ TOOL_CLASSES = {
     "cd": R, "opencode_session_move": R, "opencode_worktree_create": R, "opencode_worktree_remove": R,
     "machine_copy": R, "machine_move": R, "generate_image": R, "generate_video": R,
     # review round 2, R2-3: the built-in browser plugin (packages/plugin-browser) and the console watches
+    "browser_fill_form": A,
     "browser_tabs_list": A, "browser_tabs_open": J, "browser_tabs_focus": A, "browser_tabs_close": A,
     "browser_navigate": J, "browser_reload": A, "browser_frames": A, "browser_snapshot": A, "browser_find": A,
     "browser_evaluate": A, "browser_click": A, "browser_fill": A, "browser_select": A, "browser_check": A,
@@ -82,7 +83,8 @@ REFUSED_WHY = {
 # two characters or more and machine-like (OpenCode refuses a typo too), the rest rooted and not `//` (a URL). So
 # `local:/x`, `GPU:/w`, `gpu:~/p`, `win:C:\x` and `wrk_…:/w` are; `C:\x`, `notes:1.txt` and `local:rel` are local names
 # (review round 2, R2-5).
-_MACHINE_PREFIX_RE = re.compile(r"\A[A-Za-z][A-Za-z0-9._-]{1,62}\Z")
+# a machine-like name, or a workspace id of any length (packages/schema/src/workspace-id.ts:5; review round 3, R3-5)
+_MACHINE_PREFIX_RE = re.compile(r"\A(?:[A-Za-z][A-Za-z0-9._-]{1,62}|wrk_[A-Za-z0-9_-]+)\Z")
 _ROOTED_REST_RE = re.compile(r"\A(?:/(?!/)|~|[A-Za-z]:[\\/]|\\)")
 _PATCH_PATH_RE = re.compile(r"\A(\s*\*\*\* (?:Add File|Delete File|Update File|Move to): )(.*?)(\r?)\Z")
 
@@ -92,26 +94,30 @@ def _machine(path):
     return colon > 1 and bool(_MACHINE_PREFIX_RE.match(path[:colon]) and _ROOTED_REST_RE.match(path[colon + 1 :]))
 
 
-def _home(path):
-    """A leading `~` or `~/` as OpenCode expands it in every file path (v2.6.6, file-access.ts:120-129): the home
-    directory; `~user` and any other text stay as given (review round 2, R2-1)."""
+def _home(path, cwd):
+    """A path placed as OpenCode places it (v2.6.6, file-access.ts:120-129): `~` is the home directory and `~/rest` is
+    `rest` under it, whatever slashes follow (node's `path.join` keeps the home, where `os.path.join` would drop it for
+    `~//bin`; review round 2, R2-1, round 3, R3-1). Any other `~…` (`~root/..`) is a relative name to OpenCode, so the
+    guards get it under the cwd, never one they would expand themselves (R3-1)."""
     if path == "~":
         return os.path.expanduser("~")
     if path.startswith("~/"):
-        return os.path.join(os.path.expanduser("~"), path[2:])
+        return os.path.expanduser("~").rstrip("/") + "/" + path[2:].lstrip("/")
+    if path.startswith("~"):
+        return os.path.normpath(os.path.join(cwd, path))  # node's path.resolve folds `..` lexically, as here
     return path
 
 
-def _local(path, what="path"):
+def _local(path, cwd, what="path"):
     """A path on another machine (`local:/x`, `gpu:~/p`) is refused: the guards judge this machine's paths, and the
-    adapter would read it as a relative name (review round 1, R1-3). Else the path with its `~` expanded."""
+    adapter would read it as a relative name (review round 1, R1-3). Else the path as OpenCode places it."""
     if _machine(path):
         raise _block("G-FAIL-05", f"the {what} '{path}' names another machine, which the guards can't inspect, so the "
                      "call fails closed.", "work on this machine's files, or ask the human.")
-    return _home(path)
+    return _home(path, cwd)
 
 
-def _patch_text(text):
+def _patch_text(text, cwd):
     """The patch as OpenCode applies it (util/src/patch.ts:62-69): an `*** Environment ID:` preamble right after
     `*** Begin Patch` is ignored, and each file path is local, its `~` expanded (R2-1, R2-5). A path on another machine
     is refused (R1-3)."""
@@ -124,9 +130,55 @@ def _patch_text(text):
             continue
         m = _PATCH_PATH_RE.match(line)
         if m:
-            line = m.group(1) + _local(m.group(2).strip()) + m.group(3)
+            line = m.group(1) + _local(m.group(2).strip(), cwd) + m.group(3)
         out.append(line)
     return "\n".join(out)
+
+
+_FILE_ADDRESS_RE = re.compile(r"\A(?:file|workspace):", re.I)
+_LINE_SUFFIX_RE = re.compile(r"(?:#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?|:\d+(?::\d+)?(?:-\d+(?::\d+)?)?:?)\Z", re.I)
+
+
+def _browser_files(inp, cwd):
+    """The local files a `tabs_open` or `navigate` would show, as the browser plugin reads them (v2.6.6,
+    plugin-browser tools.ts:325-335, files.ts:74-103): a `path`, or a `file:` or `workspace:` address in `url` or
+    `path`, its percent-encoding decoded and a line suffix (`:12`, `#L3`) dropped. Every spelling is judged, raw and
+    decoded, so none is laxer than another; a `workspace:` address that names no path is refused (review round 3,
+    R3-3). A web address in `url` names no local file."""
+    import urllib.parse
+
+    path = _optional(inp, "path")
+    url = _optional(inp, "url")
+    value = (path if path is not None else url or "").strip()
+    if path is None and not _FILE_ADDRESS_RE.match(value):
+        return []
+    found = []
+    if re.match(r"\Aworkspace:", value, re.I):
+        m = re.match(r"\Aworkspace://[^/]*/(.*)\Z", value, re.I | re.S)
+        if not m:
+            raise _block("G-FAIL-05", f"the browser address '{value}' names no workspace file the guards can place, so "
+                         "the call fails closed.", "pass the file's own path, or ask the human.")
+        value = m.group(1)
+    elif re.match(r"\Afile:", value, re.I):
+        parts = urllib.parse.urlsplit(value)
+        if parts.netloc not in ("", "localhost"):
+            return []  # another host: the plugin refuses it (files.ts:98-99)
+        value = parts.path
+        if not value.startswith("/"):  # node reads `file:.env` as `/.env`: both spellings are judged
+            found.extend(_browser_names("/" + value, cwd))
+    found.extend(_browser_names(value, cwd))
+    return sorted(set(found))
+
+
+def _browser_names(value, cwd):
+    import urllib.parse  # only here: the other calls don't pay for it
+
+    found = []
+    for spelled in {value, urllib.parse.unquote(value)}:
+        for name in {spelled, _LINE_SUFFIX_RE.sub("", spelled)}:
+            if name:
+                found.append(_local(name, cwd))
+    return found
 
 
 def _block(rule, reason, procedure):
@@ -172,7 +224,7 @@ def _payload(data, event):
     return data
 
 
-def _path(inp, keys=("path", "filePath"), required=True):
+def _path(inp, cwd, keys=("path", "filePath"), required=True):
     """A tool's file path (V1 `filePath` read as `path`), as given: the guards resolve it from the call's directory,
     as they do Claude Code's. A path on another machine (`gpu:/x`) is refused: the guards judge this one."""
     for key in keys:
@@ -183,7 +235,7 @@ def _path(inp, keys=("path", "filePath"), required=True):
         if required:
             raise PayloadError(f"input has no {keys[0]}")
         return None
-    return _local(path)
+    return _local(path, cwd)
 
 
 def _judge_read(claude, root, cwd):
@@ -206,7 +258,7 @@ def _judge_edit(inp, cwd, root):
     only when its result is the verbatim replacement: `oldString` found exactly once, or at least once with
     `replaceAll`. OpenCode's fallbacks (v2.6.6, packages/core/src/tool/plugin/edit.ts:43-97) are refused, never
     guessed (R-4). The guards come first, so an edit they refuse gets their rule whatever the file holds (0040 S9)."""
-    path = _path(inp)
+    path = _path(inp, cwd)
     old, new = _string(inp, "oldString", "input"), _string(inp, "newString", "input")
     replace_all = inp.get("replaceAll", False)
     if replace_all is None:
@@ -223,7 +275,7 @@ def _judge_edit(inp, cwd, root):
     status, message = codex._gate("pre-edit", claude, root)
     if status:
         raise Blocked(message)
-    full = os.path.join(cwd, os.path.expanduser(path))
+    full = os.path.join(cwd, path)
     try:
         if os.path.getsize(full) > codex.MAX_FILE:
             raise _unpredictable(path, f"the file is over {codex.MAX_FILE >> 20} MiB")
@@ -258,19 +310,19 @@ def _tool(data):
         command = _string(inp, "command", "input")
         workdir = _optional(inp, "workdir")
         if workdir is not None:
-            workdir = _local(workdir, "workdir")
-            cwd = os.path.realpath(os.path.join(cwd, os.path.expanduser(workdir)))  # a chdir follows links
+            # OpenCode resolves the workdir lexically, `..` folded first (shell.ts:489); the chdir then follows links
+            cwd = os.path.realpath(os.path.normpath(os.path.join(cwd, _local(workdir, cwd, "workdir"))))
         codex._judge_shell(command, cwd, root)
         return
     if key == "write":
-        codex._judge_write(_path(inp), _string(inp, "content", "input"), cwd, root)
+        codex._judge_write(_path(inp, cwd), _string(inp, "content", "input"), cwd, root)
         return
     if key == "read":
-        _judge_read(_claude("Read", {"file_path": _path(inp)}, cwd), root, cwd)
+        _judge_read(_claude("Read", {"file_path": _path(inp, cwd)}, cwd), root, cwd)
         return
     if key in ("grep", "glob"):
         ti = {"pattern": _string(inp, "pattern", "input")}
-        path = _path(inp, required=False)
+        path = _path(inp, cwd, required=False)
         if path is not None:
             ti["path"] = path
         include = _optional(inp, "include") if key == "grep" else None
@@ -282,11 +334,10 @@ def _tool(data):
         _judge_edit(inp, cwd, root)
         return
     if key == "patch":
-        codex._judge_patch(_patch_text(_string(inp, "patchText", "input")), cwd, root)
+        codex._judge_patch(_patch_text(_string(inp, "patchText", "input"), cwd), cwd, root)
         return
-    if key in ("browser_tabs_open", "browser_navigate"):  # a `path` shows a local file to the person: a read (R2-3)
-        path = _path(inp, keys=("path",), required=False)
-        if path is not None:
+    if key in ("browser_tabs_open", "browser_navigate"):  # a file shown to the person is a read (R2-3, R3-3)
+        for path in _browser_files(inp, cwd):
             _judge_read(_claude("Read", {"file_path": path}, cwd), root, cwd)
         return
     # Any other name is an MCP tool (`<server>_<tool>`): guard-deploy, as Claude Code's `mcp__.*deploy.*` matcher

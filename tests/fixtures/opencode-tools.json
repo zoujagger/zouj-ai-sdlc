@@ -1,7 +1,7 @@
 {
   "opencode": "v2.6.6",
   "commit": "bd15a6c20e7fc1af357e209f5627f184e644c40c",
-  "note": "Effective tool names (namespaced tools are <namespace>_<tool>: packages/core/src/tool/AGENTS.md:34), with '.' read as '_'. Any other name is an MCP tool (<server>_<tool>), judged by guard-deploy. Review round 2 (R2-3): the built-in browser plugin's 43 operations and the 4 console_watch tools are listed too.",
+  "note": "Effective tool names (namespaced tools are <namespace>_<tool>: packages/core/src/tool/AGENTS.md:34), with '.' read as '_'. Any other name is an MCP tool (<server>_<tool>), judged by guard-deploy. Review round 2 (R2-3): the built-in browser plugin's 44 operations (fill_form since review round 3, R3-4) and the 4 console_watch tools are listed too.",
   "tools": {
     "shell": {
       "class": "judged",
@@ -398,6 +398,10 @@
     "console_watch_events": {
       "class": "allowed",
       "source": "packages/core/src/plugin/provider/opencode-watches.ts:49,292-399"
+    },
+    "browser_fill_form": {
+      "class": "allowed",
+      "source": "packages/plugin-browser/src/rpc.ts:400 (Browser.Operations), registered as namespace browser.<group> by tools.ts:200-222"
     }
   }
 }

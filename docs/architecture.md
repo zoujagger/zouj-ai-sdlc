@@ -128,7 +128,7 @@ flowchart LR
   Bash, `write` as a Write, `patch` with Codex's patch reader (OpenCode's grammar is the same), `read`/`grep`/`glob` by
   guard-read, and `edit` as an Edit by the guards, then only when its `oldString` is in the file verbatim (once, or
   with `replaceAll`): OpenCode's looser matches are refused (`G-FAIL-05`). `tests/fixtures/opencode-tools.json` lists
-  OpenCode v2.6.6's 99 built-in tool names (52 core tools, the browser plugin's 43 and the 4 console watches), each judged, allowed or refused, with the source line it was read from;
+  OpenCode v2.6.6's 100 built-in tool names (52 core tools, the browser plugin's 44 and the 4 console watches), each judged, allowed or refused, with the source line it was read from;
   any other name is an MCP tool. The corpus replays through it too: 894 calls OpenCode can make, 861 decided
   identically, 33 listed differences (all blocks) and 17 calls it can't make. The idle event runs stop-verify and only
   warns; there is no approval route, and the CLI's human gates refuse under `OPENCODE=1`.
@@ -715,17 +715,27 @@ in the "Git commands" entry and the entries below it.
     copying to other machines, automations, artifacts built from local files and image or video generation are
     refused: they change a directory the adapter can't follow or run work outside `execute.before`. An automation the
     human created can still be resumed (`automation_resume`), and runs the human's own commands.
-  - `~/.config/opencode/`, and OpenCode config and `.opencode/` folders in any directory above the repo, are refused
-    (`defaults/toolchain-paths`; review round 2, R2-2); OpenCode's config under another `$XDG_CONFIG_HOME`, its global
-    `~/.agents/` and `~/.claude/` sources and a system config directory aren't listed. In a repo without `.aiops/`,
-    that list also refuses a shell write to the repo's own `opencode.json` (stricter than needed: an Edit/Write there
-    passes).
+  - `~/.config/opencode/`, and `opencode.json`, `opencode.jsonc` and whole `.opencode` folders in any directory above
+    the repo, are refused (`defaults/toolchain-paths`; review rounds 2 and 3, R2-2, R3-2); OpenCode's config under
+    another `$XDG_CONFIG_HOME`, its global `~/.agents/` and `~/.claude/` sources and a system config directory aren't
+    listed. The list is stricter than OpenCode needs: it judges shell writes in every session, Claude Code's included,
+    so a shell write to an `opencode.json` or into a `.opencode/` folder anywhere outside an initialized repo is
+    refused, and in a repo without `.aiops/` so is one to the repo's own `opencode.json` files at any depth or into its
+    own `.opencode/` (an Edit or Write there passes).
   - A symlink made by an earlier command reaches a protected `.opencode/` path under another name (`ln -s .opencode q`,
     then a write or patch of `q/plugins/x.ts`), as a `c -> .claude` link reaches `c/settings.json` in Claude Code on
     main: a later call judges the link's name, not its target (review round 2, R2-4).
   - The browser's `files_get`, `screenshot`, `trace_stop`, `cpu_stop` and `heap_snapshot` save files where OpenCode
     chooses, not where the model asks; `evaluate` runs script in the web page, not on this machine. They are allowed.
-  - `~user/…` isn't expanded, as OpenCode doesn't expand it either: it is a relative name.
+  - Paths are placed as OpenCode places them (review round 3, R3-1): `~` and `~/…` (any slashes after the `~`) are in
+    the home directory, any other `~name/…` is a relative name, given to the guards under the cwd (they would expand
+    `~user` themselves), and a `workdir`'s `..` is folded before its links are followed.
+  - A link to a directory followed by `..` in a write's path (`homebin/../src/app.py`, where `homebin` links to
+    `~/bin`) is judged where the text folds to, not where the file system lands (review round 3, R3-6); Claude Code's
+    guards do the same on main.
+  - The browser's file paths are judged in every spelling the plugin reads (a `path`, a `file:` or `workspace:`
+    address, percent-decoded, a line suffix dropped); a `workspace:` address with no path is refused. The plugin itself
+    shows only files inside the workspace, and no hidden or secret file loads in a page.
   - `webfetch` and `websearch` are allowed unguarded, as Claude Code's WebFetch is; commands the human runs in their
     own shell reach no hook.
   - A plugin the human installs that loads before ours (`.opencode/plugin/` sorts first, user-level plugins), a

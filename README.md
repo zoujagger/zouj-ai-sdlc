@@ -233,9 +233,10 @@ API (the source at that tag is what the adapter was checked against):
   refused: `cd`, moving or creating sessions and prompting another session, creating or removing worktrees, copying
   to other machines, automations (their shell actions run outside the hook), artifacts built from local files, and
   image or video generation. Of the built-in browser tools, `files_upload` and `files_drop` are refused (they send
-  local files to a page), a `path` given to `tabs_open` or `navigate` is judged as a read, and the rest are allowed.
-  A path or `workdir` on another machine (`local:/x`, as OpenCode reads one) is refused, and a leading `~` is the
-  home directory, as OpenCode expands it. An `edit` is judged only when its `oldString` is in the file verbatim;
+  local files to a page), a file `tabs_open` or `navigate` would show (a `path`, or a `file:` or `workspace:`
+  address, decoded) is judged as a read, and the rest are allowed. A path or `workdir` on another machine
+  (`local:/x`, as OpenCode reads one) is refused. Paths are placed as OpenCode places them: `~` and `~/…` are in the
+  home directory, any other `~name` is a relative name, and a `workdir`'s `..` is folded before links are followed. An `edit` is judged only when its `oldString` is in the file verbatim;
   OpenCode's looser matches are refused.
 - **`.opencode/sdlc-hook.sh`** is the launcher, run as Codex's is: `/usr/bin/python3 -I` (else `python3`) on the
   engine in `$ZOUJ_SDLC_LIB`, else on the one installed for that interpreter, never the working tree's `lib/`.
@@ -254,8 +255,10 @@ API (the source at that tag is what the adapter was checked against):
   `.opencode/agents/`, `.opencode/agent/`, `.opencode/modes/` and `.opencode/mode/` (OpenCode loads plugins and agents
   from all six, and a later agent file of the same name adds rules after ours). Outside it, `defaults/toolchain-paths`
   refuses in every repo `~/.config/opencode/` (your OpenCode config and plugins) and, in any directory above the
-  repo (OpenCode reads them up to `/`), `opencode.json`, `opencode.jsonc` and the six folders. In a repo without
-  `.aiops/`, a shell write to the repo's own `opencode.json` is refused by that list too. Run by the agent,
+  repo (OpenCode reads them up to `/`), `opencode.json`, `opencode.jsonc` and a whole `.opencode` folder, so moving
+  or linking one there is refused too. That list applies to shell writes in every session, Claude Code's included,
+  anywhere outside an initialized repo: in a repo without `.aiops/`, a shell write to any of its own `opencode.json`
+  files or into its own `.opencode/` is refused as well (an Edit or Write there passes). Run by the agent,
   `bind opencode` writes the skills and prints your terminal command for the rest. Bind never writes `opencode.json`,
   your own plugins or your own agents.
 - **Limits.** OpenCode loads project plugins with no review step, and a plugin it can't load it skips, with the guards
