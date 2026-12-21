@@ -5,6 +5,26 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-21
+
+A stabilization release: intents 0042 and 0043. No change to the gates, the guards, the hooks, the scaffold or the
+artifact formats.
+
+### Added
+- **0043 — `sdlc --version` and `sdlc -V`** (`.aiops/0043-cli-version-flag/`). As the first argument, either prints
+  one line, `zouj-ai-sdlc 0.7.1`, and exits 0. The version comes from the packaged `plugin.json`, so the Claude Code
+  plugin, the PyPI package and a clone's `bin/sdlc` answer the same; it needs no repository and writes nothing. An
+  unreadable version is one stderr line and exit 1. `sdlc --help` lists the flag; the CLI keeps its 23 public
+  commands (a flag, not a command), and a command's own arguments are read as before (`sdlc status --version`).
+
+### Fixed
+- **0042 — No bytecode in the wheel or sdist** (`.aiops/0042-packaging-exclude-pyc/`). `make check` and the tests
+  write `__pycache__/*.pyc` under `lib/sdlc_engine/resources/`, and the package-data globs shipped whatever was there
+  (the 0.6.0 sdist carried two `.pyc` files). `pyproject.toml` now excludes bytecode from the wheel
+  (`exclude-package-data`) and `MANIFEST.in` from the sdist (`global-exclude`), so a build made right after
+  `make check` is byte-identical to one from a clean tree. CONTRIBUTING.md gains "Building a release", with no
+  cache-cleaning step.
+
 ## [0.7.0] - 2026-12-20
 
 This release completes intents 0034–0041: harness-neutral next steps, a projection engine with an install-state
@@ -1453,7 +1473,8 @@ First release as a Claude Code plugin. Earlier history is the `ai-native-sdlc-te
 - `scripts/bootstrap.sh`, `new-intent.sh`, `doctor.sh`, `validate-template.sh` and `run-evals.py` (replaced by `sdlc init`,
   `sdlc new`, `sdlc doctor`, `make check` and `claude plugin eval`). The template-only workflows have moved to the scaffold.
 
-[Unreleased]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.5.0...v0.5.1

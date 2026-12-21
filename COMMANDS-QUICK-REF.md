@@ -71,7 +71,7 @@ They are internal hook dispatch, not additional public CLI commands.
 | `sdlc uninstall --dry-run` · `sdlc uninstall [--yes]` | Lists, then (✋ human only) removes, the plugin's unmodified files. Never `.aiops/NNNN-*` |
 | `sdlc why <id>` | Explains a block (`BLOCKED [G-LOCK-01] …`): the reason, the stage it protects, the safe alternative, whether an allowance is possible |
 | `sdlc feedback` | Issue links and a doctor summary to paste (sends nothing) |
-| `sdlc --version` · `sdlc -V` | Prints the engine version, `zouj-ai-sdlc X.Y.Z`, the same on every install route; needs no repository. A flag, not a command (releases after 0.7.0) |
+| `sdlc --version` · `sdlc -V` | Prints the engine version, `zouj-ai-sdlc X.Y.Z`, the same on every install route; needs no repository. A flag, not a command (0.7.1 and later) |
 | `sdlc approve <id> intent\|spec\|plan` | ✋ Human only, in your own terminal (refused inside Claude Code): paste the line `sdlc where` prints, then `approve …` |
 | `sdlc validate [--all] [--ci --base REF]` | Schema and approval audit (what CI runs; under `team` it reads GitHub or GitLab, picked by `GITHUB_ACTIONS`/`GITLAB_CI` or `AIOPS_FORGE`). In a draft spec it also warns above 5 ACs, refuses above 8 or a ```mermaid block over 12 lines, and, with the `dsl` part, requires `## Domain DSL` |
 
