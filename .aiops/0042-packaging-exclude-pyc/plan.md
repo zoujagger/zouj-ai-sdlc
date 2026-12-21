@@ -41,7 +41,7 @@ repo; CI runs the same tests with the same pin.
     green after S2 and S3 (an over-wide exclusion would turn it red). Skipped, as the other git-reading tests are,
     outside a git checkout.
   - Covers: AC-3
-- [ ] **S2**: Leave bytecode out of the wheel
+- [x] **S2**: Leave bytecode out of the wheel
   - Files: `pyproject.toml` (modify: `[tool.setuptools.exclude-package-data]` `sdlc_engine = ["*.pyc", "*.pyo",
     "*.pyd", "*/__pycache__/*"]`, or the narrowest form setuptools 83.0.0 honours at every depth); `tests/test_packaging.py`
     (modify: a `_build_planted` helper that copies the source like S1, writes

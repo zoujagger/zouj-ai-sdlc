@@ -349,6 +349,48 @@ class PackageBuild(unittest.TestCase):
                 expected = {"lib/" + name for name in required}
             self.assertTrue(expected.issubset(names), f"{artifact.name} misses {expected - names}")
 
+    _planted = None
+    PLANTED = (
+        "lib/sdlc_engine/resources/templates/scaffold/scripts/__pycache__/x.cpython-312.pyc",
+        "lib/sdlc_engine/resources/defaults/stray.pyc",
+    )
+
+    @classmethod
+    def _build_planted(cls):
+        """0042 S2: one build of a source copy with bytecode planted under resources/, as `make check` leaves it."""
+        if cls._planted is not None:
+            return cls._planted
+        source, output = cls._work / "source-planted", cls._work / "dist-planted"
+        cls._copy_source(source)
+        for rel in cls.PLANTED:
+            (source / rel).parent.mkdir(parents=True, exist_ok=True)
+            (source / rel).write_bytes(b"\xcb\r\r\n\x00\x00\x00\x00bytecode")
+        for path in sorted(source.rglob("*"), reverse=True) + [source]:
+            os.utime(path, (1700000000, 1700000000))
+        if output.exists():
+            shutil.rmtree(output)
+        output.mkdir()
+        env = dict(os.environ, SOURCE_DATE_EPOCH="1700000000", PYTHONHASHSEED="0", TZ="UTC")
+        result = subprocess.run(
+            [sys.executable, str(source / "scripts" / "build-package.py"), "--sdist", "--wheel", "--outdir", str(output), str(source)],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode:
+            raise AssertionError(f"isolated package build failed:\n{result.stdout}\n{result.stderr}")
+        cls._planted = sorted(output.iterdir())
+        return cls._planted
+
+    @staticmethod
+    def _bytecode(names):
+        return sorted(n for n in names if n.endswith((".pyc", ".pyo", ".pyd")) or "__pycache__" in n.split("/"))
+
+    def test_wheel_has_no_bytecode(self):
+        """0042 S2 (AC-1): the wheel built from a tree with planted bytecode carries none of it."""
+        wheel = next(a for a in self._build_planted() if a.name.endswith(".whl"))
+        self.assertEqual(self._bytecode(self._members(wheel)), [])
+
     @staticmethod
     def _members(artifact):
         """The archive's file paths: the wheel's as written, the sdist's without its top `name-version/` folder."""
