@@ -1,6 +1,6 @@
 # zouj-ai-sdlc
 
-> **Status: 0.7.0.** The gates, the guards and the artifact formats are stable within 0.7.x; the
+> **Status: 0.7.1.** The gates, the guards and the artifact formats are stable within 0.7.x; the
 > [CHANGELOG](CHANGELOG.md) names every change. Feedback welcome.
 
 <p align="center"><img src="docs/demo/demo.gif" alt="Claude blocked before a plan, a human approves each gate, Claude runs TDD" width="900"></p>
@@ -113,7 +113,7 @@ Requires Claude Code ≥ 2.1. Install the plugin once (A or B), then configure e
 **A. Marketplace (recommended).** Installs a pinned release; Claude Code keeps it in its plugin cache.
 1. Start Claude Code anywhere and add the marketplace at a release tag:
    ```text
-   /plugin marketplace add zoujagger/zouj-ai-sdlc@v0.7.0
+   /plugin marketplace add zoujagger/zouj-ai-sdlc@v0.7.1
    ```
 2. Install the plugin from it:
    ```text
@@ -121,7 +121,7 @@ Requires Claude Code ≥ 2.1. Install the plugin once (A or B), then configure e
    ```
    From a terminal instead:
    ```bash
-   claude plugin marketplace add zoujagger/zouj-ai-sdlc@v0.7.0
+   claude plugin marketplace add zoujagger/zouj-ai-sdlc@v0.7.1
    claude plugin install zouj-ai-sdlc@zouj
    ```
 3. Restart Claude Code and check it's enabled: `/plugin list` shows `zouj-ai-sdlc@zouj`.
@@ -130,7 +130,7 @@ Requires Claude Code ≥ 2.1. Install the plugin once (A or B), then configure e
 1. Clone it and check out a release tag:
    ```bash
    git clone https://github.com/zoujagger/zouj-ai-sdlc.git ~/src/zouj-ai-sdlc
-   git -C ~/src/zouj-ai-sdlc checkout v0.7.0
+   git -C ~/src/zouj-ai-sdlc checkout v0.7.1
    ```
 2. Either load it for one session, from your project:
    ```bash
@@ -170,7 +170,7 @@ the plugin to everyone who opens the repo:
 ```json
 {
   "extraKnownMarketplaces": {
-    "zouj": { "source": { "source": "github", "repo": "zoujagger/zouj-ai-sdlc", "ref": "v0.7.0" } }
+    "zouj": { "source": { "source": "github", "repo": "zoujagger/zouj-ai-sdlc", "ref": "v0.7.1" } }
   },
   "enabledPlugins": { "zouj-ai-sdlc@zouj": true }
 }
@@ -302,18 +302,18 @@ OpenCode rows of its threat model.
 The `sdlc` command is the engine on its own, without a harness: every lifecycle command (state cards, drafts,
 validation, setup, bind, upgrade) and the human-only ones (`approve`, `close`, `unlock`, `uninstall`) in your own
 terminal. Inside Claude Code it is on PATH through the native Claude Code plugin; elsewhere, install the packaged
-CLI from PyPI (v0.7.0 is published there), pinned to an exact version:
+CLI from PyPI (v0.7.1 is published there), pinned to an exact version:
 
 ```bash
-uvx --from zouj-ai-sdlc==0.7.0 sdlc --help
-pipx install zouj-ai-sdlc==0.7.0
+uvx --from zouj-ai-sdlc==0.7.1 sdlc --help
+pipx install zouj-ai-sdlc==0.7.1
 ```
 
 For a later release, pin its version instead: `uvx --from zouj-ai-sdlc==X.Y.Z sdlc …`,
 `pipx install zouj-ai-sdlc==X.Y.Z`.
 
 To see which engine you have, `sdlc --version` (or `-V`) prints one line, `zouj-ai-sdlc X.Y.Z`, the same from the
-plugin, the PyPI package or a clone's `bin/sdlc`; it needs no repository. Releases after 0.7.0 have it.
+plugin, the PyPI package or a clone's `bin/sdlc`; it needs no repository (0.7.1 and later).
 
 The `sdlc` console command has the 23 public commands `sdlc --help` lists, with their flags and exit codes. Harness hook
 dispatch stays in the internal `sdlc hook <event>` namespace; the direct event aliases (`pre-edit`, `pre-bash`,
