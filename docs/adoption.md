@@ -9,6 +9,7 @@ Each harness has its own route: the native Claude Code plugin (hooks, skills and
 For terminal-only use after a tagged PyPI release, install the standalone CLI with a pinned version:
 `uvx --from zouj-ai-sdlc==X.Y.Z sdlc` or `pipx install zouj-ai-sdlc==X.Y.Z`. These invoke the same 23 public
 commands; harness hook events stay under the internal `sdlc hook <event>` namespace.
+`sdlc --version` (or `-V`) prints the engine version, `zouj-ai-sdlc X.Y.Z`, in releases after 0.7.0.
 
 | Step | You get | You do | Move up when |
 |---|---|---|---|

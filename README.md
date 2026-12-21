@@ -312,6 +312,9 @@ pipx install zouj-ai-sdlc==0.7.0
 For a later release, pin its version instead: `uvx --from zouj-ai-sdlc==X.Y.Z sdlc …`,
 `pipx install zouj-ai-sdlc==X.Y.Z`.
 
+To see which engine you have, `sdlc --version` (or `-V`) prints one line, `zouj-ai-sdlc X.Y.Z`, the same from the
+plugin, the PyPI package or a clone's `bin/sdlc`; it needs no repository. Releases after 0.7.0 have it.
+
 The `sdlc` console command has the 23 public commands `sdlc --help` lists, with their flags and exit codes. Harness hook
 dispatch stays in the internal `sdlc hook <event>` namespace; the direct event aliases (`pre-edit`, `pre-bash`,
 `prompt`, `session-start`, `post-edit`) are deprecated and will be removed in 0.8.0. The Codex and OpenCode launchers

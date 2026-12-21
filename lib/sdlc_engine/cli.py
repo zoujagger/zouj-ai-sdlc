@@ -57,6 +57,7 @@ def human_only():
 
 
 USAGE = """usage: sdlc <command> [args]
+  --version, -V              print the engine version (zouj-ai-sdlc X.Y.Z)
 
 Lifecycle (any user or agent)
   status [id] [--json]       state card for an intent (default: active), or a table of all intents
@@ -1091,11 +1092,25 @@ COMMANDS = {
 }
 
 
+def _print_version():
+    """`sdlc --version` / `-V` (0043): the packaged plugin.json's version, the same on every install route. Needs no
+    repo and writes nothing; an unreadable version is one stderr line and exit 1."""
+    try:
+        version = plugin_version()
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        out(f"sdlc: cannot read the engine version ({type(e).__name__}: {e})", sys.stderr)
+        return 1
+    out(f"zouj-ai-sdlc {version}")
+    return 0
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if not argv or argv[0] in ("help", "-h", "--help"):
         out(USAGE)
         return 0
+    if argv[0] in ("--version", "-V"):  # the first argument only (0043): commands read their own arguments
+        return _print_version()
     if argv[0] == "hook":
         return hook(argv[1] if len(argv) > 1 else "")
     from . import cli_hooks

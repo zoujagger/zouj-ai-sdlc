@@ -91,7 +91,8 @@ then**; most of those gaps are closed (see the table above).
 ### 0.7.x — Stabilization, distribution & minimal auditability
 - **Packaging.** Exclude `.pyc` and `__pycache__` from the wheel and sdist (`exclude-package-data` or
   `global-exclude *.pyc`), so a test run before a build can't leak them.
-- **`sdlc --version`.** Print the installed version (today: `importlib.metadata.version('zouj-ai-sdlc')`).
+- **`sdlc --version`.** Shipped by 0043: `sdlc --version` and `-V` print `zouj-ai-sdlc X.Y.Z` from the packaged
+  `plugin.json`, on every install route.
 - **PyPI Trusted Publishing.** Publish from CI on a release tag with an OIDC trusted publisher, not a token.
 - **Install smoke test.** In CI, install the built wheel in a clean environment and run `sdlc --help` and
   `sdlc setup --dry-run` with no checkout.

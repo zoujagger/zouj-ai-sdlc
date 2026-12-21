@@ -88,6 +88,81 @@ class CliSurface(unittest.TestCase):
         self.assertEqual(cli.main(["unbind", "unknown"]), 1)
         self.assertEqual(cli.main(["unbind", "claude", "--dry-run"]), 1)
 
+    VERSION = json.loads((Path(__file__).resolve().parents[1] / ".claude-plugin" / "plugin.json").read_text())["version"]
+
+    @staticmethod
+    def _main(args):
+        import contextlib
+        import io
+
+        from helpers import ROOT  # noqa: F401  (puts lib/ on sys.path)
+        from sdlc_engine import cli
+
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.main(args)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_version_flag(self):
+        """0043 S1 (AC-1): `--version` and `-V`, as the first argument, print one line and exit 0; later arguments
+        are ignored."""
+        for args in (["--version"], ["-V"], ["--version", "extra"], ["-V", "status"]):
+            with self.subTest(args=args):
+                self.assertEqual(self._main(args), (0, f"zouj-ai-sdlc {self.VERSION}\n", ""))
+
+    def test_version_unreadable(self):
+        """0043 S1 (R-3): an unreadable version is one stderr line and exit 1, never a traceback."""
+        from unittest import mock
+
+        from sdlc_engine import cli
+
+        for error in (FileNotFoundError("plugin.json"), KeyError("version"), ValueError("bad JSON")):
+            with self.subTest(error=type(error).__name__), mock.patch.object(cli, "plugin_version", side_effect=error):
+                code, out, err = self._main(["--version"])
+                self.assertEqual((code, out), (1, ""))
+                self.assertTrue(err.startswith("sdlc: cannot read the engine version ("), err)
+                self.assertEqual(len(err.splitlines()), 1, err)
+                self.assertNotIn("Traceback", err)
+
+    def test_version_outside_a_repo(self):
+        """0043 S1 (AC-2): the clone's bin/sdlc answers the same outside any git repository and in a repo without
+        .aiops/, and creates nothing."""
+        import sys
+
+        from helpers import SDLC
+
+        with tempfile.TemporaryDirectory() as tmp:
+            plain = Path(tmp) / "plain"
+            repo = Path(tmp) / "repo"
+            plain.mkdir()
+            repo.mkdir()
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            for where in (plain, repo):
+                before = sorted(p.relative_to(where) for p in where.rglob("*"))
+                for flag in ("--version", "-V"):
+                    with self.subTest(where=where.name, flag=flag):
+                        r = subprocess.run([sys.executable, SDLC, flag], cwd=where, capture_output=True, text=True)
+                        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, f"zouj-ai-sdlc {self.VERSION}\n", ""))
+                self.assertEqual(sorted(p.relative_to(where) for p in where.rglob("*")), before)
+
+    def test_help_lists_the_version_flag(self):
+        """0043 S2 (AC-4): `--help` lists `--version, -V`, the public command count stays 23, and the flag after a
+        command isn't read as the version flag."""
+        import sys
+
+        from helpers import SDLC
+
+        code, out, _err = self._main(["--help"])
+        self.assertEqual(code, 0)
+        self.assertRegex(out, r"(?m)^  --version, -V +print the engine version")
+        self.assertEqual(len(Docs.public_commands()), 23)
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            (repo / ".aiops").mkdir()
+            r = subprocess.run([sys.executable, SDLC, "status", "--version"], cwd=repo, capture_output=True, text=True)
+            self.assertNotIn(f"zouj-ai-sdlc {self.VERSION}", r.stdout + r.stderr)
+
 
 class CliHooks(unittest.TestCase):
     def test_canonical_dispatch_and_legacy_aliases(self):

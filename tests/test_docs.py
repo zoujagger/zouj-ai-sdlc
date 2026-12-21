@@ -112,5 +112,25 @@ class ReleaseDocs(unittest.TestCase):
             self.assertIsNone(re.search(cleaning, section), cleaning)
 
 
+class VersionFlagDocs(unittest.TestCase):
+    def test_docs_name_the_version_flag(self):
+        """0043 S3 (AC-1, AC-4): README's Standalone CLI section, the adoption guide and the quick reference name
+        `sdlc --version`; the roadmap no longer gives the importlib.metadata workaround."""
+        readme = (ROOT / "README.md").read_text()
+        standalone = readme.split("\n### Standalone CLI\n", 1)[1].split("\n### ", 1)[0]
+        for name, text in (
+            ("README.md Standalone CLI", standalone),
+            ("docs/adoption.md", (ROOT / "docs" / "adoption.md").read_text()),
+            ("COMMANDS-QUICK-REF.md", (ROOT / "COMMANDS-QUICK-REF.md").read_text()),
+        ):
+            with self.subTest(doc=name):
+                self.assertIn("sdlc --version", text)
+        quick = (ROOT / "COMMANDS-QUICK-REF.md").read_text()
+        self.assertRegex(quick, r"(?m)^\| `sdlc --version` · `sdlc -V` \|")
+        roadmap = (ROOT / "docs" / "roadmap.md").read_text()
+        self.assertNotIn("importlib.metadata.version('zouj-ai-sdlc')", roadmap)
+        self.assertRegex(roadmap, r"`sdlc --version`[^\n]*0043")
+
+
 if __name__ == "__main__":
     unittest.main()
