@@ -54,7 +54,7 @@ unreadable version on stderr and returns 1. Then the usage line, then the docs. 
     `cli.main(["status", "--version"])` (in a temporary repo) prints no `zouj-ai-sdlc ` line, so the flag is read only
     first → red on the help line before the `USAGE` change.
   - Covers: AC-4
-- [ ] **S3**: Document the flag
+- [x] **S3**: Document the flag
   - Files: `README.md` (modify: "Standalone CLI", the flag next to the pinned install commands);
     `docs/adoption.md` (modify: the same, next to its install commands); `COMMANDS-QUICK-REF.md` (modify: a row
     `sdlc --version` · `sdlc -V`); `docs/roadmap.md` (modify: the 0.7.x `sdlc --version` item marked shipped by
@@ -88,3 +88,4 @@ unreadable version on stderr and returns 1. Then the usage line, then the docs. 
 ## Deviation log
 | Date | Step | Deviation from plan | Reason | Commit |
 |---|---|---|---|---|
+| 2026-12-21 | S3 | The docs give `sdlc --version` with `X.Y.Z` and "releases after 0.7.0", not spec R-5's example `uvx --from zouj-ai-sdlc==0.7.0 sdlc --version` | PyPI's 0.7.0 predates the flag, so that example would print "unknown command" | (this commit) |
