@@ -94,5 +94,23 @@ class HarnessBindingDocs(unittest.TestCase):
                 self.assertIn("installed and enabled", text)
 
 
+class ReleaseDocs(unittest.TestCase):
+    def test_release_build_needs_no_cache_cleaning(self):
+        """0042 S4 (AC-4): CONTRIBUTING.md says how a release is built, right after `make check`, with no step that
+        cleans bytecode first. The CHANGELOG entry comes with the 0.7.x release: `[Unreleased]` stays empty while no
+        scaffold template changed (test_cli's test_changelog_has_the_release)."""
+        import re
+
+        contributing = (ROOT / "CONTRIBUTING.md").read_text()
+        section = contributing.split("\n## Building a release\n", 1)[1].split("\n## ", 1)[0]
+        flat = " ".join(section.split())
+        self.assertIn("scripts/build-package.py --sdist --wheel", flat)
+        self.assertIn("make check", flat)
+        self.assertIn("no cache cleaning", flat.lower())
+        self.assertIn("zouj_ai_sdlc.egg-info", flat)
+        for cleaning in (r"find\b[^`]*__pycache__", r"rm\s+-\S*r\S*[^`]*__pycache__", r"-name\s+['\"]?\*\.pyc"):
+            self.assertIsNone(re.search(cleaning, section), cleaning)
+
+
 if __name__ == "__main__":
     unittest.main()

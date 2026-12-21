@@ -427,8 +427,7 @@ class PackageBuild(unittest.TestCase):
         """0042 S1 (AC-3): every tracked file under lib/sdlc_engine/ ships in both archives, so no exclusion pattern
         drops a real file."""
         listed = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z", "lib/sdlc_engine"], capture_output=True)
-        if listed.returncode:
-            self.skipTest("not a git checkout")
+        self.assertEqual(listed.returncode, 0, listed.stderr)  # the suite runs in a checkout (no host skip: test_core)
         tracked = {p for p in listed.stdout.decode().split("\0") if p}
         self.assertGreater(len(tracked), 100)
         artifacts, _hashes = self._build_twice()

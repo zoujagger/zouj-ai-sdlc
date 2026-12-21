@@ -35,6 +35,15 @@ Every skill and agent edit goes through `canonical/`, followed by `make canonica
   of every scaffold file in every release, which `sdlc upgrade`/`repair` use to adopt older repos. Run it when you
   change `templates/scaffold/` or `templates/stacks/`, and at each release.
 
+## Building a release
+Run `make check`, then build both archives with
+`python3 scripts/build-package.py --sdist --wheel --outdir dist .` (it needs the `build` frontend; CI pins
+`build==1.5.1`). There is no cache cleaning before the build: `make check` and the tests leave `__pycache__`
+folders and `.pyc` files under `lib/sdlc_engine/resources/`, and the packaging rules leave them out of both
+archives (`exclude-package-data` in `pyproject.toml`, `global-exclude` in `MANIFEST.in`; `tests/test_packaging.py`
+builds a tree with planted bytecode to prove it). A local build also leaves `lib/zouj_ai_sdlc.egg-info`; don't
+commit it.
+
 ## Using AI responsibly
 You're accountable for every line you merge. Never bypass a hook: it says why it blocked you and what to do.
 

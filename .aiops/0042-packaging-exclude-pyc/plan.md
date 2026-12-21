@@ -58,7 +58,7 @@ repo; CI runs the same tests with the same pin.
     `_build_twice`'s first build)
   - Test first: both new tests fail after S2: the sdist still carries the planted files, so its hash differs.
   - Covers: AC-1, AC-2
-- [ ] **S4**: Document the release build and record the change
+- [x] **S4**: Document the release build and record the change
   - Files: `CONTRIBUTING.md` (modify: a short "Building a release" section: `python3 scripts/build-package.py
     --sdist --wheel --outdir dist .` right after `make check`, no cache cleaning needed; a local build leaves
     `lib/zouj_ai_sdlc.egg-info`, which is not committed); `CHANGELOG.md` (modify: an `[Unreleased]` "Fixed" entry
@@ -92,3 +92,5 @@ repo; CI runs the same tests with the same pin.
 ## Deviation log
 | Date | Step | Deviation from plan | Reason | Commit |
 |---|---|---|---|---|
+| 2026-12-21 | S1 | `test_archives_ship_every_tracked_file` asserts that `git ls-files` succeeds instead of skipping outside a git checkout. | `test_core.Hygiene.test_no_unconditional_skip` allows only host-condition skip reasons, and "not a git checkout" isn't one; the suite always runs in a checkout. | S4 commit |
+| 2026-12-21 | S4 | No `CHANGELOG.md` `[Unreleased]` entry; `ReleaseDocs` checks CONTRIBUTING.md only. The entry is written when the 0.7.x release is cut. | `test_cli.Docs.test_changelog_has_the_release` requires `[Unreleased]` to stay empty while no scaffold template changed (`unreleased` absent from `defaults/scaffold-history.json`), and 0042 changes none. | S4 commit |
