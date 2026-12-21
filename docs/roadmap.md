@@ -1,27 +1,7 @@
 # Roadmap: easier adoption, same playbook
 
-> Approved by zoujagger on 2026-11-03. Each phase is delivered as its own intent through the plugin's own workflow.
-> Phase 1 is intent `.aiops/0003-guided-setup/`.
-
-## What ECC does well (and where we stand)
-| ECC pattern | What it looks like | zouj-ai-sdlc today |
-|---|---|---|
-| **One pinned, guided setup command** | `npx ecc-universal@2.2.3 setup` checks prerequisites, inventories existing installs and plugin scopes, previews every change, asks once to confirm, and is **rerunnable** to update, change scope or change the hook profile. Supports `--dry-run` and `--yes` for CI | Two `/plugin` commands, then `/zouj-ai-sdlc:init` per repo, then manual signing setup (6 commands, 3 files) |
-| **Native plugin path, documented as an equal option** | `/plugin marketplace add …` + `/plugin install ecc@ecc`, plus a **declarative `settings.json` snippet** (`extraKnownMarketplaces` + `enabledPlugins`) | Native path only; no declarative snippet. Teammates must each install by hand |
-| **Install profiles and explicit hook consent** | `--profile minimal\|core\|full`, `--no-hooks` / `--enable-hooks`; the installer stops before writing hooks without an explicit choice | All or nothing: init turns every gate on. Only `SDLC_HOOK_PROFILE=spike` exists |
-| **Lifecycle commands** | `list-installed`, `doctor`, `repair`, `uninstall --dry-run`, backed by **install-state** that records only the files ECC owns | `sdlc doctor` only. No upgrade, repair or uninstall, and init skips existing files without saying what changed |
-| **Per-rule runtime controls** | `ECC_HOOK_PROFILE`, `ECC_DISABLED_HOOKS="pre:bash:…"` with stable hook ids | Blocks have no ids and can't be disabled one at a time (the source of the false-positive frustration) |
-| **"Start using" table by task** | "Building a feature → /ecc:plan …", "Fixing a bug → …" | The README explains the state machine, but there's no task-first entry point |
-| **Support surfaces** | TROUBLESHOOTING.md, COMMANDS-QUICK-REF.md, issue templates (`install-problem.yml`, `quick-feedback.yml`), `ecc feedback`, "never uploads diagnostics" | A threat model and architecture docs; no troubleshooting page, quick reference or issue templates |
-| **Beginner path per OS** | A Windows walkthrough: check `node --version`, `git --version`, `claude --version`, then one command | Linux-only assumptions (`/usr/bin/git`, `realpath -m`), no prerequisite check |
-| **Trust signals** | "Official sources only" warning, a short plugin id `ecc@ecc`, pinned versions in every command, rich marketplace metadata (version, category, tags, homepage) | Long namespace (`/zouj-ai-sdlc:intent`), sparse marketplace entry, no icon |
-| **In-plugin reconfiguration** | `/ecc:configure-ecc` runs the same safe flow from inside Claude | None |
-
-**Don't copy:**
-- ECC's breadth (7 harnesses, 300+ skills, sponsor banners, a very long README).
-- An npm dependency. The engine stays stdlib-only Python (the user's standing rule: keep dependencies).
-- ECC's "no-hooks / minimal" install. For us, hooks *are* the workflow. A profile without them would leave the
-  playbook.
+> Status as of v0.7.0 (2026-12-20). First approved by zoujagger on 2026-11-03. Each item ships as its own intent
+> through the plugin's own workflow (`.aiops/NNNN-slug/`, `sdlc status`).
 
 ## Non-negotiable: the AI-Native SDLC Playbook workflow (`docs/sdlc.md`)
 Every install path, profile, scope and convenience command below must keep all of these. They are tested, not just
@@ -45,7 +25,24 @@ Profiles and setup may change only *how strongly* a human decision is proven: th
 (`solo`), plus a role member's pull request review (`team`, since 0.5.0), with the CI audit. They also change how much
 ceremony comes with it. They never change *whether* a gate exists or *who* decides.
 
-## Roadmap
+## Shipped (v0.2.0 → v0.7.0)
+| Phase / milestone | Version | Key outcomes |
+|---|---|---|
+| Phase 1: first approved plan in 10 minutes | 0.2.0-alpha.2 | Guided `sdlc setup` with profiles, preview and one confirmation; the team auto-install snippet; a task-first README; TROUBLESHOOTING.md, COMMANDS-QUICK-REF.md, issue templates, `sdlc feedback` |
+| Phase 2: a safe lifecycle | 0.2.0-alpha.3 | Install-state; `sdlc list-installed`, `repair`, `upgrade`, `uninstall`; rule ids, `sdlc why` and exact-command allowances; `/zouj-ai-sdlc:configure` |
+| Adoption: first run | 0.2.0-beta.1 | A repo's first profile set by the typed `/zouj-ai-sdlc:setup <profile>`; `sdlc where`; a core scaffold with opt-in parts; the guard gaps of intent 0005 closed |
+| Adoption, part 2 | 0.2.0-beta.2 | README funnel; stack auto-detection for the Makefile contract (Java, Node/React/Angular, Python, Go) |
+| Spec quality | 0.2.0-beta.3, beta.4 | Scope sizing, the opt-in `dsl` part, sharper specs; the intent skill starts from what is already known |
+| First release | 0.2.0, 0.2.1 | AGPL-3.0-or-later; framework positioning and contribution-licensing docs |
+| Fail-closed guards | 0.3.0 | The PreToolUse bash guards block on internal errors (`G-FAIL-03`, `-05`, `-06`) |
+| Governance core | 0.4.0 – 0.4.4 | Every guard decides in one harness-neutral Python core; bounded hooks; shell-parser gaps closed; the gate guard split into a layered package with written port contracts |
+| Profiles and forge-attested approvals | 0.5.0 | `solo` and `team`; approvals proven by the approval commit and, under `team`, a role member's pull request review (`G-GATE-08`) |
+| GitLab | 0.5.1 | `GitLabForge`, a second `ForgeAdapter`, reads merge request approvals; `forges.select` picks the forge ([ADR 0007](adr/0007-gitlab-approvals.md)) |
+| Harness and distribution sequence | 0.6.0 | 0031: the `HarnessAdapter` contract with per-event enforcement capabilities (the `AgentAdapter` alias kept); 0032: CLI surface cleanup and standalone distribution (`uvx`/`pipx`); 0033: canonical `AGENTS.md` guidance with `sdlc bind`/`unbind` |
+| Native harnesses | 0.7.0 | A projection engine with an install-state ledger; canonical skills and agent role contracts; native adapters for Codex CLI (hooks) and OpenCode (plugin) beside Claude Code; Gemini CLI guidance and skills only (advisory); published to PyPI |
+
+<details>
+<summary>Phase 1 and 2 notes: what those phases left out</summary>
 
 ### Phase 1: 0.2.0-alpha.2, "first approved plan in 10 minutes" (shipped)
 Built as intent `.aiops/0003-guided-setup/`: guided `sdlc setup` with profiles, preview and one confirmation; the
@@ -60,85 +57,82 @@ a gate (only `G-ENV-03` and `G-BASH-07` are allowable); `/zouj-ai-sdlc:configure
 install-state rows in `doctor`. The guard gaps found on the way were closed by intent `.aiops/0005-guard-gaps/`
 (0.2.0-beta.1); the rest is intent 0006.
 
-### Next: adoption (approved by zoujagger on 2026-11-10)
-From a check against the playbook and a first-run review. Each engine or hook change is its own intent; 0006 stays the
-guard-gap backlog.
-- **Release hygiene.** Every version the README pins has a pushed tag, and CI checks it.
-- **0007, first run in five minutes** (built as intent `.aiops/0007-first-run/`, 0.2.0-beta.1).
-  - A repo's first profile is set by the typed `/zouj-ai-sdlc:setup <profile>` (`solo|team` since 0.5.0), like an approval; in a fresh
-    repo it writes the core scaffold too, so `solo` needs no terminal
-    ([ADR 0003](adr/0003-first-profile-by-typed-setup-command.md)).
-  - `sdlc where` prints the terminal command.
-  - Setup writes a core scaffold, and the rest is opt-in (`--with review,maintain,deploy,governance,issues`).
-  - Auto mode is documented for state 4.
-  - A behavioural eval, `profile-by-setup-command`.
-- **0008, macOS.** No GNU-only `realpath -m` in the hooks, and a CI matrix of ubuntu and macos (item 11 below, pulled
-  forward).
-- **One-pass approval for small changes** (`/fix` and `risk: low`). One phrase opens every pending gate whose
-  artifact validates, still as three single-file approval commits. Who decides, and what CI audits, don't change.
+</details>
+
+<details>
+<summary>Historical comparison: ECC patterns (2026-11)</summary>
+
+The comparison that shaped Phases 1 to 3, written before 0.2.0. The right column describes the plugin **as it was
+then**; most of those gaps are closed (see the table above).
+
+| ECC pattern | What it looks like | zouj-ai-sdlc today |
+|---|---|---|
+| **One pinned, guided setup command** | `npx ecc-universal@2.2.3 setup` checks prerequisites, inventories existing installs and plugin scopes, previews every change, asks once to confirm, and is **rerunnable** to update, change scope or change the hook profile. Supports `--dry-run` and `--yes` for CI | Two `/plugin` commands, then `/zouj-ai-sdlc:init` per repo, then manual signing setup (6 commands, 3 files) |
+| **Native plugin path, documented as an equal option** | `/plugin marketplace add …` + `/plugin install ecc@ecc`, plus a **declarative `settings.json` snippet** (`extraKnownMarketplaces` + `enabledPlugins`) | Native path only; no declarative snippet. Teammates must each install by hand |
+| **Install profiles and explicit hook consent** | `--profile minimal\|core\|full`, `--no-hooks` / `--enable-hooks`; the installer stops before writing hooks without an explicit choice | All or nothing: init turns every gate on. Only `SDLC_HOOK_PROFILE=spike` exists |
+| **Lifecycle commands** | `list-installed`, `doctor`, `repair`, `uninstall --dry-run`, backed by **install-state** that records only the files ECC owns | `sdlc doctor` only. No upgrade, repair or uninstall, and init skips existing files without saying what changed |
+| **Per-rule runtime controls** | `ECC_HOOK_PROFILE`, `ECC_DISABLED_HOOKS="pre:bash:…"` with stable hook ids | Blocks have no ids and can't be disabled one at a time (the source of the false-positive frustration) |
+| **"Start using" table by task** | "Building a feature → /ecc:plan …", "Fixing a bug → …" | The README explains the state machine, but there's no task-first entry point |
+| **Support surfaces** | TROUBLESHOOTING.md, COMMANDS-QUICK-REF.md, issue templates (`install-problem.yml`, `quick-feedback.yml`), `ecc feedback`, "never uploads diagnostics" | A threat model and architecture docs; no troubleshooting page, quick reference or issue templates |
+| **Beginner path per OS** | A Windows walkthrough: check `node --version`, `git --version`, `claude --version`, then one command | Linux-only assumptions (`/usr/bin/git`, `realpath -m`), no prerequisite check |
+| **Trust signals** | "Official sources only" warning, a short plugin id `ecc@ecc`, pinned versions in every command, rich marketplace metadata (version, category, tags, homepage) | Long namespace (`/zouj-ai-sdlc:intent`), sparse marketplace entry, no icon |
+| **In-plugin reconfiguration** | `/ecc:configure-ecc` runs the same safe flow from inside Claude | None |
+
+**Don't copy:**
+- ECC's breadth (7 harnesses, 300+ skills, sponsor banners, a very long README).
+- An npm dependency. The engine stays stdlib-only Python (the user's standing rule: keep dependencies).
+- ECC's "no-hooks / minimal" install. For us, hooks *are* the workflow. A profile without them would leave the
+  playbook.
+
+</details>
+
+## Next horizons
+
+### 0.7.x — Stabilization, distribution & minimal auditability
+- **Packaging.** Exclude `.pyc` and `__pycache__` from the wheel and sdist (`exclude-package-data` or
+  `global-exclude *.pyc`), so a test run before a build can't leak them.
+- **`sdlc --version`.** Print the installed version (today: `importlib.metadata.version('zouj-ai-sdlc')`).
+- **PyPI Trusted Publishing.** Publish from CI on a release tag with an OIDC trusted publisher, not a token.
+- **Install smoke test.** In CI, install the built wheel in a clean environment and run `sdlc --help` and
+  `sdlc setup --dry-run` with no checkout.
+- **Codex parity audit.** Re-check the Codex CLI adapter against Codex's current hook payloads and tools, and the
+  corpus differences it lists.
+- **Contributor docs.** How to add a rule, an adapter or a canonical skill, and how to cut a release.
+- **A minimal decision audit log.** An additive `AuditSink` that appends each decision to `.git/aiops-audit.jsonl`,
+  outside the work tree, with no change to what is decided; a lightweight read-only way to inspect it (a proposed
+  `audit` subcommand, or a `--json` flag on `status`).
+
+### 0.8.0 — Next minor
+- **Remove the deprecated hook aliases** (`pre-edit`, `pre-bash`, `prompt`, `session-start`, `post-edit`) and the
+  retired `legacy-approvals` notice, as announced in 0.7.0.
 - **Evals in CI.** Weekly and on changes to skills, agents, hooks and CLAUDE.md; about 20 cases; an opt-in eval
   workflow for consumers.
-- **Docs.** A shorter README with a walkthrough, the [adoption ladder](adoption.md), a managed-settings example that
-  keeps this plugin's hooks on, a nit cap in REVIEW.md, and a listing in Anthropic's plugin directory.
+- **One-pass approval for small changes** (`/fix` and `risk: low`). One phrase opens every pending gate whose
+  artifact validates, still as single-file approval commits. Who decides, and what CI audits, don't change.
+- **A shorter identity.** A short alias plugin id or command namespace (for example `/sdlc:intent`) and a naming note
+  listing the repo, plugin id and package name; fuller marketplace metadata (version, category `workflow`, tags,
+  homepage) and an icon.
+- **SDLC metrics and observability**, if needed: built on the audit log (gate lead times, blocks by rule id).
 
-### Next: adoption, part 2 (agreed with zoujagger on 2026-11-18)
-- **README funnel** (docs only, shipped in 0.2.0-beta.2). The README covers the problem, a demo, a
-  2-command install, the workflow and how it differs from prompt-only workflows. The details moved to
-  [install](install.md), [approver setup](approver-setup.md), [enforcement](enforcement.md) and
-  [lifecycle](lifecycle.md). The demo GIF is recorded by a human from [docs/demo/demo.tape](demo/demo.tape).
-- **Stack auto-detection** (built as intent `.aiops/0009-stack-detection/`, 0.2.0-beta.2). Setup detects the stack at the repo top and wires the Makefile contract
-  from the repo's own scripts:
-  - Java/Spring Boot (Maven or Gradle, wrapper first);
-  - Node, React and Angular (package.json scripts, the package manager from the lockfile);
-  - Python and Go (the existing presets).
+### Demand-driven / 1.0
+- **More harnesses, only on real user demand.** Gemini CLI has guidance and skills only today; a native adapter
+  needs its own `HarnessAdapter` that maps its events to the same `ToolCall` model and declares its real enforcement
+  mode. Give each harness one guided path and never stack install methods.
 
-  Only a `sdlc setup` or `sdlc init` the human runs wires it. Run by the agent, or as the typed
-  `/zouj-ai-sdlc:setup <profile>`, they list the commands and the human's terminal command, so nothing from the repo
-  runs before the human has read it. Detection reads files only and runs nothing, and a Makefile the human has
-  edited is never changed.
+<details>
+<summary>Carried over from earlier phases, not yet scheduled</summary>
 
-### Harness and distribution sequence (agreed with zoujagger on 2026-12-16)
-The governance core has one deterministic `ToolCall` → `Decision` port. Harness adapters translate client events and
-responses around it; personas in `agents/` and provider/runtime adapters remain separate concerns. Work is split into
-three sequential intents so the contract and adapter boundary are settled before installation surfaces expand:
-- **0031, HarnessAdapter contract and multi-agent readiness.** Define the structural `HarnessAdapter` contract,
-  declare per-event enforcement capabilities, and preserve the `AgentAdapter` compatibility alias. Claude Code is
-  the only implemented harness today; other clients must not be described as blocking unless their native event
-  lifecycle proves it.
-- **0032, CLI surface cleanup and standalone distribution.** Rationalize the CLI surface and prepare standalone
-  distribution after the harness contract is established.
-- **0033, canonical `AGENTS.md` and `bind`/`unbind`.** Define and manage the canonical project-level agent guidance
-  after the CLI/distribution work.
+- **Cross-platform.** macOS (Apple's python3 stub, bash 3.2, BSD `realpath`) and a CI matrix of ubuntu and macos;
+  Windows through a WSL walkthrough with prerequisite checks.
+- **Docs and reach.** A listing in Anthropic's plugin directory; a nit cap in REVIEW.md.
+- **From Phases 1 and 2.** An install-scope choice, a confirmation inside `init`, and install-state rows in `doctor`.
 
-These sequence items do not implement additional harnesses. The later adapter candidates remain:
-- ~~**A second forge: GitLab CI.**~~ Done in 0.5.1 ([ADR 0007](adr/0007-gitlab-approvals.md)):
-  `GitLabForge`, a second `ForgeAdapter`, reads merge request approvals on GitLab.com and self-managed GitLab, `forges.select` picks the forge,
-  and the opt-in `gitlab` part ships the pipeline. The contract kept its signatures; GitLab's approval head is
-  derived from the merge request's versions.
-- **More harnesses: Gemini CLI, Codex CLI and OpenCode.** Each needs a `HarnessAdapter` that maps events to the same
-  `ToolCall` model and declares its real enforcement mode. Implement only after user demand and the Phase 4 review;
-  Codex's project guidance is handled by intent 0033.
-- **A decision audit log.** An `AuditSink` that appends each decision to `.git/aiops-audit.jsonl`, outside the work
-  tree, with no change to what is decided.
+</details>
 
-### Phase 3: beta, reach
-10. **Pinned distribution without npm.**
-    - Publish `zouj-ai-sdlc` to PyPI, so `uvx zouj-ai-sdlc@0.2.0b1 setup` or `pipx run …` works.
-    - Keep the native `/plugin` path as an equal option.
-    - Add an "official sources only" note.
-11. **Cross-platform.**
-    - macOS: Apple's python3 stub, bash 3.2, BSD `realpath`.
-    - Windows: a WSL walkthrough with prerequisite checks.
-    - A CI matrix of ubuntu and macos.
-12. **A shorter identity.** Add a short alias plugin id or command namespace (for example `/sdlc:intent`) and a
-    naming note listing the repo, plugin id and package name, as ECC does. Fill in the marketplace metadata
-    (version, category `workflow`, tags, homepage) and add an icon.
+<details>
+<summary>How each phase is verified</summary>
 
-### Phase 4: 1.0, optional
-13. **Other harnesses**, only if users ask (Codex via `AGENTS.md`). ECC's lesson: give each harness one guided path
-    and never stack install methods.
-
-## Verification (per phase)
+### Verification (per phase)
 - **Playbook conformance, in every phase:** a new `tests/test_playbook.py` runs for each profile × scope (`solo`,
   `team`; two since 0.5.0) and checks that:
   - a fresh repo walks states 1 → 6 only through the human phrases
@@ -157,3 +151,5 @@ These sequence items do not implement additional harnesses. The later adapter ca
   - Tests in `tests/test_cli.py` follow the `Init::test_scaffold_pins_and_protects` pattern.
 - **Phase 3:** the CI matrix is green on ubuntu and macos, and `uvx zouj-ai-sdlc@<pin> setup --dry-run` works from
   a machine with no clone.
+
+</details>
