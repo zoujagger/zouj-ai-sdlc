@@ -279,7 +279,8 @@ class PackageBuild(unittest.TestCase):
             source = ROOT / name
             if source.is_file():
                 shutil.copy2(source, destination / name)
-        shutil.copytree(ROOT / "lib", destination / "lib")
+        # 0042 S1: the working tree's bytecode (make check, test runs) never reaches the clean builds
+        shutil.copytree(ROOT / "lib", destination / "lib", ignore=shutil.ignore_patterns("__pycache__", "*.py[cod]"))
         (destination / "scripts").mkdir()
         shutil.copy2(ROOT / "scripts" / "build-package.py", destination / "scripts" / "build-package.py")
 
@@ -347,6 +348,34 @@ class PackageBuild(unittest.TestCase):
                     names = {"/".join(Path(member.name).parts[1:]) for member in archive.getmembers()}
                 expected = {"lib/" + name for name in required}
             self.assertTrue(expected.issubset(names), f"{artifact.name} misses {expected - names}")
+
+    @staticmethod
+    def _members(artifact):
+        """The archive's file paths: the wheel's as written, the sdist's without its top `name-version/` folder."""
+        import tarfile
+        import zipfile
+
+        if artifact.name.endswith(".whl"):
+            with zipfile.ZipFile(artifact) as archive:
+                return {name for name in archive.namelist() if not name.endswith("/")}
+        with tarfile.open(artifact, "r:gz") as archive:
+            return {"/".join(Path(m.name).parts[1:]) for m in archive.getmembers() if not m.isdir()}
+
+    def test_archives_ship_every_tracked_file(self):
+        """0042 S1 (AC-3): every tracked file under lib/sdlc_engine/ ships in both archives, so no exclusion pattern
+        drops a real file."""
+        listed = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z", "lib/sdlc_engine"], capture_output=True)
+        if listed.returncode:
+            self.skipTest("not a git checkout")
+        tracked = {p for p in listed.stdout.decode().split("\0") if p}
+        self.assertGreater(len(tracked), 100)
+        artifacts, _hashes = self._build_twice()
+        for artifact in artifacts:
+            members = self._members(artifact)
+            wheel = artifact.name.endswith(".whl")
+            expected = {p[len("lib/"):] if wheel else p for p in tracked}
+            with self.subTest(artifact.name):
+                self.assertEqual(sorted(expected - members), [])
 
     def test_clean_installs_run_without_checkout(self):
         artifacts, _hashes = self._build_twice()

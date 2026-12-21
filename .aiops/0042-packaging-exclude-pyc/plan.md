@@ -32,7 +32,7 @@ green evidence for S2 to S4 is run with a throwaway virtual environment outside 
 repo; CI runs the same tests with the same pin.
 
 ## Steps
-- [ ] **S1**: Pin the shipped file list and make the clean builds ignore local bytecode
+- [x] **S1**: Pin the shipped file list and make the clean builds ignore local bytecode
   - Files: `tests/test_packaging.py` (modify: `_copy_source` gains
     `shutil.ignore_patterns("__pycache__", "*.py[cod]")` for `lib/`; new
     `PackageBuild.test_archives_ship_every_tracked_file`)
