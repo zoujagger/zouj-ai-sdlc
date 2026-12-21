@@ -391,6 +391,26 @@ class PackageBuild(unittest.TestCase):
         wheel = next(a for a in self._build_planted() if a.name.endswith(".whl"))
         self.assertEqual(self._bytecode(self._members(wheel)), [])
 
+    def test_sdist_has_no_bytecode(self):
+        """0042 S3 (AC-1): the sdist built from a tree with planted bytecode carries none of it, in its members or in
+        the egg-info SOURCES.txt that lists them."""
+        import tarfile
+
+        sdist = next(a for a in self._build_planted() if a.name.endswith(".tar.gz"))
+        members = self._members(sdist)
+        self.assertEqual(self._bytecode(members), [])
+        sources = next(m for m in members if m.endswith(".egg-info/SOURCES.txt"))
+        with tarfile.open(sdist, "r:gz") as archive:
+            top = archive.getmembers()[0].name.split("/")[0]
+            listed = archive.extractfile(f"{top}/{sources}").read().decode().splitlines()
+        self.assertEqual(self._bytecode(listed), [])
+
+    def test_planted_build_equals_clean_build(self):
+        """0042 S3 (AC-2): planted bytecode changes neither archive: each is byte-identical to the clean build's."""
+        _artifacts, hashes = self._build_twice()
+        planted = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in self._build_planted()}
+        self.assertEqual(planted, hashes[0])
+
     @staticmethod
     def _members(artifact):
         """The archive's file paths: the wheel's as written, the sdist's without its top `name-version/` folder."""

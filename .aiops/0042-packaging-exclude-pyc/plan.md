@@ -50,7 +50,7 @@ repo; CI runs the same tests with the same pin.
     `PackageBuild.test_wheel_has_no_bytecode`)
   - Test first: `test_wheel_has_no_bytecode` → on `main` the planted wheel lists both planted files.
   - Covers: AC-1
-- [ ] **S3**: Leave bytecode out of the sdist, and prove both archives equal a clean build
+- [x] **S3**: Leave bytecode out of the sdist, and prove both archives equal a clean build
   - Files: `MANIFEST.in` (modify: after the two `recursive-include` lines, `global-exclude *.py[cod]` and
     `global-exclude __pycache__/*`, or `prune` lines, whichever empties both forms); `tests/test_packaging.py` (new
     `PackageBuild.test_sdist_has_no_bytecode`, which also reads the sdist's `SOURCES.txt`, and
