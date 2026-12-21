@@ -29,7 +29,7 @@ unreadable version on stderr and returns 1. Then the usage line, then the docs. 
 (`build==1.5.1`, CI's pin), as in 0042; the full `make check` runs with `PY=` that interpreter.
 
 ## Steps
-- [ ] **S1**: Print the version for `--version` and `-V` as the first argument
+- [x] **S1**: Print the version for `--version` and `-V` as the first argument
   - Files: `lib/sdlc_engine/cli.py` (modify: `main`, plus a small `_print_version()` helper);
     `tests/test_cli.py` (modify: new `CliSurface.test_version_flag`, `CliSurface.test_version_unreadable` and
     `CliSurface.test_version_outside_a_repo`); `tests/test_packaging.py` (modify: new

@@ -459,6 +459,20 @@ class PackageBuild(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertIn(expected, result.stdout)
 
+    def test_installed_console_script_prints_the_version(self):
+        """0043 S1 (AC-3): the wheel's `sdlc` console script, installed into a clean environment, prints the same
+        version line as the clone's bin/sdlc."""
+        clone = subprocess.run([sys.executable, str(ROOT / "bin" / "sdlc"), "--version"], capture_output=True, text=True)
+        self.assertEqual(clone.returncode, 0, clone.stdout + clone.stderr)
+        self.assertRegex(clone.stdout, r"\Azouj-ai-sdlc \d+\.\d+\.\d+\S*\n\Z")
+        with tempfile.TemporaryDirectory() as tmp:
+            python = self._installed_wheel(Path(tmp))  # the venv's python; the console script sits beside it
+            executable = python.parent / ("sdlc.exe" if os.name == "nt" else "sdlc")
+            for flag in ("--version", "-V"):
+                with self.subTest(flag=flag):
+                    result = subprocess.run([str(executable), flag], cwd=tmp, capture_output=True, text=True)
+                    self.assertEqual((result.returncode, result.stdout, result.stderr), (0, clone.stdout, ""))
+
     def _installed_wheel(self, root):
         artifacts, _hashes = self._build_twice()
         wheel = next(path for path in artifacts if path.suffix == ".whl")
