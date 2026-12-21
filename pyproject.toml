@@ -52,3 +52,8 @@ namespaces = false
 
 [tool.setuptools.package-data]
 sdlc_engine = ["resources/**/*", "resources/**/.*", "resources/**/.*/**/*"]
+
+# 0042: bytecode that make check or a test run leaves under resources/ never ships (setuptools matches with fnmatch,
+# so `*` crosses directories)
+[tool.setuptools.exclude-package-data]
+sdlc_engine = ["*.pyc", "*.pyo", "*.pyd", "*/__pycache__/*"]

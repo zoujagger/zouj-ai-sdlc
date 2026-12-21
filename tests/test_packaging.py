@@ -279,7 +279,8 @@ class PackageBuild(unittest.TestCase):
             source = ROOT / name
             if source.is_file():
                 shutil.copy2(source, destination / name)
-        shutil.copytree(ROOT / "lib", destination / "lib")
+        # 0042 S1: the working tree's bytecode (make check, test runs) never reaches the clean builds
+        shutil.copytree(ROOT / "lib", destination / "lib", ignore=shutil.ignore_patterns("__pycache__", "*.py[cod]"))
         (destination / "scripts").mkdir()
         shutil.copy2(ROOT / "scripts" / "build-package.py", destination / "scripts" / "build-package.py")
 
@@ -347,6 +348,95 @@ class PackageBuild(unittest.TestCase):
                     names = {"/".join(Path(member.name).parts[1:]) for member in archive.getmembers()}
                 expected = {"lib/" + name for name in required}
             self.assertTrue(expected.issubset(names), f"{artifact.name} misses {expected - names}")
+
+    _planted = None
+    PLANTED = (
+        "lib/sdlc_engine/resources/templates/scaffold/scripts/__pycache__/x.cpython-312.pyc",
+        "lib/sdlc_engine/resources/defaults/stray.pyc",
+    )
+
+    @classmethod
+    def _build_planted(cls):
+        """0042 S2: one build of a source copy with bytecode planted under resources/, as `make check` leaves it."""
+        if cls._planted is not None:
+            return cls._planted
+        source, output = cls._work / "source-planted", cls._work / "dist-planted"
+        cls._copy_source(source)
+        for rel in cls.PLANTED:
+            (source / rel).parent.mkdir(parents=True, exist_ok=True)
+            (source / rel).write_bytes(b"\xcb\r\r\n\x00\x00\x00\x00bytecode")
+        for path in sorted(source.rglob("*"), reverse=True) + [source]:
+            os.utime(path, (1700000000, 1700000000))
+        if output.exists():
+            shutil.rmtree(output)
+        output.mkdir()
+        env = dict(os.environ, SOURCE_DATE_EPOCH="1700000000", PYTHONHASHSEED="0", TZ="UTC")
+        result = subprocess.run(
+            [sys.executable, str(source / "scripts" / "build-package.py"), "--sdist", "--wheel", "--outdir", str(output), str(source)],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode:
+            raise AssertionError(f"isolated package build failed:\n{result.stdout}\n{result.stderr}")
+        cls._planted = sorted(output.iterdir())
+        return cls._planted
+
+    @staticmethod
+    def _bytecode(names):
+        return sorted(n for n in names if n.endswith((".pyc", ".pyo", ".pyd")) or "__pycache__" in n.split("/"))
+
+    def test_wheel_has_no_bytecode(self):
+        """0042 S2 (AC-1): the wheel built from a tree with planted bytecode carries none of it."""
+        wheel = next(a for a in self._build_planted() if a.name.endswith(".whl"))
+        self.assertEqual(self._bytecode(self._members(wheel)), [])
+
+    def test_sdist_has_no_bytecode(self):
+        """0042 S3 (AC-1): the sdist built from a tree with planted bytecode carries none of it, in its members or in
+        the egg-info SOURCES.txt that lists them."""
+        import tarfile
+
+        sdist = next(a for a in self._build_planted() if a.name.endswith(".tar.gz"))
+        members = self._members(sdist)
+        self.assertEqual(self._bytecode(members), [])
+        sources = next(m for m in members if m.endswith(".egg-info/SOURCES.txt"))
+        with tarfile.open(sdist, "r:gz") as archive:
+            top = archive.getmembers()[0].name.split("/")[0]
+            listed = archive.extractfile(f"{top}/{sources}").read().decode().splitlines()
+        self.assertEqual(self._bytecode(listed), [])
+
+    def test_planted_build_equals_clean_build(self):
+        """0042 S3 (AC-2): planted bytecode changes neither archive: each is byte-identical to the clean build's."""
+        _artifacts, hashes = self._build_twice()
+        planted = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in self._build_planted()}
+        self.assertEqual(planted, hashes[0])
+
+    @staticmethod
+    def _members(artifact):
+        """The archive's file paths: the wheel's as written, the sdist's without its top `name-version/` folder."""
+        import tarfile
+        import zipfile
+
+        if artifact.name.endswith(".whl"):
+            with zipfile.ZipFile(artifact) as archive:
+                return {name for name in archive.namelist() if not name.endswith("/")}
+        with tarfile.open(artifact, "r:gz") as archive:
+            return {"/".join(Path(m.name).parts[1:]) for m in archive.getmembers() if not m.isdir()}
+
+    def test_archives_ship_every_tracked_file(self):
+        """0042 S1 (AC-3): every tracked file under lib/sdlc_engine/ ships in both archives, so no exclusion pattern
+        drops a real file."""
+        listed = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z", "lib/sdlc_engine"], capture_output=True)
+        self.assertEqual(listed.returncode, 0, listed.stderr)  # the suite runs in a checkout (no host skip: test_core)
+        tracked = {p for p in listed.stdout.decode().split("\0") if p}
+        self.assertGreater(len(tracked), 100)
+        artifacts, _hashes = self._build_twice()
+        for artifact in artifacts:
+            members = self._members(artifact)
+            wheel = artifact.name.endswith(".whl")
+            expected = {p[len("lib/"):] if wheel else p for p in tracked}
+            with self.subTest(artifact.name):
+                self.assertEqual(sorted(expected - members), [])
 
     def test_clean_installs_run_without_checkout(self):
         artifacts, _hashes = self._build_twice()
