@@ -1,90 +1,14 @@
 # Architecture
 
-```
-Claude Code session
- ├─ SessionStart ─────────▶ sdlc hook session-start  → state card + skills/using-zouj-ai-sdlc body
- ├─ UserPromptSubmit ─────▶ sdlc hook prompt         → "Plan Approved NNNN" ⇒ approvals.approve() ⇒ commit
- │                                                     "/zouj-ai-sdlc:setup <p>" ⇒ setup.set_first_profile() ⇒ commit
- ├─ PreToolUse Bash ──────▶ guard-bash.sh* · guard-deploy.sh* · sdlc hook pre-bash   (exit 2 = block)
- ├─ PreToolUse mcp__.*deploy.* ▶ guard-deploy.sh*
- ├─ PreToolUse Edit|Write ▶ guard-files.sh* · guard-tests.sh* · sdlc hook pre-edit
- ├─ PreToolUse Read|Grep|Glob ▶ guard-read.sh*
- ├─ PostToolUse Edit|Write▶ sdlc hook post-edit (schema) · post-edit-format.sh* (make format/lint)
- └─ Stop ─────────────────▶ stop-verify.sh* (make check; releases the /fix test lock)
+`zouj-ai-sdlc` is a local-first, deterministic, fail-closed governance layer for AI coding agents: hooks in Claude
+Code, Codex CLI and OpenCode, and a standalone CLI, feed one stdlib-only core that decides every gated call.
+All state lives in local Git (`.aiops/NNNN-slug/*.md` and the approval commits), with zero cloud and zero daemon.
 
-Codex session (0039: `sdlc bind codex` in a repo with .aiops/; a trusted project, the hooks reviewed in /hooks)
- ├─ PreToolUse shell · apply_patch · mcp__ ▶ .codex/sdlc-hook.sh† pre-tool-use → adapters/codex.py → the chains above
- ├─ UserPromptSubmit ─────▶ .codex/sdlc-hook.sh† user-prompt-submit → "Plan Approved NNNN" ⇒ approvals.approve()
- └─ Stop ─────────────────▶ .codex/sdlc-hook.sh† stop → stop-verify (make check)
-
-OpenCode session (0040: `sdlc bind opencode` in a repo with .aiops/; OpenCode v2.6.6 loads .opencode/plugins/)
- ├─ tool.execute.before ──▶ .opencode/plugins/sdlc-zouj.ts‡ → .opencode/sdlc-hook.sh‡ tool → adapters/opencode.py
- │                            → the chains above (a thrown error refuses the call)
- └─ experimental.idle ────▶ .opencode/sdlc-hook.sh‡ idle → stop-verify (make check), a warning in OpenCode's log
-
-lib/sdlc_engine/
-  artifacts.py   front matter, sections, checkboxes, approval hash (stdlib only)
-  machine.py     project root, config, active intent, gate(), evaluate() → Status, lock()
-  schema.py      validate() against schemas/*.json + cross-artifact checks
-  approvals.py   approve(), close(), audit() (CI)
-  guards/        the gate guard (`sdlc hook pre-edit`, `pre-bash`), a package since 0028, its modules layered, each
-                 importing only the ones before it: bounds.py (deadlines, the watchdog, budgets, `_block`), paths.py
-                 (resolution, links, globs, protected and toolchain paths), git_ops.py (git commands, refs, pathspecs,
-                 plumbing, incoming changes), commands.py (find, tar, patch, ln, write and delete targets), human_only.py
-                 (G-GATE-06/07/08, G-ENV-02), edit.py (check_edit(), simulating Edit/Write/MultiEdit), bash.py
-                 (check_bash(), static write detection); __init__.py re-exports every name (map:
-                 tests/fixtures/guards-layout.json)
-  rules.py       the rule registry (defaults/rules, rules.md), `sdlc why`, exact-command allowances
-  lifecycle.py   install-state (schema 2 since 0035), adoption (defaults/scaffold-history.json), scaffold parts
-                 (defaults/scaffold-parts), list-installed/repair/upgrade/uninstall
-  projections.py the projection engine (0035, ADR 0008): v1 Markdown regions (through bindings.py), `sdlc-*` JSON keys
-                 spliced into the text, whole `sdlc-*` TOML tables by line, `sdlc-*` symlinks and files; each recorded
-                 in install-state's `projections` ledger, which `bind`, `unbind`, `upgrade` and `repair` act on
-  bindings.py    0033's v1 region parser and renderer (`bind_text`, `unbind_text`), the guidance targets
-  canonical.py   (0036, ADR 0009) loads and validates `canonical/skills/` and the `canonical/agents/` role contracts
-                 (`schemas/agent.json`), renders them through `canonical/harnesses/<harness>.json`: at development
-                 time into Claude Code's `skills/` and `agents/` (`scripts/canonical.py`, `make canonical`), and since
-                 0037 at run time for `sdlc bind`, from the package's `resources/canonical/` (`render_projection`);
-                 only projections.py imports it, never a hook
-  stacks.py      stack detection for the Makefile contract (reads top-level marker files only; runs nothing)
-  setup.py       guided setup: preflight, plan, profiles, human steps; set_first_profile() for the typed setup command
-  migrations.py  migrations upgrade lists (legacy-approvals: human-only)
-  cli.py         `sdlc` commands and the hook dispatcher
-  secret_scan.py the always-on secret-read scan (shell words, Grep/Glob roots and globs), bounded per glob (0023)
-  inner_loop.py  post-edit-format (make format, make lint) and stop-verify (make check, the /fix lock release): run
-                 by the adapter, outside core/ because they decide no tool call (0023)
-  core/          the harness-neutral governance core (0022, 0023): port.py core.decide(ToolCall) → Decision, the only
-                 entry point, a rule per (hook, action); model.py ToolCall, Decision; lists.py the pattern-list reader
-                 and bash-compatible matcher; paths.py real_path/lexical_path; rules/read.py (guard-read),
-                 rules/files.py (guard-files), rules/bash.py (guard-bash), rules/deploy.py (guard-deploy, a linear
-                 scanner), rules/tests.py (guard-tests), rules/common.py (what they share); contracts.py the port
-                 contracts (0028; ForgeAdapter and Review since 0029), imported by no hook
-  adapters/      one per execution harness: claude_code.py turns Claude Code hook JSON into a ToolCall and a
-                 Decision into its current exit 0/2 response; codex.py (0039) turns a Codex hook payload into the
-                 payloads Claude Code would send and runs the same chains, first block wins (shell and exec_command
-                 as Bash; each apply_patch operation as a Write or an `rm`, read by codex_patch.py; MCP through
-                 guard-deploy; the typed approval; stop-verify); opencode.py (0040) does the same for an OpenCode
-                 tool call (shell, edit, write, patch, read, grep, glob; any other name an MCP tool through
-                 guard-deploy; a fixed table allows or refuses OpenCode's own tools), with no approvals; other
-                 harnesses need their own adapter and declared enforcement capabilities
-  forges/        one per forge (0029): github.py GitHubForge, the ForgeAdapter the team audit reads reviews through
-                 (stdlib urllib, https only, bounded, fails closed); gitlab.py GitLabForge (0030), merge request
-                 approvals with each approval's head derived from the versions; `forges.select` picks one
-                 (AIOPS_FORGE, GITLAB_CI, GITHUB_ACTIONS); imported only by `sdlc validate --ci` under team
-
-* a thin fail-closed shell adapter, one of seven (the five guards, post-edit-format, stop-verify; no shared shell
-  file, no jq): it runs adapters/claude_code.py with /usr/bin/python3 -I and passes 0 or 2 through; anything else, no
-  python3 or a signal blocks (G-FAIL-04/05). post-edit-format and stop-verify test .aiops/ in shell first, so they
-  need no python3 in a repo without it.
-† the Codex launcher (0039), a POSIX sh file `bind codex` writes into the consumer repo: it runs
-  sdlc_engine.adapters.codex with /usr/bin/python3 -I (else python3), from $ZOUJ_SDLC_LIB or the installed package,
-  never the working tree's lib/, and passes 0 or 2 through; any other status or a signal blocks a guard call
-  (G-FAIL-04/05), while the prompt and stop hooks only warn.
-‡ the OpenCode plugin and launcher (0040), which `bind opencode` writes: the plugin is plain JavaScript with one
-  import (`node:child_process`) that spawns the launcher per call, with 25 s to answer, and refuses the call on any
-  outcome but exit 0 (an exit 2 passes the engine's `BLOCKED` text on; anything else is G-FAIL-04). The launcher is
-  the Codex one's twin, running sdlc_engine.adapters.opencode; `idle` never blocks.
-```
+**Contents:** [lifecycle](#the-sdlc-lifecycle) · [governance core](#the-governance-core-ports-and-adapters) ·
+[harnesses](#how-harnesses-connect) · [module map](#module-map-libsdlc_engine) ·
+[enforcement details](#enforcement-details) · [design choices](#design-choices) · [threat model](#threat-model) ·
+[known gaps](#known-gaps-intent-0006) · [approval isolation](#approval-isolation) ·
+[limits](#limits-and-decisions)
 
 ## The SDLC lifecycle
 The engine derives each state from the artifacts on every call ([state machine](state-machine.md)); a gate opens only
@@ -200,23 +124,100 @@ Code's markers and `OPENCODE=1`; Codex sets no marker ([threat model](#threat-mo
 - **One source of truth.** A rule decides on a normalized `ToolCall` (an action, its paths with their roles, the
   content, the roots, home and PATH directories), never on a harness payload: no module under `core/` reads
   `tool_input`, a `CLAUDE_*` variable or the environment (a test checks it). Supporting another coding agent means
-  another adapter, not another copy of the rules (intent 0024).
-- **The boundaries.** The Governance Core decides; a Harness Adapter translates execution-client events and its
+  another adapter, not another copy of the rules.
+- **Clear boundaries.** The Governance Core decides; a Harness Adapter translates execution-client events and its
   response protocol; personas and roles in `agents/` provide instructions; provider/runtime adapters select model
   backends or orchestration. These are separate concerns. `HarnessAdapter` applies to tool/guard evaluation in
   `adapters/`, for all three harnesses. The `cli.py` hook events (prompt, session-start, post-edit, stop, approval
   and setup) are a separate surface: Claude Code calls each of them; Codex's launcher calls the prompt and stop
   events; OpenCode's plugin calls only the stop check, and has no approval route.
-- **The contracts** (0028, renamed in 0031). `core/contracts.py` writes down, as `typing.Protocol` classes checked
-  structurally, what an implementation provides: `HarnessAdapter` (`HOOKS`, `CAPABILITIES`, `to_call`, `main`:
-  `adapters/claude_code.py` conforms), and the temporary `AgentAdapter` = `HarnessAdapter` compatibility alias,
-  `ForgeAdapter` (`trust`, `reviews`, `pulls_for`, with a `Review` tuple: what the CI audit reads under `team`, 0029;
-  `forges/github.py`'s `GitHubForge` and, since 0030, `forges/gitlab.py`'s `GitLabForge` conform, with stdlib
-  `urllib`, chosen by `forges.select` and imported only by `sdlc validate --ci` when a team audit needs a review) and `AuditSink` (`record(call, decision)`: no implementation yet). They add no behavior, and no hook imports
-  them (`typing` costs about 8 ms per process); `core.decide` stays the only entry point. The Claude adapter declares
-  capabilities per event (`blocking` for its native PreToolUse callbacks); future integrations must distinguish
-  native synchronous blocking from sandboxed execution and passive guidance. Missing/unknown capability data never
-  implies a block guarantee. The alias is temporary; removal needs a later approved intent.
+- **Typed contracts.** `core/contracts.py` writes down, as `typing.Protocol` classes checked structurally, what an
+  implementation provides: `HarnessAdapter` (`HOOKS`, `CAPABILITIES`, `to_call`, `main`: `adapters/claude_code.py`
+  conforms), the temporary `AgentAdapter` = `HarnessAdapter` compatibility alias, `ForgeAdapter` (`trust`,
+  `reviews`, `pulls_for`, with a `Review` tuple: what the CI audit reads under `team`; `forges/github.py`'s
+  `GitHubForge` and `forges/gitlab.py`'s `GitLabForge` conform, with stdlib `urllib`, chosen by `forges.select` and
+  imported only by `sdlc validate --ci` when a team audit needs a review) and `AuditSink` (`record(call, decision)`:
+  no implementation yet). They add no behavior, and no hook imports them (`typing` costs about 8 ms per process);
+  `core.decide` stays the only entry point. The Claude adapter declares capabilities per event (`blocking` for its
+  native PreToolUse callbacks); future integrations must distinguish native synchronous blocking from sandboxed
+  execution and passive guidance. Missing/unknown capability data never implies a block guarantee. The alias is
+  temporary; removal needs a later approved intent.
+
+## How harnesses connect
+Every guard call, whatever the harness, ends in the same chains: guard-bash, guard-deploy, guard-files, guard-tests
+and guard-read (`core.decide`), then the gate guard (`sdlc hook pre-bash` / `pre-edit`) where `.aiops/` exists.
+
+| Harness | Entry point | Adapter | Approval & stop hooks |
+|---|---|---|---|
+| **Claude Code** | The plugin's `hooks/hooks.json`. SessionStart → `sdlc hook session-start` (state card + the `skills/using-zouj-ai-sdlc` body). PreToolUse Bash → `guard-bash.sh` · `guard-deploy.sh` · `sdlc hook pre-bash`; `mcp__.*deploy.*` → `guard-deploy.sh`; Edit\|Write → `guard-files.sh` · `guard-tests.sh` · `sdlc hook pre-edit`; Read\|Grep\|Glob → `guard-read.sh`. PostToolUse Edit\|Write → `sdlc hook post-edit` (schema) · `post-edit-format.sh` (`make format`/`lint`) | `adapters/claude_code.py`, through seven thin shell adapters | UserPromptSubmit → `sdlc hook prompt`: "Plan Approved NNNN" ⇒ `approvals.approve()` ⇒ commit; `/zouj-ai-sdlc:setup <p>` ⇒ `setup.set_first_profile()` ⇒ commit. Stop → `stop-verify.sh` (`make check`; releases the `/fix` test lock) |
+| **Codex CLI** | `.codex/hooks.json`, written by `sdlc bind codex` in a repo with `.aiops/` (a trusted project, the hooks reviewed in `/hooks`). PreToolUse shell · `apply_patch` · `mcp__` → `.codex/sdlc-hook.sh pre-tool-use` | `adapters/codex.py` (with `codex_patch.py`), which runs the chains above | UserPromptSubmit → `sdlc-hook.sh user-prompt-submit`: "Plan Approved NNNN" ⇒ `approvals.approve()`. Stop → `sdlc-hook.sh stop` → stop-verify (`make check`). Both only warn on failure |
+| **OpenCode** | `.opencode/plugins/sdlc-zouj.ts`, written by `sdlc bind opencode` in a repo with `.aiops/` (OpenCode v2.6.6 loads `.opencode/plugins/`). `tool.execute.before` → `.opencode/sdlc-hook.sh tool` (a thrown error refuses the call) | `adapters/opencode.py`, which runs the chains above | No approval route. `experimental.idle` → `sdlc-hook.sh idle` → stop-verify (`make check`), a warning in OpenCode's log; `idle` never blocks |
+
+> **The fail-closed contract.** Each launcher runs its adapter with `/usr/bin/python3 -I` and passes only two
+> statuses through: exit `0` allows, exit `2` blocks. Any other status, no python3, or a signal blocks
+> (`G-FAIL-04`/`G-FAIL-05`).
+> - *Claude Code:* seven thin shell adapters (the five `guard-*.sh`, `post-edit-format.sh`, `stop-verify.sh`; no
+>   shared shell file, no jq) run `adapters/claude_code.py`. `post-edit-format` and `stop-verify` test `.aiops/` in
+>   shell first, so they need no python3 in a repo without it.
+> - *Codex:* `.codex/sdlc-hook.sh` is a POSIX sh file that runs `sdlc_engine.adapters.codex` with `/usr/bin/python3
+>   -I` (else `python3`), from `$ZOUJ_SDLC_LIB` or the installed package, never the working tree's `lib/`. Any other
+>   status or a signal blocks a guard call, while the prompt and stop hooks only warn.
+> - *OpenCode:* the plugin is plain JavaScript with one import (`node:child_process`) that spawns the launcher per
+>   call, with 25 s to answer, and refuses the call on any outcome but exit 0 (an exit 2 passes the engine's
+>   `BLOCKED` text on; anything else is `G-FAIL-04`). Its launcher is the Codex one's twin, running
+>   `sdlc_engine.adapters.opencode`.
+
+## Module map (`lib/sdlc_engine/`)
+
+<details>
+<summary>Every module and what it is responsible for</summary>
+
+| Layer | Module | Responsibility |
+|---|---|---|
+| Core | `core/port.py` | `core.decide(ToolCall) → Decision`, the only entry point; a rule per (hook, action) |
+| Core | `core/model.py` | `ToolCall`, `Decision` |
+| Core | `core/lists.py` | The pattern-list reader and bash-compatible matcher |
+| Core | `core/paths.py` | `real_path` / `lexical_path` |
+| Core | `core/rules/` | `rules/read.py` (guard-read), `rules/files.py` (guard-files), `rules/bash.py` (guard-bash), `rules/deploy.py` (guard-deploy, a linear scanner), `rules/tests.py` (guard-tests), `rules/common.py` (what they share) |
+| Core | `core/contracts.py` | The port contracts: `HarnessAdapter`, `AgentAdapter`, `ForgeAdapter`, `Review`, `AuditSink`; imported by no hook |
+| Core | `secret_scan.py` | The always-on secret-read scan (shell words, Grep/Glob roots and globs), bounded per glob |
+| Core | `inner_loop.py` | post-edit-format (`make format`, `make lint`) and stop-verify (`make check`, the `/fix` lock release): run by the adapter, outside `core/` because they decide no tool call |
+| Guards | `guards/` | The gate guard (`sdlc hook pre-edit`, `pre-bash`), its modules layered, each importing only the ones before it: `bounds.py` (deadlines, the watchdog, budgets, `_block`), `paths.py` (resolution, links, globs, protected and toolchain paths), `git_ops.py` (git commands, refs, pathspecs, plumbing, incoming changes), `commands.py` (find, tar, patch, ln, write and delete targets), `human_only.py` (G-GATE-06/07/08, G-ENV-02), `edit.py` (`check_edit()`, simulating Edit/Write/MultiEdit), `bash.py` (`check_bash()`, static write detection); `__init__.py` re-exports every name (map: `tests/fixtures/guards-layout.json`) |
+| Adapters | `adapters/claude_code.py` | Turns Claude Code hook JSON into a `ToolCall` and a `Decision` into its exit 0/2 response |
+| Adapters | `adapters/codex.py` | Turns a Codex hook payload into the payloads Claude Code would send and runs the same chains, first block wins: shell and `exec_command` as Bash; each `apply_patch` operation as a Write or an `rm`; MCP through guard-deploy; the typed approval; stop-verify |
+| Adapters | `adapters/codex_patch.py` | Reads `apply_patch` strictly; shared with OpenCode |
+| Adapters | `adapters/opencode.py` | The same for an OpenCode tool call (shell, edit, write, patch, read, grep, glob; any other name an MCP tool through guard-deploy; a fixed table allows or refuses OpenCode's own tools), with no approvals. Other harnesses need their own adapter and declared enforcement capabilities |
+| Forges | `forges/github.py` | `GitHubForge`, the `ForgeAdapter` the team audit reads reviews through (stdlib `urllib`, https only, bounded, fails closed) |
+| Forges | `forges/gitlab.py` | `GitLabForge`: merge request approvals, each approval's head derived from the versions |
+| Forges | `forges.select` | Picks one (`AIOPS_FORGE`, `GITLAB_CI`, `GITHUB_ACTIONS`); imported only by `sdlc validate --ci` under `team` |
+| State & CLI | `artifacts.py` | Front matter, sections, checkboxes, approval hash |
+| State & CLI | `machine.py` | Project root, config, active intent, `gate()`, `evaluate() → Status`, `lock()` |
+| State & CLI | `schema.py` | `validate()` against `schemas/*.json` + cross-artifact checks |
+| State & CLI | `approvals.py` | `approve()`, `close()`, `audit()` (CI) |
+| State & CLI | `rules.py` | The rule registry (`defaults/rules`, `rules.md`), `sdlc why`, exact-command allowances |
+| State & CLI | `setup.py` | Guided setup: preflight, plan, profiles, human steps; `set_first_profile()` for the typed setup command |
+| State & CLI | `migrations.py` | Migrations `upgrade` lists (`legacy-approvals`: human-only) |
+| State & CLI | `cli.py` | `sdlc` commands and the hook dispatcher |
+| Packaging | `lifecycle.py` | Install-state (schema 2), adoption (`defaults/scaffold-history.json`), scaffold parts (`defaults/scaffold-parts`), `list-installed`/`repair`/`upgrade`/`uninstall` |
+| Packaging | `projections.py` | The projection engine: v1 Markdown regions (through `bindings.py`), `sdlc-*` JSON keys spliced into the text, whole `sdlc-*` TOML tables by line, `sdlc-*` symlinks and files; each recorded in install-state's `projections` ledger, which `bind`, `unbind`, `upgrade` and `repair` act on |
+| Packaging | `bindings.py` | The v1 region parser and renderer (`bind_text`, `unbind_text`), the guidance targets |
+| Packaging | `canonical.py` | Loads and validates `canonical/skills/` and the `canonical/agents/` role contracts (`schemas/agent.json`); renders them through `canonical/harnesses/<harness>.json`: at development time into Claude Code's `skills/` and `agents/` (`scripts/canonical.py`, `make canonical`), and at run time for `sdlc bind`, from the package's `resources/canonical/` (`render_projection`); only `projections.py` imports it, never a hook |
+| Packaging | `stacks.py` | Stack detection for the Makefile contract (reads top-level marker files only; runs nothing) |
+
+</details>
+
+## Enforcement details
+- The Codex and OpenCode adapters add no rule: they turn each call into the payloads Claude Code would send and run
+  the same guards, refusing any payload, tool or patch they can't read.
+- Every layer fails closed: list or path failures, rule exceptions, bad hook JSON and unexpected exit statuses all
+  block (`G-FAIL-02` to `G-FAIL-06`).
+- Every call is bounded: size caps, per-glob and per-call deadlines, and a 10 s watchdog block (`G-FAIL-03`) before
+  the harness's hook timeout could let a call through.
+- A recorded corpus of 911 guard decisions replays through the adapters to show they decide the same.
+
+<details>
+<summary>Detailed enforcement notes</summary>
+
 - **The Codex adapter** (0039). `adapters/codex.py` conforms to `HarnessAdapter` and declares only `pre-tool-use`
   `blocking`. It adds no rule: each Codex call becomes the Claude Code payloads for the same change, judged by
   `claude_code.to_call` and `core.decide` (guard-bash, guard-deploy, guard-files, guard-tests) and by the gate guard
@@ -293,6 +294,8 @@ Code's markers and `OPENCODE=1`; Codex sets no marker ([threat model](#threat-mo
   calls, then guard-bash, guard-deploy and guard-tests: 911 in all), replays through the adapters with the same exit
   status, rule id and message, or a stricter one logged in the intent's plan (`CHANGELOG.md`).
 
+</details>
+
 ## Design choices
 - **Derived state, Markdown as the source of truth.** Humans read and edit the artifacts, machines validate them.
   Git versions both the artifacts and the approvals.
@@ -348,6 +351,13 @@ Code's markers and `OPENCODE=1`; Codex sets no marker ([threat model](#threat-mo
   a schedule or reads a secret. Install-state records the opt-in parts, and the lifecycle commands never add one.
 
 ## Threat model
+Each row names a threat, what the engine does about it, and what is left. The local guards deter the agent's
+bypasses; the CI audit, which reads the profile, roles and config from the base branch, and under
+`team` the role member's pull request review are what an approval finally rests on.
+
+<details>
+<summary>Full threat model details</summary>
+
 | Threat | Mitigation | Residual |
 |---|---|---|
 | The agent edits `status:`/`approved-*`/`id` | the pre-edit guard compares old and new front matter | a case variant of an artifact or intent folder (`.aiops/0001-x/PLAN.md`, `.aiops/0001-X/plan.md`), the same file on APFS or NTFS, is refused with G-ART-01 since 0026; on NTFS only, the Windows names round 2 left open still reach an artifact (trailing dots and spaces, `plan.md.`; 8.3 short names, `AIOPS~1`; NTFS streams, `plan.md::$DATA`; [Known gaps](#known-gaps-intent-0006)) |
@@ -384,6 +394,8 @@ Code's markers and `OPENCODE=1`; Codex sets no marker ([threat model](#threat-mo
 | A phrase typed into OpenCode, or the agent's `sdlc approve` there (0040) | no approval route: the adapter has no prompt hook, and `sdlc approve`, `close` and `unlock` refuse under `OPENCODE=1`, which OpenCode's shell tool sets | `OPENCODE=1` is a deterrent: a script the agent writes can unset it and approve under `solo`; under `team` the role member's review is the control |
 | Codex fails open where the engine can't see (0039) | the launcher maps every failure of a guard call to exit 2, the adapter blocks every payload, tool or patch it can't read, and every call ends within 25 s (at most 1,000 patch operations, the deadline read before each judgment and in each hunk seek; round 1, R1-5), well before Codex's 60 s hook timeout; the hook matcher names every tool the adapter judges | what Codex does with a hook that times out or crashes isn't documented in a form the fixtures can prove; `write_stdin` to a shell `exec_command` started runs commands no hook sees (Codex doesn't re-run PreToolUse for it; R1-6); Codex's own read tools (`read_file`, `grep_files`, `list_dir`, if a build offers them) and hosted tools (web search, image generation) are outside the matcher, so the secret-read guard never sees them (R1-10); a missing `/usr/bin/python3` falls back to the first `python3` on PATH, as the Claude plugin's guards do |
 
+</details>
+
 The local guards are a **deterrent**. The hard guarantee is the CI audit and, under `team`, the role member's pull
 request review it reads. Make `aiops-gates` a required status check (better: a required workflow), require CODEOWNERS
 review on `.aiops/`, `/.github/` and `/.claude/`, and keep a token that can approve pull requests out of the agent's
@@ -397,6 +409,43 @@ for a later intent. 0026 closed git plumbing, the commands that move HEAD (`swit
 `revert`, ref plumbing), case-insensitive names (ADR 0005) and the environment dumps by name; what they leave open is
 named in the entries below, the git routes for 0027 (stress-test decision 3), and what its review rounds 1 to 17 left
 in the "Git commands" entry and the entries below it.
+
+**At a glance.** One row per entry below, plus three design limits stated elsewhere in this document; the entries
+below hold every form, example and residual.
+
+| Gap | Scope | Impact / Mitigation |
+|---|---|---|
+| No approval marker under Codex | Codex CLI | `codex exec "Plan Approved 0001"`, or a script the agent writes that runs `sdlc approve`, makes a well-formed approval commit under `solo`. The `team` review is the control |
+| No approval route under OpenCode | OpenCode | Approvals only by `sdlc approve` in the human's terminal; `OPENCODE=1` is a deterrent a script can unset. The `team` review is the control |
+| `AuditSink` has no implementation | `core/contracts.py` | No audit log of decisions yet; the contract adds no behavior |
+| Git config keys and variables | gate guard, git | Keys and config files the guard doesn't read can carry refspecs or programs; CI audit reads config from the base branch |
+| Git commands | gate guard, git | `read-tree` then `commit`, user aliases, `update-ref -d`, `bisect` move trees or refs unjudged; CI audit |
+| Downloads with an unknown name | gate guard | The written path isn't known; CI audit |
+| File forms | gate guard, filesystems | `find -fprint`, `cpio`, `cp -s`, APFS/NTFS folding; guarded names are ASCII |
+| Shell forms | gate guard | A few parse forms skip or merge text; CI audit |
+| Subshells | gate guard | A subshell's `cd` and assignments are taken as persisting, so later targets can be judged in the wrong directory |
+| Environment dumps | guard-bash | Dumps through dynamic command words; some G-ENV-05 false positives |
+| A command or phrase typed into a session the agent starts | prompt hook | Under `solo` nothing bounds an approval phrase; the setup command is bounded to an unset repo; `team` review |
+| The guards' quadratic regexes | guard-bash, gate guard | Seconds of cost within the 65,536-byte cap; the watchdog blocks |
+| The shell scan's template and link handling | secret scan | A link to a secret directory read through the shell |
+| Two pattern matchers | gate guard | The gate path still matches through `machine.globs`; switching needs a corpus of its own |
+| stop-verify's loop guard matches raw text | stop-verify | Only lets through what a second stop already does |
+| Archive members and incoming git | gate guard | Unbounded in size, bounded in time by the watchdog |
+| Left open by 0026's review rounds 1–18 | gate guard, guard-bash | Parse forms, git routes and `/proc`/descriptor routes, most also on `main`; CI audit |
+| Left open by 0027 | gate guard | Extra readings cover the pinned forms only |
+| Left open by 0028 | tests | Test helpers only; no guard decision |
+| Left open by 0029 | G-GATE-08 | A review through `curl`, an interpreter or unparsed `gh` forms; keep a reviewing token out of the session |
+| Left open by 0030 | GitLab audit | Unparsed `glab` forms, environment-set CI variables, version-time heads; policy job and restricted variables |
+| Left open by 0035 | projection engine | Narrowing-only ledger quirks and a check-then-write race |
+| Left open by 0036 | canonical sources | Leftover directories and harness-specific wording |
+| Left open by 0037 | projections | Claude-specific prose in shared `.agents/`; user-only skills an agent may start there unguarded |
+| Left open by 0038 | contracts, install-state | Deny-list contract check; hand-written ledger entries; CODEOWNERS |
+| Left open by 0039 | Codex adapter | Shell `apply_patch`, `core.worktree`, nested repositories, `write_stdin`, read tools outside the matcher |
+| Left open by 0040 | OpenCode adapter | Refused loose edits and tools, unlisted config locations, link renames, no live OpenCode CLI in CI |
+
+<details>
+<summary>Detailed gap notes (by intent)</summary>
+
 - **Git config keys and variables** not yet known to the guard: `protocol.ext.allow`, `core.gitProxy`,
   `remote.*.uploadpack`, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT/KEY/VALUE` (refused on a git command while the
   gates are on since 0026 S27 when set by a `NAME=` word, unread in a repo without `.aiops/`), `GIT_SSH` program
@@ -878,6 +927,8 @@ in the "Git commands" entry and the entries below it.
   - A `projections` value that isn't an object is read as an empty ledger (schema 1's migration): the engine then
     forgets what it recorded, which only narrows what it may change (unrecorded content is refused), and the next
     write saves `{}`.
+
+</details>
 
 ## Approval isolation
 Since 0.5.0 nothing on the developer's machine signs an approval ([ADR 0006](adr/0006-two-profiles-and-forge-attested-approvals.md)).

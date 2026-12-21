@@ -19,6 +19,13 @@ terminal.
 | 5 Deploy: release | `/zouj-ai-sdlc:deploy` (staging), `/zouj-ai-sdlc:release` | handoff note, CHANGELOG | the production approver | guard-deploy, GitHub Environment |
 | 6 Maintain | `/zouj-ai-sdlc:triage`, `:incident`, `:postmortem`, `:retro`, `ops/bands.yaml` | diagnosis → a **new intent.md** | the service owner triages | read-only diagnosis |
 
+Without a harness, the standalone CLI (`pip install zouj-ai-sdlc`, or the pinned `uvx`/`pipx` forms in the
+[README](../README.md)) drives and inspects the same lifecycle: `sdlc new`, `sdlc validate`, `sdlc where`, and
+`sdlc approve` in your own terminal.
+
+`aiops-gates.yml` is the GitHub Actions audit; GitLab CI is supported too, through the opt-in `gitlab` part
+(`--with gitlab`, read by `forges/gitlab.py`, since 0.5.1).
+
 ## Principles kept from the playbook
 - Every stage commits an artifact the next stage reads, so git holds the full chain
   ([audit trail](governance.md#audit-trail)).
@@ -38,10 +45,10 @@ is stated.
   `/zouj-ai-sdlc:fix` locks the failing test the human approved.
 - **Small planned steps.** `plan.md` lists file-by-file `## Steps`, each one TDD cycle; changing the Steps re-closes
   the plan gate. Scope sizing keeps specs to 3-5 acceptance criteria ([below](#keeping-the-work-reviewable)).
-- **Continuous validation.** The post-edit hook validates every artifact against `schemas/`; when Claude stops with
-  uncommitted changes outside `.aiops/state/` (or a test lock active), the Stop hook runs `make check` and a failure
-  blocks the stop (`G-STOP-01`; skip conditions in [what is enforced](enforcement.md)); CI (`aiops-gates`) audits every
-  open gate.
+- **Continuous validation.** The post-edit hook validates every artifact against `schemas/`; when the agent session
+  stops with uncommitted changes outside `.aiops/state/` (or a test lock active), the stop hook runs `make check` and a
+  failure blocks the stop (`G-STOP-01`; skip conditions in [what is enforced](enforcement.md)); OpenCode's `idle` hook
+  runs the same check but only warns. CI (`aiops-gates`, or the GitLab job) audits every open gate.
 - **Fresh-context review.** `/zouj-ai-sdlc:review` runs the verifier, code-reviewer and security-reviewer in fresh
   contexts, given only the intent folder and the base branch. Nothing checks how a `review.md` was produced, so
   the human reviewing the pull request still decides.
@@ -67,13 +74,19 @@ without claiming all of it.
 - **The domain model (the opt-in `dsl` part, 0012-0013).** `sdlc setup --with dsl` adds `domain/README.md` and
   `scripts/validate-dsl.py`; `--with all` leaves it out. The part is active when install-state names `dsl` or a
   `domain/*.dsl.json` file exists; a repo's own `domain/` folder doesn't count. While it is active:
-  - `make check` runs `validate-dsl`, which validates the state machines, rule sets and workflows in
-    `domain/*.dsl.json` with the standard library alone;
-  - every draft spec needs `## Domain DSL` before the Data model and API contracts, naming the model files it changes
-    or saying `No domain changes` (`domain_dsl`);
-  - plan Step 1 and implementation update the model and get `make validate-dsl` green before application code;
-  - the review reports each transition or rule hardcoded in controllers, handlers or UI as a MEDIUM finding in
-    `## Domain model`, 3 points off Spec conformance.
+
+<details>
+<summary>Optional domain DSL rules (<code>--with dsl</code>)</summary>
+
+- `make check` runs `validate-dsl`, which validates the state machines, rule sets and workflows in
+  `domain/*.dsl.json` with the standard library alone;
+- every draft spec needs `## Domain DSL` before the Data model and API contracts, naming the model files it changes
+  or saying `No domain changes` (`domain_dsl`);
+- plan Step 1 and implementation update the model and get `make validate-dsl` green before application code;
+- the review reports each transition or rule hardcoded in controllers, handlers or UI as a MEDIUM finding in
+  `## Domain model`, 3 points off Spec conformance.
+
+</details>
 
 ## Who does what
 | Agent | State | Job |

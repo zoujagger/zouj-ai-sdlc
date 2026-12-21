@@ -46,15 +46,18 @@ With no active intent and `lock_when_idle: true` (the default), code is read-onl
 status: Approved
 approved-by: Jane Doe <jane@example.com>      # git config of the human's checkout
 approved-at: 2026-10-30T14:02:11Z
-approved-via: prompt                           # prompt (UserPromptSubmit) | cli (sdlc approve in a terminal)
+approved-via: prompt                           # prompt (the typed phrase: Claude Code, Codex CLI) | cli (sdlc approve
+                                               # in a terminal: any harness; OpenCode's only route)
 approved-sha256: 3f1c…                         # body hash at approval time
 ```
 The file is committed **alone** (unsigned since 0.5.0), as `chore(aiops): Plan Approved NNNN` with the trailer
 `AIOps-Approval: plan NNNN sha256=…`. `sdlc validate --ci --base <target>` traces each open gate to that commit.
-It fails if the commit is missing, touches other files, has a mismatched digest or is co-authored by Claude, under
-both profiles. Under `team` (the **target branch's** profile; `solo` stops there) an approval commit the PR brings in
-also needs an `APPROVED` pull request review by a login in the gate's role, `team.roles.<gate>` read from the target
-branch, at a head that contains it ([ADR 0006](adr/0006-two-profiles-and-forge-attested-approvals.md)).
+It fails if the commit is missing, touches other files, has a mismatched digest or carries a `Co-Authored-By:` trailer
+naming Claude (the only agent trailer the audit recognises), under both profiles. Under `team` (the **target
+branch's** profile; `solo` stops there) an approval commit the pull/merge request brings in also needs a pull/merge
+request approval by a login in the gate's role (an `APPROVED` review on GitHub, a merge request approval on GitLab
+through `GitLabForge`), `team.roles.<gate>` read from the target branch, at a head that contains it
+([ADR 0006](adr/0006-two-profiles-and-forge-attested-approvals.md)).
 A gate is open only if the front-matter `id` equals the folder id. Moving an approved artifact back to `Draft` is
 allowed: an agent can always close a gate, never open one.
 
