@@ -47,7 +47,7 @@ unreadable version on stderr and returns 1. Then the usage line, then the docs. 
     - `test_installed_console_script_prints_the_version`: the wheel installed into a clean venv, its `sdlc
       --version` output equals the clone's `bin/sdlc --version` (and `-V` too) → red on `main`.
   - Covers: AC-1, AC-2, AC-3
-- [ ] **S2**: List the flag in `sdlc --help`, keeping 23 public commands
+- [x] **S2**: List the flag in `sdlc --help`, keeping 23 public commands
   - Files: `lib/sdlc_engine/cli.py` (modify: `USAGE`, a `  --version, -V  …` line under `usage:`);
     `tests/test_cli.py` (modify: new `CliSurface.test_help_lists_the_version_flag`)
   - Test first: `--help` output contains `--version, -V`; `len(Docs.public_commands()) == 23` still; and

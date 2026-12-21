@@ -57,6 +57,7 @@ def human_only():
 
 
 USAGE = """usage: sdlc <command> [args]
+  --version, -V              print the engine version (zouj-ai-sdlc X.Y.Z)
 
 Lifecycle (any user or agent)
   status [id] [--json]       state card for an intent (default: active), or a table of all intents

@@ -145,6 +145,24 @@ class CliSurface(unittest.TestCase):
                         self.assertEqual((r.returncode, r.stdout, r.stderr), (0, f"zouj-ai-sdlc {self.VERSION}\n", ""))
                 self.assertEqual(sorted(p.relative_to(where) for p in where.rglob("*")), before)
 
+    def test_help_lists_the_version_flag(self):
+        """0043 S2 (AC-4): `--help` lists `--version, -V`, the public command count stays 23, and the flag after a
+        command isn't read as the version flag."""
+        import sys
+
+        from helpers import SDLC
+
+        code, out, _err = self._main(["--help"])
+        self.assertEqual(code, 0)
+        self.assertRegex(out, r"(?m)^  --version, -V +print the engine version")
+        self.assertEqual(len(Docs.public_commands()), 23)
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            (repo / ".aiops").mkdir()
+            r = subprocess.run([sys.executable, SDLC, "status", "--version"], cwd=repo, capture_output=True, text=True)
+            self.assertNotIn(f"zouj-ai-sdlc {self.VERSION}", r.stdout + r.stderr)
+
 
 class CliHooks(unittest.TestCase):
     def test_canonical_dispatch_and_legacy_aliases(self):
