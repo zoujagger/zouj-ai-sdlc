@@ -111,6 +111,28 @@ class ReleaseDocs(unittest.TestCase):
         for cleaning in (r"find\b[^`]*__pycache__", r"rm\s+-\S*r\S*[^`]*__pycache__", r"-name\s+['\"]?\*\.pyc"):
             self.assertIsNone(re.search(cleaning, section), cleaning)
 
+    def test_release_route_is_documented(self):
+        """0044 S5 (AC-5): CONTRIBUTING.md's "Building a release" gives the tag route through release.yml, the
+        one-time PyPI and GitHub setup, what a failed run means, and the twine fallback; the stale "not part of this
+        implementation" sentence is gone and the roadmap item names 0044."""
+        contributing = (ROOT / "CONTRIBUTING.md").read_text()
+        section = contributing.split("\n## Building a release\n", 1)[1].split("\n## ", 1)[0]
+        flat = " ".join(section.split())
+        for piece in (".github/workflows/release.yml", "vX.Y.Z", "`pypi`", "trusted publisher",
+                      "scripts/release.py check-version", "twine", "required reviewer", "id-token: write",
+                      "Nothing is published unless the `publish` job succeeded",
+                      "Re-running the `github-release` job is safe"):
+            self.assertIn(piece, flat, piece)
+        self.assertNotIn("PYPI_API_TOKEN", flat)
+        install = " ".join((ROOT / "docs" / "install.md").read_text().split())
+        self.assertNotIn("not part of this implementation", install)
+        self.assertIn("release.yml", install)
+        readme = " ".join((ROOT / "README.md").read_text().split())
+        self.assertIn("PyPI publication happens on a release tag, through Trusted Publishing", readme)
+        roadmap = (ROOT / "docs" / "roadmap.md").read_text()
+        item = next(line for line in roadmap.splitlines() if line.startswith("- **PyPI Trusted Publishing.**"))
+        self.assertIn("0044", item)
+
 
 class VersionFlagDocs(unittest.TestCase):
     def test_docs_name_the_version_flag(self):

@@ -134,7 +134,7 @@ jobs:
     --detach`): `scripts/release.py` copied in, `check-version v0.7.1` → 0, `check-version v0.7.2` → 1,
     `notes 0.7.1` → 0, and `make check` passes on a detached HEAD, as it will in Actions.
   - Covers: AC-1, AC-2, AC-3
-- [ ] **S5**: Document the release route
+- [x] **S5**: Document the release route
   - Files: `CONTRIBUTING.md` (modify: "Building a release"); `docs/install.md` (modify: line 25's sentence);
     `README.md` (modify: line 322's sentence); `docs/roadmap.md` (modify: the "PyPI Trusted Publishing" item marked
     shipped by 0044); `tests/test_docs.py` (modify: `ReleaseDocs.test_release_route_is_documented`)

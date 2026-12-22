@@ -23,7 +23,8 @@ pipx install zouj-ai-sdlc==X.Y.Z
 ```
 
 Both install frontends run the `sdlc` console entry point and need no source checkout. PyPI upload is a release-tag
-action; it is not part of this implementation. The public CLI commands retain their existing flags and exit codes.
+action: `.github/workflows/release.yml` publishes a `vX.Y.Z` tag through Trusted Publishing (see CONTRIBUTING.md).
+The public CLI commands retain their existing flags and exit codes.
 
 ### Bind repository guidance
 Run `sdlc bind <harness> [--dry-run]` to create or refresh guidance, or `sdlc unbind <harness>` to remove one

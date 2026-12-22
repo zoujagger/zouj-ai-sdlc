@@ -94,7 +94,8 @@ then**; most of those gaps are closed (see the table above).
   test run before a build can't leak them.
 - **`sdlc --version`.** Shipped by 0043 (0.7.1): `sdlc --version` and `-V` print `zouj-ai-sdlc X.Y.Z` from the packaged
   `plugin.json`, on every install route.
-- **PyPI Trusted Publishing.** Publish from CI on a release tag with an OIDC trusted publisher, not a token.
+- **PyPI Trusted Publishing.** Done by 0044, ships with the next release: a pushed `vX.Y.Z` tag publishes from
+  `.github/workflows/release.yml` through an OIDC trusted publisher (no token) and creates the GitHub Release.
 - **Install smoke test.** In CI, install the built wheel in a clean environment and run `sdlc --help` and
   `sdlc setup --dry-run` with no checkout.
 - **Codex parity audit.** Re-check the Codex CLI adapter against Codex's current hook payloads and tools, and the
