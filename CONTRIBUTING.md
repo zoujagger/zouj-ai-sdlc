@@ -36,9 +36,47 @@ Every skill and agent edit goes through `canonical/`, followed by `make canonica
   change `templates/scaffold/` or `templates/stacks/`, and at each release.
 
 ## Building a release
-Run `make check`, then build both archives with
+Releases are published from GitHub Actions by `.github/workflows/release.yml` (intent 0044), through PyPI Trusted
+Publishing (OIDC): no PyPI token exists, neither as a repository secret nor on your machine.
+
+1. Prepare the release on a `release/vX.Y.Z` branch (the version bump and the CHANGELOG section) and merge it into
+   `main`. Before tagging, `python3 scripts/release.py check-version vX.Y.Z` checks the tag against `pyproject.toml`
+   and both `plugin.json` copies, and `python3 scripts/release.py notes X.Y.Z --out notes.md` shows the release
+   notes.
+2. Tag the merged commit on `main` and push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`. Only a plain
+   `vX.Y.Z` tag can publish; any other `v*` tag fails the version check.
+3. The `verify` job checks the tag (plain `vX.Y.Z`, equal to the three versions, on `main`), runs `make check` and
+   builds the sdist and wheel from the tag checkout. Then `publish` waits for the `pypi` environment's required
+   reviewer: approve the deployment in the run's page. It uploads those exact archives with
+   `pypa/gh-action-pypi-publish` (pinned to a commit sha) and is the only job with `id-token: write`.
+4. `github-release` creates the GitHub Release with both archives attached and the CHANGELOG section as its notes
+   (GitHub's generated notes, with a warning in the log, when the section is missing).
+5. Check `https://pypi.org/pypi/zouj-ai-sdlc/X.Y.Z/json` (the project page can lag behind) and the Release page.
+
+One-time setup (done for this repository): the trusted publisher on PyPI for `zouj-ai-sdlc` (owner `zoujagger`,
+repository `zouj-ai-sdlc`, workflow `release.yml`, environment `pypi`), and a `pypi` environment on GitHub with a
+required reviewer. Renaming the workflow file or the environment breaks publishing until the publisher is updated.
+
+Before approving a deployment, confirm that the run's commit is on `main` and that `verify` passed, its "Tagged
+commit is on main" step included. The approval is the one control a tag's own copy of `release.yml` can't remove: a
+tag pushed on a side-branch commit runs that commit's workflow. A tag ruleset on `refs/tags/v*` (restrict creation,
+block deletion and updates) narrows who can start a run; it is a repository setting, not set up today. `.github/` is
+listed in CODEOWNERS, but branch protection doesn't require code-owner reviews, so a workflow change reaches `main`
+through the `aiops-gates` audit only.
+
+When a run fails: Nothing is published unless the `publish` job succeeded, so a failure in `verify` or a rejected
+deployment leaves PyPI untouched. Fix the cause, reject the pending `pypi` deployment (or cancel the run) if it is
+still waiting, then delete the tag and tag again: a new run for the same tag queues behind the old one, and approving
+the old one would publish the old commit. A version PyPI accepted can be yanked but never replaced. Re-running the
+`github-release` job is safe: on an existing Release it only uploads the missing archives.
+
+Fallback, if Actions is unavailable: build locally as below from a clean checkout of the tag and upload with `twine`
+from a throwaway venv, then create the Release with `gh release create`. That route needs a PyPI API token of your
+own.
+
+To build locally, run `make check`, then build both archives with
 `python3 scripts/build-package.py --sdist --wheel --outdir dist .` (it needs the `build` frontend; CI pins
-`build==1.5.1`). There is no cache cleaning before the build: `make check` and the tests leave `__pycache__`
+`build==1.6.1`). There is no cache cleaning before the build: `make check` and the tests leave `__pycache__`
 folders and `.pyc` files under `lib/sdlc_engine/resources/`, and the packaging rules leave them out of both
 archives (`exclude-package-data` in `pyproject.toml`, `global-exclude` in `MANIFEST.in`; `tests/test_packaging.py`
 builds a tree with planted bytecode to prove it). A local build also leaves `lib/zouj_ai_sdlc.egg-info`; don't

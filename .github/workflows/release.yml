@@ -1,0 +1,129 @@
+# Release (intent 0044): a pushed vX.Y.Z tag on main is checked, tested and built once, published to PyPI through
+# Trusted Publishing (OIDC, no token) after the `pypi` environment's reviewer approves, then given a GitHub Release.
+# The PyPI trusted publisher is bound to this file's name and the `pypi` environment: renaming either breaks it.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Tag equals pyproject.toml and both plugin.json versions
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if ! python3 -I scripts/release.py check-version "$TAG"; then
+            echo "::error::tag $TAG does not match the release version (see the lines above); nothing was published"
+            exit 1
+          fi
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+      - name: Tagged commit is on main
+        run: |
+          set -euo pipefail
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::the tagged commit $(git rev-parse HEAD) is not on main; tag a commit merged into main"
+            exit 1
+          fi
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v6  # make check runs the OpenCode plugin test under node, as in ci.yml
+        with:
+          node-version: "22"
+      - name: Install linters and the build frontend (pinned as in ci.yml)
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
+          pip install -q ruff==0.6.9 build==1.6.1
+      - name: make check
+        run: |
+          make check || { echo "::error::make check failed on the tagged commit; nothing was published"; exit 1; }
+      - name: Build the sdist and wheel from the tag checkout
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 scripts/build-package.py --sdist --wheel --outdir dist . || { echo "::error::the build failed; nothing was published"; exit 1; }
+          ls -l dist
+          expected="$(printf '%s\n' "zouj_ai_sdlc-${VERSION}-py3-none-any.whl" "zouj_ai_sdlc-${VERSION}.tar.gz")"
+          found="$(cd dist && ls -1 | LC_ALL=C sort)"
+          if [ "$found" != "$expected" ]; then
+            echo "::error::dist/ should hold exactly one sdist and one wheel of ${VERSION}, found: ${found//$'\n'/ }"
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/zouj-ai-sdlc/${{ needs.verify.outputs.version }}/
+    permissions:
+      id-token: write
+    steps:
+      # No checkout: no repository code runs in the job that holds the OIDC token.
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
+
+  github-release:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - name: Create the GitHub Release (re-run safe)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG exists (a re-run): uploading missing archives, notes unchanged"
+            gh release upload "$TAG" dist/* --clobber
+            exit 0
+          fi
+          status=0
+          python3 -I scripts/release.py notes "$version" --out "$RUNNER_TEMP/notes.md" || status=$?
+          if [ "$status" -eq 0 ]; then
+            gh release create "$TAG" dist/* --title "$TAG" --verify-tag --notes-file "$RUNNER_TEMP/notes.md"
+          elif [ "$status" -eq 3 ]; then
+            echo "::warning::CHANGELOG.md has no section for $version; using GitHub's generated notes"
+            gh release create "$TAG" dist/* --title "$TAG" --verify-tag --generate-notes
+          else
+            echo "::error::scripts/release.py notes failed (exit $status)"
+            exit 1
+          fi

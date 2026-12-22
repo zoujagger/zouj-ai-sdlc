@@ -320,7 +320,7 @@ dispatch stays in the internal `sdlc hook <event>` namespace; the direct event a
 `prompt`, `session-start`, `post-edit`) are deprecated and will be removed in 0.8.0. The Codex and OpenCode launchers
 that `sdlc bind` installs find the engine through `$ZOUJ_SDLC_LIB` or the package installed for `/usr/bin/python3` (else
 `python3`); a `pipx` install doesn't count for them ([Codex hooks](#codex-hooks)). PyPI publication happens on a release
-tag.
+tag, through Trusted Publishing (`.github/workflows/release.yml`).
 
 Changing a profile later is a run in your own terminal: `sdlc setup --profile solo|team`.
 

@@ -15,7 +15,7 @@ format: ## Format Python with ruff when installed (no-op otherwise). Not bin/sdl
 lint: ## bash -n + shellcheck (if installed) on hooks; ruff (if installed) on the engine
 	@for f in $(SHELLS); do bash -n "$$f" || exit 1; done
 	@if command -v shellcheck >/dev/null; then shellcheck -S warning $(SHELLS); fi
-	@if command -v ruff >/dev/null; then ruff check -q lib tests bin/sdlc templates/scaffold/scripts; fi
+	@if command -v ruff >/dev/null; then ruff check -q lib tests bin/sdlc templates/scaffold/scripts scripts/release.py; fi
 	@$(PY) -c 'import json,sys; [json.load(open(f)) for f in sys.argv[1:]]' hooks/hooks.json .claude-plugin/*.json schemas/*.json
 
 typecheck: ## Byte-compile the engine (stdlib only, Python >= 3.9) and the scaffold scripts (no __pycache__ there)
