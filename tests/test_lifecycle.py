@@ -3,7 +3,10 @@
 import hashlib
 import json
 import os
+import py_compile
 import shutil
+import subprocess
+import sys
 import unittest
 
 from helpers import INTENT, ROOT, RepoCase
@@ -15,6 +18,10 @@ STATE = ".aiops/install-state.json"
 
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def is_bytecode(path):
+    return "__pycache__" in path.parts or path.suffix in (".pyc", ".pyo")
 
 
 class InstallState(RepoCase):
@@ -38,7 +45,7 @@ class InstallState(RepoCase):
         scaffold = sorted(
             str(p.relative_to(ROOT / "templates" / "scaffold"))
             for p in (ROOT / "templates" / "scaffold").rglob("*")
-            if p.is_file()
+            if p.is_file() and not is_bytecode(p)  # 0046: a stray one in the checkout isn't scaffold
         )
         self.assertEqual(sorted(st["files"]), scaffold)
         for rel, entry in st["files"].items():
@@ -82,6 +89,72 @@ class SetupState(SetupCase):
     def test_dry_run_writes_no_state(self):
         self.setup_run("--profile", "solo", "--dry-run")
         self.assertFalse((self.root / STATE).exists())
+
+
+class ScaffoldBytecode(SetupCase):
+    """0046 S3 (AC-3, AC-4): pip compiles the installed package's scaffold scripts, and what it writes beside them is
+    never listed, written or recorded. The plugin is a copy, so nothing is compiled in the checkout."""
+
+    ALL = ("--with", "all,dsl,gitlab")
+
+    def setUp(self):
+        super().setUp()
+        self.plugin = self.root.parent / f"{self.root.name}.plugin"
+        self.addCleanup(shutil.rmtree, self.plugin, True)
+        for name in ("bin", "lib", "defaults", "schemas", "templates", "canonical", ".claude-plugin"):
+            shutil.copytree(ROOT / name, self.plugin / name, ignore=shutil.ignore_patterns("__pycache__", "*.py[co]"))
+        self.scaffold = self.plugin / "templates" / "scaffold"
+        self.real = sorted(str(p.relative_to(self.scaffold)) for p in self.scaffold.rglob("*") if p.is_file())
+
+    def compile_scaffold(self):
+        scripts = sorted(self.scaffold.rglob("*.py"))
+        self.assertTrue(scripts)
+        for script in scripts:
+            py_compile.compile(str(script), doraise=True)  # __pycache__/, as pip does
+            py_compile.compile(str(script), cfile=f"{script}c", doraise=True)  # beside it, as compileall -b does
+        self.assertTrue(list(self.scaffold.rglob("__pycache__/*.pyc")))
+
+    def sdlc(self, *args):
+        r = subprocess.run(
+            [sys.executable, "-I", str(self.plugin / "bin" / "sdlc"), *args],
+            cwd=self.root,
+            input="",
+            capture_output=True,
+            text=True,
+            env={**self.env, "PATH": str(self.bin_with()), "HOME": str(self.plugin), "CLAUDE_PLUGIN_ROOT": ""},
+        )
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return r.stdout + r.stderr
+
+    def assertOnlyRealFiles(self):
+        found = [p for p in self.root.rglob("*") if is_bytecode(p.relative_to(self.root))]
+        self.assertEqual(found, [])
+        recorded = json.loads((self.root / STATE).read_text())["files"]
+        self.assertEqual(sorted(recorded), self.real)
+        for rel in self.real:
+            self.assertTrue((self.root / rel).is_file(), rel)
+
+    def assertNamesNoBytecode(self, out):
+        self.assertNotIn("__pycache__", out)
+        self.assertNotIn(".pyc", out)
+
+    def test_init_writes_no_bytecode(self):
+        self.compile_scaffold()
+        self.assertNamesNoBytecode(self.sdlc("init", *self.ALL))
+        self.assertOnlyRealFiles()
+
+    def test_setup_writes_no_bytecode(self):
+        self.compile_scaffold()
+        self.assertNamesNoBytecode(self.sdlc("setup", *self.ALL, "--profile", "solo", "--yes"))
+        self.assertOnlyRealFiles()
+
+    def test_list_and_upgrade_ignore_bytecode(self):
+        self.sdlc("init", *self.ALL)
+        self.compile_scaffold()
+        for command in (("list-installed",), ("upgrade", "--dry-run"), ("upgrade", "--yes")):
+            with self.subTest(command=" ".join(command)):
+                self.assertNamesNoBytecode(self.sdlc(*command))
+        self.assertOnlyRealFiles()
 
 
 class ListInstalled(RepoCase):

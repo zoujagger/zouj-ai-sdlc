@@ -194,10 +194,16 @@ def parts_line(parts, command="setup"):
     )
 
 
+def _bytecode(rel):
+    """True for what Python writes beside a compiled script: pip compiles the scaffold's own at install (0046)."""
+    return "__pycache__" in rel.parts or rel.suffix in (".pyc", ".pyo")
+
+
 def scaffold_paths(parts=None):
     """Every scaffold path; with `parts` (opt-in part names), only core and those parts."""
     root = cli.TEMPLATES / "scaffold"
-    paths = sorted(str(p.relative_to(root)) for p in root.rglob("*") if p.is_file())
+    files = (p.relative_to(root) for p in root.rglob("*") if p.is_file())
+    paths = sorted(str(rel) for rel in files if not _bytecode(rel))
     if parts is None:
         return paths
     rules, keep = part_rules(), {"core", *parts}
