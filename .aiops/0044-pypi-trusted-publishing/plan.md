@@ -85,7 +85,7 @@ jobs:
   - Notes: `pyproject.toml` read with `tomllib` where available (3.11+), else a stdlib line match of
     `^version = "…"` under `[project]` (Python 3.9 floor; no new dependency).
   - Covers: AC-1, AC-2
-- [ ] **S2**: Add `scripts/release.py notes <version> --out <file>`
+- [x] **S2**: Add `scripts/release.py notes <version> --out <file>`
   - Files: `scripts/release.py` (modify); `tests/test_release.py` (modify: class `Notes`)
   - Test first (red: no `notes` subcommand):
     - `test_section_body_is_written`: a CHANGELOG with `[Unreleased]`, `[1.2.3]`, `[1.2.2]` and link references →

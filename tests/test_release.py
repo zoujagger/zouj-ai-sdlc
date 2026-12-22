@@ -105,5 +105,80 @@ class CheckVersion(Fixture):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
 
+CHANGELOG = """# Changelog
+
+Intro text.
+
+## [Unreleased]
+
+## [1.2.3] - 2026-12-22
+
+The 1.2.3 summary.
+
+### Added
+- **A feature** with `code` and a [link](https://example.com/x).
+
+## [1.2.2] - 2026-12-01
+
+### Fixed
+- An older fix.
+
+[Unreleased]: https://github.com/o/r/compare/v1.2.3...HEAD
+[1.2.3]: https://github.com/o/r/compare/v1.2.2...v1.2.3
+[1.2.2]: https://github.com/o/r/releases/tag/v1.2.2
+"""
+
+
+class Notes(Fixture):
+    """0044 S2 (AC-3): the CHANGELOG section for a version becomes the GitHub Release notes; missing → exit 3."""
+
+    def notes(self, version):
+        out = self.root / "notes.md"
+        return run("notes", version, "--out", str(out), root=self.root), out
+
+    def test_section_body_is_written(self):
+        (self.root / "CHANGELOG.md").write_text(CHANGELOG)
+        done, out = self.notes("1.2.3")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(
+            out.read_text(),
+            "The 1.2.3 summary.\n\n### Added\n- **A feature** with `code` and a [link](https://example.com/x).\n",
+        )
+
+    def test_last_section_stops_before_links(self):
+        (self.root / "CHANGELOG.md").write_text(CHANGELOG)
+        done, out = self.notes("1.2.2")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(out.read_text(), "### Fixed\n- An older fix.\n")
+
+    def test_missing_or_empty_section_exits_3(self):
+        (self.root / "CHANGELOG.md").write_text(CHANGELOG + "\n## [0.0.1] - 2026-01-01\n\n")
+        for version in ("9.9.9", "0.0.1", "1.2"):
+            with self.subTest(version=version):
+                done, out = self.notes(version)
+                self.assertEqual(done.returncode, 3, done.stdout + done.stderr)
+                self.assertFalse(out.exists())
+        # Unreleased is a heading with an empty body too
+        done, out = self.notes("Unreleased")
+        self.assertEqual(done.returncode, 3)
+
+    def test_unreadable_changelog_exits_1(self):
+        done, out = self.notes("1.2.3")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("CHANGELOG.md", done.stderr)
+        self.assertNotIn("Traceback", done.stderr)
+        self.assertFalse(out.exists())
+
+    def test_real_changelog_has_the_current_release(self):
+        version = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text())["version"]
+        out = self.root / "real.md"
+        done = run("notes", version, "--out", str(out))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        text = out.read_text()
+        self.assertTrue(text.strip())
+        self.assertNotIn("\n## [", text)
+        self.assertNotIn("https://github.com/zoujagger/zouj-ai-sdlc/compare/", text)
+
+
 if __name__ == "__main__":
     unittest.main()

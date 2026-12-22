@@ -3,6 +3,10 @@
 
   release.py check-version <tag>   exit 0 when <tag> is vX.Y.Z and equals the version in pyproject.toml and both
                                    plugin.json copies; exit 1 with one line per problem otherwise.
+  release.py notes <version> --out <file>
+                                   write the body of CHANGELOG.md's `## [<version>]` section to <file> (exit 0);
+                                   exit 3 when the section is missing or empty (nothing written), 1 when
+                                   CHANGELOG.md can't be read.
 
 Stdlib only, Python >= 3.9.
 """
@@ -82,6 +86,31 @@ def check_version(tag, root):
     return problems
 
 
+LINK_REF_RE = re.compile(r"^\[[^\]]+\]:\s*\S")
+NO_SECTION = 3
+
+
+def changelog_notes(version, root):
+    """The body of `## [<version>]`, trimmed, without link references; None when missing or empty."""
+    path = root / "CHANGELOG.md"
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ReleaseError(f"CHANGELOG.md: cannot read it ({exc.__class__.__name__}: {exc})") from None
+    heading = re.compile(r"^## \[" + re.escape(version) + r"\](\s|$)")
+    start = next((i + 1 for i, line in enumerate(lines) if heading.match(line)), None)
+    if start is None:
+        return None
+    body = []
+    for line in lines[start:]:
+        if line.startswith("## "):
+            break
+        body.append(line)
+    body = [line for line in body if not LINK_REF_RE.match(line)]
+    text = "\n".join(body).strip("\n")
+    return text + "\n" if text.strip() else None
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Release checks (intent 0044).")
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1],
@@ -89,6 +118,9 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
     check = commands.add_parser("check-version", help="the tag equals the three version files")
     check.add_argument("tag")
+    notes = commands.add_parser("notes", help="CHANGELOG.md's section for a version, for the GitHub Release")
+    notes.add_argument("version")
+    notes.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
 
     if args.command == "check-version":
@@ -96,6 +128,17 @@ def main(argv=None):
         for problem in problems:
             print(f"release: {problem}", file=sys.stderr)
         return 1 if problems else 0
+    if args.command == "notes":
+        try:
+            text = changelog_notes(args.version, args.root)
+        except ReleaseError as exc:
+            print(f"release: {exc}", file=sys.stderr)
+            return 1
+        if text is None:
+            print(f"release: CHANGELOG.md has no section for {args.version}", file=sys.stderr)
+            return NO_SECTION
+        args.out.write_text(text, encoding="utf-8")
+        return 0
     return 2
 
 
