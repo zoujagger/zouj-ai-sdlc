@@ -1,6 +1,6 @@
 # Roadmap: easier adoption, same playbook
 
-> Status as of v0.7.2 (2026-12-22). First approved by zoujagger on 2026-11-03. Each item ships as its own intent
+> Status as of v0.7.3 (2026-12-22). First approved by zoujagger on 2026-11-03. Each item ships as its own intent
 > through the plugin's own workflow (`.aiops/NNNN-slug/`, `sdlc status`).
 
 ## Non-negotiable: the AI-Native SDLC Playbook workflow (`docs/sdlc.md`)
@@ -25,7 +25,7 @@ Profiles and setup may change only *how strongly* a human decision is proven: th
 (`solo`), plus a role member's pull request review (`team`, since 0.5.0), with the CI audit. They also change how much
 ceremony comes with it. They never change *whether* a gate exists or *who* decides.
 
-## Shipped (v0.2.0 → v0.7.2)
+## Shipped (v0.2.0 → v0.7.3)
 | Phase / milestone | Version | Key outcomes |
 |---|---|---|
 | Phase 1: first approved plan in 10 minutes | 0.2.0-alpha.2 | Guided `sdlc setup` with profiles, preview and one confirmation; the team auto-install snippet; a task-first README; TROUBLESHOOTING.md, COMMANDS-QUICK-REF.md, issue templates, `sdlc feedback` |
@@ -42,6 +42,7 @@ ceremony comes with it. They never change *whether* a gate exists or *who* decid
 | Native harnesses | 0.7.0 | A projection engine with an install-state ledger; canonical skills and agent role contracts; native adapters for Codex CLI (hooks) and OpenCode (plugin) beside Claude Code; Gemini CLI guidance and skills only (advisory); published to PyPI |
 | Stabilization | 0.7.1 | 0042: no bytecode in the wheel or sdist; 0043: `sdlc --version` and `-V` |
 | Release automation | 0.7.2 | 0044: tag-driven releases to PyPI through Trusted Publishing (OIDC) and the GitHub Release, from `release.yml` |
+| Release hardening | 0.7.3 | 0045: release notes extracted without the write token; `actions/download-artifact` pinned to a commit sha |
 
 <details>
 <summary>Phase 1 and 2 notes: what those phases left out</summary>

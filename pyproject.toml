@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "zouj-ai-sdlc"
-version = "0.7.2"
+version = "0.7.3"
 description = "Deterministic, local-first, fail-closed AI SDLC governance engine with native adapters for Claude Code, Codex CLI and OpenCode, and a standalone CLI"
 keywords = ["ai-sdlc", "governance", "claude-code", "codex", "opencode", "tdd", "spec-driven-development"]
 readme = "README.md"

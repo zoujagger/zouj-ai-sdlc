@@ -64,10 +64,10 @@ commit sha. To bump one, update the sha and its version comment together, in eve
 
 Before approving a deployment, confirm that the run's commit is on `main` and that `verify` passed, its "Tagged
 commit is on main" step included. The approval is the one control a tag's own copy of `release.yml` can't remove: a
-tag pushed on a side-branch commit runs that commit's workflow. A tag ruleset on `refs/tags/v*` (restrict creation,
-block deletion and updates) narrows who can start a run; it is a repository setting, not set up today. `.github/` is
-listed in CODEOWNERS, but branch protection doesn't require code-owner reviews, so a workflow change reaches `main`
-through the `aiops-gates` audit only.
+tag pushed on a side-branch commit runs that commit's workflow. The "Protect release tags" tag ruleset, active on
+`refs/tags/v*`, narrows who can start a run: only repository admins can create, update or delete those tags. It is a
+repository setting. `.github/` is listed in CODEOWNERS, but branch protection doesn't require code-owner reviews, so a
+workflow change reaches `main` through the `aiops-gates` audit only.
 
 When a run fails: Nothing is published unless the `publish` job succeeded, so a failure in `verify` or a rejected
 deployment leaves PyPI untouched. Fix the cause, reject the pending `pypi` deployment (or cancel the run) if it is
