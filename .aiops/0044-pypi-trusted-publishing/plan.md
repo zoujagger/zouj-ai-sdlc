@@ -70,7 +70,7 @@ jobs:
 ```
 
 ## Steps
-- [ ] **S1**: Add `scripts/release.py check-version <tag>`
+- [x] **S1**: Add `scripts/release.py check-version <tag>`
   - Files: `scripts/release.py` (create); `tests/test_release.py` (create: class `CheckVersion`)
   - Test first (red: the script doesn't exist):
     - `test_matching_tag_passes`: a root whose three files say `1.2.3` → `check-version v1.2.3` exits 0, no output.
