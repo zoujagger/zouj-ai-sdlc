@@ -2206,7 +2206,7 @@ class Docs(unittest.TestCase):
         import re
 
         version = json.loads(self.text(".claude-plugin/plugin.json"))["version"]
-        self.assertEqual(version, "0.7.1")  # 0042, 0043: packaging without bytecode, sdlc --version
+        self.assertEqual(version, "0.7.2")  # 0044: PyPI Trusted Publishing from release.yml
         manifest = json.loads(self.text(".claude-plugin/plugin.json"))
         self.assertEqual(manifest["license"], "AGPL-3.0-or-later")  # the LICENSE file since PR #36
         self.assertIn(version, json.loads(self.text("defaults/scaffold-history.json")))

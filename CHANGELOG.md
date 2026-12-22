@@ -5,6 +5,29 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-22
+
+A release-automation release: intent 0044. No change to the gates, the guards, the hooks, the scaffold, the engine or
+the artifact formats. This is the first version published by the new workflow.
+
+### Added
+- **0044 — Releases published to PyPI through Trusted Publishing** (`.aiops/0044-pypi-trusted-publishing/`).
+  A pushed `vX.Y.Z` tag starts `.github/workflows/release.yml`:
+  - `verify` checks that the tag is plain SemVer, equal to `pyproject.toml` and both `plugin.json` copies, and on
+    `main`, runs `make check` with CI's pins, and builds the sdist and wheel from the clean tag checkout;
+  - `publish`, after the `pypi` environment's required reviewer approves, uploads them through PyPI Trusted
+    Publishing (OIDC), with no token stored anywhere. Only this job has `id-token: write`, it runs no repository code,
+    and `pypa/gh-action-pypi-publish` is pinned to a commit sha;
+  - `github-release` creates the GitHub Release with both archives attached and the CHANGELOG section as its notes
+    (GitHub's generated notes, with a warning, when the section is missing).
+
+  `scripts/release.py check-version` and `notes` run the same checks locally before tagging. CONTRIBUTING.md
+  "Building a release" describes the route, what to check before approving a deployment, how to re-tag safely, and
+  the `twine` fallback.
+
+### Changed
+- **0044 — `build==1.6.1`** replaces the yanked `build==1.5.1` in CI and CONTRIBUTING.md.
+
 ## [0.7.1] - 2026-12-21
 
 A stabilization release: intents 0042 and 0043. No change to the gates, the guards, the hooks, the scaffold or the
@@ -1473,7 +1496,8 @@ First release as a Claude Code plugin. Earlier history is the `ai-native-sdlc-te
 - `scripts/bootstrap.sh`, `new-intent.sh`, `doctor.sh`, `validate-template.sh` and `run-evals.py` (replaced by `sdlc init`,
   `sdlc new`, `sdlc doctor`, `make check` and `claude plugin eval`). The template-only workflows have moved to the scaffold.
 
-[Unreleased]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.7.1...HEAD
+[Unreleased]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.7.2...HEAD
+[0.7.2]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.5.1...v0.6.0
