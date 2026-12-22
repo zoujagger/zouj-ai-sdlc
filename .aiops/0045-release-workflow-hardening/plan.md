@@ -100,7 +100,7 @@ Sketch of S2 (the final text is whatever passes the tests):
       archives; `generated` → `--generate-notes`; an existing Release → only `upload … --clobber`; an empty or
       unknown value → non-zero, `::error::`, and neither `create` nor `upload` called.
   - Covers: AC-1, AC-3, AC-4, AC-5
-- [ ] **S3**: Update CONTRIBUTING.md "Building a release"
+- [x] **S3**: Update CONTRIBUTING.md "Building a release"
   - Files: `tests/test_docs.py` (modify: `ReleaseDocs.test_release_route_is_documented`); `CONTRIBUTING.md` (modify:
     steps 3 and 4)
   - Test first (red: not written): the section says that `verify` extracts the notes, that an unreadable CHANGELOG.md
@@ -131,4 +131,4 @@ Sketch of S2 (the final text is whatever passes the tests):
 ## Deviation log
 | Date | Step | Deviation from plan | Reason | Commit |
 |---|---|---|---|---|
-| 2026-12-22 | S2 | `test_verify_job_checks_before_building` (0044) also changed: it now looks for the `dist` upload by its artifact name, not for the first `actions/upload-artifact@` | `verify` has two uploads now, and the notes one comes before `make check`; the order the test protects (checks, build, `dist` upload) is the same | the S2 commit |
+| 2026-12-22 | S2 | `test_verify_job_checks_before_building` (0044) also changed: it now looks for the `dist` upload by its artifact name, not for the first `actions/upload-artifact@` | `verify` has two uploads now, and the notes one comes before `make check`; the order the test protects (checks, build, `dist` upload) is the same | 2b85fbb |

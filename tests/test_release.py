@@ -301,8 +301,6 @@ class Workflow(unittest.TestCase):
 
     def test_download_artifact_is_pinned(self):
         """0045 S1 (AC-2): it runs beside the OIDC and the write token, so every use names one full commit sha."""
-        import re
-
         pins = {}
         for name, body in self.jobs.items():
             for line in body.splitlines():
