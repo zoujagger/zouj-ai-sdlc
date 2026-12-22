@@ -110,7 +110,7 @@ jobs:
   - Then (outside the repo): `~/.cache/sdlc-pkgtest/venv/bin/python -m pip install build==1.6.1`, and the
     `PackageBuild` tests rerun green with it (proves 1.6.1 still builds byte-identical archives twice).
   - Covers: AC-4
-- [ ] **S4**: Add `.github/workflows/release.yml`
+- [x] **S4**: Add `.github/workflows/release.yml`
   - Files: `.github/workflows/release.yml` (create); `tests/test_release.py` (modify: class `Workflow`);
     `tests/test_shell_hooks.py` (modify: `test_ci_pins_tools` compares `release.yml`'s `ruff` and `build` pins with
     `ci.yml`'s)
@@ -175,3 +175,4 @@ jobs:
 ## Deviation log
 | Date | Step | Deviation from plan | Reason | Commit |
 |---|---|---|---|---|
+| 2026-12-22 | S4 | The check that `release.yml`'s `ruff` and `build` pins equal `ci.yml`'s is `tests/test_release.py::Workflow::test_tool_pins_match_ci`, not an extension of `test_shell_hooks.py::test_ci_pins_tools` (which gained only S3's `build==1.6.1` assertion) | It reads `release.yml`, so it sits with the other workflow-shape tests; same assertion, AC-4 still covered by both | (S4 commit) |

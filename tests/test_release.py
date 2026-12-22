@@ -201,5 +201,96 @@ class Pins(unittest.TestCase):
         self.assertEqual(offenders, [])
 
 
+WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
+
+
+def workflow_parts():
+    """(top-level text before `jobs:`, {job name: job text}); read as text, no YAML dependency."""
+    import re
+
+    text = WORKFLOW.read_text()
+    top, _, jobs_text = text.partition("\njobs:\n")
+    jobs, name = {}, None
+    for line in jobs_text.splitlines(keepends=True):
+        header = re.match(r"^  ([A-Za-z0-9_-]+):\s*$", line)
+        if header:
+            name = header.group(1)
+            jobs[name] = ""
+        elif name is not None:
+            jobs[name] += line
+    return top, jobs
+
+
+class Workflow(unittest.TestCase):
+    """0044 S4 (AC-1, AC-2, AC-3): release.yml's trigger, privileges and job order."""
+
+    def setUp(self):
+        self.text = WORKFLOW.read_text()
+        self.top, self.jobs = workflow_parts()
+
+    def test_trigger_is_v_tags_only(self):
+        import re
+
+        self.assertRegex(self.top, r'(?m)^on:\n  push:\n    tags: \["v\*"\]\n')
+        for other in ("pull_request", "workflow_dispatch", "branches", "schedule", "workflow_run", "release:"):
+            self.assertNotIn(other, self.top, other)
+        self.assertIsNone(re.search(r"(?m)^\s*on:", self.text.split("\njobs:\n", 1)[1]))
+
+    def test_permissions_are_least_privilege(self):
+        self.assertRegex(self.top, r"(?m)^permissions:\n  contents: read\n")
+        self.assertEqual(sorted(self.jobs), ["github-release", "publish", "verify"])
+        for name, body in self.jobs.items():
+            with self.subTest(job=name):
+                self.assertEqual("id-token: write" in body, name == "publish")
+                self.assertEqual("contents: write" in body, name == "github-release")
+        self.assertEqual(self.text.count("id-token: write"), 1)
+        self.assertEqual(self.text.count("contents: write"), 1)
+
+    def test_no_secret_or_token(self):
+        for word in ("secrets.", "password:", "PYPI_API_TOKEN", "repository-url", "user:", "api-token"):
+            self.assertNotIn(word, self.text, word)
+
+    def test_publish_job_shape(self):
+        import re
+
+        publish = self.jobs["publish"]
+        self.assertRegex(publish, r"(?m)^    needs: verify\s*$")
+        self.assertRegex(publish, r"(?m)^    environment:\n      name: pypi\n")
+        self.assertRegex(publish, r"(?m)^\s+(- )?uses: pypa/gh-action-pypi-publish@[0-9a-f]{40}\s+# v\d+\.\d+\.\d+\s*$")
+        self.assertRegex(publish, r"actions/download-artifact@")
+        self.assertNotIn("actions/checkout", publish)
+        self.assertIsNone(re.search(r"(?m)^\s+(- )?run:", publish), "no repository code runs beside the OIDC token")
+
+    def test_verify_job_checks_before_building(self):
+        verify = self.jobs["verify"]
+        order = ["fetch-depth: 0", "scripts/release.py check-version", "merge-base --is-ancestor", "make check",
+                 "scripts/build-package.py --sdist --wheel --outdir dist", "actions/upload-artifact@"]
+        positions = [verify.find(piece) for piece in order]
+        self.assertNotIn(-1, positions, dict(zip(order, positions)))
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn("origin/main", verify)
+        self.assertNotIn("needs:", verify)
+
+    def test_github_release_job(self):
+        release = self.jobs["github-release"]
+        self.assertRegex(release, r"(?m)^    needs: publish\s*$")
+        self.assertIn("GH_TOKEN: ${{ github.token }}", release)
+        for piece in ("actions/download-artifact@", "scripts/release.py notes", "gh release create", "--verify-tag",
+                      "--notes-file", "--generate-notes", "::warning::", "gh release view",
+                      "gh release upload", "--clobber"):
+            self.assertIn(piece, release, piece)
+
+    def test_tool_pins_match_ci(self):
+        import re
+
+        ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
+        for tool in ("ruff", "build"):
+            with self.subTest(tool=tool):
+                ci_pin = re.findall(rf"\b{tool}==[0-9.]+", ci)
+                self.assertEqual(len(ci_pin), 1)
+                self.assertEqual(re.findall(rf"\b{tool}==[0-9.]+", self.text), ci_pin)
+        self.assertIn('python-version: "3.12"', self.jobs["verify"])
+
+
 if __name__ == "__main__":
     unittest.main()
