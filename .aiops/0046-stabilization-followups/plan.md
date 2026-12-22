@@ -33,7 +33,7 @@ def scaffold_paths(parts=None):
 ```
 
 ## Steps
-- [ ] **S1**: Require the top-level permissions of `release.yml` to be exactly `contents: read`
+- [x] **S1**: Require the top-level permissions of `release.yml` to be exactly `contents: read`
   - Files: `tests/test_release.py` (modify: `Workflow.test_permissions_are_least_privilege`)
   - Test first: collect the lines after `permissions:` up to the next top-level key, skip blank and comment lines,
     and compare them with `["contents: read"]`. Red in a scratch copy for three mutants: `packages: write` added,

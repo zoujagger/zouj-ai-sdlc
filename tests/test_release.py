@@ -275,7 +275,18 @@ class Workflow(unittest.TestCase):
         self.assertIsNone(re.search(r"(?m)^\s*on:", self.text.split("\njobs:\n", 1)[1]))
 
     def test_permissions_are_least_privilege(self):
-        self.assertRegex(self.top, r"(?m)^permissions:\n  contents: read\n")
+        # 0046 S1 (AC-1): the whole block, whatever blank or comment lines sit in it, not only its first entry
+        self.assertEqual(self.text.count("\npermissions:"), 1)
+        lines = self.top.splitlines()
+        self.assertIn("permissions:", lines)
+        block = []
+        for line in lines[lines.index("permissions:") + 1:]:
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            if not line[0].isspace():
+                break
+            block.append(line.strip())
+        self.assertEqual(block, ["contents: read"])
         self.assertEqual(sorted(self.jobs), ["github-release", "publish", "verify"])
         for name, body in self.jobs.items():
             with self.subTest(job=name):
