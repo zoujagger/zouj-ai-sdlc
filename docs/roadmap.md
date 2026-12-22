@@ -1,6 +1,6 @@
 # Roadmap: easier adoption, same playbook
 
-> Status as of v0.7.1 (2026-12-21). First approved by zoujagger on 2026-11-03. Each item ships as its own intent
+> Status as of v0.7.2 (2026-12-22). First approved by zoujagger on 2026-11-03. Each item ships as its own intent
 > through the plugin's own workflow (`.aiops/NNNN-slug/`, `sdlc status`).
 
 ## Non-negotiable: the AI-Native SDLC Playbook workflow (`docs/sdlc.md`)
@@ -25,7 +25,7 @@ Profiles and setup may change only *how strongly* a human decision is proven: th
 (`solo`), plus a role member's pull request review (`team`, since 0.5.0), with the CI audit. They also change how much
 ceremony comes with it. They never change *whether* a gate exists or *who* decides.
 
-## Shipped (v0.2.0 → v0.7.1)
+## Shipped (v0.2.0 → v0.7.2)
 | Phase / milestone | Version | Key outcomes |
 |---|---|---|
 | Phase 1: first approved plan in 10 minutes | 0.2.0-alpha.2 | Guided `sdlc setup` with profiles, preview and one confirmation; the team auto-install snippet; a task-first README; TROUBLESHOOTING.md, COMMANDS-QUICK-REF.md, issue templates, `sdlc feedback` |
@@ -41,6 +41,7 @@ ceremony comes with it. They never change *whether* a gate exists or *who* decid
 | Harness and distribution sequence | 0.6.0 | 0031: the `HarnessAdapter` contract with per-event enforcement capabilities (the `AgentAdapter` alias kept); 0032: CLI surface cleanup and standalone distribution (`uvx`/`pipx`); 0033: canonical `AGENTS.md` guidance with `sdlc bind`/`unbind` |
 | Native harnesses | 0.7.0 | A projection engine with an install-state ledger; canonical skills and agent role contracts; native adapters for Codex CLI (hooks) and OpenCode (plugin) beside Claude Code; Gemini CLI guidance and skills only (advisory); published to PyPI |
 | Stabilization | 0.7.1 | 0042: no bytecode in the wheel or sdist; 0043: `sdlc --version` and `-V` |
+| Release automation | 0.7.2 | 0044: tag-driven releases to PyPI through Trusted Publishing (OIDC) and the GitHub Release, from `release.yml` |
 
 <details>
 <summary>Phase 1 and 2 notes: what those phases left out</summary>
@@ -94,7 +95,7 @@ then**; most of those gaps are closed (see the table above).
   test run before a build can't leak them.
 - **`sdlc --version`.** Shipped by 0043 (0.7.1): `sdlc --version` and `-V` print `zouj-ai-sdlc X.Y.Z` from the packaged
   `plugin.json`, on every install route.
-- **PyPI Trusted Publishing.** Done by 0044, ships with the next release: a pushed `vX.Y.Z` tag publishes from
+- **PyPI Trusted Publishing.** Shipped by 0044 (0.7.2): a pushed `vX.Y.Z` tag publishes from
   `.github/workflows/release.yml` through an OIDC trusted publisher (no token) and creates the GitHub Release.
 - **Install smoke test.** In CI, install the built wheel in a clean environment and run `sdlc --help` and
   `sdlc setup --dry-run` with no checkout.
