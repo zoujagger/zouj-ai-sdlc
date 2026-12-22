@@ -45,7 +45,7 @@ def scaffold_paths(parts=None):
     expected archives, then exits 0 or 1). Failure → non-zero exit and `::error::`; success → exit 0. Red in a
     scratch copy for two mutants: each `exit 1` removed.
   - Covers: AC-2
-- [ ] **S3**: Leave bytecode out of `scaffold_paths()`
+- [x] **S3**: Leave bytecode out of `scaffold_paths()`
   - Files: `tests/test_lifecycle.py` (modify: new class `ScaffoldBytecode`; `test_init_records_every_file` skips
     bytecode in its own listing, so stray files in the checkout can't break it); `lib/sdlc_engine/lifecycle.py`
     (modify: `scaffold_paths`)
