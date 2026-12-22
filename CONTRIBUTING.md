@@ -45,17 +45,22 @@ Publishing (OIDC): no PyPI token exists, neither as a repository secret nor on y
    notes.
 2. Tag the merged commit on `main` and push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`. Only a plain
    `vX.Y.Z` tag can publish; any other `v*` tag fails the version check.
-3. The `verify` job checks the tag (plain `vX.Y.Z`, equal to the three versions, on `main`), runs `make check` and
-   builds the sdist and wheel from the tag checkout. Then `publish` waits for the `pypi` environment's required
-   reviewer: approve the deployment in the run's page. It uploads those exact archives with
-   `pypa/gh-action-pypi-publish` (pinned to a commit sha) and is the only job with `id-token: write`.
+3. The `verify` job checks the tag (plain `vX.Y.Z`, equal to the three versions, on `main`), extracts the release
+   notes from CHANGELOG.md, runs `make check` and builds the sdist and wheel from the tag checkout. An unreadable
+   CHANGELOG.md fails `verify`, before anything is published; a missing section only warns. Then `publish` waits for
+   the `pypi` environment's required reviewer: approve the deployment in the run's page. It uploads those exact
+   archives with `pypa/gh-action-pypi-publish` (pinned to a commit sha) and is the only job with `id-token: write`.
 4. `github-release` creates the GitHub Release with both archives attached and the CHANGELOG section as its notes
-   (GitHub's generated notes, with a warning in the log, when the section is missing).
+   (GitHub's generated notes, with a warning in `verify`'s log, when the section is missing). It is the only job with
+   `contents: write` and runs no repository code: it downloads what `verify` made and calls `gh`.
 5. Check `https://pypi.org/pypi/zouj-ai-sdlc/X.Y.Z/json` (the project page can lag behind) and the Release page.
 
 One-time setup (done for this repository): the trusted publisher on PyPI for `zouj-ai-sdlc` (owner `zoujagger`,
 repository `zouj-ai-sdlc`, workflow `release.yml`, environment `pypi`), and a `pypi` environment on GitHub with a
 required reviewer. Renaming the workflow file or the environment breaks publishing until the publisher is updated.
+
+The actions that run beside a token (`pypa/gh-action-pypi-publish`, `actions/download-artifact`) are pinned to a full
+commit sha. To bump one, update the sha and its version comment together, in every place it is used.
 
 Before approving a deployment, confirm that the run's commit is on `main` and that `verify` passed, its "Tagged
 commit is on main" step included. The approval is the one control a tag's own copy of `release.yml` can't remove: a

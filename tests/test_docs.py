@@ -128,6 +128,10 @@ class ReleaseDocs(unittest.TestCase):
         for piece in ("reject the pending `pypi` deployment", "confirm that the run's commit is on `main`",
                       "tag ruleset", "CODEOWNERS"):
             self.assertIn(piece, flat, piece)
+        # 0045 S3 (AC-4): where the notes come from, what an unreadable CHANGELOG does, and how to bump a pin
+        for piece in ("extracts the release notes", "An unreadable CHANGELOG.md fails `verify`, before anything is published",
+                      "runs no repository code", "update the sha and its version comment together"):
+            self.assertIn(piece, flat, piece)
         install = " ".join((ROOT / "docs" / "install.md").read_text().split())
         self.assertNotIn("not part of this implementation", install)
         self.assertIn("release.yml", install)

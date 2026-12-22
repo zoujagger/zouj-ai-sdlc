@@ -19,6 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
+      notes: ${{ steps.notes.outputs.notes }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -42,6 +43,31 @@ jobs:
             echo "::error::the tagged commit $(git rev-parse HEAD) is not on main; tag a commit merged into main"
             exit 1
           fi
+      # Here, not in github-release: that job's token can write, so it runs no repository code (intent 0045). The
+      # notes are an artifact of their own because publish uploads everything in dist to PyPI.
+      - name: Extract the release notes
+        id: notes
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          status=0
+          python3 -I scripts/release.py notes "$VERSION" --out "$RUNNER_TEMP/notes.md" || status=$?
+          if [ "$status" -eq 0 ]; then
+            echo "notes=changelog" >> "$GITHUB_OUTPUT"
+          elif [ "$status" -eq 3 ]; then
+            echo "::warning::CHANGELOG.md has no section for $VERSION; the Release will use GitHub's generated notes"
+            echo "notes=generated" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::scripts/release.py notes failed (exit $status); nothing was published"
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        if: steps.notes.outputs.notes == 'changelog'
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/notes.md
+          if-no-files-found: error
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
@@ -85,45 +111,44 @@ jobs:
       id-token: write
     steps:
       # No checkout: no repository code runs in the job that holds the OIDC token.
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
         with:
           name: dist
           path: dist/
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
 
   github-release:
-    needs: publish
+    needs: [verify, publish]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
+      # No checkout: no repository code runs in the job that holds the write token, only gh on downloaded files.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
         with:
           name: dist
           path: dist/
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        if: needs.verify.outputs.notes == 'changelog'
+        with:
+          name: release-notes
+          path: notes/
       - name: Create the GitHub Release (re-run safe)
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
+          NOTES: ${{ needs.verify.outputs.notes }}
         run: |
           set -euo pipefail
-          version="${TAG#v}"
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG exists (a re-run): uploading missing archives, notes unchanged"
             gh release upload "$TAG" dist/* --clobber
-            exit 0
-          fi
-          status=0
-          python3 -I scripts/release.py notes "$version" --out "$RUNNER_TEMP/notes.md" || status=$?
-          if [ "$status" -eq 0 ]; then
-            gh release create "$TAG" dist/* --title "$TAG" --verify-tag --notes-file "$RUNNER_TEMP/notes.md"
-          elif [ "$status" -eq 3 ]; then
-            echo "::warning::CHANGELOG.md has no section for $version; using GitHub's generated notes"
+          elif [ "$NOTES" = changelog ]; then
+            gh release create "$TAG" dist/* --title "$TAG" --verify-tag --notes-file notes/notes.md
+          elif [ "$NOTES" = generated ]; then
             gh release create "$TAG" dist/* --title "$TAG" --verify-tag --generate-notes
           else
-            echo "::error::scripts/release.py notes failed (exit $status)"
+            echo "::error::verify gave no usable notes output ('$NOTES'); the GitHub Release was not created"
             exit 1
           fi

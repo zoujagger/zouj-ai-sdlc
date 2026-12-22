@@ -234,6 +234,31 @@ def workflow_parts():
     return top, jobs
 
 
+def step_script(job, step):
+    """The dedented `run: |` block of the step called `step` in `job`."""
+    import textwrap
+
+    lines = workflow_parts()[1][job].splitlines(keepends=True)
+    names = [i for i, line in enumerate(lines) if line.strip() == f"- name: {step}"]
+    if len(names) != 1:
+        raise AssertionError(f"release.yml: job {job} has {len(names)} steps named {step!r}, expected one")
+    indent = len(lines[names[0]]) - len(lines[names[0]].lstrip())
+    script = None
+    for line in lines[names[0] + 1:]:
+        depth = len(line) - len(line.lstrip())
+        if line.strip() and depth <= indent:
+            break
+        if script is not None:
+            if line.strip() and depth <= indent + 2:
+                break
+            script.append(line)
+        elif line.strip() == "run: |":
+            script = []
+    if not script:
+        raise AssertionError(f"release.yml: step {step!r} has no `run: |` block")
+    return textwrap.dedent("".join(script))
+
+
 class Workflow(unittest.TestCase):
     """0044 S4 (AC-1, AC-2, AC-3): release.yml's trigger, privileges and job order."""
 
@@ -274,10 +299,22 @@ class Workflow(unittest.TestCase):
         self.assertNotIn("actions/checkout", publish)
         self.assertIsNone(re.search(r"(?m)^\s+(- )?run:", publish), "no repository code runs beside the OIDC token")
 
+    def test_download_artifact_is_pinned(self):
+        """0045 S1 (AC-2): it runs beside the OIDC and the write token, so every use names one full commit sha."""
+        pins = {}
+        for name, body in self.jobs.items():
+            for line in body.splitlines():
+                if "actions/download-artifact@" in line:
+                    with self.subTest(job=name, line=line.strip()):
+                        self.assertRegex(line, r"uses: actions/download-artifact@[0-9a-f]{40}\s+# v\d+\.\d+\.\d+\s*$")
+                    pins.setdefault(name, set()).add(line.split("uses: ", 1)[1].strip())
+        self.assertEqual(sorted(pins), ["github-release", "publish"])
+        self.assertEqual(len(set().union(*pins.values())), 1, pins)
+
     def test_verify_job_checks_before_building(self):
         verify = self.jobs["verify"]
         order = ["fetch-depth: 0", "scripts/release.py check-version", "merge-base --is-ancestor", "make check",
-                 "scripts/build-package.py --sdist --wheel --outdir dist", "actions/upload-artifact@"]
+                 "scripts/build-package.py --sdist --wheel --outdir dist", "name: dist\n"]
         positions = [verify.find(piece) for piece in order]
         self.assertNotIn(-1, positions, dict(zip(order, positions)))
         self.assertEqual(positions, sorted(positions))
@@ -287,15 +324,49 @@ class Workflow(unittest.TestCase):
         self.assertRegex(verify, r"make check \|\| \{[^}]*::error::make check failed")
         self.assertRegex(verify, r"build-package\.py[^\n]*\|\| \{[^}]*::error::the build failed")
 
+    def test_a_failure_always_stops_the_release(self):
+        """review 0045 (AC-4): nothing lets publish run after a failed step or job."""
+        for word in ("continue-on-error", "always()", "failure()", "cancelled()"):
+            self.assertNotIn(word, self.text, word)
+        self.assertNotIn("if:", self.jobs["publish"])
+
     def test_checkouts_do_not_persist_credentials(self):
-        """review 0044: no job keeps the job token in .git/config while repository code runs."""
+        """review 0044: no job keeps the job token in .git/config while repository code runs. 0045: verify is the
+        only job with a checkout."""
+        self.assertRegex(self.jobs["verify"], r"uses: actions/checkout@v4\n\s+with:\n(\s+[a-z-]+: [^\n]+\n)*?\s+persist-credentials: false\n")
+        self.assertEqual(self.text.count("actions/checkout@"), 1)
+
+    def test_no_repository_code_beside_a_write_or_oidc_token(self):
+        """0045 S2 (AC-1): a job with a write permission checks nothing out and runs nothing from the repository."""
         import re
 
-        for name in ("verify", "github-release"):
-            with self.subTest(job=name):
-                body = self.jobs[name]
-                self.assertRegex(body, r"uses: actions/checkout@v4\n\s+with:\n(\s+[a-z-]+: [^\n]+\n)*?\s+persist-credentials: false\n")
-        self.assertEqual(len(re.findall(r"actions/checkout@", self.text)), 2)
+        # review 0045: a quoted "write" is the same permission, and verify only ever inherits contents: read
+        privileged = [name for name, body in self.jobs.items() if re.search(r""":\s*["']?write""", body)]
+        self.assertNotIn("permissions", self.jobs["verify"])
+        self.assertEqual(sorted(privileged), ["github-release", "publish"])
+        for name in privileged:
+            for word in ("actions/checkout", "scripts/", "python", "make "):
+                with self.subTest(job=name, word=word):
+                    self.assertNotIn(word, self.jobs[name])
+
+    def test_notes_are_extracted_in_verify(self):
+        """0045 S2 (AC-1): the notes come from the read-only job, apart from the dist artifact PyPI gets."""
+        verify = self.jobs["verify"]
+        order = ["merge-base --is-ancestor", "scripts/release.py notes", "name: release-notes", "make check ||",
+                 "name: dist"]
+        positions = [verify.find(piece) for piece in order]
+        self.assertNotIn(-1, positions, dict(zip(order, positions)))
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn("notes: ${{ steps.notes.outputs.notes }}", verify)
+        self.assertRegex(verify, r"uses: actions/upload-artifact@v4\n\s+if: steps\.notes\.outputs\.notes == 'changelog'\n"
+                                 r"\s+with:\n\s+name: release-notes\n\s+path: \$\{\{ runner\.temp \}\}/notes\.md\n"
+                                 r"\s+if-no-files-found: error\n")
+        for word in ("GH_TOKEN", "github.token"):
+            self.assertNotIn(word, verify, word)
+        publish = self.jobs["publish"]
+        self.assertEqual(publish.count("actions/download-artifact@"), 1)
+        self.assertIn("name: dist\n", publish)
+        self.assertNotIn("release-notes", publish)
 
     def test_concurrency_serialises_runs_of_one_tag(self):
         """R-1: runs of the same tag queue, none is cancelled mid-publish."""
@@ -303,11 +374,16 @@ class Workflow(unittest.TestCase):
 
     def test_github_release_job(self):
         release = self.jobs["github-release"]
-        self.assertRegex(release, r"(?m)^    needs: publish\s*$")
-        self.assertIn("GH_TOKEN: ${{ github.token }}", release)
-        for piece in ("actions/download-artifact@", "scripts/release.py notes", "gh release create", "--verify-tag",
-                      "--notes-file", "--generate-notes", "::warning::", "gh release view",
-                      "gh release upload", "--clobber"):
+        self.assertRegex(release, r"(?m)^    needs: \[verify, publish\]\s*$")
+        # 0045: gh has no checkout to read the repository from; the notes output is read through env, not interpolated
+        for piece in ("GH_TOKEN: ${{ github.token }}", "GH_REPO: ${{ github.repository }}",
+                      "NOTES: ${{ needs.verify.outputs.notes }}"):
+            self.assertIn(piece, release, piece)
+        self.assertNotIn("${{", step_script("github-release", "Create the GitHub Release (re-run safe)"))
+        self.assertRegex(release, r"uses: actions/download-artifact@[^\n]+\n\s+if: needs\.verify\.outputs\.notes == 'changelog'\n"
+                                  r"\s+with:\n\s+name: release-notes\n\s+path: notes/\n")
+        for piece in ("actions/download-artifact@", "gh release create", "--verify-tag", "--notes-file",
+                      "--generate-notes", "gh release view", "gh release upload", "--clobber"):
             self.assertIn(piece, release, piece)
 
     def test_tool_pins_match_ci(self):
@@ -331,6 +407,79 @@ class Workflow(unittest.TestCase):
         makefile = (ROOT / "Makefile").read_text()
         lint = next(line for line in makefile.splitlines() if "ruff check" in line)
         self.assertIn("scripts/release.py", lint)
+
+
+class WorkflowScripts(Fixture):
+    """0045 S2 (AC-3, AC-4): the notes and Release steps' own shell, run with a stub gh and no network."""
+
+    def setUp(self):
+        super().setUp()
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        self.calls = self.root / "gh-calls"
+        self.stub("python3", f'exec "{sys.executable}" "$@"\n')
+        (self.root / "scripts").mkdir()
+        shutil.copy(SCRIPT, self.root / "scripts" / "release.py")
+
+    def stub(self, name, body):
+        path = self.bin / name
+        path.write_text("#!/bin/sh\n" + body)
+        path.chmod(0o755)
+
+    def run_step(self, job, step, **env):
+        import os
+
+        env = {"PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}", "RUNNER_TEMP": str(self.root),
+               "GITHUB_OUTPUT": str(self.root / "output"), **env}
+        (self.root / "output").write_text("")
+        return subprocess.run(["bash", "-e", "-c", step_script(job, step)], cwd=self.root, env=env,
+                              capture_output=True, text=True, timeout=60)
+
+    def test_notes_step(self):
+        section = "## [1.2.3] - 2026-01-01\n- Fixed it\n"
+        cases = (("section", section, 0, "notes=changelog\n", None),
+                 ("no section", "## [1.2.2] - 2026-01-01\n- Old\n", 0, "notes=generated\n", "::warning::"),
+                 ("no changelog", None, 1, "", "::error::"))
+        for name, changelog, code, output, marker in cases:
+            with self.subTest(case=name):
+                for stale in ("CHANGELOG.md", "notes.md"):
+                    (self.root / stale).unlink(missing_ok=True)
+                if changelog is not None:
+                    (self.root / "CHANGELOG.md").write_text(changelog)
+                done = self.run_step("verify", "Extract the release notes", VERSION="1.2.3")
+                self.assertEqual(done.returncode, code, done.stdout + done.stderr)
+                self.assertEqual((self.root / "output").read_text(), output)
+                self.assertEqual((self.root / "notes.md").exists(), name == "section")
+                if marker:
+                    self.assertIn(marker, done.stdout)
+        # the last case left no notes; the first one's text is the section's body
+        (self.root / "CHANGELOG.md").write_text(section)
+        self.run_step("verify", "Extract the release notes", VERSION="1.2.3")
+        self.assertEqual((self.root / "notes.md").read_text(), "- Fixed it\n")
+
+    def test_release_step(self):
+        (self.root / "dist").mkdir()
+        for name in ("a.tar.gz", "b.whl"):
+            (self.root / "dist" / name).write_text("")
+        create = "release create v1.2.3 dist/a.tar.gz dist/b.whl --title v1.2.3 --verify-tag "
+        cases = (("changelog", False, 0, create + "--notes-file notes/notes.md"),
+                 ("generated", False, 0, create + "--generate-notes"),
+                 ("changelog", True, 0, "release upload v1.2.3 dist/a.tar.gz dist/b.whl --clobber"),
+                 ("generated", True, 0, "release upload v1.2.3 dist/a.tar.gz dist/b.whl --clobber"),
+                 ("", False, 1, None),
+                 ("other", False, 1, None))
+        for notes, exists, code, wanted in cases:
+            with self.subTest(notes=notes, exists=exists):
+                self.calls.write_text("")
+                self.stub("gh", f'echo "$*" >> "{self.calls}"\n'
+                                f'if [ "$2" = view ]; then exit {0 if exists else 1}; fi\n')
+                done = self.run_step("github-release", "Create the GitHub Release (re-run safe)",
+                                     TAG="v1.2.3", NOTES=notes)
+                self.assertEqual(done.returncode, code, done.stdout + done.stderr)
+                calls = [c for c in self.calls.read_text().splitlines() if not c.startswith("release view ")]
+                self.assertEqual(calls, [wanted] if wanted else [])
+                if code:
+                    self.assertIn("::error::", done.stdout)
 
 
 if __name__ == "__main__":
