@@ -39,7 +39,7 @@ def scaffold_paths(parts=None):
     and compare them with `["contents: read"]`. Red in a scratch copy for three mutants: `packages: write` added,
     `id-token: "write"` added, and `packages: write` added after a blank line and a comment.
   - Covers: AC-1
-- [ ] **S2**: Run the "make check" and build steps' shell with failing stubs
+- [x] **S2**: Run the "make check" and build steps' shell with failing stubs
   - Files: `tests/test_release.py` (modify: class `WorkflowScripts`)
   - Test first: `test_make_check_step` (stub `make`) and `test_build_step` (stub `python3` that writes the two
     expected archives, then exits 0 or 1). Failure → non-zero exit and `::error::`; success → exit 0. Red in a

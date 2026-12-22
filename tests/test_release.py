@@ -421,7 +421,7 @@ class Workflow(unittest.TestCase):
 
 
 class WorkflowScripts(Fixture):
-    """0045 S2 (AC-3, AC-4): the notes and Release steps' own shell, run with a stub gh and no network."""
+    """0045 S2 (AC-3, AC-4), 0046 S2: the steps' own shell, run with stub commands and no network."""
 
     def setUp(self):
         super().setUp()
@@ -467,6 +467,30 @@ class WorkflowScripts(Fixture):
         (self.root / "CHANGELOG.md").write_text(section)
         self.run_step("verify", "Extract the release notes", VERSION="1.2.3")
         self.assertEqual((self.root / "notes.md").read_text(), "- Fixed it\n")
+
+    def test_make_check_step(self):
+        """0046 S2 (AC-2): a failed make check ends the step, and with it the release."""
+        for code in (0, 2):
+            with self.subTest(make=code):
+                self.stub("make", f'echo "make $*"\nexit {code}\n')
+                done = self.run_step("verify", "make check")
+                self.assertIn("make check\n", done.stdout)
+                self.assertEqual(done.returncode != 0, code != 0, done.stdout + done.stderr)
+                self.assertEqual("::error::make check failed" in done.stdout, code != 0)
+
+    def test_build_step(self):
+        """0046 S2 (AC-2): a failed build ends the step even when both archives are there, so that the later check of
+        dist/ can't be what stops it."""
+        for code in (0, 1):
+            with self.subTest(build=code):
+                shutil.rmtree(self.root / "dist", ignore_errors=True)
+                self.stub("python3", "mkdir -p dist\n"
+                                     "touch dist/zouj_ai_sdlc-1.2.3-py3-none-any.whl dist/zouj_ai_sdlc-1.2.3.tar.gz\n"
+                                     f"exit {code}\n")
+                done = self.run_step("verify", "Build the sdist and wheel from the tag checkout", VERSION="1.2.3")
+                self.assertEqual(len(list((self.root / "dist").iterdir())), 2)
+                self.assertEqual(done.returncode != 0, code != 0, done.stdout + done.stderr)
+                self.assertEqual("::error::the build failed" in done.stdout, code != 0)
 
     def test_release_step(self):
         (self.root / "dist").mkdir()
