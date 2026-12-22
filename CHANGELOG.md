@@ -5,6 +5,25 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 ## [Unreleased]
 
+## [0.7.3] - 2026-12-22
+
+A release-hardening release: intent 0045. No change to the gates, the guards, the hooks, the scaffold, the engine or
+the artifact formats.
+
+### Changed
+- **0045 — A CHANGELOG.md that can't be read stops a release before PyPI**
+  (`.aiops/0045-release-workflow-hardening/`). `verify` extracts the release notes, so the failure comes before
+  `publish`; it used to come after. A missing section still only warns, now in `verify`'s log.
+- CONTRIBUTING.md "Building a release" says that the "Protect release tags" ruleset is active on `refs/tags/v*`, where
+  the notes come from, and how to bump a pinned action.
+
+### Security
+- **0045 — No repository code runs beside the release workflow's write token.** `github-release`, the only job with
+  `contents: write`, has no checkout and no longer runs `scripts/release.py`: it downloads the archives and the notes
+  that the read-only `verify` job made, and calls `gh`.
+- **0045 — `actions/download-artifact` is pinned** to the v4.3.0 commit sha in the jobs that hold the OIDC token and
+  the write token.
+
 ## [0.7.2] - 2026-12-22
 
 A release-automation release: intent 0044. No change to the gates, the guards, the hooks, the scaffold, the engine or
@@ -1496,7 +1515,8 @@ First release as a Claude Code plugin. Earlier history is the `ai-native-sdlc-te
 - `scripts/bootstrap.sh`, `new-intent.sh`, `doctor.sh`, `validate-template.sh` and `run-evals.py` (replaced by `sdlc init`,
   `sdlc new`, `sdlc doctor`, `make check` and `claude plugin eval`). The template-only workflows have moved to the scaffold.
 
-[Unreleased]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.7.2...HEAD
+[Unreleased]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.7.3...HEAD
+[0.7.3]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.6.0...v0.7.0
