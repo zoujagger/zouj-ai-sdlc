@@ -73,7 +73,7 @@ Sketch of S2 (the final text is whatever passes the tests):
 ```
 
 ## Steps
-- [ ] **S1**: Pin both `actions/download-artifact` uses to the v4.3.0 commit
+- [x] **S1**: Pin both `actions/download-artifact` uses to the v4.3.0 commit
   - Files: `tests/test_release.py` (modify: class `Workflow`); `.github/workflows/release.yml` (modify: lines 88
     and 103)
   - Test first (red: both say `@v4`): `test_download_artifact_is_pinned`: every line using

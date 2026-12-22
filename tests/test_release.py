@@ -274,6 +274,20 @@ class Workflow(unittest.TestCase):
         self.assertNotIn("actions/checkout", publish)
         self.assertIsNone(re.search(r"(?m)^\s+(- )?run:", publish), "no repository code runs beside the OIDC token")
 
+    def test_download_artifact_is_pinned(self):
+        """0045 S1 (AC-2): it runs beside the OIDC and the write token, so every use names one full commit sha."""
+        import re
+
+        pins = {}
+        for name, body in self.jobs.items():
+            for line in body.splitlines():
+                if "actions/download-artifact@" in line:
+                    with self.subTest(job=name, line=line.strip()):
+                        self.assertRegex(line, r"uses: actions/download-artifact@[0-9a-f]{40}\s+# v\d+\.\d+\.\d+\s*$")
+                    pins.setdefault(name, set()).add(line.split("uses: ", 1)[1].strip())
+        self.assertEqual(sorted(pins), ["github-release", "publish"])
+        self.assertEqual(len(set().union(*pins.values())), 1, pins)
+
     def test_verify_job_checks_before_building(self):
         verify = self.jobs["verify"]
         order = ["fetch-depth: 0", "scripts/release.py check-version", "merge-base --is-ancestor", "make check",
