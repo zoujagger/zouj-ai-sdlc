@@ -47,9 +47,9 @@ def pyproject_version(root):
             if header:
                 table = header.group(1).strip()
                 continue
-            match = re.match(r'\s*version\s*=\s*"([^"]*)"\s*$', line)
+            match = re.match(r"""\s*version\s*=\s*(?:"([^"]*)"|'([^']*)')\s*(?:#.*)?$""", line)
             if table == "project" and match:
-                version = match.group(1)
+                version = match.group(1) if match.group(1) is not None else match.group(2)
                 break
     if not isinstance(version, str) or not version:
         raise ReleaseError("pyproject.toml: no [project] version")
@@ -137,7 +137,12 @@ def main(argv=None):
         if text is None:
             print(f"release: CHANGELOG.md has no section for {args.version}", file=sys.stderr)
             return NO_SECTION
-        args.out.write_text(text, encoding="utf-8")
+        try:
+            args.out.write_text(text, encoding="utf-8")
+        except OSError as exc:
+            print(f"release: {args.out}: cannot write the notes ({exc.__class__.__name__}: {exc.strerror})",
+                  file=sys.stderr)
+            return 1
         return 0
     return 2
 

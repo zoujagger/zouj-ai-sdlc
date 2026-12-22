@@ -57,10 +57,18 @@ One-time setup (done for this repository): the trusted publisher on PyPI for `zo
 repository `zouj-ai-sdlc`, workflow `release.yml`, environment `pypi`), and a `pypi` environment on GitHub with a
 required reviewer. Renaming the workflow file or the environment breaks publishing until the publisher is updated.
 
+Before approving a deployment, confirm that the run's commit is on `main` and that `verify` passed, its "Tagged
+commit is on main" step included. The approval is the one control a tag's own copy of `release.yml` can't remove: a
+tag pushed on a side-branch commit runs that commit's workflow. A tag ruleset on `refs/tags/v*` (restrict creation,
+block deletion and updates) narrows who can start a run; it is a repository setting, not set up today. `.github/` is
+listed in CODEOWNERS, but branch protection doesn't require code-owner reviews, so a workflow change reaches `main`
+through the `aiops-gates` audit only.
+
 When a run fails: Nothing is published unless the `publish` job succeeded, so a failure in `verify` or a rejected
-deployment leaves PyPI untouched; fix the cause, delete the tag, and tag again. A version PyPI accepted can be yanked
-but never replaced. Re-running the `github-release` job is safe: on an existing Release it only uploads the missing
-archives.
+deployment leaves PyPI untouched. Fix the cause, reject the pending `pypi` deployment (or cancel the run) if it is
+still waiting, then delete the tag and tag again: a new run for the same tag queues behind the old one, and approving
+the old one would publish the old commit. A version PyPI accepted can be yanked but never replaced. Re-running the
+`github-release` job is safe: on an existing Release it only uploads the missing archives.
 
 Fallback, if Actions is unavailable: build locally as below from a clean checkout of the tag and upload with `twine`
 from a throwaway venv, then create the Release with `gh release create`. That route needs a PyPI API token of your

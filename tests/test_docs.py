@@ -124,6 +124,10 @@ class ReleaseDocs(unittest.TestCase):
                       "Re-running the `github-release` job is safe"):
             self.assertIn(piece, flat, piece)
         self.assertNotIn("PYPI_API_TOKEN", flat)
+        # review 0044: re-tag safely, check the run before approving, and say what isn't enforced
+        for piece in ("reject the pending `pypi` deployment", "confirm that the run's commit is on `main`",
+                      "tag ruleset", "CODEOWNERS"):
+            self.assertIn(piece, flat, piece)
         install = " ".join((ROOT / "docs" / "install.md").read_text().split())
         self.assertNotIn("not part of this implementation", install)
         self.assertIn("release.yml", install)

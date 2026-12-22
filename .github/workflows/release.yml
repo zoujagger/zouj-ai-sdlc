@@ -23,6 +23,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Tag equals pyproject.toml and both plugin.json versions
         id: version
         env:
@@ -44,19 +45,23 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+      - uses: actions/setup-node@v6  # make check runs the OpenCode plugin test under node, as in ci.yml
+        with:
+          node-version: "22"
       - name: Install linters and the build frontend (pinned as in ci.yml)
         run: |
           set -euo pipefail
           sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
           pip install -q ruff==0.6.9 build==1.6.1
       - name: make check
-        run: make check
+        run: |
+          make check || { echo "::error::make check failed on the tagged commit; nothing was published"; exit 1; }
       - name: Build the sdist and wheel from the tag checkout
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
-          python3 scripts/build-package.py --sdist --wheel --outdir dist .
+          python3 scripts/build-package.py --sdist --wheel --outdir dist . || { echo "::error::the build failed; nothing was published"; exit 1; }
           ls -l dist
           expected="$(printf '%s\n' "zouj_ai_sdlc-${VERSION}-py3-none-any.whl" "zouj_ai_sdlc-${VERSION}.tar.gz")"
           found="$(cd dist && ls -1 | LC_ALL=C sort)"
@@ -93,6 +98,8 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: dist

@@ -95,6 +95,10 @@ class CheckVersion(Fixture):
         self.write_versions(pyproject="4.5.6")
         with mock.patch.dict(sys.modules, {"tomllib": None}):
             self.assertEqual(module.pyproject_version(self.root), "4.5.6")
+            # review 0044: a trailing comment and single quotes are valid TOML
+            for line in ('version = "4.5.7"  # bumped', "version = '4.5.7'", "version='4.5.7' # x"):
+                (self.root / "pyproject.toml").write_text(f'[project]\nname = "x"\n{line}\n')
+                self.assertEqual(module.pyproject_version(self.root), "4.5.7", line)
             (self.root / "pyproject.toml").write_text('[tool.x]\nversion = "1.0.0"\n')
             with self.assertRaises(module.ReleaseError):
                 module.pyproject_version(self.root)
@@ -161,6 +165,15 @@ class Notes(Fixture):
         # Unreleased is a heading with an empty body too
         done, out = self.notes("Unreleased")
         self.assertEqual(done.returncode, 3)
+
+    def test_unwritable_out_is_one_line(self):
+        """review 0044: an --out that can't be written is one release: line and exit 1, no traceback."""
+        (self.root / "CHANGELOG.md").write_text(CHANGELOG)
+        done = run("notes", "1.2.3", "--out", str(self.root / "missing-dir" / "notes.md"), root=self.root)
+        self.assertEqual(done.returncode, 1)
+        self.assertNotIn("Traceback", done.stderr)
+        self.assertEqual(len(done.stderr.strip().splitlines()), 1, done.stderr)
+        self.assertTrue(done.stderr.startswith("release: "), done.stderr)
 
     def test_unreadable_changelog_exits_1(self):
         done, out = self.notes("1.2.3")
@@ -270,6 +283,23 @@ class Workflow(unittest.TestCase):
         self.assertEqual(positions, sorted(positions))
         self.assertIn("origin/main", verify)
         self.assertNotIn("needs:", verify)
+        # review 0044 (R-3): a failed make check or build names its cause in an ::error:: line
+        self.assertRegex(verify, r"make check \|\| \{[^}]*::error::make check failed")
+        self.assertRegex(verify, r"build-package\.py[^\n]*\|\| \{[^}]*::error::the build failed")
+
+    def test_checkouts_do_not_persist_credentials(self):
+        """review 0044: no job keeps the job token in .git/config while repository code runs."""
+        import re
+
+        for name in ("verify", "github-release"):
+            with self.subTest(job=name):
+                body = self.jobs[name]
+                self.assertRegex(body, r"uses: actions/checkout@v4\n\s+with:\n(\s+[a-z-]+: [^\n]+\n)*?\s+persist-credentials: false\n")
+        self.assertEqual(len(re.findall(r"actions/checkout@", self.text)), 2)
+
+    def test_concurrency_serialises_runs_of_one_tag(self):
+        """R-1: runs of the same tag queue, none is cancelled mid-publish."""
+        self.assertRegex(self.top, r"(?m)^concurrency:\n  group: release-\$\{\{ github\.ref \}\}\n  cancel-in-progress: false\n")
 
     def test_github_release_job(self):
         release = self.jobs["github-release"]
@@ -290,6 +320,17 @@ class Workflow(unittest.TestCase):
                 self.assertEqual(len(ci_pin), 1)
                 self.assertEqual(re.findall(rf"\b{tool}==[0-9.]+", self.text), ci_pin)
         self.assertIn('python-version: "3.12"', self.jobs["verify"])
+        # review 0044: make check runs the OpenCode plugin test under node; same Node as ci.yml
+        ci_node = re.findall(r'node-version: "([0-9.]+)"', ci)
+        self.assertEqual(len(ci_node), 1)
+        self.assertIn("actions/setup-node@v6", self.jobs["verify"])
+        self.assertEqual(re.findall(r'node-version: "([0-9.]+)"', self.jobs["verify"]), ci_node)
+
+    def test_release_script_is_linted(self):
+        """review 0044: make lint runs ruff on scripts/release.py."""
+        makefile = (ROOT / "Makefile").read_text()
+        lint = next(line for line in makefile.splitlines() if "ruff check" in line)
+        self.assertIn("scripts/release.py", lint)
 
 
 if __name__ == "__main__":
