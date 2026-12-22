@@ -47,9 +47,9 @@ Publishing (OIDC): no PyPI token exists, neither as a repository secret nor on y
    `vX.Y.Z` tag can publish; any other `v*` tag fails the version check.
 3. The `verify` job checks the tag (plain `vX.Y.Z`, equal to the three versions, on `main`), extracts the release
    notes from CHANGELOG.md, runs `make check` and builds the sdist and wheel from the tag checkout. An unreadable
-   CHANGELOG.md fails `verify`, before anything is published; a missing section only warns. Then `publish` waits for the `pypi` environment's required
-   reviewer: approve the deployment in the run's page. It uploads those exact archives with
-   `pypa/gh-action-pypi-publish` (pinned to a commit sha) and is the only job with `id-token: write`.
+   CHANGELOG.md fails `verify`, before anything is published; a missing section only warns. Then `publish` waits for
+   the `pypi` environment's required reviewer: approve the deployment in the run's page. It uploads those exact
+   archives with `pypa/gh-action-pypi-publish` (pinned to a commit sha) and is the only job with `id-token: write`.
 4. `github-release` creates the GitHub Release with both archives attached and the CHANGELOG section as its notes
    (GitHub's generated notes, with a warning in `verify`'s log, when the section is missing). It is the only job with
    `contents: write` and runs no repository code: it downloads what `verify` made and calls `gh`.

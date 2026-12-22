@@ -324,6 +324,12 @@ class Workflow(unittest.TestCase):
         self.assertRegex(verify, r"make check \|\| \{[^}]*::error::make check failed")
         self.assertRegex(verify, r"build-package\.py[^\n]*\|\| \{[^}]*::error::the build failed")
 
+    def test_a_failure_always_stops_the_release(self):
+        """review 0045 (AC-4): nothing lets publish run after a failed step or job."""
+        for word in ("continue-on-error", "always()", "failure()", "cancelled()"):
+            self.assertNotIn(word, self.text, word)
+        self.assertNotIn("if:", self.jobs["publish"])
+
     def test_checkouts_do_not_persist_credentials(self):
         """review 0044: no job keeps the job token in .git/config while repository code runs. 0045: verify is the
         only job with a checkout."""
@@ -332,7 +338,11 @@ class Workflow(unittest.TestCase):
 
     def test_no_repository_code_beside_a_write_or_oidc_token(self):
         """0045 S2 (AC-1): a job with a write permission checks nothing out and runs nothing from the repository."""
-        privileged = [name for name, body in self.jobs.items() if ": write" in body]
+        import re
+
+        # review 0045: a quoted "write" is the same permission, and verify only ever inherits contents: read
+        privileged = [name for name, body in self.jobs.items() if re.search(r""":\s*["']?write""", body)]
+        self.assertNotIn("permissions", self.jobs["verify"])
         self.assertEqual(sorted(privileged), ["github-release", "publish"])
         for name in privileged:
             for word in ("actions/checkout", "scripts/", "python", "make "):
