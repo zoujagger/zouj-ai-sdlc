@@ -81,7 +81,7 @@ Sketch of S2 (the final text is whatever passes the tests):
     and `publish` and `github-release` each have at least one.
   - Then: `git ls-remote` confirms again that `v4.3.0` is `d3f86a106a0bac45b974a628896c90dbdf5c8093`.
   - Covers: AC-2, AC-5
-- [ ] **S2**: Extract the notes in `verify`; make `github-release` downloads and `gh` only
+- [x] **S2**: Extract the notes in `verify`; make `github-release` downloads and `gh` only
   - Files: `tests/test_release.py` (modify: class `Workflow`; new class `WorkflowScripts` and its helper);
     `.github/workflows/release.yml` (modify: `verify`, `github-release`, the header comment if it goes stale)
   - Test first, shape (red: the notes step is in `github-release`):
@@ -131,3 +131,4 @@ Sketch of S2 (the final text is whatever passes the tests):
 ## Deviation log
 | Date | Step | Deviation from plan | Reason | Commit |
 |---|---|---|---|---|
+| 2026-12-22 | S2 | `test_verify_job_checks_before_building` (0044) also changed: it now looks for the `dist` upload by its artifact name, not for the first `actions/upload-artifact@` | `verify` has two uploads now, and the notes one comes before `make check`; the order the test protects (checks, build, `dist` upload) is the same | the S2 commit |
