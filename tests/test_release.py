@@ -180,5 +180,26 @@ class Notes(Fixture):
         self.assertNotIn("https://github.com/zoujagger/zouj-ai-sdlc/compare/", text)
 
 
+class Pins(unittest.TestCase):
+    """0044 S3 (AC-4): no tracked file outside the historical records pins the yanked build 1.5.1."""
+
+    def test_no_tracked_file_pins_the_yanked_build(self):
+        listed = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z"], capture_output=True, check=True)
+        yanked = "build==" + "1.5.1"  # split so this file doesn't match itself
+        offenders = []
+        for rel in filter(None, listed.stdout.decode().split("\0")):
+            if rel.startswith(".aiops/") or rel == "CHANGELOG.md":
+                continue
+            path = ROOT / rel
+            if not path.is_file() or path.is_symlink():
+                continue
+            try:
+                if yanked in path.read_text(encoding="utf-8"):
+                    offenders.append(rel)
+            except (UnicodeDecodeError, OSError):
+                continue
+        self.assertEqual(offenders, [])
+
+
 if __name__ == "__main__":
     unittest.main()

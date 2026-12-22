@@ -623,6 +623,7 @@ class ShellHooks(RepoCase):
 
         ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
         self.assertRegex(ci, r"pip install -q ruff==\d+\.\d+\.\d+")
+        self.assertRegex(ci, r"pip install -q ruff==\d+\.\d+\.\d+ build==1\.6\.1\n")  # 0044 S3: 1.5.1 is yanked
         self.assertRegex(ci, r"npm install -g @anthropic-ai/claude-code@\d+\.\d+\.\d+")
         gates = ci[ci.index("aiops-gates:") :]
         self.assertIn('git worktree add -q "$RUNNER_TEMP/base"', gates)  # the base branch's engine, not the PR's

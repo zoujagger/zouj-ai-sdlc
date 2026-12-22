@@ -38,7 +38,7 @@ Every skill and agent edit goes through `canonical/`, followed by `make canonica
 ## Building a release
 Run `make check`, then build both archives with
 `python3 scripts/build-package.py --sdist --wheel --outdir dist .` (it needs the `build` frontend; CI pins
-`build==1.5.1`). There is no cache cleaning before the build: `make check` and the tests leave `__pycache__`
+`build==1.6.1`). There is no cache cleaning before the build: `make check` and the tests leave `__pycache__`
 folders and `.pyc` files under `lib/sdlc_engine/resources/`, and the packaging rules leave them out of both
 archives (`exclude-package-data` in `pyproject.toml`, `global-exclude` in `MANIFEST.in`; `tests/test_packaging.py`
 builds a tree with planted bytecode to prove it). A local build also leaves `lib/zouj_ai_sdlc.egg-info`; don't

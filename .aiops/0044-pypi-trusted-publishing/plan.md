@@ -99,7 +99,7 @@ jobs:
     - `test_real_changelog_has_the_current_release`: `notes <plugin.json version>` on the repository → exit 0 and
       non-empty.
   - Covers: AC-3
-- [ ] **S3**: Replace the yanked `build==1.5.1` pin with `build==1.6.1`
+- [x] **S3**: Replace the yanked `build==1.5.1` pin with `build==1.6.1`
   - Files: `.github/workflows/ci.yml` (modify: line 28); `CONTRIBUTING.md` (modify: the pin in "Building a release");
     `tests/test_shell_hooks.py` (modify: `test_ci_pins_tools` asserts `build==1.6.1`); `tests/test_release.py`
     (modify: `Pins.test_no_tracked_file_pins_the_yanked_build`)
