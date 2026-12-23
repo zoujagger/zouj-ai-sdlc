@@ -19,8 +19,8 @@ terminal.
 | 5 Deploy: release | `/zouj-ai-sdlc:deploy` (staging), `/zouj-ai-sdlc:release` | handoff note, CHANGELOG | the production approver | guard-deploy, GitHub Environment |
 | 6 Maintain | `/zouj-ai-sdlc:triage`, `:incident`, `:postmortem`, `:retro`, `ops/bands.yaml` | diagnosis → a **new intent.md** | the service owner triages | read-only diagnosis |
 
-Without a harness, the standalone CLI (`pip install zouj-ai-sdlc`, or the pinned `uvx`/`pipx` forms in the
-[README](../README.md)) drives and inspects the same lifecycle: `sdlc new`, `sdlc validate`, `sdlc where`, and
+Without a harness, the standalone CLI (installed with `uv`, or with pip in a virtualenv: the pinned commands are in the
+[README](../README.md#standalone-cli)) drives and inspects the same lifecycle: `sdlc new`, `sdlc validate`, `sdlc where`, and
 `sdlc approve` in your own terminal.
 
 `aiops-gates.yml` is the GitHub Actions audit; GitLab CI is supported too, through the opt-in `gitlab` part

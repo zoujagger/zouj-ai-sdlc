@@ -87,7 +87,7 @@ Sketch of the job in `ci.yml`, between `check` and `aiops-gates`:
     `build` and `uv` pins, `persist-credentials: false`, the build before the script, and no `permissions:`, `secrets.`,
     `if:` or `continue-on-error` in the job.
   - Covers: AC-1
-- [ ] **S3**: Document only uv and pip for the standalone CLI
+- [x] **S3**: Document only uv and pip for the standalone CLI
   - Files: `tests/test_docs.py` (modify: `test_pinned_uvx_pipx_and_plugin_install_paths` becomes
     `test_standalone_install_methods`); `README.md` ("Standalone CLI", and one sentence in "Codex hooks");
     `docs/install.md`; `docs/adoption.md`; `docs/sdlc.md`; `CONTRIBUTING.md` (how to run the smoke test)

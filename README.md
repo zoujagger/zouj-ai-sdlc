@@ -211,9 +211,9 @@ In a repo with `.aiops/`, `bind codex` also installs the guards for Codex:
 
 - **`.codex/sdlc-hook.sh`** is the launcher those groups run. It starts `/usr/bin/python3 -I` (else `python3`) on the
   engine in `$ZOUJ_SDLC_LIB`, else on the one installed for that interpreter, and never on the working tree's `lib/`.
-  `-I` skips user site-packages, so a `pip install --user` or a pipx install doesn't count: set `ZOUJ_SDLC_LIB` to the
-  directory holding `sdlc_engine/` (a clone's `lib/`, or the package's `site-packages`) in the environment you start
-  Codex from. This repository too needs one of the two. A guard call the launcher can't run is blocked (`G-FAIL-04`);
+  `-I` skips user site-packages, so a `pip install --user`, a `uv` install or one in a virtualenv doesn't count: set
+  `ZOUJ_SDLC_LIB` to the directory holding `sdlc_engine/` (a clone's `lib/`, or the package's `site-packages`) in the
+  environment you start Codex from. This repository too needs one of the two. A guard call the launcher can't run is blocked (`G-FAIL-04`);
   the prompt and stop hooks then only warn.
 - **Trust.** Codex runs a project's hooks only once the project is trusted and you review them in `/hooks`, and it pins
   that trust to each hook's hash: a hook that `sdlc upgrade` or `sdlc repair` changes is skipped until you review it
@@ -302,15 +302,23 @@ OpenCode rows of its threat model.
 The `sdlc` command is the engine on its own, without a harness: every lifecycle command (state cards, drafts,
 validation, setup, bind, upgrade) and the human-only ones (`approve`, `close`, `unlock`, `uninstall`) in your own
 terminal. Inside Claude Code it is on PATH through the native Claude Code plugin; elsewhere, install the packaged
-CLI from PyPI (v0.7.3 is published there), pinned to an exact version:
+CLI from PyPI (v0.7.3 is published there), pinned to an exact version.
 
+**With [uv](https://docs.astral.sh/uv/) (recommended).** Install the command, or run it once without installing:
 ```bash
+uv tool install zouj-ai-sdlc==0.7.3
 uvx --from zouj-ai-sdlc==0.7.3 sdlc --help
-pipx install zouj-ai-sdlc==0.7.3
 ```
 
-For a later release, pin its version instead: `uvx --from zouj-ai-sdlc==X.Y.Z sdlc …`,
-`pipx install zouj-ai-sdlc==X.Y.Z`.
+**With pip, in a virtualenv:**
+```bash
+python3 -m venv ~/.venvs/sdlc
+~/.venvs/sdlc/bin/python -m pip install zouj-ai-sdlc==0.7.3
+~/.venvs/sdlc/bin/sdlc --help
+```
+
+For a later release, pin its version in the same commands. CI tests these three ways of installing on
+every pull request (`install-smoke` in `.github/workflows/ci.yml`).
 
 To see which engine you have, `sdlc --version` (or `-V`) prints one line, `zouj-ai-sdlc X.Y.Z`, the same from the
 plugin, the PyPI package or a clone's `bin/sdlc`; it needs no repository (0.7.1 and later).
@@ -319,8 +327,8 @@ The `sdlc` console command has the 23 public commands `sdlc --help` lists, with 
 dispatch stays in the internal `sdlc hook <event>` namespace; the direct event aliases (`pre-edit`, `pre-bash`,
 `prompt`, `session-start`, `post-edit`) are deprecated and will be removed in 0.8.0. The Codex and OpenCode launchers
 that `sdlc bind` installs find the engine through `$ZOUJ_SDLC_LIB` or the package installed for `/usr/bin/python3` (else
-`python3`); a `pipx` install doesn't count for them ([Codex hooks](#codex-hooks)). PyPI publication happens on a release
-tag, through Trusted Publishing (`.github/workflows/release.yml`).
+`python3`); a `uv` install or one in a virtualenv doesn't count for them ([Codex hooks](#codex-hooks)). PyPI publication
+happens on a release tag, through Trusted Publishing (`.github/workflows/release.yml`).
 
 Changing a profile later is a run in your own terminal: `sdlc setup --profile solo|team`.
 

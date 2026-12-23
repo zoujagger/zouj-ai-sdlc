@@ -7,8 +7,9 @@ workflow with a human at every gate. There is no step without the gates.
 Each harness has its own route: the native Claude Code plugin (hooks, skills and agents), or `sdlc bind codex` and
 `sdlc bind opencode` in a repo with `.aiops/` for Codex CLI's hooks and OpenCode's plugin ([install](install.md)).
 For terminal-only use after a tagged PyPI release, install the standalone CLI with a pinned version:
-`uvx --from zouj-ai-sdlc==X.Y.Z sdlc` or `pipx install zouj-ai-sdlc==X.Y.Z`. These invoke the same 23 public
-commands; harness hook events stay under the internal `sdlc hook <event>` namespace.
+`uv tool install zouj-ai-sdlc==X.Y.Z` (or `uvx --from zouj-ai-sdlc==X.Y.Z sdlc` to run it once), or
+`pip install zouj-ai-sdlc==X.Y.Z` in a virtualenv. These invoke the same 23 public commands; harness hook events stay
+under the internal `sdlc hook <event>` namespace.
 `sdlc --version` (or `-V`) prints the engine version, `zouj-ai-sdlc X.Y.Z` (0.7.1 and later).
 
 | Step | You get | You do | Move up when |
