@@ -50,7 +50,7 @@ either:
 - An OpenCode tool that its table simply allows (`question`, `todowrite`, …) reaches no guard, so it gives no line.
 
 ## Steps
-- [ ] **S1**: Add the audit log module
+- [x] **S1**: Add the audit log module
   - Files: `lib/sdlc_engine/audit.py` (create); `tests/test_audit.py` (create)
   - Test first (red: no module):
     - `test_event_v1_shape`: the keys, their order and values for an allow, a block, each kind of tool and an unknown rule
@@ -139,3 +139,4 @@ installed.
 ## Deviation log
 | Date | Step | Deviation from plan | Reason | Commit |
 |---|---|---|---|---|
+| 2026-12-23 | S1 | Rotation locks the log's folder itself, not a `<log>.lock` file | one file fewer to create, ignore and explain; the same non-blocking `flock` | the S1 commit |

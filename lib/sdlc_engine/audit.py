@@ -1,0 +1,278 @@
+"""The audit log of guard decisions (0048): one JSON line per decision in `.aiops/logs/audit.jsonl`.
+
+`FileAuditSink` implements the AuditSink contract (core/contracts.py, not imported here: `typing` is slow to load and
+the hooks run on every tool call). Two rules shape the module:
+  - It never affects a guard. `record` swallows every error, never waits, and opens regular files only.
+  - It never writes free text. Every value of a line is a closed form: a rule id and its registered title, a tool's or
+    program's name, a path. Commands, contents, arguments and block messages are not written.
+"""
+
+import json
+import os
+import re
+import stat
+import time
+
+DEFAULT = ".aiops/logs/audit.jsonl"
+ENV = "SDLC_AUDIT_LOG"
+MAX_BYTES = 5 << 20  # the size past which the next event rotates the file
+KEEP = 3  # rotated files kept: audit.jsonl.1 (the newest) to .3
+TARGET_BYTES = 1024  # of `target` as written, so that a line stays under 2,048 bytes
+_CONFIG_BYTES = 1 << 20
+
+_PACKAGE = os.path.dirname(os.path.realpath(__file__))
+_TOOL_RE = re.compile(r"[A-Za-z0-9_.-]{1,128}\Z")
+_ASSIGN_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
+_PROGRAM_RE = re.compile(r"[A-Za-z0-9_.+-]{1,64}\Z")
+_SHELL_WORDS = frozenset(
+    "alias bg bind break builtin caller case cd command compgen complete compopt continue coproc declare dirs disown "
+    "do done echo elif else enable esac eval exec exit export false fc fg fi for function getopts hash help history if "
+    "jobs kill let local logout mapfile popd printf pushd pwd read readarray readonly return select set shift shopt "
+    "source suspend test then time times trap true type typeset ulimit umask unalias unset until wait while".split()
+)
+
+
+def find_root(start):
+    """The repo whose log a call from directory `start` belongs to: the nearest directory at or above it with a real
+    `.aiops/`, no further than the git repository's top. Outside a git repository, only `start` itself. Else None."""
+    start = here = os.path.realpath(start)
+    found = None
+    while True:
+        if found is None:
+            try:
+                if stat.S_ISDIR(os.lstat(os.path.join(here, ".aiops")).st_mode):
+                    found = here
+            except OSError:
+                pass
+        if os.path.lexists(os.path.join(here, ".git")):
+            return found
+        parent = os.path.dirname(here)
+        if parent == here:
+            return found if found == start else None
+        here = parent
+
+
+def _configured(root):
+    """`audit_log` in .aiops/config.json; True (the default) when it is missing or the file isn't a JSON object, which
+    the engine reads as its defaults too (machine.config)."""
+    try:
+        fd = os.open(os.path.join(root, ".aiops", "config.json"), os.O_RDONLY | os.O_NONBLOCK)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                return True
+            data = json.loads(os.read(fd, _CONFIG_BYTES))
+        finally:
+            os.close(fd)
+    except (OSError, ValueError):
+        return True
+    return data.get("audit_log", True) if isinstance(data, dict) else True
+
+
+def setting(root, env):
+    """(path, problem): the log's absolute path, or None when it is off or its setting is invalid; `problem` says why
+    it is invalid. $SDLC_AUDIT_LOG (`on`, `off` or a path) wins over the config (true, false or a path). A repo's
+    config comes with a clone, so its path must stay inside the repo; only the human's environment may leave it."""
+    root = str(root)
+    value, name = env.get(ENV) or "", f"${ENV}"
+    given = bool(value) and value.lower() != "on"
+    if not given:
+        switched_on = bool(value)
+        value, name = _configured(root), "audit_log in .aiops/config.json"
+        if value is True or (value is False and switched_on):
+            return os.path.join(root, DEFAULT), None
+        if value is False:
+            return None, None
+        if not isinstance(value, str):
+            return None, f"{name} must be true, false or a path"
+    elif value.lower() == "off":
+        return None, None
+    if not value.endswith(".jsonl") or "\0" in value:
+        return None, f"{name} must name a .jsonl file"
+    path = os.path.normpath(os.path.join(root, value))
+    if not given:
+        parts = os.path.relpath(path, root).split(os.sep)
+        if os.path.isabs(value) or value.startswith("~") or parts[0] == os.pardir:
+            return None, f"{name} must be a relative path inside the repo"
+        if ".git" in (p.casefold() for p in parts):
+            return None, f"{name} must not be inside .git/"
+    return path, None
+
+
+def _reason(rule):
+    """`<rule id> <its title in defaults/rules>`; the id alone when the registry can't say more."""
+    source = os.path.dirname(os.path.dirname(_PACKAGE))
+    base = source if os.path.isdir(os.path.join(source, "defaults")) else os.path.join(_PACKAGE, "resources")
+    try:
+        with open(os.path.join(base, "defaults", "rules"), encoding="utf-8") as f:
+            for line in f:
+                if line.startswith(rule + " "):
+                    return f"{rule} {line.split(None, 3)[3].strip()}"
+    except (OSError, ValueError, IndexError):
+        pass
+    return rule
+
+
+def _under(path, base):
+    return bool(base) and (path == base or path.startswith(base.rstrip("/") + "/"))
+
+
+def _path(call):
+    """The file a tool names, or the directory it searches (never a glob or a pattern)."""
+    given = next((p.value for role in ("target", "search-root") for p in call.paths if p.role == role), None)
+    if not given:
+        return None
+    home = call.home.rstrip("/")
+    if given == "~" or given.startswith("~/"):
+        given = home + given[1:]
+    path = os.path.normpath(os.path.join(call.cwd, given))
+    for root in (call.project_root, os.path.realpath(call.project_root)):
+        if _under(path, root):
+            path = os.path.relpath(path, root)
+            break
+    else:
+        if _under(path, home):
+            path = "~" + path[len(home):]
+    path = path[:TARGET_BYTES]
+    while len(json.dumps(path)) > TARGET_BYTES:
+        path = path[:-max(1, (len(json.dumps(path)) - TARGET_BYTES) // 12)]  # a character takes 12 bytes at most
+    return path
+
+
+def _program(call):
+    """The first program of a shell command: a shell word, or a bare name that is on PATH; anything else could be text
+    the log must not hold, so it is `other`."""
+    word = next((w for w in call.content[:4096].split() if not _ASSIGN_RE.match(w)), "")
+    if word in _SHELL_WORDS:
+        return word
+    if _PROGRAM_RE.match(word):
+        for directory in call.path_dirs:
+            file = os.path.join(directory, word)
+            if directory.startswith("/") and os.path.isfile(file) and os.access(file, os.X_OK):
+                return word
+    return "other"
+
+
+def event(call, decision, actor, now):
+    """The v1 line for one decision, as a dict in the order it is written."""
+    if call.action == "shell":
+        target = _program(call)
+    else:
+        target = _path(call) if call.action in ("read", "search", "write") else None
+    return {
+        "ts": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(now)) + f".{int(now * 1000) % 1000:03d}Z",
+        "v": 1,
+        "guard": call.hook,
+        "decision": "allow" if decision.allowed else "block",
+        "reason": None if decision.allowed else _reason(decision.rule_id),
+        "actor": actor,
+        "tool": call.tool if _TOOL_RE.match(call.tool) else "other",
+        "target": target,
+    }
+
+
+_DIR = os.O_RDONLY | os.O_DIRECTORY
+_APPEND = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
+
+
+def _open_folder(root, path):
+    """The log's folder as a descriptor. Inside the repo, no part of the way may be a link; the default folder is
+    created, with a .gitignore that hides everything in it."""
+    folder = os.path.dirname(path)
+    if not _under(folder, root):
+        return os.open(folder, _DIR)
+    default = path == os.path.join(root, DEFAULT)
+    fd = os.open(root, _DIR)
+    try:
+        for part in () if folder == root else os.path.relpath(folder, root).split(os.sep):
+            try:
+                sub = os.open(part, _DIR | os.O_NOFOLLOW, dir_fd=fd)
+            except FileNotFoundError:
+                if not default or part == ".aiops":
+                    raise
+                try:
+                    os.mkdir(part, 0o755, dir_fd=fd)
+                except FileExistsError:
+                    pass  # another guard made it first
+                sub = os.open(part, _DIR | os.O_NOFOLLOW, dir_fd=fd)
+            os.close(fd)
+            fd = sub
+        if default:
+            ignore = os.open(".gitignore", _APPEND & ~os.O_APPEND, 0o644, dir_fd=fd)
+            try:
+                if os.fstat(ignore).st_size == 0:  # new, or left empty by a full disk; guards may write it together
+                    os.write(ignore, b"*\n")
+            finally:
+                os.close(ignore)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _open_log(name, folder):
+    fd = os.open(name, _APPEND, 0o600, dir_fd=folder)
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise OSError(f"{name} is not a regular file")
+    return fd
+
+
+def _rotate(name, folder):
+    """Move the full log and the older ones up by one. False when another process is doing it. The lock is the folder's
+    own, taken without waiting; the size is read again under it, as another process may just have rotated."""
+    import fcntl
+
+    try:
+        fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    if os.stat(name, dir_fd=folder, follow_symlinks=False).st_size >= MAX_BYTES:
+        for n in range(KEEP, 0, -1):
+            try:
+                os.rename(f"{name}.{n - 1}" if n > 1 else name, f"{name}.{n}", src_dir_fd=folder, dst_dir_fd=folder)
+            except FileNotFoundError:
+                pass
+    return True
+
+
+class FileAuditSink:
+    """The AuditSink that appends to the log of the repo at `root`, for the harness `actor`."""
+
+    def __init__(self, root, actor, env):
+        self.root, self.actor, self.env = str(root), actor, env
+
+    def record(self, call, decision):
+        """Append one line. Any failure loses the line and nothing else."""
+        try:
+            path, _ = setting(self.root, self.env)
+            if path is None:
+                return
+            line = json.dumps(event(call, decision, self.actor, time.time()), separators=(",", ":")) + "\n"
+            self._append(path, line.encode("ascii"))
+        except Exception:  # noqa: BLE001 - the log must never change what a guard does
+            pass
+
+    def _append(self, path, line):
+        name = os.path.basename(path)
+        folder = _open_folder(self.root, path)
+        try:
+            fd = _open_log(name, folder)
+            try:
+                if os.fstat(fd).st_size >= MAX_BYTES and _rotate(name, folder):
+                    full, fd = fd, _open_log(name, folder)
+                    os.close(full)
+                os.write(fd, line)  # one write in append mode: lines of parallel guards don't mix
+            finally:
+                os.close(fd)
+        finally:
+            os.close(folder)  # and with it the lock
+
+
+def log(actor, start, call, decision, env):
+    """Record a decision on a call made from directory `start`; nothing in a repo without `.aiops/`."""
+    try:
+        root = find_root(start)
+    except Exception:  # noqa: BLE001 - as in record
+        return
+    if root is not None:
+        FileAuditSink(root, actor, env).record(call, decision)
