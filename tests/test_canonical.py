@@ -528,6 +528,8 @@ class Boundaries(unittest.TestCase):
                  *(":(exclude)" + p for p in OPENCODE_RESOURCES),  # 0040 S1
                  ":(exclude)lib/sdlc_engine/adapters/opencode.py",  # 0040 R-2: the OpenCode adapter
                  ":(exclude)lib/sdlc_engine/resources/.claude-plugin/plugin.json",  # 0041 R-5: the positioning
+                 ":(exclude)lib/sdlc_engine/adapters/claude_code.py",  # 0048 S2: the audit log's one call
+                 ":(exclude)lib/sdlc_engine/guards/paths.py",  # 0048 S4: .aiops/logs/ guarded as .aiops/state/ is
                  # a release adds its version to the byte copy of defaults/scaffold-history.json (0.7.0)
                  ":(exclude)lib/sdlc_engine/resources/defaults/scaffold-history.json"]
         out = subprocess.run(["git", "-C", str(ROOT), "diff", "--name-only", "main", "--", *paths],

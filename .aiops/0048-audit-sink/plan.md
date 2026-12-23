@@ -84,7 +84,7 @@ either:
       an allowed tool gives none;
     - both repeat S2's comparison of on, off and unwritable.
   - Covers: AC-1, AC-3
-- [ ] **S4**: Protect the folder and keep it out of git
+- [x] **S4**: Protect the folder and keep it out of git
   - Files: `defaults/protected-paths`, `lib/sdlc_engine/guards/paths.py` (`GUARDED_RE`, `ARTIFACT_PROBES`),
     `lib/sdlc_engine/lifecycle.py` (`GITIGNORE_LINES`, `ARTIFACT_TREE_RE`), `lib/sdlc_engine/cli.py` (the lines `init`
     adds, each only if missing), `.gitignore`, the copy in `lib/sdlc_engine/resources/` (by `make canonical`);
@@ -143,3 +143,4 @@ installed.
 | 2026-12-23 | S2 | Windows folders on PATH (`/mnt/<letter>/…`) aren't searched for the program's name, so a script found only there is logged as `other` | on WSL an unknown first word cost 17.7 ms; without them every case measured adds about 2 ms or less | the S2 commit |
 | 2026-12-23 | S2 | `tests/test_core.py::test_scan_root_fallback` removes `.aiops/` with its content | it removed an empty folder, which now holds the log (a listed risk) | the S2 commit |
 | 2026-12-23 | S3 | Codex and OpenCode log each guard as it decides, before the adapter prints the message and exits, not after | several guards judge one call in one process, and the message is printed only at the end; the tests show the output and status don't depend on the log | the S3 commit |
+| 2026-12-23 | S4 | `tests/test_canonical.py::test_protected_paths_untouched` names `adapters/claude_code.py` and `guards/paths.py` as changed by this intent; the package's `protected-paths` was edited by hand | that test lists every guard file an intent may change, and `make canonical` copies only `canonical/` | the S4 commit |

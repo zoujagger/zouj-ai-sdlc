@@ -724,17 +724,13 @@ def apply_init(root, actions, written=None):
     (root / ".aiops" / "state").mkdir(parents=True, exist_ok=True)
     gi = root / ".gitignore"
     lines = gi.read_text().splitlines() if gi.is_file() and not gi.is_symlink() else []
-    if ".aiops/state/" not in lines:
-        write_file(
-            root,
-            ".gitignore",
-            (
-                "\n".join(
-                    lines + ["", "# zouj-ai-sdlc engine state (active intent, test lock)", ".aiops/state/"]
-                ).lstrip("\n")
-                + "\n"
-            ).encode(),
-        )
+    wanted = list(lines)
+    if ".aiops/state/" not in wanted:
+        wanted += ["", "# zouj-ai-sdlc engine state (active intent, test lock)", ".aiops/state/"]
+    if ".aiops/logs/" not in wanted:  # the audit log (0048), under the line it goes with
+        wanted.insert(wanted.index(".aiops/state/") + 1, ".aiops/logs/")
+    if wanted != lines:
+        write_file(root, ".gitignore", ("\n".join(wanted).lstrip("\n") + "\n").encode())
         written.append(".gitignore")
 
 

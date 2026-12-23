@@ -570,5 +570,79 @@ class OpenCode(AdapterCase):
             self.assertEqual(codex.actor[0], module.__name__.rpartition(".")[2])
 
 
+class Folder(HookCase):
+    """S4: the agent can't change the log, and git never shows it."""
+
+    ACTOR, SCRIPTS, payload, hook = "claude-code", ClaudeCode.SCRIPTS, ClaudeCode.payload, ClaudeCode.hook
+
+    def sdlc(self, *args):
+        done = subprocess.run([sys.executable, "-I", str(ROOT / "bin" / "sdlc"), *args], env=self.env(), cwd=self.root,
+                              capture_output=True, text=True, timeout=60)  # fmt: skip
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        return done.stdout
+
+    def git(self, *args):
+        return subprocess.run(["git", *args], env=self.env(), cwd=self.root, capture_output=True, text=True,
+                              check=True).stdout  # fmt: skip
+
+    def test_agent_cannot_write_the_log(self):
+        self.record()
+        log = str(self.root / DEFAULT)
+        others = [str(self.root / x) for x in (".aiops/logs/.gitignore", ".AIOPS/LOGS/audit.jsonl")]
+        for path in (log, f"{log}.1", *others):
+            payload = self.payload("Write", file_path=path, content="x")
+            with self.subTest(path=path):
+                self.assertEqual(self.hook("pre-edit", payload)[0], 2)
+        self.assertEqual(self.hook("guard-files", self.payload("Write", file_path=log, content="x"))[0], 2)
+        for command in (
+            f"echo x > {DEFAULT}",
+            f"echo x >> {DEFAULT}.1",
+            f"rm {DEFAULT}",
+            "rm -rf .aiops/logs",
+            "mv .aiops/logs /tmp/x",
+            f"sed -i d {DEFAULT}",
+            "rm -rf .Aiops/logs",
+            "git checkout other -- '.aiops/lo*'",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(self.hook("pre-bash", self.payload("Bash", command=command))[0], 2)
+        for command in (f"cat {DEFAULT}", f"grep block {DEFAULT} | tail -5"):
+            for guard in ("guard-bash", "pre-bash"):
+                self.assertEqual(self.hook(guard, self.payload("Bash", command=command))[0], 0, command)
+        self.assertEqual(self.hook("guard-read", self.payload("Read", file_path=log))[0], 0)
+
+    def test_git_never_shows_the_log(self):
+        """In a repo initialized before this release, whose .gitignore has no line for it."""
+        self.git("add", "-A")
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "init")
+        self.hook("guard-read", self.payload("Read", file_path="docs/x.md"))
+        self.assertTrue(self.lines())
+        self.assertEqual(self.git("status", "--porcelain", "--untracked-files=all"), "")
+        self.git("add", "-A")
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def test_init_and_uninstall_edit_gitignore(self):
+        ignore = self.root / ".gitignore"
+        older = "dist/\n\n# zouj-ai-sdlc engine state (active intent, test lock)\n.aiops/state/\n"  # 0.7.3's init
+        for before in (None, "dist/\n", older):
+            with self.subTest(before=before):
+                shutil.rmtree(self.root / ".aiops")
+                ignore.unlink(missing_ok=True)
+                if before:
+                    ignore.write_text(before)
+                for _ in range(2):  # once, however often init runs
+                    self.sdlc("init")
+                    lines = ignore.read_text().splitlines()
+                    self.assertEqual([lines.count(x) for x in (".aiops/state/", ".aiops/logs/")], [1, 1], lines)
+                self.sdlc("uninstall", "--yes")
+                left = ignore.read_text() if ignore.exists() else ""
+                self.assertNotIn(".aiops", left)
+                self.assertNotIn("zouj", left)
+                self.assertEqual(left, "dist/\n" if before else "")
+
+    def test_this_repo_ignores_its_log(self):
+        self.assertIn(".aiops/logs/", (ROOT / ".gitignore").read_text().splitlines())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -14,7 +14,7 @@ from ..machine import PLUGIN_ROOT, glob_hit, globs
 from .bounds import PATH_BYTES, PATH_LIMIT, _deadline, BRACE_LIMIT, FIND_TESTS, FIND_TESTS_LIMIT, _PATH_DIRS
 
 
-GUARDED_RE = re.compile(r"^\.aiops/(config(/|\.json$)|state(/|$)|install-state\.json$)")
+GUARDED_RE = re.compile(r"^\.aiops/(config(/|\.json$)|(state|logs)(/|$)|install-state\.json$)")
 INTENT_TREE_RE = re.compile(r"^\.aiops(/\d{4}-[a-z0-9-]+(/.*)?)?$")
 INTENT_DIR_RE = re.compile(r"^\.aiops/(\d{4}-[a-z0-9-]+)(/|$)")  # an intent folder, by name
 
@@ -310,9 +310,9 @@ def _prefix_dir(prefix):
 # matches a leading dot): both are judged as git's, a superset of the shell's.
 GLOB_STAR, GLOB_ANY = 0, 1  # tokens of a glob; any other token is a (casefolded) literal character
 PATH_WORD_VALUE_OPTS = {"stash": {"-m", "--message"}, "restore": {"-s", "--source"}, "clean": {"-e", "--exclude"}}
-ARTIFACT_PROBES = (".aiops", ".aiops/config.json", ".aiops/config/x", ".aiops/state/x", ".aiops/install-state.json") + tuple(
-    f".aiops/0000-x/{a}" for a in ("intent.md", "spec.md", "plan.md", "review.md")
-)
+ARTIFACT_PROBES = (
+    ".aiops", ".aiops/config.json", ".aiops/config/x", ".aiops/state/x", ".aiops/logs/x", ".aiops/install-state.json",
+) + tuple(f".aiops/0000-x/{a}" for a in ("intent.md", "spec.md", "plan.md", "review.md"))  # fmt: skip
 
 
 def _glob_tokens(pattern):
