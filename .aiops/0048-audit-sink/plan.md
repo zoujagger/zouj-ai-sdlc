@@ -95,7 +95,7 @@ either:
     - `test_git_never_shows_the_log`: a repo initialized without the new line, after a decision: `git status` is clean;
     - `init` and `setup` add the line, once, also when the state line is already there; `uninstall` removes it.
   - Covers: AC-5
-- [ ] **S5**: `sdlc doctor` and the docs
+- [x] **S5**: `sdlc doctor` and the docs
   - Files: `lib/sdlc_engine/cli.py` (`cmd_doctor`); `docs/architecture.md`, `docs/install.md`, `docs/roadmap.md`;
     `templates/scaffold/.aiops/README.md` and its recorded hash; `lib/sdlc_engine/core/contracts.py` (its docstring says
     "no implementation yet"); `tests/test_audit.py`, `tests/test_docs.py`
@@ -144,3 +144,4 @@ installed.
 | 2026-12-23 | S2 | `tests/test_core.py::test_scan_root_fallback` removes `.aiops/` with its content | it removed an empty folder, which now holds the log (a listed risk) | the S2 commit |
 | 2026-12-23 | S3 | Codex and OpenCode log each guard as it decides, before the adapter prints the message and exits, not after | several guards judge one call in one process, and the message is printed only at the end; the tests show the output and status don't depend on the log | the S3 commit |
 | 2026-12-23 | S4 | `tests/test_canonical.py::test_protected_paths_untouched` names `adapters/claude_code.py` and `guards/paths.py` as changed by this intent; the package's `protected-paths` was edited by hand | that test lists every guard file an intent may change, and `make canonical` copies only `canonical/` | the S4 commit |
+| 2026-12-23 | S5 | Four records changed beside the docs: `defaults/scaffold-history.json` and its package copy (an `unreleased` entry), `tests/fixtures/guards-v0.4.3.json` (`GUARDED_RE`, `ARTIFACT_PROBES`), and the changed-file lists in `test_canonical.py`, `test_projections.py` and `test_cli.py` | each pins a file S2, S4 or S5 changes on purpose, and asks for a visible update and a log row | the S5 commit |

@@ -137,7 +137,8 @@ Code's markers and `OPENCODE=1`; Codex sets no marker ([threat model](#threat-mo
   `reviews`, `pulls_for`, with a `Review` tuple: what the CI audit reads under `team`; `forges/github.py`'s
   `GitHubForge` and `forges/gitlab.py`'s `GitLabForge` conform, with stdlib `urllib`, chosen by `forges.select` and
   imported only by `sdlc validate --ci` when a team audit needs a review) and `AuditSink` (`record(call, decision)`:
-  no implementation yet). They add no behavior, and no hook imports them (`typing` costs about 8 ms per process);
+  `audit.py`'s `FileAuditSink` conforms, 0048). They add no behavior, and no hook imports them (`typing` costs about
+  8 ms per process);
   `core.decide` stays the only entry point. The Claude adapter declares capabilities per event (`blocking` for its
   native PreToolUse callbacks); future integrations must distinguish native synchronous blocking from sandboxed
   execution and passive guidance. Missing/unknown capability data never implies a block guarantee. The alias is
@@ -198,6 +199,7 @@ and guard-read (`core.decide`), then the gate guard (`sdlc hook pre-bash` / `pre
 | State & CLI | `setup.py` | Guided setup: preflight, plan, profiles, human steps; `set_first_profile()` for the typed setup command |
 | State & CLI | `migrations.py` | Migrations `upgrade` lists (`legacy-approvals`: human-only) |
 | State & CLI | `cli.py` | `sdlc` commands and the hook dispatcher |
+| State & CLI | `audit.py` | The audit log of guard decisions: its setting, the v1 line, the append and the rotation; called by the adapters and `cli_hooks.py`, never by `core/` |
 | Packaging | `lifecycle.py` | Install-state (schema 2), adoption (`defaults/scaffold-history.json`), scaffold parts (`defaults/scaffold-parts`), `list-installed`/`repair`/`upgrade`/`uninstall` |
 | Packaging | `projections.py` | The projection engine: v1 Markdown regions (through `bindings.py`), `sdlc-*` JSON keys spliced into the text, whole `sdlc-*` TOML tables by line, `sdlc-*` symlinks and files; each recorded in install-state's `projections` ledger, which `bind`, `unbind`, `upgrade` and `repair` act on |
 | Packaging | `bindings.py` | The v1 region parser and renderer (`bind_text`, `unbind_text`), the guidance targets |
@@ -290,6 +292,12 @@ and guard-read (`core.decide`), then the gate guard (`sdlc hook pre-bash` / `pre
   one C call (a regex within the quadratic residual) delays it until that call returns, so `sdlc hook pre-bash` also
   arms a 12 s backstop: `faulthandler.dump_traceback_later`, a C thread that needs no GIL, so it fires during that
   call too, writes "Timeout" and the stack and exits 1, which `engine.sh` blocks as `G-FAIL-04`.
+- **The audit log** (0048). Each guard decision appends one line to `.aiops/logs/audit.jsonl`
+  ([fields and settings](install.md#audit-log)). It can't change a decision: it is written once the decision is final,
+  every error is swallowed, only a regular file is opened, without waiting, and rotation takes a lock only if it is
+  free. It holds closed forms only: a rule id and its registered title, a tool's or program's name, a path. Of the
+  gate guard's message only the rule id is read. A path from the repo's config must stay inside the repo, as that file
+  comes with a clone, and no folder on the way may be a link.
 - **Same decisions.** `tests/fixtures/guard-corpus.json`, recorded from the bash guards before each move (0022's 217
   calls, then guard-bash, guard-deploy and guard-tests: 911 in all), replays through the adapters with the same exit
   status, rule id and message, or a stricter one logged in the intent's plan (`CHANGELOG.md`).
@@ -410,14 +418,13 @@ for a later intent. 0026 closed git plumbing, the commands that move HEAD (`swit
 named in the entries below, the git routes for 0027 (stress-test decision 3), and what its review rounds 1 to 17 left
 in the "Git commands" entry and the entries below it.
 
-**At a glance.** One row per entry below, plus three design limits stated elsewhere in this document; the entries
+**At a glance.** One row per entry below, plus two design limits stated elsewhere in this document; the entries
 below hold every form, example and residual.
 
 | Gap | Scope | Impact / Mitigation |
 |---|---|---|
 | No approval marker under Codex | Codex CLI | `codex exec "Plan Approved 0001"`, or a script the agent writes that runs `sdlc approve`, makes a well-formed approval commit under `solo`. The `team` review is the control |
 | No approval route under OpenCode | OpenCode | Approvals only by `sdlc approve` in the human's terminal; `OPENCODE=1` is a deterrent a script can unset. The `team` review is the control |
-| `AuditSink` has no implementation | `core/contracts.py` | No audit log of decisions yet; the contract adds no behavior |
 | Git config keys and variables | gate guard, git | Keys and config files the guard doesn't read can carry refspecs or programs; CI audit reads config from the base branch |
 | Git commands | gate guard, git | `read-tree` then `commit`, user aliases, `update-ref -d`, `bisect` move trees or refs unjudged; CI audit |
 | Downloads with an unknown name | gate guard | The written path isn't known; CI audit |
@@ -441,6 +448,7 @@ below hold every form, example and residual.
 | Left open by 0037 | projections | Claude-specific prose in shared `.agents/`; user-only skills an agent may start there unguarded |
 | Left open by 0038 | contracts, install-state | Deny-list contract check; hand-written ledger entries; CODEOWNERS |
 | Left open by 0039 | Codex adapter | Shell `apply_patch`, `core.worktree`, nested repositories, `write_stdin`, read tools outside the matcher |
+| Left open by 0048 | audit log | A local record, not evidence: an interpreter can change it; secret file names and a hung network disk |
 | Left open by 0040 | OpenCode adapter | Refused loose edits and tools, unlisted config locations, link renames, no live OpenCode CLI in CI |
 
 <details>
@@ -916,6 +924,14 @@ below hold every form, example and residual.
     the engine can't check them, so `bind`, `upgrade` and `repair` say to read OpenCode's log.
   - The adapter is tested with fixtures read from OpenCode's source at v2.6.6 and a fake plugin context under node;
     no live OpenCode CLI runs in CI.
+- **Left open by 0048**, in the audit log:
+  - It is a diagnostic record. The guards refuse the agent's edits and shell writes to `.aiops/logs/`, as to
+    `.aiops/state/`, but an interpreter can still write there. A log moved elsewhere has no such protection, unless the
+    human adds it to `.aiops/config/protected-paths`.
+  - A file whose *name* is a secret or personal data is logged as `target`.
+  - `G-FAIL-04` blocks aren't logged: the engine never started.
+  - A log on a network disk that hangs would hold a guard until the harness's hook timeout, as the guards' own reads
+    there would.
 - **Left open by 0035** (for a later intent), in the projection engine, none of them a write the ledger checks allow:
   - `sdlc bind` builds install-state from the scaffold (as `repair` and `upgrade` do) when `.aiops/` exists without
     it, and says nothing about it; the new file shows in the diff, with an `"adopted": true` marker that stays.

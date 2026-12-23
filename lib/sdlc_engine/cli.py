@@ -973,6 +973,16 @@ def cmd_doctor(root, args):
             "remove them (`git config --local --unset <key>`): approvals refuse keys that can run code or change "
             "how git behaves",
         )
+    if initialized(root):  # the guards say nothing when they can't log (0048), so this is where it shows
+        from . import audit
+
+        path, why = audit.setting(root, os.environ)
+        why = why or (audit.problem(root, path) if path else None)
+        if why:
+            out(f"  ! audit log: nothing is logged: {why}\n      fix: correct `audit_log` in .aiops/config.json "
+                f"(human-owned), ${audit.ENV}, or the folder; guards decide the same without it")
+        else:
+            out(f"  ✓ audit log: {audit.shown(root, path) if path else 'off'}")
     if initialized(root) and not (root / ".github" / "workflows" / "aiops-gates.yml").is_file():
         out(
             "  ! .github/workflows/aiops-gates.yml missing: CI doesn't audit the approvals (the hard guarantee)\n"

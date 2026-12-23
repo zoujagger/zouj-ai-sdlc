@@ -2372,18 +2372,12 @@ class Docs(unittest.TestCase):
         # a release's tree is that release (0008); between releases a changed template is `unreleased` (0009), and
         # `scripts/scaffold-history.py --check` keeps the file in step with the tree either way
         if "unreleased" in history and "## [Unreleased]\n\n### " not in log:
-            # 0034 changes five templates before the next release notes are written.
+            # 0048 changes one template before the next release notes are written.
             released, current = history[version], history["unreleased"]
             self.assertEqual(current.keys(), released.keys())
             self.assertEqual(
                 {path for path in current if current[path] != released[path]},
-                {
-                    ".aiops/README.md",
-                    "REVIEW.md",
-                    "docs/adr/0001-record-architecture-decisions.md",
-                    "docs/postmortems/README.md",
-                    "docs/retros/README.md",
-                },
+                {".aiops/README.md"},
             )
         if "unreleased" not in history:  # a release commit: nothing waits in [Unreleased]
             self.assertNotIn("\n### ", unreleased)

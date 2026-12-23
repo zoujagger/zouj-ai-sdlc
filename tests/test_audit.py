@@ -644,5 +644,61 @@ class Folder(HookCase):
         self.assertIn(".aiops/logs/", (ROOT / ".gitignore").read_text().splitlines())
 
 
+class Doctor(HookCase):
+    """S5: the one place that says logging has stopped."""
+
+    def doctor(self, **env):
+        done = subprocess.run([sys.executable, "-I", str(ROOT / "bin" / "sdlc"), "doctor"], env=self.env(**env),
+                              cwd=self.root, capture_output=True, text=True, timeout=60)  # fmt: skip
+        found = re.findall(r"^  (.) audit log: (.*(?:\n      .*)*)", done.stdout, re.M)
+        self.assertEqual(len(found), 1, done.stdout + done.stderr)
+        return found[0], done.returncode
+
+    def test_doctor_reports_the_log(self):
+        logs = self.root / ".aiops" / "logs"
+        (mark, text), before = self.doctor()
+        self.assertEqual((mark, text), ("✓", DEFAULT))
+        self.assertFalse(logs.exists())  # it only looks
+        self.assertEqual(self.doctor(SDLC_AUDIT_LOG="off")[0], ("✓", "off"))
+        for problem, prepare, env in (
+            (".jsonl", None, {"SDLC_AUDIT_LOG": "nonsense"}),
+            ("inside the repo", lambda: self.config({"audit_log": "../x.jsonl"}), {}),
+            ("doesn't exist", lambda: self.config({"audit_log": "none/x.jsonl"}), {}),
+            ("not a folder", lambda: (self.config({}), logs.write_text("")), {}),
+            ("symbolic link", lambda: (logs.unlink(), logs.symlink_to(self.home)), {}),
+            ("not a regular file", lambda: (logs.unlink(), (logs / "audit.jsonl").mkdir(parents=True)), {}),
+        ):
+            with self.subTest(problem=problem):
+                if prepare:
+                    prepare()
+                (mark, text), status = self.doctor(**env)
+                self.assertEqual(mark, "!")
+                self.assertIn(problem, text)
+                self.assertIn("fix:", text)
+                self.assertEqual(status, before)  # a warning, never a failure
+        if os.getuid():
+            shutil.rmtree(logs)
+            self.record()
+            (logs / "audit.jsonl").chmod(0o400)
+            self.assertIn("not writable", self.doctor()[0][1])
+
+    def test_audit_log_is_documented(self):
+        texts = {n: " ".join((ROOT / n).read_text().split()) for n in (
+            "docs/install.md", "docs/architecture.md", "docs/roadmap.md", "templates/scaffold/.aiops/README.md",
+            "lib/sdlc_engine/core/contracts.py")}  # fmt: skip
+        for name in ("docs/install.md", "templates/scaffold/.aiops/README.md"):
+            for piece in ("`audit_log`", "`SDLC_AUDIT_LOG"):
+                self.assertIn(piece, texts[name], name)
+        for name in ("docs/install.md", "docs/architecture.md"):
+            self.assertIn(DEFAULT, texts[name], name)
+        for key in KEYS:
+            self.assertIn(f"`{key}`", texts["docs/install.md"])
+        self.assertIn("`audit.py`", texts["docs/architecture.md"])
+        for name, text in texts.items():
+            self.assertNotRegex(text, r"no implementation|aiops-audit\.jsonl", name)
+        self.assertEqual((ROOT / "templates/scaffold/.aiops/README.md").read_bytes(),
+                         (ROOT / "lib/sdlc_engine/resources/templates/scaffold/.aiops/README.md").read_bytes())
+
+
 if __name__ == "__main__":
     unittest.main()

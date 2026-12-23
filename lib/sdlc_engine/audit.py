@@ -99,6 +99,36 @@ def setting(root, env):
     return path, None
 
 
+def shown(root, path):
+    """`path` for a message: relative inside the repo."""
+    return os.path.relpath(path, root) if _under(path, str(root)) else path
+
+
+def problem(root, path):
+    """Why the log at `path` can't be written, or None. For `sdlc doctor`: it only looks, and creates nothing."""
+    root = str(root)
+    folder = os.path.dirname(path)
+    name = shown(root, folder)
+    steps = [folder]
+    if _under(folder, root):  # every folder on the way, as _open_folder walks it
+        parts = os.path.relpath(folder, root).split(os.sep)
+        steps = [os.path.join(root, *parts[:n + 1]) for n in range(len(parts))]
+        link = next((s for s in steps if os.path.islink(s)), None)
+        if link:
+            return f"{os.path.relpath(link, root)} is a symbolic link"
+    if not os.path.lexists(folder):
+        if path != os.path.join(root, DEFAULT):
+            return f"the folder {name} doesn't exist"
+        folder = os.path.dirname(folder)  # the guards create the default one
+    elif not os.path.isdir(folder):
+        return f"{name} is not a folder"
+    if os.path.lexists(path) and (os.path.islink(path) or not os.path.isfile(path)):
+        return f"{os.path.basename(path)} is not a regular file"
+    if not os.access(folder, os.W_OK | os.X_OK) or (os.path.isfile(path) and not os.access(path, os.W_OK)):
+        return f"{name} or the log in it is not writable"
+    return None
+
+
 def _reason(rule):
     """`<rule id> <its title in defaults/rules>`; the id alone when the registry can't say more."""
     source = os.path.dirname(os.path.dirname(_PACKAGE))

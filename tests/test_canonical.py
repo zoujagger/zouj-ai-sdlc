@@ -530,6 +530,8 @@ class Boundaries(unittest.TestCase):
                  ":(exclude)lib/sdlc_engine/resources/.claude-plugin/plugin.json",  # 0041 R-5: the positioning
                  ":(exclude)lib/sdlc_engine/adapters/claude_code.py",  # 0048 S2: the audit log's one call
                  ":(exclude)lib/sdlc_engine/guards/paths.py",  # 0048 S4: .aiops/logs/ guarded as .aiops/state/ is
+                 ":(exclude)lib/sdlc_engine/core/contracts.py",  # 0048 S5: AuditSink's docstring
+                 ":(exclude)lib/sdlc_engine/resources/templates/scaffold/.aiops/README.md",  # 0048 S5
                  # a release adds its version to the byte copy of defaults/scaffold-history.json (0.7.0)
                  ":(exclude)lib/sdlc_engine/resources/defaults/scaffold-history.json"]
         out = subprocess.run(["git", "-C", str(ROOT), "diff", "--name-only", "main", "--", *paths],
@@ -568,6 +570,7 @@ class Boundaries(unittest.TestCase):
                         and ln.split("\t", 1)[1].startswith("lib/sdlc_engine/resources/canonical/"))
                        or ln == "M\t" + gemini or ln in CODEX_RESOURCE_ROWS or ln in OPENCODE_RESOURCE_ROWS
                        or ln == "M\tlib/sdlc_engine/resources/.claude-plugin/plugin.json"  # 0041 R-5
+                       or ln == "M\tlib/sdlc_engine/resources/templates/scaffold/.aiops/README.md"  # 0048 S5
                        or ln == "M\tlib/sdlc_engine/resources/defaults/scaffold-history.json")]  # a release (0.7.0)
         self.assertEqual(bad, [])
 

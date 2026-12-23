@@ -103,9 +103,9 @@ then**; most of those gaps are closed (see the table above).
 - **Codex parity audit.** Re-check the Codex CLI adapter against Codex's current hook payloads and tools, and the
   corpus differences it lists.
 - **Contributor docs.** How to add a rule, an adapter or a canonical skill, and how to cut a release.
-- **A minimal decision audit log.** An additive `AuditSink` that appends each decision to `.git/aiops-audit.jsonl`,
-  outside the work tree, with no change to what is decided; a lightweight read-only way to inspect it (a proposed
-  `audit` subcommand, or a `--json` flag on `status`).
+- **A minimal decision audit log.** Built by 0048 for the next 0.7.x: an `AuditSink` that appends each guard decision to
+  `.aiops/logs/audit.jsonl`, with no change to what is decided. Still to come: a lightweight read-only way to inspect
+  it (a proposed `audit` subcommand, or a `--json` flag on `status`).
 
 ### 0.8.0 — Next minor
 - **Remove the deprecated hook aliases** (`pre-edit`, `pre-bash`, `prompt`, `session-start`, `post-edit`) and the
