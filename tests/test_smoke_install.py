@@ -54,9 +54,9 @@ class SmokeScript(unittest.TestCase):
         self.bin.mkdir()
         (self.bin / "git").symlink_to(shutil.which("git"))
         # uv tool install --offline --python P WHEEL; uvx --offline --python P --from WHEEL sdlc ARGS
-        self.stub("uv", f'[ "$1 $2 $3" = "tool install --offline" ] || exit 9\nmkdir -p "$UV_TOOL_BIN_DIR"\n'
+        self.stub("uv", f'[ "$1 $2 $3" = "tool install --offline" ] || exit 9\n/bin/mkdir -p "$UV_TOOL_BIN_DIR"\n'
                         f"printf '#!/bin/sh\\nexec \"{sys.executable}\" -c \"{RUN_WHEEL}\" \"%s\" \"$@\"\\n' \"$6\""
-                        ' > "$UV_TOOL_BIN_DIR/sdlc"\nchmod +x "$UV_TOOL_BIN_DIR/sdlc"\n')
+                        ' > "$UV_TOOL_BIN_DIR/sdlc"\n/bin/chmod +x "$UV_TOOL_BIN_DIR/sdlc"\n')
         self.stub("uvx", '[ "$1 $4 $6" = "--offline --from sdlc" ] || exit 9\nwheel="$5"\nshift 6\n'
                          f'exec "{sys.executable}" -c "{RUN_WHEEL}" "$wheel" "$@"\n')
 
@@ -97,6 +97,29 @@ class SmokeScript(unittest.TestCase):
                 errors = [line for line in done.stdout.splitlines() if line.startswith("::error::")]
                 self.assertEqual(len(errors), 1 if env else 0, errors)
                 self.assertTrue(all(method in line for line in errors), errors)
+
+    def test_another_sdlc_on_path_is_never_used(self):
+        """Verifier round 2: uvx runs the `sdlc` on PATH when the wheel provides none, so none may be reachable."""
+        used = self.root / "used"
+        self.stub("sdlc", f'echo "$*" >> "{used}"\necho "zouj-ai-sdlc {VERSION}"\n'
+                          "echo 'dry run: nothing was written.'\n")
+        self.stub("uvx", 'shift 6\nexec sdlc "$@"\n')  # what uvx does with a wheel that has no executable
+        done = self.smoke(tiny_wheel(self.root))
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertEqual(self.results(done), ["ok pip", "ok uv tool install", "FAIL uvx: sdlc --help"])
+        self.assertFalse(used.exists())
+
+    def test_wrong_output_shows_stderr(self):
+        """Review round 2: a command that exits 0 with the wrong output still shows what it wrote on stderr."""
+        module = self.module()
+        for replies in ({"version": "print('the cause', file=sys.stderr)"},
+                        {"setup": "print('the cause', file=sys.stderr)"}):
+            with self.subTest(replies=replies):
+                work = Path(tempfile.mkdtemp(dir=self.root))
+                command = [sys.executable, "-c", RUN_WHEEL, str(tiny_wheel(work, **replies))]
+                with self.assertRaises(module.Failure) as caught:
+                    module.check(command, VERSION, work, module.environment(work))
+                self.assertIn("the cause", caught.exception.output)
 
     def test_each_check_can_fail(self):
         cases = (("sdlc --help", {"help": "sys.exit(1)"}),
