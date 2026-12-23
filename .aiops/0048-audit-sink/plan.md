@@ -75,7 +75,7 @@ either:
   - Then: the recorded corpus and conformance tests still pass unchanged, and the added time per guard call is measured
     (median of 50 calls, on and off; at most 5 ms).
   - Covers: AC-1, AC-3
-- [ ] **S3**: Log Codex's and OpenCode's decisions
+- [x] **S3**: Log Codex's and OpenCode's decisions
   - Files: `lib/sdlc_engine/adapters/codex.py`, `lib/sdlc_engine/adapters/opencode.py` (modify); `tests/test_audit.py`
   - Test first (red: no line, or the wrong actor):
     - `test_codex_logs_each_guard`: a shell call, a two-file patch, an MCP tool and a refused tool: the expected lines
@@ -142,3 +142,4 @@ installed.
 | 2026-12-23 | S1 | Rotation locks the log's folder itself, not a `<log>.lock` file | one file fewer to create, ignore and explain; the same non-blocking `flock` | the S1 commit |
 | 2026-12-23 | S2 | Windows folders on PATH (`/mnt/<letter>/…`) aren't searched for the program's name, so a script found only there is logged as `other` | on WSL an unknown first word cost 17.7 ms; without them every case measured adds about 2 ms or less | the S2 commit |
 | 2026-12-23 | S2 | `tests/test_core.py::test_scan_root_fallback` removes `.aiops/` with its content | it removed an empty folder, which now holds the log (a listed risk) | the S2 commit |
+| 2026-12-23 | S3 | Codex and OpenCode log each guard as it decides, before the adapter prints the message and exits, not after | several guards judge one call in one process, and the message is printed only at the end; the tests show the output and status don't depend on the log | the S3 commit |

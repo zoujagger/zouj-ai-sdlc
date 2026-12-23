@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 
 from ..core import port
-from ..core.model import Decision
+from ..core.model import Decision, ToolCall
 from . import claude_code as cc
 from .codex_patch import PatchError, apply_hunks, parse
 
@@ -86,11 +86,25 @@ class PayloadError(ValueError):
 
 
 class Blocked(Exception):
-    """A decision reached while translating: carries the block's (status, message)."""
+    """A decision reached while translating: carries the block's (status, message). `logged`: a guard decided it, and
+    is in the audit log already; otherwise it is the adapter's own refusal."""
 
-    def __init__(self, message):
+    def __init__(self, message, logged=False):
         super().__init__(message)
         self.message = message
+        self.logged = logged
+
+
+actor = ["codex"]  # the harness the audit log names (0048); OpenCode's adapter sets its own, as it uses these helpers
+
+
+def _log_refusal(data, message):
+    """The adapter's own refusal in the audit log: the tool's name and the rule id, nothing else of either argument."""
+    found = re.search(r"BLOCKED \[(G-[A-Z]+-\d\d)\]", message)
+    tool = data.get("tool_name", data.get("tool")) if isinstance(data, dict) else None
+    call = ToolCall("other", (), "", ".", ".", "", "", (), actor[0], tool if isinstance(tool, str) else "")
+    decision = Decision(False, found.group(1) if found else "unknown", actor[0])
+    cc.log_decision(actor[0], ".", actor[0], call, decision, os.environ)
 
 
 def _unreadable(e):
@@ -330,17 +344,22 @@ def to_call(name, data, raw, env):
 
 
 def _core(guard, claude, env):
-    """Claude Code's adapter's decision for guard `guard` on the Claude-shaped payload (claude_code.main's steps)."""
+    """Claude Code's adapter's decision for guard `guard` on the Claude-shaped payload (claude_code.main's steps), added
+    to the audit log."""
     hook = cc.HOOKS[guard]
+    call = None
     try:
         try:
             call = cc.to_call(guard, claude, json.dumps(claude), env)
         except cc.PayloadError as e:
-            return cc._unreadable(hook, e)
-        raw_tool = cc._subst(cc._jq(claude.get("tool_name")))
-        return port.decide(call, rules={} if not cc._known_tool(guard, raw_tool) else None)
+            decision = cc._unreadable(hook, e)
+        else:
+            raw_tool = cc._subst(cc._jq(claude.get("tool_name")))
+            decision = port.decide(call, rules={} if not cc._known_tool(guard, raw_tool) else None)
     except Exception as e:  # noqa: BLE001 - anything outside decide() fails closed, as in claude_code.main
-        return port.internal(e, hook)
+        decision = port.internal(e, hook)
+    cc.log_decision(actor[0], env.get("CLAUDE_PROJECT_DIR") or ".", hook, call, decision, env)
+    return decision
 
 
 def _gate(event, claude, root):
@@ -355,7 +374,7 @@ def _gate(event, claude, root):
     with tempfile.TemporaryFile("w+", encoding="utf-8", errors="surrogateescape") as err:
         try:
             sys.stdin, sys.stdout, sys.stderr = io.StringIO(json.dumps(claude)), io.StringIO(), err
-            status = cli_hooks.dispatch(event)
+            status = cli_hooks.dispatch(event, actor[0], root)
         finally:
             sys.stdin, sys.stdout, sys.stderr = saved
         err.seek(0)
@@ -376,10 +395,10 @@ def _judge_shell(command, cwd, root):
     for guard in ("bash", "deploy"):
         d = _core(guard, claude, env)
         if not d.allowed:
-            raise Blocked(d.message())
+            raise Blocked(d.message(), logged=True)
     status, message = _gate("pre-bash", claude, root)
     if status:
-        raise Blocked(message)
+        raise Blocked(message, logged=True)
 
 
 def _judge_write(path, content, cwd, root):
@@ -390,10 +409,10 @@ def _judge_write(path, content, cwd, root):
     for guard in ("files", "tests"):
         d = _core(guard, claude, env)
         if not d.allowed:
-            raise Blocked(d.message())
+            raise Blocked(d.message(), logged=True)
     status, message = _gate("pre-edit", claude, root)
     if status:
-        raise Blocked(message)
+        raise Blocked(message, logged=True)
 
 
 def _patch_refused(rule, reason):
@@ -567,7 +586,7 @@ def _pre_tool_use(data):
                   "hook_event_name": "PreToolUse"}
         d = _core("deploy", claude, _env(root, data["cwd"]))
         if not d.allowed:
-            raise Blocked(d.message())
+            raise Blocked(d.message(), logged=True)
         return
     raise Blocked(_refused(
         f"the Codex tool '{tool}' isn't one the guards can judge, so it fails closed.",
@@ -591,6 +610,7 @@ def _parse(raw):
 
 
 def _guard_main():
+    data = None
     try:
         try:
             data = _parse(_read())
@@ -600,13 +620,17 @@ def _guard_main():
             os.chdir(cwd)
             _deadline[0] = time.monotonic() + DEADLINE_SECONDS
             _pre_tool_use(data)
+            return 0, ""
         except PayloadError as e:
-            return cc.encode_decision(_unreadable(e))
+            message = _unreadable(e).message()
     except Blocked as b:
-        return 2, b.message
+        message = b.message
+        if b.logged:
+            return 2, message
     except Exception as e:  # noqa: BLE001 - anything else fails closed
-        return cc.encode_decision(port.internal(e, HOOK))
-    return 0, ""
+        message = port.internal(e, HOOK).message()
+    _log_refusal(data, message)
+    return 2, message
 
 
 def _prompt_main():
@@ -663,6 +687,7 @@ def _stop_main():
 
 
 def main(argv):
+    actor[0] = "codex"
     event = argv[0] if argv else ""
     if event == "user-prompt-submit":
         out, err = _prompt_main()
@@ -686,6 +711,7 @@ def main(argv):
             status, message = _guard_main()
     else:
         status, message = cc.encode_decision(_unreadable(f"unknown event {event!r}"))
+        _log_refusal(None, message)
     if message:
         cc._emit(message if message.endswith("\n") else message + "\n")
     return status

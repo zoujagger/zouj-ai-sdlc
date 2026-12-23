@@ -450,5 +450,125 @@ class ClaudeCode(HookCase):
             claude_code.log_decision("claude-code", ".", "guard-read", None, model.ALLOW, {})
 
 
+class AdapterCase(HookCase):
+    """S3: through the adapter's main, as its launcher runs it. It judges a call with several guards in one process."""
+
+    def adapter(self, module, event, payload, **env):
+        code = (f"import sys; sys.path.insert(0, {str(ROOT / 'lib')!r}); "
+                f"from sdlc_engine.adapters.{module} import main; sys.exit(main([{event!r}]))")  # fmt: skip
+        return self.run_hook([sys.executable, "-I", "-c", code], payload, **env)
+
+    def check(self, cases, run):
+        for payload, want in cases:
+            with self.subTest(payload=payload):
+                status, _, err = run(payload)
+                lines = self.logged()
+                self.assertEqual([x[:2] + (x[3], x[4]) for x in lines], [w[:2] + w[3:] for w in want], err)
+                self.assertEqual(status, 2 if any(w[1] == "block" for w in want) else 0, err)
+                for got, w in zip(lines, want):
+                    self.assertTrue(got[2].startswith(w[2]) and bool(got[2]) == bool(w[2]), (got, w))
+
+
+def allow(guard, tool, target):
+    return (guard, "allow", "", tool, target)
+
+
+def blocked(guard, rule, tool, target):
+    return (guard, "block", rule, tool, target)
+
+
+def shell(target):
+    return [allow(g, "Bash", target) for g in ("guard-bash", "guard-deploy", "pre-bash")]
+
+
+def write(target, tool="Write"):
+    return [allow(g, tool, target) for g in ("guard-files", "guard-tests", "pre-edit")]
+
+
+class Codex(AdapterCase):
+    ACTOR = "codex"
+
+    def cases(self):
+        def p(tool, ti):
+            return {"tool_name": tool, "tool_input": ti, "cwd": str(self.root), "hook_event_name": "PreToolUse"}
+
+        two = ("*** Begin Patch\n*** Add File: docs/a.md\n+a\n*** Update File: docs/x.md\n@@\n-old\n+new\n"
+               "*** End Patch\n")  # fmt: skip
+        code = "*** Begin Patch\n*** Add File: src.py\n+a\n*** End Patch\n"
+        delete = "*** Begin Patch\n*** Delete File: docs/x.md\n*** End Patch\n"
+        return [
+            (p("shell", {"command": "ls docs"}), shell("ls")),
+            (p("shell", {"command": "git push --force origin main"}), [blocked("guard-bash", "G-", "Bash", "git")]),
+            (p("shell", {"command": "echo x > src.py"}),
+             shell("echo")[:2] + [blocked("pre-bash", "G-LOCK-", "Bash", "echo")]),
+            (p("apply_patch", {"command": two}), write("docs/a.md") + write("docs/x.md")),
+            (p("apply_patch", {"command": code}),
+             write("src.py")[:2] + [blocked("pre-edit", "G-LOCK-01", "Write", "src.py")]),
+            (p("apply_patch", {"command": delete}), shell("rm")),
+            (p("apply_patch", {"command": "no patch"}), [blocked("codex", "G-FAIL-", "apply_patch", None)]),
+            (p("mcp__x__deploy", {"environment": "production"}),
+             [blocked("guard-deploy", "G-DEPLOY-", "mcp__x__deploy", None)]),
+            (p("WebSearch", {"query": SECRET}), [blocked("codex", "G-FAIL-05", "WebSearch", None)]),
+            ("not json", [blocked("codex", "G-FAIL-02", "other", None)]),
+        ]  # fmt: skip
+
+    def hook(self, payload, **env):
+        return self.adapter("codex", "pre-tool-use", payload, **env)
+
+    def test_codex_logs_each_guard(self):
+        self.check(self.cases(), self.hook)
+
+    def test_unknown_event(self):
+        self.assertEqual(self.adapter("codex", "post-tool-use", "{}")[0], 2)
+        self.assertEqual([x[:3] for x in self.logged()], [("codex", "block", "G-FAIL-02")])
+
+    def test_decisions_are_identical_without_a_log(self):
+        self.assertSameWithoutLog(lambda c, **env: self.hook(c[0], **env), self.cases())
+
+
+class OpenCode(AdapterCase):
+    ACTOR = "opencode"
+
+    def cases(self):
+        def p(tool, ti):
+            return {"v": 1, "event": "tool", "tool": tool, "input": ti, "codemode": False, "sessionID": "ses_1",
+                    "agent": "build", "cwd": str(self.root)}  # fmt: skip
+
+        doc = str(self.root / "docs" / "x.md")
+        loose = {"path": doc, "oldString": "absent", "newString": "y"}
+        return [
+            (p("shell", {"command": "ls docs"}), shell("ls")),
+            (p("write", {"path": doc, "content": SECRET}), write("docs/x.md")),
+            (p("edit", {"path": doc, "oldString": "old", "newString": "new"}), write("docs/x.md", "Edit")),
+            (p("edit", loose), write("docs/x.md", "Edit") + [blocked("opencode", "G-FAIL-05", "edit", None)]),
+            (p("read", {"path": doc}), [allow("guard-read", "Read", "docs/x.md")]),
+            (p("read", {"path": str(self.root / ".env")}), [blocked("guard-read", "G-SEC-", "Read", ".env")]),
+            (p("grep", {"pattern": SECRET, "path": "docs"}), [allow("guard-read", "Grep", "docs")]),
+            (p("todowrite", {"todos": []}), []),
+            (p("machine_copy", {}), [blocked("opencode", "G-FAIL-05", "machine_copy", None)]),
+            (p("x_deploy", {"environment": "production"}),
+             [blocked("guard-deploy", "G-DEPLOY-", "mcp__x_deploy", None)]),
+            ("not json", [blocked("opencode", "G-FAIL-02", "other", None)]),
+        ]  # fmt: skip
+
+    def hook(self, payload, **env):
+        return self.adapter("opencode", "tool", payload, **env)
+
+    def test_opencode_logs_each_guard(self):
+        self.check(self.cases(), self.hook)
+
+    def test_decisions_are_identical_without_a_log(self):
+        self.assertSameWithoutLog(lambda c, **env: self.hook(c[0], **env), self.cases())
+
+    def test_the_actor_follows_the_adapter(self):
+        """OpenCode calls Codex's helpers, so each main says whose decisions they log."""
+        from sdlc_engine.adapters import codex, opencode
+
+        for module, event in ((opencode, "none"), (codex, "none")):
+            with mock.patch.object(sys, "stderr"), mock.patch.object(codex.cc, "log_decision"):
+                module.main([event])
+            self.assertEqual(codex.actor[0], module.__name__.rpartition(".")[2])
+
+
 if __name__ == "__main__":
     unittest.main()

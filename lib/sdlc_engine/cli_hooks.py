@@ -46,7 +46,7 @@ def _pre(check):
     return run
 
 
-def _log(event, data, status, actor):
+def _log(event, data, status, actor, start):
     """The gate guard's decision in the audit log (0048): metadata of the call, and only the rule id of the message."""
     try:
         from .adapters.claude_code import log_decision
@@ -55,7 +55,7 @@ def _log(event, data, status, actor):
         data = data if isinstance(data, dict) else {}
         ti = data.get("tool_input") if isinstance(data.get("tool_input"), dict) else {}
         cwd = data.get("cwd") if isinstance(data.get("cwd"), str) else os.getcwd()
-        start = os.environ.get("CLAUDE_PROJECT_DIR") or cwd
+        start = start or os.environ.get("CLAUDE_PROJECT_DIR") or cwd
         path = ti.get("file_path") or ti.get("notebook_path")
         command = ti.get("command")
         tool = data.get("tool_name")
@@ -192,9 +192,10 @@ HOOKS = {
 }
 
 
-def dispatch(event, actor="claude-code"):
+def dispatch(event, actor="claude-code", start=None):
     """Read and dispatch one state-engine event, preserving its established error/status protocol. The gate guard's
-    decisions go to the audit log as `actor`'s, once the backstop is off: a slow log can't turn into a block."""
+    decisions go to the audit log as `actor`'s, once the backstop is off: a slow log can't turn into a block. `start`
+    is a directory of the repo whose log it is; by default the session's."""
     raw = sys.stdin.read()
     try:
         data = json.loads(raw) if raw.strip() else {}
@@ -203,7 +204,7 @@ def dispatch(event, actor="claude-code"):
     _blocked_by[0] = None
     status = _dispatch(event, data)
     if event in ("pre-edit", "pre-bash"):
-        _log(event, data, status, actor)
+        _log(event, data, status, actor, start)
     return status
 
 
