@@ -58,3 +58,4 @@ Rollback before the tag: revert the release commit.
 | Date | Step | Deviation from plan | Reason | Commit |
 |---|---|---|---|---|
 | 2026-12-23 | Review | A second commit makes three statements in the CHANGELOG more exact: a command's program name is logged, a moved log isn't protected, and what to do with old `.pyc` files | review findings; the section becomes the GitHub Release notes | the review-fix commit |
+| 2026-12-23 | Review | A third commit says that a log moved outside the repo can't be fully protected, in the CHANGELOG and in `docs/architecture.md`, which had the same imprecision | re-check of the second commit | the second review-fix commit |

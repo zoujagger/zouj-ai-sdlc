@@ -30,8 +30,9 @@ change. The guards refuse one thing more: the agent's writes to `.aiops/logs/`.
 
 ### Changed
 - **0048 — The agent can't write to `.aiops/logs/`**, as with `.aiops/state/`: Edit, Write and shell writes there are
-  refused in every state. A log you move elsewhere isn't protected unless you add it to
-  `.aiops/config/protected-paths`. `sdlc init` adds `.aiops/logs/` to `.gitignore`, and `uninstall` removes the line.
+  refused in every state. A log you move elsewhere in the repo isn't protected unless you add it
+  (`<path>*`, to cover the old copies) to `.aiops/config/protected-paths`; one outside the repo can't be fully
+  protected. `sdlc init` adds `.aiops/logs/` to `.gitignore`, and `uninstall` removes the line.
 - **0048 — The scaffold's `.aiops/README.md`** describes the log and `audit_log`.
 - **0047 — The docs give two ways to install the standalone CLI**: uv (recommended) and pip in a virtualenv. `pipx` is
   no longer documented; existing installs keep working.
