@@ -62,7 +62,7 @@ Sketch of the job in `ci.yml`, between `check` and `aiops-gates`:
 ```
 
 ## Steps
-- [ ] **S1**: Add the smoke test script
+- [x] **S1**: Add the smoke test script
   - Files: `scripts/smoke-install.py` (create); `tests/test_smoke_install.py` (create); `Makefile` (modify: `lint` runs
     ruff on the script)
   - Test first (red: the script doesn't exist). The tests make a tiny wheel with `zipfile`, whose `sdlc` answers the
