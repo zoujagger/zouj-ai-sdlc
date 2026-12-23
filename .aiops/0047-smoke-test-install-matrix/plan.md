@@ -127,3 +127,4 @@ After the PR's first run, the maintainer decides whether to make `install-smoke`
 ## Deviation log
 | Date | Step | Deviation from plan | Reason | Commit |
 |---|---|---|---|---|
+| 2026-12-23 | S1, S3 | Pre-review round 1 fixes: `--version` compared exactly on stdout (uvx's progress goes to stderr); a wheel name without a version gives a one-line error; tests cover offline installs, contained directories and timeouts, and no longer inherit `GIT_DIR`; the docs name the `venv` prerequisite | the code-reviewer's 7 MINOR findings; for the missing-templates one, the script's docstring now says `tests/test_packaging.py` covers it | the commit adding this row |

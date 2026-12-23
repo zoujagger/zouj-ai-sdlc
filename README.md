@@ -213,8 +213,8 @@ In a repo with `.aiops/`, `bind codex` also installs the guards for Codex:
   engine in `$ZOUJ_SDLC_LIB`, else on the one installed for that interpreter, and never on the working tree's `lib/`.
   `-I` skips user site-packages, so a `pip install --user`, a `uv` install or one in a virtualenv doesn't count: set
   `ZOUJ_SDLC_LIB` to the directory holding `sdlc_engine/` (a clone's `lib/`, or the package's `site-packages`) in the
-  environment you start Codex from. This repository too needs one of the two. A guard call the launcher can't run is blocked (`G-FAIL-04`);
-  the prompt and stop hooks then only warn.
+  environment you start Codex from. This repository too needs one of the two. A guard call the launcher can't run is
+  blocked (`G-FAIL-04`); the prompt and stop hooks then only warn.
 - **Trust.** Codex runs a project's hooks only once the project is trusted and you review them in `/hooks`, and it pins
   that trust to each hook's hash: a hook that `sdlc upgrade` or `sdlc repair` changes is skipped until you review it
   again, and `bind`, `upgrade` and `repair` say so. The hooks are a guardrail; CI's approval audit is
@@ -310,7 +310,7 @@ uv tool install zouj-ai-sdlc==0.7.3
 uvx --from zouj-ai-sdlc==0.7.3 sdlc --help
 ```
 
-**With pip, in a virtualenv:**
+**With pip, in a virtualenv** (Debian and Ubuntu need the `python3-venv` package first):
 ```bash
 python3 -m venv ~/.venvs/sdlc
 ~/.venvs/sdlc/bin/python -m pip install zouj-ai-sdlc==0.7.3

@@ -10,6 +10,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "smoke-install.py"
@@ -100,17 +101,41 @@ class SmokeScript(unittest.TestCase):
     def test_each_check_can_fail(self):
         cases = (("sdlc --help", {"help": "sys.exit(1)"}),
                  ("sdlc --version", {"version": "print('zouj-ai-sdlc 0.0.1')"}),
+                 ("sdlc --version", {"version": f"print('noise'); print('zouj-ai-sdlc {VERSION}')"}),
                  ("sdlc setup --dry-run", {"setup": "sys.exit(1)"}),
                  ("sdlc setup --dry-run", {"setup": "print('done')"}),
                  ("sdlc setup --dry-run", {"setup": "print('dry run: nothing was written.'); open('x', 'w').close()"}))
         module = self.module()
-        for command, replies in cases:
-            with self.subTest(replies=replies):
-                work = Path(tempfile.mkdtemp(dir=self.root))
-                wheel = tiny_wheel(work, **replies)
-                with self.assertRaises(module.Failure) as caught:
-                    module.check([sys.executable, "-c", RUN_WHEEL, str(wheel)], VERSION, work, dict(os.environ))
-                self.assertEqual(caught.exception.command, command)
+        planted = self.root / "planted.git"  # review R-1: a caller's GIT_DIR is never written to
+        with mock.patch.dict(os.environ, {"GIT_DIR": str(planted)}):
+            for command, replies in cases:
+                with self.subTest(replies=replies):
+                    work = Path(tempfile.mkdtemp(dir=self.root))
+                    wheel = tiny_wheel(work, **replies)
+                    with self.assertRaises(module.Failure) as caught:
+                        module.check([sys.executable, "-c", RUN_WHEEL, str(wheel)], VERSION, work,
+                                     module.environment(work))
+                    self.assertEqual(caught.exception.command, command)
+        self.assertFalse(planted.exists())
+
+    def test_installs_are_offline_contained_and_timed(self):
+        """Review R-4: every install refuses an index, stays under its own directory and has a timeout."""
+        module, work = self.module(), self.root / "work"
+        work.mkdir()
+        env = module.environment(work)
+        for name in ("HOME", "UV_TOOL_DIR", "UV_TOOL_BIN_DIR", "UV_CACHE_DIR"):
+            self.assertTrue(env[name].startswith(f"{work}/"), name)
+        done = subprocess.CompletedProcess([], 0, stdout="", stderr="")
+        with mock.patch.object(module.subprocess, "run", return_value=done) as ran:
+            prefixes = {name: install(Path("x.whl"), work, env) for name, install in module.METHODS.items()}
+        installs = [call for call in ran.call_args_list if "install" in call.args[0]]
+        self.assertEqual(len(installs), 2)
+        self.assertIn("--no-index", installs[0].args[0])
+        self.assertIn("--offline", installs[1].args[0])
+        self.assertIn("--offline", prefixes["uvx"])
+        for call in ran.call_args_list:
+            self.assertEqual(call.kwargs["timeout"], module.TIMEOUT)
+            self.assertIs(call.kwargs["env"], env)
 
     @staticmethod
     def module():
@@ -125,7 +150,10 @@ class SmokeScript(unittest.TestCase):
         wheel = tiny_wheel(self.root)
         for tool in ("uv", "uvx"):
             (self.bin / tool).rename(self.bin / f"no-{tool}")
-        for args, word in (((), "usage"), ((self.root / "absent.whl",), "absent.whl"), ((wheel,), "uv")):
+        odd = self.root / "odd.whl"  # no version in its name
+        odd.write_bytes(b"")
+        for args, word in (((), "usage"), ((self.root / "absent.whl",), "absent.whl"), ((odd,), "odd.whl is not"),
+                           ((wheel,), "uv")):
             with self.subTest(args=args):
                 done = self.smoke(*args, PATH=str(self.bin))
                 self.assertEqual(done.returncode, 1, done.stdout + done.stderr)

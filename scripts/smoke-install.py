@@ -5,6 +5,8 @@ Usage: python3 scripts/smoke-install.py dist/zouj_ai_sdlc-X.Y.Z-py3-none-any.whl
 
 Each method works in a temporary directory of its own, with its own HOME, and offline, so it can only install the
 wheel it's given. Every method runs, even after one fails; the exit status is 1 if any failed (intent 0047).
+It needs git, uv, and a Python with venv and ensurepip. It proves that the command installs and starts; that the
+package holds every file is tests/test_packaging.py's job.
 """
 
 import os
@@ -38,16 +40,17 @@ def environment(work):
 
 
 def run(command, env, cwd, name=None):
-    """The command's output; Failure, under `name` or the command itself, when it can't run or doesn't exit 0."""
+    """The command's stdout (uvx reports its progress on stderr); Failure, under `name` or the command itself, when it
+    can't run or doesn't exit 0."""
     command = [str(word) for word in command]
     name = name or " ".join(command)
     try:
-        done = subprocess.run(command, env=env, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                              stderr=subprocess.STDOUT, text=True, timeout=TIMEOUT)
+        done = subprocess.run(command, env=env, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                              timeout=TIMEOUT)
     except (OSError, subprocess.TimeoutExpired) as e:
         raise Failure(name, str(e)) from e
     if done.returncode != 0:
-        raise Failure(name, f"exit {done.returncode}\n{done.stdout}")
+        raise Failure(name, f"exit {done.returncode}\n{done.stdout}{done.stderr}")
     return done.stdout
 
 
@@ -79,7 +82,7 @@ def check(command, version, work, env):
          "commit", "-q", "--allow-empty", "-m", "init"], env, repo)
     run([*command, "--help"], env, repo, "sdlc --help")
     said = run([*command, "--version"], env, repo, "sdlc --version")
-    if said.strip().splitlines()[-1:] != [f"zouj-ai-sdlc {version}"]:
+    if said != f"zouj-ai-sdlc {version}\n":
         raise Failure("sdlc --version", f"expected zouj-ai-sdlc {version}, got:\n{said}")
     preview = "sdlc setup --dry-run"
     said = run([*command, "setup", "--dry-run"], env, repo, preview)
@@ -95,7 +98,7 @@ def main(args):
         print("usage: python3 scripts/smoke-install.py <one built wheel>", file=sys.stderr)
         return 1
     wheel = Path(args[0]).resolve()
-    if wheel.suffix != ".whl" or not wheel.is_file():
+    if wheel.suffix != ".whl" or wheel.name.count("-") < 4 or not wheel.is_file():  # name-version-python-abi-platform
         print(f"smoke-install: {wheel} is not a wheel file", file=sys.stderr)
         return 1
     missing = [tool for tool in ("git", "uv", "uvx") if shutil.which(tool) is None]

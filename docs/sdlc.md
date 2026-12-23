@@ -20,8 +20,8 @@ terminal.
 | 6 Maintain | `/zouj-ai-sdlc:triage`, `:incident`, `:postmortem`, `:retro`, `ops/bands.yaml` | diagnosis → a **new intent.md** | the service owner triages | read-only diagnosis |
 
 Without a harness, the standalone CLI (installed with `uv`, or with pip in a virtualenv: the pinned commands are in the
-[README](../README.md#standalone-cli)) drives and inspects the same lifecycle: `sdlc new`, `sdlc validate`, `sdlc where`, and
-`sdlc approve` in your own terminal.
+[README](../README.md#standalone-cli)) drives and inspects the same lifecycle: `sdlc new`, `sdlc validate`,
+`sdlc where`, and `sdlc approve` in your own terminal.
 
 `aiops-gates.yml` is the GitHub Actions audit; GitLab CI is supported too, through the opt-in `gitlab` part
 (`--with gitlab`, read by `forges/gitlab.py`, since 0.5.1).
