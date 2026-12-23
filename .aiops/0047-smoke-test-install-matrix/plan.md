@@ -79,7 +79,7 @@ Sketch of the job in `ci.yml`, between `check` and `aiops-gates`:
   - Then, as evidence for S3: build the real wheel into a temporary directory and run the script on it with uv 0.13.9.
     All three methods must pass.
   - Covers: AC-1, AC-2
-- [ ] **S2**: Add the `install-smoke` job to CI
+- [x] **S2**: Add the `install-smoke` job to CI
   - Files: `.github/workflows/ci.yml` (modify); `tests/test_smoke_install.py` (modify: class `SmokeJob`);
     `tests/test_release.py` (modify: `test_tool_pins_match_ci` accepts several uses of one same `build==` version in
     `ci.yml`, and still requires `release.yml` to match it)

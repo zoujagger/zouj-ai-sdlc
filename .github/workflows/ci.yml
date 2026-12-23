@@ -32,6 +32,24 @@ jobs:
       - name: Validate plugin manifest
         run: claude plugin validate .
 
+  # Installs the wheel built from this commit the ways the README documents (intent 0047). uv is pinned like the other
+  # tools; the script installs offline, so only the built wheel can be what it tests.
+  install-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install the build frontend and uv (pinned)
+        run: pip install -q build==1.6.1 uv==0.13.9
+      - name: Build the wheel
+        run: python3 scripts/build-package.py --wheel --outdir dist .
+      - name: Install it with pip, uv tool install and uvx
+        run: python3 scripts/smoke-install.py dist/*.whl
+
   aiops-gates:
     runs-on: ubuntu-latest
     steps:

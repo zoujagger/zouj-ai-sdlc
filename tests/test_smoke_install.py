@@ -156,5 +156,29 @@ class SmokeScript(unittest.TestCase):
         self.assertIn("scripts/smoke-install.py", lint)
 
 
+class SmokeJob(unittest.TestCase):
+    """0047 S2 (AC-1): ci.yml's install-smoke job, read as text."""
+
+    def test_job_shape(self):
+        import re
+
+        ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
+        self.assertRegex(ci, r"(?m)^on:\n  pull_request:\n  push:\n    branches: \[main\]\n")
+        self.assertRegex(ci, r"(?m)^permissions:\n  contents: read\n\n")
+        found = re.search(r"(?ms)^  install-smoke:\n(.*?)(?=^  \S|\Z)", ci)
+        self.assertIsNotNone(found, "no install-smoke job")
+        job = found.group(1)
+        order = ["persist-credentials: false", 'python-version: "3.12"', "pip install -q build==",
+                 "scripts/build-package.py --wheel --outdir dist .", "scripts/smoke-install.py dist/*.whl"]
+        positions = [job.find(piece) for piece in order]
+        self.assertNotIn(-1, positions, dict(zip(order, positions)))
+        self.assertEqual(positions, sorted(positions))
+        self.assertRegex(job, r"pip install -q build==\d+\.\d+\.\d+ uv==\d+\.\d+\.\d+\n")
+        for word in ("permissions:", "secrets.", "github.token", "if:", "continue-on-error", "||"):
+            self.assertNotIn(word, job, word)
+        actions = re.findall(r"uses: (\S+)@", job)
+        self.assertEqual(actions, ["actions/checkout", "actions/setup-python"])
+
+
 if __name__ == "__main__":
     unittest.main()
