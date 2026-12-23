@@ -2206,7 +2206,7 @@ class Docs(unittest.TestCase):
         import re
 
         version = json.loads(self.text(".claude-plugin/plugin.json"))["version"]
-        self.assertEqual(version, "0.7.3")  # 0045: release notes without the write token, download-artifact pinned
+        self.assertEqual(version, "0.7.4")  # 0046-0048: the audit log, the install smoke test, no bytecode in repos
         manifest = json.loads(self.text(".claude-plugin/plugin.json"))
         self.assertEqual(manifest["license"], "AGPL-3.0-or-later")  # the LICENSE file since PR #36
         self.assertIn(version, json.loads(self.text("defaults/scaffold-history.json")))

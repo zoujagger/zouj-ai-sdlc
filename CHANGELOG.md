@@ -5,6 +5,43 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 ## [Unreleased]
 
+## [0.7.4] - 2026-12-23
+
+An auditability and stabilization release: intents 0046, 0047 and 0048. The gates and the artifact formats don't
+change. The guards refuse one thing more: the agent's writes to `.aiops/logs/`.
+
+### Added
+- **0048 — A local audit log of guard decisions** (`.aiops/0048-audit-sink/`). In a repo with `.aiops/`, each guard
+  decision under Claude Code, Codex CLI and OpenCode adds one JSON line to `.aiops/logs/audit.jsonl`: `ts`, `v`,
+  `guard`, `decision`, `reason`, `actor`, `tool` and `target`.
+  - **On by default, on your machine only.** Git ignores the default log. Move it or turn it off with `audit_log` in
+    `.aiops/config.json`, or with `SDLC_AUDIT_LOG` (`off`, `on` or a path), which wins.
+  - **Names and paths only.** Commands, file contents, arguments, prompts and block messages are never written. File
+    names are, and an account name can be part of some paths.
+  - **It never changes a decision by failing.** A log that can't be written is skipped. At 5 MiB the file rotates, and
+    three old files are kept. Under Codex and OpenCode the writes count towards the 25 s allowed for a call.
+  - **`sdlc doctor`** says where the log is, or why nothing is logged, and warns when git can see it.
+
+  It is a diagnostic record, not evidence. Fields and settings: `docs/install.md`, "Audit log".
+- **0047 — CI installs the package as users do** (`.aiops/0047-smoke-test-install-matrix/`). The `install-smoke` job
+  builds the wheel, installs it with pip in a virtualenv, `uv tool install` and `uvx --from <wheel>`, and runs
+  `sdlc --help`, `sdlc --version` and `sdlc setup --dry-run` from each. `scripts/smoke-install.py` runs the same checks
+  locally.
+
+### Changed
+- **0048 — The agent can't write to `.aiops/logs/`**, as with `.aiops/state/`: Edit, Write and shell writes there are
+  refused in every state. `sdlc init` adds `.aiops/logs/` to `.gitignore`, and `uninstall` removes the line.
+- **0048 — The scaffold's `.aiops/README.md`** describes the log and `audit_log`.
+- **0047 — The docs give two ways to install the standalone CLI**: uv (recommended) and pip in a virtualenv. `pipx` is
+  no longer documented; existing installs keep working.
+
+### Fixed
+- **0046 — No bytecode in adopters' repos** (`.aiops/0046-stabilization-followups/`). pip compiles the packaged scaffold
+  scripts when it installs them, so `sdlc init`, `setup` and `upgrade` could copy `.pyc` files into a repo. They now
+  skip `__pycache__`, `.pyc` and `.pyo`. A repo that already recorded such files lists them as `dropped`.
+- **0046 — Two gaps in the release workflow's tests.** An extra workflow-level permission in `release.yml`, or a step
+  that no longer stops on a failed `make check` or build, now fails a test. The workflow itself is unchanged.
+
 ## [0.7.3] - 2026-12-22
 
 A release-hardening release: intent 0045. No change to the gates, the guards, the hooks, the scaffold, the engine or
@@ -1515,7 +1552,8 @@ First release as a Claude Code plugin. Earlier history is the `ai-native-sdlc-te
 - `scripts/bootstrap.sh`, `new-intent.sh`, `doctor.sh`, `validate-template.sh` and `run-evals.py` (replaced by `sdlc init`,
   `sdlc new`, `sdlc doctor`, `make check` and `claude plugin eval`). The template-only workflows have moved to the scaffold.
 
-[Unreleased]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.7.3...HEAD
+[Unreleased]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.7.4...HEAD
+[0.7.4]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.7.3...v0.7.4
 [0.7.3]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/zoujagger/zouj-ai-sdlc/compare/v0.7.0...v0.7.1

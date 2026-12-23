@@ -22,7 +22,7 @@ until every place agrees. README, CHANGELOG and `docs/roadmap.md` are already ed
 locked; S1 commits them with the rest, so the release stays one commit.
 
 ## Steps
-- [ ] **S1**: Bump the version to 0.7.4 and commit the release
+- [x] **S1**: Bump the version to 0.7.4 and commit the release
   - Files (all modify): `tests/test_cli.py` and `tests/test_shell_hooks.py` (the pinned version and its comment);
     `pyproject.toml`; `.claude-plugin/plugin.json` and `lib/sdlc_engine/resources/.claude-plugin/plugin.json`;
     `defaults/scaffold-history.json` (by `scripts/scaffold-history.py`) and
