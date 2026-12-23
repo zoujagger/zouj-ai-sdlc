@@ -1146,6 +1146,7 @@ class Adapter(unittest.TestCase):
         process cwd, as main's `secret_scan._main` took it; every other rule's root stays `$PWD`, as in main's script."""
         import json
         import os
+        import shutil
         import tempfile
         from unittest import mock
 
@@ -1184,7 +1185,7 @@ class Adapter(unittest.TestCase):
             self.assertEqual(rc, 2, err)
             self.assertIn("BLOCKED [G-SEC-03] by guard-bash:", err)
             self.assertEqual(run("cat vault/key", here), (0, ""))
-            os.rmdir(os.path.join(here, ".aiops"))  # `$PWD` isn't initialized now, the payload's cwd is
+            shutil.rmtree(os.path.join(here, ".aiops"))  # with its audit log (0048); `$PWD` isn't initialized now, the payload's cwd is
             self.assertEqual(run("git push origin main", there), (0, ""))
         os.chdir(old)
 

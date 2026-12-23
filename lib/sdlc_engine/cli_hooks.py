@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -29,15 +30,46 @@ def _arm_backstop(seconds):
     return Backstop()
 
 
+_blocked_by = [None]  # the rule id of the gate guard's last block, for the audit log
+
+
 def _pre(check):
     def run(data):
         msg = check(data)
         if msg:
             cli.out(msg, sys.stderr)
+            found = re.search(r"BLOCKED \[(G-[A-Z]+-\d\d)\]", msg)
+            _blocked_by[0] = found.group(1) if found else None
             return 2
         return 0
 
     return run
+
+
+def _log(event, data, status, actor):
+    """The gate guard's decision in the audit log (0048): metadata of the call, and only the rule id of the message."""
+    try:
+        from .adapters.claude_code import log_decision
+        from .core.model import Decision, PathArg, ToolCall
+
+        data = data if isinstance(data, dict) else {}
+        ti = data.get("tool_input") if isinstance(data.get("tool_input"), dict) else {}
+        cwd = data.get("cwd") if isinstance(data.get("cwd"), str) else os.getcwd()
+        start = os.environ.get("CLAUDE_PROJECT_DIR") or cwd
+        path = ti.get("file_path") or ti.get("notebook_path")
+        command = ti.get("command")
+        tool = data.get("tool_name")
+        call = ToolCall(
+            action="shell" if event == "pre-bash" else "write",
+            paths=(PathArg(path, "target"),) if event == "pre-edit" and isinstance(path, str) else (),
+            content=command if event == "pre-bash" and isinstance(command, str) else "",
+            cwd=cwd, project_root=start, plugin_root="", home=os.environ.get("HOME", ""),
+            path_dirs=os.environ.get("PATH", "").split(":"), hook=event, tool=tool if isinstance(tool, str) else "",
+        )  # fmt: skip
+        decision = Decision(True) if status == 0 else Decision(False, _blocked_by[0] or "unknown", event)
+        log_decision(actor, start, event, call, decision, os.environ)
+    except Exception:  # noqa: BLE001 - the log must never change what the guard does
+        pass
 
 
 def hook_profile(data, match):
@@ -160,13 +192,22 @@ HOOKS = {
 }
 
 
-def dispatch(event):
-    """Read and dispatch one Claude state-engine event, preserving its established error/status protocol."""
+def dispatch(event, actor="claude-code"):
+    """Read and dispatch one state-engine event, preserving its established error/status protocol. The gate guard's
+    decisions go to the audit log as `actor`'s, once the backstop is off: a slow log can't turn into a block."""
     raw = sys.stdin.read()
     try:
         data = json.loads(raw) if raw.strip() else {}
     except ValueError:
         data = {}
+    _blocked_by[0] = None
+    status = _dispatch(event, data)
+    if event in ("pre-edit", "pre-bash"):
+        _log(event, data, status, actor)
+    return status
+
+
+def _dispatch(event, data):
     backstop = _arm_backstop(cli.guards.WATCHDOG_SECONDS + 2) if event == "pre-bash" else None
     try:
         return HOOKS[event](data)
@@ -178,6 +219,7 @@ def dispatch(event):
                 "(details: `sdlc why G-FAIL-01`)",
                 sys.stderr,
             )
+            _blocked_by[0] = "G-FAIL-01"
             return 2
         cli.out(f"zouj-ai-sdlc {event} hook error: {exc}", sys.stderr)
         return 0

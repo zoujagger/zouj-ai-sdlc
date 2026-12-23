@@ -24,6 +24,7 @@ _PACKAGE = os.path.dirname(os.path.realpath(__file__))
 _TOOL_RE = re.compile(r"[A-Za-z0-9_.-]{1,128}\Z")
 _ASSIGN_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
 _PROGRAM_RE = re.compile(r"[A-Za-z0-9_.+-]{1,64}\Z")
+_WINDOWS_RE = re.compile(r"/mnt/[a-z](?:/|\Z)")  # WSL puts Windows' PATH after its own: under 1 ms a look, 20 of them
 _SHELL_WORDS = frozenset(
     "alias bg bind break builtin caller case cd command compgen complete compopt continue coproc declare dirs disown "
     "do done echo elif else enable esac eval exec exit export false fc fg fi for function getopts hash help history if "
@@ -116,8 +117,8 @@ def _under(path, base):
     return bool(base) and (path == base or path.startswith(base.rstrip("/") + "/"))
 
 
-def _path(call):
-    """The file a tool names, or the directory it searches (never a glob or a pattern)."""
+def _path(call, repo):
+    """The file a tool names, or the directory it searches (never a glob or a pattern), relative to `repo` inside it."""
     given = next((p.value for role in ("target", "search-root") for p in call.paths if p.role == role), None)
     if not given:
         return None
@@ -125,7 +126,7 @@ def _path(call):
     if given == "~" or given.startswith("~/"):
         given = home + given[1:]
     path = os.path.normpath(os.path.join(call.cwd, given))
-    for root in (call.project_root, os.path.realpath(call.project_root)):
+    for root in (repo, call.project_root):
         if _under(path, root):
             path = os.path.relpath(path, root)
             break
@@ -146,18 +147,19 @@ def _program(call):
         return word
     if _PROGRAM_RE.match(word):
         for directory in call.path_dirs:
-            file = os.path.join(directory, word)
-            if directory.startswith("/") and os.path.isfile(file) and os.access(file, os.X_OK):
-                return word
+            if directory.startswith("/") and not _WINDOWS_RE.match(directory):
+                file = os.path.join(directory, word)
+                if os.path.isfile(file) and os.access(file, os.X_OK):
+                    return word
     return "other"
 
 
-def event(call, decision, actor, now):
-    """The v1 line for one decision, as a dict in the order it is written."""
+def event(call, decision, actor, now, repo):
+    """The v1 line for one decision in the repo at `repo`, as a dict in the order it is written."""
     if call.action == "shell":
         target = _program(call)
     else:
-        target = _path(call) if call.action in ("read", "search", "write") else None
+        target = _path(call, repo) if call.action in ("read", "search", "write") else None
     return {
         "ts": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(now)) + f".{int(now * 1000) % 1000:03d}Z",
         "v": 1,
@@ -247,8 +249,8 @@ class FileAuditSink:
             path, _ = setting(self.root, self.env)
             if path is None:
                 return
-            line = json.dumps(event(call, decision, self.actor, time.time()), separators=(",", ":")) + "\n"
-            self._append(path, line.encode("ascii"))
+            line = json.dumps(event(call, decision, self.actor, time.time(), self.root), separators=(",", ":"))
+            self._append(path, line.encode("ascii") + b"\n")
         except Exception:  # noqa: BLE001 - the log must never change what a guard does
             pass
 

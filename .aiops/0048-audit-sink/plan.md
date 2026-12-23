@@ -65,7 +65,7 @@ either:
       line lost, at most four files; and a held lock doesn't delay a write;
     - `test_folder_ignores_itself`, `test_no_aiops_writes_nothing`, `test_sink_conforms_to_the_contract`.
   - Covers: AC-1, AC-2, AC-3, AC-4, AC-5
-- [ ] **S2**: Log Claude Code's decisions
+- [x] **S2**: Log Claude Code's decisions
   - Files: `lib/sdlc_engine/adapters/claude_code.py`, `lib/sdlc_engine/cli_hooks.py` (modify); `tests/test_audit.py`
   - Test first, through the real `hooks/*.sh` (red: no line):
     - `test_claude_code_logs_each_guard`: an allow and a block for each of the seven guards, an unreadable payload, and
@@ -140,3 +140,5 @@ installed.
 | Date | Step | Deviation from plan | Reason | Commit |
 |---|---|---|---|---|
 | 2026-12-23 | S1 | Rotation locks the log's folder itself, not a `<log>.lock` file | one file fewer to create, ignore and explain; the same non-blocking `flock` | the S1 commit |
+| 2026-12-23 | S2 | Windows folders on PATH (`/mnt/<letter>/…`) aren't searched for the program's name, so a script found only there is logged as `other` | on WSL an unknown first word cost 17.7 ms; without them every case measured adds about 2 ms or less | the S2 commit |
+| 2026-12-23 | S2 | `tests/test_core.py::test_scan_root_fallback` removes `.aiops/` with its content | it removed an empty folder, which now holds the log (a listed risk) | the S2 commit |

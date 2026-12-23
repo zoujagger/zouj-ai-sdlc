@@ -7,6 +7,7 @@ import multiprocessing
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -67,7 +68,7 @@ class Events(AuditCase):
     """S1: the v1 line."""
 
     def event(self, call, decision=model.ALLOW):
-        return audit.event(call, decision, "codex", 1782223509.1234)
+        return audit.event(call, decision, "codex", 1782223509.1234, call.project_root)
 
     def test_event_v1_shape(self):
         self.record()
@@ -114,6 +115,14 @@ class Events(AuditCase):
             target = [model.PathArg(path, "target")]
             home = model.ToolCall("write", target, "", "/r", "/r", "/p", "/h/me", (), "guard-files")
             self.assertEqual(self.event(home)["target"], "~/n.txt")
+
+    def test_windows_folders_on_path_are_not_searched(self):
+        """Under WSL each look into /mnt/c takes most of a millisecond, on every unknown first word."""
+        call = model.ToolCall("shell", (), "nosuch x", "/r", "/r", "/p", "/h",
+                              ("/mnt/c/Windows", "/mnt/d", "rel", "/mnt/data"), "guard-bash", "Bash")  # fmt: skip
+        with mock.patch.object(audit.os.path, "isfile", return_value=False) as isfile:
+            self.assertEqual(self.event(call)["target"], "other")
+        self.assertEqual([c.args[0] for c in isfile.call_args_list], ["/mnt/data/nosuch"])
 
     def test_planted_secrets_never_reach_the_log(self):
         r = self.root
@@ -306,6 +315,139 @@ class Writing(AuditCase):
         """The hooks import it on every call: nothing slow, and the lock module only to rotate."""
         source = (ROOT / "lib/sdlc_engine/audit.py").read_text()
         self.assertEqual(re.findall(r"^(?:import|from) (\S+)", source, re.M), ["json", "os", "re", "stat", "time"])
+
+
+class HookCase(AuditCase):
+    """Real hooks in a git repository with .aiops/ and no active intent: code is read-only."""
+
+    def setUp(self):
+        super().setUp()
+        subprocess.run(["git", "init", "-q", "-b", "main", str(self.root)], check=True)
+        (self.root / "docs").mkdir()
+        (self.root / "docs" / "x.md").write_text("old\n")
+        (self.root / ".aiops" / "state").mkdir()
+        (self.root / ".aiops" / "state" / "test-lock").write_text("")
+        self.home = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.home, ignore_errors=True)
+
+    def env(self, **extra):
+        env = {"PATH": "/usr/bin:/bin", "HOME": str(self.home), "LC_ALL": "C.UTF-8"}
+        env.update(extra)
+        return env
+
+    def run_hook(self, command, payload, **env):
+        text = payload if isinstance(payload, str) else json.dumps(payload)
+        done = subprocess.run(command, input=text, env=self.env(**env), cwd=self.root, capture_output=True, text=True,
+                              timeout=60)  # fmt: skip
+        return done.returncode, done.stdout, done.stderr
+
+    def logged(self):
+        """The lines since the last call, as (guard, decision, rule id, tool, target)."""
+        path = self.root / DEFAULT
+        lines = self.lines()
+        if path.is_file():
+            path.unlink()
+        for line in lines:
+            self.assertEqual(list(line), KEYS)
+            self.assertEqual(line["actor"], self.ACTOR)
+        return [(x["guard"], x["decision"], (x["reason"] or "").split(" ")[0], x["tool"], x["target"]) for x in lines]
+
+    def assertSameWithoutLog(self, run, payloads):
+        """`run(payload, **env)` gives the same result with the log on, off, and impossible to write."""
+        logs = self.root / ".aiops" / "logs"
+        on = [run(p) for p in payloads]
+        self.assertTrue((logs / "audit.jsonl").is_file())
+        self.assertEqual([run(p, SDLC_AUDIT_LOG="off") for p in payloads], on)
+        self.assertEqual([run(p, SDLC_AUDIT_LOG="not a path") for p in payloads], on)
+        shutil.rmtree(logs)
+        logs.write_text("a file where the folder should be")
+        self.assertEqual([run(p) for p in payloads], on)
+        logs.unlink()
+        self.assertEqual({0, 2}, {status for status, *_ in on})
+
+
+class ClaudeCode(HookCase):
+    """S2: through hooks/*.sh, as Claude Code runs them."""
+
+    ACTOR = "claude-code"
+    SCRIPTS = {"guard-read": ["guard-read.sh"], "guard-files": ["guard-files.sh"], "guard-tests": ["guard-tests.sh"],
+               "guard-bash": ["guard-bash.sh"], "guard-deploy": ["guard-deploy.sh"],
+               "pre-bash": ["engine.sh", "pre-bash"], "pre-edit": ["engine.sh", "pre-edit"]}  # fmt: skip
+
+    def payload(self, tool, **ti):
+        return {"tool_name": tool, "tool_input": ti, "cwd": str(self.root), "hook_event_name": "PreToolUse"}
+
+    def cases(self):
+        """(guard, payload, rule id or "" for an allow, target)."""
+        p, r = self.payload, str(self.root)
+        return [
+            ("guard-read", p("Read", file_path=f"{r}/docs/x.md"), "", "docs/x.md"),
+            ("guard-read", p("Read", file_path=f"{r}/.env"), "G-SEC-", ".env"),
+            ("guard-files", p("Write", file_path=f"{r}/docs/x.md", content="x"), "", "docs/x.md"),
+            ("guard-files", p("Write", file_path=f"{r}/.env", content="x"), "G-", ".env"),
+            ("guard-tests", p("Write", file_path=f"{r}/docs/x.md", content="x"), "", "docs/x.md"),
+            ("guard-tests", p("Write", file_path=f"{r}/tests/test_a.py", content="x"), "G-", "tests/test_a.py"),
+            ("guard-bash", p("Bash", command="ls docs"), "", "ls"),
+            ("guard-bash", p("Bash", command="git push --force origin main"), "G-", "git"),
+            ("guard-deploy", p("Bash", command="ls docs"), "", "ls"),
+            ("guard-deploy", p("mcp__x__deploy", environment="production"), "G-DEPLOY-", None),
+            ("pre-bash", p("Bash", command="ls docs"), "", "ls"),
+            ("pre-bash", p("Bash", command="echo x > src.py"), "G-LOCK-", "echo"),
+            ("pre-edit", p("Write", file_path=f"{r}/docs/x.md", content="x"), "", "docs/x.md"),
+            ("pre-edit", p("Write", file_path=f"{r}/src.py", content="x"), "G-LOCK-01", "src.py"),
+        ]
+
+    def hook(self, guard, payload, **env):
+        script, *args = self.SCRIPTS[guard]
+        env.setdefault("CLAUDE_PROJECT_DIR", str(self.root))
+        return self.run_hook([str(ROOT / "hooks" / script), *args], payload, **env)
+
+    def test_claude_code_logs_each_guard(self):
+        self.assertEqual({c[0] for c in self.cases()}, set(self.SCRIPTS))
+        for guard, payload, rule, target in self.cases():
+            with self.subTest(guard=guard, payload=payload):
+                status, _, err = self.hook(guard, payload)
+                self.assertEqual(status, 2 if rule else 0, err)
+                lines = self.logged()
+                self.assertEqual(len(lines), 1, lines)
+                if rule:
+                    self.assertTrue(lines[0][2].startswith(rule), lines)
+                    self.assertIn(f"[{lines[0][2]}]", err)
+                self.assertEqual((lines[0][0], lines[0][1], lines[0][3], lines[0][4]),
+                                 (guard, "block" if rule else "allow", payload["tool_name"], target))  # fmt: skip
+
+    def test_unreadable_payloads_and_crashes_are_logged(self):
+        for guard, payload, rule in (
+            ("guard-read", "not json", "G-FAIL-02"),
+            ("guard-bash", self.payload("Bash", command=["ls"]), "G-FAIL-02"),
+            ("guard-files", {"tool_name": "Write", "tool_input": "x"}, "G-FAIL-02"),
+            ("pre-edit", {"tool_name": "Write", "tool_input": "x"}, "G-FAIL-01"),
+        ):
+            with self.subTest(guard=guard):
+                self.assertEqual(self.hook(guard, payload)[0], 2)
+                self.assertEqual([x[:3] for x in self.logged()], [(guard, "block", rule)])
+
+    def test_session_in_a_subdirectory(self):
+        docs = str(self.root / "docs")
+        self.hook("guard-files", self.payload("Write", file_path="x.md", content="x"), CLAUDE_PROJECT_DIR=docs)
+        self.assertEqual([x[4] for x in self.logged()], ["x.md"])  # relative to the hook's cwd, the repo's top
+        self.assertFalse((self.root / "docs" / ".aiops").exists())
+
+    def test_decisions_are_identical_without_a_log(self):
+        self.assertSameWithoutLog(lambda c, **env: self.hook(c[0], c[1], **env), self.cases())
+
+    def test_no_line_in_a_repo_without_aiops(self):
+        shutil.rmtree(self.root / ".aiops")
+        for guard, payload, _, _ in self.cases():
+            self.hook(guard, payload)
+        self.assertFalse((self.root / ".aiops").exists())
+
+    def test_a_broken_log_module_never_blocks(self):
+        """The guards don't depend on the module: if it can't even be imported, they decide as before."""
+        from sdlc_engine.adapters import claude_code
+
+        with mock.patch.dict(sys.modules, {"sdlc_engine.audit": None}):
+            claude_code.log_decision("claude-code", ".", "guard-read", None, model.ALLOW, {})
 
 
 if __name__ == "__main__":

@@ -180,6 +180,7 @@ def to_call(name, data, raw, env):
         home=home,
         path_dirs=tuple(env.get("PATH", "").split(":")) if env.get("PATH") else (),
         hook=hook,
+        tool=tool,
     )
 
 
@@ -277,6 +278,19 @@ def _emit_bytes(text):
         pass
 
 
+def log_decision(actor, start, hook, call, decision, env):
+    """Append the decision to the audit log of the repo `start` is in (0048), once it is final and its message printed.
+    `call` is None when the payload couldn't be read. Never raises: a guard decides the same without the log."""
+    try:
+        from .. import audit
+
+        if call is None:
+            call = ToolCall("other", (), "", start, start, "", "", (), hook)
+        audit.log(actor, start, call, decision, env)
+    except Exception:  # noqa: BLE001 - see above
+        pass
+
+
 def main(argv):
     if argv and argv[0] in INNER:  # not guards: no ToolCall, and a payload that isn't JSON is no payload here
         status, message = _inner_main(argv[0])
@@ -299,6 +313,7 @@ def main(argv):
         status, message = encode_decision(decision)
         _emit(message)
         return status
+    call = None
     try:
         raw = sys.stdin.read()
         try:
@@ -324,4 +339,6 @@ def main(argv):
     status, message = encode_decision(d)
     if message:
         _emit(message)
+    if argv and argv[0] in HOOKS:
+        log_decision("claude-code", os.environ.get("CLAUDE_PROJECT_DIR") or ".", hook, call, d, os.environ)
     return status
