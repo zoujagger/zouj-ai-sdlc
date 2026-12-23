@@ -57,3 +57,4 @@ Rollback before the tag: revert the release commit.
 ## Deviation log
 | Date | Step | Deviation from plan | Reason | Commit |
 |---|---|---|---|---|
+| 2026-12-23 | Review | A second commit makes three statements in the CHANGELOG more exact: a command's program name is logged, a moved log isn't protected, and what to do with old `.pyc` files | review findings; the section becomes the GitHub Release notes | the review-fix commit |

@@ -16,8 +16,8 @@ change. The guards refuse one thing more: the agent's writes to `.aiops/logs/`.
   `guard`, `decision`, `reason`, `actor`, `tool` and `target`.
   - **On by default, on your machine only.** Git ignores the default log. Move it or turn it off with `audit_log` in
     `.aiops/config.json`, or with `SDLC_AUDIT_LOG` (`off`, `on` or a path), which wins.
-  - **Names and paths only.** Commands, file contents, arguments, prompts and block messages are never written. File
-    names are, and an account name can be part of some paths.
+  - **Names and paths only.** Of a shell command, only its first program's name is written (`git`, say). Arguments, file
+    contents, prompts and block messages never are. File names are, and an account name can be part of some paths.
   - **It never changes a decision by failing.** A log that can't be written is skipped. At 5 MiB the file rotates, and
     three old files are kept. Under Codex and OpenCode the writes count towards the 25 s allowed for a call.
   - **`sdlc doctor`** says where the log is, or why nothing is logged, and warns when git can see it.
@@ -30,7 +30,8 @@ change. The guards refuse one thing more: the agent's writes to `.aiops/logs/`.
 
 ### Changed
 - **0048 — The agent can't write to `.aiops/logs/`**, as with `.aiops/state/`: Edit, Write and shell writes there are
-  refused in every state. `sdlc init` adds `.aiops/logs/` to `.gitignore`, and `uninstall` removes the line.
+  refused in every state. A log you move elsewhere isn't protected unless you add it to
+  `.aiops/config/protected-paths`. `sdlc init` adds `.aiops/logs/` to `.gitignore`, and `uninstall` removes the line.
 - **0048 — The scaffold's `.aiops/README.md`** describes the log and `audit_log`.
 - **0047 — The docs give two ways to install the standalone CLI**: uv (recommended) and pip in a virtualenv. `pipx` is
   no longer documented; existing installs keep working.
@@ -38,7 +39,8 @@ change. The guards refuse one thing more: the agent's writes to `.aiops/logs/`.
 ### Fixed
 - **0046 — No bytecode in adopters' repos** (`.aiops/0046-stabilization-followups/`). pip compiles the packaged scaffold
   scripts when it installs them, so `sdlc init`, `setup` and `upgrade` could copy `.pyc` files into a repo. They now
-  skip `__pycache__`, `.pyc` and `.pyo`. A repo that already recorded such files lists them as `dropped`.
+  skip `__pycache__`, `.pyc` and `.pyo`. Where an earlier release already wrote such files, `sdlc list-installed` shows
+  them as `dropped` and `uninstall` keeps them: delete them by hand.
 - **0046 — Two gaps in the release workflow's tests.** An extra workflow-level permission in `release.yml`, or a step
   that no longer stops on a failed `make check` or build, now fails a test. The workflow itself is unchanged.
 
