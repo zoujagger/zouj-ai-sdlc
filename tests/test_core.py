@@ -1275,7 +1275,8 @@ class Payloads(unittest.TestCase):
         from sdlc_engine.adapters import claude_code
 
         base = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(self.home),
-                "CLAUDE_PROJECT_DIR": str(self.repo), "CLAUDE_PLUGIN_ROOT": str(self.plugin)}  # fmt: skip
+                "CLAUDE_PROJECT_DIR": str(self.repo), "CLAUDE_PLUGIN_ROOT": str(self.plugin),
+                "SDLC_AUDIT_LOG": "off"}  # fmt: skip (with a bad project root, a call belongs to this repo's log)
         base.update({k: v for k, v in env.items() if v is not None})
         for k, v in env.items():
             if v is None:

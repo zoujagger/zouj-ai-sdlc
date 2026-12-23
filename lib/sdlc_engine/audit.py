@@ -27,7 +27,8 @@ _TOOL_RE = re.compile(r"[A-Za-z0-9_.-]{1,128}\Z")
 _ASSIGN_RE = re.compile(
     r"""[A-Za-z_][A-Za-z0-9_]*\+?=(?:[^\s\\'"`$()<>;&|]|\$(?![({'"\[])|'[^']*'|"(?:[^"\\`$]|\$(?![({\[]))*")*"""
 )
-_BREAK_RE = re.compile(r"[\s;&|]+")
+_BREAK_RE = re.compile(r"[ \t\n;&|]+")  # bash splits on these spaces only; Python's \s would cut a value short
+_WORD_RE = re.compile(r"[^ \t\n]*")
 _PROGRAM_RE = re.compile(r"[A-Za-z0-9_.+-]{1,64}\Z")
 _WINDOWS_RE = re.compile(r"/mnt/[a-z](?:/|\Z)")  # WSL puts Windows' PATH after its own: under 1 ms a look, 20 of them
 _SHELL_WORDS = frozenset(
@@ -92,6 +93,10 @@ def setting(root, env):
         return None, None
     if not value.endswith(".jsonl") or "\0" in value:
         return None, f"{name} must name a .jsonl file"
+    try:
+        os.fsencode(value)
+    except UnicodeEncodeError:
+        return None, f"{name} is not a possible file name"
     path = os.path.normpath(os.path.join(root, value))
     if not given:
         parts = os.path.relpath(path, root).split(os.sep)
@@ -128,7 +133,7 @@ def problem(root, path):
     opened = [path]
     if path == os.path.join(root, DEFAULT):
         opened.append(os.path.join(root, os.path.dirname(DEFAULT), ".gitignore"))  # _open_folder opens it too
-    for file in opened + [f"{path}.{n}" for n in range(1, KEEP + 1)]:  # a folder there would stop the rotation
+    for file in opened:
         if os.path.lexists(file) and (os.path.islink(file) or not os.path.isfile(file)):
             return f"{os.path.basename(file)} is not a regular file"
     if not os.access(folder, os.W_OK | os.X_OK) or any(os.path.isfile(f) and not os.access(f, os.W_OK) for f in opened):
@@ -136,20 +141,33 @@ def problem(root, path):
     return None
 
 
+def _all_names(path):
+    return [path] + [f"{path}.{n}" for n in range(1, KEEP + 1)]
+
+
+def blocked_rotation(path):
+    """The rotated file whose place a folder takes, or None. The log then stops once it is full (its size stays
+    bounded). For `sdlc doctor`."""
+    return next((os.path.basename(p) for p in _all_names(path)[1:] if os.path.isdir(p) and not os.path.islink(p)), None)
+
+
 def seen_by_git(root, path):
-    """Whether git tracks the log or would offer to add it or a rotated one: it holds paths, some from outside the
-    repo. For `sdlc doctor` (it runs git; the hooks never do). False when git can't say."""
+    """Whether git tracks the log or a rotated one, or would offer to add it: they hold paths, some from outside the
+    repo. For `sdlc doctor` (it runs git; the hooks never do). False without a git repository; True, a warning too many,
+    when git fails."""
     from .machine import git
 
     root = str(root)
     if not _under(path, root) or not os.path.isdir(os.path.dirname(path)):
         return False  # outside the repo, or the default folder, which the guards make with its .gitignore
+    names = ["./" + os.path.relpath(p, root) for p in _all_names(path)]  # `./`, as a leading `:` is a pathspec to git
+    # an unpacked archive's .git/config can name a program as fsmonitor; a quoted name stays on one line
+    quiet = ("-c", "core.fsmonitor=false", "-c", "core.quotePath=true")
     if path == os.path.join(root, DEFAULT) and not os.path.lexists(os.path.join(os.path.dirname(path), ".gitignore")):
-        return bool(git(root, "ls-files", "--", path))  # the same, before the first event
+        return bool(git(root, *quiet, "ls-files", "--", *names))  # the same, before the first event
     if git(root, "rev-parse", "--git-dir") is None:
         return False
-    names = [os.path.relpath(p, root) for p in (path, f"{path}.1")]
-    return len((git(root, "check-ignore", "--", *names) or "").splitlines()) < len(names)
+    return len((git(root, *quiet, "check-ignore", "--", *names) or "").splitlines()) < len(names)
 
 
 def _reason(rule):
@@ -195,7 +213,7 @@ def _path(call, repo):
 def _program(call):
     """The first program of a shell command, after its `NAME=value` words: a shell word, or a bare name that is on PATH.
     Anything else could be text the log must not hold, so it is `other`, as is a command it can't read that far."""
-    text = call.content[:4097].lstrip()
+    text = call.content[:4097].lstrip(" \t\n")
     at = 0
     while True:
         value = _ASSIGN_RE.match(text, at)
@@ -205,7 +223,7 @@ def _program(call):
         if not gap:
             return "other"  # the end of the command, or a value it can't read to its end
         at = gap.end()
-    word = (text[at:].split(None, 1) or [""])[0]
+    word = _WORD_RE.match(text, at).group()
     if len(call.content) > 4096 and at + len(word) >= len(text):
         return "other"  # cut in the middle of the word
     if word in _SHELL_WORDS:

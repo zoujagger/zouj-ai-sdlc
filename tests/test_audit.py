@@ -165,6 +165,10 @@ class Events(AuditCase):
             ("A=(my cat ) ls", "other"),
             ("A=<(echo cat ) ls", "other"),
             ("A=" + "x" * 4090 + " catalogue", "other"),
+            ("A=1\t\nls -l", "ls"),
+            # round 2: bash splits words on space, tab and newline only
+            *((f"A=my{c}cat ls", "other") for c in "\u00a0\u2003\u3000\r\v\f\x1f"),
+            *((f"cat{c}horse", "other") for c in "\u00a0\u2003\r\v\f"),
         ):
             with self.subTest(command=command[:40]):
                 self.assertEqual(audit._program(make_call(self.root, "shell", content=command, tool="Bash")), want)
@@ -201,6 +205,7 @@ class Settings(AuditCase):
             ({"audit_log": "x/../.GIT/a.jsonl"}, (None, True)),
             ({"audit_log": "a.log"}, (None, True)),
             ({"audit_log": "a\0.jsonl"}, (None, True)),
+            ({"audit_log": "docs/\ud800.jsonl"}, (None, True)),  # no file can have this name
             ({"audit_log": ""}, (None, True)),
             ({"audit_log": 1}, (None, True)),
             ({"audit_log": None}, (None, True)),
@@ -495,10 +500,24 @@ class ClaudeCode(HookCase):
 
     def test_a_broken_log_module_never_blocks(self):
         """The guards don't depend on the module: if it can't even be imported, they decide as before."""
+        import sdlc_engine
         from sdlc_engine.adapters import claude_code
 
+        def decide():
+            claude_code.log_decision("claude-code", str(self.root), "guard-read", None, model.ALLOW, {})
+
+        decide()
+        self.assertEqual(len(self.logged()), 1)  # it logs here while the module works
         with mock.patch.dict(sys.modules, {"sdlc_engine.audit": None}):
-            claude_code.log_decision("claude-code", ".", "guard-read", None, model.ALLOW, {})
+            kept = sdlc_engine.audit
+            del sdlc_engine.audit  # `from .. import audit` would find the package's attribute first
+            try:
+                with self.assertRaises(ImportError):
+                    from sdlc_engine import audit as _  # noqa: F401
+                decide()
+            finally:
+                sdlc_engine.audit = kept
+        self.assertEqual(self.logged(), [])
 
 
 class AdapterCase(HookCase):
@@ -754,16 +773,28 @@ class Doctor(HookCase):
             ignore.chmod(0o400)
             self.assertIn("not writable", self.doctor()[0][1])
             ignore.chmod(0o600)
+        (logs / "audit.jsonl.1").symlink_to(self.home)  # the rotation just moves a link
+        self.assertEqual(self.doctor()[0], ("✓", DEFAULT))
         (logs / "audit.jsonl.3").mkdir()
-        self.assertIn("audit.jsonl.3 is not a regular file", self.doctor()[0][1])
+        (mark, text), _ = self.doctor()
+        self.assertEqual(mark, "!")
+        self.assertIn("audit.jsonl.3 is a folder", text)
+        self.assertNotIn("nothing is logged", text)  # not yet: it stops when the file is full
 
     def test_doctor_warns_when_git_sees_the_log(self):
         """Review round 1: a repo can commit the log, or undo the ignore rule, and the log holds private paths."""
         logs = self.root / ".aiops" / "logs"
         self.record()
         self.assertEqual(self.doctor()[0], ("✓", DEFAULT))
-        (logs / ".gitignore").write_text("!*\n")
+        (logs / ".gitignore").write_text("*\n!audit.jsonl.2\n")
         self.assertIn("git doesn't ignore", self.doctor()[0][1])
+        (logs / ".gitignore").write_text("!*\n")
+        text = self.doctor()[0][1]
+        self.assertIn("git doesn't ignore", text)
+        self.assertIn("`.aiops/logs/` to .gitignore", text)  # a rule on the file would lose to the folder's own
+        (self.root / ".gitignore").write_text(".aiops/logs/\n")
+        self.assertEqual(self.doctor()[0], ("✓", DEFAULT))
+        (self.root / ".gitignore").unlink()
         (logs / ".gitignore").write_text("*\n")
         subprocess.run(["git", "-C", str(self.root), "add", "-f", DEFAULT], check=True)
         (mark, text), _ = self.doctor()
@@ -776,10 +807,15 @@ class Doctor(HookCase):
         self.assertIn("git doesn't ignore", self.doctor()[0][1])
         (self.root / ".gitignore").write_text("docs/a.jsonl*\n")
         self.assertEqual(self.doctor()[0], ("✓", "docs/a.jsonl"))
+        (self.root / ":" / "docs").mkdir(parents=True)
+        self.config({"audit_log": ":/docs/a.jsonl"})  # to git a pathspec, unless it is written ./:/docs/a.jsonl
+        self.assertIn("git doesn't ignore", self.doctor()[0][1])
         outside = self.home / "b.jsonl"
         self.assertEqual(self.doctor(SDLC_AUDIT_LOG=str(outside))[0], ("✓", str(outside)))
 
     def test_doctor_escapes_the_setting(self):
+        self.config({"audit_log": "docs/\ud800.jsonl"})
+        self.assertEqual(self.doctor()[0][0], "!")  # and no traceback
         for value in ("a\x1b[2Jb/x.jsonl", "a\n  ✓ fake: row/x.jsonl"):
             self.config({"audit_log": value})
             done = subprocess.run([sys.executable, "-I", str(ROOT / "bin" / "sdlc"), "doctor"], env=self.env(),

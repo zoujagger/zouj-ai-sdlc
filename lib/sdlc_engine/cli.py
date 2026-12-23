@@ -983,8 +983,13 @@ def cmd_doctor(root, args):
             out(f"  ! audit log: nothing is logged: {setup.printable(why)}\n      fix: correct `audit_log` in "
                 f".aiops/config.json (human-owned), ${audit.ENV}, or the folder; guards decide the same without it")
         elif path and audit.seen_by_git(root, path):
+            rule = os.path.dirname(name) + "/" if name == audit.DEFAULT else name + "*"
             out(f"  ! audit log: {name}, and git doesn't ignore it: a commit would share the paths in it\n      fix: add "
-                f"`{name}*` to .gitignore, and `git rm --cached` the file if it is tracked")
+                f"`{rule}` to .gitignore, and `git rm --cached` the file if it is tracked")
+        elif path and audit.blocked_rotation(path):
+            taken = setup.printable(audit.blocked_rotation(path))
+            out(f"  ! audit log: {name}, until it is full: {taken} is a folder, so it can't rotate\n      fix: move that "
+                "folder away")
         else:
             out(f"  ✓ audit log: {name}")
     if initialized(root) and not (root / ".github" / "workflows" / "aiops-gates.yml").is_file():
