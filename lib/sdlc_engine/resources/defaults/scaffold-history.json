@@ -964,7 +964,7 @@
   "scripts/check-bands.py": "0bd4e60203b1b5d99196e8042187530fd52a0e80aa1b01019ec4bbb6c153fe22",
   "scripts/validate-dsl.py": "318d9a40b788dd03360e0b61098bf5cdf1710840e6a5e76ce2fdcbb55aea550a"
  },
- "unreleased": {
+ "0.7.4": {
   ".aiops/README.md": "0e7a61cee00d7ecdfb47da6969f3b90878cc354b7494fb531b96d3b634294387",
   ".aiops/config.json": "a746e4703f255c86f4c0e2bcaecfbfa77d5ce5bd1406d68569e3ded230800afc",
   ".aiops/config/protected-paths": "22bf24f48f1b24e52cb4bea144e30dcc609fd4d91df4a474b3add8341a07411c",

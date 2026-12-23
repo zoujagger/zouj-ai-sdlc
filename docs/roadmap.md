@@ -1,6 +1,6 @@
 # Roadmap: easier adoption, same playbook
 
-> Status as of v0.7.3 (2026-12-22). First approved by zoujagger on 2026-11-03. Each item ships as its own intent
+> Status as of v0.7.4 (2026-12-23). First approved by zoujagger on 2026-11-03. Each item ships as its own intent
 > through the plugin's own workflow (`.aiops/NNNN-slug/`, `sdlc status`).
 
 ## Non-negotiable: the AI-Native SDLC Playbook workflow (`docs/sdlc.md`)
@@ -25,7 +25,7 @@ Profiles and setup may change only *how strongly* a human decision is proven: th
 (`solo`), plus a role member's pull request review (`team`, since 0.5.0), with the CI audit. They also change how much
 ceremony comes with it. They never change *whether* a gate exists or *who* decides.
 
-## Shipped (v0.2.0 → v0.7.3)
+## Shipped (v0.2.0 → v0.7.4)
 | Phase / milestone | Version | Key outcomes |
 |---|---|---|
 | Phase 1: first approved plan in 10 minutes | 0.2.0-alpha.2 | Guided `sdlc setup` with profiles, preview and one confirmation; the team auto-install snippet; a task-first README; TROUBLESHOOTING.md, COMMANDS-QUICK-REF.md, issue templates, `sdlc feedback` |
@@ -43,6 +43,7 @@ ceremony comes with it. They never change *whether* a gate exists or *who* decid
 | Stabilization | 0.7.1 | 0042: no bytecode in the wheel or sdist; 0043: `sdlc --version` and `-V` |
 | Release automation | 0.7.2 | 0044: tag-driven releases to PyPI through Trusted Publishing (OIDC) and the GitHub Release, from `release.yml` |
 | Release hardening | 0.7.3 | 0045: release notes extracted without the write token; `actions/download-artifact` pinned to a commit sha |
+| Auditability & install checks | 0.7.4 | 0048: a local audit log of guard decisions; 0047: CI installs the wheel with pip and uv, and the docs name only those two; 0046: no bytecode in adopters' repos |
 
 <details>
 <summary>Phase 1 and 2 notes: what those phases left out</summary>
@@ -98,12 +99,12 @@ then**; most of those gaps are closed (see the table above).
   `plugin.json`, on every install route.
 - **PyPI Trusted Publishing.** Shipped by 0044 (0.7.2): a pushed `vX.Y.Z` tag publishes from
   `.github/workflows/release.yml` through an OIDC trusted publisher (no token) and creates the GitHub Release.
-- **Install smoke test.** In CI, install the built wheel in a clean environment and run `sdlc --help` and
-  `sdlc setup --dry-run` with no checkout.
+- **Install smoke test.** Shipped by 0047 (0.7.4): CI installs the built wheel with pip, `uv tool install` and `uvx`, and
+  runs `sdlc --help`, `sdlc --version` and `sdlc setup --dry-run` from each.
 - **Codex parity audit.** Re-check the Codex CLI adapter against Codex's current hook payloads and tools, and the
   corpus differences it lists.
 - **Contributor docs.** How to add a rule, an adapter or a canonical skill, and how to cut a release.
-- **A minimal decision audit log.** Built by 0048 for the next 0.7.x: an `AuditSink` that appends each guard decision to
+- **A minimal decision audit log.** Shipped by 0048 (0.7.4): an `AuditSink` that appends each guard decision to
   `.aiops/logs/audit.jsonl`, with no change to what is decided. Still to come: a lightweight read-only way to inspect
   it (a proposed `audit` subcommand, or a `--json` flag on `status`).
 

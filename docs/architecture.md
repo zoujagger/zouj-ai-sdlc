@@ -926,8 +926,9 @@ below hold every form, example and residual.
     no live OpenCode CLI runs in CI.
 - **Left open by 0048**, in the audit log:
   - It is a diagnostic record. The guards refuse the agent's edits and shell writes to `.aiops/logs/`, as to
-    `.aiops/state/`, but an interpreter can still write there. A log moved elsewhere has no such protection, unless the
-    human adds it to `.aiops/config/protected-paths`.
+    `.aiops/state/`, but an interpreter can still write there. A log moved elsewhere in the repo has no such protection,
+    unless the human adds it (`<path>*`) to `.aiops/config/protected-paths`; outside the repo, that list doesn't stop
+    shell writes.
   - A file whose *name* is a secret or personal data is logged as `target`. `~` replaces the home folder, but an account
     name can still be part of a path (`~/.claude/projects/-home-<name>-…`, `/mnt/c/Users/<name>/…`).
   - A repo can track its log, point `audit_log` at a tracked `.jsonl` file or undo the ignore rule, so that a commit
