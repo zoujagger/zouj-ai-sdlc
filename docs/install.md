@@ -163,7 +163,8 @@ Per repo, human-owned:
 
 ### Audit log
 In a repo with `.aiops/`, each guard decision adds one JSON line to `.aiops/logs/audit.jsonl`, on your machine only.
-Git ignores it, and the agent's edits to it are refused.
+Git ignores it, unless the repo tracks the file or undoes the rule (`sdlc doctor` warns), and the agent's edits to it
+are refused.
 
 | Field | Value |
 |---|---|
@@ -174,13 +175,13 @@ Git ignores it, and the agent's edits to it are refused.
 | `reason` | for a block, the rule id and its title; for an allow, `null` |
 | `actor` | `claude-code`, `codex` or `opencode` |
 | `tool` | the tool's name as the guards see it |
-| `target` | the file's path, or for a shell command only its first program's name (`other` when it isn't a known one); `null` for an MCP tool |
+| `target` | the file's path, or the folder a search looks in (never its pattern); under your home folder it starts with `~`. For a shell command, only its first program's name, or `other` when it isn't a known one (one found only among WSL's Windows folders included). `null` for an MCP tool |
 
 - **Never logged:** commands, file contents, tool arguments, prompts and block messages. File *names* are.
 - **Size:** at 5 MiB the file becomes `audit.jsonl.1`; three old files are kept, about 20 MiB in all.
 - **Move it or turn it off:** set `audit_log` in `.aiops/config.json` to `false` or to a `.jsonl` path inside the repo.
   `SDLC_AUDIT_LOG` (`off`, `on`, or a path, which may be outside the repo) wins over it. Except for the default one, the
-  folder must exist, and keeping the file out of git is up to you.
+  folder must exist, and keeping the file and its old copies (`<path>*`) out of git is up to you.
 - **If it can't be written,** the guards decide the same and say nothing. `sdlc doctor` tells you.
 - It is a diagnostic record, not evidence: anything running as you can change it. CI's audit is the guarantee.
 

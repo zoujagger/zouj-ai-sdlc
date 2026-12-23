@@ -928,7 +928,14 @@ below hold every form, example and residual.
   - It is a diagnostic record. The guards refuse the agent's edits and shell writes to `.aiops/logs/`, as to
     `.aiops/state/`, but an interpreter can still write there. A log moved elsewhere has no such protection, unless the
     human adds it to `.aiops/config/protected-paths`.
-  - A file whose *name* is a secret or personal data is logged as `target`.
+  - A file whose *name* is a secret or personal data is logged as `target`. `~` replaces the home folder, but an account
+    name can still be part of a path (`~/.claude/projects/-home-<name>-…`, `/mnt/c/Users/<name>/…`).
+  - A repo can track its log, point `audit_log` at a tracked `.jsonl` file or undo the ignore rule, so that a commit
+    shares the paths in it. `sdlc doctor` warns; the hooks run no git to check.
+  - A repo's `.claude/settings.json` may be able to set `SDLC_AUDIT_LOG` for Claude Code (its `env` block; not tested),
+    and with it a path outside the repo. Such a file can define hooks of its own, so it is trusted already.
+  - Under Codex and OpenCode the writes count towards the 25 s for a call, so a patch of very many files near that limit
+    can be refused (`G-FAIL-03`) where it would just have passed.
   - `G-FAIL-04` blocks aren't logged: the engine never started.
   - A log on a network disk that hangs would hold a guard until the harness's hook timeout, as the guards' own reads
     there would.

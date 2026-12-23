@@ -978,11 +978,15 @@ def cmd_doctor(root, args):
 
         path, why = audit.setting(root, os.environ)
         why = why or (audit.problem(root, path) if path else None)
+        name = setup.printable(audit.shown(root, path)) if path else "off"  # a clone brings the setting: escape it
         if why:
-            out(f"  ! audit log: nothing is logged: {why}\n      fix: correct `audit_log` in .aiops/config.json "
-                f"(human-owned), ${audit.ENV}, or the folder; guards decide the same without it")
+            out(f"  ! audit log: nothing is logged: {setup.printable(why)}\n      fix: correct `audit_log` in "
+                f".aiops/config.json (human-owned), ${audit.ENV}, or the folder; guards decide the same without it")
+        elif path and audit.seen_by_git(root, path):
+            out(f"  ! audit log: {name}, and git doesn't ignore it: a commit would share the paths in it\n      fix: add "
+                f"`{name}*` to .gitignore, and `git rm --cached` the file if it is tracked")
         else:
-            out(f"  ✓ audit log: {audit.shown(root, path) if path else 'off'}")
+            out(f"  ✓ audit log: {name}")
     if initialized(root) and not (root / ".github" / "workflows" / "aiops-gates.yml").is_file():
         out(
             "  ! .github/workflows/aiops-gates.yml missing: CI doesn't audit the approvals (the hard guarantee)\n"

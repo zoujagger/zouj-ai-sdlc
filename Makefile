@@ -23,7 +23,7 @@ typecheck: ## Byte-compile the engine (stdlib only, Python >= 3.9) and the scaff
 	@$(PY) -c 'import sys; [compile(open(f).read(), f, "exec") for f in sys.argv[1:]]' templates/scaffold/scripts/*.py
 
 test: ## Engine, guard and hook tests (stdlib unittest)
-	@$(PY) -m unittest discover -s tests
+	@SDLC_AUDIT_LOG=off $(PY) -m unittest discover -s tests
 
 build: validate ## Alias for validate
 

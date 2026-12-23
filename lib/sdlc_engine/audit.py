@@ -22,7 +22,12 @@ _CONFIG_BYTES = 1 << 20
 
 _PACKAGE = os.path.dirname(os.path.realpath(__file__))
 _TOOL_RE = re.compile(r"[A-Za-z0-9_.-]{1,128}\Z")
-_ASSIGN_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
+# A `NAME=value` word with its quotes. It stops at anything it can't read (a substitution, a backslash, an open quote);
+# each alternative starts with its own character, so the scan is linear.
+_ASSIGN_RE = re.compile(
+    r"""[A-Za-z_][A-Za-z0-9_]*\+?=(?:[^\s\\'"`$()<>;&|]|\$(?![({'"\[])|'[^']*'|"(?:[^"\\`$]|\$(?![({\[]))*")*"""
+)
+_BREAK_RE = re.compile(r"[\s;&|]+")
 _PROGRAM_RE = re.compile(r"[A-Za-z0-9_.+-]{1,64}\Z")
 _WINDOWS_RE = re.compile(r"/mnt/[a-z](?:/|\Z)")  # WSL puts Windows' PATH after its own: under 1 ms a look, 20 of them
 _SHELL_WORDS = frozenset(
@@ -34,23 +39,21 @@ _SHELL_WORDS = frozenset(
 
 
 def find_root(start):
-    """The repo whose log a call from directory `start` belongs to: the nearest directory at or above it with a real
-    `.aiops/`, no further than the git repository's top. Outside a git repository, only `start` itself. Else None."""
-    start = here = os.path.realpath(start)
-    found = None
+    """The repo whose log a call from directory `start` belongs to: the git repository's top, or `start` itself outside
+    one, as machine.project_root has it (without its git process). None unless a real `.aiops/` is there."""
+    top = here = os.path.realpath(start)
     while True:
-        if found is None:
-            try:
-                if stat.S_ISDIR(os.lstat(os.path.join(here, ".aiops")).st_mode):
-                    found = here
-            except OSError:
-                pass
         if os.path.lexists(os.path.join(here, ".git")):
-            return found
+            top = here
+            break
         parent = os.path.dirname(here)
         if parent == here:
-            return found if found == start else None
+            break
         here = parent
+    try:
+        return top if stat.S_ISDIR(os.lstat(os.path.join(top, ".aiops")).st_mode) else None
+    except OSError:
+        return None
 
 
 def _configured(root):
@@ -122,11 +125,31 @@ def problem(root, path):
         folder = os.path.dirname(folder)  # the guards create the default one
     elif not os.path.isdir(folder):
         return f"{name} is not a folder"
-    if os.path.lexists(path) and (os.path.islink(path) or not os.path.isfile(path)):
-        return f"{os.path.basename(path)} is not a regular file"
-    if not os.access(folder, os.W_OK | os.X_OK) or (os.path.isfile(path) and not os.access(path, os.W_OK)):
-        return f"{name} or the log in it is not writable"
+    opened = [path]
+    if path == os.path.join(root, DEFAULT):
+        opened.append(os.path.join(root, os.path.dirname(DEFAULT), ".gitignore"))  # _open_folder opens it too
+    for file in opened + [f"{path}.{n}" for n in range(1, KEEP + 1)]:  # a folder there would stop the rotation
+        if os.path.lexists(file) and (os.path.islink(file) or not os.path.isfile(file)):
+            return f"{os.path.basename(file)} is not a regular file"
+    if not os.access(folder, os.W_OK | os.X_OK) or any(os.path.isfile(f) and not os.access(f, os.W_OK) for f in opened):
+        return f"{name} or a file in it is not writable"
     return None
+
+
+def seen_by_git(root, path):
+    """Whether git tracks the log or would offer to add it or a rotated one: it holds paths, some from outside the
+    repo. For `sdlc doctor` (it runs git; the hooks never do). False when git can't say."""
+    from .machine import git
+
+    root = str(root)
+    if not _under(path, root) or not os.path.isdir(os.path.dirname(path)):
+        return False  # outside the repo, or the default folder, which the guards make with its .gitignore
+    if path == os.path.join(root, DEFAULT) and not os.path.lexists(os.path.join(os.path.dirname(path), ".gitignore")):
+        return bool(git(root, "ls-files", "--", path))  # the same, before the first event
+    if git(root, "rev-parse", "--git-dir") is None:
+        return False
+    names = [os.path.relpath(p, root) for p in (path, f"{path}.1")]
+    return len((git(root, "check-ignore", "--", *names) or "").splitlines()) < len(names)
 
 
 def _reason(rule):
@@ -170,9 +193,21 @@ def _path(call, repo):
 
 
 def _program(call):
-    """The first program of a shell command: a shell word, or a bare name that is on PATH; anything else could be text
-    the log must not hold, so it is `other`."""
-    word = next((w for w in call.content[:4096].split() if not _ASSIGN_RE.match(w)), "")
+    """The first program of a shell command, after its `NAME=value` words: a shell word, or a bare name that is on PATH.
+    Anything else could be text the log must not hold, so it is `other`, as is a command it can't read that far."""
+    text = call.content[:4097].lstrip()
+    at = 0
+    while True:
+        value = _ASSIGN_RE.match(text, at)
+        if not value:
+            break
+        gap = _BREAK_RE.match(text, value.end())
+        if not gap:
+            return "other"  # the end of the command, or a value it can't read to its end
+        at = gap.end()
+    word = (text[at:].split(None, 1) or [""])[0]
+    if len(call.content) > 4096 and at + len(word) >= len(text):
+        return "other"  # cut in the middle of the word
     if word in _SHELL_WORDS:
         return word
     if _PROGRAM_RE.match(word):

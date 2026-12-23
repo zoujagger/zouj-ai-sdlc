@@ -144,6 +144,35 @@ class Events(AuditCase):
         self.assertEqual(len(text.splitlines()), 2 * len(calls))
         self.assertNotIn(SECRET, text)
 
+    def test_program_after_quoted_assignments(self):
+        """Review round 1: no word of an assignment's value is taken for the program."""
+        for command, want in (
+            ('PASSPHRASE="my cat fluffy" ls', "ls"),
+            ("PASSPHRASE='battery time staple' ls", "ls"),
+            ('A="1 cat" B=\'2 time\' C=$HOME/x D+=y git status', "git"),
+            ('A="$HOME cat" git status', "git"),
+            ("A=1; git status", "git"),
+            ('A="x" "my cat" ls', "other"),
+            ('A="my cat ls', "other"),
+            ("A='my cat ls", "other"),
+            ('A="my \\" cat ls', "other"),
+            ("A=my\\ cat ls", "other"),
+            ('A="$(echo " cat ")" ls', "other"),
+            ("A=$(echo cat ) ls", "other"),
+            ("A=`echo cat ` ls", "other"),
+            ("A=$'my\\' cat ' ls", "other"),
+            ('A="${B:-" cat "}" ls', "other"),
+            ("A=(my cat ) ls", "other"),
+            ("A=<(echo cat ) ls", "other"),
+            ("A=" + "x" * 4090 + " catalogue", "other"),
+        ):
+            with self.subTest(command=command[:40]):
+                self.assertEqual(audit._program(make_call(self.root, "shell", content=command, tool="Bash")), want)
+        started = time.monotonic()
+        for text in ('A="' * 2000, "A=" + "'a'" * 2000, "A=1 " * 2000, "A=" + "$" * 6000):
+            audit._program(make_call(self.root, "shell", content=text, tool="Bash"))
+        self.assertLess(time.monotonic() - started, 1)
+
     def test_sink_conforms_to_the_contract(self):
         self.assertIsInstance(audit.FileAuditSink(self.root, "codex", {}), contracts.AuditSink)
 
@@ -207,6 +236,8 @@ class Settings(AuditCase):
         self.assertEqual(audit.find_root(str(self.root)), str(self.root))
         self.assertIsNone(audit.find_root(str(sub)))  # no git repository: the engine doesn't look upward either
         (self.root / ".git").mkdir()
+        self.assertEqual(audit.find_root(str(sub)), str(self.root))
+        (self.root / "a" / ".aiops").mkdir()  # the engine reads the top's only (machine.project_root)
         self.assertEqual(audit.find_root(str(sub)), str(self.root))
         (sub / ".git").mkdir()  # a nested repository without .aiops/
         self.assertIsNone(audit.find_root(str(sub)))
@@ -401,6 +432,26 @@ class ClaudeCode(HookCase):
         script, *args = self.SCRIPTS[guard]
         env.setdefault("CLAUDE_PROJECT_DIR", str(self.root))
         return self.run_hook([str(ROOT / "hooks" / script), *args], payload, **env)
+
+    def test_real_hooks_never_log_the_secret(self):
+        """AC-2 through the scripts: commands, contents and patterns with a secret, allowed and blocked."""
+        r, p = str(self.root), self.payload
+        commands = (f'PASSPHRASE="my cat {SECRET}" ls', f"curl -H 'X: {SECRET}' https://x.example",
+                    f"echo {SECRET} > src.py", f"T={SECRET} git push --force")  # fmt: skip
+        calls = [(g, p("Bash", command=c)) for g in ("guard-bash", "guard-deploy", "pre-bash") for c in commands]
+        calls += [(g, p("Write", file_path=f"{r}/{f}", content=SECRET))
+                  for g in ("guard-files", "guard-tests", "pre-edit") for f in ("docs/x.md", "src.py", ".env")]
+        calls += [
+            ("guard-read", p("Grep", pattern=SECRET, path=r)),
+            ("guard-read", p("Glob", pattern=f"{SECRET}*", path=r)),
+            ("guard-deploy", p("mcp__x__deploy", environment="production", token=SECRET)),
+        ]
+        statuses = {self.hook(guard, payload)[0] for guard, payload in calls}
+        self.assertEqual(statuses, {0, 2})
+        text = (self.root / DEFAULT).read_text()
+        self.assertEqual(len(text.splitlines()), len(calls))
+        self.assertNotIn(SECRET, text)
+        self.assertNotIn('"cat"', text)
 
     def test_claude_code_logs_each_guard(self):
         self.assertEqual({c[0] for c in self.cases()}, set(self.SCRIPTS))
@@ -642,6 +693,8 @@ class Folder(HookCase):
 
     def test_this_repo_ignores_its_log(self):
         self.assertIn(".aiops/logs/", (ROOT / ".gitignore").read_text().splitlines())
+        # some tests run guards from this repo: `make test` keeps their decisions out of its log
+        self.assertRegex((ROOT / "Makefile").read_text(), r"(?m)^\t@SDLC_AUDIT_LOG=off \$\(PY\) -m unittest")
 
 
 class Doctor(HookCase):
@@ -681,6 +734,59 @@ class Doctor(HookCase):
             self.record()
             (logs / "audit.jsonl").chmod(0o400)
             self.assertIn("not writable", self.doctor()[0][1])
+
+    def test_doctor_reports_what_stops_the_log(self):
+        """Review round 1: the .gitignore the guards write, and a rotation that can't work."""
+        logs = self.root / ".aiops" / "logs"
+        logs.mkdir()
+        ignore = logs / ".gitignore"
+        for prepare, undo in (
+            (lambda: ignore.symlink_to(self.home / "x"), ignore.unlink),
+            (ignore.mkdir, ignore.rmdir),
+        ):
+            prepare()
+            (mark, text), _ = self.doctor()
+            self.assertEqual(mark, "!")
+            self.assertIn(".gitignore is not a regular file", text)
+            undo()
+        ignore.write_text("*\n")
+        if os.getuid():
+            ignore.chmod(0o400)
+            self.assertIn("not writable", self.doctor()[0][1])
+            ignore.chmod(0o600)
+        (logs / "audit.jsonl.3").mkdir()
+        self.assertIn("audit.jsonl.3 is not a regular file", self.doctor()[0][1])
+
+    def test_doctor_warns_when_git_sees_the_log(self):
+        """Review round 1: a repo can commit the log, or undo the ignore rule, and the log holds private paths."""
+        logs = self.root / ".aiops" / "logs"
+        self.record()
+        self.assertEqual(self.doctor()[0], ("✓", DEFAULT))
+        (logs / ".gitignore").write_text("!*\n")
+        self.assertIn("git doesn't ignore", self.doctor()[0][1])
+        (logs / ".gitignore").write_text("*\n")
+        subprocess.run(["git", "-C", str(self.root), "add", "-f", DEFAULT], check=True)
+        (mark, text), _ = self.doctor()
+        self.assertEqual(mark, "!")
+        self.assertIn("git doesn't ignore", text)
+        self.assertNotIn("nothing is logged", text)
+        self.config({"audit_log": "docs/a.jsonl"})
+        self.assertIn("git doesn't ignore", self.doctor()[0][1])
+        (self.root / ".gitignore").write_text("docs/a.jsonl\n")  # not the rotated files
+        self.assertIn("git doesn't ignore", self.doctor()[0][1])
+        (self.root / ".gitignore").write_text("docs/a.jsonl*\n")
+        self.assertEqual(self.doctor()[0], ("✓", "docs/a.jsonl"))
+        outside = self.home / "b.jsonl"
+        self.assertEqual(self.doctor(SDLC_AUDIT_LOG=str(outside))[0], ("✓", str(outside)))
+
+    def test_doctor_escapes_the_setting(self):
+        for value in ("a\x1b[2Jb/x.jsonl", "a\n  ✓ fake: row/x.jsonl"):
+            self.config({"audit_log": value})
+            done = subprocess.run([sys.executable, "-I", str(ROOT / "bin" / "sdlc"), "doctor"], env=self.env(),
+                                  cwd=self.root, capture_output=True, text=True, timeout=60)  # fmt: skip
+            self.assertIn("doesn't exist", done.stdout)
+            self.assertNotIn("\x1b", done.stdout)
+            self.assertNotRegex(done.stdout, r"(?m)^  ✓ fake")
 
     def test_audit_log_is_documented(self):
         texts = {n: " ".join((ROOT / n).read_text().split()) for n in (
