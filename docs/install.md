@@ -13,16 +13,24 @@ OpenCode, set a repo up with `sdlc setup --profile solo|team` in your own termin
 ## Standalone CLI installation
 The standalone CLI is the engine without a harness: setup, bind and the human-only commands in your own terminal.
 The Codex and OpenCode launchers don't run it: they start `/usr/bin/python3 -I` (else `python3`) on the engine in
-`$ZOUJ_SDLC_LIB` or the one installed for that interpreter, so a `uvx` or `pipx` install doesn't count for them
-([Codex hooks](../README.md#codex-hooks)), and the native Claude Code plugin carries its own. To install the CLI after
-a tagged release is published to PyPI, use an exact version pin:
+`$ZOUJ_SDLC_LIB` or the one installed for that interpreter, so a `uv` install or one in a virtualenv doesn't count for
+them ([Codex hooks](../README.md#codex-hooks)), and the native Claude Code plugin carries its own. To install the CLI
+after a tagged release is published to PyPI, use an exact version pin.
 
+With [uv](https://docs.astral.sh/uv/) (recommended), install the command, or run it once without installing:
 ```bash
+uv tool install zouj-ai-sdlc==X.Y.Z
 uvx --from zouj-ai-sdlc==X.Y.Z sdlc --help
-pipx install zouj-ai-sdlc==X.Y.Z
 ```
 
-Both install frontends run the `sdlc` console entry point and need no source checkout. PyPI upload is a release-tag
+With pip, in a virtualenv (Debian and Ubuntu need the `python3-venv` package first):
+```bash
+python3 -m venv ~/.venvs/sdlc
+~/.venvs/sdlc/bin/python -m pip install zouj-ai-sdlc==X.Y.Z
+~/.venvs/sdlc/bin/sdlc --help
+```
+
+Each runs the `sdlc` console entry point and needs no source checkout. PyPI upload is a release-tag
 action: `.github/workflows/release.yml` publishes a `vX.Y.Z` tag through Trusted Publishing (see CONTRIBUTING.md).
 The public CLI commands retain their existing flags and exit codes.
 

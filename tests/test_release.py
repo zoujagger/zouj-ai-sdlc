@@ -404,8 +404,8 @@ class Workflow(unittest.TestCase):
         for tool in ("ruff", "build"):
             with self.subTest(tool=tool):
                 ci_pin = re.findall(rf"\b{tool}==[0-9.]+", ci)
-                self.assertEqual(len(ci_pin), 1)
-                self.assertEqual(re.findall(rf"\b{tool}==[0-9.]+", self.text), ci_pin)
+                self.assertEqual(len(set(ci_pin)), 1, ci_pin)  # 0047: install-smoke pins build too, at the same version
+                self.assertEqual(re.findall(rf"\b{tool}==[0-9.]+", self.text), ci_pin[:1])
         self.assertIn('python-version: "3.12"', self.jobs["verify"])
         # review 0044: make check runs the OpenCode plugin test under node; same Node as ci.yml
         ci_node = re.findall(r'node-version: "([0-9.]+)"', ci)

@@ -87,6 +87,12 @@ archives (`exclude-package-data` in `pyproject.toml`, `global-exclude` in `MANIF
 builds a tree with planted bytecode to prove it). A local build also leaves `lib/zouj_ai_sdlc.egg-info`; don't
 commit it.
 
+To check that a build installs, run `python3 scripts/smoke-install.py dist/zouj_ai_sdlc-X.Y.Z-py3-none-any.whl` (it
+needs `uv`, and a Python with `venv` and `ensurepip`). It installs the wheel offline, in temporary directories, with
+pip in a virtualenv, `uv tool install` and `uvx`, and runs `sdlc --help`, `--version` and `setup --dry-run` from
+each. CI's `install-smoke` job runs the same script; when an install method in the docs changes, change the script
+with it.
+
 ## Using AI responsibly
 You're accountable for every line you merge. Never bypass a hook: it says why it blocked you and what to do.
 

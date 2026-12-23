@@ -60,14 +60,39 @@ class StandaloneDistribution(unittest.TestCase):
         self.assertIn("sdlc hook <event>", quick)
         self.assertIn("deprecated", quick.lower())
 
-    def test_pinned_uvx_pipx_and_plugin_install_paths(self):
-        readme = (ROOT / "README.md").read_text()
-        install = (ROOT / "docs" / "install.md").read_text()
-        adoption = (ROOT / "docs" / "adoption.md").read_text()
-        for text in (readme, install, adoption):
-            self.assertIn("uvx --from zouj-ai-sdlc==X.Y.Z sdlc", text)
-            self.assertIn("pipx install zouj-ai-sdlc==X.Y.Z", text)
-            self.assertIn("native claude code plugin", text.lower())
+    def test_standalone_install_methods(self):
+        """0047 S3 (AC-3, AC-4): the standalone CLI installs with uv (recommended) or pip in a virtualenv, the methods
+        CI's install-smoke job tests, each pinned; the harness routes are still there."""
+        import re
+
+        pages = {name: (ROOT / name).read_text() for name in
+                 ("README.md", "docs/install.md", "docs/adoption.md", "docs/sdlc.md")}
+        for name, text in pages.items():
+            with self.subTest(page=name):
+                self.assertNotIn("pipx", text)
+                self.assertRegex(text, r"\buv\b")
+        readme = pages["README.md"].split("\n### Standalone CLI\n", 1)[1].split("\n### ", 1)[0]
+        install = pages["docs/install.md"].split("\n## Standalone CLI installation\n", 1)[1].split("\n### ", 1)[0]
+        for name, text in (("README.md", readme), ("docs/install.md", install), ("docs/adoption.md", pages["docs/adoption.md"])):
+            with self.subTest(section=name):
+                order = [text.find(piece) for piece in ("uv tool install zouj-ai-sdlc==", "uvx --from zouj-ai-sdlc==",
+                                                        "pip install zouj-ai-sdlc==")]
+                self.assertNotIn(-1, order)
+                self.assertEqual(order, sorted(order), "uv comes first")
+                self.assertIn("virtualenv", text)
+                for command in re.findall(r"(?:uv tool install|uvx --from|pip install) zouj-ai-sdlc\S*", text):
+                    self.assertRegex(command, r"==(\d+\.\d+\.\d+|X\.Y\.Z)", command)  # always an exact pin
+        for name, text in (("README.md", readme), ("docs/install.md", install)):
+            self.assertIn("python3 -m venv", text, name)
+            self.assertIn("recommended", text, name)
+        version = re.search(r'(?m)^version = "([^"]+)"', (ROOT / "pyproject.toml").read_text()).group(1)
+        self.assertEqual(set(re.findall(r"zouj-ai-sdlc==(\d+\.\d+\.\d+)", readme)), {version})
+        for piece in ("### Claude Code (plugin)", "### Codex CLI (hooks)", "### OpenCode",
+                      f"/plugin marketplace add zoujagger/zouj-ai-sdlc@v{version}", "git clone https://github.com/"):
+            self.assertIn(piece, pages["README.md"], piece)
+        for name in ("README.md", "docs/install.md", "docs/adoption.md"):
+            self.assertIn("native claude code plugin", pages[name].lower(), name)
+        self.assertIn("python3 scripts/smoke-install.py", (ROOT / "CONTRIBUTING.md").read_text())
 
 
 class HarnessBindingDocs(unittest.TestCase):
