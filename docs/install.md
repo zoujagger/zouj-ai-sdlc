@@ -147,6 +147,7 @@ Per repo, human-owned:
   - `lock_when_idle` (default true);
   - `commit_approvals`;
   - `main_branch`;
+  - `audit_log` (default true): the [audit log](#audit-log) of guard decisions; `false`, or a path;
   - `team.roles` under `team`: each gate's approvers as GitHub logins or GitLab usernames
     ([approver setup](approver-setup.md)).
 - **`.aiops/config/{readonly-exempt,protected-paths,secret-paths,test-paths}`** extend the plugin's `defaults/`.
@@ -159,6 +160,30 @@ Per repo, human-owned:
   - add the allow-rules from `.aiops/README.md` to `.claude/settings.json`.
 
   The guards run either way.
+
+### Audit log
+In a repo with `.aiops/`, each guard decision adds one JSON line to `.aiops/logs/audit.jsonl`, on your machine only.
+Git ignores it, unless the repo tracks the file or undoes the rule (`sdlc doctor` warns), and the agent's edits to it
+are refused.
+
+| Field | Value |
+|---|---|
+| `ts` | UTC time, to the millisecond |
+| `v` | the format's version, `1` |
+| `guard` | `guard-read`, `guard-files`, `guard-tests`, `guard-bash`, `guard-deploy`, `pre-bash`, `pre-edit`, or the adapter (`codex`, `opencode`) for its own refusals |
+| `decision` | `allow` or `block` |
+| `reason` | for a block, the rule id and its title; for an allow, `null` |
+| `actor` | `claude-code`, `codex` or `opencode` |
+| `tool` | the tool's name as the guards see it |
+| `target` | the file's path, or the folder a search looks in (never its pattern); under your home folder it starts with `~`. For a shell command, only its first program's name, or `other` when it isn't a known one (one found only among WSL's Windows folders included). `null` for an MCP tool |
+
+- **Never logged:** commands, file contents, tool arguments, prompts and block messages. File *names* are.
+- **Size:** at 5 MiB the file becomes `audit.jsonl.1`; three old files are kept, about 20 MiB in all.
+- **Move it or turn it off:** set `audit_log` in `.aiops/config.json` to `false` or to a `.jsonl` path inside the repo.
+  `SDLC_AUDIT_LOG` (`off`, `on`, or a path, which may be outside the repo) wins over it. Except for the default one, the
+  folder must exist, and keeping the file and its old copies (`<path>*`) out of git is up to you.
+- **If it can't be written,** the guards decide the same and say nothing. `sdlc doctor` tells you.
+- It is a diagnostic record, not evidence: anything running as you can change it. CI's audit is the guarantee.
 
 ## GitLab CI
 The `team` audit reads GitLab.com and self-managed GitLab as well as GitHub (0.5.1,

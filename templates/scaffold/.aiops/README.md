@@ -19,8 +19,10 @@ The `sdlc` engine derives each intent's state from these files and git. Run `sdl
   and the Deviation log grows.
 - `config/`: human-owned guard lists that extend the plugin defaults (`protected-paths`, `test-paths`, `readonly-exempt`).
 - `config.json`: `lock_when_idle` (code is read-only with no active intent), `commit_approvals`, `main_branch`,
-  `profile`, and under `team` the `team.roles` above.
+  `audit_log`, `profile`, and under `team` the `team.roles` above.
 - `state/` (git-ignored): the active intent and the `/fix` test lock.
+- `logs/` (git-ignored): `audit.jsonl`, one line per guard decision, with names and paths only. Turn it off with
+  `"audit_log": false` in `config.json` or `SDLC_AUDIT_LOG=off`.
 - **Parts:** setup installs the core scaffold. The rest is opt-in: `sdlc setup --with review` (Claude reviews pull
   requests), `maintain` (control bands, scheduled scans), `deploy`, `governance`, `issues` or `dsl` (a validated
   domain model in `domain/`, which every later spec must address), or `--with all`, which installs every part but

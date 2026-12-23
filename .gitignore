@@ -6,8 +6,9 @@
 *.key
 secrets/
 
-# zouj-ai-sdlc engine state and eval results
+# zouj-ai-sdlc engine state, audit log and eval results
 .aiops/state/
+.aiops/logs/
 evals/results/
 
 # Claude Code local state

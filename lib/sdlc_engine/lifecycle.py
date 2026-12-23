@@ -1035,8 +1035,8 @@ def cmd_upgrade(root, args):
 
 # ---------------------------------------------------------------- uninstall
 
-ARTIFACT_TREE_RE = re.compile(r"^\.aiops/(\d{4}-[^/]+|state)(/|$)")
-GITIGNORE_LINES = ("# zouj-ai-sdlc engine state (active intent, test lock)", ".aiops/state/")
+ARTIFACT_TREE_RE = re.compile(r"^\.aiops/(\d{4}-[^/]+|state|logs)(/|$)")
+GITIGNORE_LINES = ("# zouj-ai-sdlc engine state (active intent, test lock)", ".aiops/state/", ".aiops/logs/")
 
 
 def remove_file(root, rel):
@@ -1108,7 +1108,7 @@ def cmd_uninstall(root, args):
         out(f"  - remove {rel}")
     if (root / STATE).is_file():
         out(f"  - remove {STATE}")
-    out("  - remove the .aiops/state/ lines from .gitignore")
+    out("  - remove the .aiops/state/ and .aiops/logs/ lines from .gitignore")
     for rel, reason in kept:
         out(f"  = {rel}: {reason}")
     out("Kept: .aiops/ and its intent folders (the audit trail), and every file the plugin didn't write.")

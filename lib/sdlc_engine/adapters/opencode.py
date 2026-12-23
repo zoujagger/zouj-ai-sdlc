@@ -292,7 +292,7 @@ def _path(inp, cwd, keys=("path", "filePath"), required=True):
 def _judge_read(claude, root, cwd):
     d = codex._core("read", claude, codex._env(root, cwd))
     if not d.allowed:
-        raise Blocked(d.message())
+        raise Blocked(d.message(), logged=True)
 
 
 def _unpredictable(path, why):
@@ -322,10 +322,10 @@ def _judge_edit(inp, cwd, root):
     for guard in ("files", "tests"):
         d = codex._core(guard, claude, env)
         if not d.allowed:
-            raise Blocked(d.message())
+            raise Blocked(d.message(), logged=True)
     status, message = codex._gate("pre-edit", claude, root)
     if status:
-        raise Blocked(message)
+        raise Blocked(message, logged=True)
     full = os.path.join(cwd, path)
     try:
         if os.path.getsize(full) > codex.MAX_FILE:
@@ -396,23 +396,29 @@ def _tool(data):
     # runs it; its rule allows what isn't a deploy.
     d = codex._core("deploy", _claude("mcp__" + name, inp, cwd), codex._env(root, cwd))
     if not d.allowed:
-        raise Blocked(d.message())
+        raise Blocked(d.message(), logged=True)
 
 
 def _tool_main():
+    data = None
     try:
         try:
-            data = _payload(codex._parse(codex._read()), "tool")
+            data = codex._parse(codex._read())
+            _payload(data, "tool")
             os.chdir(data["cwd"])
             codex._deadline[0] = time.monotonic() + codex.DEADLINE_SECONDS
             _tool(data)
+            return 0, ""
         except PayloadError as e:
-            return cc.encode_decision(_unreadable(e))
+            message = _unreadable(e).message()
     except Blocked as b:
-        return 2, b.message
+        message = b.message
+        if b.logged:
+            return 2, message
     except Exception as e:  # noqa: BLE001 - anything else fails closed
-        return cc.encode_decision(port.internal(e, HOOK))
-    return 0, ""
+        message = port.internal(e, HOOK).message()
+    codex._log_refusal(data, message)
+    return 2, message
 
 
 def _idle_main():
@@ -449,6 +455,7 @@ def to_call(name, data, raw, env):
 
 
 def main(argv):
+    codex.actor[0] = "opencode"
     event = argv[0] if argv else ""
     if event == "idle":
         sys.stdout.write(_idle_main())
@@ -465,6 +472,7 @@ def main(argv):
             status, message = _tool_main()
     else:
         status, message = cc.encode_decision(_unreadable(f"unknown event {event!r}"))
+        codex._log_refusal(None, message)
     if message:
         cc._emit(message if message.endswith("\n") else message + "\n")
     return status

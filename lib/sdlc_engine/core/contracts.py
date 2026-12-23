@@ -10,7 +10,7 @@ entry point. **No hook path imports this module**: `typing` costs about 8 ms per
   ForgeAdapter  what the CI audit reads from the forge (0029): the target branch's config and roles, a change's
                 reviews and the changes a commit belongs to (`forges/github.py`, `forges/gitlab.py` since 0030).
   Review        one review of a change, as a ForgeAdapter returns it.
-  AuditSink     where a decision record would go (no implementation yet).
+  AuditSink     where a decision record goes (`audit.py`'s FileAuditSink since 0048).
 """
 
 from typing import Any, Literal, Mapping, NamedTuple, Optional, Protocol, Sequence, Tuple, runtime_checkable
@@ -78,7 +78,7 @@ class ForgeAdapter(Protocol):
 
 @runtime_checkable
 class AuditSink(Protocol):
-    """Where a decision record goes: one call per decided ToolCall. No implementation yet (contract only)."""
+    """Where a decision record goes: one call per decided ToolCall. `audit.FileAuditSink` conforms (0048)."""
 
     def record(self, call: ToolCall, decision: Decision) -> None:
         """Record one decision; never decides or changes it."""

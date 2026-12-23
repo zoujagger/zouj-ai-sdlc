@@ -724,17 +724,13 @@ def apply_init(root, actions, written=None):
     (root / ".aiops" / "state").mkdir(parents=True, exist_ok=True)
     gi = root / ".gitignore"
     lines = gi.read_text().splitlines() if gi.is_file() and not gi.is_symlink() else []
-    if ".aiops/state/" not in lines:
-        write_file(
-            root,
-            ".gitignore",
-            (
-                "\n".join(
-                    lines + ["", "# zouj-ai-sdlc engine state (active intent, test lock)", ".aiops/state/"]
-                ).lstrip("\n")
-                + "\n"
-            ).encode(),
-        )
+    wanted = list(lines)
+    if ".aiops/state/" not in wanted:
+        wanted += ["", "# zouj-ai-sdlc engine state (active intent, test lock)", ".aiops/state/"]
+    if ".aiops/logs/" not in wanted:  # the audit log (0048), under the line it goes with
+        wanted.insert(wanted.index(".aiops/state/") + 1, ".aiops/logs/")
+    if wanted != lines:
+        write_file(root, ".gitignore", ("\n".join(wanted).lstrip("\n") + "\n").encode())
         written.append(".gitignore")
 
 
@@ -977,6 +973,25 @@ def cmd_doctor(root, args):
             "remove them (`git config --local --unset <key>`): approvals refuse keys that can run code or change "
             "how git behaves",
         )
+    if initialized(root):  # the guards say nothing when they can't log (0048), so this is where it shows
+        from . import audit
+
+        path, why = audit.setting(root, os.environ)
+        why = why or (audit.problem(root, path) if path else None)
+        name = setup.printable(audit.shown(root, path)) if path else "off"  # a clone brings the setting: escape it
+        if why:
+            out(f"  ! audit log: nothing is logged: {setup.printable(why)}\n      fix: correct `audit_log` in "
+                f".aiops/config.json (human-owned), ${audit.ENV}, or the folder; guards decide the same without it")
+        elif path and audit.seen_by_git(root, path):
+            rule = os.path.dirname(name) + "/" if name == audit.DEFAULT else name + "*"
+            out(f"  ! audit log: {name}, and git doesn't ignore it: a commit would share the paths in it\n      fix: add "
+                f"`{rule}` to .gitignore, and `git rm --cached` the file if it is tracked")
+        elif path and audit.blocked_rotation(path):
+            taken = setup.printable(audit.blocked_rotation(path))
+            out(f"  ! audit log: {name}, until it is full: {taken} is a folder, so it can't rotate\n      fix: move that "
+                "folder away")
+        else:
+            out(f"  ✓ audit log: {name}")
     if initialized(root) and not (root / ".github" / "workflows" / "aiops-gates.yml").is_file():
         out(
             "  ! .github/workflows/aiops-gates.yml missing: CI doesn't audit the approvals (the hard guarantee)\n"

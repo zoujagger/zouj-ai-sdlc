@@ -1146,6 +1146,7 @@ class Adapter(unittest.TestCase):
         process cwd, as main's `secret_scan._main` took it; every other rule's root stays `$PWD`, as in main's script."""
         import json
         import os
+        import shutil
         import tempfile
         from unittest import mock
 
@@ -1184,7 +1185,7 @@ class Adapter(unittest.TestCase):
             self.assertEqual(rc, 2, err)
             self.assertIn("BLOCKED [G-SEC-03] by guard-bash:", err)
             self.assertEqual(run("cat vault/key", here), (0, ""))
-            os.rmdir(os.path.join(here, ".aiops"))  # `$PWD` isn't initialized now, the payload's cwd is
+            shutil.rmtree(os.path.join(here, ".aiops"))  # with its audit log (0048); `$PWD` isn't initialized now, the payload's cwd is
             self.assertEqual(run("git push origin main", there), (0, ""))
         os.chdir(old)
 
@@ -1274,7 +1275,8 @@ class Payloads(unittest.TestCase):
         from sdlc_engine.adapters import claude_code
 
         base = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(self.home),
-                "CLAUDE_PROJECT_DIR": str(self.repo), "CLAUDE_PLUGIN_ROOT": str(self.plugin)}  # fmt: skip
+                "CLAUDE_PROJECT_DIR": str(self.repo), "CLAUDE_PLUGIN_ROOT": str(self.plugin),
+                "SDLC_AUDIT_LOG": "off"}  # fmt: skip (with a bad project root, a call belongs to this repo's log)
         base.update({k: v for k, v in env.items() if v is not None})
         for k, v in env.items():
             if v is None:

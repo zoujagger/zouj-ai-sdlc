@@ -1321,7 +1321,7 @@ class Boundaries(unittest.TestCase):
         for args in (("diff", "--name-only", "main...HEAD"), ("diff", "--name-only", "HEAD"),
                      ("ls-files", "--others", "--exclude-standard")):
             changed |= set(git(*args).stdout.split())
-        hits = sorted(c for c in changed if c.startswith(self.PROTECTED) and c not in self.ALLOWED_0039 | self.ALLOWED_0040)
+        hits = sorted(c for c in changed if c.startswith(self.PROTECTED) and c not in self.ALLOWED)
         self.assertEqual(hits, [])
 
     # 0039 (its plan: the Codex adapter beside claude_code.py, R-13's two protected-paths lines in both copies)
@@ -1331,6 +1331,11 @@ class Boundaries(unittest.TestCase):
     ))
     # 0040 (spec R-2): the OpenCode adapter beside codex.py; R-13's lines go in the two protected-paths copies above
     ALLOWED_0040 = frozenset(("lib/sdlc_engine/adapters/opencode.py",))
+    # 0048 (its plan): the audit log's call in claude_code.py, .aiops/logs/ guarded, and AuditSink's docstring
+    ALLOWED_0048 = frozenset((
+        "lib/sdlc_engine/adapters/claude_code.py", "lib/sdlc_engine/guards/paths.py", "lib/sdlc_engine/core/contracts.py",
+    ))
+    ALLOWED = ALLOWED_0039 | ALLOWED_0040 | ALLOWED_0048
 
 
 GROUP_PRE = {"matcher": "^(Bash)$", "hooks": [{"type": "command", "command": 'sh ".codex/sdlc-hook.sh" pre-tool-use',
