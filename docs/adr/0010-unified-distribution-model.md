@@ -386,3 +386,58 @@ migration step, and the old behavior may go only at 1.0 (F6).
 
 Metrics to watch per follow-up: the cold-start measurement (`scripts/cold-start.py`, < 25 ms), the guard corpus (911
 decisions, unchanged), and the `G-VER-01` and `G-FAIL-04` counts in the audit log after each release.
+
+## Gaps
+The gaps between today (v0.7.4) and the target, each tied to the evidence in intent 0050's Problem and to the
+follow-up that closes it, or stated as accepted. `docs/roadmap.md` lists the same follow-ups with the same numbers.
+
+1. Each harness resolves the engine its own way, and a uv or virtualenv install doesn't count for the launchers.
+   Problem: "Where each harness's engine comes from" (`hooks/engine.sh:8`, `:29-30`; `hooks/guard-bash.sh:11-14`;
+   `codex-hook.sh:7-14`). Closed by F2 (Contract 1); F6 removes the old launchers without a recorded engine.
+2. Two hand-kept asset copies, `lib/sdlc_engine/resources/` and the repository root. Problem: "Two ways to find
+   resources" (`tests/test_packaging.py`, `Makefile:32-33`). Closed by F1.
+3. Two resource lookups, `CLAUDE_PLUGIN_ROOT` first, then the package. Problem: "Two ways to find resources"
+   (`machine.py:26-28`, `asset_resources.py:4`, `:11-24`, `adapters/claude_code.py:34-36`). Closed by F1; F6 removes
+   the compatibility lookup the deprecated plugin keeps.
+4. No version check between an integration and its engine. Problem: "Versions kept in step by hand and by tests".
+   Closed by F3 (Contract 2, `G-VER-01`).
+5. The version is kept in three files. Problem: "Versions kept in step by hand and by tests"
+   (`scripts/release.py:21`, `:70`; `cli.py:544-545`). Closed by F1.
+6. The engine's protection differs per route: a `PATH` join under Codex and OpenCode, the plugin path under Claude
+   Code, only `resources/` when the Claude adapter runs from a package. Problem: "Protection of the engine differs per
+   route" (`adapters/codex.py:298-309`; `core/rules/files.py:69-83`; `defaults/toolchain-paths:16-18`). Closed by F2.
+7. The CI audit runs a git ref, not the package the human runs. Problem: "Versions kept in step by hand and by tests"
+   (`aiops-gates.yml:21`, `:31`; `cli.py:531-536`). Closed by F4 (Contract 3); F6 removes `ZOUJ_SDLC_REF`.
+8. Skills appear twice with the plugin and `sdlc bind claude` (`/zouj-ai-sdlc:<id>` and `/sdlc-<id>`). Problem:
+   "Different lifecycle commands per route". F5 makes `sdlc bind claude` the Claude route; closed at F6, when the
+   plugin goes.
+9. Lifecycle commands differ per route: Claude Code's go through the marketplace (`/plugin`). Problem: "Different
+   lifecycle commands per route". F5 moves them to `sdlc bind`, `upgrade`, `repair` and `unbind`. Accepted: where
+   only the harness can do the step (Codex's `/hooks` review, OpenCode's log check).
+10. Gemini CLI runs no engine. Problem: "Where each harness's engine comes from" (guidance and skills only).
+    Accepted: until Gemini CLI has an adapter, which then follows Contracts 1 and 2.
+11. The maintainer route, `make dev`, runs the engine inside the project. Problem: "Where each harness's engine comes
+    from" (the plugin tree is the checkout). Accepted: the one documented exception to "never the working tree's
+    `lib/`"; F5 says how `make dev` names the engine once `claude --plugin-dir .` loads no plugin tree.
+12. Claude Code's always-on guards and the typed setup command come from the plugin's user-wide hooks. Problem:
+    "Protection of the engine differs per route" and "Where each harness's engine comes from". Closed by F5: the
+    user-level binding in `~/.claude/settings.json` and the renamed setup command (ADR 0003 amended).
+
+### Follow-up intents
+In order. None is a Draft intent yet; each gets its own intent, spec and plan.
+- **F1 One source for the engine's assets and version** (gaps 2, 3, 5): `lib/sdlc_engine/resources/` and
+  `pyproject.toml` the only hand-edited sources; the root copies removed, moved or generated per file group; the
+  `CLAUDE_PLUGIN_ROOT` asset lookup ended; both `plugin.json` files generated.
+- **F2 One engine resolution contract** (gaps 1, 6): Contract 1 for every launcher and hook, the refusals, the
+  per-call protection as a `ToolCall` field, the `PATH`-fallback deprecation. Specced at `medium` risk or higher.
+- **F3 Version compatibility check** (gap 4): Contract 2, the recorded integration versions, `G-VER-01` registered,
+  `sdlc doctor` listing every engine.
+- **F4 The CI audit from the pinned package** (gap 7): Contract 3, the scaffold workflows on GitHub and GitLab,
+  `init` and `upgrade` writing the pin, the `ZOUJ_SDLC_REF` deprecation. Specced at `medium` risk or higher.
+- **F5 `sdlc bind claude` as the Claude Code integration** (gaps 8, 9, 12): the user-level hooks and their launcher,
+  the setup command's new name, the projection of the hand-kept Claude skills (`setup`, `using-zouj-ai-sdlc`,
+  `configure`), the `make dev` route, the plugin's deprecation notice; it moves this ADR to `Accepted`. Specced at
+  `medium` risk or higher.
+- **F6 Remove the deprecated routes (1.0)** (gaps 1, 3, 7, 8): the marketplace plugin and its generated tree, the
+  `ZOUJ_SDLC_REF` workflows, the old launchers, the `python3`-on-`PATH` fallback and the compatibility lookups, after
+  their notices have shipped through 0.x.

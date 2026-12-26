@@ -169,7 +169,7 @@ line numbers have drifted, see Risks):
        session card, the job log, the release notes), the follow-up that ships the notice, and "may go at 1.0 (F6)".
   - Covers: AC-1, AC-2, AC-3, AC-5
 
-- [ ] **S4**: Write the ADR's numbered gaps, each tied to the intent's evidence and to a follow-up or "accepted"
+- [x] **S4**: Write the ADR's numbered gaps, each tied to the intent's evidence and to a follow-up or "accepted"
   - Files: `docs/adr/0010-unified-distribution-model.md` (modify)
   - Test first: the scratchpad cross-check (sketch below) run on the ADR → fails: no `## Gaps` section, no items.
     After: twelve items numbered 1 to 12, each naming an intent Problem bullet and either "F<n>" or "Accepted:".
