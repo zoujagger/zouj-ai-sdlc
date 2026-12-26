@@ -84,8 +84,8 @@ update event. The documented workaround is a hook that installs into `${CLAUDE_P
 `CLAUDE_PROJECT_DIR`. Marketplace sources pin by `ref` or `sha`.
 
 ## Decision
-The engine has one build, one source and one version, and every harness reaches it the same way: install the
-package, then `sdlc bind claude|codex|opencode`. Three contracts, followed by every integration, say how a bound
+In the target, the engine has one build, one source and one version, and every harness reaches it the same way:
+install the package, then `sdlc bind claude|codex|opencode`. What follows is decided, not shipped. Three contracts, followed by every integration, say how a bound
 integration finds the engine, how it checks the engine's version, and how the CI audit pins it. The follow-up intents
 (F1 to F6) implement them; each follow-up's own spec fixes the final names.
 
@@ -264,3 +264,125 @@ lifecycle table like any other. `sdlc bind gemini` stays what it is today: guida
 - **Gemini CLI:** out of the target until it has an adapter, which then follows Contracts 1 and 2.
 - **The two copies:** the package (`lib/sdlc_engine/resources/`) is the one source; the root copies are removed,
   moved or generated per file group (above).
+
+### Guarantees per route
+Each guarantee the intent's constraints name, per route of the lifecycle table. "Kept" means as strong as at v0.7.4;
+a residual is named where one stays; "doesn't apply" gives the reason. The routes in the target column hold only once
+their follow-up ships.
+
+| Guarantee | Claude Code (`sdlc bind claude`, target, F5) | Claude Code marketplace plugin (deprecated, until 1.0) | PyPI package (the human's terminal `sdlc`) | Codex CLI and OpenCode (`sdlc bind`) | CI audit |
+|---|---|---|---|---|---|
+| Fail-closed launcher contract (exit 0 or 2) | kept: the launcher passes only 0 and 2, and any other status, no interpreter, or a signal blocks a guard call | kept, as today (the thin shell adapters and `engine.sh`) | doesn't apply: no hook runs it; the human's command reports its own errors | kept, as today | kept as fail closed: any failure to read the pin, install or audit fails the job |
+| `python3 -I` | kept: the recorded absolute interpreter, run with `-I` | kept, with the `python3`-on-`PATH` fallback when `/usr/bin/python3` is missing, until 1.0 | doesn't apply to hooks; the console script of the interpreter the human installed, as today | kept, with the same fallback until F2 records an interpreter (deprecated in F2, removed at 1.0) | kept: `<venv>/bin/python -I` (Contract 3) |
+| Always-on safety guards (every repo) | kept, with a condition: only through the user-level hooks in `~/.claude/settings.json`, never a project copy (F5); F2 and F5 must show it before this ADR is `Accepted` | kept, as today (the plugin's user-wide hooks) | doesn't apply: no tool call to guard | kept in bound repos, as today: their hooks exist only where `sdlc bind` wrote them; their listed residuals unchanged ([threat model](../architecture.md#threat-model)) | doesn't apply: no agent tool calls in the job |
+| G-TOOL-01 (the engine the human runs to approve) | kept, with a residual: it protects the bound engine directory and interpreter prefix (Contract 1, F2, F5) in place of "the installed plugin"; interpreter writes (`python -c`) | kept, as today: the call's `plugin_root`, the plugin cache covered until 1.0 | kept for its engine: every bound integration's calls protect its directory and prefix (Contract 1); interpreter writes | kept, with Contract 1's `ToolCall` field in place of today's `PATH` join (F2); interpreter writes | doesn't apply: a fresh virtualenv, no agent edits |
+| G-TOOL-04 (the toolchain, user-writable `PATH`) | kept: `~/.claude/settings.json` is already listed, and F5 adds the launcher's directory to `defaults/toolchain-paths` | kept, as today | kept, as today: `*/.local/bin/*` and user-writable `PATH` directories | kept, as today | doesn't apply: no agent writes |
+| Human-only checks (G-GATE-06, G-GATE-07, G-GATE-08, G-ENV-02) | kept in every repo through the user-level hooks (ADR 0004); the typed setup command renamed (proposed `/sdlc-setup <profile>`, F5), with the nested-session residual | kept, as today | kept: the CLI's refusal under the agent's markers, unchanged | kept, with their listed residuals: no approval marker under Codex, no approval route under OpenCode | doesn't apply: the audit is the check behind them |
+| Approval isolation | kept, as `docs/architecture.md` states it ("Approval isolation") | kept, as today | kept: the human's terminal `sdlc approve`; a version mismatch is reported, never blocking | kept, as today, with their listed residuals | doesn't apply: it reads approvals, it makes none |
+| The CI audit | kept: judges this route's approvals as any other's | kept | kept | kept | kept, with a residual: the pull request's own workflow can skip the base pin read until the audit is a required workflow; the adoption pull request uses the head's pin and says so |
+
+### Security flags
+The risks of the target model, each carried into the follow-up that implements it. Owners as decided by the human on
+2026-12-26: the human, the org admin for the required workflow, maintainers for the supply chain and the
+patch-contract release rule.
+
+1. **An engine resolved from a user-writable location** (`site-packages`, `~/.local/share/uv/tools/`, `~/.venvs/`,
+   `${CLAUDE_PLUGIN_DATA}`): anything running as the user can change what runs at the next approval. Mitigation:
+   Contract 1's per-call protection of the engine directory and interpreter prefix (G-TOOL-01 on both path forms)
+   refuses the agent's Edit/Write and shell writes there; today only `*/.claude/plugins/*` and `*/.local/bin/*` are
+   listed (`defaults/toolchain-paths:16-17`), and the Claude adapter run from a package protects only `resources/`.
+   Interpreter writes stay the residual they are for the plugin cache today. Owner: the human (F2).
+2. **Shadowing through `PATH`, a project virtualenv, `PYTHONPATH` or the working tree.** Mitigation: `-I`, the
+   recorded absolute interpreter, and Contract 1's refusal of an engine inside the project root. The remaining hole is
+   today's `python3`-on-`PATH` fallback (`hooks/engine.sh:29`, `hooks/guard-bash.sh:12`, `codex-hook.sh:8`):
+   user-writable `PATH` directories are already G-TOOL-04 paths, but the fallback is still a lookup. F2 deprecates
+   it with a warning naming the step, and 1.0 removes it. Owner: the human (F2, F6).
+3. **A pull request changes the CI pin.** Mitigation: read from `$BASE_SHA` only, human-owned, under CODEOWNERS,
+   pinned by hash. The pull request's own workflow can still be edited to skip that read, the existing residual,
+   closed by making the audit a required workflow. Owner: the human or the org admin (F4).
+4. **The supply chain of the pinned package.** A compromised index or a typosquat would put another engine in the
+   audit. Mitigation: `--require-hashes`, `--no-deps`, `--only-binary`, the exact name, and the release's Trusted
+   Publishing (`.github/workflows/release.yml`). This repository keeps auditing itself with the base branch's
+   checkout (`.github/workflows/ci.yml:59-73`). Owner: maintainers (F4).
+5. **Version skew failing open.** An old integration running a new engine, or the reverse, could skip a rule or read
+   a payload differently. Mitigation: minor and major differences block, and an integration with no readable version
+   counts as minor. A patch difference only warns, so patch releases must keep the integration-engine contract
+   unchanged (the release rule under Consequences). Owner: the human; maintainers enforce the release rule (F3).
+6. **The mismatch block as a denial of service.** With the Claude hooks bound at user level and the engine upgraded
+   apart (`uv tool upgrade`, `pip`), a minor skew blocks every Read, Edit and Bash in every repo, since the safety
+   guards are always on. Mitigation: the block's procedure names the terminal command (`sdlc bind claude`, or
+   `sdlc upgrade`, which rebinds); the human's terminal `sdlc` only reports a mismatch and never blocks, so the fix
+   is always reachable; `sdlc upgrade` rewrites every bound launcher it records. Owner: the human, accepted with
+   option (c) (F3, F5).
+7. **Network or installs at hook time.** The only documented way for a plugin to get a PyPI package is a hook that
+   installs into `${CLAUDE_PLUGIN_DATA}`: a download inside a guard call, unbounded in time, at the agent's moment.
+   Mitigation: forbidden. Resolution adds no process and no network call (Contract 1). Owner: the human, through the
+   plugin-role choice.
+8. **Two engines on one machine during the migration** (the plugin's copy and a PyPI CLI; an old launcher and a new
+   package): the human's terminal `sdlc approve` and the session's hooks could judge with different rules.
+   Mitigation: Contract 2 covers an integration against its engine; `sdlc doctor` lists every engine it can find with
+   its version; the deprecation notices name the step; the terminal reports and doesn't block. Owner: the human (F3).
+9. **Option (c) and the always-on guards.** Hooks in a project's `.claude/settings.json` run only in that repo, so
+   secret reads, force-push and the toolchain guard would stop covering every other repo. Mitigation:
+   `sdlc bind claude` writes the hooks once at **user level**, into `~/.claude/settings.json` (already a G-TOOL-04
+   path, `defaults/toolchain-paths:18`), as the plugin's hooks are user-wide today; the SDLC gates stay dormant
+   without `.aiops/`, and the safety and human-only checks run in every repo (ADR 0004). Per repo, `bind claude`
+   writes only the skill and agent projections, never a second copy of the hooks (a project-level copy would run every
+   guard twice). The launcher the hooks run sits in a directory F5 adds to `defaults/toolchain-paths`. Owner: the
+   human (F5).
+10. **Option (c) and G-TOOL-01.** Today G-TOOL-01 protects "the installed plugin" by the call's `plugin_root`. With no
+    plugin, it protects the bound engine instead: Contract 1's per-call protection of the resolved engine directory
+    and interpreter prefix, on both path forms, under every harness. Until 1.0 the deprecated plugin's cache stays
+    covered as today. Owner: maintainers (F2, F5).
+11. **Option (c) and the typed setup route** (ADR 0003). `/zouj-ai-sdlc:setup <profile>` is matched by the plugin's
+    prompt hook before `.aiops/` exists. Mitigation: the user-level prompt hook keeps matching the exact typed setup
+    command as the whole prompt, renamed with the projected skills (proposed `/sdlc-setup <profile>`). That amends
+    ADR 0003's command name, not its rules, and only when F5 is approved; until then `/zouj-ai-sdlc:setup` is the
+    command. Where the user-level hooks aren't bound, the human's terminal `sdlc setup --profile` is the route, as ADR
+    0003 already allows. The nested-session residual stays ("A command or phrase typed into a session the agent
+    starts"). Owner: the human (F5).
+
+## Consequences
+- **Easier:**
+  - one source, one build and one version to release; no byte-equality tests between two hand-kept copies;
+  - one lifecycle to document and support: install the package, `sdlc bind`, `sdlc upgrade`, `sdlc repair`,
+    `sdlc unbind`, whatever the harness;
+  - a new harness adapter follows three written contracts instead of copying one harness's shape;
+  - the CI audit runs the same artifact the human runs locally.
+- **Harder:**
+  - Claude Code users migrate: install the package, `sdlc bind claude`, then remove the plugin; the skills become
+    `/sdlc-<id>` and the setup command gets a new name (F5);
+  - the engine and a bound integration can now differ in version, so Contract 2 has to hold in every release;
+  - the always-on guards under Claude Code depend on one user-level binding being present and current.
+- **Risk:** a follow-up could weaken a guarantee by omission, for example the always-on guards when the plugin goes.
+  The guarantees table and the security flags are what F2 to F6 copy into their specs; F2, F4 and F5 are specced at
+  `medium` risk or higher, and this ADR stays `Proposed` until F2 and F5 show the guards and G-TOOL-01 holding.
+- **Cold start:** measured 2026-12-26 with `scripts/cold-start.py --runs 15` under `/usr/bin/python3` 3.14.4:
+  `sdlc_engine.adapters.claude_code` imports in 21.9 ms from the checkout and 22.2 ms from a uv tool's
+  site-packages (0.7.3), and a bare interpreter starts in 13 ms. The 25 ms budget (0032) holds, as long as resolution
+  adds no process and no network call (Contract 1's Cost).
+- **The release rule for patch versions:** within a minor version, the hook names, the payload shape and the
+  launcher's arguments stay unchanged, because a patch difference only warns (Contract 2). A change to any of them
+  needs a minor release. Maintainers enforce it.
+- **Unchanged:**
+  - one engine and one set of rules (`core.decide`); the 911-decision guard corpus;
+  - stdlib only, on Python 3.9 or later;
+  - the gates, the state machine, the profiles, the approval routes and what the CI audit checks;
+  - ADR 0008's ledger rules and ADR 0009's canonical rules (only the location of `canonical/` moves);
+  - `make dev` in this repository, the one documented exception to "never the working tree's `lib/`" (gap 11);
+    G-TOOL-01 already skips a plugin root equal to the project root (`core/rules/files.py:79`).
+
+### Compatibility and deprecation, per route
+Every existing install keeps working through the rest of 0.x. Each change ships first as a deprecation notice with its
+migration step, and the old behavior may go only at 1.0 (F6).
+
+| Route today | Through 0.x | Migration step | Deprecation notice, and where it shows | Ships with | May go |
+|---|---|---|---|---|---|
+| The Claude Code marketplace plugin | keeps working | install the package, `sdlc bind claude` (refused while the plugin is enabled, so the guards never run twice), then `/plugin uninstall` | `sdlc doctor`, the session card, the release notes | F5 | at 1.0 (F6) |
+| PyPI 0.7.x | keeps working; old commands unchanged | `sdlc upgrade` writes the pin file and refreshes the projections | `sdlc doctor`, the release notes | F4 | the old behavior, at 1.0 (F6) |
+| Repos bound for Codex or OpenCode | keep working; an old launcher keeps running | `sdlc repair` (or `sdlc upgrade`) rewrites the launcher with the recorded interpreter, engine directory and version; then Codex's `/hooks` review, OpenCode's log check, as today | `sdlc doctor`, a warning from the old launcher's calls, the release notes | F2, F3 | old launchers without a recorded engine, at 1.0 (F6) |
+| The CI audit's `ZOUJ_SDLC_REF` | keeps working when no pin file exists | `sdlc upgrade` writes `.aiops/config/engine-pin`; the human commits the scaffold's new workflow in a reviewed pull request | the job log, `sdlc doctor`, the release notes | F4 | at 1.0 (F6) |
+| The `python3`-on-`PATH` fallback | keeps working on a machine with no `/usr/bin/python3` | `sdlc bind` or `sdlc repair` records an interpreter | a warning naming the step, from the hooks and `sdlc doctor`; the release notes | F2 | at 1.0 (F6) |
+
+Metrics to watch per follow-up: the cold-start measurement (`scripts/cold-start.py`, < 25 ms), the guard corpus (911
+decisions, unchanged), and the `G-VER-01` and `G-FAIL-04` counts in the audit log after each release.

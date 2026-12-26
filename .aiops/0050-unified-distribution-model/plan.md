@@ -138,7 +138,7 @@ line numbers have drifted, see Risks):
        (the pinned package, Contract 3), Gemini CLI (out until an adapter), the two copies (the package is the source).
   - Covers: AC-1, AC-2, AC-5
 
-- [ ] **S3**: Write the guarantees per route, the security flags, the Consequences, and the rollout and deprecation
+- [x] **S3**: Write the guarantees per route, the security flags, the Consequences, and the rollout and deprecation
   per route
   - Files: `docs/adr/0010-unified-distribution-model.md` (modify)
   - Test first: `grep -n '^## Consequences\|^### Guarantees per route\|^### Compatibility and deprecation'` on the
