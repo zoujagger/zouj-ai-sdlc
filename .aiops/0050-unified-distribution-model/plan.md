@@ -78,7 +78,7 @@ line numbers have drifted, see Risks):
   `tests/test_canonical.py`, `test_codex_round*.py`, `test_shell_hooks.py` and `test_cli.py` read stay.
 
 ## Steps
-- [ ] **S1**: Create ADR 0010 with its header and Context (today at v0.7.4, and the Claude Code documentation facts)
+- [x] **S1**: Create ADR 0010 with its header and Context (today at v0.7.4, and the Claude Code documentation facts)
   - Files: `docs/adr/0010-unified-distribution-model.md` (create)
   - Test first: `test -f docs/adr/0010-unified-distribution-model.md` → fails (no file). After: the file exists,
     `grep -c` finds `- Status: Proposed`, `- Date: 2026-12-26`, `- Deciders: zoujagger (intent 0050 intent and spec
@@ -311,3 +311,4 @@ Rollback: revert the docs commits; nothing installed or run changes.
 ## Deviation log
 | Date | Step | Deviation from plan | Reason | Commit |
 |---|---|---|---|---|
+| 2026-12-26 | S1-S4 | `make check` isn't fully green on this machine: lint and typecheck pass and 1591 tests run, but 18 fail (`tests/test_packaging.py::PackageBuild`, 13; `tests/test_smoke_install.py::SmokeScript`, 5) | Environmental, not this change: `/usr/bin/python3` 3.14.4 here has no `build` module for `-m build` and no `ensurepip` (`python3.14-venv` not installed); the same tests fail on a clean worktree of `ae1c158`. Installing them needs sudo, outside the step. CI runs them | S1 |
