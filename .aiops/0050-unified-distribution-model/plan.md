@@ -97,7 +97,7 @@ line numbers have drifted, see Risks):
     a change the human approves with F5's own gates. `grep -c 'stays .Proposed. until F2 and F5'` → 1.
   - Covers: AC-1, AC-2, AC-5
 
-- [ ] **S2**: Write the ADR's Decision: one build and source, responsibilities, contracts 1 to 3, the lifecycle table,
+- [x] **S2**: Write the ADR's Decision: one build and source, responsibilities, contracts 1 to 3, the lifecycle table,
   the plugin's role and Gemini CLI
   - Files: `docs/adr/0010-unified-distribution-model.md` (modify)
   - Test first: `grep -n '^## Decision' docs/adr/0010-unified-distribution-model.md` → no match; then the reviewer
