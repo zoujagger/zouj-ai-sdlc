@@ -131,7 +131,7 @@ forbid. The list is still called `defaults/secret-paths`; it now lives under the
    (spec flag 3) keeps the PR from merging until `PackageBuild` and `SmokeScript` pass there.
 
 ## Steps
-- [ ] **S1**: Add the one version reader, and use it in `sdlc --version` and the release check
+- [x] **S1**: Add the one version reader, and use it in `sdlc --version` and the release check
   - Files: `lib/sdlc_engine/version.py` (create); `lib/sdlc_engine/cli.py` (modify `plugin_version`, `:544-545`, and
     `_print_version`'s docstring, `:1108`); `scripts/release.py` (modify: `pyproject_version` calls
     `version.read_pyproject(root / "pyproject.toml")` from `HERE/lib` and wraps its errors as `ReleaseError` with
@@ -483,3 +483,4 @@ forbid. The list is still called `defaults/secret-paths`; it now lives under the
 ## Deviation log
 | Date | Step | Deviation from plan | Reason | Commit |
 |---|---|---|---|---|
+| 2026-12-27 | S1 | `tests/test_lifecycle.py` (not in S1's Files): `ScaffoldBytecode.setUp` also copies `pyproject.toml` into its plugin copy; `scripts/release.py` imports the reader inside `pyproject_version`, not at module top | The plugin-copy fixture lacked the file that is now the version's only source (a real plugin install copies the whole repo, `pyproject.toml` included), so 3 of its tests failed on `sdlc init`; `tests/test_release.py`'s workflow test copies `release.py` alone, so a top-level import broke its `notes` step, which needs no engine | this commit |

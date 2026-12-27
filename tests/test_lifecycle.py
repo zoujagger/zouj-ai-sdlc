@@ -103,7 +103,8 @@ class ScaffoldBytecode(SetupCase):
         self.addCleanup(shutil.rmtree, self.plugin, True)
         for name in ("bin", "lib", "defaults", "schemas", "templates", "canonical", ".claude-plugin"):
             shutil.copytree(ROOT / name, self.plugin / name, ignore=shutil.ignore_patterns("__pycache__", "*.py[co]"))
-        self.scaffold = self.plugin / "templates" / "scaffold"
+        shutil.copy2(ROOT / "pyproject.toml", self.plugin / "pyproject.toml")  # 0051: the plugin's one version
+        self.scaffold =self.plugin / "templates" / "scaffold"
         self.real = sorted(str(p.relative_to(self.scaffold)) for p in self.scaffold.rglob("*") if p.is_file())
 
     def compile_scaffold(self):

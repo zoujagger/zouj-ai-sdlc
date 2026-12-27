@@ -542,7 +542,11 @@ STACKS = ("python", "node", "go")  # the presets in templates/stacks/; --stack t
 
 
 def plugin_version():
-    return json.loads(asset_resources.read_text(".claude-plugin/plugin.json", plugin_root=PLUGIN_ROOT))["version"]
+    """The engine's version, from `pyproject.toml` only (0051): its owning distribution's metadata, else the
+    checkout's `pyproject.toml`; never `plugin.json`. Imported lazily, so no hook loads `importlib.metadata`."""
+    from .version import engine_version
+
+    return engine_version()
 
 
 # Scaffold files that, once they exist, belong to the human: the approval proof, the signer and guard lists, Claude
@@ -1108,8 +1112,9 @@ COMMANDS = {
 
 
 def _print_version():
-    """`sdlc --version` / `-V` (0043): the packaged plugin.json's version, the same on every install route. Needs no
-    repo and writes nothing; an unreadable version is one stderr line and exit 1."""
+    """`sdlc --version` / `-V` (0043): the engine's version (`version.engine_version`, 0051: `pyproject.toml`'s,
+    through the owning distribution's metadata when installed), the same on every install route. Needs no repo and
+    writes nothing; an unreadable version is one stderr line and exit 1."""
     try:
         version = plugin_version()
     except (OSError, ValueError, KeyError, TypeError) as e:

@@ -17,6 +17,7 @@ import re
 import sys
 from pathlib import Path
 
+HERE = Path(__file__).resolve().parents[1]
 TAG_RE = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 PLUGIN_FILES = (".claude-plugin/plugin.json", "lib/sdlc_engine/resources/.claude-plugin/plugin.json")
 
@@ -26,34 +27,16 @@ class ReleaseError(Exception):
 
 
 def pyproject_version(root):
-    path = root / "pyproject.toml"
+    """`[project] version` through the engine's own reader (0051: one reader for the engine and the release), from
+    this script's own `lib/` whatever `--root` names; imported here, so `notes` needs no engine."""
+    if str(HERE / "lib") not in sys.path:
+        sys.path.insert(0, str(HERE / "lib"))
+    from sdlc_engine import version
+
     try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
-        raise ReleaseError(f"pyproject.toml: cannot read it ({exc.__class__.__name__}: {exc})") from None
-    try:
-        import tomllib  # Python 3.11+
-    except ImportError:
-        tomllib = None
-    if tomllib is not None:
-        try:
-            version = tomllib.loads(text).get("project", {}).get("version")
-        except tomllib.TOMLDecodeError as exc:
-            raise ReleaseError(f"pyproject.toml: cannot parse it ({exc})") from None
-    else:  # Python 3.9/3.10: the [project] table's version line
-        version, table = None, None
-        for line in text.splitlines():
-            header = re.match(r"\s*\[([^\]]+)\]\s*$", line)
-            if header:
-                table = header.group(1).strip()
-                continue
-            match = re.match(r"""\s*version\s*=\s*(?:"([^"]*)"|'([^']*)')\s*(?:#.*)?$""", line)
-            if table == "project" and match:
-                version = match.group(1) if match.group(1) is not None else match.group(2)
-                break
-    if not isinstance(version, str) or not version:
-        raise ReleaseError("pyproject.toml: no [project] version")
-    return version
+        return version.read_pyproject(root / "pyproject.toml")
+    except version.VersionError as exc:
+        raise ReleaseError(f"pyproject.toml: {exc.reason}") from None
 
 
 def plugin_version(root, rel):
