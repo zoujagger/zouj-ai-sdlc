@@ -13,6 +13,8 @@ from pathlib import Path
 
 from helpers import ROOT  # noqa: F401; adds the source package to sys.path for repository-level tests
 
+PACKAGE = ROOT / "lib" / "sdlc_engine" / "resources"  # the checkout's assets, their one source (0051)
+
 
 class PackageResources(unittest.TestCase):
     def test_binding_templates_are_packaged(self):
@@ -61,11 +63,8 @@ class PackageResources(unittest.TestCase):
     def test_runtime_assets_use_package_traversables(self):
         from sdlc_engine import asset_resources
 
-        names = (
-            "schemas/spec.json",
+        names = (  # 0051 S8: the generated root files only; schemas/ and defaults/ have no root copy to compare
             "templates/artifacts/spec.md",
-            "defaults/secret-paths",
-            "defaults/rules",
             "templates/scaffold/CLAUDE.md",
             "skills/using-zouj-ai-sdlc/SKILL.md",
             "hooks/engine.sh",
@@ -166,19 +165,6 @@ class PackageResources(unittest.TestCase):
         self.assertIn("not initialized", output.call_args.args[0])
 
 
-class CanonicalPackaged(unittest.TestCase):
-    """0037 S2 (R-1): lib/sdlc_engine/resources/canonical/ is a byte copy of canonical/, nothing more."""
-
-    def test_canonical_packaged_parity(self):
-        src, pkg = ROOT / "canonical", ROOT / "lib" / "sdlc_engine" / "resources" / "canonical"
-        def files(base):
-            return {p.relative_to(base).as_posix(): p.read_bytes() for p in base.rglob("*") if p.is_file()}
-
-        self.assertTrue(pkg.is_dir(), "run `make canonical`")
-        self.assertEqual(files(pkg), files(src))
-        self.assertEqual([p for p in pkg.rglob("*") if p.is_symlink()], [])
-
-
 class PackageBuild(unittest.TestCase):
     def test_neutral_guidance(self):
         artifacts, _ = self._build_twice()
@@ -216,16 +202,17 @@ class PackageBuild(unittest.TestCase):
             }
             for rel, phrases in guidance.items():
                 source = Path("templates/scaffold") / rel
-                self.assertEqual((resources / source).read_bytes(), (ROOT / source).read_bytes())
-                for path in (ROOT / source, repo / rel):
+                self.assertEqual((resources / source).read_bytes(), (PACKAGE / source).read_bytes())
+                for path in (PACKAGE / source, repo / rel):
                     with self.subTest(artifact=artifact, path=path):
                         content = path.read_text()
                         self.assertNotIn("/zouj-ai-sdlc:", content)
                         for phrase in phrases:
                             self.assertIn(phrase, content)
             review = "templates/artifacts/review.md"
-            self.assertEqual((resources / review).read_bytes(), (ROOT / review).read_bytes())
-            self.assertEqual((resources / "defaults/rules.md").read_bytes(), (ROOT / "defaults/rules.md").read_bytes())
+            self.assertEqual((resources / review).read_bytes(), (PACKAGE / review).read_bytes())
+            rules_md = "defaults/rules.md"  # 0051 S8: against the checkout's package, the one source
+            self.assertEqual((resources / rules_md).read_bytes(), (PACKAGE / rules_md).read_bytes())
             for rule in ("G-MERGE-02", "G-MERGE-03", "G-DEPLOY-01", "G-DEPLOY-02"):
                 with self.subTest(artifact=artifact, rule=rule):
                     explanation = run("why", rule)

@@ -227,8 +227,7 @@ class ShellHooks(RepoCase):
         plugin = pathlib.Path(tempfile.mkdtemp(dir=self.root.parent))
         try:
             shutil.copytree(HOOKS, plugin / "hooks")
-            shutil.copytree(ROOT / "lib", plugin / "lib")
-            shutil.copytree(ROOT / "defaults", plugin / "defaults")
+            shutil.copytree(ROOT / "lib", plugin / "lib")  # 0051: the shipped lists are under lib/, no root defaults/
             env = {**self.env, "CLAUDE_PROJECT_DIR": str(self.root), "CLAUDE_PLUGIN_ROOT": str(plugin)}
 
             def run(p):

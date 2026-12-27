@@ -469,7 +469,7 @@ class Rules(unittest.TestCase):
         self.repo, self.plugin, self.home, self.pathdir = B / "repo", B / "plugin", B / "home", B / "pathdir"
         for d in (self.repo, self.home / "bin", self.pathdir, self.home / ".ssh"):
             d.mkdir(parents=True)
-        shutil.copytree(ROOT / "defaults", self.plugin / "defaults")
+        shutil.copytree(ROOT / "lib" / "sdlc_engine" / "resources" / "defaults", self.plugin / "defaults")
         (self.plugin / "lib").mkdir()
         (self.plugin / "lib" / "x.py").write_text("x\n")
         subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
@@ -1616,7 +1616,7 @@ class TestsRule(unittest.TestCase):
         self.repo, self.plugin, self.home = B / "repo", B / "plugin", B / "home"
         for d in (self.repo / ".aiops" / "state", self.repo / "tests", self.repo / "src", self.home):
             d.mkdir(parents=True)
-        shutil.copytree(ROOT / "defaults", self.plugin / "defaults")
+        shutil.copytree(ROOT / "lib" / "sdlc_engine" / "resources" / "defaults", self.plugin / "defaults")
         (self.repo / "tests" / "test_x.py").write_text("assert True\n")
         (self.repo / "src" / "app.py").write_text("x\n")
         os.symlink("../tests", self.repo / "src" / "t")  # the corpus's `src/t` link

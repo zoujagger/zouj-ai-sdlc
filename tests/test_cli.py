@@ -10,6 +10,7 @@ from pathlib import Path
 
 from helpers import INTENT, RepoCase, git
 
+DEFAULTS = "lib/sdlc_engine/resources/defaults"  # the shipped lists' one source (0051), relative to the checkout
 
 class CliSurface(unittest.TestCase):
     def test_registry_0034(self):
@@ -1833,7 +1834,7 @@ class Docs(unittest.TestCase):
         arch = self.text("docs/architecture.md")
         for piece in ("core.decide", "adapters/claude_code.py", "core/lists.py", "core/paths.py"):
             self.assertIn(piece, arch, piece)
-        fail04 = self.text("defaults/rules.md").split("## G-FAIL-04", 1)[1].split("\n## ", 1)[0]
+        fail04 = self.text(f"{DEFAULTS}/rules.md").split("## G-FAIL-04", 1)[1].split("\n## ", 1)[0]
         for piece in ("guard-read", "guard-files", "python3 >= 3.9"):
             self.assertIn(piece, fail04, piece)
         unreleased = self.text("CHANGELOG.md").split("## [0.4.0]", 1)[1].split("\n## [", 1)[0]  # released (0024)
@@ -1844,7 +1845,7 @@ class Docs(unittest.TestCase):
         self.assertEqual(len(rows), 2)
         for row in rows:
             self.assertIn("core/rules/files.py", row, row[:60])
-        rules_md = self.text("defaults/rules.md")
+        rules_md = self.text(f"{DEFAULTS}/rules.md")
         fail06 = rules_md.split("## G-FAIL-06", 1)[1].split("\n## ", 1)[0]
         for piece in ("256 bytes", "10 s"):
             self.assertIn(piece, fail06, piece)
@@ -1878,7 +1879,7 @@ class Docs(unittest.TestCase):
         for piece in ("secret_hit", "ln -s ~/.ssh k", "machine.globs"):  # 0025 closed the engine's expansion gap
             self.assertIn(piece, known, piece)
         self.assertIn("stop_hook_active", known)  # the loop guard's raw-text match, a residual
-        rules_md = self.text("defaults/rules.md")
+        rules_md = self.text(f"{DEFAULTS}/rules.md")
 
         def section(rid):
             return rules_md.split(f"## {rid}\n", 1)[1].split("\n## ", 1)[0]
@@ -1935,7 +1936,7 @@ class Docs(unittest.TestCase):
         self.assertIn("65,536", known)  # the tokenizer residual, bounded
         for piece in ("redirect target", "65,536"):
             self.assertIn(piece, " ".join(enforcement.split()), piece)
-        registry = self.text("defaults/rules")
+        registry = self.text(f"{DEFAULTS}/rules")
         self.assertIn("redirect", next(x for x in registry.splitlines() if x.startswith("G-FAIL-03 ")))
 
     def test_docs_describe_0025(self):
@@ -1960,7 +1961,7 @@ class Docs(unittest.TestCase):
             self.assertNotIn(piece, parsing, piece)
         for piece in ("getmembers", "_incoming_git"):  # stress-test decision 1
             self.assertIn(piece, known, piece)
-        rules_md = self.text("defaults/rules.md")
+        rules_md = self.text(f"{DEFAULTS}/rules.md")
 
         def section(rid):
             return " ".join(rules_md.split(f"## {rid}\n", 1)[1].split("\n## ", 1)[0].split())
@@ -1970,7 +1971,7 @@ class Docs(unittest.TestCase):
             self.assertIn(piece, section("G-FAIL-03"), piece)
         for piece in ("engine.sh pre-bash", "raw"):
             self.assertIn(piece, section("G-FAIL-05"), piece)
-        registry = next(x for x in self.text("defaults/rules").splitlines() if x.startswith("G-FAIL-03 "))
+        registry = next(x for x in self.text(f"{DEFAULTS}/rules").splitlines() if x.startswith("G-FAIL-03 "))
         for piece in ("glob", "listing"):
             self.assertIn(piece, registry, piece)
         enforcement = " ".join(self.text("docs/enforcement.md").split())
@@ -2173,7 +2174,7 @@ class Docs(unittest.TestCase):
         for adr in ("0004", "0005"):
             path = next((self.root / "docs" / "adr").glob(f"{adr}-*.md"))
             self.assertIn("- Status: Accepted\n", path.read_text(), adr)
-        rules_md = self.text("defaults/rules.md")
+        rules_md = self.text(f"{DEFAULTS}/rules.md")
 
         def section(rid):
             return " ".join(rules_md.split(f"## {rid}\n", 1)[1].split("\n## ", 1)[0].split())
@@ -2193,7 +2194,7 @@ class Docs(unittest.TestCase):
             self.assertIn(piece, section("G-LOCK-03"), piece)
         for rid in ("G-ART-05", "G-FILE-01", "G-SEC-06"):
             self.assertIn("case", section(rid), rid)
-        registry = next(x for x in self.text("defaults/rules").splitlines() if x.startswith("G-FILE-06 "))
+        registry = next(x for x in self.text(f"{DEFAULTS}/rules").splitlines() if x.startswith("G-FILE-06 "))
         for piece in ("switch", "reset", "revert", "ref"):
             self.assertIn(piece, registry, piece)
         install = " ".join(self.text("docs/install.md").split("safety guards are on in", 1)[1].split("\n## ", 1)[0]
@@ -2209,7 +2210,7 @@ class Docs(unittest.TestCase):
         self.assertEqual(version, "0.7.4")  # 0046-0048: the audit log, the install smoke test, no bytecode in repos
         manifest = json.loads(self.text(".claude-plugin/plugin.json"))
         self.assertEqual(manifest["license"], "AGPL-3.0-or-later")  # the LICENSE file since PR #36
-        self.assertIn(version, json.loads(self.text("defaults/scaffold-history.json")))
+        self.assertIn(version, json.loads(self.text(f"{DEFAULTS}/scaffold-history.json")))
         log = self.text("CHANGELOG.md")
         self.assertIn("## [0.5.1] - 2026-12-13", log)  # 0030 S7
         v051 = " ".join(log.split("## [0.5.1]", 1)[1].split("\n## [", 1)[0].split())
@@ -2367,7 +2368,7 @@ class Docs(unittest.TestCase):
         for piece in ("AGPL-3.0-or-later", "MIT", "LICENSE"):
             self.assertIn(piece, license_, piece)
         self.assertIn(f'"ref": "v{version}"', readme)
-        history = json.loads(self.text("defaults/scaffold-history.json"))
+        history = json.loads(self.text(f"{DEFAULTS}/scaffold-history.json"))
         self.assertIn(version, history)
         # a release's tree is that release (0008); between releases a changed template is `unreleased` (0009), and
         # `scripts/scaffold-history.py --check` keeps the file in step with the tree either way

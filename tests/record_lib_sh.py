@@ -822,7 +822,7 @@ def main(argv):
         )
         return 2
     lib = LIB
-    lists = {name: (ROOT / "defaults" / name).read_text() for name in LISTS}
+    lists = {name: (ROOT / "lib" / "sdlc_engine" / "resources" / "defaults" / name).read_text() for name in LISTS}
     data = {
         "recorded_from": {"hooks/lib.sh sha256": hashlib.sha256(lib.read_bytes()).hexdigest()},
         "lists": lists,

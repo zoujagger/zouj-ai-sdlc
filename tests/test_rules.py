@@ -1,4 +1,4 @@
-"""The rule registry (defaults/rules + defaults/rules.md), `sdlc why`, and its agreement with the guard sources."""
+"""The rule registry (resources/defaults/rules + rules.md), `sdlc why`, and its agreement with the guard sources."""
 
 import re
 import subprocess
@@ -19,9 +19,8 @@ def why(*args):
 
 class Registry(unittest.TestCase):
     def test_well_formed(self):
-        lines = [
-            ln for ln in (ROOT / "defaults" / "rules").read_text().splitlines() if ln.strip() and not ln.startswith("#")
-        ]
+        registry = ROOT / "lib" / "sdlc_engine" / "resources" / "defaults" / "rules"
+        lines = [ln for ln in registry.read_text().splitlines() if ln.strip() and not ln.startswith("#")]
         ids = []
         for ln in lines:
             parts = ln.split(None, 3)
@@ -350,7 +349,7 @@ class History(unittest.TestCase):
         import json
         from sdlc_engine import lifecycle
 
-        hist = json.loads((ROOT / "defaults" / "scaffold-history.json").read_text())
+        hist = json.loads((ROOT / "lib/sdlc_engine/resources/defaults/scaffold-history.json").read_text())
         for v in ("0.1.0", "0.2.0-alpha.1", "0.2.0-alpha.2"):
             self.assertIn(v, hist)
         key = lifecycle.history_key()

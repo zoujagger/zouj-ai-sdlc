@@ -1,5 +1,5 @@
 """0039 S2 (spec R-13): `.codex/hooks.json` and `.codex/sdlc-hook.sh` decide what Codex enforces, so the agent can't
-write them: they are in `defaults/protected-paths` (both copies) and `cli.HUMAN_OWNED_RE`."""
+write them: they are in `defaults/protected-paths` (the package's, 0051) and `cli.HUMAN_OWNED_RE`."""
 
 import json
 import unittest
@@ -12,11 +12,9 @@ TARGETS = (".codex/hooks.json", ".codex/sdlc-hook.sh", ".codex/config.toml")  # 
 
 
 class Lists(unittest.TestCase):
-    def test_both_copies_list_the_targets(self):
-        source = (ROOT / "defaults" / "protected-paths").read_bytes()
-        packaged = (ROOT / "lib" / "sdlc_engine" / "resources" / "defaults" / "protected-paths").read_bytes()
-        self.assertEqual(packaged, source)
-        lines = source.decode().splitlines()
+    def test_package_list_names_the_targets(self):
+        """0051 S8: the package's list is the one source (no root copy to compare)."""
+        lines = (ROOT / "lib" / "sdlc_engine" / "resources" / "defaults" / "protected-paths").read_text().splitlines()
         for target in TARGETS:
             self.assertIn(f"{target} guardrails are human-owned; propose the change in chat", lines)
         self.assertLess(lines.index(".claude/settings.json guardrails are human-owned; propose the change in chat"),

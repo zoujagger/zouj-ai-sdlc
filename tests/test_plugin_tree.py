@@ -5,6 +5,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -215,12 +216,19 @@ class Script(ScriptCase):
             "skills/setup/notes.md": NO_SOURCE,
             ".claude-plugin/extra.json": NO_SOURCE,
             "agents/linked.md": SYMLINK_STRAY,
+            # S8: the forms test_canonical's Round3Script and Residual0036Script checked through scripts/canonical.py
+            "skills/intent/notes.md": NO_SOURCE,
+            "skills/stray.txt": NO_SOURCE,
+            "agents/rogue.md": NO_SOURCE,
+            "skills/intent/extra.md": SYMLINK_STRAY,
+            "skills/linked-dir": SYMLINK_STRAY,
         }
+        links = {"agents/linked.md": target, "skills/intent/extra.md": target, "skills/linked-dir": self.tmp}
         for rel in strays:
             p = self.root / rel
             p.parent.mkdir(parents=True, exist_ok=True)
-            if rel == "agents/linked.md":
-                p.symlink_to(target)
+            if rel in links:
+                p.symlink_to(links[rel])
             else:
                 p.write_text("stray\n")
         hand = {rel: (self.root / rel).read_bytes() for rel in EXEMPT}
@@ -336,6 +344,19 @@ class Script(ScriptCase):
         r = subprocess.run([sys.executable, "-I", str(SCRIPT), "--check", "--write"], capture_output=True, text=True,
                            timeout=60)
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+
+    def test_invalid_source_refused(self):
+        """S8: test_canonical's old --check/--write case of a source that fails validation, now the generator's."""
+        src = self.res / "canonical" / "skills" / "plan" / "SKILL.md"
+        src.write_text(src.read_text() + "$ARGUMENTS\n")
+        before = snapshot(self.root)
+        for flag in ("--check", "--write"):
+            with self.subTest(flag):
+                r = self.run_script(flag)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn("forbidden harness token", r.stderr)
+                self.assertNotIn("Traceback", r.stderr)
+                self.assertEqual(snapshot(self.root), before)
 
 
 PLUGIN_JSON = ".claude-plugin/plugin.json"
@@ -471,6 +492,73 @@ class Checkout(unittest.TestCase):
         self.assertRegex(text, r"(?m)^plugin: ## .+\n\t@\$\(PY\) scripts/plugin-tree\.py --write$")
         self.assertRegex(text, r"(?m)^canonical: plugin ## .+")
         self.assertRegex(text, r"(?m)^\.PHONY:.* plugin( |$)")
+
+
+# S8 (AC-1, AC-5): the forms that read the checkout's root copies of the three directories S9 removes. A join under
+# the package (`... / "resources" / "defaults"`) or under a fixture root (`dest`, `self.plugin`, a `Tree`) isn't one.
+_DIRS = r"(?:defaults|schemas|canonical)"
+ROOT_JOIN = re.compile(r"(?<![\w.])(?:ROOT|HERE)\s*/\s*[\"']" + _DIRS + r"[\"'/]")
+SCRIPT_ROOT_JOIN = re.compile(r"(?<![\w.])root\s*/\s*[\"']" + _DIRS + r"[\"'/]")  # scripts: `root` is --root
+_ELEMENT = r"[\"']" + _DIRS + r"(?:/[^\"']*)?[\"']"  # "canonical" or "defaults/protected-paths" in a sequence
+NAME_IN_SEQUENCE = re.compile(r"[\"']\s*,\s*" + _ELEMENT + "|" + _ELEMENT + r"\s*,\s*[\"']")
+ROOT_ANY_JOIN = re.compile(r"(?<![\w.])(?:ROOT|HERE)\s*/\s*\w")
+TEXT_HELPER = re.compile(r"\.text\(\s*[\"']" + _DIRS + r"/")  # test_cli's helper reads relative to ROOT
+CANONICAL_ON_ROOT = re.compile(r"(?:\.(?:validate|load_mapping|load_skills|load_agents|generated)|\bproblems)"
+                               r"\(\s*(?:ROOT|HERE)\b")
+SCRIPT_CANONICAL_ON_ROOT = re.compile(r"\bcanonical\.\w+\(\s*root\b")
+MAKE_WORD = re.compile(r"(?<![\w./$()-])" + _DIRS + r"/")
+
+
+def root_copy_readers(root=ROOT):
+    """[`path:line: text`] for every line of the Makefile, scripts/*.py and tests/*.py that reads a root copy."""
+    hits = []
+    files = [root / "Makefile", *sorted((root / "scripts").glob("*.py")), *sorted((root / "tests").glob("*.py"))]
+    for path in files:
+        rel = path.relative_to(root).as_posix()
+        lines = path.read_text(encoding="utf-8").splitlines()
+        for n, line in enumerate(lines, 1):
+            if rel == "Makefile":
+                found = not line.lstrip().startswith("#") and MAKE_WORD.search(line)
+            else:
+                found = (ROOT_JOIN.search(line) or TEXT_HELPER.search(line) or CANONICAL_ON_ROOT.search(line)
+                         or (NAME_IN_SEQUENCE.search(line)
+                             and any(ROOT_ANY_JOIN.search(x) for x in lines[n - 1:n + 2])))
+                if rel.startswith("scripts/"):
+                    found = found or SCRIPT_ROOT_JOIN.search(line) or SCRIPT_CANONICAL_ON_ROOT.search(line)
+            if found:
+                hits.append(f"{rel}:{n}: {line.strip()}")
+    return hits
+
+
+class NoRootCopies(unittest.TestCase):
+    """S8, S9 (AC-1): nothing reads the root `defaults/`, `schemas/` or `canonical/`, so S9 can remove them."""
+
+    def test_nothing_reads_root_copies(self):
+        hits = root_copy_readers()
+        self.assertEqual(hits, [], "read lib/sdlc_engine/resources/<dir>/ instead:\n" + "\n".join(hits))
+
+    def test_scan_sees_each_form(self):
+        """The scan's own control: each form it refuses is found, and the package and fixture forms are not."""
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            (t / "scripts").mkdir()
+            (t / "tests").mkdir()
+            (t / "Makefile").write_text("x:\n\t@cat " + "schemas/*.json lib/sdlc_engine/resources/schemas/*.json\n")
+            (t / "scripts" / "s.py").write_text("a = root / 'canonical'\nb = canonical.validate(root, m)\n"
+                                                "c = res / 'canonical'\n")
+            (t / "tests" / "t.py").write_text((  # @ stands for the root's name, so this file doesn't match itself
+                "a = @ / 'defaults' / 'rules'\n"
+                "b = self.te" "xt('defaults/rules.md')\n"
+                "c = canonical.load_mapping(@)\n"
+                "for d in ('bin', 'canonical'):\n    copy(@ / d)\n"
+                "for d in ('bin', 'canonical'):\n    copy(PACKAGE / d)\n"
+                "for rel in ('defaults/protected-paths', 'x'):\n    read(@ / rel)\n"
+                "e = @ / 'lib' / 'sdlc_engine' / 'resources' / 'defaults'\n"
+                "f = self.plugin / 'defaults'\n"
+                "g = asset_resources.read_text('defaults/rules')\n").replace("@", "RO" "OT"))
+            got = [h.split(": ", 1)[0] for h in root_copy_readers(t)]
+        self.assertEqual(got, ["Makefile:2", "scripts/s.py:1", "scripts/s.py:2", "tests/t.py:1", "tests/t.py:2",
+                               "tests/t.py:3", "tests/t.py:4", "tests/t.py:8"])
 
 
 if __name__ == "__main__":

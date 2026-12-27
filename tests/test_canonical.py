@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+RESOURCES = ROOT / "lib" / "sdlc_engine" / "resources"  # the one source (0051)
 sys.path.insert(0, str(ROOT / "lib"))
 
 SKILL = """---
@@ -216,7 +217,7 @@ class AgentValidation(unittest.TestCase):
         self.assertEqual(sorted(p.reason.split(" `")[0] for p in found), ["forbidden harness token", "unknown placeholder"])
 
     def test_schema_file(self):
-        schema = json.loads((ROOT / "schemas" / "agent.json").read_text())
+        schema = json.loads((RESOURCES / "schemas" / "agent.json").read_text())
         self.assertEqual(schema["kind"], "agent")
         self.assertEqual(schema["scopes"], ["read-only", "artifact-writer", "docs-writer", "test-writer", "implementer"])
         self.assertEqual(schema["capabilities"], ["read", "search", "find", "write", "edit"])
@@ -349,21 +350,21 @@ class ClaudeTree(unittest.TestCase):
         from sdlc_engine import canonical
 
         self.canonical = canonical
-        self.mapping = canonical.load_mapping(ROOT)
+        self.mapping = canonical.load_mapping(RESOURCES)
 
     def test_tree_validates(self):
-        self.assertEqual([str(p) for p in self.canonical.validate(ROOT)], [])
-        self.assertEqual([s.id for s in self.canonical.load_skills(ROOT)], PORTABLE)
-        self.assertEqual(len(self.canonical.load_agents(ROOT)), 12)
+        self.assertEqual([str(p) for p in self.canonical.validate(RESOURCES)], [])
+        self.assertEqual([s.id for s in self.canonical.load_skills(RESOURCES)], PORTABLE)
+        self.assertEqual(len(self.canonical.load_agents(RESOURCES)), 12)
         self.assertEqual(sorted(self.mapping.get("adapter_skills") or []), ADAPTER_SIDE)
 
     def test_generated_equals_committed(self):
-        gen = self.canonical.generated(ROOT, self.mapping)
+        gen = self.canonical.generated(RESOURCES, self.mapping)
         for path, data in gen.items():
             with self.subTest(path):
                 committed = (ROOT / path).read_bytes()
-                self.assertTrue(committed == data, f"{path}: {first_difference(committed, data)}; edit canonical/, "
-                                                   "then run `make canonical`")
+                self.assertTrue(committed == data, f"{path}: {first_difference(committed, data)}; edit "
+                                                   "lib/sdlc_engine/resources/canonical/, then run `make plugin`")
         skills = sorted(p.parent.name for p in (ROOT / "skills").glob("*/SKILL.md"))
         self.assertEqual(skills, sorted(PORTABLE + ADAPTER_SIDE))
         strays = [p.relative_to(ROOT).as_posix() for p in (ROOT / "skills").rglob("*") if p.is_file()
@@ -378,13 +379,14 @@ class ClaudeTree(unittest.TestCase):
 
     def test_scopes_match_spec(self):
         got = {}
-        for a in self.canonical.load_agents(ROOT):
+        for a in self.canonical.load_agents(RESOURCES):
             got.setdefault(a.contract["scope"], []).append(a.id)
         self.assertEqual({k: sorted(v) for k, v in got.items()}, SCOPES)
 
 
 class Script(unittest.TestCase):
-    """`scripts/canonical.py` (`make canonical`): --check, --write, --validate on a copy of the tree (spec R-10)."""
+    """`scripts/canonical.py --validate` on a copy of the package's sources (spec R-10). Since 0051 S8 the check and
+    write cases are the plugin-tree generator's (`tests/test_plugin_tree.py::Script`)."""
 
     def setUp(self):
         import shutil
@@ -392,9 +394,8 @@ class Script(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name).resolve()
-        for d in ("canonical", "skills", "agents", "lib/sdlc_engine/resources/canonical"):
-            if (ROOT / d).is_dir():
-                shutil.copytree(ROOT / d, self.root / d)
+        self.res = self.root / "lib" / "sdlc_engine" / "resources"
+        shutil.copytree(RESOURCES / "canonical", self.res / "canonical")
 
     def run_script(self, *args):
         import subprocess
@@ -405,54 +406,36 @@ class Script(unittest.TestCase):
     def snapshot(self):
         return {str(p.relative_to(self.root)): p.read_bytes() for p in sorted(self.root.rglob("*")) if p.is_file()}
 
-    def assertDrift(self, needle):
-        r = self.run_script("--check")
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn(needle, r.stdout + r.stderr)
-        self.assertIn("edit canonical/, then run `make canonical`", r.stdout + r.stderr)
-
-    def test_check_write_validate(self):
-        r = self.run_script("--check")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        before = self.snapshot()
-        plan = self.root / "skills" / "plan" / "SKILL.md"
-        plan.write_bytes(plan.read_bytes() + b"hand edit\n")
-        self.assertDrift("skills/plan/SKILL.md")
-        r = self.run_script("--write")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("skills/plan/SKILL.md", r.stdout)
-        self.assertEqual(self.snapshot(), before)
-        r = self.run_script("--write")
-        self.assertEqual((r.returncode, self.snapshot()), (0, before))
-        self.assertIn("nothing to write", r.stdout)
-
-    def test_missing_and_stray(self):
-        (self.root / "agents" / "verifier.md").unlink()
-        self.assertDrift("agents/verifier.md")
-        self.assertEqual(self.run_script("--write").returncode, 0)
-        (self.root / "agents" / "rogue.md").write_text("---\nname: rogue\n---\n")
-        self.assertDrift("agents/rogue.md")
-        (self.root / "agents" / "rogue.md").unlink()
-        (self.root / "skills" / "rogue").mkdir()
-        (self.root / "skills" / "rogue" / "SKILL.md").write_text("x")
-        self.assertDrift("skills/rogue/SKILL.md")
-        r = self.run_script("--write")
-        self.assertTrue((self.root / "skills" / "rogue" / "SKILL.md").exists(), "--write never deletes")
-        self.assertIn("stray", r.stdout + r.stderr)
-
     def test_validate(self):
         r = self.run_script("--validate")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        src = self.root / "canonical" / "skills" / "plan" / "SKILL.md"
+        self.assertEqual((r.returncode, r.stdout), (0, "canonical: 0 problem(s)\n"), r.stderr)
+        src = self.res / "canonical" / "skills" / "plan" / "SKILL.md"
         src.write_text(src.read_text() + "$ARGUMENTS\n")
         before = self.snapshot()
-        for flag in ("--validate", "--check", "--write"):
+        r = self.run_script("--validate")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("forbidden harness token", r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_check_and_write_moved(self):
+        """0051 S8 (R-4): --check and --write are the generator's now; the script says so, with the procedure."""
+        before = self.snapshot()
+        for flag in ("--check", "--write"):
             with self.subTest(flag):
                 r = self.run_script(flag)
-                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-                self.assertIn("forbidden harness token", r.stdout + r.stderr)
+                self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                self.assertIn(f"Procedure: run `python3 scripts/plugin-tree.py {flag}`", r.stderr)
                 self.assertNotIn("Traceback", r.stderr)
                 self.assertEqual(self.snapshot(), before)
+
+    def test_reads_the_package_only(self):
+        """0051 S8 (AC-1): a root `canonical/` beside the package's is never read."""
+        root_copy = self.root / "canonical" / "skills" / "plan" / "SKILL.md"
+        root_copy.parent.mkdir(parents=True)
+        root_copy.write_text("$ARGUMENTS\n")
+        r = self.run_script("--validate")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_make_target(self):
         text = (ROOT / "Makefile").read_text()
@@ -667,7 +650,7 @@ class Round2(unittest.TestCase):
         source = Path(canonical.__file__).read_text()
         for key in ("argument-hint", '"tools: ', "model: ", '"name: '):
             self.assertNotIn(key, source)
-        claude = json.loads((ROOT / "canonical" / "harnesses" / "claude-code.json").read_text())
+        claude = json.loads((RESOURCES / "canonical" / "harnesses" / "claude-code.json").read_text())
         self.assertEqual([k for k, _ in claude["skill"]["front"]], ["name", "description", "argument-hint"])
         self.assertEqual([k for k, _ in claude["agent"]["front"]], ["name", "description", "tools", "model"])
 
@@ -766,26 +749,12 @@ class Round3(unittest.TestCase):
         self.assertIn("given twice", self.reasons())
 
 
-class Round3Script(Script):
-    """R3-6: any file under skills/ that isn't generated or in an adapter-side skill folder is a stray."""
-
-    def test_strays_anywhere_under_skills(self):
-        for rel in ("skills/intent/notes.md", "skills/stray.txt", "skills/rogue/README.md"):
-            with self.subTest(rel):
-                p = self.root / rel
-                p.parent.mkdir(parents=True, exist_ok=True)
-                p.write_text("x\n")
-                self.assertDrift(rel)
-                r = self.run_script("--write")
-                self.assertIn("stray", r.stdout + r.stderr)
-                self.assertTrue(p.exists())
-                p.unlink()
-        (self.root / "skills" / "setup" / "notes.md").write_text("adapter side\n")
-        self.assertEqual(self.run_script("--check").returncode, 0)
+class Round3Script(unittest.TestCase):
+    """R3-5 on the package's sources (0051 S8: R3-6's strays are the generator's, test_plugin_tree)."""
 
     def test_parallel_names_no_cli(self):
         """R3-5: the parallel skill's command line goes through a placeholder, not a literal `claude`."""
-        text = (ROOT / "canonical" / "skills" / "parallel" / "SKILL.md").read_text()
+        text = (RESOURCES / "canonical" / "skills" / "parallel" / "SKILL.md").read_text()
         self.assertNotIn('claude "', text)
         self.assertIn("{{sdlc:cli}}", text)
 
@@ -845,7 +814,7 @@ class Residual0036(unittest.TestCase):
                 self.assertIn("command pattern", self.reasons())
 
     def test_real_tree_still_validates(self):
-        self.assertEqual(problems(ROOT), [])
+        self.assertEqual(problems(RESOURCES), [])
 
 
 class Residual0037(unittest.TestCase):
@@ -891,32 +860,7 @@ class Residual0037(unittest.TestCase):
         self.assertEqual(problems(self.t.root), [])
 
     def test_real_tree_still_validates(self):
-        self.assertEqual(problems(ROOT), [])
-
-
-class Residual0036Script(Script):
-    """R-12: a symlink under skills/ or agents/ is a stray, whatever it points at; --write never deletes it."""
-
-    def test_symlink_strays(self):
-        import os
-
-        outside = Path(tempfile.mkdtemp(dir=self._tmp.name))
-        (outside / "SKILL.md").write_text("x\n")
-        links = {
-            "skills/rogue": outside,
-            "skills/intent/extra.md": outside / "SKILL.md",
-            "agents/linked.md": outside / "SKILL.md",
-        }
-        for rel, target in links.items():
-            with self.subTest(rel):
-                link = self.root / rel
-                os.symlink(target, link)
-                self.assertDrift(rel)
-                r = self.run_script("--write")
-                self.assertIn("stray", r.stdout + r.stderr)
-                self.assertTrue(link.is_symlink())
-                link.unlink()
-        self.assertEqual(self.run_script("--check").returncode, 0)
+        self.assertEqual(problems(RESOURCES), [])
 
 
 class Packaged(unittest.TestCase):
@@ -946,29 +890,6 @@ class Packaged(unittest.TestCase):
         from sdlc_engine import canonical
 
         self.assertEqual(str(canonical.packaged()), str(ROOT / "lib" / "sdlc_engine" / "resources" / "canonical"))
-
-
-class PackagedScript(Script):
-    """R-1: `--check` reports drift in lib/sdlc_engine/resources/canonical/; `--write` refreshes it."""
-
-    PACKAGED = "lib/sdlc_engine/resources/canonical"
-
-    def test_packaged_drift(self):
-        rel = f"{self.PACKAGED}/skills/plan/SKILL.md"
-        p = self.root / rel
-        p.write_bytes(p.read_bytes() + b"hand edit\n")
-        self.assertDrift(rel)
-        r = self.run_script("--write")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(p.read_bytes(), (self.root / "canonical/skills/plan/SKILL.md").read_bytes())
-        extra = self.root / self.PACKAGED / "skills" / "plan" / "extra.md"
-        extra.write_text("x\n")
-        self.assertDrift(f"{self.PACKAGED}/skills/plan/extra.md")
-        self.assertIn("stray", self.run_script("--write").stderr)
-        self.assertTrue(extra.exists())
-        extra.unlink()
-        (self.root / self.PACKAGED / "harnesses" / "claude-code.json").unlink()
-        self.assertDrift(f"{self.PACKAGED}/harnesses/claude-code.json")
 
 
 class ProjectionRendering(unittest.TestCase):
@@ -1063,7 +984,7 @@ class ProjectionRendering(unittest.TestCase):
     def test_deterministic_and_plugin_unchanged(self):
         again = self.c.render_projection(self.c.load_mapping(base=self.base, harness="agents"), self.base, "9.9.9")
         self.assertEqual(again, self.agents)
-        gen = self.c.generated(ROOT, self.c.load_mapping(ROOT))
+        gen = self.c.generated(RESOURCES, self.c.load_mapping(RESOURCES))
         for path, data in gen.items():
             self.assertEqual((ROOT / path).read_bytes(), data, path)
 
@@ -1108,9 +1029,8 @@ class OpenCodeAgents(unittest.TestCase):
     def test_mapping(self):
         self.assertEqual(self.mapping["bind"], ["opencode"])
         self.assertNotIn("skill", self.mapping)
-        source = (ROOT / "canonical" / "harnesses" / "opencode-agents.json").read_bytes()
-        self.assertEqual((ROOT / "lib" / "sdlc_engine" / "resources" / "canonical" / "harnesses" /
-                          "opencode-agents.json").read_bytes(), source)
+        source = RESOURCES / "canonical" / "harnesses" / "opencode-agents.json"  # one source since 0051, no copy
+        self.assertEqual(json.loads(source.read_text())["bind"], ["opencode"])
 
     def test_twelve_agents_no_skills(self):
         agents = sorted(p for p in self.out if p.startswith(".opencode/agents/"))

@@ -4,7 +4,7 @@ marker for the CLI's human-only commands.
 OpenCode loads every `.ts`/`.js` in `.opencode/plugin/` and `.opencode/plugins/` (v2.6.6,
 `packages/core/src/plugin/source-directory.ts:7`) and keeps the first plugin of an id (`supervisor.ts:100-104`), and
 a project config can disable a plugin. So those paths, the launcher and the `sdlc-` agents are in
-`defaults/protected-paths` (both copies) and `cli.HUMAN_OWNED_RE`."""
+`defaults/protected-paths` (the package's, 0051) and `cli.HUMAN_OWNED_RE`."""
 
 import json
 import unittest
@@ -34,11 +34,9 @@ NOT_TARGETS = (".opencode/opencode.json.bak", "docs/opencode.json.md", "x/openco
 
 
 class Lists(unittest.TestCase):
-    def test_both_copies_list_the_targets(self):
-        source = (ROOT / "defaults" / "protected-paths").read_bytes()
-        packaged = (ROOT / "lib" / "sdlc_engine" / "resources" / "defaults" / "protected-paths").read_bytes()
-        self.assertEqual(packaged, source)
-        lines = source.decode().splitlines()
+    def test_package_list_names_the_targets(self):
+        """0051 S8: the package's list is the one source (no root copy to compare)."""
+        lines = (ROOT / "lib" / "sdlc_engine" / "resources" / "defaults" / "protected-paths").read_text().splitlines()
         for glob in LISTED:
             self.assertIn(f"{glob} {REASON}", lines)
         self.assertLess(lines.index(f".codex/config.toml {REASON}"), lines.index(f".opencode/sdlc-hook.sh {REASON}"))
@@ -54,17 +52,15 @@ class Lists(unittest.TestCase):
 
 class Toolchain(unittest.TestCase):
     """Review round 2, R2-2: OpenCode reads config and `.opencode/` from every directory up to `/`
-    (config/discovery.ts:104-113), so outside the repo they are toolchain paths, in both copies."""
+    (config/discovery.ts:104-113), so outside the repo they are toolchain paths (the package's list, 0051)."""
 
     # at most two `*` per pattern (G-FAIL-06); the whole `.opencode` folder, so moving or linking one in is refused too
     # (review round 3, R3-2: it replaced round 2's six folder lines, which it covers)
     GLOBS = ("*/.config/opencode/*", "*/opencode.json", "*/opencode.jsonc", "*/.opencode", "*/.opencode/*")
 
-    def test_both_copies(self):
-        source = (ROOT / "defaults" / "toolchain-paths").read_bytes()
-        packaged = (ROOT / "lib" / "sdlc_engine" / "resources" / "defaults" / "toolchain-paths").read_bytes()
-        self.assertEqual(packaged, source)
-        globs = [ln.split(" ", 1)[0] for ln in source.decode().splitlines() if ln and not ln.startswith("#")]
+    def test_package_list(self):
+        source = (ROOT / "lib" / "sdlc_engine" / "resources" / "defaults" / "toolchain-paths").read_text()
+        globs = [ln.split(" ", 1)[0] for ln in source.splitlines() if ln and not ln.startswith("#")]
         for glob in self.GLOBS:
             self.assertIn(glob, globs)
 
