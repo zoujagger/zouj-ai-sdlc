@@ -237,6 +237,126 @@ GUARD_CASES = (  # (event, payload, the status the package's lists give)
 )
 
 
+IGNORE = shutil.ignore_patterns("__pycache__", "*.py[cod]")
+RUN_ENGINE = ("import sys; sys.path.insert(0, sys.argv[1])\n"
+              "from sdlc_engine.cli import main; sys.exit(main(sys.argv[2:]))")
+RUN_ADAPTER = ("import sys; sys.path.insert(0, sys.argv[1])\n"
+               "from sdlc_engine.adapters.claude_code import main; sys.exit(main(sys.argv[2:]))")
+
+
+class ProtectionIdentity(unittest.TestCase):
+    """S4 (AC-5): the protection identity behind G-TOOL-01 and G-GATE-07's hook-feeding check. A source checkout is
+    marked by `.claude-plugin/plugin.json`, not by a root `defaults/`; the plugin route still reads the plugin root
+    the harness names (flag 1), and a wheel protects its own `resources/`."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        home = self.tmp / "home"
+        home.mkdir()
+        gitconfig = self.tmp / "gitconfig"
+        gitconfig.write_text("[user]\n\tname = Human Owner\n\temail = owner@example.com\n[commit]\n\tgpgsign = false\n")
+        self.env = {k: v for k, v in os.environ.items() if k not in MARKERS}
+        self.env.update(HOME=str(home), GIT_CONFIG_GLOBAL=str(gitconfig), GIT_CONFIG_NOSYSTEM="1",
+                        SDLC_AUDIT_LOG="off", PATH="/usr/bin:/bin")
+
+    def checkout(self, dest):
+        """A source checkout without a root `defaults/`: lib/, hooks/, bin/ and the plugin manifest, as S9 leaves it."""
+        for sub in ("lib", "hooks", "bin"):
+            shutil.copytree(ROOT / sub, dest / sub, ignore=IGNORE)
+        (dest / ".claude-plugin").mkdir()
+        shutil.copy2(ROOT / ".claude-plugin" / "plugin.json", dest / ".claude-plugin" / "plugin.json")
+        self.assertFalse((dest / "defaults").exists())
+        return dest
+
+    def project(self, dest, *, git=True):
+        """An initialized repo whose code is writable (no read-only lock), so only the identity decides a Write."""
+        dest.mkdir(parents=True, exist_ok=True)
+        if git:
+            subprocess.run(["git", "init", "-q", "-b", "main"], cwd=dest, check=True)
+        (dest / ".aiops").mkdir()
+        (dest / ".aiops" / "config.json").write_text(json.dumps({"lock_when_idle": False}) + "\n")
+        return dest
+
+    def hook(self, cmd, project, payload, plugin_root=None):
+        env = dict(self.env, CLAUDE_PROJECT_DIR=str(project))
+        if plugin_root is not None:
+            env["CLAUDE_PLUGIN_ROOT"] = str(plugin_root)
+        payload = dict(payload, cwd=str(project))
+        r = subprocess.run(cmd, cwd=project, env=env, input=json.dumps(payload), capture_output=True, text=True)
+        return r.returncode, r.stderr
+
+    @staticmethod
+    def write(path):
+        return {"tool_name": "Write", "tool_input": {"file_path": str(path), "content": "x\n"}}
+
+    @staticmethod
+    def bash(command):
+        return {"tool_name": "Bash", "tool_input": {"command": command}}
+
+    def assert_tool01(self, result):
+        self.assertEqual(result[0], 2, result[1])
+        self.assertIn("[G-TOOL-01]", result[1])
+
+    def assert_gate07(self, result):
+        self.assertEqual(result[0], 2, result[1])
+        self.assertIn("[G-GATE-07]", result[1])
+
+    def test_checkout_route(self):
+        co = self.project(self.checkout(self.tmp / "checkout"))
+        target = co / "lib" / "sdlc_engine" / "resources" / "defaults" / "rules"
+        for cmd in ([str(co / "hooks" / "guard-files.sh")], [str(co / "hooks" / "engine.sh"), "pre-edit"]):
+            with self.subTest(hook=cmd[-1]):
+                self.assertEqual(self.hook(cmd, co, self.write(target)), (0, ""))
+        # the checkout's own hooks/engine.sh is still the hook-feeding reference
+        self.assert_gate07(self.hook([str(co / "hooks" / "engine.sh"), "pre-bash"], co,
+                                     self.bash("bash hooks/engine.sh prompt")))
+
+    def test_plugin_route(self):
+        plugin = self.checkout(self.tmp / "plugin")
+        repo = self.project(self.tmp / "repo")
+        copy = repo / "tools" / "engine.sh"
+        copy.parent.mkdir()
+        shutil.copy2(plugin / "hooks" / "engine.sh", copy)
+        for target in (plugin / "lib" / "sdlc_engine" / "machine.py",
+                       plugin / "lib" / "sdlc_engine" / "resources" / "defaults" / "rules"):
+            for cmd in ([str(plugin / "hooks" / "guard-files.sh")], [str(plugin / "hooks" / "engine.sh"), "pre-edit"]):
+                with self.subTest(hook=cmd[-1], target=target.name):
+                    self.assert_tool01(self.hook(cmd, repo, self.write(target), plugin))
+        for script in (plugin / "hooks" / "engine.sh", copy):
+            with self.subTest(script=str(script)):
+                self.assert_gate07(self.hook([str(plugin / "hooks" / "engine.sh"), "pre-bash"], repo,
+                                             self.bash(f"bash {script} prompt"), plugin))
+
+    def test_wheel_route(self):
+        site = self.tmp / "wheel" / "site"
+        shutil.copytree(ROOT / "lib" / "sdlc_engine", site / "sdlc_engine", ignore=IGNORE)
+        resources = site / "sdlc_engine" / "resources"
+        r = subprocess.run(["/usr/bin/python3", "-I", "-c", "import sys; sys.path.insert(0, sys.argv[1])\n"
+                            "from sdlc_engine import machine; from sdlc_engine.adapters import claude_code\n"
+                            "print(machine.PLUGIN_ROOT); print(claude_code.PLUGIN_ROOT)", str(site)],
+                           env=self.env, capture_output=True, text=True)
+        self.assertEqual(r.stdout.split(), [str(resources), str(resources)], r.stderr)
+        repo = self.project(self.tmp / "repo")
+        adapter = ["/usr/bin/python3", "-I", "-c", RUN_ADAPTER, str(site), "files"]
+        engine = ["/usr/bin/python3", "-I", "-c", RUN_ENGINE, str(site), "hook"]
+        target = resources / "defaults" / "rules"
+        self.assert_tool01(self.hook(adapter, repo, self.write(target)))
+        self.assert_tool01(self.hook(engine + ["pre-edit"], repo, self.write(target)))
+        self.assert_gate07(self.hook(engine + ["pre-bash"], repo,
+                                     self.bash(f"bash {resources / 'hooks' / 'engine.sh'} prompt")))
+
+    def test_marker_is_not_an_asset_lookup(self):
+        co = self.checkout(self.tmp / "checkout")
+        self.assertTrue((co / "lib" / "sdlc_engine" / "resources" / "defaults" / "secret-paths").is_file())
+        repo = self.project(self.tmp / "repo")
+        (repo / ".env").write_text("X=1\n")
+        result = self.hook([str(co / "hooks" / "guard-read.sh")], repo,
+                           {"tool_name": "Read", "tool_input": {"file_path": str(repo / ".env")}})
+        self.assertEqual(result[0], 2, result[1])
+        self.assertIn("[G-SEC-", result[1])
+
+
 class Api(unittest.TestCase):
     def test_no_plugin_root_parameter(self):
         from sdlc_engine import asset_resources

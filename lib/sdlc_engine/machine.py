@@ -23,9 +23,10 @@ from . import asset_resources
 
 ASSETS = Path(__file__).resolve().parent / "resources"  # the engine's own assets, the only source read by path (0051)
 _SOURCE_ROOT = Path(__file__).resolve().parents[2]
-# The protection identity (the running plugin's tree, G-TOOL-01, G-GATE-07) and the command hints: never an asset path
+# The protection identity (the running plugin's tree, G-TOOL-01, G-GATE-07) and the command hints: never an asset path.
+# A source checkout is marked by its plugin manifest (0051 S4); a wheel protects its own resources/.
 PLUGIN_ROOT = Path(os.environ["CLAUDE_PLUGIN_ROOT"]) if os.environ.get("CLAUDE_PLUGIN_ROOT") else (
-    _SOURCE_ROOT if (_SOURCE_ROOT / "defaults").is_dir() else ASSETS
+    _SOURCE_ROOT if (_SOURCE_ROOT / ".claude-plugin" / "plugin.json").is_file() else ASSETS
 )
 KINDS = ("intent", "spec", "plan", "review")
 SCHEMAS = {k: json.loads(asset_resources.read_text(f"schemas/{k}.json")) for k in KINDS}
