@@ -2,7 +2,7 @@
 ## docs: unified distribution model (ADR 0010)
 
 **Intent:** `.aiops/0050-unified-distribution-model/` ([intent](intent.md) · [spec](spec.md) · [plan](plan.md) · [review](review.md))
-**Review:** PASS, 88/100 at `0a3c8615b6407bab8b2c19fc404a710e55511936` (round 4)
+**Review:** PASS, 89/100 at `a7c28162e9973864b5df9e5f2547d5541a4149ec` (round 5)
 
 ### What and why
 Documents only, no code. ADR 0010 (`Proposed`) decides one distribution and lifecycle model for the engine, the same
@@ -32,8 +32,11 @@ G-GATE-07, the Codex residual), and the plugin migration order (`/plugin disable
 ### Risks and rollback
 Documents only: no flag, no migration, nothing installed changes. Rollback: revert the merge. Risk: a reader takes the
 target for today's behavior; every new section is marked "target, not shipped", and README and CLAUDE.md still present
-the plugin until F5. Open in the review: wording MINORs (which command is refused while the plugin is enabled, stale
-"pre-F3", "no session open" vs in-session slash commands) and three LOW design gaps carried to F2 and F5.
+the plugin until F5. Carried to the follow-ups (review.md round 5, none blocking): for F2, the engines record and its
+directory failing open, and a downgrade to a pre-F2 engine; for F5, the project-scope `enabledPlugins` entry, a
+no-hooks warning from commands that run (not the session card), and "close every session" in the migration.
+
+`make check` here has 18 environmental failures (no `build`/`ensurepip` for `/usr/bin/python3`); CI runs them.
 
 ### Human decision
 The agent does not merge. A CODEOWNER reviews and decides.
