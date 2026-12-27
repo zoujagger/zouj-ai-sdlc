@@ -206,7 +206,7 @@ flowchart LR
 
 | Today (v0.7.4) | Target | Follow-up |
 |---|---|---|
-| The Claude Code plugin's hooks and `bin/sdlc`, run from the plugin tree | user-level hooks and a launcher written by `sdlc bind claude`; the plugin deprecated | F5, then removed by F6 |
+| The Claude Code plugin's hooks and `bin/sdlc`, run from the plugin tree | user-level hooks and a launcher written by the human's `sdlc bind claude --user`; the plugin deprecated | F5, then removed by F6 |
 | The Codex and OpenCode launchers: `/usr/bin/python3`, else `python3`, `$ZOUJ_SDLC_LIB` or the system package | the recorded interpreter and engine directory (Contract 1), and a version check (Contract 2) | F2, F3 |
 | Two asset lookups (`CLAUDE_PLUGIN_ROOT`, then the package) and two copies (the root and `resources/`) | the package's `resources/` only; `canonical/` moved there; the plugin tree generated | F1 |
 | Three version files (`pyproject.toml`, two `plugin.json`) | `pyproject.toml` only; `plugin.json` generated while the plugin exists | F1 |

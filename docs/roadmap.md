@@ -117,24 +117,29 @@ intent, spec and plan. The gap numbers are the ADR's.
    the only hand-edited sources; the root copies are removed, moved (`canonical/`) or generated per file group (the
    root `templates/`, which the plugin's skills read, generated until 1.0); the `CLAUDE_PLUGIN_ROOT` asset lookup
    ends; both `plugin.json` files are generated. Gaps 2, 3 and 5.
-2. **F2 One engine resolution contract.** Contract 1 for every launcher and hook: the recorded interpreter and engine
-   directory, the refusals (an engine in a project root or a world-writable directory, an inline `ZOUJ_SDLC_LIB=`),
-   the per-call protection as a `ToolCall` field (the engine directory, the interpreter's prefixes with
-   `sys.base_prefix`, and every engine recorded on the machine), the `toolchain-paths` entries (the engines record,
-   uv, pyenv, pipx), the `python3`-on-`PATH` fallback deprecated. Specced at `medium` risk or higher. Gaps 1 and 6.
+2. **F2 One engine resolution contract.** Contract 1 for every launcher and hook: the recorded interpreter, engine
+   directory and version (written from the start, before F3 checks it), the refusals (an engine in a project root or a
+   world-writable directory, an inline `ZOUJ_SDLC_LIB=`), the per-call protection as a `ToolCall` field (the engine
+   directory, the interpreter's prefixes with `sys.base_prefix`, and every engine recorded on the machine), the
+   `toolchain-paths` entries (the engines record, uv, pyenv, pipx), the `python3`-on-`PATH` fallback deprecated. Open
+   questions: how re-pointing a launcher stays human-only under Codex (no marker), and when the engines record is
+   written and pruned. Specced at `medium` risk or higher. Gaps 1 and 6.
 3. **F3 Version compatibility check.** Contract 2: the recorded integration versions, `G-VER-01` registered in
-   `defaults/rules`, one rule for everything bound before F3 (launchers matched by a shipped list of released
-   template hashes, and projections) warned rather than blocked until 1.0, `sdlc doctor` listing every engine it
-   finds, `sdlc doctor` and `sdlc approve` warning when the running engine isn't a recorded one. Gap 4.
+   `defaults/rules`, one rule for everything whose version predates F3 (versionless launchers matched by a shipped
+   list of released pre-F2 template hashes, F2's launchers, and projections) warned rather than blocked until 1.0,
+   `sdlc doctor` listing every engine it finds, `sdlc doctor` and `sdlc approve` warning when the running engine
+   isn't a recorded one. Open question: where a minor mismatch of a newer projection fails closed. Gap 4.
 4. **F4 The CI audit from the pinned package.** Contract 3: `.aiops/config/engine-pin` read from the base branch, the
    release workflow's published hash list, the scaffold workflows on GitHub and GitLab, `sdlc_engine/__main__.py` or
-   the console script, `init` and `upgrade` writing the pin, the `ZOUJ_SDLC_REF` deprecation. Specced at `medium` risk
-   or higher. Gap 7.
+   the console script, `init` and `upgrade` writing the pin, the `ZOUJ_SDLC_REF` deprecation. Open question: the hosts
+   and endpoints the hash check reads. Specced at `medium` risk or higher. Gap 7.
 5. **F5 `sdlc bind claude` as the Claude Code integration.** The user-level hooks in `~/.claude/settings.json` and their
-   launcher, human-only to write, remove or re-point (`--user`, refused to the agent), the setup command's new name
-   (proposed `/sdlc-setup <profile>`), the projection of the hand-kept Claude skills, the `make dev` route, the plugin's
-   deprecation notice; README, CLAUDE.md and the hand-kept Claude skills updated where they present the plugin as the
-   Claude route; ADR 0010 moved from `Proposed` to `Accepted`. Specced at `medium` risk or higher. Gaps 8, 9 and 12.
+   launcher, human-only to write, remove or re-point (`--user`, refused to the agent), the migration order (`/plugin
+   disable`, `sdlc bind claude --user`, `sdlc doctor`, `/plugin uninstall`) with `sdlc doctor`'s error for no user-level
+   hooks and no plugin, the setup command's new name (proposed `/sdlc-setup <profile>`), the projection of the hand-kept
+   Claude skills, the `make dev` route, the plugin's deprecation notice; README, CLAUDE.md and the hand-kept Claude
+   skills updated where they present the plugin as the Claude route; ADR 0010 moved from `Proposed` to `Accepted`.
+   Specced at `medium` risk or higher. Gaps 8, 9 and 12.
 6. **F6 Remove the deprecated routes (1.0).** The marketplace plugin and its generated tree, the `ZOUJ_SDLC_REF`
    workflows, the old launchers, the `python3`-on-`PATH` fallback and the compatibility lookups, after their notices
    have shipped through 0.x. Gaps 1, 3, 7 and 8.

@@ -132,9 +132,18 @@ target, with the follow-up that brings it ([roadmap](roadmap.md)):
 | Codex CLI and OpenCode | install the package, then `sdlc bind codex` or `sdlc bind opencode`; Codex: review the hooks in `/hooks`; OpenCode: check its log | the launcher records the interpreter, engine directory and version | upgrade the package, then `sdlc upgrade` (or `sdlc repair`), then the harness's own step again | `sdlc unbind <harness>` (the hook files are the human's), then uninstall the package | F2, F3 |
 | The CI audit | the workflow installs the pinned wheel into a fresh virtualenv | `.aiops/config/engine-pin` on the base branch: one `zouj-ai-sdlc==X.Y.Z --hash=sha256:<hash>` line, the hash from the release's published hash list (without it the line has no hash and the audit fails until you complete it) | your `sdlc upgrade` rewrites the pin, reviewed in a pull request | delete the workflow and the pin file, in a reviewed pull request | F4 |
 
-**If you use the marketplace plugin today.** It keeps working through 0.x. Once F5 ships, the path is: install the
-package, run `sdlc bind claude` (refused while the plugin is enabled, so the guards never run twice), then
-`/plugin uninstall`. The skills become `/sdlc-<id>`, and the setup command becomes `/sdlc-setup <profile>` (proposed,
+**If you use the marketplace plugin today.** It keeps working through 0.x. Once F5 ships, the path is, in this
+order, with no Claude Code session open:
+1. install the package (`uv tool install zouj-ai-sdlc==X.Y.Z`);
+2. `/plugin disable`;
+3. in your own terminal, `sdlc bind claude --user`, which writes the user-level hooks that run the always-on safety
+   guards (it is refused while the plugin is enabled, so the guards never run twice);
+4. `sdlc doctor`, which must show the user-level hooks;
+5. `/plugin uninstall`;
+6. `sdlc bind claude` in each repo, for its skills and agents.
+
+Skip step 3 and no guard runs anywhere once the plugin is gone; between steps 2 and 3 none runs either, which is why no
+session should be open. The skills become `/sdlc-<id>`, and the setup command becomes `/sdlc-setup <profile>` (proposed,
 F5); until then the [typed setup command](#the-typed-setup-command) above is the one to type. The deprecation notice
 shows in `sdlc doctor`, the session card and the release notes (F5). The plugin may go at 1.0 (F6).
 
@@ -143,11 +152,13 @@ shows in `sdlc doctor`, the session card and the release notes (F5). The plugin 
 release notes. The old behavior may go at 1.0 (F6).
 
 **If a repo is bound for Codex or OpenCode today.** It keeps working through 0.x, and an old launcher keeps running:
-once F3 ships, a released pre-F3 launcher and the skills and agents bound with it get a deprecation warning, not a
-block, until 1.0. After F2 and F3, `sdlc repair` (or `sdlc upgrade`) rewrites the launcher with the recorded
-interpreter, engine directory and version; then do Codex's `/hooks` review or check OpenCode's log, as today. The notice
-shows in `sdlc doctor`, as a warning from the old launcher's calls, and in the release notes. Old launchers without a
-recorded engine may go at 1.0 (F6).
+once F3 ships, a launcher bound before F2 (today's), one bound by F2, and the skills and agents bound with them get a
+deprecation warning, not a block, until 1.0. After F2 and F3, `sdlc repair` (or `sdlc upgrade`) rewrites the launcher
+with the recorded interpreter, engine directory and version; then do Codex's `/hooks` review or check OpenCode's log, as
+today. The notice shows in `sdlc doctor`, as a warning from the old launcher's calls, and in the release notes. Old
+launchers without a recorded engine may go at 1.0 (F6). One exception: a launcher you edited by hand is blocked once F3
+ships; `sdlc list-installed` shows it as `modified`, and restoring or removing the edit, then `sdlc repair`, brings it
+back.
 
 ## Profiles
 Profiles change only how a human approval is proven. The workflow and every gate are the same:
