@@ -49,7 +49,7 @@ for the launchers: `/usr/bin/python3 -I` can't see either.
 - `lib/sdlc_engine/adapters/claude_code.py:32-34` keeps its own copy of the rule, and passes
   `plugin_root=env.get("CLAUDE_PLUGIN_ROOT") or PLUGIN_ROOT` into every call (`:141`, `:179`).
 - Five more modules take part: three choose the root or the package by whether `defaults/` exists, each with its own
-  copy of the test (`secret_scan.py:28-29`, which reads `CLAUDE_PLUGIN_ROOT` first, `stacks.py:28`, `audit.py:176`),
+  copy of the test (`secret_scan.py:27-29`, which reads `CLAUDE_PLUGIN_ROOT` first, `stacks.py:28`, `audit.py:176`),
   and two read through `PLUGIN_ROOT` (`rules.py:11-12`, `lifecycle.py:138`, `:499`). F1's inventory starts from this
   list.
 
@@ -389,7 +389,7 @@ patch-contract release rule.
    branch's checkout (`.github/workflows/ci.yml:59-73`). Owner: maintainers (F4).
 5. **Version skew failing open.** An old integration running a new engine, or the reverse, could skip a rule or read
    a payload differently. Mitigation: minor and major differences block, and an F3-or-later integration with no
-   readable version counts as minor; everything bound before F3 (a launcher whose bytes match a released pre-F3
+   readable version counts as minor; everything bound before F3 (a launcher whose bytes match a released pre-F2
    template hash, projections recorded with an older version) only warns, naming `sdlc repair`, until 1.0, and a
    versionless launcher that matches no listed hash blocks.
    A patch difference only warns, so patch releases must keep the integration-engine contract unchanged (the release
@@ -438,7 +438,7 @@ patch-contract release rule.
    enabled, so the guards never run twice, and the plugin's hooks are what run them until then, so the order is
    `/plugin disable`, then `sdlc bind claude --user` in the human's terminal, then `sdlc doctor` showing the
    user-level hooks, then `/plugin uninstall`. Residual: between the first two steps no always-on guard runs; the
-   human does them with no Claude Code session open. **Requirement for F5:** `sdlc doctor` and the session card
+   human closes the session after `/plugin disable`. **Requirement for F5:** `sdlc doctor` and the session card
    report "no user-level hooks and no plugin" as an error. Owner: the human (F5).
 10. **Option (c) and G-TOOL-01.** Today G-TOOL-01 protects "the installed plugin" by the call's `plugin_root`. With no
     plugin, it protects the bound engines instead: Contract 1's per-call protection of the resolved engine directory,
@@ -490,7 +490,7 @@ migration step, and the old behavior may go only at 1.0 (F6).
 
 | Route today | Through 0.x | Migration step | Deprecation notice, and where it shows | Ships with | May go |
 |---|---|---|---|---|---|
-| The Claude Code marketplace plugin | keeps working | install the package; `/plugin disable`; in your own terminal `sdlc bind claude --user` (refused while the plugin is enabled, so the guards never run twice); `sdlc doctor` shows the user-level hooks; `/plugin uninstall`; then `sdlc bind claude` per repo. Between the disable and the bind no always-on guard runs: do it with no Claude Code session open | `sdlc doctor`, the session card, the release notes | F5 | at 1.0 (F6) |
+| The Claude Code marketplace plugin | keeps working | install the package; `/plugin disable`; in your own terminal `sdlc bind claude --user` (refused while the plugin is enabled, so the guards never run twice); `sdlc doctor` shows the user-level hooks; `/plugin uninstall`; then `sdlc bind claude` per repo. Between the disable and the bind no always-on guard runs: close the session after `/plugin disable` | `sdlc doctor`, the session card, the release notes | F5 | at 1.0 (F6) |
 | PyPI 0.7.x | keeps working; old commands unchanged | `sdlc upgrade` writes the pin file and refreshes the projections | `sdlc doctor`, the release notes | F4 | the old behavior, at 1.0 (F6) |
 | Repos bound for Codex or OpenCode | keep working; an old launcher keeps running | `sdlc repair` (or `sdlc upgrade`) rewrites the launcher with the recorded interpreter, engine directory and version; then Codex's `/hooks` review, OpenCode's log check, as today. A pre-F2 launcher the human edited is the exception: it blocks once F3 ships, until the edit is restored or removed and `sdlc repair` runs | `sdlc doctor`, a warning from the old launcher's calls, the release notes | F2, F3 | old launchers without a recorded engine, at 1.0 (F6) |
 | The CI audit's `ZOUJ_SDLC_REF` | keeps working when no pin file exists | `sdlc upgrade` writes `.aiops/config/engine-pin`; the human commits the scaffold's new workflow in a reviewed pull request | the job log, `sdlc doctor`, the release notes | F4 | at 1.0 (F6) |

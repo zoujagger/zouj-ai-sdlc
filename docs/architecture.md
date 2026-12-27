@@ -184,7 +184,7 @@ version (`pyproject.toml`), and every harness is bound the same way: install the
   harness it comes from (G-TOOL-01).
 - **Contract 2, version compatibility:** the engine compares its version with the integration's at hook entry; a
   patch difference warns, a minor or major one blocks the agent's calls (`G-VER-01`, provisional), everything bound
-  before F3 (a released pre-F3 launcher, older projections) only warns until 1.0, and the human's terminal only
+  before F3 (a released pre-F2 launcher, older projections) only warns until 1.0, and the human's terminal only
   reports.
 - **Contract 3, the CI audit's pin:** the audit installs the hash-pinned package named in `.aiops/config/engine-pin`,
   read from the base branch, in place of a git ref; the hash comes from the release's published hash list.
