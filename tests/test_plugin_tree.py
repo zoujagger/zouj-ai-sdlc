@@ -134,7 +134,7 @@ class Script(ScriptCase):
     def test_check_in_sync(self):
         r = self.run_script("--check")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        n = len([p for p in tracked() if p not in EXEMPT])
+        n = len([p for p in tracked() if p not in EXEMPT]) + 1  # + resources/.claude-plugin/plugin.json (S7)
         self.assertEqual(r.stdout.strip(), f"plugin-tree: {n} generated files in sync")
         self.assertEqual(r.stderr, "")
 
@@ -336,6 +336,125 @@ class Script(ScriptCase):
         r = subprocess.run([sys.executable, "-I", str(SCRIPT), "--check", "--write"], capture_output=True, text=True,
                            timeout=60)
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+
+
+PLUGIN_JSON = ".claude-plugin/plugin.json"
+RES_PLUGIN_JSON = "lib/sdlc_engine/resources/.claude-plugin/plugin.json"
+MARKETPLACE = ".claude-plugin/marketplace.json"
+VERSION_PROCEDURE = ("Procedure: edit lib/sdlc_engine/resources/.claude-plugin/plugin.json (the version: "
+                     "pyproject.toml), then run `make plugin`.")
+
+
+def checkout_version():
+    from sdlc_engine import version
+
+    return version.read_pyproject(ROOT / "pyproject.toml", name="zouj-ai-sdlc")
+
+
+class Version(ScriptCase):
+    """S7 (AC-2, AC-3): both plugin.json versions are generated from pyproject.toml; marketplace.json is checked."""
+
+    def set_pyproject_version(self, new):
+        p = self.root / "pyproject.toml"
+        old = checkout_version()
+        text = p.read_text()
+        line = f'version = "{old}"'
+        self.assertEqual(text.count(line), 1, "one [project] version line")
+        p.write_text(text.replace(line, f'version = "{new}"'))
+
+    def test_version_drift(self):
+        old = checkout_version()
+        new = "9.8.5"
+        self.set_pyproject_version(new)
+        before = {rel: (self.root / rel).read_bytes() for rel in (PLUGIN_JSON, RES_PLUGIN_JSON)}
+        r = self.run_script("--check")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        for rel in (PLUGIN_JSON, RES_PLUGIN_JSON):
+            with self.subTest(rel):
+                self.assertIn(f"{rel}: version says {old}, pyproject.toml says {new}. {VERSION_PROCEDURE}", r.stderr)
+        self.assertEqual(len(r.stderr.splitlines()), 2, r.stderr)
+        self.assertEqual({rel: (self.root / rel).read_bytes() for rel in before}, before, "--check writes nothing")
+        w = self.run_script("--write")
+        self.assertEqual(w.returncode, 0, w.stdout + w.stderr)
+        self.assertEqual(w.stdout.strip().splitlines()[-1],
+                         f"plugin-tree: wrote {PLUGIN_JSON}, {RES_PLUGIN_JSON}")
+        for rel, data in before.items():
+            with self.subTest(rel):
+                old_value, new_value = f'"version": "{old}"'.encode(), f'"version": "{new}"'.encode()
+                self.assertEqual(data.count(old_value), 1)
+                self.assertEqual((self.root / rel).read_bytes(), data.replace(old_value, new_value),
+                                 "only the version bytes change")
+        self.assertEqual(self.run_script("--check").returncode, 0)
+        env = {k: v for k, v in os.environ.items() if k != "CLAUDE_PLUGIN_ROOT"}
+        v = subprocess.run([sys.executable, "-I", str(self.root / "bin" / "sdlc"), "--version"], capture_output=True,
+                           text=True, timeout=60, env=env)
+        self.assertEqual((v.returncode, v.stdout.strip()), (0, f"zouj-ai-sdlc {new}"), v.stderr)
+        rel = subprocess.run([sys.executable, "-I", str(ROOT / "scripts" / "release.py"), "--root", str(self.root),
+                              "check-version", f"v{new}"], capture_output=True, text=True, timeout=60)
+        self.assertEqual(rel.returncode, 0, rel.stdout + rel.stderr)
+
+    def test_marketplace_version(self):
+        market = self.root / MARKETPLACE
+        original = market.read_bytes()
+        want = checkout_version()
+        line = (f"{MARKETPLACE}: the zouj-ai-sdlc entry says version 0.0.1, pyproject.toml says {want}. Procedure: "
+                f"remove the field, or set it to {want} by hand (marketplace.json is hand-edited until 1.0).")
+        meta_line = (f"{MARKETPLACE}: metadata says version 0.0.1, pyproject.toml says {want}. Procedure: "
+                     f"remove the field, or set it to {want} by hand (marketplace.json is hand-edited until 1.0).")
+        for where, expected in (("entry", line), ("metadata", meta_line)):
+            data = json.loads(original)
+            if where == "entry":
+                data["plugins"][0]["version"] = "0.0.1"
+            else:
+                data["metadata"]["version"] = "0.0.1"
+            edited = (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode()
+            market.write_bytes(edited)
+            for flag in ("--check", "--write"):
+                with self.subTest(where=where, flag=flag):
+                    r = self.run_script(flag)
+                    self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                    self.assertIn(expected, r.stderr)
+                    self.assertEqual(len(r.stderr.splitlines()), 1, r.stderr)
+                    self.assertEqual(market.read_bytes(), edited, "marketplace.json is never written")
+            data = json.loads(original)
+            (data["plugins"][0] if where == "entry" else data["metadata"])["version"] = want
+            market.write_bytes((json.dumps(data, indent=2) + "\n").encode())
+            with self.subTest(where=where, version="equal"):
+                self.assertEqual(self.run_script("--check").returncode, 0)
+        market.write_bytes(original)
+        self.assertEqual(self.run_script("--check").returncode, 0, "no version field passes")
+
+    def test_invalid_version_refused(self):
+        self.set_pyproject_version("1.0 $(x)")
+        for flag in ("--check", "--write"):
+            with self.subTest(flag):
+                before = snapshot(self.root)
+                r = self.run_script(flag)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn("pyproject.toml: [project] version '1.0 $(x)' is not a version. Procedure: ", r.stderr)
+                self.assertEqual(snapshot(self.root), before, "nothing written")
+
+    def test_manifest_without_one_version_refused(self):
+        src = self.res / ".claude-plugin" / "plugin.json"
+        text = src.read_text()
+        cases = {
+            "no version key": text.replace(f'  "version": "{checkout_version()}",\n', ""),
+            "two version keys": text.replace('"name": "zouj-ai-sdlc",', '"name": "zouj-ai-sdlc",\n  "version": "1",'),
+            "not a string": text.replace(f'"version": "{checkout_version()}"', '"version": 1'),
+            "not JSON": text + "}",
+        }
+        for what, bad in cases.items():
+            with self.subTest(what):
+                self.assertNotEqual(bad, text)
+                src.write_text(bad)
+                for flag in ("--check", "--write"):
+                    before = snapshot(self.root)
+                    r = self.run_script(flag)
+                    self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                    self.assertIn(f"{RES_PLUGIN_JSON}: ", r.stderr)
+                    self.assertIn("nothing written", r.stderr)
+                    self.assertEqual(snapshot(self.root), before, "nothing written")
+        src.write_text(text)
 
 
 class Checkout(unittest.TestCase):
