@@ -478,6 +478,14 @@ OPENCODE_RESOURCE_ROWS = (
     "M\tlib/sdlc_engine/resources/defaults/toolchain-paths",  # review round 1, R1-5: ~/.config/opencode/
 )
 OPENCODE_RESOURCES = tuple(row.split("\t", 1)[1] for row in OPENCODE_RESOURCE_ROWS)
+# 0051 S5: open question 1, a source under resources/ for every root plugin file that had none, and the agent schema
+F1_RESOURCE_ROWS = (
+    "A\tlib/sdlc_engine/resources/bin/sdlc-worktree",
+    "A\tlib/sdlc_engine/resources/schemas/agent.json",
+    "A\tlib/sdlc_engine/resources/skills/configure/SKILL.md",
+    "A\tlib/sdlc_engine/resources/skills/setup/SKILL.md",
+)
+F1_RESOURCES = tuple(row.split("\t", 1)[1] for row in F1_RESOURCE_ROWS)
 
 
 class Boundaries(unittest.TestCase):
@@ -526,6 +534,7 @@ class Boundaries(unittest.TestCase):
                  ":(exclude)lib/sdlc_engine/adapters/codex.py",  # 0039 R-1: the new adapter, beside claude_code.py
                  ":(exclude)lib/sdlc_engine/adapters/codex_patch.py",  # 0039 R-4: its apply_patch reader
                  *(":(exclude)" + p for p in OPENCODE_RESOURCES),  # 0040 S1
+                 *(":(exclude)" + p for p in F1_RESOURCES),  # 0051 S5: open question 1
                  ":(exclude)lib/sdlc_engine/adapters/opencode.py",  # 0040 R-2: the OpenCode adapter
                  ":(exclude)lib/sdlc_engine/resources/.claude-plugin/plugin.json",  # 0041 R-5: the positioning
                  ":(exclude)lib/sdlc_engine/adapters/claude_code.py",  # 0048 S2: the audit log's one call
@@ -574,6 +583,7 @@ class Boundaries(unittest.TestCase):
                if not ((ln[:2] in ("A\t", "M\t")
                         and ln.split("\t", 1)[1].startswith("lib/sdlc_engine/resources/canonical/"))
                        or ln == "M\t" + gemini or ln in CODEX_RESOURCE_ROWS or ln in OPENCODE_RESOURCE_ROWS
+                       or ln in F1_RESOURCE_ROWS  # 0051 S5: open question 1
                        or ln == "M\tlib/sdlc_engine/resources/.claude-plugin/plugin.json"  # 0041 R-5
                        or ln == "M\tlib/sdlc_engine/resources/templates/scaffold/.aiops/README.md"  # 0048 S5
                        or ln == "M\tlib/sdlc_engine/resources/defaults/scaffold-history.json")]  # a release (0.7.0)

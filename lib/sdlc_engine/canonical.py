@@ -17,7 +17,7 @@ from .artifacts import FM_RE
 SKILLS = Path("canonical") / "skills"
 AGENTS = Path("canonical") / "agents"
 HARNESSES = Path("canonical") / "harnesses"
-SCHEMA = Path(__file__).resolve().parents[2] / "schemas" / "agent.json"  # the repository's: development-time
+SCHEMA = Path(__file__).resolve().parent / "resources" / "schemas" / "agent.json"  # the package's (0051 S5)
 
 ID_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 SKILL_KEYS = ("id", "description", "arguments", "invocation")
@@ -123,7 +123,8 @@ class Agent(Source):
 
 
 def agent_schema():
-    """The repository's schemas/agent.json, or None where it isn't present (an installed package: 0037 plan)."""
+    """The package's resources/schemas/agent.json (0051 S5: packaged, so an installed engine finds it too), or None
+    where it can't be read."""
     try:
         return json.loads(SCHEMA.read_text())
     except OSError:

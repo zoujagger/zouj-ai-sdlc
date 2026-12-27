@@ -334,6 +334,11 @@ class PackageBuild(unittest.TestCase):
             "sdlc_engine/resources/templates/bindings/agents.md",
             "sdlc_engine/resources/templates/bindings/gemini.md",
             "sdlc_engine/resources/defaults/harness-profiles.json",
+            # 0051 S5 (open question 1): a source for every root plugin file, and the agent schema
+            "sdlc_engine/resources/bin/sdlc-worktree",
+            "sdlc_engine/resources/schemas/agent.json",
+            "sdlc_engine/resources/skills/configure/SKILL.md",
+            "sdlc_engine/resources/skills/setup/SKILL.md",
         }
         import tarfile
         import zipfile
