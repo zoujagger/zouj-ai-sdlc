@@ -225,7 +225,7 @@ line numbers have drifted, see Risks):
   - Then: `make check`; `grep -n '\bstrict\b\|no implementation'` on the file → no new hit.
   - Covers: AC-1, AC-5
 
-- [ ] **S6**: Describe each route's target install, pin, upgrade and removal in `docs/install.md`, keeping today's
+- [x] **S6**: Describe each route's target install, pin, upgrade and removal in `docs/install.md`, keeping today's
   instructions valid
   - Files: `docs/install.md` (modify)
   - Test first: `grep -c 'adr/0010-unified-distribution-model.md' docs/install.md` → 0;
