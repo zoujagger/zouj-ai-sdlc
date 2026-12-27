@@ -118,20 +118,23 @@ intent, spec and plan. The gap numbers are the ADR's.
    root `templates/`, which the plugin's skills read, generated until 1.0); the `CLAUDE_PLUGIN_ROOT` asset lookup
    ends; both `plugin.json` files are generated. Gaps 2, 3 and 5.
 2. **F2 One engine resolution contract.** Contract 1 for every launcher and hook: the recorded interpreter and engine
-   directory, the refusals, the per-call protection as a `ToolCall` field (the engine directory and the
-   interpreter's prefixes, `sys.base_prefix` included), the `python3`-on-`PATH` fallback deprecated. Specced at
-   `medium` risk or higher. Gaps 1 and 6.
+   directory, the refusals (an engine in a project root or a world-writable directory, an inline `ZOUJ_SDLC_LIB=`),
+   the per-call protection as a `ToolCall` field (the engine directory, the interpreter's prefixes with
+   `sys.base_prefix`, and every engine recorded on the machine), the `toolchain-paths` entries (the engines record,
+   uv, pyenv, pipx), the `python3`-on-`PATH` fallback deprecated. Specced at `medium` risk or higher. Gaps 1 and 6.
 3. **F3 Version compatibility check.** Contract 2: the recorded integration versions, `G-VER-01` registered in
-   `defaults/rules`, launchers bound before F3 warned rather than blocked until 1.0, `sdlc doctor` listing every
-   engine it finds. Gap 4.
+   `defaults/rules`, one rule for everything bound before F3 (launchers matched by a shipped list of released
+   template hashes, and projections) warned rather than blocked until 1.0, `sdlc doctor` listing every engine it
+   finds, `sdlc doctor` and `sdlc approve` warning when the running engine isn't a recorded one. Gap 4.
 4. **F4 The CI audit from the pinned package.** Contract 3: `.aiops/config/engine-pin` read from the base branch, the
-   scaffold workflows on GitHub and GitLab, `init` and `upgrade` writing the pin, the `ZOUJ_SDLC_REF` deprecation.
-   Specced at `medium` risk or higher. Gap 7.
+   release workflow's published hash list, the scaffold workflows on GitHub and GitLab, `sdlc_engine/__main__.py` or
+   the console script, `init` and `upgrade` writing the pin, the `ZOUJ_SDLC_REF` deprecation. Specced at `medium` risk
+   or higher. Gap 7.
 5. **F5 `sdlc bind claude` as the Claude Code integration.** The user-level hooks in `~/.claude/settings.json` and their
-   launcher, human-only to write, remove or re-point, the setup command's new name (proposed `/sdlc-setup <profile>`),
-   the projection of the hand-kept Claude skills, the `make dev` route, the plugin's deprecation notice; README,
-   CLAUDE.md and the hand-kept Claude skills updated where they present the plugin as the Claude route; ADR 0010 moved
-   from `Proposed` to `Accepted`. Specced at `medium` risk or higher. Gaps 8, 9 and 12.
+   launcher, human-only to write, remove or re-point (`--user`, refused to the agent), the setup command's new name
+   (proposed `/sdlc-setup <profile>`), the projection of the hand-kept Claude skills, the `make dev` route, the plugin's
+   deprecation notice; README, CLAUDE.md and the hand-kept Claude skills updated where they present the plugin as the
+   Claude route; ADR 0010 moved from `Proposed` to `Accepted`. Specced at `medium` risk or higher. Gaps 8, 9 and 12.
 6. **F6 Remove the deprecated routes (1.0).** The marketplace plugin and its generated tree, the `ZOUJ_SDLC_REF`
    workflows, the old launchers, the `python3`-on-`PATH` fallback and the compatibility lookups, after their notices
    have shipped through 0.x. Gaps 1, 3, 7 and 8.

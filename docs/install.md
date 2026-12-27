@@ -126,11 +126,11 @@ target, with the follow-up that brings it ([roadmap](roadmap.md)):
 
 | Route | Install | Pin | Upgrade | Removal | Follow-up |
 |---|---|---|---|---|---|
-| Claude Code, by `sdlc bind claude` | `uv tool install zouj-ai-sdlc==X.Y.Z`, then `sdlc bind claude` in your own terminal (user-level hooks once, skills per repo; refused while the plugin is enabled; run by the agent, it writes only the per-repo projections) | the exact version; the launcher records the interpreter, engine directory and version | upgrade the package, then `sdlc upgrade` in your terminal; `sdlc repair` if a launcher is damaged | `sdlc unbind claude` in your terminal (refused to the agent), then uninstall the package | F5 |
+| Claude Code, by `sdlc bind claude` | `uv tool install zouj-ai-sdlc==X.Y.Z`; once, `sdlc bind claude --user` (proposed flag) in your own terminal for the user-level hooks; per repo, `sdlc bind claude` for the skills (refused while the plugin is enabled) | the exact version; the launcher records the interpreter, engine directory and version | upgrade the package, then `sdlc upgrade --user` in your terminal and `sdlc upgrade` per repo; `sdlc repair --user` if the launcher is damaged | `sdlc unbind claude --user` and `sdlc unbind claude` in your terminal (refused to the agent), then uninstall the package | F5 |
 | The Claude Code marketplace plugin | `/plugin marketplace add`, then `/plugin install`, as today | the marketplace `ref` or `sha`, as today | `/plugin update`, then `sdlc upgrade` for the projected files | `/plugin uninstall` | deprecated through 0.x (F5), removed at 1.0 (F6) |
 | The PyPI package | `uv tool install zouj-ai-sdlc==X.Y.Z`, or `pip install zouj-ai-sdlc==X.Y.Z` in a virtualenv | `==X.Y.Z` on every command | install the new pin | uninstall the package, or remove the virtualenv | F2 (the launchers find it) |
 | Codex CLI and OpenCode | install the package, then `sdlc bind codex` or `sdlc bind opencode`; Codex: review the hooks in `/hooks`; OpenCode: check its log | the launcher records the interpreter, engine directory and version | upgrade the package, then `sdlc upgrade` (or `sdlc repair`), then the harness's own step again | `sdlc unbind <harness>` (the hook files are the human's), then uninstall the package | F2, F3 |
-| The CI audit | the workflow installs the pinned wheel into a fresh virtualenv | `.aiops/config/engine-pin` on the base branch: one `zouj-ai-sdlc==X.Y.Z --hash=sha256:<hash>` line | your `sdlc upgrade` rewrites the pin, reviewed in a pull request | delete the workflow and the pin file, in a reviewed pull request | F4 |
+| The CI audit | the workflow installs the pinned wheel into a fresh virtualenv | `.aiops/config/engine-pin` on the base branch: one `zouj-ai-sdlc==X.Y.Z --hash=sha256:<hash>` line, the hash from the release's published hash list (without it the line has no hash and the audit fails until you complete it) | your `sdlc upgrade` rewrites the pin, reviewed in a pull request | delete the workflow and the pin file, in a reviewed pull request | F4 |
 
 **If you use the marketplace plugin today.** It keeps working through 0.x. Once F5 ships, the path is: install the
 package, run `sdlc bind claude` (refused while the plugin is enabled, so the guards never run twice), then
@@ -143,10 +143,11 @@ shows in `sdlc doctor`, the session card and the release notes (F5). The plugin 
 release notes. The old behavior may go at 1.0 (F6).
 
 **If a repo is bound for Codex or OpenCode today.** It keeps working through 0.x, and an old launcher keeps running:
-once F3 ships, a launcher that passes no version gets a deprecation warning, not a block, until 1.0. After F2 and F3,
-`sdlc repair` (or `sdlc upgrade`) rewrites the launcher with the recorded interpreter, engine directory and version;
-then do Codex's `/hooks` review or check OpenCode's log, as today. The notice shows in `sdlc doctor`, as a warning from
-the old launcher's calls, and in the release notes. Old launchers without a recorded engine may go at 1.0 (F6).
+once F3 ships, a released pre-F3 launcher and the skills and agents bound with it get a deprecation warning, not a
+block, until 1.0. After F2 and F3, `sdlc repair` (or `sdlc upgrade`) rewrites the launcher with the recorded
+interpreter, engine directory and version; then do Codex's `/hooks` review or check OpenCode's log, as today. The notice
+shows in `sdlc doctor`, as a warning from the old launcher's calls, and in the release notes. Old launchers without a
+recorded engine may go at 1.0 (F6).
 
 ## Profiles
 Profiles change only how a human approval is proven. The workflow and every gate are the same:

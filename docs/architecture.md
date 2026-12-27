@@ -179,16 +179,20 @@ In the target, the engine has one package build, one source (`lib/sdlc_engine/` 
 version (`pyproject.toml`), and every harness is bound the same way: install the package, then
 `sdlc bind claude|codex|opencode`. Three contracts govern every integration:
 - **Contract 1, engine resolution:** a bound launcher runs the absolute interpreter and engine directory it recorded
-  at `bind`, with `-I`, never the working tree, `PYTHONPATH` or the first `python3` on `PATH`, and the engine protects
-  its own directory and interpreter prefix on every call (G-TOOL-01).
+  at `bind`, with `-I`, never the working tree, `PYTHONPATH` or the first `python3` on `PATH`, and every call
+  protects its own engine directory, the interpreter's prefixes and every engine recorded on the machine, whichever
+  harness it comes from (G-TOOL-01).
 - **Contract 2, version compatibility:** the engine compares its version with the integration's at hook entry; a
-  patch difference warns, a minor or major one blocks the agent's calls (`G-VER-01`, provisional), and the human's
-  terminal only reports.
+  patch difference warns, a minor or major one blocks the agent's calls (`G-VER-01`, provisional), everything bound
+  before F3 (a released pre-F3 launcher, older projections) only warns until 1.0, and the human's terminal only
+  reports.
 - **Contract 3, the CI audit's pin:** the audit installs the hash-pinned package named in `.aiops/config/engine-pin`,
-  read from the base branch, in place of a git ref.
+  read from the base branch, in place of a git ref; the hash comes from the release's published hash list.
 
 The Claude Code marketplace plugin is deprecated through 0.x and removed at 1.0 (F6); `sdlc bind claude` replaces it
-(F5), with the hooks written once at user level so the safety guards stay on in every repo.
+(F5), with the hooks written once at user level so the safety guards stay on in every repo. Writing, removing or
+re-pointing those user-level hooks is human-only (`--user`, proposed; refused to the agent), with one named
+residual: Codex sets no marker.
 
 ```mermaid
 flowchart LR
@@ -206,7 +210,7 @@ flowchart LR
 | The Codex and OpenCode launchers: `/usr/bin/python3`, else `python3`, `$ZOUJ_SDLC_LIB` or the system package | the recorded interpreter and engine directory (Contract 1), and a version check (Contract 2) | F2, F3 |
 | Two asset lookups (`CLAUDE_PLUGIN_ROOT`, then the package) and two copies (the root and `resources/`) | the package's `resources/` only; `canonical/` moved there; the plugin tree generated | F1 |
 | Three version files (`pyproject.toml`, two `plugin.json`) | `pyproject.toml` only; `plugin.json` generated while the plugin exists | F1 |
-| The engine protected per route (`plugin_root`, `_protect_engine`'s `PATH` join) | the engine directory and interpreter prefix on every call, as a `ToolCall` field | F2 |
+| The engine protected per route (`plugin_root`, `_protect_engine`'s `PATH` join) | the engine directory, the interpreter's prefixes and every recorded engine on every call, as a `ToolCall` field | F2 |
 | The CI audit fetches the repository at `ZOUJ_SDLC_REF` | the pinned package (Contract 3) | F4, then removed by F6 |
 | The typed `/zouj-ai-sdlc:setup <profile>`, matched by the plugin's prompt hook | the same rules, renamed with the projected skills (proposed `/sdlc-setup <profile>`; ADR 0003's name amended then) | F5 |
 
