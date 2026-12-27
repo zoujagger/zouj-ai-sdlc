@@ -202,7 +202,7 @@ line numbers have drifted, see Risks):
     ```
   - Covers: AC-4, AC-5
 
-- [ ] **S5**: Describe the target model in `docs/architecture.md`, link the ADR, and say which follow-up changes each
+- [x] **S5**: Describe the target model in `docs/architecture.md`, link the ADR, and say which follow-up changes each
   of today's routes
   - Files: `docs/architecture.md` (modify)
   - Test first: `grep -c 'adr/0010-unified-distribution-model.md' docs/architecture.md` → 0; `make check` green
