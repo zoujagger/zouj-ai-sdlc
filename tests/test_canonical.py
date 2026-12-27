@@ -456,8 +456,9 @@ class Script(unittest.TestCase):
 
     def test_make_target(self):
         text = (ROOT / "Makefile").read_text()
-        self.assertRegex(text, r"(?m)^canonical: ## .+")
-        self.assertIn("scripts/canonical.py --write", text)
+        # 0051 S6: `make canonical` is an alias of `make plugin`, which runs the plugin-tree generator
+        self.assertRegex(text, r"(?m)^canonical: plugin ## .+")
+        self.assertRegex(text, r"(?m)^plugin: ## .+\n\t@\$\(PY\) scripts/plugin-tree\.py --write$")
 
 
 # 0039 (plan S1, approved with the plan): the four files under resources/ the Codex projection adds or changes.
