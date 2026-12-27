@@ -5,10 +5,10 @@ Code, Codex CLI and OpenCode, and a standalone CLI, feed one stdlib-only core th
 All state lives in local Git (`.aiops/NNNN-slug/*.md` and the approval commits), with zero cloud and zero daemon.
 
 **Contents:** [lifecycle](#the-sdlc-lifecycle) · [governance core](#the-governance-core-ports-and-adapters) ·
-[harnesses](#how-harnesses-connect) · [module map](#module-map-libsdlc_engine) ·
-[enforcement details](#enforcement-details) · [design choices](#design-choices) · [threat model](#threat-model) ·
-[known gaps](#known-gaps-intent-0006) · [approval isolation](#approval-isolation) ·
-[limits](#limits-and-decisions)
+[harnesses](#how-harnesses-connect) · [distribution model](#distribution-model-target-adr-0010) ·
+[module map](#module-map-libsdlc_engine) · [enforcement details](#enforcement-details) ·
+[design choices](#design-choices) · [threat model](#threat-model) · [known gaps](#known-gaps-intent-0006) ·
+[approval isolation](#approval-isolation) · [limits](#limits-and-decisions)
 
 ## The SDLC lifecycle
 The engine derives each state from the artifacts on every call ([state machine](state-machine.md)); a gate opens only
@@ -167,6 +167,55 @@ and guard-read (`core.decide`), then the gate guard (`sdlc hook pre-bash` / `pre
 >   call, with 25 s to answer, and refuses the call on any outcome but exit 0 (an exit 2 passes the engine's
 >   `BLOCKED` text on; anything else is `G-FAIL-04`). Its launcher is the Codex one's twin, running
 >   `sdlc_engine.adapters.opencode`.
+>
+> The `python3` fallback above is today's; F2 deprecates it ([distribution model](#distribution-model-target-adr-0010)).
+
+## Distribution model (target, ADR 0010)
+**Target, not shipped.** [ADR 0010](adr/0010-unified-distribution-model.md) (`Proposed`) decides one distribution
+model for every harness. Everything else in this document describes v0.7.4 until the follow-ups below land, and so
+do README and CLAUDE.md, which still present the plugin as the Claude Code route until F5.
+
+In the target, the engine has one package build, one source (`lib/sdlc_engine/` with its `resources/`) and one
+version (`pyproject.toml`), and every harness is bound the same way: install the package, then
+`sdlc bind claude|codex|opencode`. Three contracts govern every integration:
+- **Contract 1, engine resolution:** a bound launcher runs the absolute interpreter and engine directory it recorded
+  at `bind`, with `-I`, never the working tree, `PYTHONPATH` or the first `python3` on `PATH`, and every call
+  protects its own engine directory, the interpreter's prefixes and every engine recorded on the machine, whichever
+  harness it comes from (G-TOOL-01).
+- **Contract 2, version compatibility:** the engine compares its version with the integration's at hook entry; a
+  patch difference warns, a minor or major one blocks the agent's calls (`G-VER-01`, provisional), everything bound
+  before F3 (a released pre-F2 launcher, older projections) only warns until 1.0, and the human's terminal only
+  reports.
+- **Contract 3, the CI audit's pin:** the audit installs the hash-pinned package named in `.aiops/config/engine-pin`,
+  read from the base branch, in place of a git ref; the hash comes from the release's published hash list.
+
+The Claude Code marketplace plugin is deprecated through 0.x and removed at 1.0 (F6); `sdlc bind claude` replaces it
+(F5), with the hooks written once at user level so the safety guards stay on in every repo. Writing, removing or
+re-pointing those user-level hooks is human-only (`--user`, proposed; refused to the agent), with one named
+residual: Codex sets no marker.
+
+```mermaid
+flowchart LR
+    SRC["lib/sdlc_engine/ + resources/<br/>one source, one version"] --> BUILD["one package build"]
+    BUILD --> PYPI["PyPI package"]
+    PYPI --> LAUNCH["sdlc bind launchers<br/>Claude Code · Codex · OpenCode"]
+    PYPI --> CI["CI audit<br/>pin read from base"]
+    LAUNCH & CI --> RES["resolve the engine<br/>-I · protect · version check"]
+    RES --> CORE["core.decide · sdlc validate --ci"]
+```
+
+| Today (v0.7.4) | Target | Follow-up |
+|---|---|---|
+| The Claude Code plugin's hooks and `bin/sdlc`, run from the plugin tree | user-level hooks and a launcher written by the human's `sdlc bind claude --user`; the plugin deprecated | F5, then removed by F6 |
+| The Codex and OpenCode launchers: `/usr/bin/python3`, else `python3`, `$ZOUJ_SDLC_LIB` or the system package | the recorded interpreter and engine directory (Contract 1), and a version check (Contract 2) | F2, F3 |
+| Two asset lookups (`CLAUDE_PLUGIN_ROOT`, then the package) and two copies (the root and `resources/`) | the package's `resources/` only; `canonical/` moved there; the plugin tree generated | F1 |
+| Three version files (`pyproject.toml`, two `plugin.json`) | `pyproject.toml` only; `plugin.json` generated while the plugin exists | F1 |
+| The engine protected per route (`plugin_root`, `_protect_engine`'s `PATH` join) | the engine directory, the interpreter's prefixes and every recorded engine on every call, as a `ToolCall` field | F2 |
+| The CI audit fetches the repository at `ZOUJ_SDLC_REF` | the pinned package (Contract 3) | F4, then removed by F6 |
+| The typed `/zouj-ai-sdlc:setup <profile>`, matched by the plugin's prompt hook | the same rules, renamed with the projected skills (proposed `/sdlc-setup <profile>`; ADR 0003's name amended then) | F5 |
+
+The guarantees each route keeps, the security flags, the lifecycle table and the numbered gaps are in the ADR; the
+follow-ups and their order are in the [roadmap](roadmap.md).
 
 ## Module map (`lib/sdlc_engine/`)
 
@@ -341,7 +390,9 @@ and guard-read (`core.decide`), then the gate guard (`sdlc hook pre-bash` / `pre
   replaced, and `make check` fails on drift. A contract's permission `scope` is checked against its capabilities
   (`read-only` never writes; only `implementer` runs any command). `setup`, `using-zouj-ai-sdlc` and `configure`
   describe Claude-only mechanics and stay hand-maintained. 0037–0040 render the same sources for other harnesses and
-  place them through the projection engine as `sdlc-<id>`.
+  place them through the projection engine as `sdlc-<id>`. Under ADR 0010, F1 moves `canonical/` into the
+  package's `resources/canonical/`, with these rules unchanged
+  ([distribution model](#distribution-model-target-adr-0010)).
 - **Projection mappings** (0037). A mapping with a `bind` list renders the sources for a consumer repo, not for the
   plugin: `claude-project.json` (bound by `claude`) into `.claude/skills/sdlc-<id>/SKILL.md` and
   `.claude/agents/sdlc-<id>.md`, `agents.json` (bound by `codex`, `opencode` and, since 0038, `gemini`: one
@@ -983,4 +1034,6 @@ forge an approval commit but not the review CI requires.
 - Codex CLI and OpenCode: their limits (trust and hook review, no approval marker, no approval route under OpenCode,
   a plugin OpenCode skips) are in the [threat model](#threat-model)'s 0039 and 0040 rows and in "Left open by 0039"
   and "Left open by 0040" under [Known gaps](#known-gaps-intent-0006).
+- Claude Code: the marketplace plugin is today's route. Under ADR 0010 `sdlc bind claude` replaces it (F5), and the
+  plugin is removed at 1.0 (F6) ([distribution model](#distribution-model-target-adr-0010)).
 - Gate approvals are per artifact. A second (tech-lead) approval for `risk: high` specs is an open question (`.aiops/0001-*/spec.md`).

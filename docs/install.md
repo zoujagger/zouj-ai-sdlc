@@ -114,6 +114,52 @@ Nothing in it runs on a schedule or needs a secret. Add the rest by part, now or
 **For a team, declaratively.** Commit the snippet from the README to the project's `.claude/settings.json`. `init`
 and `setup` write it for you. Claude Code then offers the plugin to everyone who opens the repo.
 
+## The target distribution model (ADR 0010)
+> **Nothing below has shipped yet.** Don't uninstall the plugin or run `sdlc bind claude` in its place: until F5
+> ships, the plugin's hooks are what run the always-on safety guards in every repo. The instructions above stay valid
+> until each follow-up lands, and each change comes with a deprecation notice first.
+
+[ADR 0010](adr/0010-unified-distribution-model.md) (`Proposed`) decides one route for every harness: install the
+package, then `sdlc bind claude|codex|opencode`. Until F2 ships, a `uv` or virtualenv install still doesn't count for
+the Codex and OpenCode launchers, as [Standalone CLI installation](#standalone-cli-installation) says. Each route's
+target, with the follow-up that brings it ([roadmap](roadmap.md)):
+
+| Route | Install | Pin | Upgrade | Removal | Follow-up |
+|---|---|---|---|---|---|
+| Claude Code, by `sdlc bind claude` | `uv tool install zouj-ai-sdlc==X.Y.Z`; once, `sdlc bind claude --user` (proposed flag; refused while the plugin is enabled) in your own terminal for the user-level hooks; per repo, `sdlc bind claude` for the skills | the exact version; the launcher records the interpreter, engine directory and version | upgrade the package, then `sdlc upgrade --user` in your terminal and `sdlc upgrade` per repo; `sdlc repair --user` if the launcher is damaged | `sdlc unbind claude --user` and `sdlc unbind claude` in your terminal (refused to the agent), then uninstall the package | F5 |
+| The Claude Code marketplace plugin | `/plugin marketplace add`, then `/plugin install`, as today | the marketplace `ref` or `sha`, as today | `/plugin update`, then `sdlc upgrade` for the projected files | `/plugin uninstall` | deprecated through 0.x (F5), removed at 1.0 (F6) |
+| The PyPI package | `uv tool install zouj-ai-sdlc==X.Y.Z`, or `pip install zouj-ai-sdlc==X.Y.Z` in a virtualenv | `==X.Y.Z` on every command | install the new pin | uninstall the package, or remove the virtualenv | F2 (the launchers find it) |
+| Codex CLI and OpenCode | install the package, then `sdlc bind codex` or `sdlc bind opencode`; Codex: review the hooks in `/hooks`; OpenCode: check its log | the launcher records the interpreter, engine directory and version | upgrade the package, then `sdlc upgrade` (or `sdlc repair`), then the harness's own step again | `sdlc unbind <harness>` (the hook files are the human's), then uninstall the package | F2, F3 |
+| The CI audit | the workflow installs the pinned wheel into a fresh virtualenv | `.aiops/config/engine-pin` on the base branch: one `zouj-ai-sdlc==X.Y.Z --hash=sha256:<hash>` line, the hash from the release's published hash list (without it the line has no hash and the audit fails until you complete it) | your `sdlc upgrade` rewrites the pin, reviewed in a pull request | delete the workflow and the pin file, in a reviewed pull request | F4 |
+
+**If you use the marketplace plugin today.** It keeps working through 0.x. Once F5 ships, the path is, in this
+order:
+1. install the package (`uv tool install zouj-ai-sdlc==X.Y.Z`);
+2. `/plugin disable`, then close the session;
+3. in your own terminal, `sdlc bind claude --user`, which writes the user-level hooks that run the always-on safety
+   guards (it is refused while the plugin is enabled, so the guards never run twice);
+4. `sdlc doctor`, which must show the user-level hooks;
+5. `/plugin uninstall`;
+6. `sdlc bind claude` in each repo, for its skills and agents.
+
+Skip step 3 and no guard runs anywhere once the plugin is gone; between steps 2 and 3 none runs either, which is why the
+session is closed after `/plugin disable`. The skills become `/sdlc-<id>`, and the setup command becomes `/sdlc-setup
+<profile>` (proposed, F5); until then the [typed setup command](#the-typed-setup-command) above is the one to type. The
+deprecation notice shows in `sdlc doctor`, the session card and the release notes (F5). The plugin may go at 1.0 (F6).
+
+**If you use the PyPI package 0.7.x today.** It keeps working through 0.x, and its commands don't change. After F4,
+`sdlc upgrade` writes the CI pin file and refreshes the projections; the notice shows in `sdlc doctor` and the
+release notes. The old behavior may go at 1.0 (F6).
+
+**If a repo is bound for Codex or OpenCode today.** It keeps working through 0.x, and an old launcher keeps running:
+once F3 ships, a launcher bound before F2 (today's), one bound by F2, and the skills and agents bound with them get a
+deprecation warning, not a block, until 1.0. After F2 and F3, `sdlc repair` (or `sdlc upgrade`) rewrites the launcher
+with the recorded interpreter, engine directory and version; then do Codex's `/hooks` review or check OpenCode's log, as
+today. The notice shows in `sdlc doctor`, as a warning from the old launcher's calls, and in the release notes. Old
+launchers without a recorded engine may go at 1.0 (F6). One exception: a launcher you edited by hand is blocked once F3
+ships; `sdlc list-installed` shows it as `modified`, and restoring or removing the edit, then `sdlc repair`, brings it
+back.
+
 ## Profiles
 Profiles change only how a human approval is proven. The workflow and every gate are the same:
 
