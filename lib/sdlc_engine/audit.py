@@ -172,10 +172,8 @@ def seen_by_git(root, path):
 
 def _reason(rule):
     """`<rule id> <its title in defaults/rules>`; the id alone when the registry can't say more."""
-    source = os.path.dirname(os.path.dirname(_PACKAGE))
-    base = source if os.path.isdir(os.path.join(source, "defaults")) else os.path.join(_PACKAGE, "resources")
-    try:
-        with open(os.path.join(base, "defaults", "rules"), encoding="utf-8") as f:
+    try:  # the package's registry only (0051), without importing machine: cold start
+        with open(os.path.join(_PACKAGE, "resources", "defaults", "rules"), encoding="utf-8") as f:
             for line in f:
                 if line.startswith(rule + " "):
                     return f"{rule} {line.split(None, 3)[3].strip()}"

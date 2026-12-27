@@ -543,7 +543,8 @@ class PackageBuild(unittest.TestCase):
             self.assertIn("### Harness: codex", (repo / "AGENTS.md").read_text())
             self.assertFalse((repo.parent / "lib").exists())
 
-    def test_installed_binding_preserves_claude_plugin_root_compatibility(self):
+    def test_installed_binding_ignores_claude_plugin_root(self):
+        """0051 S2 (AC-4): the installed engine reads its own package's assets, whatever CLAUDE_PLUGIN_ROOT names."""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             python = self._installed_wheel(root)
@@ -564,7 +565,11 @@ class PackageBuild(unittest.TestCase):
             env = dict(os.environ, CLAUDE_PLUGIN_ROOT=str(plugin))
             result = subprocess.run([str(python), "-I", "-c", code], cwd=repo, env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertIn("Plugin override: advisory only.", (repo / "AGENTS.md").read_text())
+            guidance = (repo / "AGENTS.md").read_text()
+            self.assertNotIn("Plugin override: advisory only.", guidance)
+            packaged = json.loads((ROOT / "lib" / "sdlc_engine" / "resources" / "defaults" / "harness-profiles.json")
+                                  .read_text())["codex"]["guidance"]
+            self.assertIn(packaged, guidance)
 
 
 if __name__ == "__main__":

@@ -18,6 +18,7 @@ from . import approvals, guards
 from . import artifacts as A
 from .machine import (
     KINDS,
+    ASSETS,
     PLUGIN_ROOT,
     SCHEMAS,
     active_dir,
@@ -33,7 +34,7 @@ from .machine import (
 )
 from .schema import validate
 
-TEMPLATES = PLUGIN_ROOT / "templates"
+TEMPLATES = ASSETS / "templates"
 APPROVE_RE = re.compile(r"^\s*(intent|spec|plan)\s+approved(?:\s+(\d{1,4}))?\s*[.!]?\s*$", re.I)
 # The human's whole prompt `/zouj-ai-sdlc:setup solo|team` sets a repo's first profile (setup.set_first_profile).
 # Claude Code hands UserPromptSubmit a typed skill command as typed. Qualified only: a bare `/setup` may be another
@@ -218,7 +219,7 @@ DOMAIN_DSL_SECTION = """## Domain DSL
 
 
 def _render(kind, ident, title):
-    text = asset_resources.read_text(f"templates/artifacts/{kind}.md", plugin_root=PLUGIN_ROOT)
+    text = asset_resources.read_text(f"templates/artifacts/{kind}.md")
     return (
         text.replace("NNNN", ident).replace("YYYY-MM-DD", datetime.date.today().isoformat()).replace("<Title>", title)
     )
@@ -533,7 +534,7 @@ REF_PLACEHOLDER = "__ZOUJ_SDLC_REF__"
 
 def rendered_template(rel):
     """The bytes init writes for scaffold file `rel`: the template with the plugin's ref filled in."""
-    data = asset_resources.read_bytes(f"templates/scaffold/{rel}", plugin_root=PLUGIN_ROOT)
+    data = asset_resources.read_bytes(f"templates/scaffold/{rel}")
     return data.replace(REF_PLACEHOLDER.encode(), f"v{plugin_version()}".encode())
 PROFILES = ("solo", "team")
 # Removed in 0.5.0 (intent 0029): refused by name, with the procedure, wherever a profile is accepted.

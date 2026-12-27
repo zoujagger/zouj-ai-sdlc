@@ -926,10 +926,10 @@ class Packaged(unittest.TestCase):
         self.assertEqual(implementer.contract["commands"], "any")
 
     def test_resource_base(self):
-        """Outside a checkout the package resource is the base; in a checkout, the plugin root's canonical/."""
+        """0051 S2: the package's resources/canonical/ is the base on every route, a checkout included."""
         from sdlc_engine import canonical
 
-        self.assertEqual(str(canonical.packaged()), str(ROOT / "canonical"))
+        self.assertEqual(str(canonical.packaged()), str(ROOT / "lib" / "sdlc_engine" / "resources" / "canonical"))
 
 
 class PackagedScript(Script):

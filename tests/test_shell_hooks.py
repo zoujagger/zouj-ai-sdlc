@@ -660,7 +660,8 @@ class ShellHooks(RepoCase):
         broken = pathlib.Path(tempfile.mkdtemp())
         try:
             shutil.copytree(ROOT, broken / "plugin", ignore=shutil.ignore_patterns(".git", "evals", "tests"))
-            (broken / "plugin" / "schemas" / "intent.json").write_text("{not json")
+            # 0051 S2: the engine reads its schemas from its own package, under the plugin's lib/
+            (broken / "plugin" / "lib" / "sdlc_engine" / "resources" / "schemas" / "intent.json").write_text("{not json")
             env = {**self.env, "CLAUDE_PROJECT_DIR": str(self.root), "CLAUDE_PLUGIN_ROOT": str(broken / "plugin")}
             for event, want in (("pre-edit", 2), ("pre-bash", 2), ("prompt", 0), ("session-start", 0)):
                 r = subprocess.run(

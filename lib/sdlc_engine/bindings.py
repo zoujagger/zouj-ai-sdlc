@@ -9,7 +9,6 @@ from pathlib import Path
 
 from . import asset_resources
 from .projections import atomic_write as _atomic_write
-from .machine import PLUGIN_ROOT
 
 
 BEGIN = "<!-- zouj-ai-sdlc:begin v1 -->"
@@ -123,7 +122,7 @@ def render_region(region, sections):
 
 
 def _profiles():
-    return json.loads(asset_resources.read_text("defaults/harness-profiles.json", plugin_root=PLUGIN_ROOT))
+    return json.loads(asset_resources.read_text("defaults/harness-profiles.json"))
 
 
 def _profile_section(harness):
@@ -131,7 +130,7 @@ def _profile_section(harness):
     if harness not in profiles:
         raise BindingFormatError(f"unsupported harness {harness!r}; choose one of {', '.join(SUPPORTED_HARNESSES)}")
     profile = profiles[harness]
-    template = asset_resources.read_text(profile["template"], plugin_root=PLUGIN_ROOT)
+    template = asset_resources.read_text(profile["template"])
     return profile, template.replace("{{HARNESS_GUIDANCE}}", profile["guidance"]).rstrip() + "\n"
 
 

@@ -159,7 +159,7 @@ forbid. The list is still called `defaults/secret-paths`; it now lives under the
     release passes no `name`). Run `tests.test_cli` (`test_version*`), `tests.test_release` and the baseline diff.
   - Covers: AC-3
 
-- [ ] **S2**: Read the engine's non-guard assets only from its own package
+- [x] **S2**: Read the engine's non-guard assets only from its own package
   - Files: `lib/sdlc_engine/asset_resources.py` (modify: remove `plugin_root` from `resource`, `read_text`,
     `read_bytes`, `is_file`, `:11-38`, and the "legacy" docstring, `:4`); `lib/sdlc_engine/machine.py` (modify: add
     `ASSETS`; `SCHEMAS` without `plugin_root`, `:30`; `PLUGIN_ROOT` keeps its meaning, the marker comes in S4);
@@ -484,3 +484,4 @@ forbid. The list is still called `defaults/secret-paths`; it now lives under the
 | Date | Step | Deviation from plan | Reason | Commit |
 |---|---|---|---|---|
 | 2026-12-27 | S1 | `tests/test_lifecycle.py` (not in S1's Files): `ScaffoldBytecode.setUp` also copies `pyproject.toml` into its plugin copy; `scripts/release.py` imports the reader inside `pyproject_version`, not at module top | The plugin-copy fixture lacked the file that is now the version's only source (a real plugin install copies the whole repo, `pyproject.toml` included), so 3 of its tests failed on `sdlc init`; `tests/test_release.py`'s workflow test copies `release.py` alone, so a top-level import broke its `notes` step, which needs no engine | this commit |
+| 2026-12-27 | S2 | `Api::test_no_plugin_root_parameter` greps `asset_resources\.[a-z_]+\(.*plugin_root\|plugin_root=(bindings\|cli)\.` instead of the plan's `plugin_root=PLUGIN_ROOT\|plugin_root=bindings`; `PluginRootOverride` also runs a real `init`, `validate` after the draft and `init --with review --dry-run`, normalises ISO timestamps (install-state's `updated_at`) and the plugin-root path in command hints; `stacks.py` drops its local `_SOURCE_ROOT`/`PLUGIN_ROOT` (no other reader) | The plan's pattern also matches `lifecycle.resolve_ref(plugin_root=PLUGIN_ROOT, …)`, which the step keeps (the ref pin, not an asset); `draft` needs an initialized repo with an approved intent, and the extra `validate` and `--with review` make the schema and `scaffold-parts` overrides observable; the timestamp and the `PLUGIN_ROOT/bin/sdlc` hints differ between any two runs, not by asset | this commit |

@@ -6,10 +6,10 @@ import re
 from pathlib import Path
 from typing import NamedTuple
 
-from .machine import PLUGIN_ROOT
+from .machine import ASSETS
 
-REGISTRY = PLUGIN_ROOT / "defaults" / "rules"
-DOCS = PLUGIN_ROOT / "defaults" / "rules.md"
+REGISTRY = ASSETS / "defaults" / "rules"
+DOCS = ASSETS / "defaults" / "rules.md"
 CLASSES = ("gate", "secret", "toolchain", "safety", "heuristic", "retired")
 ALLOWABLE = {"heuristic"}  # the only class an exact-command allowance can lift
 ID_RE = re.compile(r"^G-[A-Z]+-\d\d$")
