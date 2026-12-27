@@ -16,7 +16,7 @@ import re
 
 from ... import shell
 from .. import errors, paths
-from ..lists import ListSet
+from ..lists import SHIPPED, ListSet
 from ..model import ALLOW, Decision, short
 from .common import aiops_enabled, rel_path, test_lock, test_path_hit
 
@@ -801,7 +801,7 @@ def decide(call):
         return _block("G-BASH-05", "attempt to bypass hooks or permissions", "fix what the hook reports; ask the human if a hook is wrong.")
     if _m("re_pipe_sh", c):
         return _block("G-BASH-06", "piping remote script to shell", "download the script, show it for review, then run it.")
-    lists = ListSet(call.plugin_root, call.scan_root)
+    lists = ListSet(SHIPPED, call.scan_root)
     d = _scan(call, lists)
     if d is not None:
         return d
@@ -842,7 +842,7 @@ def decide(call):
     if os.path.isfile(test_lock(root)) and _m("re_write_op", c):
         # a ListSet of their own, made after the scan: the lock words get a fresh 10 s, as main ran them in their own
         # process; sharing the scan's gave G-FAIL-06 on a slow host (0023 S18, review MEDIUM 2)
-        d = _lock_words(root, ListSet(call.plugin_root, root), u)
+        d = _lock_words(root, ListSet(SHIPPED, root), u)
         if d is not None:
             return d
     return _dump_block(cmd) or ALLOW

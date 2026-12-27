@@ -1140,8 +1140,9 @@ class EnvRound4(EnvSpellings):
 
 
 class PluginCopyCase(RepoCase):
-    """A temporary copy of the plugin (hooks/, defaults/, lib/) to inject faults into, stub commands first on PATH, and
-    a throwaway HOME. The real hooks are never altered (0020)."""
+    """A temporary copy of the plugin (hooks/, lib/) to inject faults into, stub commands first on PATH, and a
+    throwaway HOME. The real hooks are never altered (0020). The guards read the shipped lists from the copy's package,
+    `self.shipped` (0051), so every list fault goes there."""
 
     def setUp(self):
         import shutil
@@ -1150,8 +1151,9 @@ class PluginCopyCase(RepoCase):
         super().setUp()
         self._plug = tempfile.TemporaryDirectory()
         self.plugin = pathlib.Path(self._plug.name) / "plugin"
-        for part in ("hooks", "defaults", "lib"):
+        for part in ("hooks", "lib"):
             shutil.copytree(ROOT / part, self.plugin / part, ignore=shutil.ignore_patterns("__pycache__"))
+        self.shipped = self.plugin / "lib" / "sdlc_engine" / "resources" / "defaults"  # what the guards read (0051)
         self.stubs = pathlib.Path(self._plug.name) / "stubs"
         self.stubs.mkdir()
         self.home = pathlib.Path(self._plug.name) / "home"
@@ -1444,7 +1446,7 @@ class GuardFailClosed(PluginCopyCase):
                 if rid:
                     self.assertId(r, name.removesuffix(".sh"), rid)
                 self.assertEqual(r.stderr.count("BLOCKED ["), 1, r.stderr)
-        f = self.plugin / "defaults" / "secret-paths"  # list_error's case (lib.sh's until 0023 S13, now the core's)
+        f = self.shipped / "secret-paths"  # list_error's case (lib.sh's until 0023 S13, now the core's)
         f.write_text(f.read_text() + "a*(b) x\n")
         r = self.guard("guard-read.sh", self.ALLOW["guard-read.sh"])
         self.assertId(r, "guard-read", "G-FAIL-06")
@@ -2298,7 +2300,7 @@ class PatternListErrors(PluginCopyCase):
 
     def test_shipped_lists_have_at_most_two_stars(self):
         for name in self.LISTS:
-            for ln in (self.plugin / "defaults" / name).read_text().splitlines():
+            for ln in (self.shipped / name).read_text().splitlines():
                 if ln.strip() and not ln.lstrip().startswith("#"):
                     self.assertLessEqual(ln.split()[0].count("*"), 2, f"{name}: {ln}")
 
@@ -2391,7 +2393,7 @@ class PatternListErrors(PluginCopyCase):
                 with self.subTest(f"{label}, {where} list"):
                     if setup:
                         setup()
-                    f = self.plugin / "defaults" / name if where == "plugin" else self.config / name
+                    f = self.shipped / name if where == "plugin" else self.config / name
                     if where == "project":
                         f.write_text("no-such-dir/* nothing\n")
                     control = self.guard(hook, payload)
@@ -2412,7 +2414,7 @@ class PatternListErrors(PluginCopyCase):
         """0020 S34 (review round 7): a shipped defaults/<list> that is absent (a partial install, a CLAUDE_PLUGIN_ROOT
         naming another directory) is an error at every call site, never "no rules"."""
         record_lib_sh.assert_core_matches(self, "missing_shipped_list_fails_closed")  # 0023 S12: config_match, recorded
-        (self.plugin / "defaults" / "secret-paths").unlink()
+        (self.shipped / "secret-paths").unlink()
         for payload, hook in (
             ({"tool_name": "Read", "tool_input": {"file_path": ".env"}}, "guard-read.sh"),
             ({"tool_name": "Write", "tool_input": {"file_path": ".env", "content": "x"}}, "guard-files.sh"),
@@ -2429,7 +2431,7 @@ class PatternListErrors(PluginCopyCase):
             with self.subTest(label):
                 if setup:
                     setup()
-                f = self.plugin / "defaults" / name
+                f = self.shipped / name
                 saved = pathlib.Path(self._plug.name) / f"saved-{name}"
                 control = self.guard(hook, payload)
                 self.assertEqual(control.returncode, 0, f"control (list present) must allow: {control.stderr}")
@@ -2677,7 +2679,7 @@ class SecretScanLists(PluginCopyCase):
         rc, out, err = self.patterns()
         self.assertEqual(rc, 0, err)
         self.assertNotIn("ListError", out)  # control
-        shipped = self.plugin / "defaults" / "secret-paths"
+        shipped = self.shipped / "secret-paths"
         saved = shipped.read_text()
         shipped.unlink()
         self.assertIn("ListError", self.patterns()[1])
@@ -2694,7 +2696,7 @@ class SecretScanLists(PluginCopyCase):
     def test_guard_bash_blocks_without_the_plugin_list(self):
         (self.root / ".env").write_text("TOKEN=x\n")
         self.assertId(self.bash("cat .env"), "guard-bash", "G-SEC-03")  # control
-        (self.plugin / "defaults" / "secret-paths").unlink()
+        (self.shipped / "secret-paths").unlink()
         r = self.bash("cat .env")
         self.assertId(r, "zouj-ai-sdlc", "G-FAIL-03")  # G-FAIL-03 has always named the plugin, not the guard
         self.assertIn("secret-paths", r.stderr)

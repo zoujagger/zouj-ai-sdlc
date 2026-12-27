@@ -9,7 +9,7 @@ import os
 import re
 
 from .. import errors, paths
-from ..lists import ListSet
+from ..lists import SHIPPED, ListSet
 from ..model import ALLOW, Decision, short
 from .common import environment_problem, aiops_enabled, rel_path, secret_template
 
@@ -38,7 +38,7 @@ def decide(call):
     path = next((a.value for a in call.paths if a.role == "target"), "")
     if path and len(os.fsencode(path)) > 4096:  # before rel_path and the list matches (0020 S28)
         raise errors.PathUnresolvable(path, "the path is too long to check (over 4096 bytes)")
-    lists = ListSet(call.plugin_root, root)
+    lists = ListSet(SHIPPED, root)
     rel = rel_path(path, root)
     if not secret_template(rel):
         hit = lists.match("secret-paths", rel)

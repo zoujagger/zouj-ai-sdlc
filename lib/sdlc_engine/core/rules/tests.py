@@ -18,11 +18,12 @@ LOCK_REL = ".aiops/state/test-lock"
 MAX_PATH = 4096
 
 
-def ListSet(plugin_root, root):
-    """core.lists.ListSet, imported on use: with the lock off the rule loads no list or path code (0023 S7, R-12)."""
-    from ..lists import ListSet as lists
+def ListSet(root):
+    """core.lists.ListSet of the package's shipped lists (SHIPPED, 0051) and `root`'s, imported on use: with the lock
+    off the rule loads no list or path code (0023 S7, R-12)."""
+    from ..lists import SHIPPED, ListSet as lists
 
-    return lists(plugin_root, root)
+    return lists(SHIPPED, root)
 
 
 def _resolved(fn, p, cwd, shown):
@@ -44,7 +45,7 @@ def decide(call):
         raise errors.PathUnresolvable(path, "the path is too long to check (over 4096 bytes)")
     from .. import paths  # the lock is on: only now is path code loaded (0023 S7)
 
-    lists = ListSet(call.plugin_root, root)
+    lists = ListSet(root)
     rel = rel_path(path, root)
 
     def check(form, base):

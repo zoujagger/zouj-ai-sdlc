@@ -11,7 +11,7 @@ import pwd
 
 from ... import secret_scan
 from .. import errors, paths
-from ..lists import ListSet
+from ..lists import SHIPPED, ListSet
 from ..model import ALLOW, Decision, short
 from .common import environment_problem, rel_path, secret_template, strip_one_slash
 
@@ -74,7 +74,7 @@ def decide(call):
     if problem is not None:
         return problem
     root = call.project_root
-    lists = ListSet(call.plugin_root, root)
+    lists = ListSet(SHIPPED, root)
     search_root = glob = None
     for arg in call.paths:
         if arg.role == "search-root":

@@ -532,6 +532,11 @@ class Boundaries(unittest.TestCase):
                  ":(exclude)lib/sdlc_engine/guards/paths.py",  # 0048 S4: .aiops/logs/ guarded as .aiops/state/ is
                  ":(exclude)lib/sdlc_engine/core/contracts.py",  # 0048 S5: AuditSink's docstring
                  ":(exclude)lib/sdlc_engine/resources/templates/scaffold/.aiops/README.md",  # 0048 S5
+                 ":(exclude)lib/sdlc_engine/core/lists.py",  # 0051 S3: the shipped lists from the package
+                 ":(exclude)lib/sdlc_engine/core/rules/bash.py",  # 0051 S3: the shipped lists from the package
+                 ":(exclude)lib/sdlc_engine/core/rules/files.py",  # 0051 S3: the shipped lists from the package
+                 ":(exclude)lib/sdlc_engine/core/rules/read.py",  # 0051 S3: the shipped lists from the package
+                 ":(exclude)lib/sdlc_engine/core/rules/tests.py",  # 0051 S3: the shipped lists from the package
                  # a release adds its version to the byte copy of defaults/scaffold-history.json (0.7.0)
                  ":(exclude)lib/sdlc_engine/resources/defaults/scaffold-history.json"]
         out = subprocess.run(["git", "-C", str(ROOT), "diff", "--name-only", "main", "--", *paths],

@@ -1,5 +1,8 @@
 """Pattern lists (defaults/<name> + .aiops/config/<name>): one reader and one matcher (0022 R-5).
 
+The shipped lists are the package's own, `SHIPPED` (`sdlc_engine/resources/defaults/`), on every route: a
+plugin root naming another tree changes no list (0051).
+
 The reader keeps the shell guards' rules (0020): the shipped list is required; an absent project list is no rule; a list
 that isn't a regular file, is over 1 MiB, can't be read, holds an extglob operator or a pattern with more than two `*`,
 or whose path can't be resolved is unusable (G-FAIL-06), never "no patterns".
@@ -18,6 +21,8 @@ import unicodedata
 
 from . import errors
 
+# The directory of the shipped lists: the package's resources, whatever tree the harness says the plugin is (0051)
+SHIPPED = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "resources", "defaults")
 MAX_BYTES = 1048576
 EXTGLOB = ("?(", "*(", "+(", "@(", "!(")
 DEADLINE = 10.0  # seconds of matching per call, well under the hook's 60 s timeout (0022 S11)
@@ -320,8 +325,8 @@ class ListSet:
 
     SOURCES = ("shipped", "project")
 
-    def __init__(self, plugin_root, project_root, deadline=DEADLINE):
-        self.plugin_root, self.project_root = plugin_root, project_root
+    def __init__(self, shipped, project_root, deadline=DEADLINE):
+        self.shipped, self.project_root = shipped, project_root  # `shipped`: the directory of the lists (SHIPPED)
         self.started = time.monotonic()  # the call's clock: the secret scan's 5 s ends on it too (0023 R-8)
         self._stop = self.started + deadline
         self._lines = {}  # (name, source) -> [(glob, reason)]
@@ -331,7 +336,7 @@ class ListSet:
         key = (name, source)
         if key not in self._lines:
             if source == "shipped":
-                lines = read_list(os.path.join(self.plugin_root, "defaults", name), name, required=True)
+                lines = read_list(os.path.join(self.shipped, name), name, required=True)
             else:
                 lines = read_list(os.path.join(self.project_root, ".aiops", "config", name), name)
             self._lines[key] = lines or []

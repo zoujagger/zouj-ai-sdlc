@@ -169,6 +169,73 @@ class PluginRootOverride(unittest.TestCase):
         self.assertNotIn("OVERRIDE", spec)
         self.assertNotIn("Plugin override", (self.tmp / "override" / "AGENTS.md").read_text())
 
+    def guard_fixture(self):
+        """S3: a repo under the /fix test lock with a `.env`, a home holding `.ssh/`, and a plugin whose lists differ."""
+        self.home = Path(self.env["HOME"])
+        (self.home / ".ssh").mkdir()
+        (self.home / ".ssh" / "id_x").write_text("k\n")
+        self.repo = self.tmp / "guards"
+        shutil.copytree(self.base, self.repo, symlinks=True)
+        (self.repo / ".env").write_text("X=1\n")
+        (self.repo / ".aiops" / "state" / "test-lock").write_text("locked\n")  # guard-tests is on
+        self.lists_plugin = self.tmp / "lists-plugin"
+        other_lists_plugin(self.lists_plugin)
+
+    def run_guard(self, where, payload, plugin_root):
+        """One hook call from the checkout: `claude_code.main <guard>` (the core's rules, the secret scan) or
+        `hooks/engine.sh <event>` (the gate guard, `machine.globs`), with or without `CLAUDE_PLUGIN_ROOT`."""
+        env = dict(self.env, CLAUDE_PROJECT_DIR=str(self.repo), PATH="/usr/bin:/bin")
+        if plugin_root is not None:
+            env["CLAUDE_PLUGIN_ROOT"] = str(plugin_root)
+        text = json.dumps(payload).replace("{repo}", str(self.repo)).replace("{home}", str(self.home))
+        if where.startswith("engine:"):
+            cmd = [str(ROOT / "hooks" / "engine.sh"), where.split(":", 1)[1]]
+        else:
+            cmd = ["/usr/bin/python3", "-I", "-c", "import sys; sys.path.insert(0, sys.argv[1])\n"
+                   "from sdlc_engine.adapters.claude_code import main; sys.exit(main(sys.argv[2:]))",
+                   str(ROOT / "lib"), where]
+        r = subprocess.run(cmd, cwd=self.repo, env=env, input=text, capture_output=True, text=True)
+        return r.returncode, r.stderr.replace(str(self.lists_plugin), "<PLUGIN>").replace(str(ROOT), "<PLUGIN>")
+
+    def test_guards_ignore_plugin_root(self):
+        self.guard_fixture()
+        for where, payload, status in GUARD_CASES:
+            with self.subTest(where=where, payload=payload["tool_input"]):
+                plain = self.run_guard(where, payload, None)
+                self.assertEqual(plain[0], status, plain[1])  # the package's lists decide
+                self.assertEqual(self.run_guard(where, payload, self.lists_plugin), plain)
+
+
+def other_lists_plugin(dest):
+    """S3: a plugin tree whose shipped guard lists say the opposite of the package's (no secrets, nothing protected,
+    no toolchain, no read-only exemption, other test paths), with `bin/` linked to the checkout's so engine.sh runs it."""
+    other_plugin(dest)
+    d = dest / "defaults"
+    (d / "secret-paths").write_text("# nothing is secret here\n")
+    (d / "protected-paths").write_text("")
+    (d / "toolchain-paths").write_text("")
+    (d / "readonly-exempt").write_text("")
+    (d / "test-paths").write_text("nothing-is-a-test/* other test paths\n")
+    os.symlink(ROOT / "bin", dest / "bin")
+
+
+GUARD_CASES = (  # (event, payload, the status the package's lists give)
+    ("read", {"tool_name": "Read", "tool_input": {"file_path": "{repo}/.env"}}, 2),
+    ("read", {"tool_name": "Grep", "tool_input": {"pattern": "x", "path": "{home}"}}, 2),
+    ("files", {"tool_name": "Write", "tool_input": {"file_path": "{repo}/.aiops/config.json", "content": "{}"}}, 2),
+    ("files", {"tool_name": "Write", "tool_input": {"file_path": "{repo}/governance/policy.md", "content": "x"}}, 2),
+    ("files", {"tool_name": "Write", "tool_input": {"file_path": "{home}/.zshrc", "content": "x"}}, 2),
+    ("bash", {"tool_name": "Bash", "tool_input": {"command": "echo x > ~/bin/t"}}, 0),  # the gate guard's
+    ("bash", {"tool_name": "Bash", "tool_input": {"command": "cat .env"}}, 2),
+    ("bash", {"tool_name": "Bash", "tool_input": {"command": "echo x > ~/.zshrc"}}, 0),
+    ("engine:pre-bash", {"tool_name": "Bash", "tool_input": {"command": "echo x > ~/bin/t"}}, 2),
+    ("tests", {"tool_name": "Write", "tool_input": {"file_path": "{repo}/tests/test_x.py", "content": "x"}}, 2),
+    ("engine:pre-edit", {"tool_name": "Write", "tool_input": {"file_path": "{repo}/docs/x.md", "content": "x"}}, 0),
+    ("engine:pre-edit", {"tool_name": "Write", "tool_input": {"file_path": "{home}/.zshrc", "content": "x"}}, 0),
+    ("engine:pre-bash", {"tool_name": "Bash", "tool_input": {"command": "echo x > ~/.zshrc"}}, 2),
+    ("engine:pre-bash", {"tool_name": "Bash", "tool_input": {"command": "echo x > governance/policy.md"}}, 2),
+)
+
 
 class Api(unittest.TestCase):
     def test_no_plugin_root_parameter(self):

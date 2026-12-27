@@ -96,9 +96,9 @@ def config(root):
 
 
 def globs(root, name):
-    """[(glob, reason)] from the plugin defaults plus the project's .aiops/config/<name>."""
+    """[(glob, reason)] from the package's shipped defaults (0051) plus the project's .aiops/config/<name>."""
     out = []
-    for f in (PLUGIN_ROOT / "defaults" / name, root / ".aiops" / "config" / name):
+    for f in (ASSETS / "defaults" / name, root / ".aiops" / "config" / name):
         if f.is_file():
             for line in f.read_text().splitlines():
                 glob, _, reason = line.strip().partition(" ")

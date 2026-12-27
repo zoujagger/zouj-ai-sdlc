@@ -1335,7 +1335,12 @@ class Boundaries(unittest.TestCase):
     ALLOWED_0048 = frozenset((
         "lib/sdlc_engine/adapters/claude_code.py", "lib/sdlc_engine/guards/paths.py", "lib/sdlc_engine/core/contracts.py",
     ))
-    ALLOWED = ALLOWED_0039 | ALLOWED_0040 | ALLOWED_0048
+    # 0051 S3 (its plan): the guards read the shipped lists from the package (core.lists.SHIPPED)
+    ALLOWED_0051 = frozenset((
+        "lib/sdlc_engine/core/lists.py", "lib/sdlc_engine/core/rules/bash.py", "lib/sdlc_engine/core/rules/files.py",
+        "lib/sdlc_engine/core/rules/read.py", "lib/sdlc_engine/core/rules/tests.py",
+    ))
+    ALLOWED = ALLOWED_0039 | ALLOWED_0040 | ALLOWED_0048 | ALLOWED_0051
 
 
 GROUP_PRE = {"matcher": "^(Bash)$", "hooks": [{"type": "command", "command": 'sh ".codex/sdlc-hook.sh" pre-tool-use',
