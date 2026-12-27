@@ -272,7 +272,7 @@ line numbers have drifted, see Risks):
   - Then: the cross-check prints `ok`; `make check`.
   - Covers: AC-4, AC-5
 
-- [ ] **S8**: Run the whole proof and list the changed files
+- [x] **S8**: Run the whole proof and list the changed files
   - Files: none changed (`.aiops/0050-unified-distribution-model/plan.md` only to tick the boxes)
   - Test first: the reviewer checklist (Test definitions) has unticked rows until every requirement is found in the
     text; `git diff --name-only main` is compared with AC-5's list.
@@ -312,3 +312,4 @@ Rollback: revert the docs commits; nothing installed or run changes.
 | Date | Step | Deviation from plan | Reason | Commit |
 |---|---|---|---|---|
 | 2026-12-26 | S1-S4 | `make check` isn't fully green on this machine: lint and typecheck pass and 1591 tests run, but 18 fail (`tests/test_packaging.py::PackageBuild`, 13; `tests/test_smoke_install.py::SmokeScript`, 5) | Environmental, not this change: `/usr/bin/python3` 3.14.4 here has no `build` module for `-m build` and no `ensurepip` (`python3.14-venv` not installed); the same tests fail on a clean worktree of `ae1c158`. Installing them needs sudo, outside the step. CI runs them | S1 |
+| 2026-12-27 | S5-S8 | After S5, S6 and S7 the doc-reading test modules ran (`test_docs`, `test_cli`, `test_shell_hooks`, `test_audit`, `test_canonical`, `test_playbook`, `test_lifecycle`, `test_codex_round2`-`4`, `test_packaging.PackageResources`: all OK) in place of the full `make check`; the full `make check` ran before S5 and at S8, each with the same 18 environmental failures and no other | A full run takes 16-19 minutes here; only those modules read the edited docs, and the S8 run covers the whole suite on the final text | S8 |
