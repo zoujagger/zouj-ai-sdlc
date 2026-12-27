@@ -2,7 +2,7 @@
 ## docs: unified distribution model (ADR 0010)
 
 **Intent:** `.aiops/0050-unified-distribution-model/` ([intent](intent.md) · [spec](spec.md) · [plan](plan.md) · [review](review.md))
-**Review:** PASS, 89/100 at `a7c28162e9973864b5df9e5f2547d5541a4149ec` (round 5)
+**Review:** PASS, 89/100 at `ac44404b723fdb3a63adc335a819128750e265c0` (round 6: the merge of main, PR #78 only)
 
 ### What and why
 Documents only, no code. ADR 0010 (`Proposed`) decides one distribution and lifecycle model for the engine, the same

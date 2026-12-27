@@ -1,17 +1,36 @@
 ---
 id: 0050
 verdict: PASS   # PASS | CHANGES_REQUESTED (the human still decides the merge)
-commit: a7c28162e9973864b5df9e5f2547d5541a4149ec
+commit: ac44404b723fdb3a63adc335a819128750e265c0
 score: 89/100
 reviewers: verifier, code-reviewer, security-reviewer
 created: 2026-12-27
 ---
 
-# Review: Unified Distribution Model (round 5)
+# Review: Unified Distribution Model (rounds 5 and 6)
 
 <!-- State 5 PRE-REVIEW. Written by fresh-context reviewer personas that did not write the code. -->
 
 ## Summary
+Round 6 covers the merge of main (`ac44404`) below; round 5's review of the change itself follows it.
+
+### Round 6: the merge of main (`ac44404`)
+`ac44404` merges `origin/main` (`9d17075`, PR #78) into the branch so it is up to date with its base. All three
+reviewers confirm, with verdict and score unchanged (PASS, 89/100):
+- A real merge, not a rebase: parents `7822e89` and `9d17075`; the tree equals a clean `git merge-tree` of the two;
+  the approval commits (`4f0020a`, `59eb6d2`, `ae1c158`) are unchanged ancestors.
+- Against its first parent it changes only `.github/workflows/release.yml:114`, `:127`, `:131`: `actions/download-artifact`
+  re-pinned from v4.3.0 to the full sha of v8.0.2 (`9000827c…`, checked against the upstream tag). None of 0050's
+  files changes; against `origin/main` the changed files are exactly AC-5's allowed set.
+- Nothing in ADR 0010 or the docs is contradicted: the ADR cites `release.yml` as the Trusted Publishing run
+  (`docs/adr/0010-unified-distribution-model.md:248-250`, `:386`), not the action's version. Job permissions and the
+  no-checkout jobs are unchanged; v8 errors on a downloaded artifact's hash mismatch by default.
+- [LOW, on main before this merge, outside 0050] `release.yml:24`, `:65`, `:71`, `:74`, `:98`: the `verify` job's
+  actions are referenced by tag, not sha, so a moved upstream tag on `upload-artifact@v4` could swap the `dist`
+  artifact the sha-pinned publish job sends. → Pin them by sha, in F4 or a small intent of its own.
+- AC-5's `make check` half waits on the PR's CI run at `ac44404`.
+
+### Round 5
 A short round over `git diff 0a3c861..a7c2816`: round 4 passed at 88/100, and `a7c2816` fixes its five wording
 findings (13 lines in the ADR, `docs/architecture.md`, `docs/install.md` and one Deviation log row). All three
 reviewers confirm each fix, find no new inconsistency across the ADR, the docs and the spec, and find every AC still
