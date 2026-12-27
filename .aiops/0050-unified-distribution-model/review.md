@@ -1,68 +1,71 @@
 ---
 id: 0050
 verdict: CHANGES_REQUESTED   # PASS | CHANGES_REQUESTED (the human still decides the merge)
-commit: 159a22331773a49dab77f139a16e55844f51ffaf
-score: 78/100
+commit: 9016ec578e6d7eceeb6ef7e95255863718cff368
+score: 80/100
 reviewers: verifier, code-reviewer, security-reviewer
 created: 2026-12-27
 ---
 
-# Review: Unified Distribution Model
+# Review: Unified Distribution Model (round 2)
 
 <!-- State 5 PRE-REVIEW. Written by fresh-context reviewer personas that did not write the code. -->
 
 ## Summary
-A documents-only change: ADR 0010 (new, `Proposed`), and target sections in `docs/architecture.md`,
-`docs/install.md` and `docs/roadmap.md`. Nothing runs differently, and nothing reads as shipped. The verifier found
-every AC met. The code reviewer found two MAJOR problems in the ADR: a statement contradicted by the code (root
-`templates/`), and a contradiction between Contract 2 and the compatibility promise. The security reviewer found
-two MEDIUM omissions that F2 and F5 would copy. Verdict CHANGES_REQUESTED: two ACs are partial and the total is
-below 80.
+Round 2 checks the round-1 fixes (`2a0b082`, `9016ec5`) to ADR 0010 and the three docs. Every round-1 item landed,
+the citations all match the code, and nothing reads as shipped. The verifier finds every AC met. The code reviewer
+finds three new MAJOR contradictions in the ADR (Contract 2's legacy rule misses the projections, flag 9's
+G-GATE-07 scope, Contract 3's wheel hash) and two round-1 divergences missing from the Deviation log. The security
+reviewer finds one MEDIUM (a second bound engine left unprotected) and three LOW. Verdict CHANGES_REQUESTED: AC-3 is
+partial, and MAJOR findings remain, although the total reaches 80.
 
 ## Spec conformance
 | AC | Verdict | Evidence (test, path:line) |
 |---|---|---|
-| AC-1 | ⚠️ partial | Context table `docs/adr/0010-unified-distribution-model.md:32-37`, responsibilities `:117-134`, Contracts 1-3 `:136-195`, lifecycle table `:202-209` (6 × 5, no empty cell), guarantees per route `:273-282`; `docs/architecture.md` "Distribution model (target, ADR 0010)". Weakened by factual errors at `:105-106` (root `templates/` "only the engine reads them") and `:109-113` (`.claude-plugin/` generated from `resources/`): code-reviewer findings 1 and 3 |
-| AC-2 | ✅ met | seven answers in the intent's order `:250-266`; (c) with the reason, the table, (a) and (b) rejected `:214-244`; R-10 facts dated `:78-84`; Gemini `:246-248` |
-| AC-3 | ⚠️ partial | compatibility table `:379-385`, `docs/install.md` "If you use … today". Contradicted by Contract 2 `:167` (an integration with no version counts as a minor mismatch, so today's Codex/OpenCode launchers, `codex-hook.sh:13`, would be blocked once F3 ships, against `:383` "an old launcher keeps running"), and by F1 removing root `templates/`, which the plugin's `/adr`, `/review`, `/retro` skills read |
-| AC-4 | ✅ met | `docs/roadmap.md` "Unified distribution (ADR 0010)", F1-F6 in order with gaps; ADR gaps 1-12 `:390-424`; the S4 cross-check with the roadmap prints `ok` (named 1-9, 12; accepted 9, 10, 11) |
-| AC-5 | ✅ met | `git diff --name-only main...HEAD`: the ADR, three docs, `.aiops/0050-…/` only. `make check`: lint and typecheck pass; 1591 tests, the 18 logged environmental failures (`PackageBuild`, `SmokeScript`); a 19th, `test_cli.Migration0029.test_this_repos_done_intents_still_pass`, came only from this file's unfinished draft and passes in a clean clone at 159a223 (verifier). `sdlc validate 0050` clean at 159a223 |
+| AC-1 | ✅ met | Context table `docs/adr/0010-unified-distribution-model.md:30-38`; one build, one source per file group `:104-124` (root `templates/` "Generated, then removed" `:111-117`); responsibilities `:126-143`; Contracts 1-3 `:145-219`; lifecycle table 6 × 5 `:221-236`; guarantees per route `:293-307`; `docs/architecture.md` "Distribution model (target, ADR 0010)". Internal contradictions remain (findings 2, 5, 6 below) |
+| AC-2 | ✅ met | seven answers in the intent's order `:274-291`, matching `intent.md:121-139`; (c) with the reason, (a) and (b) rejected `:238-268`; R-10 facts dated `:79-85`; Gemini `:270-272`; Contract 2 messages and provisional `G-VER-01` `:180-202` |
+| AC-3 | ⚠️ partial | compatibility table `:411-421`; legacy launchers warn `:184-190`; `docs/install.md` "If a repo is bound for Codex or OpenCode today". The verifier rates it met; the code reviewer shows the exemption covers the launcher only: the projected skills and agents of a 0.7.x bind record `version: 0.7.x` in the ledger (`projections.py:233`), and Contract 2 counts them as integrations, so an F3-minor upgrade still blocks every guard call in such a repo (finding 1) |
+| AC-4 | ✅ met | ADR gaps 1-12 `:426-463`, follow-ups `:465-484`; `docs/roadmap.md` F1-F6 in order, each naming its gaps; the S4 cross-check prints `ok` with and without the roadmap (verifier) |
+| AC-5 | ✅ met | `git diff --name-only main...HEAD`: the ADR, three docs, `.aiops/0050-…/` only. `make check`: lint and typecheck pass; 1591 tests, 18 failures, exactly the logged environmental set (`PackageBuild` 13, `SmokeScript` 5); `make build` exit 0; `sdlc validate 0050` clean. No CI run yet (no PR) |
 
 ## Security
 No exploit path today (documents only). For the follow-ups that copy the ADR:
-- [MEDIUM] `docs/adr/0010-unified-distribution-model.md:205`, `:207`, `:209`, `:141-145`, `:325-332`: the agent's `sdlc bind claude`, `unbind claude`, `upgrade` and `repair` of the user-level hooks and launcher aren't stated as human-only. An agent's `unbind claude` would turn the guards off in every repo, and a `bind` run from an engine copy it wrote (`/tmp/e`) would record that engine (Contract 1 step 1, `sys.executable`). → In flags 9 and 11 and the guarantees table's human-only row (F5): user-level writes, removals and re-pointing are human-only (CLI refusal under the agent markers, G-GATE-07); run by the agent, `bind claude` writes only per-repo projections; step 1 records an engine only outside every project root and outside world-writable directories.
-- [MEDIUM] `:154-157`, `:289-294`: Contract 1 protects `sys.prefix` but not the base interpreter of a venv or uv tool (uv-managed Python, pyenv: user-writable, outside `toolchain-paths`); an edited stdlib module would run in every hook and in `sdlc approve`. → Add `sys.base_prefix`, `sys.base_exec_prefix`, `sys.exec_prefix` and the real `sys.executable` directory to the protected roots; F2 adds `*/.local/share/uv/*`, `*/.pyenv/versions/*` to `defaults/toolchain-paths`.
-- [LOW] `:278`, `:208-209`, `:321-324`: G-TOOL-01 "kept" for the human's terminal `sdlc` holds only when it is the bound engine; `uvx` does cache an environment (`~/.cache/uv/`). → Name the residual in the cell and flag 8; fix the uvx cells; F3's `doctor`/`approve` warn when the running engine isn't the recorded one (code-reviewer finding 5 concurs).
+- [MEDIUM] ADR `:169-175`, `:314-321`, `:349-355`, `:303`: Contract 1 protects only the engine that runs the call. With Claude Code bound to a pip-venv or pipx engine (`~/.venvs/…`, `~/.local/share/pipx/…`) and Codex bound to another, a Codex agent can write into the Claude engine; the user-level hooks and the approval phrase then run it in every repo. At v0.7.4 the Claude engine sits in `*/.claude/plugins/*`, refused under every harness, so this is a regression in the target. → Protect every engine location recorded on the machine (one user-level record under a toolchain path, within the one-read budget), or let `bind` record only engines under a static toolchain glob (add `*/.local/share/pipx/*` and a documented venv location) and refuse others; state the cross-harness case in flag 8 and the G-TOOL-01 row.
+- [LOW] ADR `:362-367`, `:305`: "human-only" `bind`/`unbind claude` doesn't hold under Codex (no marker; no hooks outside bound repos), so a Codex agent can `sdlc unbind claude` or `bind claude` from an engine copy under `~`. Same class as today's direct `~/.claude` writes. → Name the residual in flag 9 and the human-only row; F5 must not treat `bind`'s location check as the protection.
+- [LOW] ADR `:184-190`: how a legacy launcher is recognised is undefined; "no version argument = legacy" would let a tampered launcher downgrade every minor mismatch to a warning. → Legacy = no version argument **and** bytes equal to a released pre-F3 template hash shipped with the engine (not the per-repo ledger: user-level launchers have none); anything else with no version is `G-VER-01`.
+- [LOW] ADR `:207`, `:216-217`, `:330-333`: the CI pin's hash is trusted on first use when `sdlc upgrade` writes it. → F4 states the hash's source and check (the release's Trusted Publishing attestation or the GitHub release asset) and shows version and source in the pin pull request.
 
 ## Plan conformance
-S1-S8 done, one commit each in plan order, each touching only its listed file and the plan's ticks; S5-S7 sections placed as planned. Both deviations logged. No out-of-scope file. [MINOR] `plan.md` Deviation log's Commit column says "S1", "S8" rather than shas (`fceb0cd`, `159a223`).
+S1-S8 match the plan, one commit each, each touching only its listed file; `2a0b082` touches only allowed files; the three Contract divergences are logged with `2a0b082`, and the Commit column now holds shas.
+- [MAJOR] `plan.md` Deviation log: two divergences from the approved spec and plan in `2a0b082` aren't logged (code reviewer MAJOR; verifier LOW): (a) root `templates/` moved from "removed" (spec Target model, plan S2 item 1) to "Generated, then removed (1.0)", and `marketplace.json`/`icon.png` made "hand-edited until 1.0" where the spec says `.claude-plugin/` is generated; (b) the plan's S1 proof requires `- Amends (proposed):`, now `- Supersedes in part (proposed, …)`. → Add rows for both, commit `2a0b082`.
 
 ## Test-first evidence
-- S1-S4 (`fceb0cd`, `f2dd93a`, `852afd3`, `f4d3116`): ✅ `Red:`/`Green:` lines in each commit body.
-- S5-S7 (`2ffeedc`, `03ea43c`, `b16ea92`): ⚠️ no `Red:` line in the commits; the red is reconstructible from history (the `grep -c` checks return 0 before each commit) and was run in session, but isn't recorded.
-- S8 (`159a223`): ⚠️ no proof output in the commit body; the reviewers' own runs confirm it.
-- The proofs are scratchpad checks and `grep` lines (no test file may change), so nothing in the repo guards the gap and follow-up numbers against drift.
+- S1-S4 (`fceb0cd`, `f2dd93a`, `852afd3`, `f4d3116`): ✅ `Red:`/`Green:` lines.
+- S5-S7 (`2ffeedc`, `03ea43c`, `b16ea92`): ⚠️ no `Red:` line recorded; reconstructible from history.
+- S8 (`159a223`): ⚠️ no proof output in the body.
+- Round-1 fix (`2a0b082`): ✅ `Red:` and `Green:` counts per item, the cross-check, 525 doc-reading tests OK.
+- Proofs remain scratchpad checks (R-14 allows no test change), so nothing in the repo guards the numbers against drift.
 
 ## Fixes requested
-1. [MAJOR] ADR `:105-106`: root `templates/` is read by the plugin's skills and agents through `${CLAUDE_PLUGIN_ROOT}/templates/…` (`skills/adr/SKILL.md:12`, `skills/review/SKILL.md:20`, `skills/retro/SKILL.md:14`, `agents/release-manager.md`); move it to "Generated, then removed (1.0)", or have F1 point the claude-code mapping's assets at `resources/templates/`; carry it into F1's roadmap scope.
-2. [MAJOR] ADR `:167` vs `:383`: state that a pre-F3 launcher with no version argument warns with the `sdlc repair` notice until 1.0, and only an unreadable version from an F3-or-later integration counts as minor; mirror it in `docs/install.md`.
-3. The two security MEDIUMs and the LOW above.
-4. [MINOR] ADR `:109-113`: `marketplace.json` and `icon.png` have no source in `resources/`; name it or keep them hand-edited until 1.0.
-5. [MINOR] ADR `:139` vs `:146`: say whose environment counts, and whether `ZOUJ_SDLC_LIB` still outranks the recorded location.
-6. [MINOR] ADR `:186-188`: the install line needs `-r <pin file>`.
-7. [MINOR] ADR `:48`, `:73`: cite `adapters/claude_code.py:32-34`, not `:34-36`; `cli.py:531-536` should be `:531-537`.
-8. [MINOR] ADR `:419-424`: gaps 11 and 12 cite no evidence in the intent's Problem; cite the spec's decisions or ADR 0003/0004, and say so.
-9. [MINOR] ADR `:6`: "Amends (proposed)" is a new term; precedent is "Supersedes in part:" (ADR 0006 → 0003).
-10. [MINOR] ADR `:88`: rewrap the 162-character line; Deviation log commit shas; `Red:`/`Green:` lines in the fix commits.
-
-Fixes 2, 5 and 6 change text copied from the approved spec (Contract 2's rule, Contract 1's input, Contract 3's install line): whether the spec is amended first is the human's decision.
+1. [MAJOR] ADR `:181-190`, `docs/install.md`, roadmap F3: one rule for everything bound before F3, launcher and projections alike (warn through 0.x, minor from 1.0), with the legacy launcher recognised by a released template hash shipped with the engine (security LOW).
+2. [MAJOR] ADR `:363-367` (flag 9), `:229`, `:305`: say which layer refuses what. G-GATE-07 matches text and can't tell user-level from per-repo work; either the CLI refuses the user-level part under the agent markers and G-GATE-07 refuses only `unbind claude` and an explicit user-level flag, or G-GATE-07 refuses every `bind claude` and the "run by the agent" clauses go. Keep the agent's per-repo `upgrade`/`repair`. Name the Codex no-marker residual (security LOW).
+3. [MAJOR] ADR `:207`, `:216` (Contract 3): an installed engine can't know its own wheel's hash. State the source (a hash list the release publishes, a PyPI lookup in the human's terminal as a stated network call, or the human pasting it), what `init` writes without one, and how the hash is checked (security LOW).
+4. [MAJOR] Deviation log: the two unlogged divergences above.
+5. [MEDIUM] the second bound engine (security finding above), in Contract 1, flag 8, the G-TOOL-01 row and F2's scope.
+6. [MINOR] ADR `:211`: `python -I -m sdlc_engine.cli` runs nothing today (no `__main__`); say F4 adds it or uses the console script, and that the job fails unless the audit ran.
+7. [MINOR] ADR `:188-190` vs `:176`: the legacy check's reads exceed "no I/O beyond what the hook reads" and Cost; budget them or use the shipped hash list.
+8. [MINOR] "interpreter prefix" singular at ADR `:276`, `:303`, `:370`, `docs/architecture.md:183`, `:209` → "the interpreter's prefixes (Contract 1)".
+9. [MINOR] ADR `:43-50`, `:435-437`, `:107-108`: the lookup inventory misses `secret_scan.py:29`, `stacks.py:28`, `audit.py:176`, `rules.py:11-12`, `lifecycle.py:138`, `:499`, and the tooling reading the root copies (`Makefile:19`, `scripts/scaffold-history.py:68`, `.github/CODEOWNERS:4`, tests): list them for F1 or say "at run time".
+10. [MINOR] ADR `:58`: `sdlc --version` reads `plugin.json` through the plugin-root lookup, not the packaged copy only.
+11. [MINOR] carry F3's `sdlc approve` warning and F2's location refusal and `toolchain-paths` entries into the ADR's follow-up list and the roadmap.
+12. [MINOR] `docs/architecture.md` `:184-186`: mention the legacy-launcher warning and that the user-level binding is human-only.
 
 ## Score
 | Dimension | Weight | Score | Notes |
 |---|---|---|---|
-| Spec conformance | 40 | 31 | AC-1 and AC-3 partial (fixes 1, 2, 4) |
-| Security | 25 | 20 | two MEDIUM and one LOW omissions in the target model (security reviewer; code reviewer proposed 23) |
-| Test quality & test-first | 20 | 14 | S5-S8 lack recorded red runs; proofs are scratchpad checks |
-| Plan conformance | 10 | 9 | Deviation log commit column |
-| Maintainability | 5 | 4 | one overlong line; tables repeated across the ADR and three docs |
-| **Total** | 100 | 78 | PASS needs ≥ 80, no BLOCKER, every AC met |
+| Spec conformance | 40 | 33 | AC-3 partial (fix 1); contradictions F3, F4 and F5 would copy (fixes 2, 3, 7) |
+| Security | 25 | 21 | one MEDIUM, three LOW in the target model |
+| Test quality & test-first | 20 | 15 | S5-S8 lack recorded red; the fix commit's evidence is good |
+| Plan conformance | 10 | 7 | two unlogged divergences |
+| Maintainability | 5 | 4 | singular "prefix" drift; tables repeated across four files |
+| **Total** | 100 | 80 | PASS needs ≥ 80, no BLOCKER, every AC met: AC-3 partial and MAJOR findings, so CHANGES_REQUESTED |
