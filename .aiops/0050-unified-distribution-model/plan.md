@@ -252,7 +252,7 @@ line numbers have drifted, see Risks):
   - Then: `make check`; `grep -n '\bstrict\b\|no implementation\|zouj-ai-sdlc[^=]*$'` on the new section → no hit.
   - Covers: AC-3, AC-5
 
-- [ ] **S7**: List the follow-up intents F1 to F6 in `docs/roadmap.md`, each with a title, a scope, an order and its
+- [x] **S7**: List the follow-up intents F1 to F6 in `docs/roadmap.md`, each with a title, a scope, an order and its
   gaps
   - Files: `docs/roadmap.md` (modify)
   - Test first: the S4 cross-check with the roadmap argument → fails (no F1 to F6 in the roadmap).

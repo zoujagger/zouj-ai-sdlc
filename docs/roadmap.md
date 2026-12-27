@@ -108,6 +108,34 @@ then**; most of those gaps are closed (see the table above).
   `.aiops/logs/audit.jsonl`, with no change to what is decided. Still to come: a lightweight read-only way to inspect
   it (a proposed `audit` subcommand, or a `--json` flag on `status`).
 
+### Unified distribution (ADR 0010)
+[ADR 0010](adr/0010-unified-distribution-model.md) (`Proposed`) decides one distribution model for every harness:
+option (c), the Claude Code marketplace plugin retired in favour of `sdlc bind claude`, deprecated through 0.x and
+removed at 1.0. These follow-ups implement it, in order; none of them is a Draft intent yet, and each gets its own
+intent, spec and plan. The gap numbers are the ADR's.
+1. **F1 One source for the engine's assets and version.** `lib/sdlc_engine/resources/` and `pyproject.toml` become
+   the only hand-edited sources; the root copies are removed, moved (`canonical/`) or generated per file group; the
+   `CLAUDE_PLUGIN_ROOT` asset lookup ends; both `plugin.json` files are generated. Gaps 2, 3 and 5.
+2. **F2 One engine resolution contract.** Contract 1 for every launcher and hook: the recorded interpreter and engine
+   directory, the refusals, the per-call protection as a `ToolCall` field, the `python3`-on-`PATH` fallback
+   deprecated. Specced at `medium` risk or higher. Gaps 1 and 6.
+3. **F3 Version compatibility check.** Contract 2: the recorded integration versions, `G-VER-01` registered in
+   `defaults/rules`, `sdlc doctor` listing every engine it finds. Gap 4.
+4. **F4 The CI audit from the pinned package.** Contract 3: `.aiops/config/engine-pin` read from the base branch, the
+   scaffold workflows on GitHub and GitLab, `init` and `upgrade` writing the pin, the `ZOUJ_SDLC_REF` deprecation.
+   Specced at `medium` risk or higher. Gap 7.
+5. **F5 `sdlc bind claude` as the Claude Code integration.** The user-level hooks in `~/.claude/settings.json` and
+   their launcher, the setup command's new name (proposed `/sdlc-setup <profile>`), the projection of the hand-kept
+   Claude skills, the `make dev` route, the plugin's deprecation notice; README, CLAUDE.md and the hand-kept Claude
+   skills updated where they present the plugin as the Claude route; ADR 0010 moved from `Proposed` to `Accepted`.
+   Specced at `medium` risk or higher. Gaps 8, 9 and 12.
+6. **F6 Remove the deprecated routes (1.0).** The marketplace plugin and its generated tree, the `ZOUJ_SDLC_REF`
+   workflows, the old launchers, the `python3`-on-`PATH` fallback and the compatibility lookups, after their notices
+   have shipped through 0.x. Gaps 1, 3, 7 and 8.
+
+Gaps 10 (Gemini CLI, until it has an adapter) and 11 (`make dev`) are accepted, and so is gap 9 where only the
+harness can do the step (Codex's `/hooks` review, OpenCode's log check).
+
 ### 0.8.0 — Next minor
 - **Remove the deprecated hook aliases** (`pre-edit`, `pre-bash`, `prompt`, `session-start`, `post-edit`) and the
   retired `legacy-approvals` notice, as announced in 0.7.0.
@@ -117,13 +145,14 @@ then**; most of those gaps are closed (see the table above).
   artifact validates, still as single-file approval commits. Who decides, and what CI audits, don't change.
 - **A shorter identity.** A short alias plugin id or command namespace (for example `/sdlc:intent`) and a naming note
   listing the repo, plugin id and package name; fuller marketplace metadata (version, category `workflow`, tags,
-  homepage) and an icon.
+  homepage) and an icon. Under ADR 0010 the Claude Code skills are projected as `/sdlc-<id>`, so F5 decides whether
+  the plugin alias is still worth doing.
 - **SDLC metrics and observability**, if needed: built on the audit log (gate lead times, blocks by rule id).
 
 ### Demand-driven / 1.0
 - **More harnesses, only on real user demand.** Gemini CLI has guidance and skills only today; a native adapter
   needs its own `HarnessAdapter` that maps its events to the same `ToolCall` model and declares its real enforcement
-  mode. Give each harness one guided path and never stack install methods.
+  mode, and follows ADR 0010's Contracts 1 and 2. Give each harness one guided path and never stack install methods.
 
 <details>
 <summary>Carried over from earlier phases, not yet scheduled</summary>
