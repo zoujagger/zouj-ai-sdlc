@@ -350,7 +350,6 @@ def _tool(data):
     key = name.replace(".", "_")
     inp, cwd = data["input"], data["cwd"]
     root = codex._root(cwd)
-    codex._protect_engine(root)
     cls = TOOL_CLASSES.get(key)
     if cls == A:
         return

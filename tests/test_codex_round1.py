@@ -231,8 +231,8 @@ class EngineFiles(RepoCase):
     def test_r1_9_outside_the_project(self):
         engine = self.site / "sdlc_engine" / "adapters" / "codex.py"
         first = engine.read_text().splitlines()[0]
-        # 0052 S4: the patch probes are Writes judged by the core's `engine` root (G-TOOL-01) before the PATH join's
-        # G-TOOL-04; S5: the shell probe is judged by the gate guard's `engine` root (G-TOOL-02) before it too
+        # 0052: the patch probes are Writes judged by the core's `engine` root (G-TOOL-01, S4), the shell probe by the
+        # gate guard's (G-TOOL-02, S5); S7 removed `_protect_engine`'s PATH join (and its G-TOOL-04), which they replace
         for data, rule in (
             ({"tool_name": "apply_patch", "tool_input": {"command": patch(update(str(engine), "@@", f"-{first}",
                                                                                '+"""mine"""'))}}, "G-TOOL-01"),

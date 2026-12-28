@@ -647,5 +647,56 @@ class SessionRoot(RepoCase):
                 self.assertEqual(r.returncode, 0, r.stderr)
 
 
+class NoPathJoin(unittest.TestCase):
+    """S7 (contract 8): `_protect_engine` is gone. The `engine` root covers the Codex and OpenCode routes, so neither
+    adapter joins the engine's directory to PATH: the PATH the guards judge with is the call's own, byte-equal."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        env = mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        self.project = Path(os.path.realpath(self._tmp.name)) / "project"
+        (self.project / "src").mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", str(self.project)], check=True)
+        os.environ["PATH"] = "/usr/bin:/bin"
+
+    def seen(self, module, names, call):
+        """The PATH each judging function of `module` named in `names` sees, the judgments themselves stubbed."""
+        seen = []
+        patches = [mock.patch.object(module, n, side_effect=lambda *a, **k: seen.append(os.environ.get("PATH")))
+                   for n in names]  # fmt: skip
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        call()
+        for p in patches:
+            p.stop()
+        return seen
+
+    def test_path_unchanged(self):
+        from sdlc_engine.adapters import codex, opencode
+
+        cwd = str(self.project)
+        before = os.environ["PATH"]
+        calls = (
+            ("codex shell", codex, ("_judge_shell", "_judge_patch"), lambda: codex._pre_tool_use(
+                {"hook_event_name": "PreToolUse", "cwd": cwd, "tool_name": "shell",
+                 "tool_input": {"command": ["ls"]}})),
+            ("codex apply_patch", codex, ("_judge_patch",), lambda: codex._pre_tool_use(
+                {"hook_event_name": "PreToolUse", "cwd": cwd, "tool_name": "apply_patch",
+                 "tool_input": {"command": patch(add("src/new.py", "x"))}})),
+            ("opencode write", codex, ("_judge_write",), lambda: opencode._tool(
+                {"tool": "write", "input": {"filePath": "src/app.py", "content": "x\n"}, "cwd": cwd})),
+        )
+        for name, module, names, call in calls:
+            with self.subTest(call=name):
+                seen = self.seen(module, names, call)
+                self.assertTrue(seen, name)  # the judgment was reached
+                self.assertEqual(seen, [before] * len(seen))
+                self.assertEqual(os.environ["PATH"], before)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -295,19 +295,6 @@ def _nested_repository_refusal(command, cwd, root):
     return None
 
 
-def _protect_engine(root):
-    """Writes to the engine the hooks run, and to the import directory it lives in, are what runs at the next
-    approval (round 1, R1-9): when that directory isn't project code, it joins PATH for this call, so the guards'
-    toolchain rule (G-TOOL-04) covers it as it covers a user-writable PATH directory."""
-    lib = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
-    real_root = os.path.realpath(root)
-    if lib == real_root or lib.startswith(real_root + os.sep):
-        return
-    path = os.environ.get("PATH", "")
-    if lib not in path.split(os.pathsep):
-        os.environ["PATH"] = lib + (os.pathsep + path if path else "")
-
-
 def _env(root, cwd):
     """The environment Claude Code's hooks read, for the Codex session: the project root as CLAUDE_PROJECT_DIR, the
     call's directory as PWD."""
@@ -552,7 +539,6 @@ def _pre_tool_use(data):
     if tool in SHELL_TOOLS:
         command, cwd = _shell_call(data)
         root = _root(data["cwd"])
-        _protect_engine(root)
         why = _worktree_refusal(command)
         if why:
             raise Blocked(_refused(
@@ -579,7 +565,6 @@ def _pre_tool_use(data):
     if tool in PATCH_TOOLS:
         text = _patch_text(data)
         root = _root(data["cwd"])
-        _protect_engine(root)
         _judge_patch(text, data["cwd"], root)
         return
     if tool.startswith("mcp__"):  # Claude Code's `mcp__.*deploy.*` matcher runs guard-deploy; its rule allows the rest
