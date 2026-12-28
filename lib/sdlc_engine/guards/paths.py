@@ -8,10 +8,11 @@ import re
 from fnmatch import fnmatchcase
 from pathlib import Path
 
-from .. import secret_scan
+from .. import engine_roots, secret_scan
 from ..core import errors
-from ..machine import PLUGIN_ROOT, glob_hit, globs
+from ..machine import PLUGIN_ROOT, glob_hit, globs, project_root
 from .bounds import PATH_BYTES, PATH_LIMIT, _deadline, BRACE_LIMIT, FIND_TESTS, FIND_TESTS_LIMIT, _PATH_DIRS
+from .bounds import _ENGINE_ROOTS
 
 
 GUARDED_RE = re.compile(r"^\.aiops/(config(/|\.json$)|(state|logs)(/|$)|install-state\.json$)")
@@ -59,9 +60,25 @@ PLUGIN_DIR_RE = re.compile(r"CLAUDE_PLUGIN_ROOT|\.claude/plugins/")
 UNREADABLE_PATH_RE = re.compile(r"CLAUDE_PLUGIN_ROOT|\.claude/plugins/|[$`*?\[{]")  # the plugin's, or unreadable
 
 
-def _holds_toolchain(p, root=None):
-    """True if the directory p is the home directory, or holds a toolchain, secret or plugin directory: a copy or an
-    extraction into it can overwrite what runs when the human approves."""
+def _session_root(cwd):
+    """The session's project root (0052 S6, spec flag 1): `CLAUDE_PROJECT_DIR` when set, else the git top level of
+    `cwd`. What counts as project code keys on it, so a `cd` into an engine checkout outside the session doesn't make
+    that engine project code. Once per call and directory (the per-call cache of `_writable_path_dirs`)."""
+    session = os.environ.get("CLAUDE_PROJECT_DIR") or ""
+    cache = _PATH_DIRS.get()
+    key = ("session-root", session, str(cwd))  # a tuple: never one of the cache's PATH strings
+    if cache is not None and key in cache:
+        return cache[key]
+    out = _resolved(session) if session else project_root(cwd)
+    if cache is not None:
+        cache[key] = out
+    return out
+
+
+def _holds_toolchain(p, root=None, session=None):
+    """True if the directory p is the home directory, or holds a toolchain, secret, plugin or engine directory (each
+    engine root of the call that isn't project code, 0052 S6: not the session root `session`, else `root`, nor inside
+    it): a copy or an extraction into it can overwrite what runs when the human approves."""
     real = _realpath(str(p))
     home = _realpath(str(Path.home()))
     inside = [os.path.join(home, d) for d in (".ssh", ".config", ".claude", ".aws", "bin", ".local/bin", ".gnupg")]
@@ -69,6 +86,14 @@ def _holds_toolchain(p, root=None):
     inside += [_realpath(str(PLUGIN_ROOT))] + [  # an activated in-repo venv isn't the human's toolchain
         d for d in _writable_path_dirs() if not (real_root and (d == real_root or d.startswith(real_root + "/")))
     ]
+    project = _realpath(str(session)) if session is not None else real_root
+    roots = _ENGINE_ROOTS.get()
+    if roots is None:  # outside a call: computed here, as `_in_engine` does
+        roots = engine_roots.roots(str(Path.home()))
+    for _kind, r in roots:
+        r = _realpath(str(r))
+        if not (project and (r == project or r.startswith(project.rstrip("/") + "/"))):
+            inside.append(r)
     under = real.rstrip("/") + "/"  # the root directory holds everything (0026 S23)
     return real == home or home.startswith(under) or any(c == real or c.startswith(under) for c in inside)
 

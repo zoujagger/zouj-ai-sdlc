@@ -96,6 +96,7 @@ from .paths import (
     DIR_CMD_RE,
     PLUGIN_DIR_RE,
     UNREADABLE_PATH_RE,
+    _session_root,
     _holds_toolchain,
     TARGET_DIR_CLUSTERS,
     TARGET_DIR_CLUSTER_RE,

@@ -559,5 +559,93 @@ class GateGuard(RepoCase):
         self.assertEqual(self.roots_mock.call_count, 1)
 
 
+def _repo(path, lock=False):
+    """A git repo at `path` with `.aiops/` (lock_when_idle off, so the lock never decides) and `lib/`."""
+    (path / "lib").mkdir(parents=True, exist_ok=True)
+    subprocess.run(["git", "init", "-q", "-b", "main", str(path)], check=True)
+    (path / ".aiops").mkdir(exist_ok=True)
+    (path / ".aiops" / "config.json").write_text(json.dumps({"profile": "solo", "lock_when_idle": lock}) + "\n")
+    return path
+
+
+class SessionRoot(RepoCase):
+    """S6 (flag 1): the gate guard's project-code exemption keys on the session root (`CLAUDE_PROJECT_DIR`, else the
+    cwd's repo), so a `cd` into an engine checkout outside the session doesn't make that engine project code."""
+
+    bash, edit, assertBlocked = GateGuard.bash, GateGuard.edit, GateGuard.assertBlocked
+
+    def setUp(self):
+        super().setUp()
+        self._out = tempfile.TemporaryDirectory()
+        self.addCleanup(self._out.cleanup)
+        B = self.out = Path(os.path.realpath(self._out.name))
+        self.home = B / "home"
+        (self.home / "bin").mkdir(parents=True)
+        os.environ["HOME"] = str(self.home)
+        self.checkout = _repo(B / "checkout")
+        (self.checkout / "lib" / "sdlc_engine").mkdir()
+        self.plugin = _repo(B / "plugin")
+        self.roots = (("engine", str(self.checkout / "lib")),)
+        from sdlc_engine import engine_roots
+        from sdlc_engine.guards import commands, paths
+
+        for p in (mock.patch.object(engine_roots, "roots", side_effect=lambda home: self.roots),
+                  mock.patch.object(commands, "PLUGIN_ROOT", self.plugin),
+                  mock.patch.object(paths, "PLUGIN_ROOT", self.plugin)):  # fmt: skip
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_cd_into_engine_checkout_is_not_project_code(self):
+        os.environ["CLAUDE_PROJECT_DIR"] = str(self.root)
+        for where, target, rule2, rule1 in (
+            (self.checkout, "lib/sdlc_engine/a.py", f"writes into {NOUNS['engine']} (", REASONS["engine"][1]),
+            (self.plugin, "lib/x.py", "writes into the installed plugin (", "is inside the installed plugin"),
+        ):
+            with self.subTest(where=where.name):
+                self.assertBlocked(self.bash(f"echo x > {target}", where), "G-TOOL-02", rule2)
+                self.assertBlocked(self.edit(where / target, where), "G-TOOL-01", rule1)
+
+    def test_session_checkout_is_project_code(self):
+        for where, target in ((self.checkout, "lib/sdlc_engine/a.py"), (self.plugin, "lib/x.py")):
+            os.environ["CLAUDE_PROJECT_DIR"] = str(where)
+            with self.subTest(where=where.name):
+                self.assertIsNone(self.bash(f"echo x > {target}", where))
+                self.assertIsNone(self.edit(where / target, where))
+
+    def test_holds_a_root(self):
+        bare = self.out / "bare"
+        bare.mkdir()
+        subprocess.run(["git", "init", "-q", str(bare)], check=True)
+        parent = self.out / "opt" / "tools"
+        (parent / "rec" / "sdlc_engine").mkdir(parents=True)
+        self.roots = (("recorded", str(parent / "rec")), ("interpreter", str(bare / ".venv")))
+        (bare / ".venv" / "lib").mkdir(parents=True)
+        (bare / "a.tar").write_bytes(b"")
+        for cmd in (f"cp -r src {parent}/", f"tar -xf a.tar -C {parent}"):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(self.bash(cmd, bare), "G-TOOL-04", "is part of what runs when the human approves")
+        for cmd in (f"cp -r src {bare}/", f"tar -xf a.tar -C {bare}"):  # the parent of project code: not for that
+            with self.subTest(cmd=cmd):
+                msg = self.bash(cmd, bare)
+                self.assertTrue(msg is None or "G-TOOL-04" not in msg, msg)
+
+    def test_codex_session_root_from_payload(self):
+        """The residual flag 1 names: Codex has no `CLAUDE_PROJECT_DIR`, so its session root is the payload's `cwd`'s
+        repo, as today. The adapter runs from the checkout's own engine copy, so that copy is the `engine` root."""
+        shutil.copytree(ROOT / "lib" / "sdlc_engine", self.checkout / "lib" / "sdlc_engine", ignore=IGNORE,
+                        dirs_exist_ok=True)  # fmt: skip
+        env = {"PATH": "/usr/bin:/bin", "HOME": str(self.home), "LANG": "C.UTF-8", "SDLC_AUDIT_LOG": "off",
+               "GIT_CONFIG_GLOBAL": str(self.gitconfig), "GIT_CONFIG_NOSYSTEM": "1"}  # fmt: skip
+        target = str(self.checkout / "lib" / "sdlc_engine" / "zz_0052_probe.py")
+        for tool, inp in (("shell", {"command": ["bash", "-lc", "echo x > lib/sdlc_engine/zz_0052_probe.py"]}),
+                          ("apply_patch", {"command": patch(add(target, "x"))})):  # fmt: skip
+            data = {"hook_event_name": "PreToolUse", "cwd": str(self.checkout), "tool_name": tool, "tool_input": inp}
+            with self.subTest(tool=tool):
+                r = subprocess.run([sys.executable, "-I", "-c", RUN.format(mod="codex"), str(self.checkout / "lib"),
+                                    "pre-tool-use"], input=json.dumps(data), capture_output=True, text=True, env=env,
+                                   cwd=self.checkout, timeout=60)  # fmt: skip
+                self.assertEqual(r.returncode, 0, r.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

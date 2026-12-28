@@ -35,6 +35,7 @@ from .paths import (
     _resolved,
     _rel,
     _holds_toolchain,
+    _session_root,
     _target_directory,
     _code_paths,
     GLOB_CHARS,
@@ -865,11 +866,12 @@ def _in_engine(target, cwd, root, roots=None):
     """(kind, root) for a write into the installed plugin (kind 'plugin'; not when the project *is* the plugin
     checkout) or into one of the call's engine roots (0052 spec contract 4: 'engine', 'interpreter', 'recorded'),
     else None. A root equal to the project root or inside it is project code; one that holds the project doesn't
-    judge the project's own files (contract 3). The roots are `roots`, else the call's (`_ENGINE_ROOTS`), else
-    computed here (a caller outside a call)."""
+    judge the project's own files (contract 3). The project is the session root (`_session_root(cwd)`, 0052 S6,
+    flag 1), not the cwd's repo `root`: a `cd` into an engine checkout doesn't make it project code. The roots are
+    `roots`, else the call's (`_ENGINE_ROOTS`), else computed here (a caller outside a call)."""
     p = Path(target).expanduser()
     p = _resolved((Path(cwd) / p) if not p.is_absolute() else p)
-    root_r, plugin_r = _resolved(root), _resolved(PLUGIN_ROOT)
+    root_r, plugin_r = _resolved(_session_root(cwd)), _resolved(PLUGIN_ROOT)
     if plugin_r != root_r and _within(p, plugin_r):
         return "plugin", str(plugin_r)
     if roots is None:
@@ -943,7 +945,7 @@ def _write_safety_problem(t, words, cwd, root, gates):
             ),
             rel,
         )
-    if _toolchain_path(p, root) or _holds_toolchain(p, root):
+    if _toolchain_path(p, root) or _holds_toolchain(p, root, _session_root(cwd)):
         return (
             _block(
                 "G-TOOL-04",

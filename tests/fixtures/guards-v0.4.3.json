@@ -259,6 +259,7 @@
   "_secret_template",
   "_sed_inplace",
   "_segment_write",
+  "_session_root",
   "_short",
   "_short_flags",
   "_shown_root",
@@ -942,14 +943,28 @@
   },
   {
    "names": [
+    "_session_root"
+   ],
+   "sha256": "aefa527f84f42dfda28de579df6823515fc6df27a884241ccfcd09500dfc513b",
+   "uses": [
+    "_PATH_DIRS",
+    "_resolved",
+    "os",
+    "project_root"
+   ]
+  },
+  {
+   "names": [
     "_holds_toolchain"
    ],
-   "sha256": "e6a1640c9b4323ab7b955e7b04b45620d5a87f0530453c4298edd86c06836c9f",
+   "sha256": "5bce7d4c0a91af357a081299003bdaa8c3232a76dbd0092254177353fe94d337",
    "uses": [
     "PLUGIN_ROOT",
     "Path",
+    "_ENGINE_ROOTS",
     "_realpath",
     "_writable_path_dirs",
+    "engine_roots",
     "os"
    ]
   },
@@ -2352,12 +2367,13 @@
    "names": [
     "_in_engine"
    ],
-   "sha256": "a528e1cfdb9278559aaa13912b09ff363b0e87bffe42376fc50761f4674b8c7b",
+   "sha256": "0ae242eeb49ad06071e1aca8bde3d249018aee97ef48ee20507b81d673f098a1",
    "uses": [
     "PLUGIN_ROOT",
     "Path",
     "_ENGINE_ROOTS",
     "_resolved",
+    "_session_root",
     "_within",
     "engine_roots"
    ]
@@ -2406,7 +2422,7 @@
    "names": [
     "_write_safety_problem"
    ],
-   "sha256": "815cb01bd96a078d9e076dbd36c992c1a4faa651566d62a1a2d43893e4f0ddd4",
+   "sha256": "352ba600432bd8d18f5ba2ceff59011bc0b9c9fd1213d2ff60ca16722576a61b",
    "uses": [
     "Path",
     "_block",
@@ -2415,6 +2431,7 @@
     "_in_engine",
     "_rel",
     "_secret_template",
+    "_session_root",
     "_toolchain_path",
     "glob_hit_ci",
     "globs"

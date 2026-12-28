@@ -201,6 +201,7 @@
  "_graphql_path": "human_only",
  "_head_target": "git_ops",
  "_hits_main_ref": "git_ops",
+ "_session_root": "paths",
  "_holds_toolchain": "paths",
  "_human_only": "human_only",
  "_in_git_dir": "git_ops",
