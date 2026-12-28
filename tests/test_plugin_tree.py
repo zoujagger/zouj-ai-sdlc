@@ -570,5 +570,44 @@ class NoRootCopies(unittest.TestCase):
         self.assertEqual([d for d in REMOVED_ROOT_DIRS if not (package / d).is_dir()], [])
 
 
+class Ownership(unittest.TestCase):
+    """S10 (AC-5, R-11): CODEOWNERS names only paths that exist, and the protection lists moved unchanged."""
+
+    CODEOWNERS = ROOT / ".github" / "CODEOWNERS"
+    LISTS = ("protected-paths", "toolchain-paths")
+
+    def test_codeowners_paths_exist(self):
+        # A line under .aiops/ or .github/ may name a path a repo adds later (.aiops/config/): that is protection
+        # waiting for the file, so only the plugin tree and lib/ must exist, and no line names a removed root copy.
+        missing = []
+        lines = self.CODEOWNERS.read_text(encoding="utf-8").splitlines()
+        for n, line in enumerate(lines, 1):
+            words = line.split("#", 1)[0].split()
+            if not words or words[0] == "*":
+                continue
+            rel = words[0].strip("/")
+            top = rel.split("/", 1)[0]
+            if top in REMOVED_ROOT_DIRS:
+                missing.append(f".github/CODEOWNERS:{n}: {words[0]} was removed (0051 S9)")
+            elif (top in TREE or top == "lib") and not (ROOT / rel).exists():
+                missing.append(f".github/CODEOWNERS:{n}: {words[0]} doesn't exist")
+        self.assertEqual(missing, [], "remove or repoint each line (the human's file)")
+        owned = {line.split()[0] for line in lines if line.split()}
+        self.assertTrue({"/lib/sdlc_engine/resources/", *(f"/{d}/" for d in TREE)} <= owned, owned)
+
+    def test_protection_lists_unchanged(self):
+        def show(ref, rel):
+            out = subprocess.run(["git", "-C", str(ROOT), "show", f"{ref}:{rel}"], capture_output=True)
+            return out.stdout if out.returncode == 0 else None
+
+        ref = next((r for r in ("main", "origin/main") if show(r, "pyproject.toml") is not None), None)
+        if ref is None:
+            self.skipTest("not a git checkout with main")
+        for name in self.LISTS:
+            rel = f"lib/sdlc_engine/resources/defaults/{name}"
+            with self.subTest(name=name):
+                self.assertEqual((ROOT / rel).read_bytes(), show(ref, rel), f"{rel} differs from {ref}'s copy")
+
+
 if __name__ == "__main__":
     unittest.main()
