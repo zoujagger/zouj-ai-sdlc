@@ -297,6 +297,7 @@ class Docs0052(unittest.TestCase):
             "RepoCase",                      # Risks: the suite reads the real home's record
             "python3`-on-`PATH` fallback",   # until F2b
             "lexically",                     # S10: the in-project test reads paths as written
+            "python3 - <<'EOF'",             # review round 1, F-4: an interpreter given a heredoc
         ):
             with self.subTest(residual=residual):
                 self.assertIn(residual, entry)

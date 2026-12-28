@@ -1036,6 +1036,12 @@ below hold every form, example and residual.
     in-project copy of `bin/sdlc` under another name, run as `bin/x approve`, isn't matched by `ENGINE_RES[0]`; the
     CLI refuses it on the markers under Claude Code and OpenCode, and under Codex it is the "No approval marker"
     route a Write-created script already has (flag 7).
+  - An interpreter given a heredoc (`python3 - <<'EOF'` whose program runs `cp lib/sdlc_engine/… /tmp/…`) is lifted
+    by the narrowing, where `main` refused it: the body is dropped before the narrowing reads the command, and AC-4
+    lifts a heredoc script that edits the project's engine files, which the narrowing can't tell apart from one
+    that copies them out (review round 1, F-4). Interpreter code given by `-c`, `-e` or a here-string that holds
+    whitespace or an operator stays refused (F-3); an interpreter write was never parsed (`python -c` with
+    `shutil.copy` passes on `main` too).
   - `ENGINE_RES[9]` keeps its false positives: an `import sdlc_engine` in a heredoc, a `grep` pattern or a commit
     message is refused, because `approvals.approve()` doesn't read the agent markers (flag 8).
   - `ENGINE_RES[3]` (the dynamic-subcommand pattern) reads `--version;` as an option word and crosses the `;`, so

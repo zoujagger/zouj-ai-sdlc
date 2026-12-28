@@ -266,6 +266,33 @@ class StillRefused(NarrowCase):
                     self.assertIn(COPY_REASON, out)
                     self.assertIn("copy, move or edit engine files only inside this project", out)
 
+    # review round 1, F-4: interpreter code given on the command line (`-c`, `-e`, a here-string) that copies the
+    # engine out is a mention word holding whitespace or an operator (F-3), so it stays refused
+    INTERPRETER_CODE = (
+        f"python3 -c \"import subprocess; subprocess.run(['cp', 'lib/{E}/approvals.py', '/tmp/x'])\"",
+        f"python3 -c \"subprocess.run(['cp','lib/{E}/approvals.py','/tmp/x'])\"",
+        f"perl -e 'system(\"cp lib/{E}/approvals.py /tmp/x\")'",
+        f"ruby -e 'system(\"cp lib/{E}/approvals.py /tmp/x\")'",
+        f"node -e 'require(\"child_process\").execSync(\"cp lib/{E}/approvals.py /tmp/x\")'",
+        f"php -r 'system(\"cp lib/{E}/approvals.py /tmp/x\");'",
+        f"python3 <<< \"import subprocess; subprocess.run(['cp', 'lib/{E}/approvals.py', '/tmp/x'])\"",
+    )
+    # the heredoc form is left open (architecture.md "Left open by 0052"): its body is dropped before the narrowing
+    # reads the command, and AC-4 lifts a heredoc script that edits the project's engine files (Narrowed.LIFTED)
+    INTERPRETER_HEREDOC = f"python3 - <<'EOF'\nimport subprocess\nsubprocess.run(['cp', 'lib/{E}/approvals.py', '/tmp/x'])\nEOF\n"
+
+    def test_interpreter_code(self):
+        for cmd in self.INTERPRETER_CODE:
+            self.assertTrue(set(human_only._engine_hits(plain_of(cmd))) & {7, 8}, cmd)
+            for label, cwd, session in self.repos():
+                with self.subTest(label, cmd=cmd):
+                    self.assertIn(COPY_REASON, self.in_repo(cmd, cwd, session) or "")
+        cmd = self.INTERPRETER_HEREDOC
+        self.assertEqual(human_only._engine_hits(plain_of(cmd)), (7,))
+        for label, cwd, session in self.repos():
+            with self.subTest(label, cmd=cmd):
+                self.assertIsNone(self.in_repo(cmd, cwd, session))  # F-4's residual, documented
+
     def test_outside_any_repo(self):
         """No CLAUDE_PROJECT_DIR and a cwd outside any repo: no project, so nothing is lifted."""
         os.environ.pop("CLAUDE_PROJECT_DIR", None)

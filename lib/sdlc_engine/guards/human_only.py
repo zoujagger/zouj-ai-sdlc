@@ -242,8 +242,10 @@ def _copy_in_project(cmd, plain, cwd, session):
     Stricter than the contract where it can't read a copy's operands: a copy word that isn't its simple command's
     command word (`find -exec cp`, `xargs cp`, `<(cp …)`, `timeout 5 cp`) refuses, and so does a mention word
     holding whitespace or a shell operator: a command string another program runs (`ssh h 'cp …'`, `parallel`,
-    `flock -c`, `script -c`, `watch`; review round 1, F-3). A heredoc body given to another
-    program is text, not a path (the plan's Approach); ENGINE_RES[9] still reads it."""
+    `flock -c`, `script -c`, `watch`; review round 1, F-3), interpreter code given by `-c`, `-e` or a here-string
+    included. A heredoc body is dropped before this reading, so a program given one is judged without it: an
+    interpreter's (`python3 - <<'EOF'`) can still copy the engine out (review round 1, F-4, left open: AC-4 lifts a
+    heredoc script that edits the project's engine files); ENGINE_RES[9] still reads it."""
     if session is None or DIR_CMD_RE.search(plain) or DIR_ELSEWHERE_RE.search(plain) or SHELL_FED_RE.search(plain):
         return False
     s = str(session)
