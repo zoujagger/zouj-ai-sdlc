@@ -1,7 +1,12 @@
 *                   @zoujagger
 /hooks/             @zoujagger
 /lib/               @zoujagger
-/schemas/           @zoujagger
+/lib/sdlc_engine/resources/ @zoujagger   # the one source of the engine's assets (0051)
+/.claude-plugin/    @zoujagger   # generated plugin.json; marketplace.json and icon.png hand-edited
+/bin/               @zoujagger   # generated from lib/sdlc_engine/resources/bin/
+/skills/            @zoujagger   # generated
+/agents/            @zoujagger   # generated
+/templates/         @zoujagger   # generated
 /.aiops/            @zoujagger
 /.aiops/config/     @zoujagger   # signers, legacy approvals, guard lists
 /.aiops/config.json @zoujagger   # signing switch
