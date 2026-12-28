@@ -21,13 +21,16 @@ from pathlib import Path
 from . import artifacts as A
 from . import asset_resources
 
+ASSETS = Path(__file__).resolve().parent / "resources"  # the engine's own assets, the only source read by path (0051)
 _SOURCE_ROOT = Path(__file__).resolve().parents[2]
-_PACKAGE_ROOT = Path(__file__).resolve().parent / "resources"
+# The protection identity (the running plugin's tree, G-TOOL-01, G-GATE-07) and the command hints: never an asset path.
+# A source checkout is marked by its plugin manifest (0051 S4); a wheel protects its own resources/.
+_MARKER = _SOURCE_ROOT / ".claude-plugin" / "plugin.json"  # a regular file, never a link (0051 review round 1)
 PLUGIN_ROOT = Path(os.environ["CLAUDE_PLUGIN_ROOT"]) if os.environ.get("CLAUDE_PLUGIN_ROOT") else (
-    _SOURCE_ROOT if (_SOURCE_ROOT / "defaults").is_dir() else _PACKAGE_ROOT
+    _SOURCE_ROOT if _MARKER.is_file() and not _MARKER.is_symlink() else ASSETS
 )
 KINDS = ("intent", "spec", "plan", "review")
-SCHEMAS = {k: json.loads(asset_resources.read_text(f"schemas/{k}.json", plugin_root=PLUGIN_ROOT)) for k in KINDS}
+SCHEMAS = {k: json.loads(asset_resources.read_text(f"schemas/{k}.json")) for k in KINDS}
 STATE_NAMES = {
     0: "CLOSED",
     1: "BRAINSTORMING",
@@ -95,9 +98,9 @@ def config(root):
 
 
 def globs(root, name):
-    """[(glob, reason)] from the plugin defaults plus the project's .aiops/config/<name>."""
+    """[(glob, reason)] from the package's shipped defaults (0051) plus the project's .aiops/config/<name>."""
     out = []
-    for f in (PLUGIN_ROOT / "defaults" / name, root / ".aiops" / "config" / name):
+    for f in (ASSETS / "defaults" / name, root / ".aiops" / "config" / name):
         if f.is_file():
             for line in f.read_text().splitlines():
                 glob, _, reason = line.strip().partition(" ")

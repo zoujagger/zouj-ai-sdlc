@@ -4,6 +4,7 @@
 - Date: 2026-12-18
 - Deciders: zoujagger (intent 0036 intent and spec gates)
 - Builds on: ADR 0008 (the projection ledger), which 0037–0040 will use to place the rendered files
+- Location amended by: [ADR 0010](0010-unified-distribution-model.md) (F1, intent 0051): the sources live in lib/sdlc_engine/resources/canonical/; the rules here are unchanged.
 
 ## Context
 The plugin's skills (`skills/<name>/SKILL.md`) and agents (`agents/<name>.md`) are written in Claude Code's format,

@@ -101,9 +101,11 @@ class ScaffoldBytecode(SetupCase):
         super().setUp()
         self.plugin = self.root.parent / f"{self.root.name}.plugin"
         self.addCleanup(shutil.rmtree, self.plugin, True)
-        for name in ("bin", "lib", "defaults", "schemas", "templates", "canonical", ".claude-plugin"):
+        for name in ("bin", "lib", "templates", ".claude-plugin"):  # 0051 S8: the assets are under lib/ only
             shutil.copytree(ROOT / name, self.plugin / name, ignore=shutil.ignore_patterns("__pycache__", "*.py[co]"))
-        self.scaffold = self.plugin / "templates" / "scaffold"
+        shutil.copy2(ROOT / "pyproject.toml", self.plugin / "pyproject.toml")  # 0051: the plugin's one version
+        # the scaffold the engine reads (0051 S2: the package's, never the plugin root's templates/)
+        self.scaffold = self.plugin / "lib" / "sdlc_engine" / "resources" / "templates" / "scaffold"
         self.real = sorted(str(p.relative_to(self.scaffold)) for p in self.scaffold.rglob("*") if p.is_file())
 
     def compile_scaffold(self):

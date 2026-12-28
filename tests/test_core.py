@@ -147,7 +147,7 @@ class Lists(unittest.TestCase):
         (self.plugin / "defaults" / "secret-paths").write_text("# comment *a*b*c\n.env dotenv file\n\n  *.pem\tkey file  \n")
 
     def lset(self):
-        return self.lists.ListSet(str(self.plugin), str(self.repo))
+        return self.lists.ListSet(str(self.plugin / "defaults"), str(self.repo))
 
     def project(self, text):
         (self.repo / ".aiops" / "config" / "secret-paths").write_text(text)
@@ -237,7 +237,7 @@ class Lists(unittest.TestCase):
         self.assertIsNone(s.match("test-paths", "Tests/x"))
         self.assertIsNone(s.match("toolchain-paths", "BIN/x"))
         # the deadline still comes before every entry, the folded compile included
-        late = self.lists.ListSet(str(self.plugin), str(self.repo), deadline=0)
+        late = self.lists.ListSet(str(self.plugin / "defaults"), str(self.repo), deadline=0)
         with self.assertRaises(self.lists.errors.ListUnusable):
             late.match("secret-paths", ".ENV")
 
@@ -333,7 +333,7 @@ class Lists(unittest.TestCase):
         self.project("".join(f"nomatch{k} x\n" for k in range(10)))
         clock = iter(range(0, 1000))
         with mock.patch.object(self.lists.time, "monotonic", side_effect=lambda: next(clock)):
-            s = self.lists.ListSet(str(self.plugin), str(self.repo), deadline=5)
+            s = self.lists.ListSet(str(self.plugin / "defaults"), str(self.repo), deadline=5)
             with self.assertRaises(self.lists.errors.ListUnusable):
                 s.match("secret-paths", "src/app.py")
 
@@ -357,7 +357,7 @@ class Lists(unittest.TestCase):
 
         self.project(self.wide_lines(600))
         start = time.monotonic()
-        s = self.lists.ListSet(str(self.plugin), str(self.repo), deadline=2)
+        s = self.lists.ListSet(str(self.plugin / "defaults"), str(self.repo), deadline=2)
         try:
             s.match("secret-paths", "src/app.py")
         except self.lists.errors.ListUnusable:
@@ -404,7 +404,7 @@ class Lists(unittest.TestCase):
 
     def test_matching_past_the_deadline_fails_closed(self):
         self.project("*a*b x\n" * 1000)
-        s = self.lists.ListSet(str(self.plugin), str(self.repo), deadline=0)
+        s = self.lists.ListSet(str(self.plugin / "defaults"), str(self.repo), deadline=0)
         with self.assertRaises(self.lists.errors.ListUnusable) as cm:
             s.match("secret-paths", "q" * 100)
         self.assertIn("too long", cm.exception.detail)
@@ -469,7 +469,7 @@ class Rules(unittest.TestCase):
         self.repo, self.plugin, self.home, self.pathdir = B / "repo", B / "plugin", B / "home", B / "pathdir"
         for d in (self.repo, self.home / "bin", self.pathdir, self.home / ".ssh"):
             d.mkdir(parents=True)
-        shutil.copytree(ROOT / "defaults", self.plugin / "defaults")
+        shutil.copytree(ROOT / "lib" / "sdlc_engine" / "resources" / "defaults", self.plugin / "defaults")
         (self.plugin / "lib").mkdir()
         (self.plugin / "lib" / "x.py").write_text("x\n")
         subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
@@ -842,7 +842,7 @@ class ScanBounds(unittest.TestCase):
         self.assertIs(ss._now, time.monotonic)  # the clock ListSet's 10 s deadline reads
         self.assertEqual(ss.SCAN_SECONDS, 5)
         before = time.monotonic()
-        ls = lists.ListSet(str(self.plugin), str(self.repo))
+        ls = lists.ListSet(str(self.plugin / "defaults"), str(self.repo))
         self.assertTrue(before <= ls.started <= time.monotonic())
         self.assertEqual(ls._stop, ls.started + lists.DEADLINE)
         (self.repo / "src" / "b.py").write_text("x\n")
@@ -1616,7 +1616,7 @@ class TestsRule(unittest.TestCase):
         self.repo, self.plugin, self.home = B / "repo", B / "plugin", B / "home"
         for d in (self.repo / ".aiops" / "state", self.repo / "tests", self.repo / "src", self.home):
             d.mkdir(parents=True)
-        shutil.copytree(ROOT / "defaults", self.plugin / "defaults")
+        shutil.copytree(ROOT / "lib" / "sdlc_engine" / "resources" / "defaults", self.plugin / "defaults")
         (self.repo / "tests" / "test_x.py").write_text("assert True\n")
         (self.repo / "src" / "app.py").write_text("x\n")
         os.symlink("../tests", self.repo / "src" / "t")  # the corpus's `src/t` link
@@ -1684,14 +1684,14 @@ class TestsRule(unittest.TestCase):
         from sdlc_engine.core.rules import common
 
         self.assertEqual(common.test_lock("/r"), "/r/" + self.LOCK)
-        lists = ListSet(str(self.plugin), str(self.repo))
+        lists = ListSet(str(self.plugin / "defaults"), str(self.repo))
         self.assertEqual(common.test_path_hit(lists, "tests/a.py")[0], "tests/*")
         self.assertIsNone(common.test_path_hit(lists, "src/app.py"))
         self.project_list("e2e/* end-to-end tests\n")  # optional project list, after the plugin's
-        self.assertEqual(common.test_path_hit(ListSet(str(self.plugin), str(self.repo)), "e2e/a.js")[0], "e2e/*")
+        self.assertEqual(common.test_path_hit(ListSet(str(self.plugin / "defaults"), str(self.repo)), "e2e/a.js")[0], "e2e/*")
         (self.plugin / "defaults" / "test-paths").unlink()  # the plugin's list is required
         with self.assertRaises(errors.ListUnusable):
-            common.test_path_hit(ListSet(str(self.plugin), str(self.repo)), "src/app.py")
+            common.test_path_hit(ListSet(str(self.plugin / "defaults"), str(self.repo)), "src/app.py")
 
     def test_lock_off_allows_before_any_path_work(self):
         used = self.spies()

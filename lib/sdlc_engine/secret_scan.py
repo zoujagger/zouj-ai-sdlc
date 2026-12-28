@@ -16,18 +16,12 @@ import os
 import re
 import time
 from fnmatch import fnmatchcase
-from pathlib import Path
 
 from .core import errors
-from .core.lists import ListSet
+from .core.lists import SHIPPED, ListSet
 from .core.model import short
 from .shell import KEYWORD, RESET, SEPARATORS, scoped_segments, tokenize
 
-_SOURCE_ROOT = Path(__file__).resolve().parents[2]
-_PACKAGE_ROOT = Path(__file__).resolve().parent / "resources"
-PLUGIN_ROOT = Path(os.environ["CLAUDE_PLUGIN_ROOT"]) if os.environ.get("CLAUDE_PLUGIN_ROOT") else (
-    _SOURCE_ROOT if (_SOURCE_ROOT / "defaults").is_dir() else _PACKAGE_ROOT
-)
 GLOB_CHARS = re.compile(r"[*?\[]")
 SUBST_RE = re.compile(r"\$\(([^()]*)\)|`([^`]*)`")
 HOME_RE = re.compile(r"\$\{HOME\}|\$HOME\b")
@@ -66,7 +60,7 @@ class _Patterns(ListSet):
 
 
 def patterns(root):
-    pats = _Patterns(str(PLUGIN_ROOT), str(root))
+    pats = _Patterns(SHIPPED, str(root))  # the package's list on every route (0051)
     pats.entries("secret-paths")  # read now: an unusable list fails the scan before any word is judged
     return pats
 

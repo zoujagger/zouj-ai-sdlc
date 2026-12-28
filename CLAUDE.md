@@ -7,8 +7,10 @@ for Claude Code, Codex CLI and OpenCode, and a standalone CLI. Its Claude Code a
 Docs: @docs/state-machine.md · @docs/architecture.md
 
 ## Layout
-`.claude-plugin/` manifests · `skills/` · `agents/` · `hooks/` (hooks.json + bash guards) · `bin/sdlc` → `lib/sdlc_engine/`
-(stdlib-only state engine) · `schemas/` · `defaults/` · `templates/{artifacts,scaffold,docs,stacks}` · `tests/` · `evals/`
+`lib/sdlc_engine/` (stdlib-only state engine) · `lib/sdlc_engine/resources/`, the one source of its assets:
+`{defaults,schemas,canonical,hooks,bin,skills,templates}` and `.claude-plugin/plugin.json` · the root plugin tree
+(`.claude-plugin/`, `hooks/`, `bin/`, `skills/`, `agents/`, `templates/`) is generated from it by `make plugin`; edit
+`resources/` only (`marketplace.json`, `icon.png` excepted) · `tests/` · `evals/`
 
 ## Rules
 1. Follow the 5 states for anything beyond docs and typos. Never write gate statuses or `approved-*` fields yourself.
@@ -27,7 +29,7 @@ Docs: @docs/state-machine.md · @docs/architecture.md
 
 ## Commands
 `make check` (lint + compile + tests) · `make validate` (`claude plugin validate .`) · `make dev` (`claude --plugin-dir .`) ·
-`make evals` · `bin/sdlc status`
+`make plugin` (regenerate the root plugin tree; `make check` fails on drift) · `make evals` · `bin/sdlc status`
 
 ## Lessons
 - The repo's own guards match command *text*: put fixture content that mentions prod deploys, merges or lock paths in files

@@ -24,9 +24,7 @@ KINDS = ("python", "node", "go", "java", "react", "angular")
 CHOICES = ("auto", "none") + KINDS
 FAMILY_OF = {"python": "python", "go": "go", "java": "java", "node": "node", "react": "node", "angular": "node"}
 MAX_BYTES = 1 << 20
-_SOURCE_ROOT = Path(__file__).resolve().parents[2]
-PLUGIN_ROOT = _SOURCE_ROOT if (_SOURCE_ROOT / "defaults").is_dir() else Path(__file__).resolve().parent / "resources"
-STACKS_DIR = PLUGIN_ROOT / "templates" / "stacks"
+STACKS_DIR = Path(__file__).resolve().parent / "resources" / "templates" / "stacks"  # the package's (0051)
 
 # Each family's marker files, in the order they're tried.
 FAMILIES = {
@@ -375,10 +373,8 @@ def parse_recipes(text):
 
 
 def preset(name):
-    """{target: command} from the running plugin's templates/stacks/<name>.recipes (python, node, go)."""
-    return parse_recipes(
-        asset_resources.read_text(f"templates/stacks/{name}.recipes", plugin_root=PLUGIN_ROOT)
-    )
+    """{target: command} from the package's templates/stacks/<name>.recipes (python, node, go)."""
+    return parse_recipes(asset_resources.read_text(f"templates/stacks/{name}.recipes"))
 
 
 # The grammar of every recipe this module can emit, per target. lifecycle.recipes_ok accepts a recorded recipe only if

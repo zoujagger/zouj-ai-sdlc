@@ -208,8 +208,8 @@ flowchart LR
 |---|---|---|
 | The Claude Code plugin's hooks and `bin/sdlc`, run from the plugin tree | user-level hooks and a launcher written by the human's `sdlc bind claude --user`; the plugin deprecated | F5, then removed by F6 |
 | The Codex and OpenCode launchers: `/usr/bin/python3`, else `python3`, `$ZOUJ_SDLC_LIB` or the system package | the recorded interpreter and engine directory (Contract 1), and a version check (Contract 2) | F2, F3 |
-| Two asset lookups (`CLAUDE_PLUGIN_ROOT`, then the package) and two copies (the root and `resources/`) | the package's `resources/` only; `canonical/` moved there; the plugin tree generated | F1 |
-| Three version files (`pyproject.toml`, two `plugin.json`) | `pyproject.toml` only; `plugin.json` generated while the plugin exists | F1 |
+| Two asset lookups (`CLAUDE_PLUGIN_ROOT`, then the package) and two copies (the root and `resources/`) | the package's `resources/` only; `canonical/` moved there; the plugin tree generated | F1, done in 0051 |
+| Three version files (`pyproject.toml`, two `plugin.json`) | `pyproject.toml` only; `plugin.json` generated while the plugin exists | F1, done in 0051 |
 | The engine protected per route (`plugin_root`, `_protect_engine`'s `PATH` join) | the engine directory, the interpreter's prefixes and every recorded engine on every call, as a `ToolCall` field | F2 |
 | The CI audit fetches the repository at `ZOUJ_SDLC_REF` | the pinned package (Contract 3) | F4, then removed by F6 |
 | The typed `/zouj-ai-sdlc:setup <profile>`, matched by the plugin's prompt hook | the same rules, renamed with the projected skills (proposed `/sdlc-setup <profile>`; ADR 0003's name amended then) | F5 |
@@ -242,17 +242,17 @@ follow-ups and their order are in the [roadmap](roadmap.md).
 | Forges | `forges.select` | Picks one (`AIOPS_FORGE`, `GITLAB_CI`, `GITHUB_ACTIONS`); imported only by `sdlc validate --ci` under `team` |
 | State & CLI | `artifacts.py` | Front matter, sections, checkboxes, approval hash |
 | State & CLI | `machine.py` | Project root, config, active intent, `gate()`, `evaluate() → Status`, `lock()` |
-| State & CLI | `schema.py` | `validate()` against `schemas/*.json` + cross-artifact checks |
+| State & CLI | `schema.py` | `validate()` against `resources/schemas/*.json` + cross-artifact checks |
 | State & CLI | `approvals.py` | `approve()`, `close()`, `audit()` (CI) |
-| State & CLI | `rules.py` | The rule registry (`defaults/rules`, `rules.md`), `sdlc why`, exact-command allowances |
+| State & CLI | `rules.py` | The rule registry (`resources/defaults/rules`, `rules.md`), `sdlc why`, exact-command allowances |
 | State & CLI | `setup.py` | Guided setup: preflight, plan, profiles, human steps; `set_first_profile()` for the typed setup command |
 | State & CLI | `migrations.py` | Migrations `upgrade` lists (`legacy-approvals`: human-only) |
 | State & CLI | `cli.py` | `sdlc` commands and the hook dispatcher |
 | State & CLI | `audit.py` | The audit log of guard decisions: its setting, the v1 line, the append and the rotation; called by the adapters and `cli_hooks.py`, never by `core/` |
-| Packaging | `lifecycle.py` | Install-state (schema 2), adoption (`defaults/scaffold-history.json`), scaffold parts (`defaults/scaffold-parts`), `list-installed`/`repair`/`upgrade`/`uninstall` |
+| Packaging | `lifecycle.py` | Install-state (schema 2), adoption (`resources/defaults/scaffold-history.json`), scaffold parts (`resources/defaults/scaffold-parts`), `list-installed`/`repair`/`upgrade`/`uninstall` |
 | Packaging | `projections.py` | The projection engine: v1 Markdown regions (through `bindings.py`), `sdlc-*` JSON keys spliced into the text, whole `sdlc-*` TOML tables by line, `sdlc-*` symlinks and files; each recorded in install-state's `projections` ledger, which `bind`, `unbind`, `upgrade` and `repair` act on |
 | Packaging | `bindings.py` | The v1 region parser and renderer (`bind_text`, `unbind_text`), the guidance targets |
-| Packaging | `canonical.py` | Loads and validates `canonical/skills/` and the `canonical/agents/` role contracts (`schemas/agent.json`); renders them through `canonical/harnesses/<harness>.json`: at development time into Claude Code's `skills/` and `agents/` (`scripts/canonical.py`, `make canonical`), and at run time for `sdlc bind`, from the package's `resources/canonical/` (`render_projection`); only `projections.py` imports it, never a hook |
+| Packaging | `canonical.py` | Loads and validates `resources/canonical/skills/` and the `canonical/agents/` role contracts (`resources/schemas/agent.json`); renders them through `canonical/harnesses/<harness>.json`: at development time into Claude Code's `skills/` and `agents/` (`scripts/plugin-tree.py`, `make plugin`), and at run time for `sdlc bind` (`render_projection`); only `projections.py` imports it, never a hook |
 | Packaging | `stacks.py` | Stack detection for the Makefile contract (reads top-level marker files only; runs nothing) |
 
 </details>
@@ -384,15 +384,15 @@ follow-ups and their order are in the [roadmap](roadmap.md).
   way, by the typed `/zouj-ai-sdlc:setup <profile>` (which in a fresh repo also writes the core scaffold), so `solo`
   needs no terminal: [ADR 0003](adr/0003-first-profile-by-typed-setup-command.md).
 - **Canonical skills and agents, generated harness files** (0036, [ADR 0009](adr/0009-canonical-sources-and-harness-mappings.md)).
-  The 25 portable skills and the 12 agents' role contracts live in `canonical/`, with no harness syntax: where a
-  harness differs, a `{{sdlc:…}}` placeholder from a fixed vocabulary stands in, and `canonical/harnesses/<harness>.json`
-  renders it. Claude Code's `skills/` and `agents/` are generated (`make canonical`), byte-identical to the files they
-  replaced, and `make check` fails on drift. A contract's permission `scope` is checked against its capabilities
-  (`read-only` never writes; only `implementer` runs any command). `setup`, `using-zouj-ai-sdlc` and `configure`
-  describe Claude-only mechanics and stay hand-maintained. 0037–0040 render the same sources for other harnesses and
-  place them through the projection engine as `sdlc-<id>`. Under ADR 0010, F1 moves `canonical/` into the
-  package's `resources/canonical/`, with these rules unchanged
-  ([distribution model](#distribution-model-target-adr-0010)).
+  The 25 portable skills and the 12 agents' role contracts live in `lib/sdlc_engine/resources/canonical/`, with no
+  harness syntax: where a harness differs, a `{{sdlc:…}}` placeholder from a fixed vocabulary stands in, and
+  `canonical/harnesses/<harness>.json` renders it. Claude Code's `skills/` and `agents/` are generated with the rest of
+  the root plugin tree (`make plugin`; `make canonical` is an alias), and `make check` fails on drift. A contract's
+  permission `scope` is checked against its capabilities (`read-only` never writes; only `implementer` runs any
+  command). `setup`, `using-zouj-ai-sdlc` and `configure` describe Claude-only mechanics and stay hand-written, in
+  `resources/skills/<id>/`, copied as is. 0037–0040 render the same sources for other harnesses and place them
+  through the projection engine as `sdlc-<id>`. F1 (0051, ADR 0010) moved the sources from the root `canonical/` into
+  the package, with these rules unchanged ([distribution model](#distribution-model-target-adr-0010)).
 - **Projection mappings** (0037). A mapping with a `bind` list renders the sources for a consumer repo, not for the
   plugin: `claude-project.json` (bound by `claude`) into `.claude/skills/sdlc-<id>/SKILL.md` and
   `.claude/agents/sdlc-<id>.md`, `agents.json` (bound by `codex`, `opencode` and, since 0038, `gemini`: one
@@ -402,12 +402,11 @@ follow-ups and their order are in the [roadmap](roadmap.md).
   `.claude/sdlc-assets/` or `.agents/sdlc-assets/`, and `docs/…` the public repository at the release tag.
   `desired(harness)` returns them as
   `file` projections after the guidance region, so 0035's ledger rules (co-ownership, kept edits, refused unrecorded
-  content) apply unchanged. The engine reads the sources from the plugin root's `canonical/`, else from
-  `lib/sdlc_engine/resources/canonical/`, a byte copy `make canonical` keeps and a test pins; at run time a contract
-  is parsed without `schemas/agent.json`, which isn't packaged.
-- **Core scaffold, opt-in parts.** `defaults/scaffold-parts` assigns every scaffold file to one part. `core` (the gates,
-  the lock, the CI audit) is always installed and holds every file the security model relies on; nothing in it runs on
-  a schedule or reads a secret. Install-state records the opt-in parts, and the lifecycle commands never add one.
+  content) apply unchanged. The engine reads the sources from `lib/sdlc_engine/resources/canonical/` only, on every
+  route, and parses a contract with the packaged `resources/schemas/agent.json` (0051).
+- **Core scaffold, opt-in parts.** `resources/defaults/scaffold-parts` assigns every scaffold file to one part. `core`
+  (the gates, the lock, the CI audit) is always installed and holds every file the security model relies on; nothing
+  in it runs on a schedule or reads a secret. Install-state records the opt-in parts, and the lifecycle commands never add one.
 
 ## Threat model
 Each row names a threat, what the engine does about it, and what is left. The local guards deter the agent's

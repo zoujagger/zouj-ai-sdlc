@@ -13,7 +13,7 @@ EVENTS = ("pre-edit", "pre-bash", "prompt", "session-start", "post-edit")
 
 
 def bootstrap_text():
-    text = asset_resources.read_text("skills/using-zouj-ai-sdlc/SKILL.md", plugin_root=cli.PLUGIN_ROOT)
+    text = asset_resources.read_text("skills/using-zouj-ai-sdlc/SKILL.md")
     return cli.A.parse(text).body.strip()
 
 

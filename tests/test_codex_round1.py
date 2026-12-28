@@ -186,7 +186,7 @@ class CodexConfig(Case):
     def test_r1_7_lists(self):
         from sdlc_engine import cli, lifecycle
 
-        for rel in ("defaults/protected-paths", "lib/sdlc_engine/resources/defaults/protected-paths"):
+        for rel in ("lib/sdlc_engine/resources/defaults/protected-paths",):  # 0051 S8: the package's list only
             lines = [ln.split()[0] for ln in (ROOT / rel).read_text().splitlines() if ln and not ln.startswith("#")]
             self.assertIn(self.CONFIG, lines, rel)
         self.assertTrue(cli.HUMAN_OWNED_RE.match(self.CONFIG))

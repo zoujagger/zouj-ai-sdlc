@@ -1,41 +1,37 @@
 """Access immutable runtime assets shipped with :mod:`sdlc_engine`.
 
 Package data is read through ``Traversable`` so the loaders do not require a checkout-relative filesystem layout.
-The legacy Claude plugin root is handled by callers for plugin-owned shell paths and overrides.
+The package's ``resources/`` is the only source: no other tree (a ``CLAUDE_PLUGIN_ROOT``) overrides it (0051).
 """
 
 from importlib.resources import files
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 
 
-def resource(relative, plugin_root=None):
+def resource(relative):
     """Return the packaged resource at a safe, package-relative POSIX path."""
     path = PurePosixPath(str(relative))
     if path.is_absolute() or not path.parts or any(part in ("", ".", "..") for part in path.parts):
         raise ValueError(f"invalid package resource path: {relative!r}")
-    if plugin_root is not None:
-        plugin_path = Path(plugin_root).joinpath(*path.parts)
-        if plugin_path.is_file():
-            return plugin_path
     target = files("sdlc_engine").joinpath("resources")
     for part in path.parts:
         target = target.joinpath(part)
     return target
 
 
-def read_text(relative, encoding="utf-8", plugin_root=None):
+def read_text(relative, encoding="utf-8"):
     """Read a required UTF-8 package resource; absent files raise ``FileNotFoundError``."""
-    return resource(relative, plugin_root=plugin_root).read_text(encoding=encoding)
+    return resource(relative).read_text(encoding=encoding)
 
 
-def read_bytes(relative, plugin_root=None):
+def read_bytes(relative):
     """Read a required package resource as bytes."""
-    return resource(relative, plugin_root=plugin_root).read_bytes()
+    return resource(relative).read_bytes()
 
 
-def is_file(relative, plugin_root=None):
+def is_file(relative):
     """Whether a package-relative resource exists as a regular file."""
-    return resource(relative, plugin_root=plugin_root).is_file()
+    return resource(relative).is_file()
 
 
 def iter_files(relative):

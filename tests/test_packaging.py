@@ -13,6 +13,8 @@ from pathlib import Path
 
 from helpers import ROOT  # noqa: F401; adds the source package to sys.path for repository-level tests
 
+PACKAGE = ROOT / "lib" / "sdlc_engine" / "resources"  # the checkout's assets, their one source (0051)
+
 
 class PackageResources(unittest.TestCase):
     def test_binding_templates_are_packaged(self):
@@ -61,11 +63,8 @@ class PackageResources(unittest.TestCase):
     def test_runtime_assets_use_package_traversables(self):
         from sdlc_engine import asset_resources
 
-        names = (
-            "schemas/spec.json",
+        names = (  # 0051 S8: the generated root files only; schemas/ and defaults/ have no root copy to compare
             "templates/artifacts/spec.md",
-            "defaults/secret-paths",
-            "defaults/rules",
             "templates/scaffold/CLAUDE.md",
             "skills/using-zouj-ai-sdlc/SKILL.md",
             "hooks/engine.sh",
@@ -166,19 +165,6 @@ class PackageResources(unittest.TestCase):
         self.assertIn("not initialized", output.call_args.args[0])
 
 
-class CanonicalPackaged(unittest.TestCase):
-    """0037 S2 (R-1): lib/sdlc_engine/resources/canonical/ is a byte copy of canonical/, nothing more."""
-
-    def test_canonical_packaged_parity(self):
-        src, pkg = ROOT / "canonical", ROOT / "lib" / "sdlc_engine" / "resources" / "canonical"
-        def files(base):
-            return {p.relative_to(base).as_posix(): p.read_bytes() for p in base.rglob("*") if p.is_file()}
-
-        self.assertTrue(pkg.is_dir(), "run `make canonical`")
-        self.assertEqual(files(pkg), files(src))
-        self.assertEqual([p for p in pkg.rglob("*") if p.is_symlink()], [])
-
-
 class PackageBuild(unittest.TestCase):
     def test_neutral_guidance(self):
         artifacts, _ = self._build_twice()
@@ -216,16 +202,17 @@ class PackageBuild(unittest.TestCase):
             }
             for rel, phrases in guidance.items():
                 source = Path("templates/scaffold") / rel
-                self.assertEqual((resources / source).read_bytes(), (ROOT / source).read_bytes())
-                for path in (ROOT / source, repo / rel):
+                self.assertEqual((resources / source).read_bytes(), (PACKAGE / source).read_bytes())
+                for path in (PACKAGE / source, repo / rel):
                     with self.subTest(artifact=artifact, path=path):
                         content = path.read_text()
                         self.assertNotIn("/zouj-ai-sdlc:", content)
                         for phrase in phrases:
                             self.assertIn(phrase, content)
             review = "templates/artifacts/review.md"
-            self.assertEqual((resources / review).read_bytes(), (ROOT / review).read_bytes())
-            self.assertEqual((resources / "defaults/rules.md").read_bytes(), (ROOT / "defaults/rules.md").read_bytes())
+            self.assertEqual((resources / review).read_bytes(), (PACKAGE / review).read_bytes())
+            rules_md = "defaults/rules.md"  # 0051 S8: against the checkout's package, the one source
+            self.assertEqual((resources / rules_md).read_bytes(), (PACKAGE / rules_md).read_bytes())
             for rule in ("G-MERGE-02", "G-MERGE-03", "G-DEPLOY-01", "G-DEPLOY-02"):
                 with self.subTest(artifact=artifact, rule=rule):
                     explanation = run("why", rule)
@@ -334,6 +321,11 @@ class PackageBuild(unittest.TestCase):
             "sdlc_engine/resources/templates/bindings/agents.md",
             "sdlc_engine/resources/templates/bindings/gemini.md",
             "sdlc_engine/resources/defaults/harness-profiles.json",
+            # 0051 S5 (open question 1): a source for every root plugin file, and the agent schema
+            "sdlc_engine/resources/bin/sdlc-worktree",
+            "sdlc_engine/resources/schemas/agent.json",
+            "sdlc_engine/resources/skills/configure/SKILL.md",
+            "sdlc_engine/resources/skills/setup/SKILL.md",
         }
         import tarfile
         import zipfile
@@ -543,7 +535,8 @@ class PackageBuild(unittest.TestCase):
             self.assertIn("### Harness: codex", (repo / "AGENTS.md").read_text())
             self.assertFalse((repo.parent / "lib").exists())
 
-    def test_installed_binding_preserves_claude_plugin_root_compatibility(self):
+    def test_installed_binding_ignores_claude_plugin_root(self):
+        """0051 S2 (AC-4): the installed engine reads its own package's assets, whatever CLAUDE_PLUGIN_ROOT names."""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             python = self._installed_wheel(root)
@@ -564,7 +557,11 @@ class PackageBuild(unittest.TestCase):
             env = dict(os.environ, CLAUDE_PLUGIN_ROOT=str(plugin))
             result = subprocess.run([str(python), "-I", "-c", code], cwd=repo, env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertIn("Plugin override: advisory only.", (repo / "AGENTS.md").read_text())
+            guidance = (repo / "AGENTS.md").read_text()
+            self.assertNotIn("Plugin override: advisory only.", guidance)
+            packaged = json.loads((ROOT / "lib" / "sdlc_engine" / "resources" / "defaults" / "harness-profiles.json")
+                                  .read_text())["codex"]["guidance"]
+            self.assertIn(packaged, guidance)
 
 
 if __name__ == "__main__":

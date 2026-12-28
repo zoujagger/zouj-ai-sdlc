@@ -17,7 +17,7 @@ from .artifacts import FM_RE
 SKILLS = Path("canonical") / "skills"
 AGENTS = Path("canonical") / "agents"
 HARNESSES = Path("canonical") / "harnesses"
-SCHEMA = Path(__file__).resolve().parents[2] / "schemas" / "agent.json"  # the repository's: development-time
+SCHEMA = Path(__file__).resolve().parent / "resources" / "schemas" / "agent.json"  # the package's (0051 S5)
 
 ID_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 SKILL_KEYS = ("id", "description", "arguments", "invocation")
@@ -123,7 +123,8 @@ class Agent(Source):
 
 
 def agent_schema():
-    """The repository's schemas/agent.json, or None where it isn't present (an installed package: 0037 plan)."""
+    """The package's resources/schemas/agent.json (0051 S5: packaged, so an installed engine finds it too), or None
+    where it can't be read."""
     try:
         return json.loads(SCHEMA.read_text())
     except OSError:
@@ -131,13 +132,11 @@ def agent_schema():
 
 
 def packaged():
-    """The canonical sources the engine projects (0037 R-2): the plugin root's `canonical/` when it has one (a
-    checkout or the plugin), else the package's `resources/canonical/`, read through `asset_resources`."""
+    """The canonical sources the engine projects (0037 R-2): the package's `resources/canonical/`, read through
+    `asset_resources`, on every route (0051: no plugin root's copy overrides it)."""
     from . import asset_resources
-    from .machine import PLUGIN_ROOT
 
-    local = Path(PLUGIN_ROOT) / "canonical"
-    return local if local.is_dir() else asset_resources.resource("canonical")
+    return asset_resources.resource("canonical")
 
 
 def _dir(root, base, sub):
@@ -604,7 +603,6 @@ def render_projection(mapping, base, version):
     mapping has an `agent` section, and the packaged templates they reference, under the mapping's `assets`. Run
     time: the sources aren't validated here (the parity test pins validated ones); the render recheck runs."""
     from . import asset_resources
-    from .machine import PLUGIN_ROOT
 
     out, assets = {}, set()
     for src in load_skills(base=base) if mapping.get("skill") else []:  # 0040: an agents-only mapping
@@ -615,7 +613,7 @@ def render_projection(mapping, base, version):
             src = _plugin_root(src, mapping, version, assets)
             out[mapping["agent"]["path"].replace("{id}", src.id)] = render_agent(src, mapping)
     for rel in sorted(assets):
-        out[f"{mapping['assets']}/{rel}"] = asset_resources.read_bytes(rel, plugin_root=PLUGIN_ROOT)
+        out[f"{mapping['assets']}/{rel}"] = asset_resources.read_bytes(rel)
     return dict(sorted(out.items()))
 
 

@@ -187,5 +187,63 @@ class VersionFlagDocs(unittest.TestCase):
         self.assertRegex(roadmap, r"`sdlc --version`[^\n]*0043")
 
 
+class Layout0051(unittest.TestCase):
+    """0051 S11 (AC-1, AC-5): the docs name the one source of the engine's assets, `lib/sdlc_engine/resources/`, and
+    the generated plugin tree; ADR 0009 gains only its backlink; no Markdown link points at a removed file."""
+
+    ADR = "docs/adr/0009-canonical-sources-and-harness-mappings.md"
+    BACKLINK = ("- Location amended by: [ADR 0010](0010-unified-distribution-model.md) (F1, intent 0051): the sources "
+                "live in lib/sdlc_engine/resources/canonical/; the rules here are unchanged.")
+
+    def test_claude_md_layout(self):
+        text = (ROOT / "CLAUDE.md").read_text()
+        layout = text.split("\n## Layout\n", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("lib/sdlc_engine/resources/", layout)
+        self.assertIn("make plugin", layout)
+        for removed in ("schemas/", "defaults/"):
+            with self.subTest(removed=removed):
+                # a root entry is a `schemas/` or `defaults/` code span (or one led by them), not a resources/ name
+                self.assertNotRegex(layout, rf"`{removed}")
+        commands = text.split("\n## Commands\n", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("make plugin", commands)
+
+    def test_state_machine_names_the_package_schemas(self):
+        text = (ROOT / "docs" / "state-machine.md").read_text()
+        self.assertIn("resources/schemas/", text)
+        self.assertNotRegex(text, r"(?<![/\w])`schemas/")
+
+    # sha256 of ADR 0009 before 0051 (main at a62f32d): accepted ADRs change only by backlinks (ADR 0001), so the
+    # file minus 0051's backlink must be those bytes, on this branch and on main after the merge alike.
+    ADR_SHA256_BEFORE = "90ce3b94be2174e8ab000574486234a7122d14eeb1ea7369bf0fd67005718b7d"
+
+    def test_adr_0009_backlink_only(self):
+        import hashlib
+
+        data = (ROOT / self.ADR).read_bytes()
+        text = data.decode()
+        header = text.split("\n## ", 1)[0]
+        self.assertIn(self.BACKLINK, header.splitlines())
+        # nothing else changed: the file is the pre-0051 one with the one line added to the header
+        before = text.replace(self.BACKLINK + "\n", "", 1).encode()
+        self.assertEqual(hashlib.sha256(before).hexdigest(), self.ADR_SHA256_BEFORE)
+
+    def test_markdown_links_resolve(self):
+        import re
+
+        pages = [ROOT / "README.md", ROOT / "CONTRIBUTING.md", ROOT / "CLAUDE.md",
+                 *sorted((ROOT / "docs").rglob("*.md"))]
+        link = re.compile(r"\[[^\]\n]*\]\(([^)\s]+)\)")
+        broken = []
+        for page in pages:
+            text = re.sub(r"(?s)```.*?```", "", page.read_text())  # fenced code is not a link
+            for target in link.findall(text):
+                if re.match(r"[a-z][a-z0-9+.-]*:", target) or target.startswith("#"):
+                    continue  # a URL, a mailto: or an anchor in the same page
+                path = target.split("#", 1)[0]
+                if not (page.parent / path).exists():
+                    broken.append(f"{page.relative_to(ROOT)}: {target}")
+        self.assertEqual(broken, [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -76,7 +76,7 @@ flowchart TD
   session the agent starts could type a phrase too ([known gaps](docs/architecture.md#known-gaps-intent-0006)).
 - **The test lock (TDD).** Each plan step runs proof test, see it fail, code, green. `/zouj-ai-sdlc:fix` locks the
   approved failing test, and `guard-tests` refuses edits to the locked test files until the fix is green
-  (`G-TEST-01`, `G-TEST-02`; [the rules](defaults/rules.md)).
+  (`G-TEST-01`, `G-TEST-02`; [the rules](lib/sdlc_engine/resources/defaults/rules.md)).
 - **Fail closed.** A guard that can't decide blocks: a crash, unreadable hook input, an unusable pattern list, a bound
   reached or a missing python3 is a `G-FAIL-01`…`G-FAIL-06` block that says why and what to do
   ([what is enforced](docs/enforcement.md)).

@@ -18,7 +18,8 @@ from . import approvals, guards
 from . import artifacts as A
 from .machine import (
     KINDS,
-    PLUGIN_ROOT,
+    ASSETS,
+    PLUGIN_ROOT,  # noqa: F401  re-exported: setup.py reads cli.PLUGIN_ROOT for its command hint (tests patch it)
     SCHEMAS,
     active_dir,
     config,
@@ -33,7 +34,7 @@ from .machine import (
 )
 from .schema import validate
 
-TEMPLATES = PLUGIN_ROOT / "templates"
+TEMPLATES = ASSETS / "templates"
 APPROVE_RE = re.compile(r"^\s*(intent|spec|plan)\s+approved(?:\s+(\d{1,4}))?\s*[.!]?\s*$", re.I)
 # The human's whole prompt `/zouj-ai-sdlc:setup solo|team` sets a repo's first profile (setup.set_first_profile).
 # Claude Code hands UserPromptSubmit a typed skill command as typed. Qualified only: a bare `/setup` may be another
@@ -218,7 +219,7 @@ DOMAIN_DSL_SECTION = """## Domain DSL
 
 
 def _render(kind, ident, title):
-    text = asset_resources.read_text(f"templates/artifacts/{kind}.md", plugin_root=PLUGIN_ROOT)
+    text = asset_resources.read_text(f"templates/artifacts/{kind}.md")
     return (
         text.replace("NNNN", ident).replace("YYYY-MM-DD", datetime.date.today().isoformat()).replace("<Title>", title)
     )
@@ -533,7 +534,7 @@ REF_PLACEHOLDER = "__ZOUJ_SDLC_REF__"
 
 def rendered_template(rel):
     """The bytes init writes for scaffold file `rel`: the template with the plugin's ref filled in."""
-    data = asset_resources.read_bytes(f"templates/scaffold/{rel}", plugin_root=PLUGIN_ROOT)
+    data = asset_resources.read_bytes(f"templates/scaffold/{rel}")
     return data.replace(REF_PLACEHOLDER.encode(), f"v{plugin_version()}".encode())
 PROFILES = ("solo", "team")
 # Removed in 0.5.0 (intent 0029): refused by name, with the procedure, wherever a profile is accepted.
@@ -542,7 +543,11 @@ STACKS = ("python", "node", "go")  # the presets in templates/stacks/; --stack t
 
 
 def plugin_version():
-    return json.loads(asset_resources.read_text(".claude-plugin/plugin.json", plugin_root=PLUGIN_ROOT))["version"]
+    """The engine's version, from `pyproject.toml` only (0051): its owning distribution's metadata, else the
+    checkout's `pyproject.toml`; never `plugin.json`. Imported lazily, so no hook loads `importlib.metadata`."""
+    from .version import engine_version
+
+    return engine_version()
 
 
 # Scaffold files that, once they exist, belong to the human: the approval proof, the signer and guard lists, Claude
@@ -1108,8 +1113,9 @@ COMMANDS = {
 
 
 def _print_version():
-    """`sdlc --version` / `-V` (0043): the packaged plugin.json's version, the same on every install route. Needs no
-    repo and writes nothing; an unreadable version is one stderr line and exit 1."""
+    """`sdlc --version` / `-V` (0043): the engine's version (`version.engine_version`, 0051: `pyproject.toml`'s,
+    through the owning distribution's metadata when installed), the same on every install route. Needs no repo and
+    writes nothing; an unreadable version is one stderr line and exit 1."""
     try:
         version = plugin_version()
     except (OSError, ValueError, KeyError, TypeError) as e:

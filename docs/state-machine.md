@@ -62,7 +62,7 @@ A gate is open only if the front-matter `id` equals the folder id. Moving an app
 allowed: an agent can always close a gate, never open one.
 
 ## Schemas
-`schemas/{intent,spec,plan,review}.json` define the required front matter, statuses, required `##` sections,
+`lib/sdlc_engine/resources/schemas/{intent,spec,plan,review}.json` define the required front matter, statuses, required `##` sections,
 the upstream artifact (`requires`), and the cross-checks:
 
 | Check | Rule |

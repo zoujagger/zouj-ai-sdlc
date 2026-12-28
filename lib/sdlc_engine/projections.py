@@ -672,11 +672,10 @@ CODEX_NOTE = (
 
 def _codex_hooks():
     """0039 (R-10): codex's launcher (a `file`) and its three hook matcher groups (one `json-items` projection)."""
-    from . import asset_resources, bindings
+    from . import asset_resources
 
-    launcher = asset_resources.read_bytes("templates/bindings/codex-hook.sh", plugin_root=bindings.PLUGIN_ROOT)
-    groups = json.loads(asset_resources.read_text("templates/bindings/codex-hooks.json",
-                                                  plugin_root=bindings.PLUGIN_ROOT))["hooks"]
+    launcher = asset_resources.read_bytes("templates/bindings/codex-hook.sh")
+    groups = json.loads(asset_resources.read_text("templates/bindings/codex-hooks.json"))["hooks"]
     return [Projection("codex", "file", CODEX_LAUNCHER, (), launcher),
             Projection("codex", "json-items", CODEX_HOOKS, tuple(("hooks", e) for e in CODEX_EVENTS),
                        tuple(groups[e][0] for e in CODEX_EVENTS))]
@@ -697,10 +696,10 @@ OPENCODE_NOTE = (
 
 def _opencode_files():
     """0040 (R-10): opencode's launcher and plugin, as `file` projections (its agents come through the mapping)."""
-    from . import asset_resources, bindings
+    from . import asset_resources
 
     return [Projection("opencode", "file", path, (),
-                       asset_resources.read_bytes(f"templates/bindings/{name}", plugin_root=bindings.PLUGIN_ROOT))
+                       asset_resources.read_bytes(f"templates/bindings/{name}"))
             for path, name in ((OPENCODE_LAUNCHER, "opencode-hook.sh"), (OPENCODE_PLUGIN, "opencode-plugin.ts"))]
 
 

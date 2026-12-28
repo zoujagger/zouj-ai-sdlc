@@ -653,9 +653,9 @@ def run_core(case, B):
                 return 1, "", ""
             hit = next(((g, r) for g, r in entries if lists.Glob(g).match(args[0])), None)
         elif fn == "config_match":
-            hit = lists.ListSet(plugin, args[1]).match(args[2], args[0])
+            hit = lists.ListSet(os.path.join(plugin, "defaults"), args[1]).match(args[2], args[0])
         elif fn == "is_test_path":
-            return (1 if test_path_hit(lists.ListSet(plugin, args[1]), rel_path(args[0], args[1])) is None else 0), "", ""
+            return (1 if test_path_hit(lists.ListSet(os.path.join(plugin, "defaults"), args[1]), rel_path(args[0], args[1])) is None else 0), "", ""
         else:
             raise ValueError(fn)
     except errors.ListUnusable:
@@ -822,7 +822,7 @@ def main(argv):
         )
         return 2
     lib = LIB
-    lists = {name: (ROOT / "defaults" / name).read_text() for name in LISTS}
+    lists = {name: (ROOT / "lib" / "sdlc_engine" / "resources" / "defaults" / name).read_text() for name in LISTS}
     data = {
         "recorded_from": {"hooks/lib.sh sha256": hashlib.sha256(lib.read_bytes()).hexdigest()},
         "lists": lists,
