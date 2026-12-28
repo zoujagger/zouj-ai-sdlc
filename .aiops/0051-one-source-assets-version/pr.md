@@ -2,7 +2,8 @@
 ## feat(engine): one source for the engine's assets and version (ADR 0010 F1)
 
 **Intent:** `.aiops/0051-one-source-assets-version/` ([intent](intent.md) · [spec](spec.md) · [plan](plan.md) · [review](review.md))
-**Review:** see [review.md](review.md) for the verdict, the score and the commit it is pinned to
+**Review:** PASS, 94/100 at `a0721f6` (round 2; round 1 CHANGES_REQUESTED 86/100, fixed). Merge after CI's
+`check` job is green with `PackageBuild` and `SmokeScript`.
 
 ### What and why
 F1 of [ADR 0010](../../docs/adr/0010-unified-distribution-model.md), closing its gaps 2, 3 and 5:
@@ -71,7 +72,11 @@ Logged in the [plan's Deviation log](plan.md#deviation-log), one row per step. T
   - the installed-wheel route is proven in CI only;
   - Python 3.9/3.10 aren't run in CI, so `version.py`'s metadata lookup there is untested;
   - making `machine.globs` fail closed on a missing shipped list, and protecting the installed engine's own `.py`
-    files, are for F2.
+    files, are for F2;
+  - the review's LOW: the drift check reads six root folders, so a root `.mcp.json`, `commands/` or
+    `settings.json` (also loaded by Claude Code from a plugin) isn't reported as a stray; it shows in the diff and
+    falls under CODEOWNERS `*`. A follow-up, as is the marker's parent directory link check;
+  - the `cli` and `guards` cold-start entries are 3 to 4 ms slower than on `main` (outside the criterion; to watch).
 
 ### Human decision
 The agent does not merge. A CODEOWNER reviews and decides.
