@@ -3,8 +3,8 @@
 
 **Intent:** `.aiops/0051-one-source-assets-version/` ([intent](intent.md) · [spec](spec.md) · [plan](plan.md) · [review](review.md))
 **Review:** PASS, 94/100 at `0a4775b` (round 3, a lint-only delta; round 2 PASS at `a0721f6`; round 1
-CHANGES_REQUESTED 86/100, fixed). Merge after CI's
-`check` job is green with `PackageBuild` and `SmokeScript`.
+CHANGES_REQUESTED 86/100, fixed). CI's `check` job is green at `0a4775b` (1619 tests, `PackageBuild` and
+`SmokeScript` included).
 
 ### What and why
 F1 of [ADR 0010](../../docs/adr/0010-unified-distribution-model.md), closing its gaps 2, 3 and 5:
@@ -38,12 +38,12 @@ F1 of [ADR 0010](../../docs/adr/0010-unified-distribution-model.md), closing its
 ### Verification on every route (S12)
 | # | Check | Result |
 |---|---|---|
-| 1 | `make check` | locally the 18 environmental failures only (`PackageBuild` ×13: no `build` module; `SmokeScript` ×5: no ensurepip for `/usr/bin/python3` 3.14); `claude plugin validate .` passes (existing warnings). **CI `check` job: open until green with `PackageBuild` and `SmokeScript`** |
+| 1 | `make check` | locally the 18 environmental failures only (`PackageBuild` ×13: no `build` module; `SmokeScript` ×5: no ensurepip for `/usr/bin/python3` 3.14); `claude plugin validate .` passes (existing warnings). CI `check` job at `0a4775b` (run 52284961752): 1619 tests `OK (skipped=3)`, `PackageBuild` and `SmokeScript` included (neither can skip; the 3 skips are boundary tests that need a local `main` ref). The first run, at `1f7b353`, failed at lint: ruff F401, fixed in `0a4775b` |
 | 2 | `scripts/cold-start.py --runs 20`, branch vs `main`, twice | (a) `adapters.claude_code` 21.9 / 21.8 ms vs 21.8 / 21.8 ms: under 25 ms, within 1 ms. Outside the criterion: (b) `cli` 79.3 / 78.5 vs 75.3 / 77.8 ms, (c) `guards` 76.7 / 75.8 vs 72.3 / 72.3 ms |
 | 3 | `git diff --stat main -- hooks bin skills agents templates .claude-plugin`; the guard corpus fixture | both empty |
 | 4 | `sdlc init --with all` from `main`'s `bin/sdlc` (a `git archive` copy) and from the branch | same tree, apart from install-state's `updated_at` (`09:52:47Z` vs `09:52:48Z`). Run by the human |
-| 5 | `sdlc --version` | checkout: `zouj-ai-sdlc 0.7.4`; `CLAUDE_PLUGIN_ROOT=$PWD` (`make dev`, run by the human): `0.7.4`; **wheel: CI** |
-| 6 | the wheel's file list against v0.7.4's (four additions) | **CI** |
+| 5 | `sdlc --version` | checkout: `zouj-ai-sdlc 0.7.4`; `CLAUDE_PLUGIN_ROOT=$PWD` (`make dev`, run by the human): `0.7.4`; wheel: CI, `PackageBuild::test_installed_console_script_prints_the_version` passed |
+| 6 | the wheel's file list against v0.7.4's (four additions) | CI, `PackageBuild::test_sdist_and_wheel_repeat_build_hashes` passed |
 | 7 | a marketplace-shaped copy (`git archive HEAD`, `CLAUDE_PLUGIN_ROOT` on it; run by the human) | `guard-read.sh` blocks `Read .env` (G-SEC-06, exit 2); every `${CLAUDE_PLUGIN_ROOT}/templates/` path in `skills/` and `agents/` exists; `--version` 0.7.4 |
 | 8 | Codex- and OpenCode-bound temp repos (`ZOUJ_SDLC_LIB` on the checkout; run by the human outside Claude Code) | `bind` exits 0 for both; `cat .env` blocked through `.codex/sdlc-hook.sh` and `.opencode/sdlc-hook.sh` (G-SEC-03, exit 2) |
 
