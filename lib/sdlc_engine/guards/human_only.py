@@ -240,7 +240,9 @@ def _copy_in_project(cmd, plain, cwd, session):
     redirect target of each copy command read lexically from the cwd lies inside `session`; no `cd`, `pushd`,
     `popd`, `CDPATH` or `env -C`; no shell, `source`, `.` or `eval` fed by a pipe, a heredoc, a here-string or `-c`.
     Stricter than the contract where it can't read a copy's operands: a copy word that isn't its simple command's
-    command word (`find -exec cp`, `xargs cp`, `<(cp …)`, `timeout 5 cp`) refuses. A heredoc body given to another
+    command word (`find -exec cp`, `xargs cp`, `<(cp …)`, `timeout 5 cp`) refuses, and so does a mention word
+    holding whitespace or a shell operator: a command string another program runs (`ssh h 'cp …'`, `parallel`,
+    `flock -c`, `script -c`, `watch`; review round 1, F-3). A heredoc body given to another
     program is text, not a path (the plan's Approach); ENGINE_RES[9] still reads it."""
     if session is None or DIR_CMD_RE.search(plain) or DIR_ELSEWHERE_RE.search(plain) or SHELL_FED_RE.search(plain):
         return False
@@ -259,6 +261,8 @@ def _copy_in_project(cmd, plain, cwd, session):
         return p == s or p.startswith(s.rstrip("/") + "/")
 
     def mention_inside(w):
+        if re.search(r"[\s;&|<>()]", w):  # a command string another program runs (`ssh h 'cp …'`): not a path
+            return False
         if w.startswith("-"):  # an option's value: `--opt=path`; any other option form can't be read
             return "=" in w and inside(w.split("=", 1)[1])
         return inside(w)

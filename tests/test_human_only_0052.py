@@ -245,6 +245,12 @@ class StillRefused(NarrowCase):
         f"timeout 5 cp lib/{E}/x /tmp/y",
         f"cp lib/{E}/x y > /tmp/log",
         f"cp lib/{E}/x -- /tmp/y",
+        # review round 1, F-3: a command string another program runs, read as one word (R-9, contract 9)
+        f"parallel 'cp lib/{E}/approvals.py /tmp/x' ::: 1",
+        f"flock /tmp/l -c 'cp lib/{E}/approvals.py /tmp/x'",
+        f"ssh localhost 'cp lib/{E}/approvals.py /tmp/x'",
+        f"script -qc 'cp lib/{E}/approvals.py /tmp/x' /dev/null",
+        f"watch 'cp lib/{E}/approvals.py /tmp/x'",
     )
 
     def test_kept(self):
