@@ -530,6 +530,9 @@ class Boundaries(unittest.TestCase):
                  ":(exclude)lib/sdlc_engine/core/rules/files.py",  # 0051 S3: the shipped lists from the package
                  ":(exclude)lib/sdlc_engine/core/rules/read.py",  # 0051 S3: the shipped lists from the package
                  ":(exclude)lib/sdlc_engine/core/rules/tests.py",  # 0051 S3: the shipped lists from the package
+                 ":(exclude)lib/sdlc_engine/guards/human_only.py",  # 0052 S1: _engine_hits names G-GATE-07's check
+                 ":(exclude)lib/sdlc_engine/guards/bash.py",  # 0052 S1: _check_bash reads _engine_hits
+                 ":(exclude)lib/sdlc_engine/guards/__init__.py",  # 0052 S1: re-exports _engine_hits
                  # a release adds its version to the byte copy of defaults/scaffold-history.json (0.7.0)
                  ":(exclude)lib/sdlc_engine/resources/defaults/scaffold-history.json"]
         out = subprocess.run(["git", "-C", str(ROOT), "diff", "--name-only", "main", "--", *paths],

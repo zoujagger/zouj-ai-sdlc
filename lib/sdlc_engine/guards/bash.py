@@ -117,7 +117,7 @@ from .commands import (
     _judge_targets,
 )
 from .human_only import (
-    ENGINE_RES,
+    _engine_hits,
     _plugin_engine_sh,
     _dynamic_engine_call,
     GIT_CONFIG_ENV_RE,
@@ -198,7 +198,7 @@ def _check_bash(data, cmd):
     if not cmd.strip():
         return None
     hook_sh = _plugin_engine_sh(plain, cwd)
-    human_only = hook_sh or any(r.search(plain) for r in ENGINE_RES) or _dynamic_engine_call(cmd, plain)
+    human_only = hook_sh or bool(_engine_hits(plain)) or _dynamic_engine_call(cmd, plain)
     initialized_ = initialized(root)
     blocked = _human_only(cmd, plain, hook_sh, human_only, initialized_)
     if blocked:

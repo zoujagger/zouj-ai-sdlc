@@ -171,6 +171,7 @@
   "_disarm_watchdog",
   "_download_targets",
   "_dynamic_engine_call",
+  "_engine_hits",
   "_exact_operand",
   "_expand",
   "_extract_dirs",
@@ -623,6 +624,15 @@
     "CMD_POS",
     "HUMAN_SUBS",
     "re"
+   ]
+  },
+  {
+   "names": [
+    "_engine_hits"
+   ],
+   "sha256": "3ae902acfa84eda6a2b71502a8ee0ef41c38a412463da7c15a68a777b6a7db4b",
+   "uses": [
+    "ENGINE_RES"
    ]
   },
   {
@@ -1342,13 +1352,13 @@
    "names": [
     "_check_bash"
    ],
-   "sha256": "bd250c385550131e83b301d3e10fe27e583bb1f2ddc317616d3882aa37f4c887",
+   "sha256": "4b0b61b26d1c1f1db3cff8ebbdca7cbfff26ad86da9a4d51094a8c75b78d2ec9",
    "uses": [
-    "ENGINE_RES",
     "Path",
     "SPACE_RUN_RE",
     "_check_command",
     "_dynamic_engine_call",
+    "_engine_hits",
     "_fold_newline_run",
     "_human_only",
     "_plugin_engine_sh",

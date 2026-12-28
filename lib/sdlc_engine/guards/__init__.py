@@ -303,6 +303,7 @@ from .human_only import (
     HUMAN_SUBS,
     HUMAN_WORD_RE,
     ENGINE_RES,
+    _engine_hits,
     ENGINE_SH_RE,
     ENGINE_EVENTS,
     ENGINE_EVENT_RE,

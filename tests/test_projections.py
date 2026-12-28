@@ -1340,7 +1340,11 @@ class Boundaries(unittest.TestCase):
         "lib/sdlc_engine/core/lists.py", "lib/sdlc_engine/core/rules/bash.py", "lib/sdlc_engine/core/rules/files.py",
         "lib/sdlc_engine/core/rules/read.py", "lib/sdlc_engine/core/rules/tests.py",
     ))
-    ALLOWED = ALLOWED_0039 | ALLOWED_0040 | ALLOWED_0048 | ALLOWED_0051
+    # 0052 (its plan): F2a's engine protection; S1 adds _engine_hits (human_only.py, bash.py, the re-export)
+    ALLOWED_0052 = frozenset((
+        "lib/sdlc_engine/guards/human_only.py", "lib/sdlc_engine/guards/bash.py", "lib/sdlc_engine/guards/__init__.py",
+    ))
+    ALLOWED = ALLOWED_0039 | ALLOWED_0040 | ALLOWED_0048 | ALLOWED_0051 | ALLOWED_0052
 
 
 GROUP_PRE = {"matcher": "^(Bash)$", "hooks": [{"type": "command", "command": 'sh ".codex/sdlc-hook.sh" pre-tool-use',

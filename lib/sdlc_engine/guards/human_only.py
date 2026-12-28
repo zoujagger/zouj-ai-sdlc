@@ -32,6 +32,12 @@ ENGINE_RES = (  # matched against the command with quotes and backslashes remove
     re.compile(r"\b(cat|tee)\b[^;&|\n]*(\bbin/sdlc\b|\bsdlc_engine\b)[^;&|\n]*>"),
     re.compile(r"-m\s+sdlc_engine\b|\bsdlc_engine\.|\b(import|from)\s+sdlc_engine\b"),
 )
+
+
+def _engine_hits(plain):
+    """The indices of the ENGINE_RES patterns that match `plain`, in order (0052 S1): which check refused a command,
+    so a later narrowing can tell the copy patterns (7, 8, 9) from the rest."""
+    return tuple(i for i, r in enumerate(ENGINE_RES) if r.search(plain))
 ENGINE_SH_RE = re.compile(  # 0007 r8: a run of a script named engine.sh; _plugin_engine_sh decides if it's ours
     rf"{CMD_POS}({SHELL_PREFIX})?"
     rf"(?P<path>[^\s;&|()<>]*(engine\.sh|[*?\[{{$])[^\s;&|()<>]*)"  # r11: a glob or variable in the name too

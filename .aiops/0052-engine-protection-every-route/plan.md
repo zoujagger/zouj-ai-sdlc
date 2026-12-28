@@ -208,7 +208,7 @@ engine mention as a tokenizer word. A mention inside a heredoc body is not a wor
 - A body given to a shell, `source`, `.` or `eval` fails condition 4, as the spec says.
 
 ## Steps
-- [ ] **S1**: Reproduce the 0051 S12 refusal and name the check that made it (`_engine_hits`)
+- [x] **S1**: Reproduce the 0051 S12 refusal and name the check that made it (`_engine_hits`)
   - Files:
     - `lib/sdlc_engine/guards/human_only.py` (modify: add `_engine_hits(plain) -> tuple[int, ...]` after
       `ENGINE_RES`, `:23-34`);
@@ -666,3 +666,4 @@ engine mention as a tokenizer word. A mention inside a heredoc body is not a wor
 ## Deviation log
 | Date | Step | Deviation from plan | Reason | Commit |
 |---|---|---|---|---|
+| 2026-12-28 | S1 | The red run failed with `AttributeError` (no `human_only._engine_hits`), not `ImportError`; `guards/__init__.py` (the re-export) also went into both boundary allowlists, beside `human_only.py` and `bash.py` | the test reads the helper as a module attribute; the re-export is a file the step changes, and the Approach already lists it | S1 |

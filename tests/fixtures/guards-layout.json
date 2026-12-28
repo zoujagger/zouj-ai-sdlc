@@ -26,6 +26,7 @@
  "ENGINE_MENTIONS_LIMIT": "bounds",
  "ENGINE_RES": "human_only",
  "ENGINE_SH_RE": "human_only",
+ "_engine_hits": "human_only",
  "ENV_RES": "human_only",
  "FALSE_WORDS": "git_ops",
  "FD_DEVICE_RE": "paths",
