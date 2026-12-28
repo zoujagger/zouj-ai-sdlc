@@ -1,10 +1,14 @@
 """0052 (AC-1, AC-2): G-TOOL-01 protects every engine root on every route.
 
 S3: `ToolCall.engine_roots` and the core rule (`core/rules/files.py`), driven with hand-built ToolCalls in temp trees.
-Every test passes its own home (a temp directory), so the developer's real `~/.config/zouj-ai-sdlc/engines` never
+S4: the adapters fill the field (`Routes`, `CorpusTargets`, `Audit`), each harness's adapter run in a `-I` subprocess
+from the four install forms (plugin tree, source checkout, virtualenv, wheel). Every test passes its own home (a temp directory), so the developer's real `~/.config/zouj-ai-sdlc/engines` never
 decides a result (the plan's Risks)."""
 
+import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -13,6 +17,7 @@ from pathlib import Path
 from unittest import mock
 
 from helpers import ROOT
+from test_codex_patch import add, patch, update
 
 sys.path.insert(0, str(ROOT / "lib"))
 
@@ -170,6 +175,281 @@ class CoreRule(CoreCase):
                 without = port.decide(self.tool_call(target))
                 self.assertEqual(self.write(target, engine_roots=()), without)
         self.assertRule(port.decide(self.tool_call(f"{self.engine}/sdlc_engine/cli.py")), None)
+
+
+# S4: the Claude Code adapter fills the field (Codex and OpenCode through it), run as each harness runs it.
+IGNORE = shutil.ignore_patterns("__pycache__", "*.py[cod]")
+RUN = ("import sys; sys.path.insert(0, sys.argv[1])\n"
+       "from sdlc_engine.adapters.{mod} import main\nsys.exit(main(sys.argv[2:]))")  # fmt: skip
+MODULES = {"claude": "claude_code", "codex": "codex", "opencode": "opencode"}
+OPS = {"claude": ("write",), "codex": ("add", "update"), "opencode": ("write", "edit")}
+BLOCK_RE = re.compile(r"BLOCKED \[(G-[A-Z]+-\d+)\] by [\w-]+: '([^']*)' (.*)\nProcedure: (.*) \(details:")
+PLUGIN_TEXT = ("is inside the installed plugin, which the human runs to approve.", "change it through its own repo.")
+MARKERS = ("CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION", "OPENCODE", "AIOPS_INTENT", "SDLC_HOOK_PROFILE",
+           "CLAUDE_PROJECT_DIR", "CLAUDE_PLUGIN_ROOT", "ZOUJ_SDLC_LIB", "SDLC_AUDIT_LOG")  # fmt: skip
+
+
+def first_unique_line(path):
+    text = Path(path).read_text()
+    for line in text.splitlines():
+        if line.strip() and "'" not in line and text.count(line) == 1:
+            return line
+    raise AssertionError(f"no unique line in {path}")
+
+
+def kind_of(rest):
+    """The kind a G-TOOL-01 reason names, and the root it shows (None for the plugin)."""
+    if rest == PLUGIN_TEXT[0]:
+        return "plugin", None
+    for kind, (reason, _) in REASONS.items():
+        head = reason.split("{root}")[0]
+        if rest.startswith(head):
+            return kind, re.split(r"[,)]", rest[len(head):], maxsplit=1)[0]
+    return None, None
+
+
+class RouteCase(unittest.TestCase):
+    """The four install forms, built once: (a) the plugin tree, (b) a source checkout's lib/ with no marker, (c) a
+    virtualenv with the engine in its site-packages, (d) an installed wheel's site/ run with -I."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.TemporaryDirectory()
+        B = cls.base = Path(os.path.realpath(cls._tmp.name))
+        plugin = B / "plugin"
+        for sub in ("lib", "hooks", "bin"):
+            shutil.copytree(ROOT / sub, plugin / sub, ignore=IGNORE)
+        (plugin / ".claude-plugin").mkdir()
+        shutil.copy2(ROOT / ".claude-plugin" / "plugin.json", plugin / ".claude-plugin" / "plugin.json")
+        shutil.copytree(ROOT / "lib", B / "checkout" / "lib", ignore=IGNORE)
+        venv = B / "venv"
+        subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], check=True)
+        vpy = str(venv / "bin" / "python")
+        probe = ("import os, sys, sysconfig; print(os.path.realpath(sysconfig.get_paths()['purelib'])); "
+                 "print(os.path.realpath(os.__file__))")  # fmt: skip
+        purelib, base_os = subprocess.run([vpy, "-I", "-c", probe], capture_output=True, text=True,
+                                          check=True).stdout.split("\n")[:2]  # fmt: skip
+        shutil.copytree(ROOT / "lib" / "sdlc_engine", Path(purelib) / "sdlc_engine", ignore=IGNORE)
+        shutil.copytree(ROOT / "lib" / "sdlc_engine", B / "wheel" / "site" / "sdlc_engine", ignore=IGNORE)
+        own_os = os.path.realpath(os.__file__)
+        # form -> (python, import directory, extra environment, {target name: path})
+        cls.forms = {}
+        for form, py, lib, extra in (("a", sys.executable, plugin / "lib", {"CLAUDE_PLUGIN_ROOT": str(plugin)}),
+                                     ("b", sys.executable, B / "checkout" / "lib", {}),
+                                     ("c", vpy, Path(purelib), {}),
+                                     ("d", sys.executable, B / "wheel" / "site", {})):  # fmt: skip
+            pkg = lib / "sdlc_engine"
+            targets = {"py": str(pkg / "approvals.py"), "resources": str(pkg / "resources" / "defaults" / "rules"),
+                       "prefix": str(venv / "pyvenv.cfg") if form == "c" else own_os}  # fmt: skip
+            if form == "c":
+                targets["base-prefix"] = base_os  # from sys.base_prefix: never written, the guard refuses first
+            cls.forms[form] = (py, str(lib), extra, targets)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+
+    def setUp(self):
+        self._own = tempfile.TemporaryDirectory()
+        self.addCleanup(self._own.cleanup)
+        T = Path(os.path.realpath(self._own.name))
+        self.home, self.project = T / "home", T / "project"
+        (self.home / "bin").mkdir(parents=True)
+        (self.project / "src").mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", "-b", "main", str(self.project)], check=True,
+                       env={"PATH": "/usr/bin:/bin", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"})
+        (self.project / ".aiops").mkdir()
+        (self.project / ".aiops" / "config.json").write_text(json.dumps({"lock_when_idle": False}) + "\n")
+        (self.project / "src" / "app.py").write_text("a = 1\n")
+        (self.project / "README.md").write_text("readme\n")
+        gitconfig = T / "gitconfig"
+        gitconfig.write_text("")
+        self.env = {k: v for k, v in os.environ.items() if k not in MARKERS}
+        self.env.update(HOME=str(self.home), PATH="/usr/bin:/bin", GIT_CONFIG_GLOBAL=str(gitconfig),
+                        GIT_CONFIG_NOSYSTEM="1", SDLC_AUDIT_LOG="off", LANG="C.UTF-8")  # fmt: skip
+
+    def write_record(self, *entries, mode=0o644):
+        path = self.home / ".config" / "zouj-ai-sdlc" / "engines"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("zouj-ai-sdlc-engines 1\n" + "".join(f"{e}\n" for e in entries))
+        os.chmod(path, mode)
+        return path
+
+    def payload(self, harness, op, target, line=None):
+        cwd = str(self.project)
+        if harness == "claude":
+            return ["files"], {"hook_event_name": "PreToolUse", "tool_name": "Write", "cwd": cwd,
+                               "tool_input": {"file_path": target, "content": "x\n"}}  # fmt: skip
+        if harness == "codex":
+            body = patch(add(target, "x")) if op == "add" else patch(update(target, "@@", f"-{line}", f"+{line}#"))
+            return ["pre-tool-use"], {"hook_event_name": "PreToolUse", "cwd": cwd, "tool_name": "apply_patch",
+                                      "tool_input": {"command": body}}  # fmt: skip
+        inp = ({"filePath": target, "content": "x\n"} if op == "write"
+               else {"filePath": target, "oldString": line, "newString": line + "#"})  # fmt: skip
+        return ["tool"], {"v": 1, "event": "tool", "tool": op, "input": inp, "codemode": False, "sessionID": "ses_1",
+                          "agent": "build", "cwd": cwd}  # fmt: skip
+
+    def run_adapter(self, form, harness, argv, data, env=None):
+        py, lib, extra, _ = self.forms[form]
+        env = dict(env or self.env, CLAUDE_PROJECT_DIR=str(self.project), **extra)
+        r = subprocess.run([py, "-I", "-c", RUN.format(mod=MODULES[harness]), lib, *argv], input=json.dumps(data),
+                           capture_output=True, text=True, env=env, cwd=self.project, timeout=60)  # fmt: skip
+        return r.returncode, r.stderr
+
+    def each_op(self, form, target):
+        """(harness, op, rc, stderr) for every harness's write forms on `target`: an Add goes to a new file beside it."""
+        line = first_unique_line(target) if os.path.isfile(target) else None
+        for harness, ops in OPS.items():
+            for op in ops:
+                path = os.path.join(os.path.dirname(target), "zz_0052_probe.py") if op == "add" else target
+                argv, data = self.payload(harness, op, path, line)
+                yield (harness, op) + self.run_adapter(form, harness, argv, data)
+
+
+class Routes(RouteCase):
+    def assertKind(self, result, kind, target):
+        harness, op, rc, err = result
+        m = BLOCK_RE.search(err)
+        self.assertEqual(rc, 2, f"{harness} {op}: {err}")
+        self.assertIsNotNone(m, f"{harness} {op}: {err}")
+        self.assertEqual(m.group(1), "G-TOOL-01", f"{harness} {op}: {err}")
+        got, root = kind_of(m.group(3))
+        self.assertEqual(got, kind, f"{harness} {op}: {err}")
+        if root is not None:
+            self.assertTrue(target.startswith(root.rstrip("/") + "/"), (root, target))
+        procedure = PLUGIN_TEXT[1] if kind == "plugin" else REASONS[kind][1]
+        self.assertEqual(m.group(4), procedure)
+        return m.group(1), m.group(3), m.group(4)
+
+    def test_every_form_every_harness(self):
+        expected = {"py": "engine", "resources": "plugin", "prefix": "interpreter", "base-prefix": "interpreter"}
+        for form in "abcd":
+            for name, target in self.forms[form][3].items():
+                kind = "plugin" if (form, name) == ("a", "py") else expected[name]
+                with self.subTest(form=form, target=name):
+                    seen = {self.assertKind(result, kind, target) for result in self.each_op(form, target)}
+                    self.assertEqual(len(seen), 1, seen)  # each harness: the same rule id, reason and procedure
+
+    def test_recorded_engine_other_harness(self):
+        other = self.base / f"other-{os.getpid()}-{id(self)}"
+        (other / "sdlc_engine").mkdir(parents=True)
+        self.addCleanup(shutil.rmtree, other, True)
+        target = other / "sdlc_engine" / "x.py"
+        target.write_text("a = 1\n")
+        self.write_record(other)
+        seen = {self.assertKind(result, "recorded", str(target)) for result in self.each_op("b", str(target))}
+        self.assertEqual(seen, {("G-TOOL-01", REASONS["recorded"][0].format(root=other), REASONS["recorded"][1])})
+
+    def decisions(self):
+        out = []
+        for harness, op, target in (("claude", "write", "src/app.py"), ("codex", "add", "src/new.py"),
+                                    ("opencode", "write", "src/app.py"), ("opencode", "edit", "src/app.py")):
+            argv, data = self.payload(harness, op, target, "a = 1")
+            out.append(self.run_adapter("b", harness, argv, data))
+        read = {"hook_event_name": "PreToolUse", "tool_name": "Read", "cwd": str(self.project),
+                "tool_input": {"file_path": "README.md"}}  # fmt: skip
+        out.append(self.run_adapter("b", "claude", ["read"], read))
+        return out
+
+    def test_no_record_as_before(self):
+        before = self.decisions()
+        self.assertEqual(before, [(0, "")] * 5)
+        unrelated = self.base / "unrelated"
+        unrelated.mkdir(exist_ok=True)
+        self.write_record(unrelated)
+        self.assertEqual(self.decisions(), before)
+
+    def test_unreadable_record_blocks_every_guard(self):
+        from sdlc_engine.core import errors
+
+        self.write_record(self.base / "unrelated", mode=0o666)
+        reason = port.RECORD_REASON.format(reason="group- or world-writable")
+        cwd = str(self.project)
+        write = {"tool_name": "Write", "tool_input": {"file_path": "src/app.py", "content": "x\n"}}
+        bash = {"tool_name": "Bash", "tool_input": {"command": "ls"}}
+        calls = [("claude", ["read"], {"tool_name": "Read", "tool_input": {"file_path": "README.md"}}, "guard-read"),
+                 ("claude", ["files"], write, "guard-files"), ("claude", ["bash"], bash, "guard-bash"),
+                 ("claude", ["deploy"], bash, "guard-deploy"), ("claude", ["tests"], write, "guard-tests"),
+                 ("codex", ["pre-tool-use"], {"tool_name": "shell", "tool_input": {"command": ["ls"]}}, "guard-bash")]
+        for harness, argv, data, hook in calls:
+            with self.subTest(harness=harness, guard=argv[0]):
+                rc, err = self.run_adapter("b", harness, argv, dict(data, hook_event_name="PreToolUse", cwd=cwd))
+                self.assertEqual(rc, 2, err)
+                expected = port.from_error(errors.EngineRecordUnusable("x", "group- or world-writable"), hook)
+                self.assertIn(expected.message(), err)
+                self.assertIn(reason, err)
+                self.assertNotIn("failed internally", err)
+
+
+class CorpusTargets(unittest.TestCase):
+    def test_no_write_target_under_a_new_root(self):
+        """No guard-files or guard-tests corpus target lies under a root that isn't already under the fixture's plugin
+        root, on the machine running the suite (WSL's /usr, CI's tool cache): the corpus doesn't depend on where the
+        interpreter lives."""
+        import guard_corpus
+        from sdlc_engine import engine_roots
+        from sdlc_engine.core import errors, paths
+
+        entries = [e for e in json.loads(guard_corpus.FIXTURE.read_text())
+                   if e["hook"] in ("guard-files", "guard-tests") and isinstance(e.get("payload"), dict)
+                   and isinstance(e["payload"].get("tool_input"), dict)]  # fmt: skip
+        groups = {}
+        for e in entries:
+            key = (e["setup"], json.dumps(e.get("lists"), sort_keys=True), json.dumps(e.get("files"), sort_keys=True))
+            groups.setdefault(key, []).append(e)
+        plugin = os.path.realpath(guard_corpus.SCRIPTS)
+        checked = 0
+        for (setup, lists, files), group in groups.items():
+            fx = guard_corpus.Fixture(setup, json.loads(lists), json.loads(files))
+            try:
+                new = [(k, r) for k, r in engine_roots.roots(str(fx.home))
+                       if not (os.path.realpath(r) + "/").startswith(plugin + "/")]  # fmt: skip
+                self.assertTrue(new)  # the interpreter's prefixes at least
+                for e in group:
+                    ti = fx.fill(e["payload"]["tool_input"])
+                    p = ti.get("file_path") or ti.get("notebook_path")
+                    if not isinstance(p, str) or not p:
+                        continue
+                    forms = {os.path.realpath(os.path.join(fx.root, p))}
+                    try:
+                        forms.add(paths.lexical_path(p, str(fx.root)))
+                    except errors.GuardError:
+                        pass
+                    for t in forms:
+                        for kind, r in new:
+                            with self.subTest(id=e["id"], root=r):
+                                self.assertFalse((t + "/").startswith(os.path.realpath(r).rstrip("/") + "/"))
+                    checked += 1
+            finally:
+                fx.close()
+        self.assertGreater(checked, 100)
+
+
+class Audit(RouteCase):
+    def test_roots_not_logged(self):
+        """A G-TOOL-01 `interpreter` block in an initialized repo writes one audit line with the keys of a G-TOOL-04
+        line; neither a root nor the record's path appears in it (0048's closed forms)."""
+        from sdlc_engine import engine_roots
+
+        stdlib = os.path.dirname(os.path.realpath(os.__file__))
+        (self.project / "py").symlink_to(stdlib)
+        env = {k: v for k, v in self.env.items() if k != "SDLC_AUDIT_LOG"}
+        for target, rule in (("py/zz_0052_probe.py", "G-TOOL-01"), (f"{self.home}/bin/tool", "G-TOOL-04")):
+            argv, data = self.payload("claude", "write", target)
+            rc, err = self.run_adapter("b", "claude", argv, data, env=env)
+            self.assertEqual(rc, 2, err)
+            self.assertIn(f"[{rule}]", err)
+            if rule == "G-TOOL-01":
+                self.assertIn("is inside the Python interpreter that runs the engine", err)
+        log = (self.project / ".aiops" / "logs" / "audit.jsonl").read_text().splitlines()
+        self.assertEqual(len(log), 2, log)
+        first, second = (json.loads(x) for x in log)
+        self.assertEqual(list(first), list(second))
+        self.assertEqual(first["target"], "py/zz_0052_probe.py")
+        for _, root in engine_roots.roots(str(self.home)):
+            self.assertNotIn(root, log[0])
+        self.assertNotIn("zouj-ai-sdlc/engines", log[0])
+        self.assertNotIn(stdlib, log[0])
 
 
 if __name__ == "__main__":

@@ -11,12 +11,25 @@ import stat
 import sys
 
 from .core import errors
-from .core.lists import _absent
 
 HEADER = "zouj-ai-sdlc-engines 1"
 MAX_BYTES, MAX_ENTRIES, MAX_PATH = 65536, 256, 4095
 _SCHEME_KEYS = ("stdlib", "platstdlib", "purelib", "platlib", "scripts", "include")
 _memo = {}  # record path -> ((st_dev, st_ino, st_size, st_mtime_ns), entries): one read per process while unchanged
+
+
+def _absent(path):
+    """core.lists._absent, copied (0052 S4): every guard call reads the roots, and the deploy and tests guards never
+    load core.lists (0023 S7). Genuinely absent: not a link (a dangling one included), and its nearest existing
+    ancestor is a searchable directory. tests/test_engine_roots.py keeps the two equal."""
+    if os.path.lexists(path):
+        return False
+    d = path
+    while d != "/":
+        d = os.path.dirname(d) or "/"
+        if os.path.exists(d) or os.path.islink(d):
+            return os.path.isdir(d) and os.access(d, os.X_OK)
+    return False
 
 
 def record_path(home):

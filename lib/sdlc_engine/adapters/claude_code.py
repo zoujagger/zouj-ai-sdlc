@@ -12,7 +12,8 @@ import json
 import os
 import sys
 
-from ..core import port
+from .. import engine_roots
+from ..core import errors, port
 from ..core.model import Decision, PathArg, ToolCall
 
 HOOKS = {
@@ -142,7 +143,7 @@ def to_call(name, data, raw, env):
             action=action, paths=args, content=content, cwd=cwd, project_root=root,
             plugin_root=env.get("CLAUDE_PLUGIN_ROOT") or PLUGIN_ROOT, home=home,
             path_dirs=tuple(env.get("PATH", "").split(":")) if env.get("PATH") else (), hook=hook, tool=tool,
-            scan_root=scan_root,
+            scan_root=scan_root, engine_roots=engine_roots.roots(home),
         )  # fmt: skip
     ti = data.get("tool_input")
     if ti is None:
@@ -183,6 +184,7 @@ def to_call(name, data, raw, env):
         path_dirs=tuple(env.get("PATH", "").split(":")) if env.get("PATH") else (),
         hook=hook,
         tool=tool,
+        engine_roots=engine_roots.roots(home),
     )
 
 
@@ -331,6 +333,8 @@ def main(argv):
                 call = to_call(argv[0], data, raw, os.environ)
             except PayloadError as e:
                 d = _unreadable(hook, e)
+            except errors.GuardError as e:  # the engines record unreadable (0052 contract 5), not "failed internally"
+                d = port.from_error(e, hook)
             else:
                 # The deploy rule intentionally handles known non-deploy tools as `other`; an unrecognized tool
                 # instead asks the core to resolve an unmapped action, which is a fail-closed G-FAIL-05.

@@ -260,6 +260,31 @@ class Imports(unittest.TestCase):
             out = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, check=True)
         self.assertEqual(out.stdout.strip(), "False", out.stderr)
 
+    def test_no_list_reader(self):
+        """0052 S4: every adapter call reads the roots, so the module must not load `core.lists`, which the deploy
+        and tests guards never need (0023 S7's light imports); its `_absent` is a copy, equal on every shape."""
+        from sdlc_engine.core import lists
+
+        with tempfile.TemporaryDirectory() as home:
+            code = (
+                "import importlib, sys\n"
+                f"sys.path.insert(0, {str(ROOT / 'lib')!r})\n"
+                "m = importlib.import_module('sdlc' + '_engine.engine_roots')\n"
+                f"m.roots({home!r})\n"
+                "print(any(n.endswith('core.lists') for n in sys.modules))\n"
+            )
+            out = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, check=True)
+            self.assertEqual(out.stdout.strip(), "False", out.stderr)
+            base = Path(os.path.realpath(home))
+            (base / "dir").mkdir()
+            (base / "file").write_text("x")
+            (base / "dangling").symlink_to(base / "nowhere")
+            (base / "loop").symlink_to(base / "loop")
+            for p in (base / "dir" / "x", base / "dir" / "a" / "b", base / "file", base / "file" / "x",
+                      base / "dangling", base / "dangling" / "x", base / "loop" / "x", base / "dir"):  # fmt: skip
+                with self.subTest(path=p.name):
+                    self.assertEqual(engine_roots._absent(str(p)), lists._absent(str(p)))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -23,7 +23,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from ..core import port
+from ..core import errors, port
 from ..core.model import Decision, ToolCall
 from . import claude_code as cc
 from .codex_patch import PatchError, apply_hunks, parse
@@ -353,6 +353,8 @@ def _core(guard, claude, env):
             call = cc.to_call(guard, claude, json.dumps(claude), env)
         except cc.PayloadError as e:
             decision = cc._unreadable(hook, e)
+        except errors.GuardError as e:  # the engines record unreadable (0052 contract 5), as in claude_code.main
+            decision = port.from_error(e, hook)
         else:
             raw_tool = cc._subst(cc._jq(claude.get("tool_name")))
             decision = port.decide(call, rules={} if not cc._known_tool(guard, raw_tool) else None)
