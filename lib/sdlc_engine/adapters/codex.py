@@ -354,18 +354,24 @@ def _core(guard, claude, env):
 def _gate(event, claude, root):
     """`sdlc hook pre-bash|pre-edit` on the Claude-shaped payload, run in-process through cli_hooks.dispatch (its
     backstop, crash handling and messages included), as engine.sh runs it: pre-edit only in an initialized repo.
-    Returns (status, message)."""
+    The gate guard judges project code by `root`, the adapter's project root (the payload's `cwd`'s repo), not by the
+    repo of a directory the command `cd`s to (0052 review round 1, F-1): set for this call only, as a context
+    variable, so nothing else (the environment, `G-SCAF-01`'s session check) changes. Returns (status, message)."""
     from .. import cli, cli_hooks
 
     if event != "pre-bash" and not cli.initialized(Path(root)):
         return 0, ""
+    from ..guards.bounds import _SESSION_ROOT
+
     saved = sys.stdin, sys.stdout, sys.stderr
     with tempfile.TemporaryFile("w+", encoding="utf-8", errors="surrogateescape") as err:
+        token = _SESSION_ROOT.set(root)
         try:
             sys.stdin, sys.stdout, sys.stderr = io.StringIO(json.dumps(claude)), io.StringIO(), err
             status = cli_hooks.dispatch(event, actor[0], root)
         finally:
             sys.stdin, sys.stdout, sys.stderr = saved
+            _SESSION_ROOT.reset(token)
         err.seek(0)
         message = err.read()
     if status not in (0, 2):  # engine.sh: any other status of a pre-* event is a closed block

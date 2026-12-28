@@ -284,5 +284,6 @@
  "delete_targets": "commands",
  "lock_procedure": "commands",
  "simulate": "edit",
- "write_targets": "commands"
+ "write_targets": "commands",
+ "_SESSION_ROOT": "bounds"
 }

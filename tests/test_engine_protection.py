@@ -648,6 +648,69 @@ class SessionRoot(RepoCase):
                 self.assertEqual(r.returncode, 0, r.stderr)
 
 
+class AdapterSessionRoot(RepoCase):
+    """Review round 1, F-1: Codex and OpenCode run the gate guard in-process with no `CLAUDE_PROJECT_DIR`; it judges
+    with the adapter's project root (the payload's `cwd`'s repo), not the repo of the directory a command `cd`s to.
+    The payload's cwd is the project; each command leaves it before writing into an engine root outside it."""
+
+    def setUp(self):
+        super().setUp()
+        self._out = tempfile.TemporaryDirectory()
+        self.addCleanup(self._out.cleanup)
+        B = self.out = Path(os.path.realpath(self._out.name))
+        self.home = B / "home"
+        (self.home / "bin").mkdir(parents=True)
+        os.environ["HOME"] = str(self.home)
+        os.environ["SDLC_AUDIT_LOG"] = "off"
+        self.site = B / "opt" / "eng" / "lib"  # an engine directory outside the project (ZOUJ_SDLC_LIB)
+        self.user = self.home / ".local" / "lib" / "python3" / "site-packages"  # a `pip --user` engine under ~
+        self.checkout = _repo(B / "checkout")  # an engine checkout, a repo of its own
+        for d in (self.site, self.user, self.checkout / "lib"):
+            (d / "sdlc_engine").mkdir(parents=True, exist_ok=True)
+        self.roots = (("engine", str(self.site)), ("recorded", str(self.user)),
+                      ("recorded", str(self.checkout / "lib")))  # fmt: skip
+        from sdlc_engine import engine_roots
+
+        p = mock.patch.object(engine_roots, "roots", side_effect=lambda home: self.roots)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def commands(self):
+        user_rel = str(self.user)[len(str(self.home)) + 1:]
+        return (
+            ("cd /", f"cd / && echo x >> {str(self.site)[1:]}/sdlc_engine/approvals.py", "engine"),
+            ("cd ~", f"cd ~ && echo x >> {user_rel}/sdlc_engine/approvals.py", "recorded"),
+            ("cd checkout", f"cd {self.checkout} && echo x >> lib/sdlc_engine/approvals.py", "recorded"),
+        )
+
+    def each_harness(self, cmd):
+        from sdlc_engine.adapters import codex, opencode
+
+        cwd = str(self.root)
+        yield "codex", lambda: codex._pre_tool_use({"hook_event_name": "PreToolUse", "cwd": cwd, "tool_name": "shell",
+                                                    "tool_input": {"command": ["bash", "-lc", cmd]}})  # fmt: skip
+        yield "opencode", lambda: opencode._tool({"tool": "shell", "input": {"command": cmd}, "cwd": cwd})
+
+    def test_cd_out_of_the_project_still_refused(self):
+        for name, cmd, kind in self.commands():
+            for harness, call in self.each_harness(cmd):
+                with self.subTest(cmd=name, harness=harness):
+                    with self.assertRaises(Exception) as caught:
+                        call()
+                    message = getattr(caught.exception, "message", str(caught.exception))
+                    self.assertIn("BLOCKED [G-TOOL-02] by zouj-ai-sdlc:", message)
+                    self.assertIn(f"writes into {NOUNS[kind]} (", message)
+                self.assertNotIn("CLAUDE_PROJECT_DIR", os.environ)  # nothing set for the call is left behind
+
+    def test_session_is_the_payload_repo(self):
+        """The adapter's root, not a `cd`: run from the checkout itself, its engine is project code, as before."""
+        from sdlc_engine.adapters import codex
+
+        cmd = "echo x >> lib/sdlc_engine/approvals.py"
+        codex._pre_tool_use({"hook_event_name": "PreToolUse", "cwd": str(self.checkout), "tool_name": "shell",
+                             "tool_input": {"command": ["bash", "-lc", cmd]}})  # fmt: skip
+
+
 class NoPathJoin(unittest.TestCase):
     """S7 (contract 8): `_protect_engine` is gone. The `engine` root covers the Codex and OpenCode routes, so neither
     adapter joins the engine's directory to PATH: the PATH the guards judge with is the call's own, byte-equal."""

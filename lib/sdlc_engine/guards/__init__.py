@@ -78,6 +78,7 @@ from .bounds import (
     SUBSTITUTED_CALL_LIMIT,
     _PATH_DIRS,
     _ENGINE_ROOTS,
+    _SESSION_ROOT,
     SUBSTITUTED_LIMIT,
     LS_FILES_BYTES,
     _short_flags,

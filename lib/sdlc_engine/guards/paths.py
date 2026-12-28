@@ -12,7 +12,7 @@ from .. import engine_roots, secret_scan
 from ..core import errors
 from ..machine import PLUGIN_ROOT, glob_hit, globs, project_root
 from .bounds import PATH_BYTES, PATH_LIMIT, _deadline, BRACE_LIMIT, FIND_TESTS, FIND_TESTS_LIMIT, _PATH_DIRS
-from .bounds import _ENGINE_ROOTS
+from .bounds import _ENGINE_ROOTS, _SESSION_ROOT
 
 
 GUARDED_RE = re.compile(r"^\.aiops/(config(/|\.json$)|(state|logs)(/|$)|install-state\.json$)")
@@ -61,10 +61,12 @@ UNREADABLE_PATH_RE = re.compile(r"CLAUDE_PLUGIN_ROOT|\.claude/plugins/|[$`*?\[{]
 
 
 def _session_root(cwd):
-    """The session's project root (0052 S6, spec flag 1): `CLAUDE_PROJECT_DIR` when set, else the git top level of
-    `cwd`. What counts as project code keys on it, so a `cd` into an engine checkout outside the session doesn't make
-    that engine project code. Once per call and directory (the per-call cache of `_writable_path_dirs`)."""
-    session = os.environ.get("CLAUDE_PROJECT_DIR") or ""
+    """The session's project root (0052 S6, spec flag 1): the root an in-process caller set for the call
+    (`_SESSION_ROOT`: the Codex and OpenCode adapters' root, review round 1 F-1), else `CLAUDE_PROJECT_DIR` when set,
+    else the git top level of `cwd`. What counts as project code keys on it, so a `cd` into an engine checkout, `/` or
+    the home directory doesn't make an engine project code. Once per call and directory (the per-call cache of
+    `_writable_path_dirs`)."""
+    session = _SESSION_ROOT.get() or os.environ.get("CLAUDE_PROJECT_DIR") or ""
     cache = _PATH_DIRS.get()
     key = ("session-root", session, str(cwd))  # a tuple: never one of the cache's PATH strings
     if cache is not None and key in cache:
