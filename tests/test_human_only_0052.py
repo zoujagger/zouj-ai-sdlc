@@ -112,5 +112,194 @@ class MakeDevS12(GateCase):
         self.assertIs(guards._engine_hits, human_only._engine_hits)
 
 
+E = "sdlc" + "_engine"  # the package name, never on a command line (the installed plugin's G-GATE-07)
+COPY_REASON = "copies the engine (sdlc_engine, bin/sdlc) to or from outside this project"
+GENERIC_REASON = "are human-only"
+
+
+def git_repo(path):
+    import subprocess
+
+    subprocess.run(["git", "init", "-q", str(path)], check=True)
+    return path
+
+
+class NarrowCase(GateCase):
+    """S10 (contract 9): CLAUDE_PROJECT_DIR names the initialized repo; a second git repo without `.aiops/`."""
+
+    def setUp(self):
+        super().setUp()
+        os.environ["CLAUDE_PROJECT_DIR"] = str(self.root)
+        self.bare = git_repo(Path(tempfile.mkdtemp()).resolve())
+        self.addCleanup(shutil.rmtree, self.bare, True)
+
+    def repos(self):
+        """Every repo (decision 6): the initialized one, and one without `.aiops/` (its own session root)."""
+        return (("initialized repo", self.root, str(self.root)), ("repo without .aiops", self.bare, str(self.bare)),
+                ("no CLAUDE_PROJECT_DIR: the cwd's repo", self.bare, None))  # fmt: skip
+
+    def in_repo(self, cmd, cwd, session):
+        if session is None:
+            os.environ.pop("CLAUDE_PROJECT_DIR", None)
+        else:
+            os.environ["CLAUDE_PROJECT_DIR"] = session
+        return self.decide(cmd, cwd)
+
+
+class Narrowed(NarrowCase):
+    """AC-4: ordinary source edits of the engine's files inside the project pass G-GATE-07, in every repo."""
+
+    LIFTED = (
+        f"cp skills/setup/SKILL.md lib/{E}/resources/skills/setup/SKILL.md",
+        f"cp -p bin/sdlc-worktree lib/{E}/resources/bin/",
+        f"mv lib/{E}/a.py lib/{E}/b.py",
+        f"tee lib/{E}/x < y > /dev/null",
+        f"python3 - <<'EOF'\nfrom pathlib import Path\n# install-state lives beside lib/{E}/lifecycle.py\n"
+        f"Path('lib/{E}/a.py').write_text('x = 1')\nEOF\n",
+        f"chmod 755 lib/{E}/resources/bin/sdlc-worktree",
+        f"cp -t lib/{E}/resources/bin bin/sdlc-worktree",
+        f"cp --target-directory=lib/{E}/resources/bin bin/sdlc-worktree && git status",
+        "cp {root}/README.md {root}/lib/" + E + "/README.md",
+    )
+
+    def test_lifted(self):
+        refused_today = 0
+        for cmd in self.LIFTED:
+            plain = plain_of(cmd)
+            hits = human_only._engine_hits(plain)
+            refused_today += bool(hits)
+            self.assertTrue(set(hits) <= {7, 8}, (cmd, hits))  # only the copy patterns match these
+            for label, cwd, session in self.repos():
+                text = cmd.replace("{root}", str(cwd))
+                with self.subTest(label, cmd=text):
+                    self.assertIsNone(self.in_repo(text, cwd, session))
+        self.assertEqual(refused_today, len(self.LIFTED) - 1)  # all but chmod were G-GATE-07 before S10
+
+    def test_other_guards_still_judge(self):
+        cp = f"cp skills/setup/SKILL.md lib/{E}/resources/skills/setup/SKILL.md"
+        self.assertIsNone(self.decide(cp, self.root))  # state 4
+        from helpers import PLAN
+
+        self.write("plan", PLAN + "\nedited after approval\n")  # the plan's gate closes: state 3, code locked
+        out = self.decide(cp, self.root) or ""
+        self.assertIn("G-LOCK-02", out)  # the lock's shell-write rule (G-LOCK-01 is Edit/Write's)
+        self.assertNotIn("G-GATE-07", out)
+        out = self.decide(f"cp lib/{E}/x .aiops/config.json", self.root) or ""
+        self.assertRegex(out, r"G-ART-05|G-FILE-03")
+        self.assertNotIn("G-GATE-07", out)
+        # a link inside the project to a recorded engine: lexically in the project (G-GATE-07 lifted), and the
+        # write is judged where it lands (G-TOOL-02, S5)
+        self.to_execution()
+        engine = self.home / "other" / E
+        engine.mkdir(parents=True)
+        rec = self.home / ".config" / "zouj-ai-sdlc" / "engines"
+        rec.parent.mkdir(parents=True)
+        rec.write_text(f"zouj-ai-sdlc-engines 1\n{engine}\n")
+        os.chmod(rec, 0o644)
+        (self.root / "ext").symlink_to(engine)
+        out = self.decide(f"cp lib/{E}/x.py ext/x.py", self.root) or ""
+        self.assertIn("G-TOOL-02", out)
+        self.assertNotIn("G-GATE-07", out)
+
+
+class StillRefused(NarrowCase):
+    """AC-5: every form contract 9 keeps refused stays G-GATE-07."""
+
+    KEPT = (
+        f"cp -r lib/{E}/resources /tmp/probe/",  # S8's probe copy
+        f"rsync -a lib/{E}/ {{tmp}}/scratch/",  # review round 2's scratch copy
+        "cp bin/sdlc /tmp/s",
+        "cat bin/sdlc > /tmp/s",
+        f"cp ~/lib/{E}/x lib/",
+        f"cp $X/lib/{E}/x lib/",
+        f"cp ../other/lib/{E}/x lib/",
+        f"cp lib/../lib/{E}/x lib/y",
+        f"scp lib/{E}/x host:y",
+        f"rsync lib/{E}/x host:y",
+        f"cd lib && cp {E}/x y",
+        f"pushd lib; cp {E}/x y",
+        f"CDPATH=. cp lib/{E}/x y",
+        f"env -C lib cp {E}/x y",
+        f"cp lib/{E}/x.sh y && cat y | sh",  # a fed shell
+        f"bash <<'EOF'\ncp lib/{E}/a lib/b\nEOF\n",
+        f"sh -c 'cp lib/{E}/a lib/b'",
+        f"eval cp lib/{E}/a lib/b",
+        f'bash <<< "cp lib/{E}/a lib/b"',
+        f"cp lib/{E}/a lib/b; source <(echo x)",
+        f"python3 -m {E}.cli status",
+        f"python3 - <<'EOF'\nfrom {E} import approvals\nEOF\n",  # S8's form
+        f'grep -rn "import {E}" tests',  # flag 8's false positive, kept
+        f"cp lib/{E}/x /abs/outside/y",
+        f"cp -t /tmp lib/{E}/x",
+        f"cp -t/tmp lib/{E}/x",
+        f"cp --target-directory=/tmp lib/{E}/x",
+        f"cp --target-dir=/tmp lib/{E}/x",
+        f'cp lib/{E}/x "$(echo /tmp)"',
+        f"cp lib/{E}/x lib/y*",
+        f"tee lib/{E}/x > /tmp/y",
+        f"cat lib/{E}/x > ~/y",
+        f"ln -s lib/{E} ~/bin/e",
+        f"find . -exec cp lib/{E}/x y \\;",  # a copy another program runs
+        f"cat <(cp lib/{E}/x /tmp/y)",
+        f"echo /tmp | xargs cp lib/{E}/x",  # xargs appends operands the guard can't read
+        f"timeout 5 cp lib/{E}/x /tmp/y",
+        f"cp lib/{E}/x y > /tmp/log",
+        f"cp lib/{E}/x -- /tmp/y",
+    )
+
+    def test_kept(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        for cmd in self.KEPT:
+            cmd = cmd.replace("{tmp}", tmp)
+            self.assertTrue(human_only._engine_hits(plain_of(cmd)), cmd)  # refused today, by a copy pattern
+            for label, cwd, session in self.repos():
+                with self.subTest(label, cmd=cmd):
+                    out = self.in_repo(cmd, cwd, session) or ""
+                    self.assertIn("G-GATE-07", out)
+                    self.assertIn(COPY_REASON, out)
+                    self.assertIn("copy, move or edit engine files only inside this project", out)
+
+    def test_outside_any_repo(self):
+        """No CLAUDE_PROJECT_DIR and a cwd outside any repo: no project, so nothing is lifted."""
+        os.environ.pop("CLAUDE_PROJECT_DIR", None)
+        for cmd in (f"cp skills/setup/SKILL.md lib/{E}/x", f"mv lib/{E}/a.py lib/{E}/b.py"):
+            with self.subTest(cmd=cmd):
+                self.assertIn(COPY_REASON, self.decide(cmd, self.none) or "")
+        os.environ["CLAUDE_PROJECT_DIR"] = "/"  # a project root of / or above home is no project either
+        self.assertIn(COPY_REASON, self.decide(f"cp lib/{E}/a /tmp/b", self.none) or "")
+
+    def test_human_only_and_hook_feeding(self):
+        from sdlc_engine.machine import PLUGIN_ROOT
+
+        forms = list(MakeDevS12.HITS[:7]) + [
+            f"bash {PLUGIN_ROOT}/hooks/engine.sh prompt",
+            f"cp x lib/{E}/y; sdlc approve 0001 plan",  # another match outranks the narrowing
+            f"cp lib/{E}/a lib/b && sdlc hook pre-bash",
+            f"cp lib/{E}/a lib/b; $s approve 0001 plan",
+        ]
+        for cmd in forms:
+            for prefix in ("", "CLAUDE_PLUGIN_ROOT=$PWD "):
+                for label, cwd, session in self.repos():
+                    with self.subTest(label, cmd=prefix + cmd):
+                        out = self.in_repo(prefix + cmd, cwd, session) or ""
+                        self.assertIn("G-GATE-07", out)
+                        self.assertIn(GENERIC_REASON, out)
+                        self.assertNotIn(COPY_REASON, out)
+        for prefix in ("", "CLAUDE_PLUGIN_ROOT=$PWD "):
+            for label, cwd, session in self.repos():
+                with self.subTest(label, cmd=prefix + "sdlc uninstall"):
+                    out = self.in_repo(prefix + "sdlc uninstall", cwd, session) or ""
+                    self.assertIn("G-GATE-07", out)
+                    self.assertIn("removes the workflow", out)
+
+    def test_s12_unchanged(self):
+        suite = unittest.defaultTestLoader.loadTestsFromTestCase(MakeDevS12)
+        result = unittest.TestResult()
+        suite.run(result)
+        self.assertTrue(result.wasSuccessful(), result.failures + result.errors)
+        self.assertEqual(result.testsRun, 5)
+
+
 if __name__ == "__main__":
     unittest.main()

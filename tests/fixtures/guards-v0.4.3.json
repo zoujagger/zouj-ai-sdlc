@@ -16,6 +16,10 @@
   "CLONE_VALUE_OPTS",
   "CMD_POS",
   "CONFIG_ENV_UNREAD_RE",
+  "COPY_DEVICES",
+  "COPY_OPAQUE_RE",
+  "COPY_PLAIN_WRAPPERS",
+  "COPY_WORDS",
   "DECLARERS",
   "DELETERS",
   "DEST_TARGET",
@@ -30,9 +34,11 @@
   "ENGINE_NOUNS",
   "ENGINE_RES",
   "ENGINE_SH_RE",
+  "ENGINE_WORD_RE",
   "ENV_RES",
   "FALSE_WORDS",
   "FD_DEVICE_RE",
+  "FED_WORDS",
   "FIND_ACTIONS",
   "FIND_DELETING",
   "FIND_FILTERS",
@@ -164,6 +170,7 @@
   "_checkout_index_args",
   "_code_paths",
   "_contains_protected",
+  "_copy_in_project",
   "_deadline",
   "_deletes_branches",
   "_dest_guarded",
@@ -850,6 +857,77 @@
   },
   {
    "names": [
+    "COPY_WORDS"
+   ],
+   "sha256": "7c2dce17608df4640132f03fe937ead8a43feb74182a8111688552d487f32e48",
+   "uses": []
+  },
+  {
+   "names": [
+    "ENGINE_WORD_RE"
+   ],
+   "sha256": "73d321d6e81b2c4d13f16bdee7454f5caa0bb6298e38558adc1f14c72be28443",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "COPY_OPAQUE_RE"
+   ],
+   "sha256": "6a39e14e0fac3c1434b6df4c4fb235bc53b4d3c07890452787b886790c5f6075",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "COPY_DEVICES"
+   ],
+   "sha256": "528a1370824803b091c724e652060b1ba046c3ea8ae62dbbc2df91842e27cb0a",
+   "uses": []
+  },
+  {
+   "names": [
+    "COPY_PLAIN_WRAPPERS"
+   ],
+   "sha256": "037b020a6e09fc3fdc877e1a5eea4465439a6b217a2d0ae69cfa58eec21297a8",
+   "uses": []
+  },
+  {
+   "names": [
+    "FED_WORDS"
+   ],
+   "sha256": "1002d6cc9f258e531016e079e04216cde1ccc8f0445578eb4b2ca6b4f81799b4",
+   "uses": [
+    "SHELLS"
+   ]
+  },
+  {
+   "names": [
+    "_copy_in_project"
+   ],
+   "sha256": "d27fd9e9fe1bf71450f2628b53ca4f1e88ce21dab13e80a588f652c2a7e8f346",
+   "uses": [
+    "COPY_DEVICES",
+    "COPY_OPAQUE_RE",
+    "COPY_PLAIN_WRAPPERS",
+    "COPY_WORDS",
+    "DIR_CMD_RE",
+    "DIR_ELSEWHERE_RE",
+    "ENGINE_WORD_RE",
+    "FED_WORDS",
+    "Path",
+    "SHELL_FED_RE",
+    "_resolved",
+    "os",
+    "re",
+    "segments",
+    "tokenize"
+   ]
+  },
+  {
+   "names": [
     "PARALLEL_VALUE_OPTS"
    ],
    "sha256": "996092176b577508fd8c12962be6c70b32b490236fcc8500608f8961da348e07",
@@ -1384,17 +1462,19 @@
    "names": [
     "_check_bash"
    ],
-   "sha256": "4b0b61b26d1c1f1db3cff8ebbdca7cbfff26ad86da9a4d51094a8c75b78d2ec9",
+   "sha256": "1d95f8d5e307786a0491725354ccea7290ccbaf807e2dfdc3a282c82694c7a4a",
    "uses": [
     "Path",
     "SPACE_RUN_RE",
     "_check_command",
+    "_copy_in_project",
     "_dynamic_engine_call",
     "_engine_hits",
     "_fold_newline_run",
     "_human_only",
     "_plugin_engine_sh",
     "_scaffold_elsewhere",
+    "_session_root",
     "config",
     "current_branch",
     "initialized",
@@ -1408,7 +1488,7 @@
    "names": [
     "_human_only"
    ],
-   "sha256": "2d51f49b18e9c7bbcd4890babd8cd459cbb0c6e1fc80c7616e585cc1b4e52929",
+   "sha256": "3c59d27db24c2edcb9eb27be42f4104549dc14d8e79ae11dabd8a6763ce94a5a",
    "uses": [
     "ENV_RES",
     "FORMAT_TRAILER_RE",

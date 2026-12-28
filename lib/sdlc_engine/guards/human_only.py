@@ -226,6 +226,80 @@ def _dynamic_engine_call(cmd, plain):
     return False
 
 
+COPY_WORDS = {"cp", "install", "rsync", "ln", "mv", "scp", "cat", "tee"}  # ENGINE_RES[7] and [8]'s command words
+ENGINE_WORD_RE = re.compile(r"\bbin/sdlc\b|\bsdlc_engine\b")
+COPY_OPAQUE_RE = re.compile(r"[$`*?\[{]")
+COPY_DEVICES = {"/dev/null", "/dev/tty"}  # standard devices, read as in the project for this rule only
+COPY_PLAIN_WRAPPERS = {"command", "builtin", "exec", "nohup", "time", "sudo", "doas"}  # read only when bare
+FED_WORDS = SHELLS | {"source", ".", "eval"}
+
+
+def _copy_in_project(cmd, plain, cwd, session):
+    """True when a command that only ENGINE_RES[7]/[8] match keeps every engine path inside the session project
+    (0052 S10, spec contract 9): every `bin/sdlc`/`sdlc_engine` word and every operand, target-directory value and
+    redirect target of each copy command read lexically from the cwd lies inside `session`; no `cd`, `pushd`,
+    `popd`, `CDPATH` or `env -C`; no shell, `source`, `.` or `eval` fed by a pipe, a heredoc, a here-string or `-c`.
+    Stricter than the contract where it can't read a copy's operands: a copy word that isn't its simple command's
+    command word (`find -exec cp`, `xargs cp`, `<(cp …)`, `timeout 5 cp`) refuses. A heredoc body given to another
+    program is text, not a path (the plan's Approach); ENGINE_RES[9] still reads it."""
+    if session is None or DIR_CMD_RE.search(plain) or DIR_ELSEWHERE_RE.search(plain) or SHELL_FED_RE.search(plain):
+        return False
+    s = str(session)
+    home = str(_resolved(Path.home()))
+    if s == "/" or home == s or home.startswith(s.rstrip("/") + "/") or not (Path(s) / ".git").exists():
+        return False  # no project: `/`, the home directory or above it, or no repo
+    base = str(_resolved(Path(cwd)))
+
+    def inside(w):
+        if not w or COPY_OPAQUE_RE.search(w) or w.startswith("~") or ":" in w or ".." in w.split("/"):
+            return False
+        if w in COPY_DEVICES:
+            return True
+        p = os.path.normpath(w if w.startswith("/") else os.path.join(base, w))
+        return p == s or p.startswith(s.rstrip("/") + "/")
+
+    def mention_inside(w):
+        if w.startswith("-"):  # an option's value: `--opt=path`; any other option form can't be read
+            return "=" in w and inside(w.split("=", 1)[1])
+        return inside(w)
+
+    for words, redirs in segments(tokenize(cmd)):
+        names = [Path(w).name for w in words]
+        if any(n in FED_WORDS for n in names) and (
+            "eval" in names or "<<" in cmd or any(re.match(r"^-\w*c", w) for w in words)
+        ):
+            return False  # a shell given a heredoc, a here-string or -c
+        mentions = [w for w in words + redirs if ENGINE_WORD_RE.search(w)]
+        if not mentions:
+            continue
+        if not all(mention_inside(w) for w in mentions):
+            return False
+        i = 0
+        while i < len(words) and (words[i] in COPY_PLAIN_WRAPPERS or re.match(r"^[A-Za-z_]\w*=", words[i])):
+            i += 1
+        if any(n in COPY_WORDS for k, n in enumerate(names) if k != i):
+            return False  # a copy run by another program, or one whose operands it can't place
+        if i >= len(words) or names[i] not in COPY_WORDS:
+            continue
+        operands = False  # after `--`
+        for w in words[i + 1 :]:
+            if not operands and w == "--":
+                operands = True
+            elif not operands and w.startswith("--"):
+                name, eq, value = w.partition("=")
+                if eq and len(name) >= 3 and "--target-directory".startswith(name) and not inside(value):
+                    return False
+            elif not operands and w.startswith("-") and w != "-":
+                t = w.find("t", 1)  # `-t DIR` (its value is the next word) or `-tDIR`, `-at/DIR`
+                if t > 0 and w[t + 1 :] and not inside(w[t + 1 :]):
+                    return False
+            elif not inside(w):
+                return False
+        if not all(inside(r) for r in redirs):
+            return False
+    return True
+
+
 GIT_CONFIG_ENV_RE = re.compile(r"^GIT_CONFIG(_GLOBAL|_SYSTEM)?=")
 # a real uninstall is human-only; its --dry-run is open to anyone (group 3: the rest of that simple command)
 UNINSTALL_RE = re.compile(r"(^|[\s;&|(/])sdlc\s+(-\S+\s+)*uninstall\b([^;&|\n]*)")
@@ -239,9 +313,10 @@ def _fold_newline_run(m):
     return run if run.count("\n") < 3 else run[:first] + "\n\n" + run[last + 1 :]
 
 
-def _human_only(cmd, plain, hook_sh, human_only, initialized_):
+def _human_only(cmd, plain, hook_sh, human_only, initialized_, copy=False):
     """G-GATE-06, G-ENV-02, G-GATE-07 on the command text, in every repo (0026 R-5, ADR 0004): what they protect
-    may be another repo's gate, so where the session started says nothing about the risk."""
+    may be another repo's gate, so where the session started says nothing about the risk. `copy`: only the copy
+    and import patterns (ENGINE_RES[7..9]) matched, so the refusal says so (0052 S10, contract 9)."""
     if TRAILER_RE.search(plain) or (
         "AIOps-" in plain  # both alternatives need it; the scan is quadratic on one long word (0025 S17)
         and "Approval" in plain
@@ -266,6 +341,15 @@ def _human_only(cmd, plain, hook_sh, human_only, initialized_):
             "G-GATE-07",
             "`sdlc uninstall` removes the workflow's files; it is human-only.",
             "preview it with `sdlc uninstall --dry-run`; the human runs the real uninstall in their own terminal.",
+        )
+    if human_only and copy:
+        return _block(
+            "G-GATE-07",
+            "the command copies the engine (sdlc_engine, bin/sdlc) to or from outside this project, or runs it "
+            "through Python (-m sdlc_engine, import sdlc_engine, sdlc_engine.): a copy or an import can run its "
+            "human-only commands under another name, so it is human-only.",
+            "copy, move or edit engine files only inside this project (every path inside it, no cd), or use the "
+            "Edit/Write tool; run the engine as `sdlc <command>`; the human runs anything else in their own terminal.",
         )
     if human_only:
         return _block(

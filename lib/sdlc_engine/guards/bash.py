@@ -47,6 +47,7 @@ from .paths import (
     _prefix_dir,
     PATH_WORD_VALUE_OPTS,
     _device,
+    _session_root,
 )
 from .git_ops import (
     _in_git_dir,
@@ -123,6 +124,7 @@ from .human_only import (
     _engine_hits,
     _plugin_engine_sh,
     _dynamic_engine_call,
+    _copy_in_project,
     GIT_CONFIG_ENV_RE,
     _fold_newline_run,
     _human_only,
@@ -212,9 +214,15 @@ def _check_bash(data, cmd):
     if not cmd.strip():
         return None
     hook_sh = _plugin_engine_sh(plain, cwd)
-    human_only = hook_sh or bool(_engine_hits(plain)) or _dynamic_engine_call(cmd, plain)
+    hits = _engine_hits(plain)
+    dynamic = _dynamic_engine_call(cmd, plain)
+    # 0052 S10 (contract 9): a command only the copy patterns match passes when every engine path stays inside the
+    # session project; the import pattern (9) and every other check are never lifted
+    copy_only = bool(hits) and set(hits) <= {7, 8, 9} and not hook_sh and not dynamic
+    lifted = copy_only and 9 not in hits and _copy_in_project(cmd, plain, cwd, _session_root(cwd))
+    human_only = hook_sh or (bool(hits) and not lifted) or dynamic
     initialized_ = initialized(root)
-    blocked = _human_only(cmd, plain, hook_sh, human_only, initialized_)
+    blocked = _human_only(cmd, plain, hook_sh, human_only, initialized_, copy=copy_only)
     if blocked:
         return blocked
     # the command, then (0027 S4, R-4) its text with a word-initial /proc/self/cwd read as `.`, the shell's own cwd:
