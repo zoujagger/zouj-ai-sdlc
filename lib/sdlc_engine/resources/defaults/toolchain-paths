@@ -1,6 +1,6 @@
 # What runs inside the human's approval, outside any repo: never written by agents (shell or Edit/Write), in every
-# repo where the plugin is installed (bash glob syntax; `*` crosses `/`). ~/bin is also covered. Read by
-# hooks/guard-files.sh and lib/sdlc_engine/guards/.
+# repo where the plugin is installed (bash glob syntax; `*` crosses `/`). ~/bin is also covered, and so is the
+# engines record (~/.config/zouj-ai-sdlc/engines, ADR 0011). Read by hooks/guard-files.sh and lib/sdlc_engine/guards/.
 */.gitconfig git global config
 */.config/git/* git global config
 */.bashrc shell startup
@@ -21,3 +21,8 @@
 */opencode.jsonc OpenCode config and plugins in a directory above the repo (OpenCode reads them up to /)
 */.opencode OpenCode config and plugins in a directory above the repo (OpenCode reads them up to /)
 */.opencode/* OpenCode config and plugins in a directory above the repo (OpenCode reads them up to /)
+*/.config/zouj-ai-sdlc engines record directory (every call protects the engines it lists)
+*/.config/zouj-ai-sdlc/* engines record (every call protects the engines it lists)
+*/.local/share/uv/* uv tools and uv-managed Pythons (an engine and its interpreter)
+*/.pyenv/versions/* pyenv Pythons (an engine's interpreter)
+*/.local/share/pipx/* pipx virtualenvs (an engine and its interpreter)

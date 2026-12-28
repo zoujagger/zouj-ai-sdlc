@@ -698,5 +698,111 @@ class NoPathJoin(unittest.TestCase):
                 self.assertEqual(os.environ["PATH"], before)
 
 
+TOOLCHAIN_LIST = ROOT / "lib" / "sdlc_engine" / "resources" / "defaults" / "toolchain-paths"
+# S8 (spec contract 6): the five lines, each with its reason, in this order
+TOOLCHAIN_ADDED = (
+    ("*/.config/zouj-ai-sdlc", "engines record directory (every call protects the engines it lists)"),
+    ("*/.config/zouj-ai-sdlc/*", "engines record (every call protects the engines it lists)"),
+    ("*/.local/share/uv/*", "uv tools and uv-managed Pythons (an engine and its interpreter)"),
+    ("*/.pyenv/versions/*", "pyenv Pythons (an engine's interpreter)"),
+    ("*/.local/share/pipx/*", "pipx virtualenvs (an engine and its interpreter)"),
+)
+# every glob the list held before S8 (0051's file); none may go
+TOOLCHAIN_BEFORE = (
+    "*/.gitconfig", "*/.config/git/*", "*/.bashrc", "*/.bash_aliases", "*/.bash_logout", "*/.bash_profile",
+    "*/.bash_login", "*/.profile", "*/.zshrc", "*/.zshenv", "*/.zprofile", "*/.config/fish/*", "*/.local/bin/*",
+    "*/.claude/plugins/*", "*/.claude/settings.json", "*/.config/opencode/*", "*/opencode.json", "*/opencode.jsonc",
+    "*/.opencode", "*/.opencode/*",
+)  # fmt: skip
+
+
+class Toolchain(RepoCase):
+    """S8 (AC-2, contract 6): the engines record, its directory and the uv, pyenv and pipx install directories are
+    toolchain paths, so Edit/Write and shell writes there are G-TOOL-04 in every repo. HOME is a temp directory with
+    no record."""
+
+    def setUp(self):
+        super().setUp()
+        self._out = tempfile.TemporaryDirectory()
+        self.addCleanup(self._out.cleanup)
+        B = self.out = Path(os.path.realpath(self._out.name))
+        self.home = B / "home"
+        (self.home / "bin").mkdir(parents=True)
+        os.environ["HOME"] = str(self.home)
+        h = self.home
+        # target -> the reason of the entry that matches it
+        self.targets = {
+            h / ".config" / "zouj-ai-sdlc" / "engines": TOOLCHAIN_ADDED[1][1],
+            h / ".config" / "zouj-ai-sdlc" / "new": TOOLCHAIN_ADDED[1][1],
+            h / ".config" / "zouj-ai-sdlc": TOOLCHAIN_ADDED[0][1],
+            h / ".local" / "share" / "uv" / "tools" / "zouj-ai-sdlc" / "bin" / "sdlc": TOOLCHAIN_ADDED[2][1],
+            h / ".pyenv" / "versions" / "3.12.1" / "bin" / "python3": TOOLCHAIN_ADDED[3][1],
+            h / ".local" / "share" / "pipx" / "venvs" / "zouj-ai-sdlc" / "x": TOOLCHAIN_ADDED[4][1],
+        }
+
+    def uninitialized(self):
+        bare = self.out / "bare"
+        bare.mkdir(exist_ok=True)
+        subprocess.run(["git", "init", "-q", str(bare)], check=True)
+        return bare
+
+    def run_files(self, target, project):
+        import io
+
+        from sdlc_engine.adapters import claude_code
+
+        data = {"hook_event_name": "PreToolUse", "tool_name": "Write", "cwd": str(project),
+                "tool_input": {"file_path": str(target), "content": "x\n"}}  # fmt: skip
+        env = {"HOME": str(self.home), "CLAUDE_PROJECT_DIR": str(project), "SDLC_AUDIT_LOG": "off"}
+        err = io.StringIO()
+        with mock.patch.object(sys, "stdin", io.StringIO(json.dumps(data))), mock.patch.object(sys, "stderr", err), \
+                mock.patch.dict(os.environ, env):  # fmt: skip
+            rc = claude_code.main(["files"])
+        return rc, err.getvalue()
+
+    def test_edit_write_refused(self):
+        for project in (self.root, self.uninitialized()):
+            for target, reason in self.targets.items():
+                with self.subTest(project=project.name, target=str(target)):
+                    rc, err = self.run_files(target, project)
+                    self.assertEqual(rc, 2, err)
+                    self.assertIn("BLOCKED [G-TOOL-04] by guard-files:", err)
+                    self.assertIn(f"is part of what runs when the human approves ({reason}).", err)
+
+    def test_shell_writes_refused(self):
+        from sdlc_engine import guards
+
+        for project in (self.root, self.uninitialized()):
+            for target in self.targets:
+                with self.subTest(project=project.name, target=str(target)):
+                    msg = guards.check_bash({"tool_input": {"command": f"echo x > {target}"}, "cwd": str(project)})
+                    self.assertIsNotNone(msg)
+                    self.assertIn("BLOCKED [G-TOOL-04] by zouj-ai-sdlc:", msg)
+                    self.assertIn(f"'{target}' is part of what runs when the human approves", msg)
+        for target in self.targets:  # the safety check alone, as in a repo without `.aiops/`
+            with self.subTest(gates=False, target=str(target)):
+                msg, _ = guards._write_safety_problem(str(target), ["echo", "x"], str(self.root), self.root, False)
+                self.assertIsNotNone(msg)
+                self.assertIn("BLOCKED [G-TOOL-04]", msg)
+
+    def test_list_lines(self):
+        entries = [ln.split(" ", 1) for ln in TOOLCHAIN_LIST.read_text().splitlines() if ln and not ln.startswith("#")]
+        globs = [e[0] for e in entries]
+        for glob, reason in TOOLCHAIN_ADDED:
+            with self.subTest(glob=glob):
+                self.assertIn([glob, reason], entries)
+                self.assertLessEqual(glob.count("*"), 2)
+        for glob in TOOLCHAIN_BEFORE + _opencode_toolchain_globs():
+            self.assertIn(glob, globs)
+        self.assertEqual([g for g in globs if g not in TOOLCHAIN_BEFORE], [g for g, _ in TOOLCHAIN_ADDED])
+        self.assertIn("engines record", "".join(ln for ln in TOOLCHAIN_LIST.read_text().splitlines()[:3]))
+
+
+def _opencode_toolchain_globs():
+    from test_opencode_protection import Toolchain as OpenCodeToolchain
+
+    return tuple(OpenCodeToolchain.GLOBS)
+
+
 if __name__ == "__main__":
     unittest.main()

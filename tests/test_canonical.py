@@ -539,6 +539,7 @@ class Boundaries(unittest.TestCase):
                  ":(exclude)lib/sdlc_engine/guards/bounds.py",  # 0052 S5: _ENGINE_ROOTS, once per call
                  ":(exclude)lib/sdlc_engine/guards/commands.py",  # 0052 S5: _in_engine, the per-kind G-TOOL-02
                  ":(exclude)lib/sdlc_engine/guards/edit.py",  # 0052 S5: check_edit's G-TOOL-01 on every root
+                 ":(exclude)lib/sdlc_engine/resources/defaults/toolchain-paths",  # 0052 S8: the record, uv, pyenv, pipx
                  # a release adds its version to the byte copy of defaults/scaffold-history.json (0.7.0)
                  ":(exclude)lib/sdlc_engine/resources/defaults/scaffold-history.json"]
         out = subprocess.run(["git", "-C", str(ROOT), "diff", "--name-only", "main", "--", *paths],
