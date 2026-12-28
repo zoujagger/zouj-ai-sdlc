@@ -27,6 +27,7 @@
   "ENGINE_EVENT_RE",
   "ENGINE_MENTIONS",
   "ENGINE_MENTIONS_LIMIT",
+  "ENGINE_NOUNS",
   "ENGINE_RES",
   "ENGINE_SH_RE",
   "ENV_RES",
@@ -142,6 +143,7 @@
   "WRAPPER_WORDS",
   "WatchdogExpired",
   "_DEADLINE",
+  "_ENGINE_ROOTS",
   "_PATH_DIRS",
   "_SUBSTITUTED",
   "__all__",
@@ -172,6 +174,7 @@
   "_download_targets",
   "_dynamic_engine_call",
   "_engine_hits",
+  "_engine_refusal",
   "_exact_operand",
   "_expand",
   "_extract_dirs",
@@ -210,8 +213,8 @@
   "_hits_main_ref",
   "_holds_toolchain",
   "_human_only",
+  "_in_engine",
   "_in_git_dir",
-  "_in_plugin",
   "_incoming_archive",
   "_incoming_git",
   "_incoming_head",
@@ -243,6 +246,7 @@
   "_prefix_dir",
   "_protected_files_under",
   "_realpath",
+  "_record_refusal",
   "_ref_destinations",
   "_ref_move",
   "_ref_writes",
@@ -257,6 +261,7 @@
   "_segment_write",
   "_short",
   "_short_flags",
+  "_shown_root",
   "_strip_count",
   "_strip_prefix",
   "_substituted",
@@ -270,6 +275,7 @@
   "_update_refs",
   "_via_links_all",
   "_watchdog_message",
+  "_within",
   "_worktree_branch",
   "_writable_path_dirs",
   "_write_safety_problem",
@@ -453,16 +459,21 @@
    "names": [
     "check_edit"
    ],
-   "sha256": "3a83f0384ce2c293d36f85707cd69a9ffa00ca2cc9c77dbde3fd095e952855c2",
+   "sha256": "d626725aa6d0b0ab3c75bce9f1d66b16a7327c3f8d6c56183892e6de5ae25540",
    "uses": [
     "ARTIFACT_RE",
     "GUARDED_RE",
     "INTENT_DIR_RE",
     "INTENT_TREE_RE",
+    "Path",
     "_block",
-    "_in_plugin",
+    "_engine_refusal",
+    "_in_engine",
+    "_record_refusal",
     "_rel",
     "check_artifact",
+    "engine_roots",
+    "errors",
     "glob_hit",
     "globs",
     "initialized",
@@ -1335,15 +1346,19 @@
    "names": [
     "_check_bash_bounded"
    ],
-   "sha256": "53cce68c2cc989ef9ca5e38845ff549c26cbe678e86446680e2cf4ec49e44606",
+   "sha256": "b00387a1d0bcd36285464a8c3b7492bf79754323dd8588b266ba5dc1553d5a09",
    "uses": [
     "MAX_COMMAND_BYTES",
+    "Path",
     "_DEADLINE",
+    "_ENGINE_ROOTS",
     "_PATH_DIRS",
     "_SUBSTITUTED",
     "_block",
     "_check_bash",
+    "_record_refusal",
     "_short",
+    "engine_roots",
     "errors",
     "secret_scan"
    ]
@@ -2277,6 +2292,15 @@
   },
   {
    "names": [
+    "_ENGINE_ROOTS"
+   ],
+   "sha256": "aef4835b1909b7b10f76121b1b8e69d99e70574234fe2b8aafdb11473a9451f5",
+   "uses": [
+    "contextvars"
+   ]
+  },
+  {
+   "names": [
     "_writable_path_dirs"
    ],
    "sha256": "0888c9dec72b8f567151d427e292109cdd583cb5bb8b166d5203775a250784a6",
@@ -2319,25 +2343,76 @@
   },
   {
    "names": [
-    "_in_plugin"
+    "_within"
    ],
-   "sha256": "1dac2509148519b428e7f45413a26079dbdd54b937f598b613a6e600323ec5ff",
+   "sha256": "822f5c8ed337a21ad762d4e474f19d81b18d8cce5fd34c1a0dd73f17e748a585",
+   "uses": []
+  },
+  {
+   "names": [
+    "_in_engine"
+   ],
+   "sha256": "a528e1cfdb9278559aaa13912b09ff363b0e87bffe42376fc50761f4674b8c7b",
    "uses": [
     "PLUGIN_ROOT",
+    "Path",
+    "_ENGINE_ROOTS",
+    "_resolved",
+    "_within",
+    "engine_roots"
+   ]
+  },
+  {
+   "names": [
+    "_shown_root"
+   ],
+   "sha256": "462caee0946f15747f57e55ecd6d7c91d895843753ec2cc842667e1e7aa8e172",
+   "uses": [
     "Path",
     "_resolved"
    ]
   },
   {
    "names": [
+    "_engine_refusal"
+   ],
+   "sha256": "64b6939515b521ce57dd29fc6a653e1f52430ac07773c7d4a70aab4888ec018c",
+   "uses": [
+    "ENGINE_NOUNS",
+    "ENGINE_TEXT",
+    "_block",
+    "_shown_root"
+   ]
+  },
+  {
+   "names": [
+    "ENGINE_NOUNS"
+   ],
+   "sha256": "1af69cba9a712bd0dd0efe1852dc78ffd46e246bf11c65af9cc8bc143f84f070",
+   "uses": []
+  },
+  {
+   "names": [
+    "_record_refusal"
+   ],
+   "sha256": "f2d8c505a534b7fee8270a97de5da01f1cab9ad585a8d8c0d2108e9174015c46",
+   "uses": [
+    "RECORD_PROCEDURE",
+    "RECORD_REASON",
+    "_block"
+   ]
+  },
+  {
+   "names": [
     "_write_safety_problem"
    ],
-   "sha256": "da807c9a791bac392031e571bc17d4a4a0effcd973560017a48c32c19bfb136e",
+   "sha256": "815cb01bd96a078d9e076dbd36c992c1a4faa651566d62a1a2d43893e4f0ddd4",
    "uses": [
     "Path",
     "_block",
+    "_engine_refusal",
     "_holds_toolchain",
-    "_in_plugin",
+    "_in_engine",
     "_rel",
     "_secret_template",
     "_toolchain_path",

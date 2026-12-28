@@ -1837,7 +1837,8 @@ class HumanOnlyEveryRepo(RepoCase):
         "cd d && ln -s ../src target.txt && rm target.txt/../target.txt",
         "cd d && ln -s ../src target.txt && unlink target.txt/../target.txt",
         "ln -s out q && rm ./q/.",
-        "ln -st sub ~/bin /usr/share && bash -c 'd=sub/bin; (d=sub/share); ln -sfn /usr/bin/true $d/'",
+        # 0052 S5: /srv, not /usr/share: /usr is /usr/bin/python3's prefix, an interpreter root judged first (G-TOOL-02)
+        "ln -st sub ~/bin /srv && bash -c 'd=sub/bin; (d=sub/srv); ln -sfn /usr/bin/true $d/'",
     )
     SYMLINK_ROUND13_BIN = (  # the link map reads `q/` as ~/bin first: G-TOOL-04 keeps its rule
         "ln -s ~/bin q && ln -sfn /usr/bin/true q/",
@@ -1935,7 +1936,7 @@ class HumanOnlyEveryRepo(RepoCase):
     GAWK_R15_BIN = (
         "gawk --i inplace 1 $HOME/bin/tool",
         "gawk -bi inplace 1 $HOME/bin/tool",
-        "gawk -i /usr/share/awk/inplace.awk 1 $HOME/bin/tool",
+        "gawk -i /srv/awk/inplace.awk 1 $HOME/bin/tool",  # 0052 S5: not under /usr, an interpreter root (G-TOOL-02)
     )
     # R15-4, undone by S41 (R16-1): any `<` counts, so these are refused (the CHANGELOG's trade-off)
     LT_REFUSED = (

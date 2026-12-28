@@ -16,7 +16,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from helpers import ROOT
+from helpers import ROOT, RepoCase
 from test_codex_patch import add, patch, update
 
 sys.path.insert(0, str(ROOT / "lib"))
@@ -450,6 +450,113 @@ class Audit(RouteCase):
             self.assertNotIn(root, log[0])
         self.assertNotIn("zouj-ai-sdlc/engines", log[0])
         self.assertNotIn(stdlib, log[0])
+
+
+# 0052 spec contract 4: the noun G-TOOL-02 names for each kind (the plugin's text is today's)
+NOUNS = {
+    "engine": "the engine these guards run",
+    "interpreter": "the Python interpreter that runs the engine",
+    "recorded": "an engine recorded on this machine",
+}
+
+
+class GateGuard(RepoCase):
+    """S5: the gate guard (`check_bash`, `check_edit`, in-process) judges shell writes and edits against the same
+    roots as the core rule, `engine_roots.roots` patched to fixture roots outside the project, HOME a temp
+    directory."""
+
+    def setUp(self):
+        super().setUp()
+        self._out = tempfile.TemporaryDirectory()
+        self.addCleanup(self._out.cleanup)
+        B = self.out = Path(os.path.realpath(self._out.name))
+        self.home = B / "home"
+        self.engine, self.interp = B / "site", B / "python"
+        self.recorded = self.home / ".local" / "share" / "uv" / "tools" / "zouj-ai-sdlc" / "lib"
+        for d in (self.home / "bin", self.engine / "sdlc_engine", self.interp / "lib", self.recorded / "sdlc_engine"):
+            d.mkdir(parents=True)
+        os.environ["HOME"] = str(self.home)
+        self.kinds = {"engine": self.engine, "interpreter": self.interp, "recorded": self.recorded}
+        self.roots = tuple((k, str(p)) for k, p in self.kinds.items())
+        from sdlc_engine import engine_roots
+
+        self.patcher = mock.patch.object(engine_roots, "roots", side_effect=lambda home: self.roots)
+        self.roots_mock = self.patcher.start()
+        self.addCleanup(self.patcher.stop)
+
+    def bash(self, cmd, cwd=None):
+        from sdlc_engine import guards
+
+        return guards.check_bash({"tool_input": {"command": cmd}, "cwd": str(cwd or self.root)})
+
+    def edit(self, path, cwd=None):
+        from sdlc_engine import guards
+
+        data = {"tool_name": "Write", "tool_input": {"file_path": str(path), "content": "x"}, "cwd": str(cwd or self.root)}
+        return guards.check_edit(data)
+
+    def assertBlocked(self, msg, rule, *needles):
+        self.assertIsNotNone(msg)
+        self.assertIn(f"BLOCKED [{rule}] by zouj-ai-sdlc:", msg)
+        for n in needles:
+            self.assertIn(n, msg)
+
+    def uninitialized(self):
+        bare = self.out / "bare"
+        bare.mkdir()
+        subprocess.run(["git", "init", "-q", str(bare)], check=True)
+        return bare
+
+    def test_shell_writes_each_kind(self):
+        """Shell writes into each kind are G-TOOL-02 with the kind's noun and procedure, in an initialized repo and in
+        a repo without `.aiops/` (`gates=False`). The `mv` source is outside the repo: a project source is a write
+        the lock judges first (state 1 here)."""
+        for where in (self.root, self.uninitialized()):
+            for kind, r in self.kinds.items():
+                for cmd in (f"echo x >> {r}/sdlc_engine/a.py", f"cp src/app.py {r}/", f"mv {self.out}/x {r}/y",
+                            f"rm {r}/z", f"tee {r}/t < /dev/null", f"tar -xf a.tar -C {r}"):  # fmt: skip
+                    with self.subTest(where=where.name, kind=kind, cmd=cmd):
+                        self.assertBlocked(self.bash(cmd, where), "G-TOOL-02", f"writes into {NOUNS[kind]} (",
+                                           REASONS[kind][1])  # fmt: skip
+
+    def test_edit_each_kind(self):
+        for kind, r in self.kinds.items():
+            target = r / "sdlc_engine" / "approvals.py"
+            with self.subTest(kind=kind):
+                shown = "~" + str(r)[len(str(self.home)):] if kind == "recorded" else str(r)
+                self.assertBlocked(self.edit(target), "G-TOOL-01", f"'{target}' " + REASONS[kind][0].format(root=shown),
+                                   REASONS[kind][1])  # fmt: skip
+
+    def test_plugin_unchanged(self):
+        msg = self.bash(f"echo x > {ROOT}/lib/x.py", self.uninitialized())
+        self.assertBlocked(msg, "G-TOOL-02", "writes into the installed plugin (",
+                           "the plugin's code is what the human runs to approve; change it through its own repo.")  # fmt: skip
+
+    def test_in_repo_venv_is_project_code(self):
+        venv = self.root / ".venv" / "lib"
+        venv.mkdir(parents=True)
+        self.roots = (("interpreter", str(self.root / ".venv")),)
+        msg = self.bash("echo x > .venv/lib/x.py")
+        self.assertIsNotNone(msg)  # judged by the lock as any project file (state 1 here)
+        self.assertNotIn("G-TOOL-02", msg)
+        self.assertRegex(msg, r"BLOCKED \[G-LOCK-\d+\]")
+
+    def test_unreadable_record(self):
+        self.patcher.stop()
+        rec = self.home / ".config" / "zouj-ai-sdlc" / "engines"
+        rec.parent.mkdir(parents=True)
+        rec.write_text("zouj-ai-sdlc-engines 1\n")
+        os.chmod(rec, 0o666)
+        want = (port.RECORD_REASON.format(reason="group- or world-writable"), port.RECORD_PROCEDURE)
+        self.assertBlocked(self.bash("ls", self.uninitialized()), "G-FAIL-05", *want)
+        self.assertBlocked(self.edit(self.root / "src" / "app.py"), "G-FAIL-05", *want)
+        self.patcher.start()
+
+    def test_roots_once_per_call(self):
+        out = self.out / "o"
+        targets = " ".join(str(out / f"t{i}") for i in range(10))
+        self.assertIsNone(self.bash(f"tee {targets} < /dev/null", self.uninitialized()))
+        self.assertEqual(self.roots_mock.call_count, 1)
 
 
 if __name__ == "__main__":

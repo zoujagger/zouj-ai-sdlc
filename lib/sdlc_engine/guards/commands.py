@@ -9,12 +9,15 @@ import re
 import shlex
 from pathlib import Path
 
-from .. import secret_scan
+from .. import engine_roots, secret_scan
 from ..core import errors
+from ..core.port import RECORD_PROCEDURE, RECORD_REASON
+from ..core.rules.files import ENGINE_TEXT
 from ..shell import tokenize
 from ..machine import PLUGIN_ROOT, glob_hit_ci, globs, phrase
 from .bounds import (
     _block,
+    _ENGINE_ROOTS,
     PATH_BYTES,
     PATH_LIMIT,
     _deadline,
@@ -854,25 +857,68 @@ SAFE_READ_COMMANDS = {
 }
 
 
-def _in_plugin(target, cwd, root):
-    """True for a write into the installed plugin (not when the project *is* the plugin checkout)."""
-    if _resolved(PLUGIN_ROOT) == _resolved(root):
-        return False
+def _within(p, d):
+    return p == d or d in p.parents
+
+
+def _in_engine(target, cwd, root, roots=None):
+    """(kind, root) for a write into the installed plugin (kind 'plugin'; not when the project *is* the plugin
+    checkout) or into one of the call's engine roots (0052 spec contract 4: 'engine', 'interpreter', 'recorded'),
+    else None. A root equal to the project root or inside it is project code; one that holds the project doesn't
+    judge the project's own files (contract 3). The roots are `roots`, else the call's (`_ENGINE_ROOTS`), else
+    computed here (a caller outside a call)."""
     p = Path(target).expanduser()
-    p = (Path(cwd) / p) if not p.is_absolute() else p
-    try:
-        _resolved(p).relative_to(_resolved(PLUGIN_ROOT))
-        return True
-    except ValueError:
-        return False
+    p = _resolved((Path(cwd) / p) if not p.is_absolute() else p)
+    root_r, plugin_r = _resolved(root), _resolved(PLUGIN_ROOT)
+    if plugin_r != root_r and _within(p, plugin_r):
+        return "plugin", str(plugin_r)
+    if roots is None:
+        roots = _ENGINE_ROOTS.get()
+    if roots is None:
+        roots = engine_roots.roots(str(Path.home()))
+    in_project = _within(p, root_r)
+    for kind, r in roots:
+        r = _resolved(r)
+        if _within(r, root_r) or in_project:
+            continue
+        if _within(p, r):
+            return kind, str(r)
+    return None
+
+
+def _shown_root(r):
+    home = str(_resolved(Path.home()))
+    return "~" + r[len(home):] if r == home or r.startswith(home + "/") else r
+
+
+def _engine_refusal(rule, subject, kind, where):
+    """G-TOOL-01 (an edit: `subject` the quoted path, `where` the root) or G-TOOL-02 (a shell write: `subject` the
+    command, `where` the target) for a non-plugin root, with contract 3's procedure for the kind."""
+    reason, procedure = ENGINE_TEXT[kind]
+    if rule == "G-TOOL-01":
+        return _block("G-TOOL-01", f"{subject} " + reason.format(root=_shown_root(where)), procedure)
+    return _block("G-TOOL-02", f"{subject} writes into {ENGINE_NOUNS[kind]} ({where}).", procedure)
+
+
+ENGINE_NOUNS = {
+    "engine": "the engine these guards run",
+    "interpreter": "the Python interpreter that runs the engine",
+    "recorded": "an engine recorded on this machine",
+}
+
+
+def _record_refusal(e):
+    """The engines record can't be read (0052 spec contract 5), for the gate guard."""
+    return _block("G-FAIL-05", RECORD_REASON.format(reason=e.reason), RECORD_PROCEDURE)
 
 
 def _write_safety_problem(t, words, cwd, root, gates):
-    """The checks a write target gets in every repo, before the gated ones: the installed plugin (G-TOOL-02) and,
-    outside the repo or in a repo without gates, secret material (G-SEC-01) and what runs when the human approves
-    (G-TOOL-04). Shared by the shell write targets and `checkout-index --prefix` (0026 S13). Returns (the block
-    message or None, the target's repo-relative path or None)."""
-    if _in_plugin(t, cwd, root):
+    """The checks a write target gets in every repo, before the gated ones: the installed plugin and the engine
+    roots (G-TOOL-02) and, outside the repo or in a repo without gates, secret material (G-SEC-01) and what runs
+    when the human approves (G-TOOL-04). Shared by the shell write targets and `checkout-index --prefix` (0026 S13).
+    Returns (the block message or None, the target's repo-relative path or None)."""
+    hit = _in_engine(t, cwd, root)
+    if hit and hit[0] == "plugin":
         return (
             _block(
                 "G-TOOL-02",
@@ -881,6 +927,8 @@ def _write_safety_problem(t, words, cwd, root, gates):
             ),
             None,
         )
+    if hit:
+        return _engine_refusal("G-TOOL-02", f"`{' '.join(words)[:80]}`", hit[0], t), None
     rel = _rel(root, t, cwd)
     if rel is not None and gates:  # inside an initialized repo: the gated checks name it
         return None, rel

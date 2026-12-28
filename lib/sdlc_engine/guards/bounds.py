@@ -85,6 +85,8 @@ _SUBSTITUTED = contextvars.ContextVar("_SUBSTITUTED", default=None)  # [bytes ad
 SUBSTITUTED_CALL_BYTES = 1 << 20
 SUBSTITUTED_CALL_LIMIT = "1 MiB of substituted variables per call"
 _PATH_DIRS = contextvars.ContextVar("_PATH_DIRS", default=None)  # {PATH: dirs}, one per pre-bash call (0025 S10)
+# the engine roots ((kind, path), engine_roots.roots), read once per gate-guard call (0052 S5); None outside a call
+_ENGINE_ROOTS = contextvars.ContextVar("_ENGINE_ROOTS", default=None)
 SUBSTITUTED_LIMIT = f"{MAX_COMMAND_BYTES:,} bytes of substituted variables"
 LS_FILES_BYTES = 65536  # and its pathspecs in 64 KB, far under ARG_MAX (0025 S11: E2BIG was read as nothing tracked)
 

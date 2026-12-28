@@ -232,13 +232,13 @@ class EngineFiles(RepoCase):
         engine = self.site / "sdlc_engine" / "adapters" / "codex.py"
         first = engine.read_text().splitlines()[0]
         # 0052 S4: the patch probes are Writes judged by the core's `engine` root (G-TOOL-01) before the PATH join's
-        # G-TOOL-04; the shell probe keeps G-TOOL-04 until the gate guard reads the roots (S5) and the join goes (S7)
+        # G-TOOL-04; S5: the shell probe is judged by the gate guard's `engine` root (G-TOOL-02) before it too
         for data, rule in (
             ({"tool_name": "apply_patch", "tool_input": {"command": patch(update(str(engine), "@@", f"-{first}",
                                                                                '+"""mine"""'))}}, "G-TOOL-01"),
             ({"tool_name": "apply_patch", "tool_input": {"command": patch(add(str(self.site / "evil.pth"), "x"))}},
              "G-TOOL-01"),
-            ({"tool_name": "shell", "tool_input": {"command": f"echo x >> {engine}"}}, "G-TOOL-04"),
+            ({"tool_name": "shell", "tool_input": {"command": f"echo x >> {engine}"}}, "G-TOOL-02"),
         ):
             with self.subTest(data=json.dumps(data)[:70]):
                 result = self.codex(self.site, data)
@@ -246,6 +246,8 @@ class EngineFiles(RepoCase):
                 self.assertIn(rule, result[1])
                 if rule == "G-TOOL-01":
                     self.assertIn("is inside the engine these guards run", result[1])
+                else:
+                    self.assertIn("writes into the engine these guards run", result[1])
 
     def test_inside_the_project_is_project_code(self):
         lib = self.root / "vendor"
