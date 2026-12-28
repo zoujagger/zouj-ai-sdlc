@@ -431,7 +431,7 @@ forbid. The list is still called `defaults/secret-paths`; it now lives under the
   - Green: the doc edits, then the baseline diff.
   - Covers: AC-1, AC-5
 
-- [ ] **S12**: Verify the whole change on every route
+- [x] **S12**: Verify the whole change on every route
   - Files: none (a failure goes back to its step, with a Deviation log row)
   - Test first: the checks below, with their results recorded in `pr.md`:
     1. `make check` gives the baseline exactly. CI's `check` job is green with all of `PackageBuild` and
