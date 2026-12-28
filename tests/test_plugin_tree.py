@@ -508,6 +508,8 @@ CANONICAL_ON_ROOT = re.compile(r"(?:\.(?:validate|load_mapping|load_skills|load_
 SCRIPT_CANONICAL_ON_ROOT = re.compile(r"\bcanonical\.\w+\(\s*root\b")
 MAKE_WORD = re.compile(r"(?<![\w./$()-])" + _DIRS + r"/")
 
+REMOVED_ROOT_DIRS = ("defaults", "schemas", "canonical")  # S9: gone from the root, kept under the package
+
 
 def root_copy_readers(root=ROOT):
     """[`path:line: text`] for every line of the Makefile, scripts/*.py and tests/*.py that reads a root copy."""
@@ -559,6 +561,13 @@ class NoRootCopies(unittest.TestCase):
             got = [h.split(": ", 1)[0] for h in root_copy_readers(t)]
         self.assertEqual(got, ["Makefile:2", "scripts/s.py:1", "scripts/s.py:2", "tests/t.py:1", "tests/t.py:2",
                                "tests/t.py:3", "tests/t.py:4", "tests/t.py:8"])
+
+    def test_root_copies_removed(self):
+        """S9: the root copies are gone; the package's `resources/` holds the one source of each."""
+        left = [d for d in REMOVED_ROOT_DIRS if os.path.lexists(ROOT / d)]  # existence only: nothing is read
+        self.assertEqual(left, [], "remove them: git rm -r " + " ".join(left))
+        package = ROOT / "lib" / "sdlc_engine" / "resources"
+        self.assertEqual([d for d in REMOVED_ROOT_DIRS if not (package / d).is_dir()], [])
 
 
 if __name__ == "__main__":

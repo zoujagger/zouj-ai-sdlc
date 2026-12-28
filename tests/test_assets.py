@@ -311,6 +311,13 @@ class ProtectionIdentity(unittest.TestCase):
         # the checkout's own hooks/engine.sh is still the hook-feeding reference
         self.assert_gate07(self.hook([str(co / "hooks" / "engine.sh"), "pre-bash"], co,
                                      self.bash("bash hooks/engine.sh prompt")))
+        # S9: this checkout itself, its root copies removed, is a source checkout: PLUGIN_ROOT is ROOT, so a Write
+        # under its own resources/ is allowed (guard-files decides it from the paths alone, not from .aiops/ state)
+        from sdlc_engine.adapters import claude_code
+
+        self.assertEqual(Path(claude_code.PLUGIN_ROOT).resolve(), ROOT)
+        own = ROOT / "lib" / "sdlc_engine" / "resources" / "defaults" / "rules"
+        self.assertEqual(self.hook([str(ROOT / "hooks" / "guard-files.sh")], ROOT, self.write(own)), (0, ""))
 
     def test_plugin_route(self):
         plugin = self.checkout(self.tmp / "plugin")
