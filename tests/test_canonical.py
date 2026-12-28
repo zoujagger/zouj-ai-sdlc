@@ -535,6 +535,7 @@ class Boundaries(unittest.TestCase):
                  ":(exclude)lib/sdlc_engine/guards/__init__.py",  # 0052 S1: re-exports _engine_hits
                  ":(exclude)lib/sdlc_engine/core/errors.py",  # 0052 S2: EngineRecordUnusable
                  ":(exclude)lib/sdlc_engine/core/port.py",  # 0052 S2: the G-FAIL-05 record message
+                 ":(exclude)lib/sdlc_engine/core/model.py",  # 0052 S3: ToolCall.engine_roots
                  # a release adds its version to the byte copy of defaults/scaffold-history.json (0.7.0)
                  ":(exclude)lib/sdlc_engine/resources/defaults/scaffold-history.json"]
         out = subprocess.run(["git", "-C", str(ROOT), "diff", "--name-only", "main", "--", *paths],

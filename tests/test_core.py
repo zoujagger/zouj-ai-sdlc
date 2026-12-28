@@ -109,21 +109,61 @@ class Port(unittest.TestCase):
         self.assertTrue(port.decide(call("other", hook="guard-deploy")).allowed)
         self.assertEqual(call().tool, "")
 
-    def test_core_reads_no_harness_shape(self):
-        """No module under core/ knows Claude Code's payload or reads the environment (spec R-1)."""
+    @staticmethod
+    def _harness_shape_problems(source, name):
+        """What core/ may not hold (spec R-1; 0052 S3: nor compute the engine roots, which the adapters pass in
+        `ToolCall.engine_roots`): Claude Code's payload words, the environment, the interpreter's paths on `sys`, an
+        import of `engine_roots`, or the engines record's path other than in its `~` display form."""
         banned = ("tool_name", "tool_input", "CLAUDE_")
+        sys_paths = ("prefix", "exec_prefix", "base_prefix", "base_exec_prefix", "executable")
+        problems = []
+        for node in ast.walk(ast.parse(source)):
+            where = f"{name}:{getattr(node, 'lineno', 0)}"
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                problems += [f"{where}: {w}" for w in banned if w in node.value]
+                if "zouj-ai-sdlc/engines" in node.value.replace("~/.config/zouj-ai-sdlc/engines", ""):
+                    problems.append(f"{where}: the engines record's path")
+            if isinstance(node, ast.Attribute):
+                if node.attr in ("environ", "getenv", "environb"):
+                    problems.append(f"{where}: {node.attr}")
+                if node.attr in sys_paths and isinstance(node.value, ast.Name) and node.value.id == "sys":
+                    problems.append(f"{where}: sys.{node.attr}")
+            if isinstance(node, ast.Name) and node.id in ("environ", "getenv"):
+                problems.append(f"{where}: {node.id}")
+            if isinstance(node, ast.Import) and any("engine_roots" in a.name for a in node.names):
+                problems.append(f"{where}: import engine_roots")
+            if isinstance(node, ast.ImportFrom) and (
+                "engine_roots" in (node.module or "") or any(a.name == "engine_roots" for a in node.names)
+            ):
+                problems.append(f"{where}: import engine_roots")
+        return problems
+
+    def test_core_reads_no_harness_shape(self):
+        """No module under core/ knows Claude Code's payload or reads the environment (spec R-1), nor the engine roots
+        (0052 S3)."""
         files = sorted(CORE.rglob("*.py"))
         self.assertTrue(files)
         for f in files:
-            tree = ast.parse(f.read_text())
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Constant) and isinstance(node.value, str):
-                    for word in banned:
-                        self.assertNotIn(word, node.value, f"{f.name}:{node.lineno}")
-                if isinstance(node, ast.Attribute):
-                    self.assertNotIn(node.attr, ("environ", "getenv", "environb"), f"{f.name}:{node.lineno}")
-                if isinstance(node, ast.Name):
-                    self.assertNotIn(node.id, ("environ", "getenv"), f"{f.name}:{node.lineno}")
+            self.assertEqual(self._harness_shape_problems(f.read_text(), f.name), [])
+
+    def test_harness_shape_check_catches_planted_reads(self):
+        """0052 S3: the control case, a planted core/x.py, for each form the boundary refuses."""
+        planted = {
+            "import os\nos.environ['HOME']\n": "environ",
+            "import sys\nsys.base_prefix\n": "sys.base_prefix",
+            "import sys\nsys.executable\n": "sys.executable",
+            "import sys\nsys.prefix, sys.exec_prefix, sys.base_exec_prefix\n": "sys.prefix",
+            "from .. import engine_roots\n": "import engine_roots",
+            "from sdlc_engine.engine_roots import roots\n": "import engine_roots",
+            "import sdlc_engine.engine_roots\n": "import engine_roots",
+            "p = home + '/.config/zouj-ai-sdlc/engines'\n": "the engines record's path",
+            "x = 'tool_input'\n": "tool_input",
+        }
+        for source, word in planted.items():
+            with self.subTest(source=source):
+                self.assertTrue(any(word in p for p in self._harness_shape_problems(source, "x.py")), source)
+        shown = "R = \"the record '~/.config/zouj-ai-sdlc/engines' can't be read\"\nimport sys\nsys.path\n"
+        self.assertEqual(self._harness_shape_problems(shown, "x.py"), [])
 
 
 class Lists(unittest.TestCase):

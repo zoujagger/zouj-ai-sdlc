@@ -1,6 +1,7 @@
 """Edit, MultiEdit, Write and NotebookEdit (0022 R-7; was hooks/guard-files.sh).
 
-In every repo: secret paths (G-SEC-04), the installed plugin (G-TOOL-01), what runs when the human approves (G-TOOL-04:
+In every repo: secret paths (G-SEC-04), the installed plugin and every engine root the call carries (G-TOOL-01: the
+engine, its interpreter, the recorded engines; 0052), what runs when the human approves (G-TOOL-04:
 toolchain-paths, ~/bin, user-writable PATH directories) and credential-looking content (G-SEC-05). In initialized repos
 also protected-paths (G-FILE-04).
 """
@@ -17,6 +18,25 @@ CREDENTIAL = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16}|sk-ant-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{36}"
     r"|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}"
 )
+# G-TOOL-01 per engine root kind (0052 spec contract 3): the reason after `'<path>' `, and the procedure
+ENGINE_TEXT = {
+    "engine": (
+        "is inside the engine these guards run ({root}), which the human runs to approve.",
+        "change it through its own repo, or ask the human to reinstall or upgrade it in their own terminal (pip, uv "
+        "tool, pipx).",
+    ),
+    "interpreter": (
+        "is inside the Python interpreter that runs the engine ({root}), which runs when the human approves.",
+        "ask the human to change it in their own terminal, with the tool that installed it (uv, pyenv, pipx, pip or "
+        "the system's package manager).",
+    ),
+    "recorded": (
+        "is inside an engine recorded on this machine ({root}, listed in ~/.config/zouj-ai-sdlc/engines), which a "
+        "harness runs to approve.",
+        "change it through its own repo, or ask the human to reinstall or upgrade it in their own terminal; the "
+        "record is the human's.",
+    ),
+}
 
 
 def _block(rule, hook, reason, procedure):
@@ -63,8 +83,32 @@ def decide(call):
     return ALLOW
 
 
+def _inside(target, root):
+    return (target + "/").startswith(root + "/")
+
+
+def _engine_roots(call, root_real):
+    """The call's engine roots, each resolved (G-FAIL-05 when one can't be), without the ones that are project code:
+    a root equal to the project root or inside it (0052 spec contract 3, R-4)."""
+    out = []
+    for kind, r in call.engine_roots:
+        if kind not in ENGINE_TEXT:
+            raise errors.GuardError(f"unknown engine root kind {kind!r}")
+        real = _real(r)
+        if not _inside(real, root_real):
+            out.append((kind, real))
+    return out
+
+
+def _shown_root(real, home_real):
+    if _inside(real, home_real):
+        real = "~" + real[len(home_real):]
+    return short(real)
+
+
 def _paths(call, path, lists):
-    """G-TOOL-01 and G-TOOL-04 on both resolved forms of the path; either one blocks (0020 S8)."""
+    """G-TOOL-01 and G-TOOL-04 on both resolved forms of the path; either one blocks (0020 S8). G-TOOL-01 covers the
+    installed plugin, then every engine root the adapter passed (0052 S3)."""
     hook, root = call.hook, call.project_root
     plugin_real = _real(call.plugin_root)
     root_real = _real(root)
@@ -74,13 +118,25 @@ def _paths(call, path, lists):
     except errors.PathUnresolvable as e:
         raise errors.PathUnresolvable(e.path, e.reason, shown=path) from None
     path_lex = _real(lex, shown=path)
+    engine_roots = _engine_roots(call, root_real)
     home_real = writable = None  # resolved once per call, when first needed (0020 S38)
+    if engine_roots:
+        home_real = _real(call.home)  # absolute: environment_problem() checked it
     for target in (path_real, path_lex):
         if plugin_real != root_real and (target + "/").startswith(plugin_real + "/"):
             return _block(
                 "G-TOOL-01", hook, f"'{short(path)}' is inside the installed plugin, which the human runs to approve.",
                 "change it through its own repo.",
             )  # fmt: skip
+        # the roots left are outside the project, so one that holds a project file is a strict ancestor of the
+        # project root: it doesn't judge the project's own files (contract 3)
+        in_project = _inside(target, root_real)
+        for kind, r in engine_roots:
+            if not in_project and _inside(target, r):
+                reason, procedure = ENGINE_TEXT[kind]
+                return _block(
+                    "G-TOOL-01", hook, f"'{short(path)}' " + reason.format(root=_shown_root(r, home_real)), procedure
+                )
         if target.startswith(root_real + "/"):
             continue
         if home_real is None:

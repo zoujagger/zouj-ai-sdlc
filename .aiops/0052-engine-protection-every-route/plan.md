@@ -297,7 +297,7 @@ engine mention as a tokenizer word. A mention inside a heredoc body is not a wor
     (`test_core_reads_no_harness_shape`, `:112`: the new constants hold no `CLAUDE_`). Then the baseline diff.
   - Covers: AC-2, AC-3
 
-- [ ] **S3**: Add `ToolCall.engine_roots` and judge G-TOOL-01 on every root in the core rule
+- [x] **S3**: Add `ToolCall.engine_roots` and judge G-TOOL-01 on every root in the core rule
   - Files:
     - `lib/sdlc_engine/core/model.py` (modify: `ToolCall.__slots__` and `__init__`, `:39-54`; the docstring names
       the field);
@@ -668,3 +668,4 @@ engine mention as a tokenizer word. A mention inside a heredoc body is not a wor
 |---|---|---|---|---|
 | 2026-12-28 | S1 | The red run failed with `AttributeError` (no `human_only._engine_hits`), not `ImportError`; `guards/__init__.py` (the re-export) also went into both boundary allowlists, beside `human_only.py` and `bash.py` | the test reads the helper as a module attribute; the re-export is a file the step changes, and the Approach already lists it | S1 |
 | 2026-12-28 | S2 | The owner shapes are `Record::test_owner` (not subTests of `test_unreadable`: uid 0 needs a mocked `os.lstat`); two extra tests, `Roots::test_no_record` and `Roots::test_unreadable_record_raises`; an entry starting `//` is also "not a normal path"; the port shows the record as the fixed `~/.config/zouj-ai-sdlc/engines` (the error carries no shown form) | `os.path.normpath` keeps a leading `//` (POSIX), so `normpath(p) == p` alone accepts `//a`; ADR 0011 fixes the path under home, so the core needn't know home to show it with `~` | S2 |
+| 2026-12-28 | S3 | The boundary test refuses `zouj-ai-sdlc/engines` under `core/` except in its `~/.config/zouj-ai-sdlc/engines` display form; the check moved into a helper, `Port._harness_shape_problems`, whose control case is `Port::test_harness_shape_check_catches_planted_reads` (planted sources, not a planted file under `core/`); an unknown root kind is G-FAIL-05 (`internal`) | S2's port message and contract 3's `recorded` text must name the record with `~`, so a bare string ban would refuse the approved messages; a helper fed source text proves the check without writing into `core/` | S3 |
