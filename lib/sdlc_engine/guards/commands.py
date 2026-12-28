@@ -863,12 +863,12 @@ def _within(p, d):
     return p == d or d in p.parents
 
 
-def _in_engine(target, cwd, root, roots=None):
+def _in_engine(target, cwd, roots=None):
     """(kind, root) for a write into the installed plugin (kind 'plugin'; not when the project *is* the plugin
     checkout) or into one of the call's engine roots (0052 spec contract 4: 'engine', 'interpreter', 'recorded'),
     else None. A root equal to the project root or inside it is project code; one that holds the project doesn't
     judge the project's own files (contract 3). The project is the session root (`_session_root(cwd)`, 0052 S6,
-    flag 1), not the cwd's repo `root`: a `cd` into an engine checkout doesn't make it project code. The roots are
+    flag 1), not the cwd's repo: a `cd` into an engine checkout doesn't make it project code. The roots are
     `roots`, else the call's (`_ENGINE_ROOTS`), else computed here (a caller outside a call)."""
     p = Path(target).expanduser()
     p = _resolved((Path(cwd) / p) if not p.is_absolute() else p)
@@ -921,7 +921,7 @@ def _write_safety_problem(t, words, cwd, root, gates):
     roots (G-TOOL-02) and, outside the repo or in a repo without gates, secret material (G-SEC-01) and what runs
     when the human approves (G-TOOL-04). Shared by the shell write targets and `checkout-index --prefix` (0026 S13).
     Returns (the block message or None, the target's repo-relative path or None)."""
-    hit = _in_engine(t, cwd, root)
+    hit = _in_engine(t, cwd)
     if hit and hit[0] == "plugin":
         return (
             _block(

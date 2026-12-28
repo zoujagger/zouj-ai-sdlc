@@ -49,7 +49,7 @@ def check_edit(data):
         roots = engine_roots.roots(str(Path.home()))
     except errors.EngineRecordUnusable as e:
         return _record_refusal(e)
-    hit = _in_engine(path, cwd, root, roots)
+    hit = _in_engine(path, cwd, roots)
     if hit and hit[0] == "plugin":
         return _block(
             "G-TOOL-01",

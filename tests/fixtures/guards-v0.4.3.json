@@ -469,7 +469,7 @@
    "names": [
     "check_edit"
    ],
-   "sha256": "306846a6c094196c9b8be58b58c53d4033ffa5a8e277ed7c6bad0d749ef98e6f",
+   "sha256": "059485dc2c7adbc58b2fe3f3328fa39f93dca57ac9dff233368fd8873eebec7f",
    "uses": [
     "ARTIFACT_RE",
     "GUARDED_RE",
@@ -2453,7 +2453,7 @@
    "names": [
     "_in_engine"
    ],
-   "sha256": "4ddf5e7f337f858d38a2b1c00e7cfe609ca8759542341f62c1f5a377ce845070",
+   "sha256": "33011ac2bff7d5cb7236710c401655732efa0cc125992bee23eda35784890e09",
    "uses": [
     "PLUGIN_ROOT",
     "Path",
@@ -2509,7 +2509,7 @@
    "names": [
     "_write_safety_problem"
    ],
-   "sha256": "352ba600432bd8d18f5ba2ceff59011bc0b9c9fd1213d2ff60ca16722576a61b",
+   "sha256": "e2bc1bb2be060de74bcd23e5adcc4c66b64c917d37dfe4788d836df7450c21b1",
    "uses": [
     "Path",
     "_block",

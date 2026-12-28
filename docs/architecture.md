@@ -1042,13 +1042,19 @@ below hold every form, example and residual.
     that copies them out (review round 1, F-4). Interpreter code given by `-c`, `-e` or a here-string that holds
     whitespace or an operator stays refused (F-3); an interpreter write was never parsed (`python -c` with
     `shutil.copy` passes on `main` too).
+  - The narrowing places a copy's operands and target directory only: an option that writes elsewhere
+    (`rsync --log-file=`, `--backup-dir=`, `--temp-dir=`) isn't read, the writers-with-an-output-option class of
+    round 13's R13-9 (review round 1, F-5). A copy out in two steps, each inside the project as written
+    (`cp -r lib/sdlc_engine lib/x && cp -r lib/x /tmp/y`), is lifted: the second copy names no engine word.
   - `ENGINE_RES[9]` keeps its false positives: an `import sdlc_engine` in a heredoc, a `grep` pattern or a commit
     message is refused, because `approvals.approve()` doesn't read the agent markers (flag 8).
   - `ENGINE_RES[3]` (the dynamic-subcommand pattern) reads `--version;` as an option word and crosses the `;`, so
     `bin/sdlc --version; X=$Y` is refused on the `$` of the next segment; the bare `CLAUDE_PLUGIN_ROOT=$PWD bin/sdlc
     --version` passes. Both are kept as they were (S1, stress-test decision 2).
-  - Codex and OpenCode take the session root (the project-code test) from the payload's `cwd`, as before; Claude
-    Code's gate guard reads `CLAUDE_PROJECT_DIR` (flag 1).
+  - The session root (the project-code test) is the project the harness names, not the cwd after a `cd`: Claude
+    Code's gate guard reads `CLAUDE_PROJECT_DIR`, and under Codex and OpenCode the adapter hands its own project
+    root (the payload's `cwd`'s repository) to the in-process gate guard through `_SESSION_ROOT` for the length of
+    the call (flag 1, review round 1 F-1). With neither set, it is the git top level of the cwd.
   - The test suite's `RepoCase` keeps the real `HOME`, so a developer's own engines record is read by the gate-guard
     tests: isolate `HOME` there before F2b writes records.
   - The launchers keep the `python3`-on-`PATH` fallback and `$ZOUJ_SDLC_LIB` until F2b; nothing writes or prunes the

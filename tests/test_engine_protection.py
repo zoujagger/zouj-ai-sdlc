@@ -595,6 +595,15 @@ class GateGuard(RepoCase):
         self.assertIsNone(self.bash(f"tee {targets} < /dev/null", self.uninitialized()))
         self.assertEqual(self.roots_mock.call_count, 1)
 
+    def test_in_engine_takes_no_repo_root(self):
+        """Review round 1 (maintainability): the project is the session root, so `_in_engine` takes no cwd's repo
+        root, which it would only ignore."""
+        import inspect
+
+        from sdlc_engine import guards
+
+        self.assertEqual(list(inspect.signature(guards._in_engine).parameters), ["target", "cwd", "roots"])
+
 
 def _repo(path, lock=False):
     """A git repo at `path` with `.aiops/` (lock_when_idle off, so the lock never decides) and `lib/`."""

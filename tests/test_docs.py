@@ -293,14 +293,17 @@ class Docs0052(unittest.TestCase):
             "bin/x approve",                 # flag 7: an in-project copy of bin/sdlc under another name
             "ENGINE_RES[9]",                 # flag 8
             "bin/sdlc --version; X=$Y",      # S1: ENGINE_RES[3] reads across `;` (decision 9)
-            "payload's `cwd`",               # flag 1: Codex and OpenCode
+            "`_SESSION_ROOT`",               # flag 1, review round 1 F-1: Codex and OpenCode, the adapter's root
             "RepoCase",                      # Risks: the suite reads the real home's record
             "python3`-on-`PATH` fallback",   # until F2b
             "lexically",                     # S10: the in-project test reads paths as written
             "python3 - <<'EOF'",             # review round 1, F-4: an interpreter given a heredoc
+            "--log-file=",                   # review round 1, F-5: copy options that write elsewhere (R13-9)
+            "cp -r lib/x /tmp/y",            # review round 1: the two-step copy-out
         ):
             with self.subTest(residual=residual):
                 self.assertIn(residual, entry)
+        self.assertNotIn("from the payload's `cwd`, as before", entry)  # review round 1, F-1 changed it
 
     def test_adr_0010_split_note_only(self):
         import hashlib
