@@ -285,5 +285,6 @@
  "lock_procedure": "commands",
  "simulate": "edit",
  "write_targets": "commands",
- "_SESSION_ROOT": "bounds"
+ "_SESSION_ROOT": "bounds",
+ "_no_project": "paths"
 }

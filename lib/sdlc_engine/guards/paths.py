@@ -77,10 +77,18 @@ def _session_root(cwd):
     return out
 
 
+def _no_project(s):
+    """The resolved session root `s` is `/`, the home directory or above it: no project, so it makes no engine root
+    project code (0052 review round 1, F-2; `_copy_in_project`'s rule, the core's `_no_project`)."""
+    s = str(s)
+    home = _realpath(str(Path.home()))
+    return s == "/" or home == s or home.startswith(s.rstrip("/") + "/")
+
+
 def _holds_toolchain(p, root=None, session=None):
     """True if the directory p is the home directory, or holds a toolchain, secret, plugin or engine directory (each
     engine root of the call that isn't project code, 0052 S6: not the session root `session`, else `root`, nor inside
-    it): a copy or an extraction into it can overwrite what runs when the human approves."""
+    it; every root when that is `/`, the home directory or above, `_no_project`): a copy or an extraction into it can overwrite what runs when the human approves."""
     real = _realpath(str(p))
     home = _realpath(str(Path.home()))
     inside = [os.path.join(home, d) for d in (".ssh", ".config", ".claude", ".aws", "bin", ".local/bin", ".gnupg")]
@@ -89,6 +97,8 @@ def _holds_toolchain(p, root=None, session=None):
         d for d in _writable_path_dirs() if not (real_root and (d == real_root or d.startswith(real_root + "/")))
     ]
     project = _realpath(str(session)) if session is not None else real_root
+    if project and _no_project(project):
+        project = None
     roots = _ENGINE_ROOTS.get()
     if roots is None:  # outside a call: computed here, as `_in_engine` does
         roots = engine_roots.roots(str(Path.home()))

@@ -162,6 +162,20 @@ class CoreRule(CoreCase):
         self.assertRule(d, "G-TOOL-01")
         self.assertIn(f"is inside the Python interpreter that runs the engine ({x})", d.reason)
 
+    def test_session_at_home_or_above_is_no_project(self):
+        """Review round 1, F-2: a project root of `/`, the home directory or above it (a session started in `~`) is no
+        project: it exempts no engine root under it (uv tool, pipx and `pip --user` engines, pyenv interpreters)."""
+        for where in (str(self.home), str(self.base), "/"):
+            for kind, root in self.roots:
+                with self.subTest(project=where, kind=kind):
+                    target = f"{root}/sdlc_engine/cli.py"
+                    self.assertRule(self.write(target, cwd=where, project_root=where), "G-TOOL-01")
+        # a project below the home directory keeps its exemption (the control)
+        inner = self.home / "src" / "proj"
+        inner.mkdir(parents=True)
+        at = dict(cwd=str(inner), project_root=str(inner), engine_roots=(("engine", str(inner / "lib")),))
+        self.assertRule(self.write(f"{inner}/lib/sdlc_engine/cli.py", **at), None)
+
     def test_unresolvable_root(self):
         loop = self.base / "loop"
         loop.symlink_to(loop)
@@ -552,6 +566,28 @@ class GateGuard(RepoCase):
         self.assertBlocked(self.bash("ls", self.uninitialized()), "G-FAIL-05", *want)
         self.assertBlocked(self.edit(self.root / "src" / "app.py"), "G-FAIL-05", *want)
         self.patcher.start()
+
+    def test_session_at_home_or_above_is_no_project(self):
+        """Review round 1, F-2: a session root of `/`, the home directory or above it exempts no engine root: shell
+        writes into one are G-TOOL-02, edits G-TOOL-01, and a copy into a directory holding one is G-TOOL-04."""
+        holder = self.home / "eng"
+        (holder / "lib" / "sdlc_engine").mkdir(parents=True)
+        opt = self.out / "opt"
+        (opt / "eng" / "sdlc_engine").mkdir(parents=True)
+        self.roots = self.roots + (("recorded", str(holder / "lib")), ("engine", str(opt / "eng")))
+        for session in (self.home, self.out, Path("/")):
+            os.environ["CLAUDE_PROJECT_DIR"] = str(session)
+            for kind, r in self.kinds.items():
+                with self.subTest(session=str(session), kind=kind):
+                    self.assertBlocked(self.bash(f"echo x >> {r}/sdlc_engine/a.py"), "G-TOOL-02",
+                                       f"writes into {NOUNS[kind]} (")  # fmt: skip
+                    self.assertBlocked(self.edit(r / "sdlc_engine" / "approvals.py"), "G-TOOL-01")
+            for parent in (holder, opt):
+                if session == self.home and parent == opt:
+                    continue  # opt is outside the home directory: never project code under a session at ~
+                with self.subTest(session=str(session), holder=str(parent)):
+                    self.assertBlocked(self.bash(f"cp -r src {parent}/"), "G-TOOL-04",
+                                       "is part of what runs when the human approves")  # fmt: skip
 
     def test_roots_once_per_call(self):
         out = self.out / "o"

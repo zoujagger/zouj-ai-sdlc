@@ -35,6 +35,7 @@ from .paths import (
     _resolved,
     _rel,
     _holds_toolchain,
+    _no_project,
     _session_root,
     _target_directory,
     _code_paths,
@@ -878,10 +879,11 @@ def _in_engine(target, cwd, root, roots=None):
         roots = _ENGINE_ROOTS.get()
     if roots is None:
         roots = engine_roots.roots(str(Path.home()))
-    in_project = _within(p, root_r)
+    project = None if _no_project(root_r) else root_r  # `/`, home or above: no project (review round 1, F-2)
+    in_project = project is not None and _within(p, project)
     for kind, r in roots:
         r = _resolved(r)
-        if _within(r, root_r) or in_project:
+        if (project is not None and _within(r, project)) or in_project:
             continue
         if _within(p, r):
             return kind, str(r)

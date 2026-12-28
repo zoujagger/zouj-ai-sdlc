@@ -241,6 +241,7 @@
   "_main_target_directory",
   "_moves_head",
   "_nested_command",
+  "_no_project",
   "_norm_git_config",
   "_norm_tar",
   "_opens_fd_from_file",
@@ -1038,11 +1039,12 @@
    "names": [
     "_holds_toolchain"
    ],
-   "sha256": "5bce7d4c0a91af357a081299003bdaa8c3232a76dbd0092254177353fe94d337",
+   "sha256": "c690bcbe3f5712d1a4a9ff94166d679dd7e08166d78cecdaa4a431b4916b7ff4",
    "uses": [
     "PLUGIN_ROOT",
     "Path",
     "_ENGINE_ROOTS",
+    "_no_project",
     "_realpath",
     "_writable_path_dirs",
     "engine_roots",
@@ -2451,11 +2453,12 @@
    "names": [
     "_in_engine"
    ],
-   "sha256": "0ae242eeb49ad06071e1aca8bde3d249018aee97ef48ee20507b81d673f098a1",
+   "sha256": "4ddf5e7f337f858d38a2b1c00e7cfe609ca8759542341f62c1f5a377ce845070",
    "uses": [
     "PLUGIN_ROOT",
     "Path",
     "_ENGINE_ROOTS",
+    "_no_project",
     "_resolved",
     "_session_root",
     "_within",
@@ -3251,6 +3254,16 @@
    "sha256": "585fc66787bf2ef634f178cb3cbe291500666d3595450b841bc54817ab28bb27",
    "uses": [
     "contextvars"
+   ]
+  },
+  {
+   "names": [
+    "_no_project"
+   ],
+   "sha256": "1c119fd5b00c8bbdaf862a18d5d054b105059b42befe76897c0154b3be63bbed",
+   "uses": [
+    "Path",
+    "_realpath"
    ]
   }
  ]

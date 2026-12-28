@@ -98,6 +98,7 @@ from .paths import (
     PLUGIN_DIR_RE,
     UNREADABLE_PATH_RE,
     _session_root,
+    _no_project,
     _holds_toolchain,
     TARGET_DIR_CLUSTERS,
     TARGET_DIR_CLUSTER_RE,

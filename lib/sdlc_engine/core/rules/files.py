@@ -87,15 +87,22 @@ def _inside(target, root):
     return (target + "/").startswith(root + "/")
 
 
-def _engine_roots(call, root_real):
+def _no_project(root_real, home_real):
+    """A project root of `/`, the home directory or above it is no project (0052 review round 1, F-2): a session
+    started there would make every engine under it project code (uv tool, pipx, `pip --user`, pyenv)."""
+    return root_real == "/" or _inside(home_real, root_real)
+
+
+def _engine_roots(call, project):
     """The call's engine roots, each resolved (G-FAIL-05 when one can't be), without the ones that are project code:
-    a root equal to the project root or inside it (0052 spec contract 3, R-4)."""
+    a root equal to the project root `project` or inside it (0052 spec contract 3, R-4); none when `project` is
+    None (no project, `_no_project`)."""
     out = []
     for kind, r in call.engine_roots:
         if kind not in ENGINE_TEXT:
             raise errors.GuardError(f"unknown engine root kind {kind!r}")
         real = _real(r)
-        if not _inside(real, root_real):
+        if project is None or not _inside(real, project):
             out.append((kind, real))
     return out
 
@@ -118,10 +125,13 @@ def _paths(call, path, lists):
     except errors.PathUnresolvable as e:
         raise errors.PathUnresolvable(e.path, e.reason, shown=path) from None
     path_lex = _real(lex, shown=path)
-    engine_roots = _engine_roots(call, root_real)
     home_real = writable = None  # resolved once per call, when first needed (0020 S38)
-    if engine_roots:
+    project = root_real
+    if call.engine_roots:
         home_real = _real(call.home)  # absolute: environment_problem() checked it
+        if _no_project(root_real, home_real):
+            project = None
+    engine_roots = _engine_roots(call, project)
     for target in (path_real, path_lex):
         if plugin_real != root_real and (target + "/").startswith(plugin_real + "/"):
             return _block(
@@ -130,7 +140,7 @@ def _paths(call, path, lists):
             )  # fmt: skip
         # the roots left are outside the project, so one that holds a project file is a strict ancestor of the
         # project root: it doesn't judge the project's own files (contract 3)
-        in_project = _inside(target, root_real)
+        in_project = project is not None and _inside(target, project)
         for kind, r in engine_roots:
             if not in_project and _inside(target, r):
                 reason, procedure = ENGINE_TEXT[kind]
