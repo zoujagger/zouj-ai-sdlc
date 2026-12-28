@@ -5,6 +5,35 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 ## [Unreleased]
 
+The release intent sorts these into sections.
+
+- **0052 — The engine is protected the same way on every route** (`.aiops/0052-engine-protection-every-route/`, ADR
+  0010 F2a). Under Claude Code, Codex CLI and OpenCode, each guarded call now protects three kinds of directory beside
+  the installed plugin: the engine these guards run (a checkout's `lib/`, a wheel's, virtualenv's or uv tool's
+  `site-packages`, `ZOUJ_SDLC_LIB`), the Python interpreter that runs it (its prefixes, `sys.base_prefix` included),
+  and every engine listed in `~/.config/zouj-ai-sdlc/engines`. An Edit, Write, `apply_patch` or OpenCode `write`/`edit`
+  there is `G-TOOL-01`, a shell write `G-TOOL-02`, with a message that names the kind. An installed wheel's `.py`
+  files were open to Claude Code's Edit/Write until now. A directory inside your project (this checkout's `lib/`, an
+  in-repo `.venv`) stays project code; for the gate guard under Claude Code, the project is the session's
+  (`CLAUDE_PROJECT_DIR`), so a `cd` into an engine checkout no longer makes it project code.
+  - **The engines record** ([ADR 0011](docs/adr/0011-user-level-engines-record.md)): nothing writes it yet (F2b
+    will). Missing, it means no recorded engine. If it exists but can't be read (a link, another owner, group- or
+    world-writable, over 64 KiB, no `zouj-ai-sdlc-engines 1` header, a bad line), every guarded call blocks with
+    `G-FAIL-05` until you fix or remove it; `sdlc why G-FAIL-05` gives the format.
+  - **`toolchain-paths`** adds the record and its directory, `~/.local/share/uv/`, `~/.pyenv/versions/` and
+    `~/.local/share/pipx/` (`G-TOOL-04`).
+- **0052 — A missing shipped list blocks.** The gate guard read a missing, linked or non-regular `protected-paths`,
+  `secret-paths`, `toolchain-paths` or `readonly-exempt` from the engine as empty; it now blocks with `G-FAIL-06`, and
+  a CLI command that needs the list exits 1 naming it, writing nothing.
+- **0052 — Codex and OpenCode no longer add the engine's directory to `PATH`** to protect it: the engine roots cover it.
+  The three R1-9 probes stay refused, now as `G-TOOL-01` (`apply_patch`) and `G-TOOL-02` (shell) instead of `G-TOOL-04`.
+- **0052 — G-GATE-07 lets ordinary source edits inside the project through.** `cp`, `mv` and `tee` on
+  `lib/sdlc_engine/` or `bin/sdlc` files pass it when every engine path, operand and redirect target is inside the
+  session's project, read from the cwd, with no `cd` and no shell fed; the lock and the other guards still judge them.
+  Copies to or from outside the project, Python imports of the engine and every human-only or hook-feeding form stay
+  refused, with or without an inline `CLAUDE_PLUGIN_ROOT=`. What is left open: `docs/architecture.md`, "Left open by
+  0052".
+
 ## [0.7.4] - 2026-12-23
 
 An auditability and stabilization release: intents 0046, 0047 and 0048. The gates and the artifact formats don't

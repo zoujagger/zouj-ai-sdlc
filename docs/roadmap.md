@@ -111,8 +111,8 @@ then**; most of those gaps are closed (see the table above).
 ### Unified distribution (ADR 0010)
 [ADR 0010](adr/0010-unified-distribution-model.md) (`Proposed`) decides one distribution model for every harness:
 option (c), the Claude Code marketplace plugin retired in favour of `sdlc bind claude`, deprecated through 0.x and
-removed at 1.0. These follow-ups implement it, in order; none of them is a Draft intent yet, and each gets its own
-intent, spec and plan. The gap numbers are the ADR's.
+removed at 1.0. These follow-ups implement it, in order, each with its own intent, spec and plan: F1 was 0051, F2a
+0052. The gap numbers are the ADR's.
 1. **F1 One source for the engine's assets and version.** `lib/sdlc_engine/resources/` and `pyproject.toml` become
    the only hand-edited sources; the root copies are removed, moved (`canonical/`) or generated per file group (the
    root `templates/`, which the plugin's skills read, generated until 1.0); the `CLAUDE_PLUGIN_ROOT` asset lookup
@@ -123,7 +123,17 @@ intent, spec and plan. The gap numbers are the ADR's.
    directory, the interpreter's prefixes with `sys.base_prefix`, and every engine recorded on the machine), the
    `toolchain-paths` entries (the engines record, uv, pyenv, pipx), the `python3`-on-`PATH` fallback deprecated. Open
    questions: how re-pointing a launcher stays human-only under Codex (no marker), and when the engines record is
-   written and pruned. Specced at `medium` risk or higher. Gaps 1 and 6.
+   written and pruned. Specced at `medium` risk or higher. Gaps 1 and 6. Split on 2026-12-28:
+   - **F2a, the per-call protection: done in 0052.** Every guarded call, under every harness, protects the engine
+     directory, the interpreter's prefixes (`sys.base_prefix` included) and every engine in
+     `~/.config/zouj-ai-sdlc/engines` ([ADR 0011](adr/0011-user-level-engines-record.md); read, missing = none,
+     unreadable = `G-FAIL-05`), as `ToolCall.engine_roots`, in place of Codex's `PATH` join; the `toolchain-paths`
+     entries (the record, uv, pyenv, pipx); and two 0051 follow-ups: `machine.globs` fails closed on a missing shipped
+     list, and G-GATE-07 lets ordinary source edits inside the project through. Gap 6.
+   - **F2b, the launcher resolution and the record's writer: next.** `bind` and `repair` write the absolute
+     interpreter, engine directory and version into every launcher; the refusals; `bind`/`repair` adding to the record
+     and `unbind` pruning it, with an `sdlc repair` for an unreadable record; the `python3`-on-`PATH` fallback
+     deprecated; how re-pointing stays human-only under Codex. Gap 1.
 3. **F3 Version compatibility check.** Contract 2: the recorded integration versions, `G-VER-01` registered in
    `defaults/rules`, one rule for everything whose version predates F3 (versionless launchers matched by a shipped
    list of released pre-F2 template hashes, F2's launchers, and projections) warned rather than blocked until 1.0,

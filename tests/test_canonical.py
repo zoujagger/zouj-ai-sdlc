@@ -470,6 +470,12 @@ F1_RESOURCE_ROWS = (
     "A\tlib/sdlc_engine/resources/skills/setup/SKILL.md",
 )
 F1_RESOURCES = tuple(row.split("\t", 1)[1] for row in F1_RESOURCE_ROWS)
+# 0052 S11 (the plan's boundary allowlists): the G-TOOL-01/02 titles and their rules.md texts; toolchain-paths (S8)
+# is already in OPENCODE_RESOURCE_ROWS
+F2A_RESOURCE_ROWS = (
+    "M\tlib/sdlc_engine/resources/defaults/rules",
+    "M\tlib/sdlc_engine/resources/defaults/rules.md",
+)
 
 
 class Boundaries(unittest.TestCase):
@@ -580,6 +586,7 @@ class Boundaries(unittest.TestCase):
                         and ln.split("\t", 1)[1].startswith("lib/sdlc_engine/resources/canonical/"))
                        or ln == "M\t" + gemini or ln in CODEX_RESOURCE_ROWS or ln in OPENCODE_RESOURCE_ROWS
                        or ln in F1_RESOURCE_ROWS  # 0051 S5: open question 1
+                       or ln in F2A_RESOURCE_ROWS  # 0052 S11
                        or ln == "M\tlib/sdlc_engine/resources/.claude-plugin/plugin.json"  # 0041 R-5
                        or ln == "M\tlib/sdlc_engine/resources/templates/scaffold/.aiops/README.md"  # 0048 S5
                        or ln == "M\tlib/sdlc_engine/resources/defaults/scaffold-history.json")]  # a release (0.7.0)
