@@ -672,7 +672,7 @@ CODEX_NOTE = (
 
 def _codex_hooks():
     """0039 (R-10): codex's launcher (a `file`) and its three hook matcher groups (one `json-items` projection)."""
-    from . import asset_resources, bindings
+    from . import asset_resources
 
     launcher = asset_resources.read_bytes("templates/bindings/codex-hook.sh")
     groups = json.loads(asset_resources.read_text("templates/bindings/codex-hooks.json"))["hooks"]
@@ -696,7 +696,7 @@ OPENCODE_NOTE = (
 
 def _opencode_files():
     """0040 (R-10): opencode's launcher and plugin, as `file` projections (its agents come through the mapping)."""
-    from . import asset_resources, bindings
+    from . import asset_resources
 
     return [Projection("opencode", "file", path, (),
                        asset_resources.read_bytes(f"templates/bindings/{name}"))

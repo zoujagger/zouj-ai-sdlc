@@ -19,7 +19,7 @@ from . import artifacts as A
 from .machine import (
     KINDS,
     ASSETS,
-    PLUGIN_ROOT,
+    PLUGIN_ROOT,  # noqa: F401  re-exported: setup.py reads cli.PLUGIN_ROOT for its command hint (tests patch it)
     SCHEMAS,
     active_dir,
     config,
