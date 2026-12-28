@@ -1,7 +1,7 @@
 ---
 id: 0051
 verdict: PASS   # PASS | CHANGES_REQUESTED (the human still decides the merge)
-commit: a0721f6b43fdd51d6923649d99db44e25f71babf
+commit: 0a4775b524538242fcd478656d80be781729faac
 score: 94/100
 reviewers: verifier, code-reviewer, security-reviewer
 created: 2026-12-28
@@ -12,6 +12,13 @@ created: 2026-12-28
 <!-- State 5 PRE-REVIEW. Written by fresh-context reviewer personas that did not write the code. -->
 
 ## Summary
+
+### Round 3 (0a4775b, delta only)
+CI's first `check` run failed at lint: ruff F401 on imports S2 left unused (`cli.py:22`, `projections.py:675`, `:699`).
+`0a4775b` drops the two unused `bindings` imports and keeps `cli.PLUGIN_ROOT` as a marked re-export (`setup.py:680`
+reads it, `tests/test_setup.py:129` patches it). The short review found nothing at any severity and no behaviour
+change: 401 tests across the touched modules pass, and an unused-import scan of every changed `.py` file is clean.
+Round 2's verdict and scores hold for HEAD.
 
 ### Round 2 (a0721f6)
 F1 of ADR 0010: `lib/sdlc_engine/resources/` is the one asset source and `pyproject.toml` the one version. The root

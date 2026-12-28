@@ -2,7 +2,8 @@
 ## feat(engine): one source for the engine's assets and version (ADR 0010 F1)
 
 **Intent:** `.aiops/0051-one-source-assets-version/` ([intent](intent.md) · [spec](spec.md) · [plan](plan.md) · [review](review.md))
-**Review:** PASS, 94/100 at `a0721f6` (round 2; round 1 CHANGES_REQUESTED 86/100, fixed). Merge after CI's
+**Review:** PASS, 94/100 at `0a4775b` (round 3, a lint-only delta; round 2 PASS at `a0721f6`; round 1
+CHANGES_REQUESTED 86/100, fixed). Merge after CI's
 `check` job is green with `PackageBuild` and `SmokeScript`.
 
 ### What and why
