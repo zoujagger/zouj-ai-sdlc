@@ -460,12 +460,13 @@
    "names": [
     "check_edit"
    ],
-   "sha256": "d626725aa6d0b0ab3c75bce9f1d66b16a7327c3f8d6c56183892e6de5ae25540",
+   "sha256": "306846a6c094196c9b8be58b58c53d4033ffa5a8e277ed7c6bad0d749ef98e6f",
    "uses": [
     "ARTIFACT_RE",
     "GUARDED_RE",
     "INTENT_DIR_RE",
     "INTENT_TREE_RE",
+    "LIST_PROCEDURE",
     "Path",
     "_block",
     "_engine_refusal",
@@ -1361,8 +1362,9 @@
    "names": [
     "_check_bash_bounded"
    ],
-   "sha256": "b00387a1d0bcd36285464a8c3b7492bf79754323dd8588b266ba5dc1553d5a09",
+   "sha256": "cc1732e3ebe801dc3ea083799c79e1530b7f0ec382f8774d8c5b91ea9d4e12b3",
    "uses": [
+    "LIST_PROCEDURE",
     "MAX_COMMAND_BYTES",
     "Path",
     "_DEADLINE",

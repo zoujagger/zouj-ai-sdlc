@@ -11,6 +11,7 @@ from pathlib import Path
 from .. import engine_roots, secret_scan
 from ..core import errors
 from ..core.model import short as _short
+from ..core.port import LIST_PROCEDURE
 from ..shell import RESET, flatten_substitutions, join_tokens, proc_cwd_text, scoped_segments, tokenize
 from ..machine import config, current_branch, initialized, lock, project_root
 from .bounds import (
@@ -187,6 +188,11 @@ def _check_bash_bounded(data):
             "protected-file listings, git lookups and patch reading are bounded), so it fails closed.",
             secret_scan.BOUNDED_PROCEDURE,
         )
+    except errors.ListUnusable as e:  # a shipped list machine.globs can't use (0052 contract 7), with core's wording
+        return _block(
+            "G-FAIL-06", f"the pattern list '{e.name}' can't be used, so the guard fails closed.",
+            LIST_PROCEDURE.format(name=e.name),
+        )  # fmt: skip
     finally:
         _ENGINE_ROOTS.reset(roots_token)
         _SUBSTITUTED.reset(subst_token)

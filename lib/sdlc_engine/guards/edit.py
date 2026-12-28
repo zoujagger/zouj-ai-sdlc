@@ -9,6 +9,7 @@ from pathlib import Path
 from .. import artifacts as A
 from .. import engine_roots
 from ..core import errors
+from ..core.port import LIST_PROCEDURE
 from ..machine import SCHEMAS, gate, glob_hit, globs, initialized, lock, phrase, project_root
 from .bounds import _block
 from .paths import GUARDED_RE, INTENT_TREE_RE, INTENT_DIR_RE, _rel
@@ -89,7 +90,16 @@ def check_edit(data):
     if m:
         new = simulate(data.get("tool_name", ""), ti, root / rel)
         return None if new is None else check_artifact(root / ".aiops" / m.group(1), m.group(2), new)
-    if rel.startswith(".aiops/") or glob_hit(rel, globs(root, "readonly-exempt")):
+    if rel.startswith(".aiops/"):
+        return None
+    try:  # the shipped list fails closed (0052 contract 7), with core's wording; check_edit's only list read
+        exempt = globs(root, "readonly-exempt")
+    except errors.ListUnusable as e:
+        return _block(
+            "G-FAIL-06", f"the pattern list '{e.name}' can't be used, so the guard fails closed.",
+            LIST_PROCEDURE.format(name=e.name),
+        )  # fmt: skip
+    if glob_hit(rel, exempt):
         return None
     locked, reason, st = lock(root)
     if locked:

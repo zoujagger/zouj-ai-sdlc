@@ -9,6 +9,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -796,6 +797,154 @@ class Toolchain(RepoCase):
             self.assertIn(glob, globs)
         self.assertEqual([g for g in globs if g not in TOOLCHAIN_BEFORE], [g for g, _ in TOOLCHAIN_ADDED])
         self.assertIn("engines record", "".join(ln for ln in TOOLCHAIN_LIST.read_text().splitlines()[:3]))
+
+
+SHIPPED_LISTS = ("protected-paths", "secret-paths", "toolchain-paths", "readonly-exempt")
+
+
+class ShippedLists(RepoCase):
+    """S9 (AC-3, contract 7): a shipped list `machine.globs` reads that is missing, a link or not a regular file
+    blocks the gate guard's call with G-FAIL-06 naming the list, and ends a CLI command with exit 1, writing nothing.
+    Each fault goes into a temp copy of `lib/`, `bin/sdlc` and `pyproject.toml` (copied here), never into this checkout's lists; HOME is
+    a temp directory with no record."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._copy = tempfile.TemporaryDirectory()
+        cls.copy = Path(os.path.realpath(cls._copy.name))
+        shutil.copytree(ROOT / "lib", cls.copy / "lib", ignore=IGNORE)
+        (cls.copy / "bin").mkdir()
+        shutil.copy2(ROOT / "bin" / "sdlc", cls.copy / "bin" / "sdlc")
+        shutil.copy2(ROOT / "pyproject.toml", cls.copy / "pyproject.toml")  # the checkout form reads its version
+        cls.defaults = cls.copy / "lib" / "sdlc_engine" / "resources" / "defaults"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._copy.cleanup()
+
+    def setUp(self):
+        super().setUp()
+        self._out = tempfile.TemporaryDirectory()
+        self.addCleanup(self._out.cleanup)
+        B = self.out = Path(os.path.realpath(self._out.name))
+        self.home = B / "home"
+        (self.home / "bin").mkdir(parents=True)
+        (B / "outside").mkdir()
+        self.cenv = dict(self.env, HOME=str(self.home), CLAUDE_PROJECT_DIR=str(self.root), SDLC_AUDIT_LOG="off")
+
+    def fault(self, name, shape):
+        """Put `shape` (missing, link, directory) in place of the copy's list `name`; returns the restore."""
+        path = self.defaults / name
+        saved = self.out / f"saved-{name}"
+        shutil.move(str(path), str(saved))
+
+        def restore():
+            if path.is_symlink() or path.is_file():
+                path.unlink()
+            elif path.is_dir():
+                path.rmdir()
+            shutil.move(str(saved), str(path))
+
+        if shape == "link":
+            empty = self.out / f"empty-{name}"
+            empty.write_text("")
+            os.symlink(empty, path)
+        elif shape == "directory":
+            path.mkdir()
+        return restore
+
+    def run_copy(self, *args, stdin="", env=None):
+        return subprocess.run([sys.executable, "-I", str(self.copy / "bin" / "sdlc"), *args], input=stdin,
+                              capture_output=True, text=True, cwd=self.root, env=env or self.cenv,
+                              timeout=60)  # fmt: skip
+
+    def pre_bash(self, cmd):
+        return self.run_copy("hook", "pre-bash", stdin=json.dumps({"tool_input": {"command": cmd},
+                                                                    "cwd": str(self.root)}))  # fmt: skip
+
+    def pre_edit(self, rel):
+        data = {"tool_name": "Write", "tool_input": {"file_path": str(self.root / rel), "content": "x\n"},
+                "cwd": str(self.root)}  # fmt: skip
+        return self.run_copy("hook", "pre-edit", stdin=json.dumps(data))
+
+    def state_3(self):
+        from helpers import INTENT, PLAN, SPEC
+
+        self.write("intent", INTENT)
+        self.approve("intent")
+        self.write("spec", SPEC)
+        self.approve("spec")
+        self.write("plan", PLAN)
+
+    def assertListRefused(self, r, name):
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn(f"BLOCKED [G-FAIL-06] by zouj-ai-sdlc: the pattern list '{name}' can't be used, so the guard "
+                      "fails closed.", r.stderr)  # fmt: skip
+        self.assertIn(port.LIST_PROCEDURE.format(name=name), r.stderr)
+
+    def each_shape(self, name, call):
+        for shape in ("missing", "link", "directory"):
+            with self.subTest(list=name, shape=shape):
+                restore = self.fault(name, shape)
+                try:
+                    self.assertListRefused(call(), name)
+                finally:
+                    restore()
+
+    def test_secret_paths(self):
+        self.each_shape("secret-paths", lambda: self.pre_bash(f"echo x > {self.out / 'outside' / 'f'}"))
+
+    def test_toolchain_paths(self):
+        self.each_shape("toolchain-paths", lambda: self.pre_bash(f"echo x > {self.out / 'outside' / 'f'}"))
+
+    def test_protected_paths(self):
+        self.to_execution()  # code writable, so only the protected list decides
+        self.each_shape("protected-paths", lambda: self.pre_bash("echo x > .github/workflows/aiops-gates.yml"))
+
+    def test_readonly_exempt(self):
+        self.state_3()
+        self.each_shape("readonly-exempt", lambda: self.pre_edit("src/app.py"))
+
+    def test_project_list_missing_means_none(self):
+        from sdlc_engine import guards, machine
+
+        self.to_execution()
+        for name in SHIPPED_LISTS:
+            with self.subTest(list=name):
+                self.assertFalse((self.root / ".aiops" / "config" / name).exists())
+                shipped = machine.ASSETS / "defaults" / name
+                want = [(g, r.strip()) for g, _, r in (ln.strip().partition(" ") for ln in
+                                                       shipped.read_text().splitlines()) if g and not
+                        g.startswith("#")]  # fmt: skip
+                self.assertEqual(machine.globs(self.root, name), want)
+        msg = guards.check_bash({"tool_input": {"command": "echo x > .github/workflows/aiops-gates.yml"},
+                                 "cwd": str(self.root)})  # fmt: skip
+        self.assertIn("BLOCKED [G-FILE-01]", msg or "")
+        self.assertIsNone(guards.check_bash({"tool_input": {"command": "echo x > src/app.py"}, "cwd": str(self.root)}))
+
+    def test_cli_exit_1_writes_nothing(self):
+        r = self.run_copy("init")  # the human's init, the lists intact, so the scaffold files exist
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.addCleanup(self.fault("protected-paths", "missing"))
+
+        def snapshot():
+            return {str(p): (p.read_bytes() if p.is_file() else None) for p in sorted(self.root.rglob("*"))}
+
+        before = snapshot()
+        r = self.run_copy("init", "--force", env=dict(self.cenv, CLAUDECODE="1"))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertEqual(r.stderr, "sdlc: the pattern list 'protected-paths' can't be used: missing. Procedure: "
+                                   "reinstall or repair the engine.\n")  # fmt: skip
+        self.assertEqual(r.stdout, "")
+        self.assertEqual(snapshot(), before)
+
+    def test_package_lists_present(self):
+        from sdlc_engine import machine
+
+        for name in SHIPPED_LISTS:
+            with self.subTest(list=name):
+                st = os.lstat(machine.ASSETS / "defaults" / name)
+                self.assertTrue(stat.S_ISREG(st.st_mode), name)
 
 
 def _opencode_toolchain_globs():
