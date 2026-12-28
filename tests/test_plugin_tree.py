@@ -595,18 +595,22 @@ class Ownership(unittest.TestCase):
         owned = {line.split()[0] for line in lines if line.split()}
         self.assertTrue({"/lib/sdlc_engine/resources/", *(f"/{d}/" for d in TREE)} <= owned, owned)
 
-    def test_protection_lists_unchanged(self):
-        def show(ref, rel):
-            out = subprocess.run(["git", "-C", str(ROOT), "show", f"{ref}:{rel}"], capture_output=True)
-            return out.stdout if out.returncode == 0 else None
+    # sha256 of each list as it was before 0051 (main at a62f32d). R-11: the move remapped no entry. A later intent
+    # that edits a list on purpose updates its hash here, in the same reviewed change: a tripwire, not a freeze.
+    LIST_SHA256 = {
+        "protected-paths": "a9362ba74196ccbed7cd37b3b57999ea543ce54f1b9e21c401c9e9170b73fac4",
+        "toolchain-paths": "a3eba8bc454839d2c9563f524c05add11bcc4c800c98fc807aaca7783aaa11d3",
+    }
 
-        ref = next((r for r in ("main", "origin/main") if show(r, "pyproject.toml") is not None), None)
-        if ref is None:
-            self.skipTest("not a git checkout with main")
+    def test_protection_lists_unchanged(self):
+        import hashlib
+
         for name in self.LISTS:
             rel = f"lib/sdlc_engine/resources/defaults/{name}"
             with self.subTest(name=name):
-                self.assertEqual((ROOT / rel).read_bytes(), show(ref, rel), f"{rel} differs from {ref}'s copy")
+                got = hashlib.sha256((ROOT / rel).read_bytes()).hexdigest()
+                self.assertEqual(got, self.LIST_SHA256[name],
+                                 f"{rel} changed: if on purpose, update LIST_SHA256 in this test in the same change")
 
 
 if __name__ == "__main__":

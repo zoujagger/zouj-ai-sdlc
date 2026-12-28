@@ -353,6 +353,25 @@ class ProtectionIdentity(unittest.TestCase):
         self.assert_gate07(self.hook(engine + ["pre-bash"], repo,
                                      self.bash(f"bash {resources / 'hooks' / 'engine.sh'} prompt")))
 
+    def test_marker_must_be_a_regular_file(self):
+        """Review round 1 (security note): a symlinked `.claude-plugin/plugin.json` doesn't mark a checkout (spec: "a
+        regular file"), in machine.py and in the Claude adapter alike."""
+        with tempfile.TemporaryDirectory() as d:
+            tree = Path(d) / "tree"
+            shutil.copytree(ROOT / "lib", tree / "lib", ignore=shutil.ignore_patterns("__pycache__"))
+            (tree / ".claude-plugin").mkdir()
+            real = Path(d) / "real.json"
+            real.write_text("{}")
+            (tree / ".claude-plugin" / "plugin.json").symlink_to(real)
+            probe = ("import sys; sys.path.insert(0, sys.argv[1]); from sdlc_engine import machine; "
+                     "from sdlc_engine.adapters import claude_code as c; "
+                     "print(machine.PLUGIN_ROOT); print(c.PLUGIN_ROOT)")
+            env = {k: v for k, v in os.environ.items() if k != "CLAUDE_PLUGIN_ROOT"}
+            out = subprocess.run([sys.executable, "-I", "-c", probe, str(tree / "lib")], capture_output=True,
+                                 text=True, env=env, check=True).stdout.split()
+            resources = str((tree / "lib" / "sdlc_engine" / "resources").resolve())
+            self.assertEqual([str(Path(p).resolve()) for p in out], [resources, resources])
+
     def test_marker_is_not_an_asset_lookup(self):
         co = self.checkout(self.tmp / "checkout")
         self.assertTrue((co / "lib" / "sdlc_engine" / "resources" / "defaults" / "secret-paths").is_file())

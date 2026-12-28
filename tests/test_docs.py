@@ -212,23 +212,20 @@ class Layout0051(unittest.TestCase):
         self.assertIn("resources/schemas/", text)
         self.assertNotRegex(text, r"(?<![/\w])`schemas/")
 
-    def test_adr_0009_backlink_only(self):
-        import subprocess
+    # sha256 of ADR 0009 before 0051 (main at a62f32d): accepted ADRs change only by backlinks (ADR 0001), so the
+    # file minus 0051's backlink must be those bytes, on this branch and on main after the merge alike.
+    ADR_SHA256_BEFORE = "90ce3b94be2174e8ab000574486234a7122d14eeb1ea7369bf0fd67005718b7d"
 
-        text = (ROOT / self.ADR).read_text()
+    def test_adr_0009_backlink_only(self):
+        import hashlib
+
+        data = (ROOT / self.ADR).read_bytes()
+        text = data.decode()
         header = text.split("\n## ", 1)[0]
         self.assertIn(self.BACKLINK, header.splitlines())
-
-        def show(ref):
-            out = subprocess.run(["git", "-C", str(ROOT), "show", f"{ref}:{self.ADR}"], capture_output=True, text=True)
-            return out.stdout if out.returncode == 0 else None
-
-        old = next((t for t in (show("main"), show("origin/main")) if t is not None), None)
-        if old is None:
-            self.skipTest("not a git checkout with main")
-        self.assertEqual(text.split("\n## Decision\n", 1)[1], old.split("\n## Decision\n", 1)[1])
-        # nothing else changed: the file is main's with the one line added to the header
-        self.assertEqual(text.replace(self.BACKLINK + "\n", "", 1), old)
+        # nothing else changed: the file is the pre-0051 one with the one line added to the header
+        before = text.replace(self.BACKLINK + "\n", "", 1).encode()
+        self.assertEqual(hashlib.sha256(before).hexdigest(), self.ADR_SHA256_BEFORE)
 
     def test_markdown_links_resolve(self):
         import re

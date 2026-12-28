@@ -25,8 +25,9 @@ ASSETS = Path(__file__).resolve().parent / "resources"  # the engine's own asset
 _SOURCE_ROOT = Path(__file__).resolve().parents[2]
 # The protection identity (the running plugin's tree, G-TOOL-01, G-GATE-07) and the command hints: never an asset path.
 # A source checkout is marked by its plugin manifest (0051 S4); a wheel protects its own resources/.
+_MARKER = _SOURCE_ROOT / ".claude-plugin" / "plugin.json"  # a regular file, never a link (0051 review round 1)
 PLUGIN_ROOT = Path(os.environ["CLAUDE_PLUGIN_ROOT"]) if os.environ.get("CLAUDE_PLUGIN_ROOT") else (
-    _SOURCE_ROOT if (_SOURCE_ROOT / ".claude-plugin" / "plugin.json").is_file() else ASSETS
+    _SOURCE_ROOT if _MARKER.is_file() and not _MARKER.is_symlink() else ASSETS
 )
 KINDS = ("intent", "spec", "plan", "review")
 SCHEMAS = {k: json.loads(asset_resources.read_text(f"schemas/{k}.json")) for k in KINDS}
