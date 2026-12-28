@@ -15,6 +15,16 @@ class ListUnusable(GuardError):
         self.detail = detail
 
 
+class EngineRecordUnusable(GuardError):
+    """The user-level engines record can't be read (G-FAIL-05, ADR 0011): `path` is the record, `reason` one of 0052
+    spec contract 5's reasons (it names no absolute path)."""
+
+    def __init__(self, path, reason):
+        super().__init__(f"the engines record can't be read ({reason})")
+        self.path = path
+        self.reason = reason
+
+
 class PathUnresolvable(GuardError):
     """A path that can't be resolved (G-FAIL-05). `path` is the input named in the reason line, `shown` the path the
     block names (they differ when the lexical form is the one that failed)."""

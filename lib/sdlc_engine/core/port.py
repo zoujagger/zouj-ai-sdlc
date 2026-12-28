@@ -16,6 +16,16 @@ PATH_PROCEDURE = (
     "check the path: a symlink loop, a parent that isn't a searchable directory, a newline, a link under /proc, a path "
     "of 1024 bytes or more, or a link chain too long to walk can't be checked."
 )
+# 0052 spec contract 5 (ADR 0011): the record's path is fixed under home, so it is shown with `~`
+RECORD_REASON = (
+    "the engines record '~/.config/zouj-ai-sdlc/engines' can't be read ({reason}), so the guard can't tell which "
+    "engines to protect and fails closed."
+)
+RECORD_PROCEDURE = (
+    "tell the human; they fix or remove the record in their own terminal: a regular file they own, not group- or "
+    "world-writable, at most 64 KiB, the first line 'zouj-ai-sdlc-engines 1', then one absolute engine directory per "
+    "line."
+)
 
 
 def from_error(err, hook):
@@ -27,6 +37,8 @@ def from_error(err, hook):
             f"the pattern list '{err.name}' can't be used, so the guard fails closed.",
             LIST_PROCEDURE.format(name=err.name),
         )
+    if isinstance(err, errors.EngineRecordUnusable):
+        return Decision.block("G-FAIL-05", hook, RECORD_REASON.format(reason=err.reason), RECORD_PROCEDURE)
     if isinstance(err, errors.PathUnresolvable):
         return Decision.block(
             "G-FAIL-05",

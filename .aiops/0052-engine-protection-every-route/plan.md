@@ -249,7 +249,7 @@ engine mention as a tokenizer word. A mention inside a heredoc body is not a wor
     classes, `:520-720`) and `tests.test_guards_package` pass. Then the baseline diff.
   - Covers: AC-5
 
-- [ ] **S2**: Add the engines record reader and the roots (`engine_roots.py`), with the G-FAIL-05 text
+- [x] **S2**: Add the engines record reader and the roots (`engine_roots.py`), with the G-FAIL-05 text
   - Files:
     - `lib/sdlc_engine/engine_roots.py` (create, with the Write tool, as in the Approach sketch);
     - `lib/sdlc_engine/core/errors.py` (modify: `EngineRecordUnusable(path, reason)`, a `GuardError` beside
@@ -667,3 +667,4 @@ engine mention as a tokenizer word. A mention inside a heredoc body is not a wor
 | Date | Step | Deviation from plan | Reason | Commit |
 |---|---|---|---|---|
 | 2026-12-28 | S1 | The red run failed with `AttributeError` (no `human_only._engine_hits`), not `ImportError`; `guards/__init__.py` (the re-export) also went into both boundary allowlists, beside `human_only.py` and `bash.py` | the test reads the helper as a module attribute; the re-export is a file the step changes, and the Approach already lists it | S1 |
+| 2026-12-28 | S2 | The owner shapes are `Record::test_owner` (not subTests of `test_unreadable`: uid 0 needs a mocked `os.lstat`); two extra tests, `Roots::test_no_record` and `Roots::test_unreadable_record_raises`; an entry starting `//` is also "not a normal path"; the port shows the record as the fixed `~/.config/zouj-ai-sdlc/engines` (the error carries no shown form) | `os.path.normpath` keeps a leading `//` (POSIX), so `normpath(p) == p` alone accepts `//a`; ADR 0011 fixes the path under home, so the core needn't know home to show it with `~` | S2 |
