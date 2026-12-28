@@ -11,36 +11,39 @@ This repo dogfoods the plugin. Load it with `make dev` (`claude --plugin-dir .`)
 Exempt from the flow: typos and docs-only changes (`*.md`, `docs/`).
 
 ## Skills and agents
-Every skill and agent edit goes through `canonical/`, followed by `make canonical` (intent 0036,
-[ADR 0009](docs/adr/0009-canonical-sources-and-harness-mappings.md)):
+`lib/sdlc_engine/resources/` is the one source of the engine's assets; the root plugin tree (`.claude-plugin/`,
+`hooks/`, `bin/`, `skills/`, `agents/`, `templates/`) is generated from it by `make plugin` (intent 0051;
+`make canonical` is an alias). Every skill and agent edit goes through `resources/canonical/`
+([ADR 0009](docs/adr/0009-canonical-sources-and-harness-mappings.md)):
 
-- `canonical/skills/<id>/SKILL.md` and `canonical/agents/<id>.md` are the source, with no harness syntax. Where a
-  harness differs, use a `{{sdlc:…}}` placeholder (`{{sdlc:args}}`, `{{sdlc:command:<id>}}`, …).
+- `lib/sdlc_engine/resources/canonical/skills/<id>/SKILL.md` and `canonical/agents/<id>.md` are the source, with no
+  harness syntax. Where a harness differs, use a `{{sdlc:…}}` placeholder (`{{sdlc:args}}`, `{{sdlc:command:<id>}}`,
+  …).
 - `canonical/harnesses/claude-code.json` renders them; it is the only place Claude Code's syntax lives.
-- `skills/` and `agents/` are generated from them. Never edit them by hand: `make check` fails on any drift and names
-  the file. `skills/setup`, `skills/using-zouj-ai-sdlc` and `skills/configure` are the exceptions: Claude-only, they
-  are edited in place.
+- `skills/setup`, `skills/using-zouj-ai-sdlc` and `skills/configure` are Claude-only: their source is
+  `resources/skills/<id>/`, copied as is.
 - `canonical/harnesses/claude-project.json` and `agents.json` (0037) render the same sources as the files `sdlc bind`
   projects into a consumer repo (`.claude/skills/sdlc-<id>/`, `.agents/skills/sdlc-<id>/`).
-- `make canonical` also refreshes `lib/sdlc_engine/resources/canonical/`, the byte copy the installed engine reads;
-  commit it with the change.
-- `python3 scripts/canonical.py --check` lists drift (the package copy included); `--validate` checks the sources
-  alone.
+- Never edit the root tree by hand (`marketplace.json` and `icon.png` excepted): `make check` fails on any drift and
+  names the file. `python3 scripts/plugin-tree.py --check` lists it; `python3 scripts/canonical.py --validate`
+  checks the canonical sources alone.
 
 ## Checks
 - `make check`: bash syntax, shellcheck and ruff (if installed), JSON validity, byte-compile, and the unit and hook tests.
 - `make validate`: `claude plugin validate .`.
 - `make evals`: behavioural evals (`claude plugin eval`). Run them when you change skills, agents, hooks or schemas.
-- `python3 scripts/scaffold-history.py [--check]`: regenerates (or checks) `defaults/scaffold-history.json`, the hash
-  of every scaffold file in every release, which `sdlc upgrade`/`repair` use to adopt older repos. Run it when you
-  change `templates/scaffold/` or `templates/stacks/`, and at each release.
+- `python3 scripts/scaffold-history.py [--check]`: regenerates (or checks)
+  `lib/sdlc_engine/resources/defaults/scaffold-history.json`, the hash of every scaffold file in every release, which
+  `sdlc upgrade`/`repair` use to adopt older repos. Run it when you change `resources/templates/scaffold/` or
+  `resources/templates/stacks/`, and at each release.
 
 ## Building a release
 Releases are published from GitHub Actions by `.github/workflows/release.yml` (intent 0044), through PyPI Trusted
 Publishing (OIDC): no PyPI token exists, neither as a repository secret nor on your machine.
 
 1. Prepare the release on a `release/vX.Y.Z` branch (the version bump and the CHANGELOG section) and merge it into
-   `main`. Before tagging, `python3 scripts/release.py check-version vX.Y.Z` checks the tag against `pyproject.toml`
+   `main`. The version is bumped in `pyproject.toml` only; `make plugin` then writes it into both `plugin.json`
+   copies (`make check` fails until it has). Before tagging, `python3 scripts/release.py check-version vX.Y.Z` checks the tag against `pyproject.toml`
    and both `plugin.json` copies, and `python3 scripts/release.py notes X.Y.Z --out notes.md` shows the release
    notes.
 2. Tag the merged commit on `main` and push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`. Only a plain

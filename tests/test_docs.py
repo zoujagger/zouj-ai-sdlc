@@ -187,5 +187,66 @@ class VersionFlagDocs(unittest.TestCase):
         self.assertRegex(roadmap, r"`sdlc --version`[^\n]*0043")
 
 
+class Layout0051(unittest.TestCase):
+    """0051 S11 (AC-1, AC-5): the docs name the one source of the engine's assets, `lib/sdlc_engine/resources/`, and
+    the generated plugin tree; ADR 0009 gains only its backlink; no Markdown link points at a removed file."""
+
+    ADR = "docs/adr/0009-canonical-sources-and-harness-mappings.md"
+    BACKLINK = ("- Location amended by: [ADR 0010](0010-unified-distribution-model.md) (F1, intent 0051): the sources "
+                "live in lib/sdlc_engine/resources/canonical/; the rules here are unchanged.")
+
+    def test_claude_md_layout(self):
+        text = (ROOT / "CLAUDE.md").read_text()
+        layout = text.split("\n## Layout\n", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("lib/sdlc_engine/resources/", layout)
+        self.assertIn("make plugin", layout)
+        for removed in ("schemas/", "defaults/"):
+            with self.subTest(removed=removed):
+                # a root entry is a `schemas/` or `defaults/` code span (or one led by them), not a resources/ name
+                self.assertNotRegex(layout, rf"`{removed}")
+        commands = text.split("\n## Commands\n", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("make plugin", commands)
+
+    def test_state_machine_names_the_package_schemas(self):
+        text = (ROOT / "docs" / "state-machine.md").read_text()
+        self.assertIn("resources/schemas/", text)
+        self.assertNotRegex(text, r"(?<![/\w])`schemas/")
+
+    def test_adr_0009_backlink_only(self):
+        import subprocess
+
+        text = (ROOT / self.ADR).read_text()
+        header = text.split("\n## ", 1)[0]
+        self.assertIn(self.BACKLINK, header.splitlines())
+
+        def show(ref):
+            out = subprocess.run(["git", "-C", str(ROOT), "show", f"{ref}:{self.ADR}"], capture_output=True, text=True)
+            return out.stdout if out.returncode == 0 else None
+
+        old = next((t for t in (show("main"), show("origin/main")) if t is not None), None)
+        if old is None:
+            self.skipTest("not a git checkout with main")
+        self.assertEqual(text.split("\n## Decision\n", 1)[1], old.split("\n## Decision\n", 1)[1])
+        # nothing else changed: the file is main's with the one line added to the header
+        self.assertEqual(text.replace(self.BACKLINK + "\n", "", 1), old)
+
+    def test_markdown_links_resolve(self):
+        import re
+
+        pages = [ROOT / "README.md", ROOT / "CONTRIBUTING.md", ROOT / "CLAUDE.md",
+                 *sorted((ROOT / "docs").rglob("*.md"))]
+        link = re.compile(r"\[[^\]\n]*\]\(([^)\s]+)\)")
+        broken = []
+        for page in pages:
+            text = re.sub(r"(?s)```.*?```", "", page.read_text())  # fenced code is not a link
+            for target in link.findall(text):
+                if re.match(r"[a-z][a-z0-9+.-]*:", target) or target.startswith("#"):
+                    continue  # a URL, a mailto: or an anchor in the same page
+                path = target.split("#", 1)[0]
+                if not (page.parent / path).exists():
+                    broken.append(f"{page.relative_to(ROOT)}: {target}")
+        self.assertEqual(broken, [])
+
+
 if __name__ == "__main__":
     unittest.main()
