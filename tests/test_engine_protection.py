@@ -947,6 +947,60 @@ class ShippedLists(RepoCase):
                 self.assertTrue(stat.S_ISREG(st.st_mode), name)
 
 
+RULES_FILE = ROOT / "lib" / "sdlc_engine" / "resources" / "defaults" / "rules"
+KIND_NOUNS = ("the installed plugin", "the engine these guards run", "the Python interpreter that runs the engine",
+              "an engine recorded on this machine")  # fmt: skip
+
+
+class Registry(unittest.TestCase):
+    """0052 S11 (AC-1, AC-3, AC-4): the registry titles (contracts 3 and 4) and what `sdlc why` prints for the new
+    kinds, the engines record and G-GATE-07's narrowing, read through `bin/sdlc` in a subprocess."""
+
+    def why(self, rid):
+        r = subprocess.run([sys.executable, "-I", str(ROOT / "bin" / "sdlc"), "why", rid], cwd=ROOT,
+                           capture_output=True, text=True, timeout=60)  # fmt: skip
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return " ".join(r.stdout.split())
+
+    def titles(self):
+        out = {}
+        for line in RULES_FILE.read_text().splitlines():
+            if line.startswith("G-"):
+                rid, _cls, _stage, summary = line.split(" ", 3)
+                out[rid] = summary
+        return out
+
+    def test_titles(self):
+        t = self.titles()
+        self.assertEqual(t["G-TOOL-01"],
+                         "editing the engine, its interpreter, a recorded engine or the installed plugin")
+        self.assertEqual(t["G-TOOL-02"],
+                         "a shell write into the engine, its interpreter, a recorded engine or the installed plugin")
+
+    def test_tool_rules_name_every_kind(self):
+        for rid in ("G-TOOL-01", "G-TOOL-02"):
+            text = self.why(rid)
+            for noun in KIND_NOUNS:
+                with self.subTest(rule=rid, kind=noun):
+                    self.assertIn(noun, text)
+
+    def test_fail_05_names_the_record(self):
+        text = self.why("G-FAIL-05")
+        self.assertIn("~/.config/zouj-ai-sdlc/engines", text)
+        self.assertIn("zouj-ai-sdlc-engines 1", text)
+
+    def test_fail_06_names_the_gate_guard_and_cli(self):
+        text = self.why("G-FAIL-06")
+        self.assertIn("gate guard", text)
+        self.assertIn("exits 1", text)
+
+    def test_gate_07_names_the_in_project_copy_rule(self):
+        text = self.why("G-GATE-07")
+        self.assertIn("inside the session's project", text)
+        self.assertIn("lib/sdlc_engine/", text)
+        self.assertIn("-m sdlc_engine", text)
+
+
 def _opencode_toolchain_globs():
     from test_opencode_protection import Toolchain as OpenCodeToolchain
 
