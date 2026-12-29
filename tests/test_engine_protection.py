@@ -680,8 +680,9 @@ class SessionRoot(RepoCase):
         repo, as today. The adapter runs from the checkout's own engine copy, so that copy is the `engine` root."""
         shutil.copytree(ROOT / "lib" / "sdlc_engine", self.checkout / "lib" / "sdlc_engine", ignore=IGNORE,
                         dirs_exist_ok=True)  # fmt: skip
+        shutil.copy2(ROOT / "pyproject.toml", self.checkout)  # 0053: such a checkout judges itself only as `make dev`
         env = {"PATH": "/usr/bin:/bin", "HOME": str(self.home), "LANG": "C.UTF-8", "SDLC_AUDIT_LOG": "off",
-               "GIT_CONFIG_GLOBAL": str(self.gitconfig), "GIT_CONFIG_NOSYSTEM": "1"}  # fmt: skip
+               "ZOUJ_SDLC_DEV": str(self.checkout), "GIT_CONFIG_GLOBAL": str(self.gitconfig), "GIT_CONFIG_NOSYSTEM": "1"}  # fmt: skip
         target = str(self.checkout / "lib" / "sdlc_engine" / "zz_0052_probe.py")
         for tool, inp in (("shell", {"command": ["bash", "-lc", "echo x > lib/sdlc_engine/zz_0052_probe.py"]}),
                           ("apply_patch", {"command": patch(add(target, "x"))})):  # fmt: skip

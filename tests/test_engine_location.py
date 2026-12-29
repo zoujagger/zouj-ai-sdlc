@@ -1,14 +1,18 @@
 """0053 S2 to S5 (AC-2; R-5, R-6, contracts 5, 7, 14): an engine or interpreter inside the session's project judges
 nothing. Guard calls block with G-FAIL-07; the other hooks warn and do no work."""
 
+import json
 import os
+import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from helpers import ROOT, SDLC, HomeIsolation
+from helpers import INTENT, PLAN, ROOT, SDLC, SPEC, HomeIsolation, RepoCase, git
 
 from sdlc_engine import engine_roots
 from sdlc_engine.core import errors, model, port
@@ -207,6 +211,153 @@ class MakeDev(Trees):
                 mock.patch.object(os, "open", side_effect=AssertionError):  # fmt: skip
             self.assertIsNone(self.problem(self.outside, env=self.env))
             self.refused(env={})
+
+
+class InProject(RepoCase):
+    """A repo `~/p` whose plan waits for approval, holding a copy of the engine at `~/p/lib`; every hook runs in a
+    `python3 -I` subprocess, from that copy or from this checkout's `lib/`."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.copy = Path(tmp.name) / "engine"
+        for sub in ("lib", "bin", "hooks"):
+            shutil.copytree(ROOT / sub, cls.copy / sub, ignore=shutil.ignore_patterns("__pycache__"))
+
+    def setUp(self):
+        super().setUp()
+        self.write("intent", INTENT)
+        self.approve("intent")
+        self.write("spec", SPEC)
+        self.approve("spec")
+        self.write("plan", PLAN)
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "draft plan")
+        self.proj = self.temp_home / "p"
+        shutil.copytree(self.root, self.proj, symlinks=True)
+        shutil.copytree(self.copy, self.proj, dirs_exist_ok=True)
+        stub = self.temp_home / "stub"
+        stub.mkdir()
+        (stub / "make").write_text(f'#!/bin/sh\necho "$@" >> "{stub}/ran"\n')
+        (stub / "make").chmod(0o755)
+        self.made = stub / "ran"
+        (self.proj / "Makefile").write_text("check:\n\t@true\nformat:\n\t@true\nlint:\n\t@true\n")
+        self.env.update(CLAUDE_PROJECT_DIR=str(self.proj), PATH=f"{stub}:/usr/local/bin:/usr/bin:/bin",
+                        SDLC_AUDIT_LOG="off")  # fmt: skip
+        self.head = git(self.proj, "rev-parse", "HEAD")
+
+    def run_hook(self, module, argv, data, lib=None, env=None):
+        code = (
+            "import sys; sys.path.insert(0, sys.argv[1])\n"
+            f"from sdlc_engine.adapters.{module} import main\n"
+            "sys.exit(main(sys.argv[2:]))"
+        )
+        r = subprocess.run([sys.executable, "-I", "-c", code, str(lib or self.proj / "lib"), *argv],
+                           input=json.dumps(data), capture_output=True, text=True, cwd=self.proj, timeout=60,
+                           env={**self.env, **(env or {})})  # fmt: skip
+        return r.returncode, r.stdout, r.stderr
+
+    def guard_calls(self):
+        """name -> (module, argv, payload): each harness's guard calls, all harmless."""
+        cwd = str(self.proj)
+        patch = "*** Begin Patch\n*** Add File: src/new.py\n+x\n*** End Patch"
+
+        def claude(tool, **ti):
+            return {"hook_event_name": "PreToolUse", "cwd": cwd, "tool_name": tool, "tool_input": ti}
+
+        def oc(tool, **inp):
+            return {"v": 1, "event": "tool", "tool": tool, "input": inp, "codemode": False, "sessionID": "ses_1",
+                    "agent": "build", "cwd": cwd}  # fmt: skip
+
+        return {
+            "claude files": ("claude_code", ["files"], claude("Write", file_path="src/new.py", content="x\n")),
+            "claude read": ("claude_code", ["read"], claude("Read", file_path="README.md")),
+            "claude bash": ("claude_code", ["bash"], claude("Bash", command="ls")),
+            "codex shell": ("codex", ["pre-tool-use"], claude("shell", command="ls")),
+            "codex apply_patch": ("codex", ["pre-tool-use"], claude("apply_patch", command=patch)),
+            "opencode shell": ("opencode", ["tool"], oc("shell", command="ls")),
+            "opencode write": ("opencode", ["tool"], oc("write", path="src/new.py", content="x\n")),
+            "opencode read": ("opencode", ["tool"], oc("read", path="README.md")),
+        }
+
+    def assertNothingDone(self):
+        self.assertEqual(git(self.proj, "rev-parse", "HEAD"), self.head)
+        self.assertIn("status: Draft", (self.proj / ".aiops/0001-csv-export/plan.md").read_text())
+        self.assertFalse(self.made.exists(), "make ran")
+
+
+class Adapters(InProject):
+    """S4: the three adapters. Guard calls block; the prompt, stop, idle and post-edit hooks warn and do nothing."""
+
+    def test_guard_calls_blocked(self):
+        reasons = set()
+        for name, (module, argv, data) in self.guard_calls().items():
+            with self.subTest(name):
+                rc, _, err = self.run_hook(module, argv, data)
+                self.assertEqual(rc, 2, err)
+                self.assertRegex(err, r"^BLOCKED \[G-FAIL-07\] by [\w-]+: ")
+                self.assertIn("('~/p/lib') is inside this project ('~/p')", err)
+                self.assertNotIn(str(self.temp_home), err)
+                reasons.add(re.sub(r"^BLOCKED \[G-FAIL-07\] by [\w-]+: ", "", err))
+        self.assertEqual(len(reasons), 1, reasons)
+
+    def other_hooks(self):
+        cwd = str(self.proj)
+        prompt = {"hook_event_name": "UserPromptSubmit", "prompt": "Plan Approved 0001", "cwd": cwd}
+        edited = {"hook_event_name": "PostToolUse", "tool_name": "Write", "tool_input": {"file_path": "src/app.py"},
+                  "cwd": cwd}  # fmt: skip
+        return {
+            "claude stop-verify": ("claude_code", ["stop-verify"], {"cwd": cwd}),
+            "claude post-edit-format": ("claude_code", ["post-edit-format"], edited),
+            "codex user-prompt-submit": ("codex", ["user-prompt-submit"], prompt),
+            "codex stop": ("codex", ["stop"], {"cwd": cwd}),
+            "opencode idle": ("opencode", ["idle"], {"v": 1, "event": "idle", "sessionID": "ses_1", "cwd": cwd}),
+        }
+
+    def test_other_hooks_warn(self):
+        for name, (module, argv, data) in self.other_hooks().items():
+            with self.subTest(name):
+                rc, out, err = self.run_hook(module, argv, data)
+                self.assertEqual(rc, 0, err)
+                lines = (out + err).splitlines()
+                self.assertEqual(len(lines), 1, lines)
+                self.assertTrue(lines[0].startswith("zouj-ai-sdlc: warning: the engine these guards run ('~/p/lib')"), lines)
+                self.assertIn("sdlc repair", lines[0])
+                self.assertNothingDone()
+
+    def test_second_stop_stays_first(self):
+        for module, event in (("claude_code", "stop-verify"), ("codex", "stop")):
+            with self.subTest(module):
+                got = self.run_hook(module, [event], {"cwd": str(self.proj), "stop_hook_active": True})
+                self.assertEqual(got, (0, "", ""))
+
+    def test_engine_outside_as_before(self):
+        for name, (module, argv, data) in self.guard_calls().items():
+            with self.subTest(name):
+                rc, _, err = self.run_hook(module, argv, data, lib=ROOT / "lib")
+                self.assertNotIn("G-FAIL-07", err)
+                if any(w in name for w in ("read", "bash", "shell", "claude")):
+                    self.assertEqual((rc, err), (0, ""))
+                else:  # the gate: the plan isn't approved
+                    self.assertIn("G-LOCK-01", err)
+        for name, (module, argv, data) in self.other_hooks().items():
+            with self.subTest(name):
+                rc, out, err = self.run_hook(module, argv, data, lib=ROOT / "lib")
+                self.assertEqual(rc, 0, err)
+                self.assertNotIn("zouj-ai-sdlc: warning:", out + err)
+        self.assertTrue(self.made.exists())
+        self.assertIn("status: Approved", (self.proj / ".aiops/0001-csv-export/plan.md").read_text())
+
+    def test_make_dev_exception(self):
+        (self.proj / "pyproject.toml").write_text('[project]\nname = "zouj-ai-sdlc"\n')
+        module, argv, data = self.guard_calls()["claude bash"]
+        self.assertIn("G-FAIL-07", self.run_hook(module, argv, data)[2])
+        dev = {"ZOUJ_SDLC_DEV": str(self.proj)}
+        for name in ("claude bash", "codex shell", "opencode shell"):
+            with self.subTest(name):
+                self.assertEqual(self.run_hook(*self.guard_calls()[name], env=dev), (0, "", ""))
 
 
 if __name__ == "__main__":

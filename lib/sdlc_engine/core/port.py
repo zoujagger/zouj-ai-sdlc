@@ -28,8 +28,8 @@ RECORD_PROCEDURE = (
 )
 # 0053 contract 7: an engine or interpreter the agent can change judges nothing
 LOCATION_REASON = (
-    "the {what} these guards run ('{path}') is inside this project ('{root}'), where the agent can change it, so the "
-    "call is blocked."
+    "the {what} these guards run ('{path}') is inside this project ('{root}'), where the agent can change it, so "
+    "{effect}."
 )
 LOCATION_PROCEDURE = (
     "tell the human; they install the engine outside the project (uv tool install, pipx, Homebrew or a virtualenv "
@@ -44,6 +44,17 @@ def _tilde(path, home):
     return short(path)
 
 
+def location_reason(err, effect):
+    """Contract 7's reason for an errors.EngineInProject; `effect` says what follows for this hook."""
+    path, root = _tilde(err.path, err.home), _tilde(err.root, err.home)
+    return LOCATION_REASON.format(what=err.what, path=path, root=root, effect=effect)
+
+
+def location_warning(err):
+    """The one line a hook that isn't a guard prints instead of doing its work (contract 7, *Other hooks*)."""
+    return f"zouj-ai-sdlc: warning: {location_reason(err, 'this hook does nothing')} Procedure: {LOCATION_PROCEDURE}\n"
+
+
 def from_error(err, hook):
     """The block for a GuardError, worded as the shell guards' list_error and path_error were (0020)."""
     if isinstance(err, errors.ListUnusable):
@@ -56,8 +67,7 @@ def from_error(err, hook):
     if isinstance(err, errors.EngineRecordUnusable):
         return Decision.block("G-FAIL-05", hook, RECORD_REASON.format(reason=err.reason), RECORD_PROCEDURE)
     if isinstance(err, errors.EngineInProject):
-        shown = {"what": err.what, "path": _tilde(err.path, err.home), "root": _tilde(err.root, err.home)}
-        return Decision.block("G-FAIL-07", hook, LOCATION_REASON.format(**shown), LOCATION_PROCEDURE)
+        return Decision.block("G-FAIL-07", hook, location_reason(err, "the call is blocked"), LOCATION_PROCEDURE)
     if isinstance(err, errors.PathUnresolvable):
         return Decision.block(
             "G-FAIL-05",

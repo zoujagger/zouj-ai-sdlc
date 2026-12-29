@@ -356,7 +356,7 @@ def text(route): ...      # contract 13's line, plus the Codex/OpenCode or the p
     baseline.
   - Covers: AC-2
 
-- [ ] **S4**: Block the guard calls on an in-project engine in the adapters, and warn on the prompt, stop and idle hooks (contract 7)
+- [x] **S4**: Block the guard calls on an in-project engine in the adapters, and warn on the prompt, stop and idle hooks (contract 7)
   - Files:
     - `lib/sdlc_engine/adapters/claude_code.py` (modify):
       - `to_call` (`:135-187`) calls `engine_roots.location_problem(engine_roots.engine_dir(), root, home, env)`
@@ -994,3 +994,5 @@ def text(route): ...      # contract 13's line, plus the Codex/OpenCode or the p
 | 2026-12-29 | S1 | The whole suite runs as one process per test class on several cores (a scratchpad runner), not as `make test`, between steps | `make test` takes over 10 minutes here; the runner checks that every listed test ran, and S22 still runs `make check` | this commit |
 | 2026-12-29 | S2 | `EngineInProject` takes a fourth argument, `home` (default empty) | the block shows the home directory as `~`, and a module under `core/` may not read the environment | this commit |
 | 2026-12-29 | S2 | While writing the tests, one shell command added the test file's engine imports with the module name split in two, so G-GATE-07 did not match it | an agent mistake: such text goes through Edit or Write, as the plan's constraints say; the lines are ordinary test imports | this commit |
+| 2026-12-29 | S4 | Three existing tests change: `test_assets.ProtectionIdentity.test_checkout_route` and `test_engine_protection.SessionRoot.test_codex_session_root_from_payload` set `ZOUJ_SDLC_DEV` (with a `pyproject.toml` in their checkout), and `test_codex_round1.EngineFiles` expects G-FAIL-07 for an engine in the project's `vendor/` | the first two run a checkout as its own project, which is `make dev`; the third pinned what contract 7 now refuses | this commit |
+| 2026-12-29 | S4 | The error is built by `engine_roots.location_error`, and the warning line by `port.location_warning`, whose reason ends `so this hook does nothing` | one builder for the adapters and the gate guard (S5); a hook that warns blocks no call | this commit |

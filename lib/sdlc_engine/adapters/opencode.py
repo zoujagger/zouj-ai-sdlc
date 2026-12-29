@@ -432,6 +432,9 @@ def _idle_main():
         if not os.path.isabs(cwd) or not os.path.isdir(cwd):
             raise PayloadError(f"cwd {cwd!r} is not an existing absolute directory")
         os.chdir(codex._root(cwd))
+        warning = cc.location_warning(os.getcwd(), os.environ)
+        if warning:
+            return warning
         status, message = cc._inner("stop-verify", os.environ)
     except Exception as e:  # noqa: BLE001 - an idle check that can't run is reported, never a block
         return f"sdlc idle check: not run ({type(e).__name__}: {e})\n"

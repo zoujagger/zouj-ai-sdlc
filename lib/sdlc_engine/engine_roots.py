@@ -183,6 +183,15 @@ def location_problem(engine, session_root, home, env, executable=None):
     return None
 
 
+def location_error(session_root, home, env):
+    """The errors.EngineInProject for the running engine and interpreter, or None (contract 7): what the guards raise
+    and the other hooks warn with."""
+    found = location_problem(engine_dir(), session_root, home, env)
+    if found is None:
+        return None
+    return errors.EngineInProject(*found, home=os.path.realpath(home) if home and os.path.isabs(home) else "")
+
+
 def _make_dev(engine, root, env):
     """This repository's own development (`make dev`), all four of contract 7's conditions: the harness was started
     with ZOUJ_SDLC_DEV naming this project, the engine is its `lib/`, and it is a zouj-ai-sdlc checkout."""

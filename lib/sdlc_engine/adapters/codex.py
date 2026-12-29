@@ -642,6 +642,9 @@ def _prompt_main():
         if not os.path.isabs(cwd) or not os.path.isdir(cwd):
             raise PayloadError(f"cwd {cwd!r} is not an existing absolute directory")
         root = _root(cwd)
+        warning = cc.location_warning(root, os.environ)
+        if warning:  # an approval is never made by an engine the agent can change (0053 contract 7)
+            return "", warning
         os.environ["CLAUDE_PROJECT_DIR"] = root
         os.chdir(root)
         saved = sys.stdout
@@ -674,6 +677,9 @@ def _stop_main():
         cwd = data.get("cwd") if isinstance(data, dict) else None
         if isinstance(cwd, str) and os.path.isabs(cwd):
             os.chdir(_root(cwd))
+        warning = cc.location_warning(os.getcwd(), os.environ)
+        if warning:
+            return 0, warning
         return cc._inner("stop-verify", os.environ)
     except Exception as e:  # noqa: BLE001 - a crash blocks once, with the reason
         return 2, cc._inner_failed(e, "stop-verify").message()
