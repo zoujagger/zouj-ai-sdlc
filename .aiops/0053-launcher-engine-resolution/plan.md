@@ -933,7 +933,7 @@ def text(route): ...      # contract 13's line, plus the Codex/OpenCode or the p
   - Green: the docs. `tests.test_docs`, `tests.test_cli` (`Docs`) and the baseline.
   - Covers: AC-1, AC-2, AC-3, AC-4, AC-5
 
-- [ ] **S22**: Verify the whole change on every route
+- [x] **S22**: Verify the whole change on every route
   - Files: none; results go in `pr.md`, and any difference in the Deviation log.
   - Checks:
     1. `make check` gives the 18 baseline failures only, and `make plugin` reports no drift. ruff F (the stand-in).

@@ -506,12 +506,15 @@ class Repair(LifecycleCase):
             self.assertNotIn("git rm --cached", self.ok("repair", "--yes"))
 
     def test_agent_leaves_them(self):
+        def files():  # repair always stamps install-state with the time
+            return {p: re.sub(rb'"updated_at": "[^"]*"', b"", data) for p, data in self.snapshot().items()}
+
         self.bound()
         with self.running(self.two, "static"):
-            before = self.snapshot()
+            before = files()
             out = self.ok("repair", "--yes", env={"CLAUDECODE": "1", "CLAUDE_PROJECT_DIR": str(self.root)})
             self.assertIn(engine_record.held_message(self.two, str(self.temp_home), "repair"), out)
-            self.assertEqual(self.snapshot(), before)
+            self.assertEqual(files(), before)
         with self.running(self.two, tty=False):
             for command in ("repair", "upgrade"):
                 self.refused(command, "--yes", parts=("refused [G-FAIL-07]", "type record when asked"))
