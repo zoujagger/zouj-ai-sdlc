@@ -26,7 +26,7 @@ if [[ ! -d "$root/.aiops" ]] && [[ -z "$(git -C "$root" ls-files -- .aiops 2>/de
 fi
 
 errf=$(mktemp 2>/dev/null || echo "${TMPDIR:-/tmp}/zouj-ai-sdlc-hook.$$")
-py=/usr/bin/python3; [[ -x "$py" ]] || py=python3   # not the first python3 on PATH, which an agent could plant
+py=/usr/bin/python3; [[ -x "$py" ]] || py=python3   # else the first python3 on PATH: deprecated, the engine warns once per session (0053); removed at 1.0
 out=$(printf '%s' "$input" | "$py" -I "$plugin/bin/sdlc" hook "$event" 2>"$errf")   # -I: no cwd/PYTHONPATH/user site
 rc=$?
 err=$(cat "$errf" 2>/dev/null); rm -f "$errf"

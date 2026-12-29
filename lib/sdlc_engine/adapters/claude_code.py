@@ -330,7 +330,7 @@ def main(argv):
         status, message = encode_decision(decision)
         _emit(message)
         return status
-    call = None
+    call = data = None
     try:
         raw = sys.stdin.read()
         try:
@@ -358,6 +358,14 @@ def main(argv):
     status, message = encode_decision(d)
     if message:
         _emit(message)
+    warning = engine_roots.fallback_warning("claude-plugin", os.environ.get("CLAUDE_PROJECT_DIR"), data)
+    if warning:
+        _emit(warning + "\n")
+        if status == 0:  # Claude Code shows the human a systemMessage, and reads stdout only on an allow
+            try:
+                print(json.dumps({"systemMessage": warning}), flush=True)
+            except (AttributeError, OSError, ValueError):
+                pass  # as _emit: a closed stdout changes no status
     if argv and argv[0] in HOOKS:
         log_decision("claude-code", os.environ.get("CLAUDE_PROJECT_DIR") or ".", hook, call, d, os.environ)
     return status

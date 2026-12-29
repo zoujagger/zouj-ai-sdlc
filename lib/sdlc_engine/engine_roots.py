@@ -12,6 +12,7 @@ import sys
 
 from .core import errors
 
+SYSTEM_PYTHON = "/usr/bin/python3"  # what every hook runs when it can; the shell files test the same path
 HEADER = "zouj-ai-sdlc-engines 1"
 MAX_BYTES, MAX_ENTRIES, MAX_PATH = 65536, 256, 4095
 # an engine version a launcher may hold and pass (0053 contracts 1, 3): here because the adapters read it, and no hook
@@ -163,6 +164,21 @@ def _narrow(what, path):
     scheme = sysconfig.get_paths(vars={"base": path, "platbase": path, "installed_base": path,
                                        "installed_platbase": path})
     return tuple(os.path.normpath(scheme[k]) for k in _SCHEME_KEYS if scheme.get(k))
+
+
+def fallback_warning(route, root, data):
+    """The line a hook adds when it ran the first python3 on PATH, as SYSTEM_PYTHON can't be run (0053 contract 13),
+    else "". `root` is the project (default: the cwd), `data` the hook's payload, if it was read. Here because every
+    hook route loads this module; it never raises."""
+    if os.access(SYSTEM_PYTHON, os.X_OK):
+        return ""
+    try:
+        from . import fallback
+
+        session = data.get("session_id", data.get("sessionID")) if isinstance(data, dict) else None
+        return fallback.text(route) if fallback.warn_once(route, root or os.getcwd(), session) else ""
+    except Exception:  # noqa: BLE001 - a warning can't turn into a failed guard
+        return ""
 
 
 def engine_dir():

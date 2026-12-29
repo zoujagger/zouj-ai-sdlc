@@ -928,6 +928,15 @@ def cmd_doctor(root, args):
     for b in ("git", "make", "python3"):
         row(shutil.which(b) is not None, b, "see README → Prerequisites")
     row(sys.version_info >= (3, 9), f"python {sys.version.split()[0]} (>= 3.9)", "upgrade python3")
+    from . import engine_roots
+
+    if os.access(engine_roots.SYSTEM_PYTHON, os.X_OK):
+        out(f"  ✓ {engine_roots.SYSTEM_PYTHON} (the hooks run it)")
+    else:  # 0053 contract 13
+        from . import fallback
+
+        said, _, fix = fallback.text("claude-plugin").partition("warning: ")[2].partition(" Fix: ")
+        out(f"  ! {said}\n      fix: {fix}")
     row(initialized(root), f"{root} initialized (.aiops/)", "sdlc init")
     if initialized(root) and (root / "Makefile").exists():
         mk = (root / "Makefile").read_text()
@@ -978,6 +987,14 @@ def cmd_doctor(root, args):
             "remove them (`git config --local --unset <key>`): approvals refuse keys that can run code or change "
             "how git behaves",
         )
+    if initialized(root):  # which engine this machine's launchers run (0053 contracts 13, 15)
+        from . import lifecycle
+
+        for ok, msg, fix in lifecycle.launcher_rows(root):
+            if ok is None:
+                out(f"  ! {msg}")
+            else:
+                row(ok, msg, fix)
     if initialized(root):  # the guards say nothing when they can't log (0048), so this is where it shows
         from . import audit
 

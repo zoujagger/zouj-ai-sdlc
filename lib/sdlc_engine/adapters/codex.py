@@ -25,7 +25,7 @@ from pathlib import Path
 
 from ..core import errors, port
 from ..core.model import Decision, ToolCall
-from ..engine_roots import VERSION
+from ..engine_roots import SYSTEM_PYTHON, VERSION, fallback_warning
 from . import claude_code as cc
 from .codex_patch import PatchError, apply_hunks, parse
 
@@ -588,9 +588,28 @@ def _pre_tool_use(data):
     ).message())
 
 
+_raw = [""]  # the payload as read, for _warn_fallback
+
+
 def _read():
     stream = getattr(sys.stdin, "buffer", None)
-    return stream.read().decode("utf-8", "surrogateescape") if stream is not None else sys.stdin.read()
+    _raw[0] = stream.read().decode("utf-8", "surrogateescape") if stream is not None else sys.stdin.read()
+    return _raw[0]
+
+
+def _warn_fallback(route):
+    """After the event's own output: a launcher written before 0.8, which names no version, may have run the first
+    python3 on PATH (0053 contract 13). A recorded launcher never does. OpenCode's adapter uses it too."""
+    if integration_version[0] is not None or os.access(SYSTEM_PYTHON, os.X_OK):
+        return
+    try:
+        data = json.loads(_raw[0])
+        root = _root(data["cwd"])
+    except Exception:  # noqa: BLE001 - an unreadable payload names no session: the warning shows
+        data = root = None
+    warning = fallback_warning(route, root, data)
+    if warning:
+        cc._emit(warning + "\n")
 
 
 def _parse(raw):
@@ -704,8 +723,14 @@ def _launcher_args(argv):
 
 
 def main(argv):
-    actor[0] = "codex"
+    actor[0], _raw[0] = "codex", ""
     event, known = _launcher_args(argv)
+    status = _main(event, known)
+    _warn_fallback("codex")
+    return status
+
+
+def _main(event, known):
     if not known and event in ("user-prompt-submit", "stop"):
         cc._emit(ARGS_WARNING)
     if event == "user-prompt-submit":

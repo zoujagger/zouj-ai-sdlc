@@ -826,7 +826,7 @@ def text(route): ...      # contract 13's line, plus the Codex/OpenCode or the p
   - Green: the profile text. `tests.test_bindings`, `tests.test_projection_integration` and the baseline.
   - Covers: AC-4
 
-- [ ] **S19**: Warn once per session when a hook ran the first `python3` on `PATH`, and report it in `doctor` (R-15, contract 13)
+- [x] **S19**: Warn once per session when a hook ran the first `python3` on `PATH`, and report it in `doctor` (R-15, contract 13)
   - Files:
     - `lib/sdlc_engine/fallback.py` (create, with the Write tool): as in the Approach sketch;
     - `lib/sdlc_engine/adapters/claude_code.py` (modify): `main`, after the decision, when
@@ -1027,3 +1027,8 @@ def text(route): ...      # contract 13's line, plus the Codex/OpenCode or the p
 | 2026-12-29 | S17 | `--force` on a `.codex/hooks.json` that isn't JSON any more is refused | its other hooks are the human's and couldn't be kept | this commit |
 | 2026-12-29 | S17 | `test_projection_integration`'s two `test_user_edits_kept` expect a refusal, and `test_lifecycle.Upgrade` uses another unknown option | contract 12 replaces "kept with exit 0", and `--force` is an option now | this commit |
 | 2026-12-29 | S18 | The guidance text was written before its tests; the red run was taken on an export of S17's commit | a guard blocked the command that wrote the tests while the two edits sent with it went through | this commit |
+| 2026-12-29 | S19 | The check and the payload's session id are read in `engine_roots.fallback_warning`, with `SYSTEM_PYTHON`, not in each adapter from `fallback` | naming `fallback.SYSTEM_PYTHON` would import the module (and `hashlib`) on every call, which `test_not_imported_normally` forbids | this commit |
+| 2026-12-29 | S19 | Eight hooks change their comment and enter the allowlists, where the plan's text counts seven | its own file list names eight | this commit |
+| 2026-12-29 | S19 | `post-edit-format` and `stop-verify` of the plugin don't warn; Codex's `stop` and `user-prompt-submit` and OpenCode's `idle` do | those two plugin hooks return before the payload is parsed, and the guards of the same session have warned; a launcher's events share one entry point | this commit |
+| 2026-12-29 | S19 | `session-start` keeps its text on stdout and warns on stderr only | its stdout is text for the agent, and contract 13 adds the systemMessage only where stdout is JSON or empty | this commit |
+| 2026-12-29 | S19 | `doctor` also reports an unreadable machine-local ledger, as a problem | without it no launcher row could be shown, and the launchers would seem unbound | this commit |

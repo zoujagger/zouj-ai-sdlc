@@ -1351,7 +1351,11 @@ class Boundaries(unittest.TestCase):
         "lib/sdlc_engine/core/errors.py", "lib/sdlc_engine/core/port.py", "lib/sdlc_engine/core/model.py",
         "lib/sdlc_engine/guards/bounds.py", "lib/sdlc_engine/guards/commands.py", "lib/sdlc_engine/guards/edit.py",
     ))
-    ALLOWED = ALLOWED_0039 | ALLOWED_0040 | ALLOWED_0048 | ALLOWED_0051 | ALLOWED_0052
+    # 0053 S19 (its plan): the comment on the `py=` line of the plugin's hooks, in both copies
+    ALLOWED_0053 = frozenset(base + name for base in ("hooks/", "lib/sdlc_engine/resources/hooks/") for name in (
+        "engine.sh", "guard-bash.sh", "guard-deploy.sh", "guard-files.sh", "guard-read.sh", "guard-tests.sh",
+        "post-edit-format.sh", "stop-verify.sh"))  # fmt: skip
+    ALLOWED = ALLOWED_0039 | ALLOWED_0040 | ALLOWED_0048 | ALLOWED_0051 | ALLOWED_0052 | ALLOWED_0053
 
 
 GROUP_PRE = {"matcher": "^(Bash)$", "hooks": [{"type": "command", "command": 'sh ".codex/sdlc-hook.sh" pre-tool-use',

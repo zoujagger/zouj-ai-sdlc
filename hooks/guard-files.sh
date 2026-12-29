@@ -9,7 +9,7 @@ trap 'stopped TERM' TERM
 trap 'stopped INT' INT
 trap 'stopped HUP' HUP
 plugin=${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)}
-py=/usr/bin/python3; [[ -x "$py" ]] || py=python3   # not the first python3 on PATH, which an agent could plant
+py=/usr/bin/python3; [[ -x "$py" ]] || py=python3   # else the first python3 on PATH: deprecated, the engine warns once per session (0053); removed at 1.0
 "$py" -I -c 'import sys; sys.path.insert(0, sys.argv[1])
 from sdlc_engine.adapters.claude_code import main; sys.exit(main(sys.argv[2:]))' "$plugin/lib" files
 rc=$?

@@ -457,8 +457,14 @@ def to_call(name, data, raw, env):
 
 
 def main(argv):
-    codex.actor[0] = "opencode"
+    codex.actor[0], codex._raw[0] = "opencode", ""
     event, known = codex._launcher_args(argv)
+    status = _main(event, known)
+    codex._warn_fallback("opencode")
+    return status
+
+
+def _main(event, known):
     if event == "idle":
         if not known:
             cc._emit(codex.ARGS_WARNING)

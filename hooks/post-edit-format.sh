@@ -14,7 +14,7 @@ cd "${CLAUDE_PROJECT_DIR:-.}" || exit 0
 cat >/dev/null  # drain stdin: the engine reads no payload here
 # Initialized = .aiops/ on disk or tracked in git, tested in shell first (as hooks/engine.sh does).
 [[ -d .aiops ]] || [[ -n "$(git ls-files -- .aiops 2>/dev/null | head -n1)" ]] || exit 0
-py=/usr/bin/python3; [[ -x "$py" ]] || py=python3   # not the first python3 on PATH, which an agent could plant
+py=/usr/bin/python3; [[ -x "$py" ]] || py=python3   # else the first python3 on PATH: deprecated, the engine warns once per session (0053); removed at 1.0
 "$py" -I -c 'import sys; sys.path.insert(0, sys.argv[1])
 from sdlc_engine.adapters.claude_code import main; sys.exit(main(sys.argv[2:]))' "$plugin/lib" post-edit-format
 rc=$?

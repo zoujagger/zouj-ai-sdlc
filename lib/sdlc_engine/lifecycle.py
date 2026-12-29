@@ -220,6 +220,40 @@ def tracked_local(root):
     return sorted((git(root, "ls-files", "--", *LOCAL_PATHS) or "").splitlines())
 
 
+LAUNCHER_LINE_RE = re.compile(r"^(# sdlc-launcher: 1|engine_lib='([^'\n]*)'|engine_version='([^'\n]*)')$", re.M)
+
+
+def launcher_rows(root):
+    """`sdlc doctor`'s [(ok, message, fix)] for the machine-local ledger and each bound launcher: ok None is a warning.
+    Reads only, and runs no launcher."""
+    from . import engine_record
+
+    ledger = ((load(root) or {}).get("projections")) or {}
+    problem = local_problem(ledger)
+    if problem:
+        return [(False, f"{LOCAL_LEDGER}: {problem[0]}", problem[1])]
+    owners = set()
+    for entry in ledger.values():
+        if isinstance(entry, dict) and isinstance(entry.get("owners"), dict):
+            owners.update(entry["owners"])
+    rows = []
+    for harness, (launcher, *_others) in LOCAL_FILES.items():
+        if harness not in owners:
+            continue
+        name, f = f"{harness} launcher {launcher}: ", root / launcher
+        if cli.symlink_on_path(root, launcher) or not f.is_file():
+            rows.append((False, name + "missing on this machine: run sdlc repair", ""))
+            continue
+        found = LAUNCHER_LINE_RE.findall(f.read_text(encoding="utf-8", errors="replace"))
+        lib, version = (next((m[i] for m in found if m[i]), "") for i in (1, 2))
+        if not (any(m[0].startswith("#") for m in found) and lib and version):
+            rows.append((None, name + "written before 0.8: run sdlc repair", ""))
+            continue
+        home = os.environ.get("HOME", "")
+        rows.append((True, f"{name}records {engine_record.shown(lib, home)} {engine_record.shown(version, '')}", ""))
+    return rows
+
+
 def migration_note(files):
     """What the human does about tracked machine-local files, or "" when there are none."""
     if not files:

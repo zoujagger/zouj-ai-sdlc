@@ -202,10 +202,40 @@ def dispatch(event, actor="claude-code", start=None):
     except ValueError:
         data = {}
     _blocked_by[0] = None
-    status = _dispatch(event, data)
+    from . import engine_roots
+
+    # the Codex and OpenCode adapters run the gate guard in process and warn for their own launchers
+    warning = actor == "claude-code" and engine_roots.fallback_warning(
+        "claude-plugin", os.environ.get("CLAUDE_PROJECT_DIR"), data)  # fmt: skip
+    status = _dispatch_warned(event, data, warning) if warning else _dispatch(event, data)
     if event in ("pre-edit", "pre-bash"):
         _log(event, data, status, actor, start)
     return status
+
+
+def _dispatch_warned(event, data, warning):
+    """_dispatch, with the fallback's warning (0053 contract 13) after what the event says: always on stderr, and as a
+    systemMessage when the event allows and its stdout is JSON or empty. Text for the agent stays as it is."""
+    import contextlib
+    import io
+
+    said, status = io.StringIO(), 1
+    try:
+        with contextlib.redirect_stdout(said):
+            status = _dispatch(event, data)
+        return status
+    finally:
+        text = said.getvalue()
+        if status == 0:
+            try:
+                out = json.loads(text) if text.strip() else {}
+            except ValueError:
+                out = None
+            if isinstance(out, dict):
+                out["systemMessage"] = "\n".join(m for m in (out.get("systemMessage"), warning) if m)
+                text = json.dumps(out) + "\n"
+        sys.stdout.write(text)
+        cli.out(warning, sys.stderr)
 
 
 def _location_warned(event, data):
