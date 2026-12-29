@@ -28,6 +28,7 @@ REFUSED = (
     "export NAME=/x", "export NAME", "declare -x NAME=/x", "typeset -x NAME", "readonly NAME", "local NAME=/x",
     "env NAME=/x make", "env -S 'NAME=/x make'", "env -u NAME make", "env --unset=NAME make", "unset NAME",
     "printf -v NAME %s /x", "read -r NAME <<<'/x'",
+    ': "${NAME:=/x}"', "echo ${NAME=/x}", "for NAME in /x; do make; done", "for NAME; do make; done",
     "bash -c 'NAME=/x sdlc status'", "bash -c 'export NAME=/x; make'", "cd /tmp && NAME=/x make", "cd /tmp && unset NAME",
     'export "NAME"=/x', "exp\\ort NAME''=/x", "ZOUJ\\_SDLC''_LIB=/x make","make check\nexport NAME=/x",
 )  # fmt: skip
@@ -37,6 +38,8 @@ COMPUTED = (
     "cd /tmp && export ${n}=/x", "command export $n=/x", "eval 'export ${n}=/x'", "a=1 export $n=1",
     "export A=$(f $(g)) ${n}=/x", 'export A="a b" ${n}=/x', "export \\\n  ${n}=/x", "if true; then export $n=1; fi",
     "env -S 'bash -c \"export ${n}=/x\"'", "(export $n=1)", "! declare -gx $n=1",
+    "export A=`date` ${n}=/x", "export A=${B:-c d} ${n}=/x", 'export A="$(echo "a b")" ${n}=/x', "export A#b ${n}=/x",
+    """export A="${B:-'}" ${n}=/x""", "export A=`echo '` ${n}=/x'`; export ${n}=/x",
     '"export" ${n}=/x', "e\\xport ${n}=/x", "ex''port $n", "make\nexport ${n}=/x",
 )  # fmt: skip
 READS = (
@@ -48,6 +51,9 @@ ORDINARY = (  # an export or a local whose *name* is literal, or the word in ano
     "export A=$(echo $x | tr a b)", "ls /usr/local/bin $HOME", "git grep export *.js", "npm run export -- $x",
     'echo "export $x"', "echo local $x", "local x=${1:-a} y=$2", "declare -A m=([a]=$x)", "declare -p PATH",
     "readonly N=5 && echo $N", "export -p | grep $x", "grep -n 'export ' *.sh", "ls local/ $x",
+    # 0053 review C-5: a value's backquotes, ${ } and nested quotes, and a comment
+    "export NOW=`date +%s`", "export V=`echo $x`", "export A=${B:-x $y}", "export A=1 # costs $5",
+    'export A="$(echo "$x $y")"', 'export A="${B:-"x $y"}" C=1', "export A=$(echo `date` ${x:-$y z})", "export A=$((1 + $x))",
 )  # fmt: skip
 
 

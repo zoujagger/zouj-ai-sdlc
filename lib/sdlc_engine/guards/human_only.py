@@ -69,6 +69,8 @@ ENGINE_VAR_RES = (  # read with quotes and backslashes removed, and only when th
     re.compile(rf"\b(export|declare|typeset|readonly|local)\b[^;&|\n]*\b{ENGINE_VARS}\b"),
     re.compile(rf"\bprintf\s+(-\S+\s+)*-v\s*{ENGINE_VARS}\b"),
     re.compile(rf"\bread\b[^;&|\n]*\s{ENGINE_VARS}\b"),
+    re.compile(rf"\$\{{{ENGINE_VARS}:?="),  # ${NAME:=value} assigns (0053 review L-1), as a loop's variable does
+    re.compile(rf"\b(for|select)\s+{ENGINE_VARS}(\s+in\b|\s*[;\n])"),
 )
 DECLARE_RE = re.compile(  # a declaration word as written: quotes or backslashes in it (`e\xport`), never `/local`
     r"(?P<lead>[\\'\"]{0,4})(?<![\w./$-])("
@@ -102,32 +104,44 @@ def _computed_declaration(cmd):
         secret_scan._check_time(_deadline(), cmd[m.start() : m.start() + 40])
         if not _declares(cmd, m):
             continue
-        quote, depth, name, i, n = "", 0, True, m.end(), len(cmd)  # `name`: still before the word's `=`
+        # `open_`: (what closes it, inside double quotes) for each quote, $( ), ${ } and ` ` around the character.
+        # `name`: still before the word's `=`, where only a quote can be open, as the others make the name computed.
+        open_, name, i, n = [], True, m.end(), len(cmd)
         while i < n:
             c = cmd[i]
-            if c == "\\" and quote != "'":
+            closes, quoted = open_[-1] if open_ else ("", False)
+            if closes == "'":
+                if c == "'":
+                    open_.pop()
+                elif name and c in "$`{*?%":
+                    return True
+            elif c == "\\":
                 i += 1  # the escaped character itself; a line continuation is a space
                 c = cmd[i] if i < n else ""
-                if name and not depth and c and c in "$`{*?%":
+                if name and c and c in "$`{*?%":
                     return True
-            elif quote:
-                if c == quote:
-                    quote = ""
-                elif name and not depth and c in "$`{*?%":
-                    return True
-            elif c in "'\"":
-                quote = c
-            elif depth:  # inside a value's $( … )
-                depth += (c == "(") - (c == ")")
-            elif c in " \t":
-                name = True
             elif name and c in "$`{*?%":
                 return True
+            elif c == closes:
+                open_.pop()
+            elif c == "`":
+                open_.append(("`", False))
+            elif c == "$" and cmd[i + 1 : i + 2] in ("(", "{"):
+                i += 1
+                open_.append((")", False) if cmd[i] == "(" else ("}", quoted))
+            elif c == '"':
+                open_.append(('"', True))
+            elif c == "'" and not quoted:
+                open_.append(("'", False))
+            elif c == "(" and closes == ")":
+                open_.append((")", False))
+            elif open_:
+                pass
+            elif c in " \t":
+                name = True
             elif c == "=":
                 name = False
-            elif c == "$" and cmd[i + 1 : i + 2] == "(":
-                depth, i = 1, i + 1
-            elif c in ";&|()<>\n":
+            elif c in ";&|()<>\n" or c == "#" and cmd[i - 1] in " \t":
                 break
             i += 1
     return False

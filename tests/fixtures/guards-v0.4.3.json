@@ -808,7 +808,7 @@
    "names": [
     "ENGINE_VAR_RES"
    ],
-   "sha256": "188417d8ebb09c46aeb365bd7a2790790de71842172a2e787f77e8d6a478aa6e",
+   "sha256": "527948e008708d9d1a0f69d71a2e217d3a33e90906b6329a5d9b80bb551c1cf5",
    "uses": [
     "ENGINE_VARS",
     "re"
@@ -854,7 +854,7 @@
    "names": [
     "_computed_declaration"
    ],
-   "sha256": "0c8e9a163c6542c569a60328df21cf7492980d1a2cf0115a19d13552cb029f20",
+   "sha256": "2149b14285322d68a9ab5f7a241b64d22a64fe2e1db671dbe6ca97351bf8c85f",
    "uses": [
     "DECLARE_RE",
     "_deadline",
@@ -1529,7 +1529,7 @@
    "names": [
     "_check_bash_bounded"
    ],
-   "sha256": "d2399c2854d80dedbc5cefe2b060b59182403ea2bc9ae4970032aaff5df1b0fa",
+   "sha256": "12029cbe2af4313ef2cca9c26d8c854138810491dec5bf2e10853be742fddb4b",
    "uses": [
     "LIST_PROCEDURE",
     "MAX_COMMAND_BYTES",
