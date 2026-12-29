@@ -41,6 +41,7 @@ COMPUTED = (
     "export A=`date` ${n}=/x", "export A=${B:-c d} ${n}=/x", 'export A="$(echo "a b")" ${n}=/x', "export A#b ${n}=/x",
     """export A="${B:-'}" ${n}=/x""", "export A=`echo '` ${n}=/x'`; export ${n}=/x",
     '"export" ${n}=/x', "e\\xport ${n}=/x", "ex''port $n", "make\nexport ${n}=/x",
+    'export "A=$x" "${n}=/x"', 'export "A=$x" ${n}=/x', "export 'A=$x' $n=1", 'declare -x "Z$s=/x"', "export -f $n",
 )  # fmt: skip
 READS = (
     'echo "$NAME"', "echo ${NAME:-unset}", '[ -n "$NAME" ] && echo y', 'test -z "$NAME"', "grep -rn NAME docs",
@@ -54,6 +55,9 @@ ORDINARY = (  # an export or a local whose *name* is literal, or the word in ano
     # 0053 review C-5: a value's backquotes, ${ } and nested quotes, and a comment
     "export NOW=`date +%s`", "export V=`echo $x`", "export A=${B:-x $y}", "export A=1 # costs $5",
     'export A="$(echo "$x $y")"', 'export A="${B:-"x $y"}" C=1', "export A=$(echo `date` ${x:-$y z})", "export A=$((1 + $x))",
+    # 0053 review round 4: the `=` inside the quotes ends the name, and options that only print
+    'export "PATH=$HOME/bin:$PATH"', "export 'A=$x'", 'declare -x "V=$(date)"', 'local "a=$1"', 'export FOO"=$x"',
+    'export "A=$x" "B=${y}"', "export A\\=$x", "declare -f $fn", "declare -F $fn", "typeset -fp $fn", "declare -p $x",
 )  # fmt: skip
 
 

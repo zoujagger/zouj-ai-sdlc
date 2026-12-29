@@ -78,6 +78,7 @@ DECLARE_RE = re.compile(  # a declaration word as written: quotes or backslashes
     + "|".join(r"[\\'\"]{0,4}".join(w) for w in ("export", "declare", "typeset", "readonly", "local"))
     + r")(?P<tail>[\\'\"]{0,4})(?=\s|$)"
 )
+DECLARE_PRINTS = re.compile(r"(declare|typeset)\s+-[a-zA-Z]*[fFp]")  # functions, or a listing: no variable is set
 DECLARE_AFTER = frozenset(  # a command may follow these words
     "then do else while until if elif coproc time command builtin eval exec env sudo nohup nice !".split()
 )
@@ -103,7 +104,7 @@ def _computed_declaration(cmd):
     from the command as written, so a computed or quoted value (`export A="b $c"`) isn't taken for a name."""
     for m in DECLARE_RE.finditer(cmd):
         secret_scan._check_time(_deadline(), cmd[m.start() : m.start() + 40])
-        if not _declares(cmd, m):
+        if not _declares(cmd, m) or DECLARE_PRINTS.match(cmd, m.start()):
             continue
         # `open_`: (what closes it, inside double quotes) for each quote, $( ), ${ } and ` ` around the character.
         # `name`: still before the word's `=`, where only a quote can be open, as the others make the name computed.
@@ -116,15 +117,20 @@ def _computed_declaration(cmd):
                     open_.pop()
                 elif name and c in "$`{*?%":
                     return True
+                elif c == "=":
+                    name = False
             elif c == "\\":
                 i += 1  # the escaped character itself; a line continuation is a space
                 c = cmd[i] if i < n else ""
                 if name and c and c in "$`{*?%":
                     return True
+                name = name and c != "="
             elif name and c in "$`{*?%":
                 return True
             elif c == closes:
                 open_.pop()
+            elif name and c == "=":  # also inside quotes: `export "A=$x"`
+                name = False
             elif c == "`":
                 open_.append(("`", False))
             elif c == "$" and cmd[i + 1 : i + 2] in ("(", "{"):
@@ -140,8 +146,6 @@ def _computed_declaration(cmd):
                 pass
             elif c in " \t":
                 name = True
-            elif c == "=":
-                name = False
             elif c in ";&|()<>\n" or c == "#" and cmd[i - 1] in " \t":
                 break
             i += 1

@@ -1543,52 +1543,108 @@ def _machine_file_queries(sub, rest, root):
         mode, dry = _clean_flags(words)
         ignored = ("ls-files", "-o", "-i", "--exclude-standard")
         return () if dry else ({"x": untracked, "X": ignored}.get(mode, unignored),)
-    if any(re.match(r"--dr?y?(-|$)|--upd|-[a-zA-Z]*[nu]", w) for w in words):
-        return ()
     if not os.path.lexists(os.path.join(root, MACHINE_LOCAL_FILES[-1])):  # nothing was bound: the repo's own files
         return ()
-    return (untracked if any(re.match(r"--fo?r?c?e?$|-[a-zA-Z]*f", w) for w in words) else unignored,)
+    if any(re.match(r"--dr?y?(-|$)|-[a-zA-Z]*n", w) for w in words):
+        return ()
+    changed = ("ls-files", "-m")  # committed by 0.7.4, then rewritten by `sdlc repair` (review round 4)
+    if any(re.match(r"--upd|-[a-zA-Z]*u", w) for w in words):
+        return (changed,)
+    return (changed, untracked if any(re.match(r"--fo?r?c?e?$|-[a-zA-Z]*f", w) for w in words) else unignored)
 
 
-def _takes_machine_files(sub, rest, ops, root, gcwd):
+def _commits_machine_files(rest, root, gcwd, expand):
+    """The block for a `git commit` that would commit one of this machine's hook files: one already staged, or a
+    changed tracked one named on the line or taken by `-a` (0053 review round 4). A staged removal passes."""
+    if not _machine_files_here(root, gcwd) or not os.path.lexists(os.path.join(root, MACHINE_LOCAL_FILES[-1])):
+        return None
+    words = []
+    for i, w in enumerate(rest):  # the options, without their values: `-m -a` is a message
+        if w == "--":
+            break
+        before = rest[i - 1] if i else ""
+        if before not in GIT_COMMIT_VALUE_OPTS and not re.match(r"-[a-zA-Z]*[mFCct]$", before):
+            words.append(w)
+    if "--dry-run" in words:
+        return None
+    staged = ("diff", "--cached", "--name-only", "--diff-filter=d", "HEAD")
+    found = _listed(root, (staged,), MACHINE_LOCAL_FILES)
+    if any(re.match(r"--al?l?$|-[^-mFCctuS]*a", w) for w in words):
+        found |= _listed(root, (("ls-files", "-m"),), MACHINE_LOCAL_FILES)
+    named = _named_machine_files([e for a in _git_commit_pathspecs(rest) for e in expand(a)], root, gcwd)
+    found |= _listed(root, (("ls-files", "-m"),), named)
+    return _never_in_git("commit", found) if found else None
+
+
+def _machine_files_here(root, gcwd):
+    """Whether `root` has a machine-local hook file or ledger, and the git command acts on that repository."""
+    return any(os.path.lexists(os.path.join(root, p)) for p in MACHINE_LOCAL_FILES) and _realpath(
+        str(_git_top(gcwd))
+    ) == _realpath(str(root))
+
+
+def _named_machine_files(ops, root, gcwd):
+    """The machine-local files that the pathspecs `ops` cover: by name, by a directory above them, or by a glob that
+    matches either. A magic pathspec counts as the whole tree, which `:!src` is."""
+    rels = [None if a.startswith(":") else _rel(root, a, gcwd) or "" for a in ops]
+    covers = lambda p, r: any(q == r or fnmatch.fnmatch(q, r) for q in (p, *map(str, Path(p).parents)) if q != ".")  # noqa: E731
+    return [p for p in MACHINE_LOCAL_FILES if any(r in (None, ".") or r and covers(p, r) for r in rels)]
+
+
+def _listed(root, queries, named):
+    """The existing files among `named` that git lists for any of `queries`."""
+    found = set()
+    for query in queries if named else ():
+        found.update((_git_bounded(root, *query, "--", *named, strict=True) or "").splitlines())
+    return {p for p in found if os.path.lexists(os.path.join(root, p))}
+
+
+def _never_in_git(sub, found):
+    return _block(
+        "G-FILE-03",
+        f"`git {sub}` would {'commit' if sub == 'commit' else 'stage'} {', '.join(sorted(found))}, which hold this "
+        "machine's paths and never enter git.",
+        "name the paths you mean, without -f or -a. The human takes them out of git in their own terminal: `git rm "
+        "--cached` for a file git still tracks, and `sdlc bind codex` (or `opencode`) again for missing .gitignore "
+        "lines.",
+    )
+
+
+def _added_trees(sub, rest):
+    """The directories where `git worktree add|move` or `git submodule add` puts a tree, as `git clone` does."""
+    if sub == "worktree":
+        ops = _git_operands(sub, rest)[0]
+        return ops[1:2] if ops[:1] == ["add"] else ops[2:3] if ops[:1] == ["move"] else []
+    if sub == "submodule":
+        ops = _git_operands(sub, rest, ("-b", "--branch", "--name", "--reference", "--depth"))[0]
+        return ops[2:3] if ops[:1] == ["add"] else []
+    return []
+
+
+def _takes_machine_files(sub, rest, ops, root, gcwd, expand):
     """The block for a `git stash`, `git clean` or `git add` that would remove or stage one of this machine's hook
     files, else None. Git doesn't keep them, so once removed the next Codex or OpenCode session runs no guard, and
     once committed they publish this machine's paths (0053 review rounds 2 and 3, M-B)."""
-    if not any(os.path.lexists(os.path.join(root, p)) for p in MACHINE_LOCAL_FILES):
+    if not _machine_files_here(root, gcwd):
         return None
-    if _realpath(str(_git_top(gcwd))) != _realpath(str(root)):
-        return None  # another repository's files
     if sub == "stash" and rest[:1] in (["push"], ["save"]):
         ops = ops[1:] if rest[0] == "push" else []  # `save`'s operands are its message
     if not ops:
-        if sub not in ("stash", "clean") and not any(re.match(r"--al?l?$|-[a-zA-Z]*A", w) for w in rest):
+        if sub not in ("stash", "clean") and not any(re.match(r"--al?l?$|--upd|-[a-zA-Z]*[Au]", w) for w in rest):
             return None  # `git add` with no path
         ops = ["."] if sub == "clean" else [":/"]
-    rels = [None if a.startswith(":") else _rel(root, a, gcwd) or "" for a in ops]  # None: `:!src` is the whole tree
-    named = [
-        p
-        for p in MACHINE_LOCAL_FILES
-        if any(r in (None, ".") or r and (p == r or p.startswith(r + "/") or fnmatch.fnmatch(p, r)) for r in rels)
-    ]
-    found = set()
-    for query in _machine_file_queries(sub, rest, root) if named else ():
-        found.update((_git_bounded(root, *query, "--", *named, strict=True) or "").splitlines())
+    ops = [e for a in ops for e in expand(a)]
+    found = _listed(root, _machine_file_queries(sub, rest, root), _named_machine_files(ops, root, gcwd))
     if not found:
         return None
-    files = ", ".join(sorted(found))
-    if sub in ("stash", "clean"):
-        return _block(
-            "G-FILE-05",
-            f"`git {sub}` would remove {files}, which git doesn't keep and without which Codex or OpenCode runs no "
-            "guard here.",
-            f"name the paths you mean (`git {sub} {'push ' if sub == 'stash' else ''}-- <path>`), outside .codex/, "
-            ".opencode/ and .aiops/.",
-        )
+    if sub not in ("stash", "clean"):
+        return _never_in_git(sub, found)
     return _block(
-        "G-FILE-03",
-        f"`git {sub}` would stage {files}, which hold this machine's paths and never enter git.",
-        "name the paths you mean, without -f. If this branch's .gitignore lacks these files, ask the human to run "
-        "`sdlc bind codex` (or `opencode`) again in their own terminal, which adds them.",
+        "G-FILE-05",
+        f"`git {sub}` would remove {', '.join(sorted(found))}, which git doesn't keep and without which Codex or "
+        "OpenCode runs no guard here.",
+        f"name the paths you mean (`git {sub} {'push ' if sub == 'stash' else ''}-- <path>`), outside .codex/, "
+        ".opencode/ and .aiops/.",
     )
 
 

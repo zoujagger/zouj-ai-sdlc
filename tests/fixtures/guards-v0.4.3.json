@@ -22,6 +22,7 @@
   "COPY_WORDS",
   "DECLARERS",
   "DECLARE_AFTER",
+  "DECLARE_PRINTS",
   "DECLARE_RE",
   "DELETERS",
   "DEST_TARGET",
@@ -160,6 +161,7 @@
   "_SESSION_ROOT",
   "_SUBSTITUTED",
   "__all__",
+  "_added_trees",
   "_aiops_names",
   "_aiops_protected",
   "_ambiguous_option",
@@ -177,6 +179,7 @@
   "_checkout_index_args",
   "_clean_flags",
   "_code_paths",
+  "_commits_machine_files",
   "_computed_declaration",
   "_contains_protected",
   "_copy_in_project",
@@ -240,18 +243,22 @@
   "_index_path",
   "_is_path",
   "_judge_targets",
+  "_listed",
   "_listed_commits",
   "_ln_symbolic",
   "_location_refusal",
   "_long_is",
   "_long_opts",
   "_machine_file_queries",
+  "_machine_files_here",
   "_main_commits",
   "_main_ref_write",
   "_main_refs",
   "_main_target_directory",
   "_moves_head",
+  "_named_machine_files",
   "_nested_command",
+  "_never_in_git",
   "_no_project",
   "_norm_git_config",
   "_norm_tar",
@@ -858,8 +865,9 @@
    "names": [
     "_computed_declaration"
    ],
-   "sha256": "2149b14285322d68a9ab5f7a241b64d22a64fe2e1db671dbe6ca97351bf8c85f",
+   "sha256": "5964c9129bf8ba55be3a437ef03ddf15b85b4da63005495542abccac7ff20b95",
    "uses": [
+    "DECLARE_PRINTS",
     "DECLARE_RE",
     "_deadline",
     "_declares",
@@ -3243,7 +3251,7 @@
    "names": [
     "_check_command"
    ],
-   "sha256": "889c177560faf2a4f9772c34dbcf672b1d067aa94a1d6dd315e2345e65ff342c",
+   "sha256": "efc145d2dc3a462db2231e8aa69073f0e4449143f83bc906f2bc6116b444cd8c",
    "uses": [
     "ASSIGN_RE",
     "BRACE_RE",
@@ -3277,11 +3285,13 @@
     "UNREAD_WORD_RE",
     "VAR_RE",
     "_SUBSTITUTED",
+    "_added_trees",
     "_aiops_protected",
     "_ambiguous_option",
     "_block",
     "_checkout_index_args",
     "_code_paths",
+    "_commits_machine_files",
     "_contains_protected",
     "_deadline",
     "_deletes_branches",
@@ -3393,7 +3403,7 @@
    "names": [
     "_machine_file_queries"
    ],
-   "sha256": "66123ed4f0d6460c006224c4fb6a8803add704ee266edb584e02db3281ff5b4f",
+   "sha256": "ab678dee09297d35f047af3accb70790f8e48f5030f394b34a1a22070b8926c1",
    "uses": [
     "MACHINE_LOCAL_FILES",
     "_clean_flags",
@@ -3405,17 +3415,92 @@
    "names": [
     "_takes_machine_files"
    ],
-   "sha256": "ce1ad4eef6d6a1806b3c632ecefff4386be1d0309020301746300f2f7aae3f69",
+   "sha256": "b2d3716cc5d316fa945507356abb5b2faec9baac6f4c1dcd15007ee24488be5c",
+   "uses": [
+    "_block",
+    "_listed",
+    "_machine_file_queries",
+    "_machine_files_here",
+    "_named_machine_files",
+    "_never_in_git",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "_commits_machine_files"
+   ],
+   "sha256": "b486f163aa2b859a31fd68db4460038799bc1320d0b65a2753ca521f48054610",
+   "uses": [
+    "GIT_COMMIT_VALUE_OPTS",
+    "MACHINE_LOCAL_FILES",
+    "_git_commit_pathspecs",
+    "_listed",
+    "_machine_files_here",
+    "_named_machine_files",
+    "_never_in_git",
+    "os",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "_machine_files_here"
+   ],
+   "sha256": "c53b46edfb6afd8f7de261101bc48a8647561e2b4bee59a971089de8b7b3d2f4",
    "uses": [
     "MACHINE_LOCAL_FILES",
-    "_block",
-    "_git_bounded",
     "_git_top",
-    "_machine_file_queries",
     "_realpath",
+    "os"
+   ]
+  },
+  {
+   "names": [
+    "_named_machine_files"
+   ],
+   "sha256": "52c409a61eb6c46a5c178f2392c62874b861562998624f1c083d09dac5303e34",
+   "uses": [
+    "MACHINE_LOCAL_FILES",
+    "Path",
     "_rel",
-    "fnmatch",
-    "os",
+    "fnmatch"
+   ]
+  },
+  {
+   "names": [
+    "_listed"
+   ],
+   "sha256": "73b8144f8329b598c9d7bc98bcc04ed573b99b59506f21a4dd5d4ebaafe0ba25",
+   "uses": [
+    "_git_bounded",
+    "os"
+   ]
+  },
+  {
+   "names": [
+    "_never_in_git"
+   ],
+   "sha256": "0381601565c0d82341e24e7a6bd36e3fa102254d7d5e094bfb6f75840a2d13dd",
+   "uses": [
+    "_block"
+   ]
+  },
+  {
+   "names": [
+    "_added_trees"
+   ],
+   "sha256": "2a8e7117ce72583879735256996fa07550ea5885d12a42a2be30fc58511a3158",
+   "uses": [
+    "_git_operands"
+   ]
+  },
+  {
+   "names": [
+    "DECLARE_PRINTS"
+   ],
+   "sha256": "2f60d501614884fa9d22f2fb3149a6b6e69035cd3230c3103c719c60ebadbd7f",
+   "uses": [
     "re"
    ]
   }

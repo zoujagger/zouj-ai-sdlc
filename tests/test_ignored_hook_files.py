@@ -14,6 +14,7 @@ ALWAYS = (  # whatever .gitignore says
     "git stash save -a wip", "git stash -a -- .", "git clean -f -x .", "git clean -f -x src .", "cd . && git stash -a",
     "git clean -d --force -x", "git clean -xdf", "git clean -f -x -- ':!src'", "git stash push -a -- ':(exclude)src'",
     "git clean -d -x -f -e -n", "git clean -n --no-dry-run -d -x -f", "git clean -x -f --exclude -n",
+    "git stash push -a -- .cod?x", "git clean -d -f -x .cod?x",  # round 4
 )  # fmt: skip
 IGNORED = ("git clean -d -f -X", "git clean -X -f", "git clean --force -dX")  # only ignored files
 NOT_IGNORED = (  # these take a file once no ignore line covers it
@@ -25,7 +26,8 @@ KEEPS = (
     "git clean -f -d build", "git add src", "git add -n -f .", "git add -u",
 )  # fmt: skip
 ADDS = ("git add -f .", "git add --force -A", "git add -fA", "git add -f .codex/hooks.json", "git add -f .codex",
-        "git stage -f .", "git add -f -- ':!src'", "git add -f '.codex/*'")  # fmt: skip
+        "git stage -f .", "git add -f -- ':!src'", "git add -f '.codex/*'", "git add -f .cod?x", "git add -f '.cod?x'",
+        "git add -f .[c]odex", "git add -f {.codex,src}")  # fmt: skip
 
 
 class IgnoredFiles(RepoCase):
@@ -99,6 +101,26 @@ class IgnoredFiles(RepoCase):
         (self.root / lifecycle.LOCAL_LEDGER).unlink()  # hooks of the repo's own: nothing was bound here
         self.assertEqual(self.decide("git add -A"), "")
 
+    def test_tracked_before_the_migration(self):
+        """Round 4: a binding committed by 0.7.4, which `sdlc repair` rewrote with this machine's paths. Until the
+        human's `git rm --cached`, git sees a changed tracked file."""
+        self.bound(*lifecycle.LOCAL_PATHS)
+        git = lambda *a: subprocess.run(["git", *a], cwd=self.root, check=True, capture_output=True)  # noqa: E731
+        git("add", "-f", *lifecycle.LOCAL_PATHS)
+        git("commit", "-qm", "bound by 0.7.4")
+        self.bound(lifecycle.LOCAL_LEDGER)
+        self.allowed("git add -A", "git commit -am wip", "git add -u")  # unchanged: nothing of this machine in them
+        (self.root / ".codex/hooks.json").write_text("this machine's\n")
+        for cmd in ("git add -A", "git add -u", "git add .", "git add .codex/hooks.json", "git commit -am wip",
+                    "git commit --all -m wip", "git commit -m wip -- .codex", "git commit -m wip .codex/hooks.json",
+                    "git commit -m wip -a"):  # fmt: skip
+            self.refused(cmd)
+        self.allowed("git add src", "git commit -m wip", "git commit -m '-a' -- src", "git add -n -A")
+        git("add", "-u")  # the human's
+        self.refused("git commit -m wip")
+        git("rm", "-q", "--cached", *lifecycle.LOCAL_PATHS)
+        self.allowed("git commit -m 'take them out'", "git add -A", "git commit -am wip")
+
     def test_the_list_is_the_ledgers(self):
         self.assertEqual(guards.MACHINE_LOCAL_FILES, self.EVERY)
 
@@ -119,6 +141,22 @@ class IgnoredFiles(RepoCase):
 
 
 class ToolchainParents(RepoCase):
+    def test_trees_git_adds(self):
+        """Round 4: `git clone` into these folders was refused, a worktree or a submodule wasn't; in every repo."""
+        bare = Path(self.temp_home) / "bare"
+        subprocess.run(["git", "init", "-q", str(bare)], check=True)
+        self.to_execution()
+        for cwd in (self.root, bare):
+            for cmd in ("git worktree add ~/.linuxbrew side", "git worktree add -b x ~/.local/share/uv",
+                        "git worktree add --detach ~/bin", "git worktree move ../wt ~/.pyenv/versions/e",
+                        "git submodule add -b x https://example.com/r ~/.local/share/pipx"):  # fmt: skip
+                with self.subTest(cmd=cmd, cwd=cwd):
+                    self.assertIn("G-TOOL-04", IgnoredFiles.decide(self, cmd, cwd))
+            for cmd in ("git worktree add ../wt side", "git worktree add -b x ~/work/wt", "git worktree list",
+                        "git worktree remove ../wt", "git submodule update"):  # fmt: skip
+                with self.subTest(cmd=cmd, cwd=cwd):
+                    self.assertEqual(IgnoredFiles.decide(self, cmd, cwd), "")
+
     def test_copies_into_a_parent(self):
         self.to_execution()
         for cmd in ("cp -r out/versions ~/.pyenv/", "cp -r out/uv ~/.local/share/", "mv out/uv ~/.local/share",

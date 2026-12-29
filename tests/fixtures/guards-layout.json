@@ -299,5 +299,12 @@
  "MACHINE_LOCAL_FILES": "git_ops",
  "_clean_flags": "git_ops",
  "_machine_file_queries": "git_ops",
- "_takes_machine_files": "git_ops"
+ "_takes_machine_files": "git_ops",
+ "_commits_machine_files": "git_ops",
+ "_machine_files_here": "git_ops",
+ "_named_machine_files": "git_ops",
+ "_listed": "git_ops",
+ "_never_in_git": "git_ops",
+ "_added_trees": "git_ops",
+ "DECLARE_PRINTS": "human_only"
 }
