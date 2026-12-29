@@ -310,15 +310,56 @@ class Doctor(PlacedEngine, Case):
         self.assertIn("! " + WARNING.partition("warning: ")[2], out)
         self.assertIn(PLUGIN_FIX[len("Fix: "):], out)
         lib = self.temp_home / "opt" / "lib"
-        lib.mkdir(parents=True)
+        (lib / "sdlc_engine").mkdir(parents=True)
         engine = engine_record.Engine("/usr/bin/python3", str(lib), "1.2.3")
+        second = {"codex": ".codex/hooks.json", "opencode": ".opencode/plugins/sdlc-zouj.ts"}
+        local = self.root / ".aiops/state/local-projections.json"
         with mock.patch.object(engine_record, "running", lambda: engine):
             for harness in ("codex", "opencode"):
                 self.assertEqual(self.run_sdlc("bind", harness).returncode, 0)
                 path = self.root / f".{harness}" / "sdlc-hook.sh"
                 row = f"{harness} launcher .{harness}/sdlc-hook.sh: "
-                self.assertIn(f"✓ {row}records ~/opt/lib 1.2.3", self.run_sdlc("doctor").stdout)
-                path.write_bytes((FIXTURES / f"{harness}-hook-0.7.4.sh").read_bytes())
+                good = f"✓ {row}records ~/opt/lib 1.2.3, run by /usr/bin/python3"
+                self.assertIn(good, self.run_sdlc("doctor").stdout)
+
+                def bad(text, status=True):  # 0053 review C-6, L-2: never a tick when no guard can run
+                    r = self.run_sdlc("doctor")
+                    self.assertIn(f"✗ {harness} {text}", r.stdout)
+                    self.assertNotIn(f"✓ {harness} launcher", r.stdout)
+                    self.assertEqual(r.returncode, 1)
+                    self.assertIn(f"! {harness} {text}", self.run_sdlc("status").stdout)
+
+                other = self.root / second[harness]
+                data = other.read_bytes()
+                other.unlink()
+                bad(f"hooks {second[harness]}: missing on this machine: run sdlc repair")
+                other.write_bytes(data.replace(b"/opt/lib", b"/opt/evil"))
+                bad(f"hooks {second[harness]}: changed since the engine wrote it: run sdlc repair to see the difference")
+                other.write_bytes(data)
+                text = path.read_bytes()
+                path.write_bytes(text + b"exit 0\n")
+                bad(f"launcher .{harness}/sdlc-hook.sh: changed since the engine wrote it")
+                path.write_bytes(text)
+                ledger = local.read_text()
+                doc = json.loads(ledger)
+                entry = doc["projections"].pop(f".{harness}/sdlc-hook.sh")
+                local.write_text(json.dumps(doc))
+                bad(f"launcher .{harness}/sdlc-hook.sh: not written by sdlc on this machine: look at it, delete it")
+                (lib / "sdlc_engine").rmdir()
+                local.write_text(ledger)
+                bad(f"launcher .{harness}/sdlc-hook.sh: the engine it records is gone (~/opt/lib 1.2.3, run by "
+                    "/usr/bin/python3): run sdlc repair from the engine this repository should run")  # fmt: skip
+                (lib / "sdlc_engine").mkdir()
+                moved = text.replace(b"1.2.3", b"1.2.4")  # recorded as written, but the two files differ
+                path.write_bytes(moved)
+                entry["owners"][harness]["sha256"] = hashlib.sha256(moved).hexdigest()
+                doc["projections"][f".{harness}/sdlc-hook.sh"] = entry
+                local.write_text(json.dumps(doc))
+                bad(f"hooks {second[harness]}: names another engine than the launcher: run sdlc repair")
+                old = (FIXTURES / f"{harness}-hook-0.7.4.sh").read_bytes()
+                path.write_bytes(old)
+                entry["owners"][harness]["sha256"] = hashlib.sha256(old).hexdigest()
+                local.write_text(json.dumps(doc))
                 self.assertIn(f"! {row}written before 0.8: run sdlc repair", self.run_sdlc("doctor").stdout)
                 path.unlink()
                 r = self.run_sdlc("doctor")

@@ -226,13 +226,54 @@ def tracked_local(root):
     return sorted((git(root, "ls-files", "--", *LOCAL_PATHS) or "").splitlines())
 
 
-LAUNCHER_LINE_RE = re.compile(r"^(# sdlc-launcher: 1|engine_lib='([^'\n]*)'|engine_version='([^'\n]*)')$", re.M)
+LAUNCHER_LINE_RE = re.compile(
+    r"^(# sdlc-launcher: 1|engine_py='([^'\n]*)'|engine_lib='([^'\n]*)'|engine_version='([^'\n]*)')$", re.M
+)
+
+
+def _names_engine(text, py, lib, version):
+    """Whether .codex/hooks.json's commands or the OpenCode plugin's constants name the launcher's engine. The launcher
+    refuses the call when they differ."""
+    values = (py, lib, version)
+    try:
+        return " ".join(("--engine", *(f"'{v}'" for v in values))) in json.dumps(json.loads(text), ensure_ascii=False)
+    except ValueError:
+        return all(json.dumps(v) in text for v in values)
+
+
+def _launcher_row(root, harness, ledger):
+    """One harness's (ok, message): a tick only when both its files are as the engine wrote them, name the same engine,
+    and that engine is there (0053 review C-6), as anything else runs no guard or blocks every call."""
+    from . import engine_record, projections
+
+    launcher, other = LOCAL_FILES[harness]
+    names = {launcher: f"{harness} launcher {launcher}: ", other: f"{harness} hooks {other}: "}
+    for path, name in names.items():
+        if cli.symlink_on_path(root, path) or not (root / path).is_file():
+            return False, name + "missing on this machine: run sdlc repair"
+        if path not in ledger:
+            return False, name + "not written by sdlc on this machine: look at it, delete it, then run sdlc repair"
+        states = {s for _p, _k, h, s in projections.status(root, {path: ledger[path]}) if h == harness}
+        if states != {"current"}:
+            return False, name + "changed since the engine wrote it: run sdlc repair to see the difference"
+    text = {p: (root / p).read_text(encoding="utf-8", errors="replace") for p in names}
+    found = LAUNCHER_LINE_RE.findall(text[launcher])
+    py, lib, version = (next((m[i] for m in found if m[i]), "") for i in (1, 2, 3))
+    if not (any(m[0].startswith("#") for m in found) and py and lib and version):
+        return None, names[launcher] + "written before 0.8: run sdlc repair"
+    if not _names_engine(text[other], py, lib, version):
+        return False, names[other] + "names another engine than the launcher: run sdlc repair"
+    home = os.environ.get("HOME", "")
+    engine = f"{engine_record.shown(lib, home)} {engine_record.shown(version, '')}, run by {engine_record.shown(py, home)}"
+    if not os.access(py, os.X_OK) or not os.path.isdir(os.path.join(lib, "sdlc_engine")):
+        return False, (f"{names[launcher]}the engine it records is gone ({engine}): run sdlc repair from the engine "
+                       "this repository should run")  # fmt: skip
+    return True, f"{names[launcher]}records {engine}"
 
 
 def launcher_rows(root):
     """`sdlc doctor`'s [(ok, message, fix)] for the machine-local ledger and each bound launcher: ok None is a warning.
     Reads only, and runs no launcher."""
-    from . import engine_record
 
     ledger = ((load(root) or {}).get("projections")) or {}
     problem = local_problem(ledger)
@@ -242,22 +283,7 @@ def launcher_rows(root):
     for entry in ledger.values():
         if isinstance(entry, dict) and isinstance(entry.get("owners"), dict):
             owners.update(entry["owners"])
-    rows = []
-    for harness, (launcher, *_others) in LOCAL_FILES.items():
-        if harness not in owners:
-            continue
-        name, f = f"{harness} launcher {launcher}: ", root / launcher
-        if cli.symlink_on_path(root, launcher) or not f.is_file():
-            rows.append((False, name + "missing on this machine: run sdlc repair", ""))
-            continue
-        found = LAUNCHER_LINE_RE.findall(f.read_text(encoding="utf-8", errors="replace"))
-        lib, version = (next((m[i] for m in found if m[i]), "") for i in (1, 2))
-        if not (any(m[0].startswith("#") for m in found) and lib and version):
-            rows.append((None, name + "written before 0.8: run sdlc repair", ""))
-            continue
-        home = os.environ.get("HOME", "")
-        rows.append((True, f"{name}records {engine_record.shown(lib, home)} {engine_record.shown(version, '')}", ""))
-    return rows
+    return [(*_launcher_row(root, harness, ledger), "") for harness in LOCAL_FILES if harness in owners]
 
 
 def migration_note(files):
