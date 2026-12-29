@@ -91,7 +91,8 @@ def _holds_toolchain(p, root=None, session=None):
     it; every root when that is `/`, the home directory or above, `_no_project`): a copy or an extraction into it can overwrite what runs when the human approves."""
     real = _realpath(str(p))
     home = _realpath(str(Path.home()))
-    inside = [os.path.join(home, d) for d in (".ssh", ".config", ".claude", ".aws", "bin", ".local/bin", ".gnupg")]
+    inside = [os.path.join(home, d) for d in (".ssh", ".config", ".claude", ".aws", "bin", ".local/bin", ".gnupg",
+                                              ".local/share/uv", ".local/share/pipx", ".pyenv/versions", ".linuxbrew")]  # fmt: skip
     real_root = _realpath(str(root)) if root is not None else None
     inside += [_realpath(str(PLUGIN_ROOT))] + [  # an activated in-repo venv isn't the human's toolchain
         d for d in _writable_path_dirs() if not (real_root and (d == real_root or d.startswith(real_root + "/")))

@@ -295,5 +295,7 @@
  "STRING_RUN_RE": "human_only",
  "_declares": "human_only",
  "_computed_declaration": "human_only",
- "_sets_engine_var": "human_only"
+ "_sets_engine_var": "human_only",
+ "IGNORED_HOOK_FILES": "git_ops",
+ "_removes_ignored": "git_ops"
 }

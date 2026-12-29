@@ -84,6 +84,7 @@ from .git_ops import (
     _checkout_index_args,
     _plumbing_targets,
     _tree_write_problem,
+    _removes_ignored,
     UNREAD_WORD_RE,
     GIT_READS,
     _git_dir_unread,
@@ -839,7 +840,9 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                 if msg:
                     return msg
                 ops = _git_operands(sub, rest, PATH_WORD_VALUE_OPTS.get(sub, ()))[0]
-                msg = _unexpanded_problem(sub, [(a, gcwd) for a in ops], root)  # 0026 S28, R4-4
+                msg = _unexpanded_problem(sub, [(a, gcwd) for a in ops], root) or _removes_ignored(  # 0026 S28, R4-4
+                    sub, rest, ops, root, gcwd
+                )
                 if msg:
                     return msg
             plumbing_rels = []

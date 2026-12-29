@@ -81,6 +81,7 @@
   "HUMAN_SUBS",
   "HUMAN_WORD_RE",
   "ICASE",
+  "IGNORED_HOOK_FILES",
   "INCOMING_GUARDED_RE",
   "INPLACE",
   "INTENT_DIR_RE",
@@ -269,6 +270,7 @@
   "_ref_writes",
   "_refspecs_unseen",
   "_rel",
+  "_removes_ignored",
   "_resolved",
   "_rewrites_tree_from_rev",
   "_rsync_operands",
@@ -1124,7 +1126,7 @@
    "names": [
     "_holds_toolchain"
    ],
-   "sha256": "c690bcbe3f5712d1a4a9ff94166d679dd7e08166d78cecdaa4a431b4916b7ff4",
+   "sha256": "c1fc82ab894a5b17cd0b547dd4675708c75f1a7c98857ee5b7ec78931233d082",
    "uses": [
     "PLUGIN_ROOT",
     "Path",
@@ -3239,7 +3241,7 @@
    "names": [
     "_check_command"
    ],
-   "sha256": "a4d48d66f5c0f9f065512d6e041955d1faeb8bdb8e75661f213a4867523a47e8",
+   "sha256": "3c5ec393a5877a871a2bd103726d6c93f9a8f8fba29c890f9ee1b9584a60b345",
    "uses": [
     "ASSIGN_RE",
     "BRACE_RE",
@@ -3315,6 +3317,7 @@
     "_plumbing_targets",
     "_prefix_dir",
     "_rel",
+    "_removes_ignored",
     "_rewrites_tree_from_rev",
     "_segment_write",
     "_strip_prefix",
@@ -3366,6 +3369,28 @@
    "uses": [
     "Path",
     "_realpath"
+   ]
+  },
+  {
+   "names": [
+    "IGNORED_HOOK_FILES"
+   ],
+   "sha256": "ae778b93172a916ac3aecb3f54452311c44bef2187496cad9c0eb4ababa24f27",
+   "uses": []
+  },
+  {
+   "names": [
+    "_removes_ignored"
+   ],
+   "sha256": "3fa89e2a88e2a13565cac2c334e7f3d34dcb4f3779611939d78fa6a547280186",
+   "uses": [
+    "IGNORED_HOOK_FILES",
+    "_block",
+    "_git_bounded",
+    "_git_top",
+    "_realpath",
+    "_rel",
+    "re"
    ]
   }
  ]

@@ -14,6 +14,7 @@ from ..core import errors
 from ..machine import GIT, config, current_branch, git, glob_hit_ci, globs
 from .bounds import _block, _deadline, LS_FILES_BYTES, _short_flags
 from .paths import _aiops_protected, _rel, GLOB_CHARS, _secret_template, _toolchain_path, _dir_rel, ICASE, _index_path
+from .paths import _realpath
 
 
 def _in_git_dir(rel):
@@ -1494,6 +1495,43 @@ def _tree_write_problem(sub, rels, root, verb=None):
             "propose the change in chat; a human edits protected files.",
         )
     return None
+
+
+IGNORED_HOOK_FILES = (  # lifecycle.LOCAL_PATHS and its ledger (0053): a binding's files, which git ignores
+    ".codex/sdlc-hook.sh",
+    ".codex/hooks.json",
+    ".opencode/sdlc-hook.sh",
+    ".opencode/plugins/sdlc-zouj.ts",
+    ".aiops/state/local-projections.json",
+)
+
+
+def _removes_ignored(sub, rest, ops, root, gcwd):
+    """The block for `git stash --all` or `git clean -x|-X` while this machine's hook files are there and ignored, else
+    None: it would take them away, and the next Codex or OpenCode session would run no guard (0053 review round 2,
+    M-B). Operands that all name something below the top are judged by name (`_tree_write_problem`)."""
+    words = rest[: rest.index("--")] if "--" in rest else rest
+    ops = ops[1:] if sub == "stash" and rest[:1] == ["push"] else ops
+    if sub == "stash" and (not rest or rest[0] in ("push", "save") or rest[0].startswith("-")):
+        hit = any(re.match(r"--al?l?$|-[^-mU]*a", w) for w in words)
+    else:
+        hit = sub == "clean" and any(re.match(r"-[^-e]*[xX]", w) for w in words)
+        hit = hit and not any(re.match(r"--dr?y?(-|$)|-[^-e]*n", w) for w in words)
+    named = [a for a in ops if not a.startswith(":") and _rel(root, a, gcwd) not in (None, "", ".")]
+    if not hit or ops and rest[0] != "save" and named == ops:  # `:!src` alone is the whole tree to git
+        return None
+    top = _git_top(gcwd)
+    if top and _realpath(str(top)) != _realpath(str(root)):
+        return None  # another repository's files
+    names = _git_bounded(root, "ls-files", "-o", "-i", "--exclude-standard", "--", *IGNORED_HOOK_FILES, strict=True)
+    if not names:
+        return None
+    return _block(
+        "G-FILE-05",
+        f"`git {sub}` with ignored files would remove {', '.join(names.splitlines())}, without which Codex or OpenCode "
+        "runs no guard here.",
+        "leave ignored files alone: `git stash -u`, `git clean` without -x or -X, or name the directories to clean.",
+    )
 
 
 UNREAD_WORD_RE = re.compile(r"\$\{|\$\(|`|\$$")  # `${x:-…}`, a substitution, a word the tokenizer cut at `$(`

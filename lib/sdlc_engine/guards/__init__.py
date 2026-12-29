@@ -225,6 +225,8 @@ from .git_ops import (
     _checkout_index_args,
     _plumbing_targets,
     _tree_write_problem,
+    IGNORED_HOOK_FILES,
+    _removes_ignored,
     UNREAD_WORD_RE,
     _pathspec_magic,
     GIT_READS,
