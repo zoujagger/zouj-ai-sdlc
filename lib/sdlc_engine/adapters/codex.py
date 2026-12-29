@@ -25,6 +25,7 @@ from pathlib import Path
 
 from ..core import errors, port
 from ..core.model import Decision, ToolCall
+from ..engine_roots import VERSION_RE
 from . import claude_code as cc
 from .codex_patch import PatchError, apply_hunks, parse
 
@@ -685,9 +686,28 @@ def _stop_main():
         return 2, cc._inner_failed(e, "stop-verify").message()
 
 
+integration_version = [None]  # the version the launcher was written by, or None (a pre-F2 one); F3 compares it
+ARGS_PROBLEM = "the launcher passed arguments this engine doesn't know"
+ARGS_FIX = "run sdlc repair in your own terminal"
+ARGS_WARNING = f"zouj-ai-sdlc: warning: {ARGS_PROBLEM}; {ARGS_FIX}.\n"
+
+
+def _launcher_args(argv):
+    """(event, known) of a launcher's arguments (0053 contract 3): `[event]`, or `[event, "--launcher-version", v]`,
+    whose version is kept in `integration_version` and decides nothing. OpenCode's adapter uses it too."""
+    integration_version[0] = None
+    rest = list(argv[1:])
+    known = not rest or (len(rest) == 2 and rest[0] == "--launcher-version" and bool(VERSION_RE.fullmatch(rest[1])))
+    if known and rest:
+        integration_version[0] = rest[1]
+    return (argv[0] if argv else ""), known
+
+
 def main(argv):
     actor[0] = "codex"
-    event = argv[0] if argv else ""
+    event, known = _launcher_args(argv)
+    if not known and event in ("user-prompt-submit", "stop"):
+        cc._emit(ARGS_WARNING)
     if event == "user-prompt-submit":
         out, err = _prompt_main()
         if out:
@@ -706,6 +726,9 @@ def main(argv):
             status, message = cc.encode_decision(_refused(
                 f"the Codex event '{event}' does not declare native synchronous blocking, so the guard fails closed.",
                 "tell the human; use an event whose harness can apply a block before the requested tool runs."))
+        elif not known:
+            status, message = cc.encode_decision(_refused(f"{ARGS_PROBLEM}, so the guard fails closed.", f"{ARGS_FIX}."))
+            _log_refusal(None, message)
         else:
             status, message = _guard_main()
     else:

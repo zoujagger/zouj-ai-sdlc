@@ -647,7 +647,7 @@ def text(route): ...      # contract 13's line, plus the Codex/OpenCode or the p
     (OpenCode counts) and the baseline.
   - Covers: AC-1
 
-- [ ] **S13**: Accept exactly `[event]` or `[event, "--launcher-version", v]` in the Codex and OpenCode adapters (contract 3)
+- [x] **S13**: Accept exactly `[event]` or `[event, "--launcher-version", v]` in the Codex and OpenCode adapters (contract 3)
   - Files:
     - `lib/sdlc_engine/adapters/codex.py` (modify): `main` (`:682-708`) reads `argv` through
       `_launcher_args(argv) -> (event, version | None, problem | None)`, keeps `integration_version[0]` for F3, and on
@@ -1005,3 +1005,5 @@ def text(route): ...      # contract 13's line, plus the Codex/OpenCode or the p
 | 2026-12-29 | S11 | The two launchers were first written by a script from one text, before the red run, which was then taken on an export of the previous commit (49 errors, no `render_engine`) | one text keeps the twins equal; a shell edit of the test helper that named engine modules had been refused (G-GATE-07) and was made with the Edit tool | this commit |
 | 2026-12-29 | S11 | The size limit on the launchers stays 40 lines, with some long message lines, and the 0.7.4 cases stay whole in `PreF2Launcher` | contract 1's messages are single lines; the old launchers are supported until F3, so their behavior stays tested | this commit |
 | 2026-12-29 | S12 | The plugin harness `tests/fixtures/opencode-plugin-harness.mjs` also reports the warnings of a tool call, and `test_opencode_plugin` runs a rendered plugin | the template with its placeholders is not JavaScript, and contract 2 passes warnings on for tool calls too | this commit |
+| 2026-12-29 | S13 | The `F2B_RESOURCE_ROWS` allowlist for the four binding templates is added here, not in S19 | the check reads `main...HEAD`, so S11 and S12 already need it; the rows are the ones the plan lists | this commit |
+| 2026-12-29 | S13 | `VERSION_RE` lives in `engine_roots.py` | the adapters match the version with it, and no hook may load `engine_record` | this commit |

@@ -8,7 +8,6 @@ import collections
 import contextlib
 import errno
 import os
-import re
 import shlex
 import stat
 import sys
@@ -54,7 +53,7 @@ def shown(path, home):
 
 # ---------------------------------------------------------------- where an engine may be bound from (contract 5)
 
-VERSION_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.+-]{0,32}")
+VERSION_RE = engine_roots.VERSION_RE
 UNQUOTABLE = "'\"\\`$"
 INSTALL = (
     "install the engine outside every project and temporary directory (uv tool install zouj-ai-sdlc, pipx install "

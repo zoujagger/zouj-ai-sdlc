@@ -458,8 +458,10 @@ def to_call(name, data, raw, env):
 
 def main(argv):
     codex.actor[0] = "opencode"
-    event = argv[0] if argv else ""
+    event, known = codex._launcher_args(argv)
     if event == "idle":
+        if not known:
+            cc._emit(codex.ARGS_WARNING)
         sys.stdout.write(_idle_main())
         sys.stdout.flush()
         return 0
@@ -470,6 +472,10 @@ def main(argv):
             status, message = cc.encode_decision(Decision.block(
                 "G-FAIL-05", HOOK, f"the OpenCode event '{event}' does not declare native synchronous blocking, so "
                 "the guard fails closed.", "tell the human."))
+        elif not known:
+            status, message = cc.encode_decision(
+                codex._refused(f"{codex.ARGS_PROBLEM}, so the guard fails closed.", f"{codex.ARGS_FIX}."))
+            codex._log_refusal(None, message)
         else:
             status, message = _tool_main()
     else:

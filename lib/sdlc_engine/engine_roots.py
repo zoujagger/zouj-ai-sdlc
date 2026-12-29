@@ -7,6 +7,7 @@ adapters and the gate guard compute the roots once per call and hand them on; co
 """
 
 import os
+import re
 import stat
 import sys
 
@@ -14,6 +15,9 @@ from .core import errors
 
 HEADER = "zouj-ai-sdlc-engines 1"
 MAX_BYTES, MAX_ENTRIES, MAX_PATH = 65536, 256, 4095
+# an engine version a launcher may hold and pass (0053 contracts 1, 3): here because the adapters read it, and no hook
+# loads engine_record
+VERSION_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.+-]{0,32}")
 _SCHEME_KEYS = ("stdlib", "platstdlib", "purelib", "platlib", "scripts", "include")
 _memo = {}  # record path -> ((st_dev, st_ino, st_size, st_mtime_ns), entries): one read per process while unchanged
 

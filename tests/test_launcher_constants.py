@@ -317,6 +317,70 @@ class Render(unittest.TestCase):
             self.assertIn("can't quote", str(e.exception))
 
 
+class AdapterArgs(Case):
+    """S13 (contract 3): `[event]` (a pre-F2 launcher) or `[event, "--launcher-version", v]`, and nothing else."""
+
+    BAD = (("--launcher-version",), ("--launcher-version", "1.0"), ("--x", "1"), ("--launcher-version", "0.7.4", "y"),
+           ("--launcher-version", "0.7.4\n"), ("",))  # fmt: skip
+
+    def setUp(self):
+        super().setUp()
+        self.repo = self.tmp / "repo"
+        subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
+
+    def adapter(self, harness, event, args=(), command="ls"):
+        """(status, stdout, stderr, integration_version) of the real adapter's main, in its own process."""
+        payload = {"codex": {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": command},
+                             "cwd": str(self.repo), "session_id": "s", "prompt": "hello"},
+                   "opencode": {"v": 1, "event": event, "tool": "shell", "input": {"command": command}, "codemode": False,
+                                "sessionID": "s", "agent": "build", "cwd": str(self.repo)}}[harness]  # fmt: skip
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); from sdlc_engine.adapters import codex, opencode\n"
+                "rc = getattr(sys.modules['sdlc_engine.adapters.' + sys.argv[2]], 'main')(sys.argv[3:])\n"
+                "sys.stdout.flush()\nsys.stderr.write('\\nVERSION %r' % (codex.integration_version[0],)); sys.exit(rc)")  # fmt: skip
+        r = subprocess.run([sys.executable, "-I", "-c", code, str(ROOT / "lib"), harness, event, *args],
+                           input=json.dumps(payload), text=True, capture_output=True, cwd=self.repo, timeout=60,
+                           env={"PATH": "/usr/bin:/bin", "HOME": str(self.home), "SDLC_AUDIT_LOG": "off"})  # fmt: skip
+        err, _, version = r.stderr.rpartition("\nVERSION ")
+        return r.returncode, r.stdout, err, version
+
+    def test_accepted(self):
+        for harness, event in GUARD.items():
+            with self.subTest(harness=harness):
+                self.assertEqual(self.adapter(harness, event), (0, "", "", "None"))
+                self.assertEqual(self.adapter(harness, event, ("--launcher-version", "0.7.4")), (0, "", "", "'0.7.4'"))
+
+    def test_refused_on_guard_events(self):
+        for harness, event in GUARD.items():
+            for args in self.BAD:
+                with self.subTest(harness=harness, args=args):
+                    rc, _, err, version = self.adapter(harness, event, args)
+                    self.assertEqual((rc, version), (2, "None"))
+                    self.assertIn("BLOCKED [G-FAIL-05] by ", err)
+                    self.assertIn("the launcher passed arguments this engine doesn't know", err)
+                    self.assertIn("Procedure: run sdlc repair in your own terminal", err)
+
+    def test_warn_on_other_events(self):
+        for harness, events in OTHERS.items():
+            for event in events:
+                plain = self.adapter(harness, event)
+                for args in self.BAD:
+                    with self.subTest(harness=harness, event=event, args=args):
+                        rc, out, err, version = self.adapter(harness, event, args)
+                        self.assertEqual((rc, out, version), (plain[0], plain[1], "None"))
+                        self.assertEqual(err.replace(plain[2], "", 1).strip(),
+                                         "zouj-ai-sdlc: warning: the launcher passed arguments this engine doesn't know; "
+                                         "run sdlc repair in your own terminal.")  # fmt: skip
+
+    def test_decides_nothing(self):
+        for harness, event in GUARD.items():
+            for command in ("ls", "git push --force origin main"):
+                with self.subTest(harness=harness, command=command):
+                    a = self.adapter(harness, event, (), command)
+                    b = self.adapter(harness, event, ("--launcher-version", "9.9.9"), command)
+                    self.assertEqual(a[:3], b[:3])
+                    self.assertEqual(a[0], 0 if command == "ls" else 2)
+
+
 class PreF2(Case):
     """R-16: a launcher written by 0.7.4 keeps running the current engine, which it calls with the event alone."""
 
