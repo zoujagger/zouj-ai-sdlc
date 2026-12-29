@@ -677,11 +677,32 @@ CODEX_NOTE = (
 )
 
 
+def render_engine(text, engine):
+    """`text` with the engine placeholders filled (0053 contract 1), or ProjectionRefused when a value can't sit between
+    single quotes as it is: nothing is escaped, so nothing can be escaped wrongly."""
+    from . import engine_record
+
+    reason = engine_record.unquotable(engine)
+    if reason:
+        raise ProjectionRefused("the engine constants", reason, engine_record.INSTALL + ", then run the command from it")
+    for name, value in (("python", engine.py), ("dir", engine.lib), ("version", engine.version)):
+        text = text.replace("{{sdlc:engine-" + name + "}}", value)
+    return text
+
+
+def _rendered(name):
+    """A launcher template's bytes for the engine that runs this command."""
+    from . import asset_resources, engine_record
+
+    text = asset_resources.read_text(f"templates/bindings/{name}")
+    return render_engine(text, engine_record.running()).encode("utf-8")
+
+
 def _codex_hooks():
     """0039 (R-10): codex's launcher (a `file`) and its three hook matcher groups (one `json-items` projection)."""
     from . import asset_resources
 
-    launcher = asset_resources.read_bytes("templates/bindings/codex-hook.sh")
+    launcher = _rendered("codex-hook.sh")
     groups = json.loads(asset_resources.read_text("templates/bindings/codex-hooks.json"))["hooks"]
     return [Projection("codex", "file", CODEX_LAUNCHER, (), launcher),
             Projection("codex", "json-items", CODEX_HOOKS, tuple(("hooks", e) for e in CODEX_EVENTS),
@@ -703,10 +724,7 @@ OPENCODE_NOTE = (
 
 def _opencode_files():
     """0040 (R-10): opencode's launcher and plugin, as `file` projections (its agents come through the mapping)."""
-    from . import asset_resources
-
-    return [Projection("opencode", "file", path, (),
-                       asset_resources.read_bytes(f"templates/bindings/{name}"))
+    return [Projection("opencode", "file", path, (), _rendered(name))
             for path, name in ((OPENCODE_LAUNCHER, "opencode-hook.sh"), (OPENCODE_PLUGIN, "opencode-plugin.ts"))]
 
 

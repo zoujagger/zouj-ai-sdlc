@@ -1,0 +1,271 @@
+"""0053 S11, S12 (AC-1, AC-5; contracts 1, 2): the Codex and OpenCode launchers run the interpreter and the engine
+directory recorded when they were bound, and nothing else: no environment variable, no PATH, no working tree."""
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+from helpers import ROOT, HomeIsolation, render_launcher
+
+FIXTURES = ROOT / "tests" / "fixtures" / "launchers"
+PRE_F2 = {
+    "codex": ("codex-hook-0.7.4.sh", "f4b9328d0addd12237e3b55773e566bd8d8e8e347f9b9b75cae907dc5ae6c94a"),
+    "opencode": ("opencode-hook-0.7.4.sh", "04296a4e76408243880ed306f4b80d649a2e913271c2f755e6eb9cd55613cdbc"),
+}
+VERSION = "1.2.3"
+GUARD = {"codex": "pre-tool-use", "opencode": "tool"}
+OTHERS = {"codex": ("user-prompt-submit", "stop"), "opencode": ("idle",)}
+NAMED_IN = {"codex": ".codex/hooks.json", "opencode": "the OpenCode plugin"}
+REVIEW = {"codex": ", then review the hooks in /hooks", "opencode": ""}
+
+FAKE = """import json, os, sys, time
+def main(argv):
+    with open(os.environ["FAKE_LOG"], "a") as f:
+        f.write(json.dumps({"who": %r, "argv": argv, "py": sys.executable}) + "\\n")
+    sys.stdin.read()
+    mode = os.environ.get("FAKE_MODE", "0")
+    if mode == "raise":
+        raise RuntimeError("engine failure")
+    if mode == "sleep":
+        time.sleep(30)
+    sys.stderr.write(os.environ.get("FAKE_ERR", ""))
+    return int(mode)
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
+"""
+
+
+def fake_engine(lib, who="recorded"):
+    pkg = Path(lib) / "sdlc_engine" / "adapters"
+    pkg.mkdir(parents=True)
+    (pkg.parent / "__init__.py").write_text("")
+    (pkg / "__init__.py").write_text("")
+    for name in ("codex", "opencode"):
+        (pkg / f"{name}.py").write_text(FAKE % who)
+    return str(lib)
+
+
+class Case(HomeIsolation, unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        self.tmp = Path(tempfile.mkdtemp(prefix="launcher-constants-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.log = self.tmp / "log"
+        self.home = self.temp_home
+        self.lib = fake_engine(self.home / "opt" / "lib")
+        self.py = str(self.home / "opt" / "python")
+        os.symlink(sys.executable, self.py)
+
+    def launcher(self, harness, **kw):
+        engine = {"py": self.py, "lib": self.lib, "version": VERSION, **kw}
+        return render_launcher(harness, self.tmp / f"{harness}.sh", **engine)
+
+    def run_it(self, harness, event=None, args=None, mode="0", cwd=None, launcher=None, **env):
+        args = ("--engine", self.py, self.lib, VERSION) if args is None else args
+        full = {"PATH": "/usr/bin:/bin", "HOME": str(self.home), "FAKE_LOG": str(self.log), "FAKE_MODE": mode, **env}
+        return subprocess.run(["sh", str(launcher or self.launcher(harness)), event or GUARD[harness], *args], input="{}",
+                              env=full, cwd=cwd or self.tmp, capture_output=True, text=True, timeout=60)  # fmt: skip
+
+    def ran(self):
+        return [json.loads(ln) for ln in self.log.read_text().splitlines()] if self.log.exists() else []
+
+
+class Launchers(Case):
+    """S11: the two shell launchers, with a fake engine that logs how it was run."""
+
+    def each(self):
+        for harness in GUARD:
+            self.log.unlink(missing_ok=True)
+            yield harness
+
+    def test_constants_block(self):
+        for harness in self.each():
+            lines = Path(self.launcher(harness)).read_text().splitlines()
+            self.assertEqual(lines[:5], ["#!/bin/sh", "# sdlc-launcher: 1", f"engine_py='{self.py}'",
+                                         f"engine_lib='{self.lib}'", f"engine_version='{VERSION}'"])  # fmt: skip
+            self.assertLessEqual(len(lines), 45)
+
+    def test_runs_the_recorded_engine(self):
+        venv = self.home / "venv"
+        subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], check=True, capture_output=True)
+        py = str(venv / "bin" / "python")
+        planted_bin = self.tmp / "bin"
+        planted_bin.mkdir()
+        for name in ("python3", "python"):
+            (planted_bin / name).write_text('#!/bin/sh\necho \'{"who": "PATH python"}\' >> "$FAKE_LOG"\n')
+            (planted_bin / name).chmod(0o755)
+        repo = self.tmp / "repo"
+        fake_engine(repo / "lib", "working tree")
+        fake_engine(repo / "top", "PYTHONPATH")
+        other = fake_engine(self.tmp / "variable", "variable")
+        for harness in self.each():
+            r = self.run_it(harness, args=("--engine", py, self.lib, VERSION), cwd=repo,
+                            launcher=self.launcher(harness, py=py), PATH=f"{planted_bin}:/usr/bin:/bin",
+                            ZOUJ_SDLC_LIB=other, PYTHONPATH=str(repo / "top"))  # fmt: skip
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(self.ran(), [{"who": "recorded", "argv": [GUARD[harness], "--launcher-version", VERSION],
+                                           "py": py}])  # fmt: skip
+
+    def test_mismatch_blocks(self):
+        good = ("--engine", self.py, self.lib, VERSION)
+        wrong = {"none": (), "interpreter": (good[0], "/usr/bin/env", *good[2:]), "lib": (*good[:2], "/x", VERSION),
+                 "version": (*good[:3], "1.2.4"), "a sixth argument": (*good, "x"), "flag": ("--engin", *good[1:]),
+                 "a value missing": good[:3]}  # fmt: skip
+        for harness in self.each():
+            for name, args in wrong.items():
+                with self.subTest(name):
+                    r = self.run_it(harness, args=args)
+                    self.assertEqual(r.returncode, 2)
+                    self.assertEqual(r.stderr, (
+                        f"BLOCKED [G-FAIL-04] by sdlc-hook: the engine named in {NAMED_IN[harness]} differs from the one "
+                        "this launcher records, so the call is blocked.\nProcedure: tell the human; they run sdlc repair in "
+                        f"their own terminal from the engine this repository should run{REVIEW[harness]}.\n"))  # fmt: skip
+                    for event in OTHERS[harness]:
+                        r = self.run_it(harness, event, args=args)
+                        self.assertEqual((r.returncode, r.stdout), (0, ""))
+                        self.assertRegex(r.stderr, r"\Azouj-ai-sdlc: the recorded engine [^\n]*\(mismatch\)[^\n]*\n\Z")
+            self.assertEqual(self.ran(), [])
+
+    def test_missing_engine(self):
+        plain = self.home / "opt" / "plain"
+        plain.write_text("#!/bin/sh\n")
+        plain.chmod(0o644)
+        empty = self.home / "opt" / "empty"
+        empty.mkdir()
+        cases = {"no interpreter": {"py": str(self.home / "opt" / "gone")}, "not executable": {"py": str(plain)},
+                 "no package": {"lib": str(empty)}, "no directory": {"lib": str(self.home / "opt" / "gone")}}  # fmt: skip
+        for harness in self.each():
+            for name, kw in cases.items():
+                with self.subTest(name):
+                    e = {"py": self.py, "lib": self.lib, **kw}
+                    run = {"args": ("--engine", e["py"], e["lib"], VERSION), "launcher": self.launcher(harness, **kw)}
+                    r = self.run_it(harness, **run)
+                    what = (f"({e['lib']}, {VERSION}, run by {e['py']}) did not run (missing)").replace(str(self.home), "~")
+                    self.assertEqual(r.returncode, 2)
+                    self.assertEqual(r.stderr, (
+                        f"BLOCKED [G-FAIL-04] by sdlc-hook: the recorded zouj-ai-sdlc engine {what}, so the call is blocked.\n"
+                        "Procedure: tell the human; they reinstall that engine, or run sdlc repair in their own terminal "
+                        "from the engine this repository should run.\n"))  # fmt: skip
+                    for event in OTHERS[harness]:
+                        r = self.run_it(harness, event, **run)
+                        self.assertEqual((r.returncode, r.stderr), (0, (
+                            f"zouj-ai-sdlc: the recorded engine {what}, so its {event} hook was skipped. Run sdlc repair in "
+                            "your own terminal.\n")))  # fmt: skip
+
+    def test_status_mapping(self):
+        for harness in self.each():
+            for mode, want in (("0", 0), ("2", 2), ("1", 2), ("3", 2), ("raise", 2)):
+                with self.subTest(mode=mode):
+                    r = self.run_it(harness, mode=mode)
+                    self.assertEqual(r.returncode, want, r.stderr)
+                    if mode in "02":
+                        self.assertEqual(r.stderr, "")
+                    else:
+                        self.assertIn(f"did not run (status {mode if mode != 'raise' else 1}), so the call", r.stderr)
+            for event in OTHERS[harness]:
+                r = self.run_it(harness, event, mode="1")
+                self.assertEqual(r.returncode, 0)
+                self.assertIn(f"(status 1), so its {event} hook was skipped", r.stderr)
+                self.assertEqual(self.run_it(harness, event, mode="2").returncode, 2)
+
+    def test_signal_blocks(self):
+        payload = self.tmp / "payload.json"
+        payload.write_text("{}")
+        for harness in self.each():
+            env = {"PATH": "/usr/bin:/bin", "HOME": str(self.home), "FAKE_LOG": str(self.log), "FAKE_MODE": "sleep"}
+            with open(payload) as stdin:
+                p = subprocess.Popen(["sh", str(self.launcher(harness)), GUARD[harness], "--engine", self.py, self.lib, VERSION],
+                                     stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, text=True,
+                                     start_new_session=True)  # fmt: skip
+            deadline = time.time() + 20
+            while not self.ran() and time.time() < deadline:
+                time.sleep(0.05)
+            os.killpg(p.pid, signal.SIGTERM)
+            _, err = p.communicate(timeout=20)
+            self.assertEqual(p.returncode, 2, err)
+            self.assertIn("BLOCKED [G-FAIL-05]", err)
+
+    def test_never_reads(self):
+        for harness in self.each():
+            text = Path(self.launcher(harness)).read_text()
+            code = "\n".join(ln for ln in text.splitlines() if not ln.startswith(("#", "engine_")))
+            for word in ("ZOUJ_SDLC_LIB", "PYTHONPATH", "python3", "-m sdlc_engine", "{{"):
+                self.assertNotIn(word, code)
+
+    def test_paths_are_data(self):
+        """A home with a space and shell pattern characters is shown as `~` and quoted everywhere."""
+        home = self.tmp / "my [home]*"
+        lib = fake_engine(home / "a b" / "lib")
+        for harness in self.each():
+            launcher = self.launcher(harness, lib=lib)
+            run = {"args": ("--engine", self.py, lib, VERSION), "launcher": launcher, "HOME": str(home)}
+            self.assertEqual(self.run_it(harness, **run).returncode, 0)
+            self.assertIn("(~/a b/lib, 1.2.3,", self.run_it(harness, mode="1", **run).stderr)
+            run["HOME"] = ""
+            self.assertIn(f"({lib}, 1.2.3,", self.run_it(harness, mode="1", **run).stderr)
+
+
+class Render(unittest.TestCase):
+    TEXT = "a='{{sdlc:engine-python}}' b='{{sdlc:engine-dir}}' c='{{sdlc:engine-version}}'"
+
+    def test_renders(self):
+        from sdlc_engine import engine_record, projections
+
+        got = projections.render_engine(self.TEXT, engine_record.Engine("/usr/bin/python3", "/opt/é x/lib", VERSION))
+        self.assertEqual(got, "a='/usr/bin/python3' b='/opt/é x/lib' c='1.2.3'")
+
+    def test_refuses_unquotable(self):
+        from sdlc_engine import engine_record, projections
+
+        good = engine_record.Engine("/usr/bin/python3", "/opt/lib", VERSION)
+        for bad in (good._replace(lib="/opt/it's/lib"), good._replace(lib="/opt/$x/lib"), good._replace(py="/a\nb"),
+                    good._replace(py="python3"), good._replace(version="1.0"), good._replace(version="1.0.0'")):  # fmt: skip
+            with self.subTest(bad=bad), self.assertRaises(projections.ProjectionRefused) as e:
+                projections.render_engine(self.TEXT, bad)
+            self.assertIn("can't quote", str(e.exception))
+
+
+class PreF2(Case):
+    """R-16: a launcher written by 0.7.4 keeps running the current engine, which it calls with the event alone."""
+
+    def test_fixtures_pinned(self):
+        for harness, (name, sha) in PRE_F2.items():
+            with self.subTest(harness=harness):
+                self.assertEqual(hashlib.sha256((FIXTURES / name).read_bytes()).hexdigest(), sha)
+
+    def test_old_launchers_run(self):
+        repo = self.tmp / "repo"
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        lib = str(ROOT / "lib")
+        calls = {
+            "codex": lambda c: {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": c},
+                                "cwd": str(repo), "session_id": "s"},
+            "opencode": lambda c: {"v": 1, "event": "tool", "tool": "shell", "input": {"command": c}, "codemode": False,
+                                   "sessionID": "s", "agent": "build", "cwd": str(repo)},
+        }  # fmt: skip
+        env = {"PATH": "/usr/bin:/bin", "HOME": str(self.home), "SDLC_AUDIT_LOG": "off"}
+        for harness, (name, _) in PRE_F2.items():
+            new = self.launcher(harness, py=sys.executable, lib=lib)
+            for command, want in (("ls", 0), ("git push --force origin main", 2)):
+                with self.subTest(harness=harness, command=command):
+                    stdin = json.dumps(calls[harness](command))
+                    old = subprocess.run(["sh", str(FIXTURES / name), GUARD[harness]], input=stdin, cwd=repo, text=True,
+                                         capture_output=True, env=dict(env, ZOUJ_SDLC_LIB=lib), timeout=60)  # fmt: skip
+                    now = subprocess.run(["sh", str(new), GUARD[harness], "--engine", sys.executable, lib, VERSION],
+                                         input=stdin, cwd=repo, text=True, capture_output=True, env=env, timeout=60)  # fmt: skip
+                    ids = [re.findall(r"BLOCKED \[(G-[A-Z]+-\d+)\]", r.stderr) for r in (old, now)]
+                    self.assertEqual((old.returncode, now.returncode), (want, want), old.stderr + now.stderr)
+                    self.assertEqual(ids[0], ids[1])
+
+
+if __name__ == "__main__":
+    unittest.main()

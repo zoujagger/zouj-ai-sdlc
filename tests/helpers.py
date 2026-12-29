@@ -48,6 +48,16 @@ def real_record_changed():
     return record_snapshot(REAL_RECORD_PATH) != REAL_RECORD
 
 
+def render_launcher(harness, dest, py, lib, version):
+    """Write the `codex` or `opencode` launcher bound to an engine (0053 S11) at `dest`, and return `dest`."""
+    from sdlc_engine import engine_record, projections
+
+    text = (ROOT / "lib/sdlc_engine/resources/templates/bindings" / f"{harness}-hook.sh").read_text(encoding="utf-8")
+    engine = engine_record.Engine(str(py), str(lib), version)
+    Path(dest).write_text(projections.render_engine(text, engine), encoding="utf-8")
+    return dest
+
+
 class HomeIsolation:
     """A mixin, before TestCase: each test gets its own empty HOME, and fails if the real engines record changed."""
 

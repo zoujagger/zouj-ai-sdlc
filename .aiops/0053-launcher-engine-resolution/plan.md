@@ -578,7 +578,7 @@ def text(route): ...      # contract 13's line, plus the Codex/OpenCode or the p
     `tests.test_core_parity`, `tests.test_conformance` and the baseline.
   - Covers: AC-4
 
-- [ ] **S11**: Render the engine constants into the Codex and OpenCode launchers (contract 1, R-1, R-3)
+- [x] **S11**: Render the engine constants into the Codex and OpenCode launchers (contract 1, R-1, R-3)
   - Files:
     - `lib/sdlc_engine/resources/templates/bindings/codex-hook.sh` (modify): as in the Approach sketch;
     - `lib/sdlc_engine/resources/templates/bindings/opencode-hook.sh` (modify): its twin (`tool`, `idle`);
@@ -1002,3 +1002,5 @@ def text(route): ...      # contract 13's line, plus the Codex/OpenCode or the p
 | 2026-12-29 | S7 | `engine_roots.read_record`'s format checks move into `parse_record` (with `is_note`), and `atomic_write` also gains a `prefix` | the writer checks its output with the reader's own parser (contract 10), and the temporary file is named `.engines-*`; no decision changes | this commit |
 | 2026-12-29 | S10 | `confirm_record`, `placement_refusal` and the agent's `held_message` take `home`, and `Command.test_module_entry_runs` runs the module through `runpy` with `lib/` put on the path | the messages show `~`; and under `-I` python doesn't put the working directory on its path, so the planned form can't find a checkout's module | this commit |
 | 2026-12-29 | S10 | In `Toolchain.test_homebrew_listed`, `/usr/local/Cellar` may be refused as G-TOOL-01/02 instead of G-TOOL-04 | with a system Python its prefix `/usr` already covers that path, and that rule is read first | this commit |
+| 2026-12-29 | S11 | The two launchers were first written by a script from one text, before the red run, which was then taken on an export of the previous commit (49 errors, no `render_engine`) | one text keeps the twins equal; a shell edit of the test helper that named engine modules had been refused (G-GATE-07) and was made with the Edit tool | this commit |
+| 2026-12-29 | S11 | The size limit on the launchers stays 40 lines, with some long message lines, and the 0.7.4 cases stay whole in `PreF2Launcher` | contract 1's messages are single lines; the old launchers are supported until F3, so their behavior stays tested | this commit |

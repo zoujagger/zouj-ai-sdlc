@@ -121,6 +121,13 @@ def _unquotable(path):
     return ""
 
 
+def unquotable(engine):
+    """Why a launcher can't hold this engine's constants, or ""."""
+    if not VERSION_RE.fullmatch(engine.version):
+        return "a version the launcher can't quote (it isn't like 1.2.3)"
+    return _unquotable(engine.lib) or _unquotable(engine.py)
+
+
 def location_problems(engine, root, home):
     """[(what, path, reason)]: why `engine` can't be bound to the repository `root`, or [] (contract 5). `what` is
     engine, interpreter or version. The interpreter's directory is checked as written and as resolved. Runs no git."""

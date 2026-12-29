@@ -22,19 +22,23 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import guard_corpus
-from helpers import ROOT, RepoCase
+from helpers import ROOT, RepoCase, render_launcher
 
 LIB = ROOT / "lib"
 FIXTURES = ROOT / "tests" / "fixtures"
 UNEXPRESSIBLE = FIXTURES / "codex-unexpressible.json"
 DIFFERENCES = FIXTURES / "codex-differences.json"
-LAUNCHER = ROOT / "lib" / "sdlc_engine" / "resources" / "templates" / "bindings" / "codex-hook.sh"
-OPENCODE_LAUNCHER = LAUNCHER.with_name("opencode-hook.sh")
+# 0053 S11: launchers bound to this checkout's engine, as `sdlc bind` writes them
+_BOUND = tempfile.TemporaryDirectory(prefix="conformance-launchers-")
+LAUNCHER, OPENCODE_LAUNCHER = (render_launcher(h, Path(_BOUND.name) / f"{h}.sh", sys.executable, LIB, "0.0.0")
+                               for h in ("codex", "opencode"))  # fmt: skip
+ENGINE_ARGS = ("--engine", sys.executable, str(LIB), "0.0.0")
 OPENCODE_UNEXPRESSIBLE = FIXTURES / "opencode-unexpressible.json"
 OPENCODE_DIFFERENCES = FIXTURES / "opencode-differences.json"
 CORPUS_SIZE = 911
@@ -199,10 +203,9 @@ def _claude(fx, entry):
 
 
 def _codex(fx, entry, payload, launcher=(LAUNCHER, "pre-tool-use")):
-    env = {"PATH": f"{fx.pathdir}:/usr/local/bin:/usr/bin:/bin", "HOME": str(fx.home), "LANG": "C.UTF-8",
-           "ZOUJ_SDLC_LIB": str(LIB)}
+    env = {"PATH": f"{fx.pathdir}:/usr/local/bin:/usr/bin:/bin", "HOME": str(fx.home), "LANG": "C.UTF-8"}
     stdin = entry["raw"] if "raw" in entry else json.dumps(payload)
-    r = subprocess.run(["sh", str(launcher[0]), launcher[1]], input=stdin, capture_output=True, text=True,
+    r = subprocess.run(["sh", str(launcher[0]), launcher[1], *ENGINE_ARGS], input=stdin, capture_output=True, text=True,
                        env=env, cwd=fx.root, timeout=60)
     m = guard_corpus.RULE_RE.search(r.stderr)
     return r.returncode, (m.group(1) if m else None), fx.unfill(r.stderr)
@@ -358,8 +361,6 @@ class Gates(RepoCase):
         env["LANG"] = "C.UTF-8"
         if claude:
             env.update(CLAUDE_PROJECT_DIR=str(self.root), CLAUDE_PLUGIN_ROOT=str(ROOT))
-        else:
-            env["ZOUJ_SDLC_LIB"] = str(LIB)
         return env
 
     def claude(self, tool, ti):
@@ -373,14 +374,14 @@ class Gates(RepoCase):
 
     def codex(self, tool, ti):
         stdin = json.dumps(dict(self.hook_input(tool, **ti), session_id="s-gates"))
-        r = subprocess.run(["sh", str(LAUNCHER), "pre-tool-use"], input=stdin, capture_output=True, text=True,
+        r = subprocess.run(["sh", str(LAUNCHER), "pre-tool-use", *ENGINE_ARGS], input=stdin, capture_output=True, text=True,
                            env=self.env_for(False), cwd=self.root, timeout=60)
         return r.returncode, r.stderr
 
     def opencode(self, tool, inp):
         stdin = json.dumps({"v": 1, "event": "tool", "tool": tool, "input": inp, "codemode": False,
                             "sessionID": "ses_gates", "agent": "build", "cwd": str(self.root)})
-        r = subprocess.run(["sh", str(OPENCODE_LAUNCHER), "tool"], input=stdin, capture_output=True, text=True,
+        r = subprocess.run(["sh", str(OPENCODE_LAUNCHER), "tool", *ENGINE_ARGS], input=stdin, capture_output=True, text=True,
                            env=self.env_for(False), cwd=self.root, timeout=60)
         return r.returncode, r.stderr
 

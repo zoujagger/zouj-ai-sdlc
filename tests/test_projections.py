@@ -1531,6 +1531,15 @@ class JsonItems(TmpRoot):
 
 
 
+def bound(name):
+    """A binding template's bytes for the engine running this test (0053 S11)."""
+    from helpers import ROOT
+    from sdlc_engine import engine_record, projections
+
+    text = (ROOT / "lib/sdlc_engine/resources/templates/bindings" / name).read_text(encoding="utf-8")
+    return projections.render_engine(text, engine_record.running()).encode("utf-8")
+
+
 class OpenCodeDesired(unittest.TestCase):
     """0040 S8 (R-10): desired("opencode") is 0037's specs and S7's agents, then the launcher and the plugin; the other
     harnesses don't change, and nothing targets OpenCode's config or the user's own plugins and agents."""
@@ -1543,7 +1552,7 @@ class OpenCodeDesired(unittest.TestCase):
         specs = P.desired("opencode")
         launcher, plugin = specs[-2:]
         self.assertEqual((launcher.kind, launcher.path), ("file", ".opencode/sdlc-hook.sh"))
-        self.assertEqual(launcher.content, (bindings / "opencode-hook.sh").read_bytes())
+        self.assertEqual(launcher.content, bound("opencode-hook.sh"))
         self.assertEqual((plugin.kind, plugin.path), ("file", ".opencode/plugins/sdlc-zouj.ts"))
         self.assertEqual(plugin.content, (bindings / "opencode-plugin.ts").read_bytes())
         paths = [s.path for s in specs]
@@ -1578,7 +1587,7 @@ class CodexDesired(unittest.TestCase):
         specs = P.desired("codex")
         launcher, hooks = specs[-2:]
         self.assertEqual((launcher.kind, launcher.path), ("file", ".codex/sdlc-hook.sh"))
-        self.assertEqual(launcher.content, (bindings / "codex-hook.sh").read_bytes())
+        self.assertEqual(launcher.content, bound("codex-hook.sh"))
         self.assertEqual((hooks.kind, hooks.path), ("json-items", ".codex/hooks.json"))
         template = json.loads((bindings / "codex-hooks.json").read_text())["hooks"]
         self.assertEqual(hooks.names, (("hooks", "PreToolUse"), ("hooks", "UserPromptSubmit"), ("hooks", "Stop")))
