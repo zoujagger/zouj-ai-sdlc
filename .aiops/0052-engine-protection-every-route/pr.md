@@ -1,7 +1,46 @@
 <!-- PR description for intent 0052. S13 recorded the verification below; the rest of the body is written in state 5. -->
 ## feat(engine): protect the engine on every route (ADR 0010 F2a)
 
-**Intent:** `.aiops/0052-engine-protection-every-route/` ([intent](intent.md) · [spec](spec.md) · [plan](plan.md))
+**Intent:** `.aiops/0052-engine-protection-every-route/` ([intent](intent.md) · [spec](spec.md) · [plan](plan.md) · [review](review.md))
+**Review:** PASS, 94/100 at `f503bdb` (round 2; round 1 was CHANGES_REQUESTED, 74, at `1f7640b`)
+
+### What and why
+F2a, the first half of ADR 0010's F2 (gap 6). Before, the engine was protected a different way on each route: the
+plugin path under Claude Code, a `PATH` join under Codex and OpenCode, only `resources/` for an installed wheel, and
+never the interpreter or an engine another harness is bound to. Now every call carries `ToolCall.engine_roots`: the
+engine's import directory, its interpreter's prefixes (`sys.base_prefix` included) and every engine in the
+user-level record `~/.config/zouj-ai-sdlc/engines` (ADR 0011; read only, F2b writes it). G-TOOL-01 refuses Edit/Write
+and G-TOOL-02 shell writes into them under every harness. The record and the uv, pyenv and pipx directories are
+toolchain paths; an unreadable record blocks (G-FAIL-05); a missing shipped guard list blocks (G-FAIL-06) instead of
+reading as empty. G-GATE-07 no longer refuses ordinary copies and heredoc edits of engine source inside the project,
+while human-only commands, hook feeding, imports and copies out stay refused.
+
+### Acceptance criteria
+- [x] AC-1: the same G-TOOL-01/02 refusal for the engine's code and interpreter on every harness and install form (`tests/test_engine_protection.py` `Routes`, `GateGuard`, `SessionRoot`, `AdapterSessionRoot`, `NoPathJoin`)
+- [x] AC-2: recorded engines, the record and uv/pyenv/pipx refused; no record decides as before (`Routes::test_recorded_engine_other_harness`, `test_no_record_as_before`, `Toolchain`)
+- [x] AC-3: an unreadable record or a missing shipped list blocks with the file and the fix (`tests/test_engine_roots.py`, `ShippedLists`)
+- [x] AC-4: ordinary shell and heredoc edits under `lib/sdlc_engine/` pass G-GATE-07 (`tests/test_human_only_0052.py` `Narrowed`)
+- [x] AC-5: human-only commands, hook feeding and the recorded S12 line still refused; the corpus decides as before (`MakeDevS12`, `StillRefused`, `test_core_parity`, `test_conformance`)
+
+### Deviations from plan
+Logged per step in plan.md's Deviation log (S1–S13 and review round 1 F-1–F-5). The notable ones: `_absent` copied
+into `engine_roots.py` to keep the light imports; the R1-9 probe expectations moved at S4/S5 instead of S7; two
+`/usr/share` test targets moved to `/srv` (`/usr` is now an interpreter root); `_copy_in_project` stricter than
+contract 9 in three places; the cold-start baseline taken late from a worktree of `main`; F-4 documented instead of
+fixed (it would have re-refused AC-4); the human made the F-2 import edit and fixture refresh after auto mode refused
+the agent's.
+
+### Risks and rollback
+Risks: more refusals by design (the system Python's `/usr` prefix is now protected; an unreadable record blocks every
+guarded call, Reads included, until fixed); residuals named in architecture.md "Left open by 0052" (an in-repo venv is
+project code; `python -c` can still change the record; the narrowing reads paths lexically; an interpreter heredoc
+copying the engine out (F-4); copy options that write elsewhere; the two-step copy-out; `ENGINE_RES[3]` reading across
+`;`). Rollback: `git revert -m 1 <merge>`; nothing is written outside the repo, so nothing is left behind.
+
+### Human decision
+The agent does not merge. A CODEOWNER reviews and decides. To accept explicitly before the merge: F-4 (an interpreter
+given a heredoc can copy the engine out of the project, where `main` refused it; documented, not fixed). Confirm CI's
+`check` job (the real wheel and smoke install) passes on the push.
 
 ### Verification on every route (S13, 2026-12-28, at `2c76bec`)
 | # | Check | Result |
