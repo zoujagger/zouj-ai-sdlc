@@ -153,9 +153,21 @@ def _check_entry(entry, home):
         )
 
 
+def _gone(entry):
+    """Whether an entry's directory is certainly gone; any other failure to look (permissions) keeps it."""
+    try:
+        os.lstat(entry)
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:
+        return False
+    return False
+
+
 def update(home, add=None, prune=False):
-    """Add an engine directory to the record, keeping every other line in order (contract 10). Returns
-    Change(added, dropped); writes nothing when nothing changes."""
+    """Add an engine directory to the record, and with `prune` drop the entries whose directory is gone, keeping every
+    other line in order (contract 10). Returns Change(added, dropped); writes nothing when nothing changes, and never
+    deletes the file."""
     if add is not None:
         _check_entry(add, home)
     directory = _directory(home, create=add is not None)
@@ -164,7 +176,114 @@ def update(home, add=None, prune=False):
     with _locked(directory, home):
         lines, entries = _read(home)
         added = (add,) if add is not None and add not in entries else ()
-        if not added:
+        dropped = tuple(e for e in dict.fromkeys(entries) if _gone(e)) if prune else ()
+        if not added and not dropped:
             return Change((), ())
-        _write(home, [engine_roots.HEADER, *lines, *added])
-        return Change(added, ())
+        keep = [line for line in lines if engine_roots.is_note(line) or line not in dropped]
+        _write(home, [engine_roots.HEADER, *keep, *added])
+        return Change(added, dropped)
+
+
+def change_lines(change, home):
+    """What a command reports about a Change: a line per engine, or nothing."""
+    head = f"Engines record ({RECORD}):"
+    return [f"{head} added {shown(e, home)}." for e in change.added] + [
+        f"{head} dropped {shown(e, home)} (its directory is gone)." for e in change.dropped
+    ]
+
+
+class Report(collections.namedtuple("Report", "reason backup engines dropped")):
+    """What repair() did: why the record was unreadable, the backup's path, the new record's engines, and the lines
+    left out as (number, reason): never their text."""
+
+    __slots__ = ()
+
+    def text(self, home):
+        n = len(self.engines)
+        out = (
+            f"Backed up the unreadable engines record ({self.reason}) to {shown(self.backup, home)}; wrote a new record "
+            f"with {n} engine{'' if n == 1 else 's'}."
+        )
+        if self.dropped:
+            out += " Dropped lines: " + ", ".join(f"{i} ({why})" for i, why in self.dropped) + "."
+        return out
+
+
+def _salvage(path, home):
+    """(engines, dropped) from the first 64 KiB of a regular file, line by line: a line is kept when it is UTF-8, passes
+    ADR 0011's entry rule and names an existing directory. Nothing is read through a link."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))
+    except OSError:
+        return [], []
+    with os.fdopen(fd, "rb") as f:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return [], []
+        data = f.read(engine_roots.MAX_BYTES + 1)
+    lines = data[: engine_roots.MAX_BYTES].split(b"\n")
+    if len(data) > engine_roots.MAX_BYTES:
+        lines.pop()  # cut in the middle
+    kept, dropped = [], []
+    for n, raw in enumerate(lines, start=1):
+        try:
+            line = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            dropped.append((n, "not UTF-8"))
+            continue
+        if engine_roots.is_note(line) or (n == 1 and line == engine_roots.HEADER) or line in kept:
+            continue
+        problem = engine_roots._entry_problem(line, home)
+        if not problem and not os.path.isdir(line):
+            problem = "directory gone"
+        if problem:
+            dropped.append((n, problem))
+        elif len(kept) < engine_roots.MAX_ENTRIES - 1:  # room for the running engine
+            kept.append(line)
+        else:
+            dropped.append((n, "over 256 entries"))
+    return kept, dropped
+
+
+def _backup_path(record, home):
+    names = [f"{record}.bak"] + [f"{record}.bak.{n}" for n in range(1, 10)]
+    for path in names:
+        if not os.path.lexists(path):
+            return path
+    raise RecordRefused(
+        "the engines record can't be read, and every backup name beside it is taken.",
+        f"look at {shown(names[0], home)} and {shown(names[1], home)} to {shown(names[-1], home)}, remove the ones you "
+        "don't need, then run sdlc repair again in your own terminal.",
+    )
+
+
+def repair(home, add=None):
+    """Replace an unreadable record (contract 11): move it aside unchanged, a link itself and never its target, and
+    write a new one with what can be saved of it and `add`. Returns a Report, or None when it is absent or readable. A
+    failure puts the old record back."""
+    if add is not None:
+        _check_entry(add, home)
+    directory = _directory(home, create=False)
+    if directory is None:
+        return None
+    record = engine_roots.record_path(home)
+    with _locked(directory, home):
+        try:
+            engine_roots.read_record(home)
+            return None
+        except errors.EngineRecordUnusable as e:
+            reason = e.reason
+        engines, dropped = _salvage(record, home)
+        if add is not None and add not in engines:
+            engines.append(add)
+        backup = _backup_path(record, home)
+        os.rename(record, backup)
+        try:
+            _write(home, [engine_roots.HEADER, *engines])
+        except BaseException:
+            if not os.path.lexists(record):
+                os.rename(backup, record)
+            raise
+        if stat.S_ISREG(os.lstat(backup).st_mode):
+            with contextlib.suppress(OSError):  # another user's file: left as it is
+                os.chmod(backup, 0o600)
+        return Report(reason, backup, tuple(engines), tuple(dropped))

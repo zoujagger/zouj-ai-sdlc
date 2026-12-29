@@ -483,7 +483,7 @@ def text(route): ...      # contract 13's line, plus the Codex/OpenCode or the p
   - Green: the module. `tests.test_projections` (`atomic_write` callers) and the baseline.
   - Covers: AC-3
 
-- [ ] **S8**: Prune entries whose directory is gone, and repair an unreadable record (contracts 10, 11)
+- [x] **S8**: Prune entries whose directory is gone, and repair an unreadable record (contracts 10, 11)
   - Files:
     - `lib/sdlc_engine/engine_record.py` (modify): `prune=True` in `update`, and `repair(home, add=None)`;
     - `lib/sdlc_engine/core/port.py` (modify): `RECORD_PROCEDURE` (`:24-28`) becomes contract 11's text;

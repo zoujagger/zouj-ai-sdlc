@@ -22,9 +22,9 @@ RECORD_REASON = (
     "engines to protect and fails closed."
 )
 RECORD_PROCEDURE = (
-    "tell the human; they fix or remove the record in their own terminal: a regular file they own, not group- or "
-    "world-writable, at most 64 KiB, the first line 'zouj-ai-sdlc-engines 1', then one absolute engine directory per "
-    "line."
+    "tell the human; they run sdlc repair in their own terminal (it backs the record up beside it and writes a "
+    "readable one), or fix or remove it by hand: a regular file they own, not group- or world-writable, at most 64 KiB, "
+    "the first line 'zouj-ai-sdlc-engines 1', then one absolute engine directory per line."
 )
 # 0053 contract 7: an engine or interpreter the agent can change judges nothing
 LOCATION_REASON = (

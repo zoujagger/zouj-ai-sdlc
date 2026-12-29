@@ -232,8 +232,8 @@ class Message(unittest.TestCase):
         self.assertEqual(d.message(), (
             "BLOCKED [G-FAIL-05] by guard-files: the engines record '~/.config/zouj-ai-sdlc/engines' can't be read "
             "(line 3: not a normal path), so the guard can't tell which engines to protect and fails closed.\n"
-            "Procedure: tell the human; they fix or remove the record in their own terminal: a regular file they own, "
-            "not group- or world-writable, at most 64 KiB, the first line 'zouj-ai-sdlc-engines 1', then one absolute "
+            "Procedure: tell the human; they run sdlc repair in their own terminal (it backs the record up beside it "
+            "and writes a readable one), or fix or remove it by hand: a regular file they own, not group- or world-writable, at most 64 KiB, the first line 'zouj-ai-sdlc-engines 1', then one absolute "
             "engine directory per line. (details: `sdlc why G-FAIL-05`)\n"))
         self.assertNotIn(home, d.message())
 
