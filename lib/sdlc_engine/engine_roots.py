@@ -110,28 +110,42 @@ def read_record(home):
             os.close(fd)
     except OSError as e:
         raise bad(e.strerror) from None
-    if size > MAX_BYTES:
-        raise bad("over 64 KiB")
     try:
-        text = b"".join(chunks).decode("utf-8")
+        out = parse_record(b"".join(chunks), home)
+    except ValueError as e:
+        raise bad(str(e)) from None
+    _memo[path] = (key, out)
+    return out
+
+
+def parse_record(data, home):
+    """The entries of a record's bytes, or ValueError(reason): the format alone (ADR 0011), not the file's kind, owner
+    or mode. The writer checks what it is about to write with it (engine_record.py, 0053)."""
+    if len(data) > MAX_BYTES:
+        raise ValueError("over 64 KiB")
+    try:
+        text = data.decode("utf-8")
     except UnicodeDecodeError:
-        raise bad("not UTF-8") from None
+        raise ValueError("not UTF-8") from None
     lines = text.split("\n")
     if lines[0] != HEADER:
-        raise bad(f"no '{HEADER}' header")
+        raise ValueError(f"no '{HEADER}' header")
     entries = []
     for n, line in enumerate(lines[1:], start=2):
-        if not line.strip(" \t") or line.startswith("#"):
+        if is_note(line):
             continue
         problem = _entry_problem(line, home)
         if problem:
-            raise bad(f"line {n}: {problem}")
+            raise ValueError(f"line {n}: {problem}")
         entries.append(line)
         if len(entries) > MAX_ENTRIES:
-            raise bad("over 256 entries")
-    out = tuple(entries)
-    _memo[path] = (key, out)
-    return out
+            raise ValueError("over 256 entries")
+    return tuple(entries)
+
+
+def is_note(line):
+    """A blank or comment line of the record."""
+    return not line.strip(" \t") or line.startswith("#")
 
 
 def _narrow(what, path):

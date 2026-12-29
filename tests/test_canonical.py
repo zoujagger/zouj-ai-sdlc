@@ -598,7 +598,8 @@ class Boundaries(unittest.TestCase):
         import sys
 
         code = ("import sys; from sdlc_engine.adapters import claude_code; from sdlc_engine import cli, guards; "
-                "bad = [m for m in ('sdlc_engine.canonical', 'sdlc_engine.projections') if m in sys.modules]; "
+                "bad = [m for m in ('sdlc_engine.canonical', 'sdlc_engine.projections', 'sdlc_engine.engine_record') "
+                "if m in sys.modules]; "
                 "assert not bad, bad")
         r = subprocess.run([sys.executable, "-I", "-c", f"import sys; sys.path.insert(0, {str(ROOT / 'lib')!r}); "
                             + code], capture_output=True, text=True)

@@ -82,13 +82,14 @@ def _version():
     return cli.plugin_version()
 
 
-def atomic_write(path, data, mode=None):
+def atomic_write(path, data, mode=None, prefix=".sdlc-tmp-", fsync_dir=False):
     """Replace path with data (bytes, or text written with newline="") atomically: a temporary file in the same
-    directory, fsync, then os.replace. The mode is kept (0o644 for a new file); a failure leaves path as it was."""
+    directory (named `prefix`…), fsync, then os.replace, then with `fsync_dir` an fsync of the directory. The mode is
+    kept (0o644 for a new file); a failure leaves path as it was."""
     path = Path(path)
     if mode is None:
         mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o644
-    fd, temporary = tempfile.mkstemp(prefix=".sdlc-tmp-", dir=str(path.parent))
+    fd, temporary = tempfile.mkstemp(prefix=prefix, dir=str(path.parent))
     try:
         if isinstance(data, str):
             stream = os.fdopen(fd, "w", encoding="utf-8", newline="")
@@ -106,6 +107,12 @@ def atomic_write(path, data, mode=None):
         except OSError:
             pass
         raise
+    if fsync_dir:
+        fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_CLOEXEC", 0))
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
 
 
 def _refuse(path, reason, procedure, name=None):

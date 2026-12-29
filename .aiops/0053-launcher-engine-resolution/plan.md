@@ -448,7 +448,7 @@ def text(route): ...      # contract 13's line, plus the Codex/OpenCode or the p
     `tests.test_conformance` and the baseline.
   - Covers: AC-4
 
-- [ ] **S7**: Write the engines record: add, keep, bounds, lock and atomic rename (contract 10)
+- [x] **S7**: Write the engines record: add, keep, bounds, lock and atomic rename (contract 10)
   - Files:
     - `lib/sdlc_engine/engine_record.py` (create, with the Write tool): `Engine`, `Change`, `RecordRefused`,
       `running()`, `update(home, add=None, prune=False)` (the prune argument is accepted and implemented in S8);
@@ -999,3 +999,4 @@ def text(route): ...      # contract 13's line, plus the Codex/OpenCode or the p
 | 2026-12-29 | S5 | The gate guard's block is built by `_location_refusal(cwd)`, which makes the check too, and the hooks' warning by `cli_hooks._location_warned` | one call at each of the two places; the agent's edits under `guards/` were not refused, and the fixtures were updated with the repo's recorder for the three named definitions only | this commit |
 | 2026-12-29 | S6 | The computed-name check is a quote-aware scan of the command as written (`_computed_declaration`), not the sketch's regular expression on the unquoted text | the sketch also refused `export CFLAGS="-O2 $CFLAGS"`, `ls /usr/local/bin $HOME` and `git grep export *.js`, in every repo | this commit |
 | 2026-12-29 | S6 | `env -i -S 'NAME=/x make'` is tested as G-ENV-02, and `env -S 'NAME=/x make'` as G-ENV-06 | `env -i` is already G-ENV-02's, which is checked first and must not change | this commit |
+| 2026-12-29 | S7 | `engine_roots.read_record`'s format checks move into `parse_record` (with `is_note`), and `atomic_write` also gains a `prefix` | the writer checks its output with the reader's own parser (contract 10), and the temporary file is named `.engines-*`; no decision changes | this commit |
