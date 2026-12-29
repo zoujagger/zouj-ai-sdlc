@@ -76,10 +76,13 @@ HOOKS_NOTE = (
 
 class Projections(dict):
     """The two ledgers merged by path. `problem` is (reason, procedure) when the local one can't be used, and every
-    writer refuses on it; `committed` holds the LOCAL_PATHS entries install-state still has."""
+    writer refuses on it; `committed` holds the LOCAL_PATHS entries install-state still has. `moving` is set by the
+    commands that take those out of git whole, with the ignore lines and the note (bind codex or opencode, repair,
+    upgrade): any other save leaves them in install-state (0053 review C-2)."""
 
     problem = None
     committed = None
+    moving = False
 
 
 def _read_local(root):
@@ -143,15 +146,18 @@ def refuse_local(st, command):
 
 
 def split_ledger(root, ledger):
-    """(install-state's entries, the local ledger's or None to leave that file alone). Only the human's command moves an
-    entry: under an agent's marker, or with a problem, each entry stays where it is recorded."""
+    """(install-state's entries, the local ledger's or None to leave that file alone). Only a human's command that is
+    `moving` them takes entries out of install-state: under an agent's marker, or with a problem, each stays as it is
+    recorded."""
     committed = {p: e for p, e in ledger.items() if p not in LOCAL_PATHS}
     mine = {p: e for p, e in ledger.items() if p in LOCAL_PATHS}
     local, problem = _read_local(root)
+    stay = getattr(ledger, "committed", None)
     if problem or local_problem(ledger) or approvals.running_under_agent():
-        stay = getattr(ledger, "committed", None)
         committed.update({p: e for p, e in mine.items() if p not in local} if stay is None else stay)
         return committed, None
+    if stay and not ledger.moving:
+        committed.update({p: mine.pop(p) for p in stay if p in mine})
     return committed, mine if mine != local else None
 
 
@@ -628,6 +634,8 @@ class EngineFiles:
         self.held = [p for p in human if p in LOCAL_PATHS]
         self.tracked = tracked_local(root) if harnesses and not agent else []
         self.moving = not agent and bool(getattr(ledger, "committed", None))
+        if self.moving:
+            ledger.moving = True
         writes = any(s.path in LOCAL_PATHS for s in specs) or bool(edited)
         recorded = () if agent and not (harnesses and (writes or self.held or unusable)) else (
             engine_record.recorded_engines(command, self.home))

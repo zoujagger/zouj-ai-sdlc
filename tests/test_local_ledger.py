@@ -56,10 +56,46 @@ class Case(RepoCase):
 
 
 class Ledger(Case):
+    def move(self):
+        """A save by a command that does the whole migration: bind codex or opencode, repair, upgrade."""
+        st = lifecycle.load(self.root)
+        st["projections"].moving = True
+        lifecycle.save(self.root, st)
+
+    def test_other_commands_leave_a_committed_binding(self):
+        """0053 review C-2: the entries leave install-state only with the ignore lines and the note."""
+        self.committed_binding()
+        before = {p: e for p, e in self.recorded(self.state).items() if p in lifecycle.LOCAL_PATHS}
+        self.assertEqual(sorted(before), [HOOKS, LAUNCHER])
+
+        def kept():
+            self.assertEqual({p: e for p, e in self.recorded(self.state).items() if p in lifecycle.LOCAL_PATHS}, before)
+            self.assertFalse(self.local.exists())
+
+        self.bind("claude")
+        kept()
+        self.bind("gemini")
+        kept()
+        self.assertEqual(projections.run_unbind(self.root, "gemini", print, print), 0)
+        kept()
+        (self.root / "Makefile").unlink(missing_ok=True)
+        self.assertEqual(self.cli("init")[0], 0)
+        kept()
+        self.assertEqual(projections.run_unbind(self.root, "codex", print, print), 0)  # its own entries do go
+        self.assertFalse(set(lifecycle.LOCAL_PATHS) & set(self.recorded(self.state)))
+        self.assertFalse(self.local.exists() and self.recorded(self.local))
+        self.assertFalse((self.root / LAUNCHER).exists())
+
+    def test_bind_moves_every_committed_entry(self):
+        self.committed_binding()
+        self.bind("opencode")
+        self.assertFalse(set(lifecycle.LOCAL_PATHS) & set(self.recorded(self.state)))
+        self.assertEqual(set(self.recorded(self.local)), set(lifecycle.LOCAL_PATHS))
+
     def test_split_on_save(self):
         self.committed_binding()
         before = self.recorded(self.state)
-        lifecycle.save(self.root, lifecycle.load(self.root))
+        self.move()
         self.assertEqual(sorted(self.recorded(self.local)), [HOOKS, LAUNCHER])
         self.assertEqual({**self.recorded(self.state), **self.recorded(self.local)}, before)
         self.assertIn("AGENTS.md", self.recorded(self.state))
@@ -144,10 +180,10 @@ class Ledger(Case):
         before = self.recorded(self.state)
         for marker in ("CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION", "OPENCODE"):
             with self.subTest(marker), mock.patch.dict(os.environ, {marker: "1"}):
-                lifecycle.save(self.root, lifecycle.load(self.root))
+                self.move()
                 self.assertEqual(self.recorded(self.state), before)
                 self.assertFalse(self.local.exists())
-        lifecycle.save(self.root, lifecycle.load(self.root))  # the human's: moved
+        self.move()  # the human's
         local = self.local.read_bytes()
         with mock.patch.dict(os.environ, {"CLAUDECODE": "1"}):  # and never moved back
             lifecycle.save(self.root, lifecycle.load(self.root))

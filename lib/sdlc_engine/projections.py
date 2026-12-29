@@ -2151,6 +2151,8 @@ def run_bind(root, harness, dry_run, out, err):
     actions = plan(root, specs, led.ledger)
     tracked = lifecycle.tracked_local(root) if local and not agent else []
     # a binding committed before 0053 moves whole: save() takes every machine-local entry out of install-state
+    if local and not agent and getattr(led.ledger, "committed", None):
+        led.ledger.moving = True
     ignore = [h for h, files in lifecycle.LOCAL_FILES.items() if h == harness or set(files) & set(tracked)]
     ignored = lifecycle.ignored_text(root, ignore) if local and not agent else (b"", b"")
     writes = [a for a in actions if a.op in ("create", "replace")]
