@@ -13,7 +13,7 @@ from ..core.port import LIST_PROCEDURE
 from ..machine import SCHEMAS, gate, glob_hit, globs, initialized, lock, phrase, project_root
 from .bounds import _block
 from .paths import GUARDED_RE, INTENT_TREE_RE, INTENT_DIR_RE, _rel
-from .commands import lock_procedure, _in_engine, _engine_refusal, _record_refusal
+from .commands import lock_procedure, _in_engine, _engine_refusal, _location_refusal, _record_refusal
 
 
 ARTIFACT_RE = re.compile(r"^\.aiops/(\d{4}-[a-z0-9-]+)/(intent|spec|plan|review)\.md$")
@@ -49,6 +49,9 @@ def check_edit(data):
         roots = engine_roots.roots(str(Path.home()))
     except errors.EngineRecordUnusable as e:
         return _record_refusal(e)
+    located = _location_refusal(cwd)
+    if located:  # an engine the agent can change judges nothing (0053 S5, contract 7)
+        return located
     hit = _in_engine(path, cwd, roots)
     if hit and hit[0] == "plugin":
         return _block(

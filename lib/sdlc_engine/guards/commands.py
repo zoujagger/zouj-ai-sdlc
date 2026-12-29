@@ -11,7 +11,7 @@ from pathlib import Path
 
 from .. import engine_roots, secret_scan
 from ..core import errors
-from ..core.port import RECORD_PROCEDURE, RECORD_REASON
+from ..core.port import LOCATION_PROCEDURE, RECORD_PROCEDURE, RECORD_REASON, location_reason
 from ..core.rules.files import ENGINE_TEXT
 from ..shell import tokenize
 from ..machine import PLUGIN_ROOT, glob_hit_ci, globs, phrase
@@ -914,6 +914,12 @@ ENGINE_NOUNS = {
 def _record_refusal(e):
     """The engines record can't be read (0052 spec contract 5), for the gate guard."""
     return _block("G-FAIL-05", RECORD_REASON.format(reason=e.reason), RECORD_PROCEDURE)
+
+
+def _location_refusal(cwd):
+    """The block for an engine or interpreter inside the session's project (0053 spec contract 7), or None."""
+    e = engine_roots.location_error(_session_root(cwd), str(Path.home()), os.environ)
+    return _block("G-FAIL-07", location_reason(e, "the call is blocked"), LOCATION_PROCEDURE) if e else None
 
 
 def _write_safety_problem(t, words, cwd, root, gates):

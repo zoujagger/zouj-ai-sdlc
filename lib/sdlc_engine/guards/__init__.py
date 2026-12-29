@@ -284,6 +284,7 @@ from .commands import (
     _shown_root,
     _engine_refusal,
     ENGINE_NOUNS,
+    _location_refusal,
     _record_refusal,
     _write_safety_problem,
     DELETERS,

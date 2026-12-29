@@ -360,5 +360,82 @@ class Adapters(InProject):
                 self.assertEqual(self.run_hook(*self.guard_calls()[name], env=dev), (0, "", ""))
 
 
+class GateGuard(InProject):
+    """S5: the plugin's `hooks/engine.sh`, run from the in-project copy: the gate guard blocks, the rest warn."""
+
+    WARNING = "zouj-ai-sdlc: warning: the engine these guards run ('~/p/lib') is inside this project ('~/p')"
+
+    def engine_sh(self, event, data, plugin=None, env=None):
+        plugin = plugin or self.proj
+        r = subprocess.run([str(plugin / "hooks" / "engine.sh"), event], input=json.dumps(data), text=True, timeout=60,
+                           capture_output=True, cwd=self.proj, env={**self.env, **(env or {})})  # fmt: skip
+        return r.returncode, r.stdout, r.stderr
+
+    def bash(self, command="ls"):
+        return {"hook_event_name": "PreToolUse", "cwd": str(self.proj), "tool_name": "Bash",
+                "tool_input": {"command": command}}  # fmt: skip
+
+    def test_pre_bash_and_pre_edit_blocked(self):
+        write = {"hook_event_name": "PreToolUse", "cwd": str(self.proj), "tool_name": "Write",
+                 "tool_input": {"file_path": "README.md", "content": "x\n"}}  # fmt: skip
+        want = ENGINE_TEXT.replace("by guard-files", "by zouj-ai-sdlc")
+        for event, data in (("pre-bash", self.bash()), ("pre-edit", write)):
+            with self.subTest(event):
+                self.assertEqual(self.engine_sh(event, data, plugin=ROOT), (0, "", ""))  # an engine outside
+                rc, out, err = self.engine_sh(event, data)
+                self.assertEqual((rc, out), (2, ""), err)
+                self.assertEqual(err.strip(), want.strip())
+        with self.subTest("a repo without .aiops/"):
+            git(self.proj, "rm", "-rq", "--cached", ".aiops")
+            shutil.rmtree(self.proj / ".aiops")
+            rc, _, err = self.engine_sh("pre-bash", self.bash())
+            self.assertEqual(rc, 2, err)
+            self.assertIn("BLOCKED [G-FAIL-07] by zouj-ai-sdlc:", err)
+
+    def test_make_dev_exception(self):
+        (self.proj / "pyproject.toml").write_text('[project]\nname = "zouj-ai-sdlc"\n')
+        self.assertEqual(self.engine_sh("pre-bash", self.bash())[0], 2)
+        self.assertEqual(self.engine_sh("pre-bash", self.bash(), env={"ZOUJ_SDLC_DEV": str(self.proj)}), (0, "", ""))
+
+    def test_codex_in_process_gate(self):
+        """The gate guard run in-process gets its session root from the adapter (`_SESSION_ROOT`), not the environment
+        or the payload's cwd."""
+        from sdlc_engine.adapters import codex
+
+        os.environ.pop("CLAUDE_PROJECT_DIR", None)
+        os.environ["HOME"] = str(self.temp_home)
+        data = {**self.bash(), "cwd": str(self.root)}
+        with mock.patch.object(engine_roots, "engine_dir", lambda: str(self.proj / "lib")):
+            status, message = codex._gate("pre-bash", data, str(self.proj))
+            self.assertEqual(status, 2, message)
+            self.assertIn("BLOCKED [G-FAIL-07] by zouj-ai-sdlc:", message)
+            self.assertEqual(codex._gate("pre-bash", data, str(self.root)), (0, ""))
+
+    def test_prompt_never_approves(self):
+        data = {"hook_event_name": "UserPromptSubmit", "prompt": "Plan Approved 0001", "cwd": str(self.proj)}
+        rc, out, err = self.engine_sh("prompt", data)
+        self.assertEqual((rc, err), (0, ""))
+        self.assertTrue(json.loads(out)["systemMessage"].startswith(self.WARNING), out)
+        self.assertNothingDone()
+        rc, out, _ = self.engine_sh("prompt", data, plugin=ROOT)
+        self.assertEqual(rc, 0)
+        self.assertIn("gate OPENED", out)
+
+    def test_session_start_and_post_edit_warn(self):
+        cwd = str(self.proj)
+        rc, out, err = self.engine_sh("session-start", {"hook_event_name": "SessionStart", "cwd": cwd})
+        self.assertEqual((rc, err), (0, ""))
+        self.assertEqual(list(json.loads(out)), ["systemMessage"])
+        self.assertTrue(json.loads(out)["systemMessage"].startswith(self.WARNING), out)
+        plan = self.proj / ".aiops/0001-csv-export/plan.md"
+        plan.write_text("not a plan\n")  # an engine outside answers G-ART-09
+        data = {"hook_event_name": "PostToolUse", "cwd": cwd, "tool_name": "Write", "tool_input": {"file_path": str(plan)}}
+        self.assertIn("G-ART-09", self.engine_sh("post-edit", data, plugin=ROOT)[2])
+        rc, out, err = self.engine_sh("post-edit", data)
+        self.assertEqual((rc, out), (0, ""))
+        self.assertTrue(err.startswith(self.WARNING), err)
+        self.assertEqual(len(err.splitlines()), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

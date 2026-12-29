@@ -390,7 +390,7 @@ def text(route): ...      # contract 13's line, plus the Codex/OpenCode or the p
     the Deviation log.
   - Covers: AC-2
 
-- [ ] **S5**: Block the gate guard's calls and warn on the plugin's non-guard events on an in-project engine **[human may apply: `guards/`]**
+- [x] **S5**: Block the gate guard's calls and warn on the plugin's non-guard events on an in-project engine **[human may apply: `guards/`]**
   - Files:
     - `lib/sdlc_engine/guards/bash.py` (modify): `_check_bash_bounded` (`:169-177`), after the roots, calls
       `engine_roots.location_problem(engine_roots.engine_dir(), _session_root(cwd), home, os.environ)` and answers
@@ -996,3 +996,4 @@ def text(route): ...      # contract 13's line, plus the Codex/OpenCode or the p
 | 2026-12-29 | S2 | While writing the tests, one shell command added the test file's engine imports with the module name split in two, so G-GATE-07 did not match it | an agent mistake: such text goes through Edit or Write, as the plan's constraints say; the lines are ordinary test imports | this commit |
 | 2026-12-29 | S4 | Three existing tests change: `test_assets.ProtectionIdentity.test_checkout_route` and `test_engine_protection.SessionRoot.test_codex_session_root_from_payload` set `ZOUJ_SDLC_DEV` (with a `pyproject.toml` in their checkout), and `test_codex_round1.EngineFiles` expects G-FAIL-07 for an engine in the project's `vendor/` | the first two run a checkout as its own project, which is `make dev`; the third pinned what contract 7 now refuses | this commit |
 | 2026-12-29 | S4 | The error is built by `engine_roots.location_error`, and the warning line by `port.location_warning`, whose reason ends `so this hook does nothing` | one builder for the adapters and the gate guard (S5); a hook that warns blocks no call | this commit |
+| 2026-12-29 | S5 | The gate guard's block is built by `_location_refusal(cwd)`, which makes the check too, and the hooks' warning by `cli_hooks._location_warned` | one call at each of the two places; the agent's edits under `guards/` were not refused, and the fixtures were updated with the repo's recorder for the three named definitions only | this commit |

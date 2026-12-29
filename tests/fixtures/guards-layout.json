@@ -286,5 +286,6 @@
  "simulate": "edit",
  "write_targets": "commands",
  "_SESSION_ROOT": "bounds",
- "_no_project": "paths"
+ "_no_project": "paths",
+ "_location_refusal": "commands"
 }

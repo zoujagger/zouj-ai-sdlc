@@ -233,6 +233,7 @@
   "_judge_targets",
   "_listed_commits",
   "_ln_symbolic",
+  "_location_refusal",
   "_long_is",
   "_long_opts",
   "_main_commits",
@@ -469,7 +470,7 @@
    "names": [
     "check_edit"
    ],
-   "sha256": "059485dc2c7adbc58b2fe3f3328fa39f93dca57ac9dff233368fd8873eebec7f",
+   "sha256": "935a532640e3d1effaf28567be4f0535df2bca802929f0625fbb2c988f1c0915",
    "uses": [
     "ARTIFACT_RE",
     "GUARDED_RE",
@@ -480,6 +481,7 @@
     "_block",
     "_engine_refusal",
     "_in_engine",
+    "_location_refusal",
     "_record_refusal",
     "_rel",
     "check_artifact",
@@ -1444,7 +1446,7 @@
    "names": [
     "_check_bash_bounded"
    ],
-   "sha256": "cc1732e3ebe801dc3ea083799c79e1530b7f0ec382f8774d8c5b91ea9d4e12b3",
+   "sha256": "d2399c2854d80dedbc5cefe2b060b59182403ea2bc9ae4970032aaff5df1b0fa",
    "uses": [
     "LIST_PROCEDURE",
     "MAX_COMMAND_BYTES",
@@ -1455,6 +1457,7 @@
     "_SUBSTITUTED",
     "_block",
     "_check_bash",
+    "_location_refusal",
     "_record_refusal",
     "_short",
     "engine_roots",
@@ -2503,6 +2506,21 @@
     "RECORD_PROCEDURE",
     "RECORD_REASON",
     "_block"
+   ]
+  },
+  {
+   "names": [
+    "_location_refusal"
+   ],
+   "sha256": "b1b4b743dfa7eeda3ffb3e6a9339ebf704c5804e098c5476da7e2db47a3b21bc",
+   "uses": [
+    "LOCATION_PROCEDURE",
+    "Path",
+    "_block",
+    "_session_root",
+    "engine_roots",
+    "location_reason",
+    "os"
    ]
   },
   {

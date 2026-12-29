@@ -109,6 +109,7 @@ from .commands import (
     _incoming_archive,
     SAFE_READ_COMMANDS,
     _write_safety_problem,
+    _location_refusal,
     _record_refusal,
     delete_targets,
     _find_exec_commands,
@@ -177,7 +178,10 @@ def _check_bash_bounded(data):
         roots = engine_roots.roots(str(Path.home()))
     except errors.EngineRecordUnusable as e:
         return _record_refusal(e)
-    token = _DEADLINE.set(secret_scan._now() + secret_scan.SCAN_SECONDS)  # pre-bash's own 5 s (0025 R-1)
+    located = _location_refusal(data.get("cwd") or ".")
+    if located:  # an engine the agent can change judges nothing (0053 S5, contract 7)
+        return located
+    token =_DEADLINE.set(secret_scan._now() + secret_scan.SCAN_SECONDS)  # pre-bash's own 5 s (0025 R-1)
     dirs_token = _PATH_DIRS.set({})
     subst_token = _SUBSTITUTED.set([0])
     roots_token = _ENGINE_ROOTS.set(roots)

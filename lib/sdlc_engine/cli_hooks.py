@@ -208,9 +208,30 @@ def dispatch(event, actor="claude-code", start=None):
     return status
 
 
+def _location_warned(event, data):
+    """Whether the engine or its interpreter is inside the session's project (0053 contract 7): the event then prints
+    the warning and does nothing, so no approval is made by an engine the agent can change. The guards block instead
+    (`guards/`)."""
+    from . import engine_roots
+    from .core import port
+    from .guards.paths import _session_root
+
+    err = engine_roots.location_error(_session_root(data.get("cwd") or "."), str(Path.home()), os.environ)
+    if err is None:
+        return False
+    warning = port.location_warning(err)
+    if event == "post-edit":
+        cli.out(warning.rstrip("\n"), sys.stderr)
+    else:  # shown to the human
+        cli.out(json.dumps({"systemMessage": warning.rstrip("\n")}))
+    return True
+
+
 def _dispatch(event, data):
     backstop = _arm_backstop(cli.guards.WATCHDOG_SECONDS + 2) if event == "pre-bash" else None
     try:
+        if event not in ("pre-edit", "pre-bash") and _location_warned(event, data):
+            return 0
         return HOOKS[event](data)
     except Exception as exc:  # noqa: BLE001: a guard that crashes must not silently allow
         if event in ("pre-edit", "pre-bash"):
