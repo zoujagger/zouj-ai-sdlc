@@ -636,26 +636,15 @@ class EngineFiles:
     15), decided before it writes anything. Raises engine_record.Refused or ProjectionRefused, with nothing written."""
 
     def __init__(self, root, st, command, opts, agent, specs, human):
-        from . import engine_record, projections
+        from . import engine_record
 
         self.root, self.command, self.agent = root, command, agent
         self.home = os.environ.get("HOME", "")
         self.engine = engine_record.running()
         self.args = [command] + (["--force"] if opts["--force"] else [])
         ledger = st["projections"]
-        harnesses, unusable = set(), False
-        for path, entry in ledger.items():
-            try:
-                projections.validate_entry(root, path, entry)
-            except projections.ProjectionRefused:
-                continue
-            harnesses.update(h for h in entry["owners"] if h in LOCAL_FILES)
-        for harness in harnesses:
-            try:
-                projections.desired(harness)
-            except projections.ProjectionRefused:  # an engine no launcher can name: contract 5 says which part
-                unusable = True
-        rows = [(p, h, s) for p, _k, h, s in classify_projections(root, st) if p in LOCAL_PATHS]
+        harnesses, unusable = self._harnesses(ledger)
+        rows =[(p, h, s) for p, _k, h, s in classify_projections(root, st) if p in LOCAL_PATHS]
         edited = [(p, h) for p, h, s in rows if s == "modified"]
         self.held = [p for p in human if p in LOCAL_PATHS]
         self.tracked = tracked_local(root) if harnesses and not agent else []
@@ -663,32 +652,67 @@ class EngineFiles:
         if self.moving:
             ledger.moving = True
         writes = any(s.path in LOCAL_PATHS for s in specs) or bool(edited)
-        recorded = () if agent and not (harnesses and (writes or self.held or unusable)) else (
-            engine_record.recorded_engines(command, self.home))
+        # The human's command always reads the record; the agent's only when it concerns a bound harness's files.
+        concerned = writes or self.held or unusable
+        recorded = ()
+        if not agent or harnesses and concerned:
+            recorded = engine_record.recorded_engines(command, self.home)
         bound = not agent and any(s == "current" for _p, _h, s in rows)
         self.add = writes or bound and self.engine.lib not in recorded
         if self.add or self.held or unusable:
             engine_record.check(command, root, self.home, opts, self.args)
-        want = {(s.path, s.harness): s for s in _desired_projections(root, ledger)}
-        self.forced = []
-        for path, harness in edited:
-            spec = want.get((path, harness))
-            projections.validate_entry(root, path, ledger[path])  # a tampered entry is refused as such
-            if spec is not None:
-                self.forced.append(projections.overwrite_action(root, spec, ledger))
+        self.forced = self._overwrites(ledger, edited)
         if self.forced and not opts["--force"]:
-            again = engine_record.engine_command(command, "--force", engine=self.engine)
-            lines = []
-            for a in self.forced:
-                show_diff(a.spec.path, a.old, a.new)
-                lines.append(
-                    f"{a.spec.path} was edited by hand since the engine wrote it, so {command} wrote nothing. To "
-                    f"replace it with the version above, run in your own terminal: {again}"
-                )
-            raise engine_record.Refused("\n".join(lines))
-        written = {s.path for s in specs} | {a.spec.path for a in self.forced} | set(self.tracked)
+            self._refuse_edited()
+        written ={s.path for s in specs} | {a.spec.path for a in self.forced} | set(self.tracked)
         self.ignore = [h for h, files in LOCAL_FILES.items() if not agent and set(files) & written]
         ignored_text(root, self.ignore)  # a link is refused now, not after the files
+
+    def _harnesses(self, ledger):
+        """(the harnesses with machine-local files that the ledger's valid entries name, whether the running engine is
+        one that no launcher can name: contract 5 then says which part)."""
+        from . import projections
+
+        harnesses, unusable = set(), False
+        for path, entry in ledger.items():
+            try:
+                projections.validate_entry(self.root, path, entry)
+            except projections.ProjectionRefused:
+                continue
+            harnesses.update(h for h in entry["owners"] if h in LOCAL_FILES)
+        for harness in harnesses:
+            try:
+                projections.desired(harness)
+            except projections.ProjectionRefused:
+                unusable = True
+        return harnesses, unusable
+
+    def _overwrites(self, ledger, edited):
+        """The overwrite of each hand-edited file; a tampered entry is refused as such."""
+        from . import projections
+
+        want = {(s.path, s.harness): s for s in _desired_projections(self.root, ledger)}
+        forced = []
+        for path, harness in edited:
+            projections.validate_entry(self.root, path, ledger[path])
+            spec = want.get((path, harness))
+            if spec is not None:
+                forced.append(projections.overwrite_action(self.root, spec, ledger))
+        return forced
+
+    def _refuse_edited(self):
+        """Without --force: each hand-edited file's difference, and the command that replaces it."""
+        from . import engine_record
+
+        again = engine_record.engine_command(self.command, "--force", engine=self.engine)
+        lines = []
+        for a in self.forced:
+            show_diff(a.spec.path, a.old, a.new)
+            lines.append(
+                f"{a.spec.path} was edited by hand since the engine wrote it, so {self.command} wrote nothing. To "
+                f"replace it with the version above, run in your own terminal: {again}"
+            )
+        raise engine_record.Refused("\n".join(lines))
 
     @property
     def work(self):
