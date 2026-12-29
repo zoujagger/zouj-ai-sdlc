@@ -179,6 +179,17 @@ Run it in your own terminal for the human-only commands (they are refused inside
 
 def cmd_status(root, args):
     _need_init(root)
+    status = _status(root, args)
+    if "--json" not in args:  # a harness bound here with no launcher runs no guard, and says nothing (0053 flag 4)
+        from . import lifecycle
+
+        for ok, msg, _fix in lifecycle.launcher_rows(root):
+            if ok is False:
+                out(f"! {msg}")
+    return status
+
+
+def _status(root, args):
     as_json = "--json" in args
     ids = [a for a in args if not a.startswith("--")]
     if ids or active_dir(root):

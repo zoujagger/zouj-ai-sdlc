@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -15,7 +16,7 @@ import unittest
 import uuid
 from unittest import mock
 
-from helpers import ROOT, PlacedEngine, RepoCase, render_launcher
+from helpers import INTENT, ROOT, PlacedEngine, RepoCase, render_launcher
 
 HOOKS = ROOT / "lib" / "sdlc_engine" / "resources" / "hooks"
 FIXTURES = ROOT / "tests" / "fixtures" / "launchers"
@@ -207,8 +208,6 @@ class Routes(Case):
         self.warned(r)
         self.assertEqual(r.stdout, plain.stdout)  # text for the agent: no JSON is mixed into it
         self.assertTrue(plain.stdout)
-        from helpers import INTENT
-
         self.write("intent", INTENT)
         r = self.call("gate", "prompt", session="s2", prompt="Intent Approved 0001")
         self.warned(r)
@@ -307,6 +306,16 @@ class Doctor(PlacedEngine, Case):
                 r = self.run_sdlc("doctor")
                 self.assertIn(f"✗ {row}missing on this machine: run sdlc repair", r.stdout)
                 self.assertEqual(r.returncode, 1)
+            shutil.rmtree(self.root / ".aiops/state")  # a fresh clone holds neither the files nor their ledger
+            missing = "missing on this machine: run sdlc repair"
+            for command in ("doctor", "status"):
+                out = self.run_sdlc(command).stdout
+                for harness in ("codex", "opencode"):
+                    self.assertIn(f"{harness} launcher .{harness}/sdlc-hook.sh: {missing}", out)
+            self.write("intent", INTENT)
+            self.assertEqual(self.run_sdlc("status", "0001").stdout.count(missing), 2)
+            self.assertNotIn(missing, self.run_sdlc("status", "--json").stdout)
+            (self.root / ".aiops/state").mkdir(exist_ok=True)
             (self.root / ".aiops/state/local-projections.json").write_text("{")
             self.assertIn("✗ .aiops/state/local-projections.json: it can't be read as JSON", self.run_sdlc("doctor").stdout)
 
