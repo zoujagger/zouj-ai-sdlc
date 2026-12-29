@@ -534,6 +534,158 @@ class Location(RecordCase):
         self.assertTrue(engine_record.location_problems(copy, "/nonexistent-repo", home))
 
 
+class Placement(RecordCase):
+    """S10: which engines are recorded without asking (contract 6)."""
+
+    def setUp(self):
+        super().setUp()
+        p = mock.patch.object(engine_record, "_account_home", lambda: self.home)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def place(self, lib, recorded=()):
+        return engine_record.placement(engine_record.Engine("/usr/bin/python3", str(lib), "1.2.3"), self.home, recorded)
+
+    def test_static(self):
+        site = "lib/python3.12/site-packages"
+        for lib in (f"{self.home}/.local/share/uv/tools/zouj-ai-sdlc/{site}", f"{self.home}/.pyenv/versions/3.12.1/{site}",
+                    f"{self.home}/.local/share/pipx/venvs/zouj-ai-sdlc/{site}", f"{self.home}/.linuxbrew/{site}",
+                    f"/opt/homebrew/{site}", f"/usr/local/Cellar/zouj/1.0/libexec/{site}",
+                    f"/home/linuxbrew/.linuxbrew/{site}"):  # fmt: skip
+            with self.subTest(lib=lib):
+                self.assertEqual(self.place(lib), "static")
+
+    def test_not_static(self):
+        h = self.home
+        for lib in (f"{h}/.local/lib/python3.12/site-packages", f"{h}/evil/.local/share/uv/x", f"{h}/.local/share/uv",
+                    f"{h}/.local/share/uvx/lib", "/opt/homebrew2/lib", str(ROOT / "lib")):  # fmt: skip
+            with self.subTest(lib=lib):
+                self.assertEqual(self.place(lib), "unplaced")
+        out = self.temp_home / ".local/share/uv"
+        out.parent.mkdir(parents=True)
+        out.symlink_to(self.engine("elsewhere"))  # a link out of the toolchain directory
+        self.assertEqual(self.place(out / "tools"), "unplaced")
+        with mock.patch.object(engine_record, "_account_home", lambda: "/home/someone-else"):
+            self.assertEqual(self.place(f"{h}/.pyenv/versions/3/lib"), "unplaced")
+            self.assertEqual(self.place("/opt/homebrew/lib"), "static")
+
+    def test_system_site(self):
+        site = "/usr/lib/python3/dist-packages"
+        modes = {}
+
+        def fake(path, *a, **kw):
+            mode, uid = modes.get(str(path), (0o755, 0))
+            return os.stat_result([stat.S_IFDIR | mode, 1, 1, 1, uid, 0, 0, 0, 0, 0])
+
+        with mock.patch("sysconfig.get_paths", lambda: {"purelib": site, "platlib": site}), \
+                mock.patch.object(sys, "base_prefix", "/usr"), mock.patch.object(os, "stat", fake):  # fmt: skip
+            self.assertEqual(self.place(site), "static")
+            self.assertEqual(self.place("/usr/lib/other"), "unplaced")
+            for bad in ((0o775, 0), (0o757, 0), (0o755, 1000)):
+                with self.subTest(bad=bad):
+                    modes["/usr/lib"] = bad
+                    self.assertEqual(self.place(site), "unplaced")
+            modes.clear()
+            with mock.patch.object(sys, "base_prefix", "/opt/python"):
+                self.assertEqual(self.place(site), "unplaced")
+
+    def test_recorded(self):
+        e = self.engine()
+        self.assertEqual(self.place(e), "unplaced")
+        self.assertEqual(self.place(e, recorded=("/x", e)), "recorded")
+
+
+class Confirm(RecordCase):
+    """S10: an unplaced engine is recorded only by `record` typed in a terminal."""
+
+    def setUp(self):
+        super().setUp()
+        self.engine_ = engine_record.Engine(f"{self.home}/my venv/bin/python", f"{self.home}/my venv/lib", "1.2.3")
+        self.asked = []
+
+    def confirm(self, answer="record", tty=True, **flags):
+        def ask(prompt):
+            self.asked.append(prompt)
+            if isinstance(answer, BaseException):
+                raise answer
+            return answer
+
+        opts = {"--dry-run": False, "--yes": False, **{f"--{k.replace('_', '-')}": v for k, v in flags.items()}}
+        with mock.patch("sdlc_engine.setup._is_tty", lambda: tty):
+            return engine_record.confirm_record(self.engine_, self.home, opts, ask=ask)
+
+    def test_record_typed(self):
+        self.assertIs(self.confirm(), True)
+        self.assertEqual(self.asked, [
+            "This engine is not in a toolchain directory and not recorded on this machine: ~/my venv/lib (version 1.2.3, "
+            "run by ~/my venv/bin/python). Type record to record it in ~/.config/zouj-ai-sdlc/engines and bind it: "
+        ])  # fmt: skip
+
+    def test_refusals(self):
+        for answer in ("yes", "", "y", "Record", "record it", EOFError(), KeyboardInterrupt()):
+            with self.subTest(answer=answer):
+                self.assertIs(self.confirm(answer), False)
+        self.asked.clear()
+        for kw in ({"yes": True}, {"dry_run": True}, {"tty": False}):
+            with self.subTest(**kw):
+                self.assertIs(self.confirm(**kw), False)
+        self.assertEqual(self.asked, [])  # never asked
+
+    def test_refusal_text(self):
+        text = engine_record.placement_refusal(self.engine_, self.home, "bind", "codex")
+        self.assertEqual(
+            text,
+            "sdlc bind codex refused [G-FAIL-07]: '~/my venv/lib' is not in a toolchain directory (uv, pipx, pyenv, "
+            "Homebrew or a system site directory) and not recorded on this machine, and recording an engine is the "
+            "human's step in their own terminal.\n"
+            "Procedure: if you installed this engine, run in your own terminal: "
+            f"'{self.home}/my venv/bin/python' -I -m sdlc_engine.cli bind codex, and type record when asked.",
+        )
+
+    def test_agent_text(self):
+        self.assertEqual(
+            engine_record.held_message(self.engine_, self.home, "repair"),
+            "Not written (the engines record and the machine-local hook files are the human's). Check that this is an "
+            "engine you installed: ~/my venv/lib, version 1.2.3, run by ~/my venv/bin/python. Then the human runs, in "
+            f"their own terminal:\n  '{self.home}/my venv/bin/python' -I -m sdlc_engine.cli repair",
+        )
+
+
+class Command(RecordCase):
+    """S10: the exact command the human runs names the running engine (contract 9)."""
+
+    def test_forms(self):
+        def command(lib, *args, py="/usr/bin/python3"):
+            return engine_record.engine_command(*args, engine=engine_record.Engine(py, str(lib), "1.2.3"))
+
+        lib = self.engine("co")
+        self.assertEqual(command(lib, "repair", "--force"), "/usr/bin/python3 -I -m sdlc_engine.cli repair --force")
+        entry = self.temp_home / "opt/co/bin/sdlc"
+        entry.parent.mkdir()
+        entry.write_text("")
+        self.assertEqual(command(lib, "bind", "codex"), f"/usr/bin/python3 -I {entry} bind codex")
+        spaced = self.engine("my co")
+        entry = self.temp_home / "opt/my co/bin/sdlc"
+        entry.parent.mkdir()
+        entry.write_text("")
+        self.assertEqual(command(spaced, "bind", "codex", py="/a b/python"), f"'/a b/python' -I '{entry}' bind codex")
+        entry.unlink()
+        entry.mkdir()  # not a regular file
+        self.assertEqual(command(spaced, "repair"), "/usr/bin/python3 -I -m sdlc_engine.cli repair")
+
+    def test_default_is_the_running_engine(self):
+        running = engine_record.running()
+        self.assertEqual((running.py, running.lib), (sys.executable, str(ROOT / "lib")))
+        self.assertTrue(engine_record.VERSION_RE.fullmatch(running.version), running.version)
+        self.assertEqual(engine_record.engine_command("repair"), f"{sys.executable} -I {ROOT / 'bin' / 'sdlc'} repair")
+
+    def test_module_entry_runs(self):
+        code = ("import runpy, sys; sys.path.insert(0, sys.argv.pop(1)); sys.argv[0] = 'sdlc'; "
+                "runpy.run_module('sdlc_engine.cli', run_name='__main__')")  # fmt: skip
+        r = subprocess.run([sys.executable, "-I", "-c", code, str(ROOT / "lib"), "--version"], capture_output=True, text=True)
+        self.assertEqual((r.returncode, r.stdout), (0, f"zouj-ai-sdlc {engine_record.running().version}\n"), r.stderr)
+
+
 class Message(unittest.TestCase):
     def test_g_fail_05_names_repair(self):
         from sdlc_engine.core import errors, port

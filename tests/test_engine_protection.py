@@ -816,6 +816,11 @@ TOOLCHAIN_ADDED = (
     ("*/.local/share/uv/*", "uv tools and uv-managed Pythons (an engine and its interpreter)"),
     ("*/.pyenv/versions/*", "pyenv Pythons (an engine's interpreter)"),
     ("*/.local/share/pipx/*", "pipx virtualenvs (an engine and its interpreter)"),
+    # 0053 S10: an engine under a Homebrew prefix is recorded without asking, so the agent's writes there are refused
+    ("/opt/homebrew/*", "Homebrew prefix (an engine and its interpreter)"),
+    ("/usr/local/Cellar/*", "Homebrew prefix (an engine and its interpreter)"),
+    ("/home/linuxbrew/.linuxbrew/*", "Homebrew prefix (an engine and its interpreter)"),
+    ("*/.linuxbrew/*", "Homebrew prefix (an engine and its interpreter)"),
 )
 # every glob the list held before S8 (0051's file); none may go
 TOOLCHAIN_BEFORE = (
@@ -894,6 +899,24 @@ class Toolchain(RepoCase):
                 msg, _ = guards._write_safety_problem(str(target), ["echo", "x"], str(self.root), self.root, False)
                 self.assertIsNotNone(msg)
                 self.assertIn("BLOCKED [G-TOOL-04]", msg)
+
+    def test_homebrew_listed(self):
+        """0053 S10 (contract 6, flag 3)."""
+        from sdlc_engine import guards
+
+        for target in ("/opt/homebrew/lib/x.py", "/usr/local/Cellar/python/3/x.py", "/home/linuxbrew/.linuxbrew/lib/x.py",
+                       self.home / ".linuxbrew" / "lib" / "x.py"):  # fmt: skip
+            with self.subTest(target=str(target)):
+                rc, err = self.run_files(target, self.root)
+                self.assertEqual(rc, 2, err)
+                msg = guards.check_bash({"tool_input": {"command": f"echo x > {target}"}, "cwd": str(self.root)}) or ""
+                if str(target).startswith(sys.base_prefix + "/"):  # /usr/local under a system Python: refused earlier
+                    self.assertRegex(err, r"BLOCKED \[G-TOOL-0[14]\] by guard-files:")
+                    self.assertRegex(msg, r"BLOCKED \[G-TOOL-0[24]\] by zouj-ai-sdlc:")
+                    continue
+                self.assertIn("BLOCKED [G-TOOL-04] by guard-files:", err)
+                self.assertIn("(Homebrew prefix (an engine and its interpreter)).", err)
+                self.assertIn("BLOCKED [G-TOOL-04] by zouj-ai-sdlc:", msg)
 
     def test_list_lines(self):
         entries = [ln.split(" ", 1) for ln in TOOLCHAIN_LIST.read_text().splitlines() if ln and not ln.startswith("#")]

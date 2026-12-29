@@ -599,8 +599,8 @@ class Ownership(unittest.TestCase):
     # that edits a list on purpose updates its hash here, in the same reviewed change: a tripwire, not a freeze.
     LIST_SHA256 = {
         "protected-paths": "a9362ba74196ccbed7cd37b3b57999ea543ce54f1b9e21c401c9e9170b73fac4",
-        # 0052 S8: the engines record, uv, pyenv and pipx (ADR 0010 Contract 1)
-        "toolchain-paths": "779b310bf536306d32dadcce4bf2355244896a2ac67cd56379a0977be740a711",
+        # 0052 S8: the engines record, uv, pyenv and pipx (ADR 0010 Contract 1); 0053 S10: Homebrew
+        "toolchain-paths": "aa8b94a320c8192b24fac1cd29f6cd31fe782b08fb60539602d1de3bd77a0f31",
     }
 
     def test_protection_lists_unchanged(self):

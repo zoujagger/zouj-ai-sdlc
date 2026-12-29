@@ -9,6 +9,7 @@ import contextlib
 import errno
 import os
 import re
+import shlex
 import stat
 import sys
 import tempfile
@@ -167,6 +168,99 @@ def location_refusal(command, problem, home):
     return (
         f"sdlc {command} refused [G-FAIL-07]: {WHAT[what]} '{shown(path, home)}' is {reason}.\n"
         f"Procedure: {INSTALL}, then run sdlc {command} from it in your own terminal. (details: sdlc why G-FAIL-07)"
+    )
+
+
+# ---------------------------------------------------------------- which engine is recorded (contracts 6, 9)
+
+HOMEBREW = ("/opt/homebrew", "/usr/local/Cellar", "/home/linuxbrew/.linuxbrew")
+HOME_TOOLCHAINS = (".local/share/uv", ".pyenv/versions", ".local/share/pipx", ".linuxbrew")
+
+
+def _account_home():
+    """The home directory in the account record, which `$HOME` can't change. Read through the module, as above."""
+    import pwd
+
+    try:
+        return pwd.getpwuid(os.geteuid()).pw_dir
+    except KeyError:
+        return ""
+
+
+def _system_site(lib):
+    """Whether `lib` is the site directory of a system Python that only root can write, up to `/`."""
+    import sysconfig
+
+    if sys.base_prefix not in ("/usr", "/usr/local"):
+        return False
+    paths = sysconfig.get_paths()
+    if lib not in {os.path.realpath(paths[k]) for k in ("purelib", "platlib") if paths.get(k)}:
+        return False
+    try:
+        return all(st.st_uid == 0 and not st.st_mode & 0o022 for st in map(os.stat, _ancestors(lib)))
+    except OSError:
+        return False
+
+
+def placement(engine, home, recorded):
+    """"static" (a directory the agent's parsed writes are refused in), "recorded" (in `recorded`, the record's entries
+    as read before the command) or "unplaced", judged on the engine directory as resolved."""
+    lib = os.path.realpath(engine.lib)
+    roots = list(HOMEBREW)
+    account = _account_home()
+    if os.path.isabs(account) and os.path.normpath(account) == os.path.normpath(home):
+        roots += [os.path.join(os.path.realpath(home), d) for d in HOME_TOOLCHAINS]
+    if any(lib != r and engine_roots._inside(lib, r) for r in roots) or _system_site(lib):
+        return "static"
+    return "recorded" if engine.lib in recorded else "unplaced"
+
+
+def confirm_record(engine, home, opts, ask=None):
+    """True only when the human types `record` on the command's terminal; `--yes` and `--dry-run` never ask."""
+    from . import setup
+
+    if opts.get("--yes") or opts.get("--dry-run") or not setup._is_tty():
+        return False
+    try:
+        answer = (ask or input)(
+            "This engine is not in a toolchain directory and not recorded on this machine: "
+            f"{shown(engine.lib, home)} (version {engine.version}, run by {shown(engine.py, home)}). Type record to "
+            f"record it in {RECORD} and bind it: "
+        )
+    except (EOFError, KeyboardInterrupt):
+        return False
+    return answer.strip() == "record"
+
+
+def engine_command(*args, engine=None):
+    """The exact command the human runs in their own terminal: this engine's, not the plugin's (contract 9)."""
+    engine = engine or running()
+    entry = os.path.join(os.path.dirname(engine.lib), "bin", "sdlc")
+    try:
+        checkout = stat.S_ISREG(os.lstat(entry).st_mode)
+    except OSError:
+        checkout = False
+    run = [entry] if checkout else ["-m", "sdlc_engine.cli"]
+    return " ".join(shlex.quote(a) for a in (engine.py, "-I", *run, *args))
+
+
+def placement_refusal(engine, home, *args):
+    """The message of `sdlc <args>` for an unplaced engine nobody confirmed."""
+    return (
+        f"sdlc {' '.join(args)} refused [G-FAIL-07]: '{shown(engine.lib, home)}' is not in a toolchain directory (uv, "
+        "pipx, pyenv, Homebrew or a system site directory) and not recorded on this machine, and recording an engine is "
+        "the human's step in their own terminal.\n"
+        "Procedure: if you installed this engine, run in your own terminal: "
+        f"{engine_command(*args, engine=engine)}, and type record when asked."
+    )
+
+
+def held_message(engine, home, *args):
+    """What `sdlc <args>` says under an agent's marker, where it writes no engine-bearing file and no record."""
+    return (
+        "Not written (the engines record and the machine-local hook files are the human's). Check that this is an "
+        f"engine you installed: {shown(engine.lib, home)}, version {engine.version}, run by {shown(engine.py, home)}. "
+        f"Then the human runs, in their own terminal:\n  {engine_command(*args, engine=engine)}"
     )
 
 

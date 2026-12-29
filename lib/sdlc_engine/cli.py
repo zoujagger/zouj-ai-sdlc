@@ -1150,3 +1150,7 @@ def main(argv=None):
     except ListUnusable as exc:  # a shipped list machine.globs can't use (0052 contract 7): stop, writing nothing
         out(f"sdlc: {exc}. Procedure: reinstall or repair the engine.", sys.stderr)
         return 1
+
+
+if __name__ == "__main__":  # `python -I -m` with this module: an installed engine (0053 contract 9)
+    sys.exit(main())

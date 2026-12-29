@@ -26,3 +26,7 @@
 */.local/share/uv/* uv tools and uv-managed Pythons (an engine and its interpreter)
 */.pyenv/versions/* pyenv Pythons (an engine's interpreter)
 */.local/share/pipx/* pipx virtualenvs (an engine and its interpreter)
+/opt/homebrew/* Homebrew prefix (an engine and its interpreter)
+/usr/local/Cellar/* Homebrew prefix (an engine and its interpreter)
+/home/linuxbrew/.linuxbrew/* Homebrew prefix (an engine and its interpreter)
+*/.linuxbrew/* Homebrew prefix (an engine and its interpreter)

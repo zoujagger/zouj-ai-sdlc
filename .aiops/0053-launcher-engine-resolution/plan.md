@@ -541,7 +541,7 @@ def text(route): ...      # contract 13's line, plus the Codex/OpenCode or the p
   - Green: the checks. The baseline.
   - Covers: AC-2
 
-- [ ] **S10**: Decide placement (static, recorded, unplaced), the typed `record` prompt and the human's command (contracts 6, 9)
+- [x] **S10**: Decide placement (static, recorded, unplaced), the typed `record` prompt and the human's command (contracts 6, 9)
   - Files:
     - `lib/sdlc_engine/engine_record.py` (modify): `placement`, `_account_home`, `_system_site(engine)`,
       `confirm_record(engine, opts, ask=input)`, `placement_refusal(command, engine, agent)`, `engine_command`;
@@ -1000,3 +1000,5 @@ def text(route): ...      # contract 13's line, plus the Codex/OpenCode or the p
 | 2026-12-29 | S6 | The computed-name check is a quote-aware scan of the command as written (`_computed_declaration`), not the sketch's regular expression on the unquoted text | the sketch also refused `export CFLAGS="-O2 $CFLAGS"`, `ls /usr/local/bin $HOME` and `git grep export *.js`, in every repo | this commit |
 | 2026-12-29 | S6 | `env -i -S 'NAME=/x make'` is tested as G-ENV-02, and `env -S 'NAME=/x make'` as G-ENV-06 | `env -i` is already G-ENV-02's, which is checked first and must not change | this commit |
 | 2026-12-29 | S7 | `engine_roots.read_record`'s format checks move into `parse_record` (with `is_note`), and `atomic_write` also gains a `prefix` | the writer checks its output with the reader's own parser (contract 10), and the temporary file is named `.engines-*`; no decision changes | this commit |
+| 2026-12-29 | S10 | `confirm_record`, `placement_refusal` and the agent's `held_message` take `home`, and `Command.test_module_entry_runs` runs the module through `runpy` with `lib/` put on the path | the messages show `~`; and under `-I` python doesn't put the working directory on its path, so the planned form can't find a checkout's module | this commit |
+| 2026-12-29 | S10 | In `Toolchain.test_homebrew_listed`, `/usr/local/Cellar` may be refused as G-TOOL-01/02 instead of G-TOOL-04 | with a system Python its prefix `/usr` already covers that path, and that rule is read first | this commit |
