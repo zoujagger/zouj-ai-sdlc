@@ -81,13 +81,13 @@
   "HUMAN_SUBS",
   "HUMAN_WORD_RE",
   "ICASE",
-  "IGNORED_HOOK_FILES",
   "INCOMING_GUARDED_RE",
   "INPLACE",
   "INTENT_DIR_RE",
   "INTENT_TREE_RE",
   "LS_FILES_BYTES",
   "LS_FILES_CHUNK",
+  "MACHINE_LOCAL_FILES",
   "MAKE_WRITERS",
   "MARKERS",
   "MAX_COMMAND_BYTES",
@@ -175,6 +175,7 @@
   "_check_bash_bounded",
   "_check_command",
   "_checkout_index_args",
+  "_clean_flags",
   "_code_paths",
   "_computed_declaration",
   "_contains_protected",
@@ -244,6 +245,7 @@
   "_location_refusal",
   "_long_is",
   "_long_opts",
+  "_machine_file_queries",
   "_main_commits",
   "_main_ref_write",
   "_main_refs",
@@ -270,7 +272,6 @@
   "_ref_writes",
   "_refspecs_unseen",
   "_rel",
-  "_removes_ignored",
   "_resolved",
   "_rewrites_tree_from_rev",
   "_rsync_operands",
@@ -286,6 +287,7 @@
   "_strip_count",
   "_strip_prefix",
   "_substituted",
+  "_takes_machine_files",
   "_tar_absolute_members",
   "_target_directory",
   "_toolchain_path",
@@ -810,7 +812,7 @@
    "names": [
     "ENGINE_VAR_RES"
    ],
-   "sha256": "527948e008708d9d1a0f69d71a2e217d3a33e90906b6329a5d9b80bb551c1cf5",
+   "sha256": "35661cd7c9def6aea34cc748571157ad3a767aa7b84efc5c709bb14c34a494c4",
    "uses": [
     "ENGINE_VARS",
     "re"
@@ -3241,7 +3243,7 @@
    "names": [
     "_check_command"
    ],
-   "sha256": "3c5ec393a5877a871a2bd103726d6c93f9a8f8fba29c890f9ee1b9584a60b345",
+   "sha256": "889c177560faf2a4f9772c34dbcf672b1d067aa94a1d6dd315e2345e65ff342c",
    "uses": [
     "ASSIGN_RE",
     "BRACE_RE",
@@ -3317,11 +3319,11 @@
     "_plumbing_targets",
     "_prefix_dir",
     "_rel",
-    "_removes_ignored",
     "_rewrites_tree_from_rev",
     "_segment_write",
     "_strip_prefix",
     "_substituted",
+    "_takes_machine_files",
     "_tar_absolute_members",
     "_target_directory",
     "_tracked_under",
@@ -3373,23 +3375,47 @@
   },
   {
    "names": [
-    "IGNORED_HOOK_FILES"
+    "MACHINE_LOCAL_FILES"
    ],
-   "sha256": "ae778b93172a916ac3aecb3f54452311c44bef2187496cad9c0eb4ababa24f27",
+   "sha256": "2a92c3fddebf577d604184a56bbade7c7d4a9e97ca36f69d4945bfe3f5ba5487",
    "uses": []
   },
   {
    "names": [
-    "_removes_ignored"
+    "_clean_flags"
    ],
-   "sha256": "3fa89e2a88e2a13565cac2c334e7f3d34dcb4f3779611939d78fa6a547280186",
+   "sha256": "636da7e509729a268f095584604c713eefbbbc597088182d0bc639e239fb9daa",
    "uses": [
-    "IGNORED_HOOK_FILES",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "_machine_file_queries"
+   ],
+   "sha256": "66123ed4f0d6460c006224c4fb6a8803add704ee266edb584e02db3281ff5b4f",
+   "uses": [
+    "MACHINE_LOCAL_FILES",
+    "_clean_flags",
+    "os",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "_takes_machine_files"
+   ],
+   "sha256": "ce1ad4eef6d6a1806b3c632ecefff4386be1d0309020301746300f2f7aae3f69",
+   "uses": [
+    "MACHINE_LOCAL_FILES",
     "_block",
     "_git_bounded",
     "_git_top",
+    "_machine_file_queries",
     "_realpath",
     "_rel",
+    "fnmatch",
+    "os",
     "re"
    ]
   }

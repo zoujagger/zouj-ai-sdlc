@@ -97,6 +97,16 @@ class EngineVars(RepoCase):
                     with self.subTest(place, cmd=cmd):
                         self.assertIsNone(self.decide(cmd, cwd))
 
+    def test_a_value_read_in_a_declaration_passes(self):
+        """0053 review round 3: `export X=$NAME` only reads NAME; a brace list still names it."""
+        for name in NAMES:
+            for form in ('export FOO="$NAME"', "export FOO=${NAME}", "local x=$NAME", "declare -x FOO=$NAME/bin"):
+                with self.subTest(form, name=name):
+                    self.assertNotIn("G-ENV-06", self.decide(form.replace("NAME", name), self.root) or "")
+            for form in ("export FOO=$NAME NAME=x", "export {NAME,FOO}=x", "export FOO=${NAME:=x}", "export $NAME=x"):
+                with self.subTest(form, name=name):
+                    self.assertIn("G-ENV-06", self.decide(form.replace("NAME", name), self.root) or "")
+
     def test_ordinary_declarations_pass(self):
         for cmd in ORDINARY:
             with self.subTest(cmd=cmd):

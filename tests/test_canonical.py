@@ -561,6 +561,7 @@ class Boundaries(unittest.TestCase):
                  ":(exclude)lib/sdlc_engine/resources/defaults/rules",  # 0052 S11: the G-TOOL-01/02 titles
                  ":(exclude)lib/sdlc_engine/resources/defaults/rules.md",  # 0052 S11: the new kinds, record, narrowing
                  *(":(exclude)" + p for p in F2B_HOOKS),  # 0053 S19: one comment in each
+                 ":(exclude)lib/sdlc_engine/guards/git_ops.py",  # 0053 review round 2, M-B: the untracked hook files
                  # a release adds its version to the byte copy of defaults/scaffold-history.json (0.7.0)
                  ":(exclude)lib/sdlc_engine/resources/defaults/scaffold-history.json"]
         out = subprocess.run(["git", "-C", str(ROOT), "diff", "--name-only", "main", "--", *paths],

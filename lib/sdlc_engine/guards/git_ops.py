@@ -3,6 +3,7 @@
 Moved verbatim from v0.4.3's guards.py (intent 0028).
 """
 
+import fnmatch
 import os
 import posixpath
 import re
@@ -1497,7 +1498,7 @@ def _tree_write_problem(sub, rels, root, verb=None):
     return None
 
 
-IGNORED_HOOK_FILES = (  # lifecycle.LOCAL_PATHS and its ledger (0053): a binding's files, which git ignores
+MACHINE_LOCAL_FILES = (  # lifecycle.LOCAL_PATHS and their ledger (0053): a binding's files, which never enter git
     ".codex/sdlc-hook.sh",
     ".codex/hooks.json",
     ".opencode/sdlc-hook.sh",
@@ -1506,31 +1507,88 @@ IGNORED_HOOK_FILES = (  # lifecycle.LOCAL_PATHS and its ledger (0053): a binding
 )
 
 
-def _removes_ignored(sub, rest, ops, root, gcwd):
-    """The block for `git stash --all` or `git clean -x|-X` while this machine's hook files are there and ignored, else
-    None: it would take them away, and the next Codex or OpenCode session would run no guard (0053 review round 2,
-    M-B). Operands that all name something below the top are judged by name (`_tree_write_problem`)."""
+def _clean_flags(words):
+    """(mode, dry run) of `git clean`: mode "x", "X" or "" (untracked files only). The value of `-e` isn't an option,
+    and `--no-dry-run` undoes `-n`."""
+    mode, dry, skip = "", False, False
+    for w in words:
+        if skip:
+            skip = False
+        elif w.startswith("--"):
+            dry = dry or re.match(r"--dr?y?(-|$)", w) is not None
+            dry = dry and not w.startswith("--no-d")
+            skip = "--exclude".startswith(w) and len(w) > 2
+        elif w.startswith("-"):
+            flags, exclude, value = w[1:].partition("e")
+            dry = dry or "n" in flags
+            mode = "x" if "x" in flags else "X" if "X" in flags else mode
+            skip = bool(exclude) and not value
+    return mode, dry
+
+
+def _machine_file_queries(sub, rest, root):
+    """The git listings that name what `git stash`, `clean` or `add` would take, or () when it takes nothing."""
+    untracked, unignored = ("ls-files", "-o"), ("ls-files", "-o", "--exclude-standard")
     words = rest[: rest.index("--")] if "--" in rest else rest
-    ops = ops[1:] if sub == "stash" and rest[:1] == ["push"] else ops
-    if sub == "stash" and (not rest or rest[0] in ("push", "save") or rest[0].startswith("-")):
-        hit = any(re.match(r"--al?l?$|-[^-mU]*a", w) for w in words)
-    else:
-        hit = sub == "clean" and any(re.match(r"-[^-e]*[xX]", w) for w in words)
-        hit = hit and not any(re.match(r"--dr?y?(-|$)|-[^-e]*n", w) for w in words)
-    named = [a for a in ops if not a.startswith(":") and _rel(root, a, gcwd) not in (None, "", ".")]
-    if not hit or ops and rest[0] != "save" and named == ops:  # `:!src` alone is the whole tree to git
+    if sub == "stash":
+        if rest and rest[0] not in ("push", "save") and not rest[0].startswith("-"):
+            return ()
+        staged = ("diff", "--cached", "--name-only", "--diff-filter=A", "HEAD")  # a stash takes these with it
+        if any(re.match(r"--al?l?$|-[^-mU]*a", w) for w in words):
+            return (staged, untracked)
+        if any(re.match(r"--inc|-[^-mU]*u", w) for w in words):
+            return (staged, unignored)
+        return (staged,)
+    if sub == "clean":
+        mode, dry = _clean_flags(words)
+        ignored = ("ls-files", "-o", "-i", "--exclude-standard")
+        return () if dry else ({"x": untracked, "X": ignored}.get(mode, unignored),)
+    if any(re.match(r"--dr?y?(-|$)|--upd|-[a-zA-Z]*[nu]", w) for w in words):
+        return ()
+    if not os.path.lexists(os.path.join(root, MACHINE_LOCAL_FILES[-1])):  # nothing was bound: the repo's own files
+        return ()
+    return (untracked if any(re.match(r"--fo?r?c?e?$|-[a-zA-Z]*f", w) for w in words) else unignored,)
+
+
+def _takes_machine_files(sub, rest, ops, root, gcwd):
+    """The block for a `git stash`, `git clean` or `git add` that would remove or stage one of this machine's hook
+    files, else None. Git doesn't keep them, so once removed the next Codex or OpenCode session runs no guard, and
+    once committed they publish this machine's paths (0053 review rounds 2 and 3, M-B)."""
+    if not any(os.path.lexists(os.path.join(root, p)) for p in MACHINE_LOCAL_FILES):
         return None
-    top = _git_top(gcwd)
-    if top and _realpath(str(top)) != _realpath(str(root)):
+    if _realpath(str(_git_top(gcwd))) != _realpath(str(root)):
         return None  # another repository's files
-    names = _git_bounded(root, "ls-files", "-o", "-i", "--exclude-standard", "--", *IGNORED_HOOK_FILES, strict=True)
-    if not names:
+    if sub == "stash" and rest[:1] in (["push"], ["save"]):
+        ops = ops[1:] if rest[0] == "push" else []  # `save`'s operands are its message
+    if not ops:
+        if sub not in ("stash", "clean") and not any(re.match(r"--al?l?$|-[a-zA-Z]*A", w) for w in rest):
+            return None  # `git add` with no path
+        ops = ["."] if sub == "clean" else [":/"]
+    rels = [None if a.startswith(":") else _rel(root, a, gcwd) or "" for a in ops]  # None: `:!src` is the whole tree
+    named = [
+        p
+        for p in MACHINE_LOCAL_FILES
+        if any(r in (None, ".") or r and (p == r or p.startswith(r + "/") or fnmatch.fnmatch(p, r)) for r in rels)
+    ]
+    found = set()
+    for query in _machine_file_queries(sub, rest, root) if named else ():
+        found.update((_git_bounded(root, *query, "--", *named, strict=True) or "").splitlines())
+    if not found:
         return None
+    files = ", ".join(sorted(found))
+    if sub in ("stash", "clean"):
+        return _block(
+            "G-FILE-05",
+            f"`git {sub}` would remove {files}, which git doesn't keep and without which Codex or OpenCode runs no "
+            "guard here.",
+            f"name the paths you mean (`git {sub} {'push ' if sub == 'stash' else ''}-- <path>`), outside .codex/, "
+            ".opencode/ and .aiops/.",
+        )
     return _block(
-        "G-FILE-05",
-        f"`git {sub}` with ignored files would remove {', '.join(names.splitlines())}, without which Codex or OpenCode "
-        "runs no guard here.",
-        "leave ignored files alone: `git stash -u`, `git clean` without -x or -X, or name the directories to clean.",
+        "G-FILE-03",
+        f"`git {sub}` would stage {files}, which hold this machine's paths and never enter git.",
+        "name the paths you mean, without -f. If this branch's .gitignore lacks these files, ask the human to run "
+        "`sdlc bind codex` (or `opencode`) again in their own terminal, which adds them.",
     )
 
 

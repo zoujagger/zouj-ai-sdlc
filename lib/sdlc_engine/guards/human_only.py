@@ -66,7 +66,8 @@ ENGINE_VAR_RES = (  # read with quotes and backslashes removed, and only when th
     re.compile(rf"(?<![\w$]){ENGINE_VARS}\+?="),  # a prefix, a standalone assignment, `env NAME=`, `env -S`
     re.compile(rf"\bunset\b[^;&|\n]*\b{ENGINE_VARS}\b"),
     re.compile(rf"(\s-u\s*|--unset[=\s]+){ENGINE_VARS}\b"),
-    re.compile(rf"\b(export|declare|typeset|readonly|local)\b[^;&|\n]*\b{ENGINE_VARS}\b"),
+    # a name after `$` or `${` is only read, `export FOO=$NAME` (0053 review round 3)
+    re.compile(rf"\b(export|declare|typeset|readonly|local)\b[^;&|\n]*(?<!\$)(?<!\$\{{)\b{ENGINE_VARS}\b"),
     re.compile(rf"\bprintf\s+(-\S+\s+)*-v\s*{ENGINE_VARS}\b"),
     re.compile(rf"\bread\b[^;&|\n]*\s{ENGINE_VARS}\b"),
     re.compile(rf"\$\{{{ENGINE_VARS}:?="),  # ${NAME:=value} assigns (0053 review L-1), as a loop's variable does

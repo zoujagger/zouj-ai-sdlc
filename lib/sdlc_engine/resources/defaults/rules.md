@@ -183,8 +183,8 @@ Instead: propose the change in chat; a human edits protected files.
 ## G-FILE-05
 Why: deleting or moving a directory takes everything in it: the whole repo (`.aiops/`, `.git/`), the CI audit
 workflow, `.claude/`, or a committed secret. The check counts protected-path globs and git-tracked files, not
-untracked build output. A git command that removes ignored files over the whole tree (`git stash --all`, `git clean`
-with `-x` or `-X`) would also take the git-ignored hook files of a bound Codex or OpenCode (0053).
+untracked build output. `git stash` and `git clean` are refused when they would take the hook files of a bound Codex
+or OpenCode, which git doesn't keep (0053).
 Instead: name the paths you mean (`rm -rf build/`, `rm src/old.py`), outside `.aiops/`, `.git/` and protected paths.
 
 ## G-FILE-06

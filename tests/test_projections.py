@@ -1355,6 +1355,7 @@ class Boundaries(unittest.TestCase):
     ALLOWED_0053 = frozenset(base + name for base in ("hooks/", "lib/sdlc_engine/resources/hooks/") for name in (
         "engine.sh", "guard-bash.sh", "guard-deploy.sh", "guard-files.sh", "guard-read.sh", "guard-tests.sh",
         "post-edit-format.sh", "stop-verify.sh"))  # fmt: skip
+    ALLOWED_0053 |= {"lib/sdlc_engine/guards/git_ops.py"}  # 0053 review round 2, M-B: the untracked hook files
     ALLOWED = ALLOWED_0039 | ALLOWED_0040 | ALLOWED_0048 | ALLOWED_0051 | ALLOWED_0052 | ALLOWED_0053
 
 

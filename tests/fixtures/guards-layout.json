@@ -296,6 +296,8 @@
  "_declares": "human_only",
  "_computed_declaration": "human_only",
  "_sets_engine_var": "human_only",
- "IGNORED_HOOK_FILES": "git_ops",
- "_removes_ignored": "git_ops"
+ "MACHINE_LOCAL_FILES": "git_ops",
+ "_clean_flags": "git_ops",
+ "_machine_file_queries": "git_ops",
+ "_takes_machine_files": "git_ops"
 }
