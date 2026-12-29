@@ -208,12 +208,20 @@ def location_problem(engine, session_root, home, env, executable=None):
     engine = os.path.realpath(engine)
     if _inside(engine, root) and not _make_dev(engine, root, env):
         return ("engine", engine, root)
+    # As resolved and as written, and its environment: a virtualenv's python is a link out of the project, but the
+    # .pth files it runs, under -I too, are the virtualenv's (0053 review C-4).
     executable = executable or sys.executable
-    if executable:
-        python = os.path.realpath(executable)
-        if _inside(python, root):
-            return ("interpreter", python, root)
+    for path in (executable, sys.prefix, sys.base_prefix):
+        for python in (os.path.realpath(path), _as_written(path)) if path else ():
+            if _inside(python, root):
+                return ("interpreter", python, root)
     return None
+
+
+def _as_written(path):
+    """`path` with its directory resolved, its last component not followed."""
+    head, name = os.path.split(os.path.abspath(path))
+    return os.path.join(os.path.realpath(head), name)
 
 
 def location_error(session_root, home, env):

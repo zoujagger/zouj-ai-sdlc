@@ -105,8 +105,8 @@ class Location(Trees):
 
     def test_interpreter_inside_project(self):
         python = Path(self.mkdir("p/.venv/bin")) / "python3"
-        python.symlink_to("/usr/bin/python3")
-        self.assertIsNone(self.problem(self.outside, executable=str(python)))  # its real path is outside
+        python.symlink_to("/usr/bin/python3")  # a virtualenv's: its real path is outside, its .pth files run (C-4)
+        self.assertEqual(self.problem(self.outside, executable=str(python)), ("interpreter", str(python), self.proj))
         python.unlink()
         python.write_text("#!/bin/sh\n")
         self.assertEqual(self.problem(self.outside, executable=str(python)), ("interpreter", str(python), self.proj))
@@ -114,6 +114,16 @@ class Location(Trees):
             self.assertEqual(engine_roots.location_problem(self.outside, self.proj, self.home, {})[0], "interpreter")
         with mock.patch.object(sys, "executable", ""):
             self.assertIsNone(engine_roots.location_problem(self.outside, self.proj, self.home, {}))
+
+    def test_prefix_inside_project(self):
+        """0053 review C-4: the environment decides what python runs, wherever the executable is."""
+        venv = self.mkdir("p/.venv")
+        for name in ("prefix", "base_prefix"):
+            with self.subTest(name), mock.patch.object(sys, name, venv):
+                self.assertEqual(self.problem(self.outside, executable="/usr/bin/python3"),
+                                 ("interpreter", venv, self.proj))  # fmt: skip
+        with mock.patch.object(sys, "prefix", self.mkdir("venv-outside")):
+            self.assertIsNone(self.problem(self.outside, executable="/usr/bin/python3"))
 
     def test_no_project(self):
         engine = self.mkdir("p/lib")
