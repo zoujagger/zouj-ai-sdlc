@@ -69,7 +69,7 @@ version) into this machine's hook files, and the hooks run that engine and no ot
    hooks in `/hooks`.
 
 Run `sdlc repair` in your own terminal, from the engine you want, when:
-- **you cloned the repo:** until then Codex and OpenCode run no guard there. `sdlc doctor` and `sdlc status` say
+- **you cloned the repo or made a git worktree:** until then Codex and OpenCode run no guard there. `sdlc doctor` and `sdlc status` say
   `missing on this machine`;
 - **`sdlc doctor` or `sdlc status` reports a hook file** that is changed, names another engine or records one that is
   gone;
