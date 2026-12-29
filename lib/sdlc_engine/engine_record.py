@@ -172,7 +172,10 @@ def location_problems(engine, root, home):
                 return r
         own = _own_checkout(directory, home)[0]
         for d in _ancestors(directory):
-            if d != own and not engine_roots._no_project(d, home_real) and os.path.lexists(os.path.join(d, ".git")):
+            git = os.path.join(d, ".git")
+            if engine_roots._no_project(d, home_real) or not os.path.lexists(git):
+                continue
+            if d != own or os.path.islink(git) or not os.path.isdir(git):  # a file: a worktree put in the tool's place
                 return d
         return None
 
@@ -187,7 +190,8 @@ def location_problems(engine, root, home):
         project = project_of(directory)
         if project:
             problems.append((what, path, f"inside the project root '{shown(project, home)}', which the agent can change"))
-    for what, path, directory in checked:
+    # The prefixes as resolved only: on an Intel Mac Homebrew's python is reached through a link in /usr/local/opt.
+    for what, path, directory in checked + environment[1::2]:
         open_ = next((s for s in _scratch_roots() if engine_roots._inside(directory, s)), None)
         own, is_brew = _own_checkout(directory, home)
         brew = own if is_brew else None

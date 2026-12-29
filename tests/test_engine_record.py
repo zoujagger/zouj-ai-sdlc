@@ -366,6 +366,7 @@ class Location(RecordCase):
         self.patch("_scratch_roots", lambda: ())
         self.patch("_ancestors", self.walk)
         self.patch("_account_home", lambda: self.user)
+        self.patch("_prefixes", lambda: ("/usr", "/usr"))  # not the test runner's own
 
     def patch(self, name, value):
         p = mock.patch.object(engine_record, name, value)
@@ -557,6 +558,23 @@ class Location(RecordCase):
         for prefixes in ((inside, "/usr"), ("/usr", inside)):
             with self.subTest(prefixes), mock.patch.object(engine_record, "_prefixes", lambda p=prefixes: p):
                 self.assertProblem(self.good, "interpreter", "inside the project root")
+
+    def test_a_base_installation_others_can_write(self):
+        """0053 review round 4: a copied virtualenv python runs its base installation's modules."""
+        base = self.dir_at("shared/py312")
+        self.patch("_prefixes", lambda: (os.path.dirname(self.good.lib), base))
+        self.assertEqual(self.reasons(), [])
+        os.chmod(base, 0o777)
+        self.assertProblem(self.good, "interpreter", "in a directory others can write", "py312")
+
+    def test_a_worktree_in_place_of_homebrew(self):
+        """0053 review round 4: Homebrew's own `.git` is a directory; a worktree's or a submodule's is a file."""
+        prefix, e = self.brew()
+        self.patch("_mac_admin_group", lambda gid: True)
+        self.assertEqual(self.reasons(e), [])
+        (prefix / ".git").rmdir()
+        (prefix / ".git").write_text("gitdir: /x\n")
+        self.assertProblem(e, "engine", "inside the project root")
 
     def test_private_group(self):
         import types
