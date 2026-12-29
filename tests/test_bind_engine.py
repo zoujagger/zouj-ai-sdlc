@@ -45,6 +45,7 @@ class Case(PlacedEngine, RepoCase):
 
         with contextlib.ExitStack() as s:
             s.enter_context(mock.patch.object(engine_record, "running", lambda: engine))
+            s.enter_context(mock.patch.object(engine_record, "_prefixes", lambda: ("/usr", "/usr")))  # engine()'s python
             real = engine_record.placement
             if tty is not None:
                 s.enter_context(mock.patch.object(setup, "_is_tty", lambda: tty))
@@ -188,6 +189,35 @@ class Bind(Case):
         self.assertIn("refused [G-FAIL-07]: the engine directory", r.stderr)
         self.assertEqual(self.snapshot(), before)
         self.assertTrue((ROOT / ".git").exists())
+
+    def test_real_checks_on_a_uv_layout(self):
+        """0053 review: `location_problems` and `placement` as they are, for an engine laid out as uv installs it; only
+        the temporary directory this HOME is in counts as an ordinary one."""
+        home, tool = str(self.temp_home), self.temp_home / ".local/share/uv/tools/zouj-ai-sdlc"
+        lib, evil = tool / "lib/python3.12/site-packages", self.temp_home / "evil"
+        lib.mkdir(parents=True)
+        for venv in (tool, evil):
+            (venv / "bin").mkdir(parents=True)
+            (venv / "bin/python").symlink_to("/usr/bin/python3")
+        real = engine_record._ancestors
+
+        def patched(venv):
+            s = contextlib.ExitStack()
+            engine = engine_record.Engine(str(venv / "bin/python"), str(lib), "1.2.3")
+            for name, value in (("running", lambda: engine), ("_prefixes", lambda: (str(venv), "/usr")),
+                                ("_account_home", lambda: home), ("_scratch_roots", lambda: ()),
+                                ("_ancestors", lambda d: [p for p in real(d) if p.startswith(home) or p.startswith("/usr")])):  # fmt: skip
+                s.enter_context(mock.patch.object(engine_record, name, value))
+            return s
+
+        self.placed = contextlib.nullcontext
+        with patched(evil):  # M-1: the genuine engine, run by a virtualenv the agent made
+            for harness in ("codex", "opencode"):
+                self.refused("bind", harness, parts=("the interpreter '~/evil/bin/python' is neither the engine's own",))
+        with patched(tool):
+            for harness in ("codex", "opencode"):
+                self.assertIn("run by ~/.local/share/uv/tools/zouj-ai-sdlc/bin/python)", self.ok("bind", harness))
+        self.assertEqual(engine_roots.read_record(home), (str(lib),))
 
     def test_unplaced_confirmation(self):
         e = self.engine("mine")

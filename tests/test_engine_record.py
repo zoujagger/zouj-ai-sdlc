@@ -524,6 +524,16 @@ class Location(RecordCase):
                 self.assertEqual(got[0][0], "engine")
                 self.assertIn("in a directory others can write", got[0][2])
 
+    def test_linked_scratch_root(self):
+        """0053 review: macOS's TMPDIR is behind a link (/var to /private/var)."""
+        mock.patch.stopall()
+        real = self.dir_at("private/tmp")
+        link = self.temp_home / "var"
+        link.symlink_to(self.temp_home / "private")
+        with mock.patch("tempfile.gettempdir", lambda: str(link / "tmp")):
+            self.assertIn(str(real), engine_record._scratch_roots())
+            self.assertIn(str(link / "tmp"), engine_record._scratch_roots())
+
     def test_unpatched_refuses_temp_and_checkout(self):
         mock.patch.stopall()
         home = str(self.dir_at("home/other"))
@@ -539,12 +549,36 @@ class Placement(RecordCase):
 
     def setUp(self):
         super().setUp()
-        p = mock.patch.object(engine_record, "_account_home", lambda: self.home)
-        p.start()
-        self.addCleanup(p.stop)
+        self.prefixes = ("/usr", "/usr")
+        for name, value in (("_account_home", lambda: self.home), ("_prefixes", lambda: self.prefixes)):
+            p = mock.patch.object(engine_record, name, value)
+            p.start()
+            self.addCleanup(p.stop)
 
-    def place(self, lib, recorded=()):
-        return engine_record.placement(engine_record.Engine("/usr/bin/python3", str(lib), "1.2.3"), self.home, recorded)
+    def place(self, lib, recorded=(), py="/usr/bin/python3"):
+        return engine_record.placement(engine_record.Engine(py, str(lib), "1.2.3"), self.home, recorded)
+
+    def test_the_interpreter_counts_too(self):
+        """0053 review M-1: a genuine engine run by an interpreter the agent made is no toolchain's."""
+        site, uv = "lib/python3.12/site-packages", f"{self.home}/.local/share/uv"
+        tool, evil, venv = f"{uv}/tools/zouj-ai-sdlc", f"{self.home}/evil", f"{self.home}/venv"
+        base = f"{uv}/python/cpython-3.12"
+        one = f"{venv}/{site}"
+        for name, py, prefixes, lib, recorded, want in (
+            ("uv's own", f"{tool}/bin/python", (tool, base), f"{tool}/{site}", (), "static"),
+            ("the system's", "/usr/bin/python3", ("/usr", "/usr"), f"{tool}/{site}", (), "static"),
+            ("a foreign virtualenv", f"{evil}/bin/python", (evil, base), f"{tool}/{site}", (), "interpreter"),
+            ("one on the system's python", f"{evil}/bin/python", (evil, "/usr"), f"{tool}/{site}", (), "interpreter"),
+            ("a link to the system's python", f"{evil}/python", ("/usr", "/usr"), f"{tool}/{site}", (), "interpreter"),
+            ("its prefix alone", f"{evil}/bin/python", (tool, base), f"{tool}/{site}", (), "interpreter"),
+            ("recorded, its own", f"{venv}/bin/python", (venv, "/usr"), one, (one,), "recorded"),
+            ("recorded, the system's", "/usr/bin/python3", ("/usr", "/usr"), one, (one,), "recorded"),
+            ("recorded, a foreign one", f"{evil}/bin/python", (evil, "/usr"), one, (one,), "interpreter"),
+            ("not recorded", f"{venv}/bin/python", (venv, "/usr"), one, (), "unplaced"),
+        ):  # fmt: skip
+            with self.subTest(name):
+                self.prefixes = prefixes
+                self.assertEqual(self.place(lib, recorded, py), want)
 
     def test_static(self):
         site = "lib/python3.12/site-packages"
@@ -578,7 +612,7 @@ class Placement(RecordCase):
             return os.stat_result([stat.S_IFDIR | mode, 1, 1, 1, uid, 0, 0, 0, 0, 0])
 
         with mock.patch("sysconfig.get_paths", lambda: {"purelib": site, "platlib": site}), \
-                mock.patch.object(sys, "base_prefix", "/usr"), mock.patch.object(os, "stat", fake):  # fmt: skip
+                mock.patch.object(os, "stat", fake):  # fmt: skip
             self.assertEqual(self.place(site), "static")
             self.assertEqual(self.place("/usr/lib/other"), "unplaced")
             for bad in ((0o775, 0), (0o757, 0), (0o755, 1000)):
@@ -586,8 +620,10 @@ class Placement(RecordCase):
                     modes["/usr/lib"] = bad
                     self.assertEqual(self.place(site), "unplaced")
             modes.clear()
-            with mock.patch.object(sys, "base_prefix", "/opt/python"):
-                self.assertEqual(self.place(site), "unplaced")
+            self.prefixes = (f"{self.home}/evil", "/usr")  # a virtualenv that sees the system's packages (M-1)
+            self.assertEqual(self.place(site, py=f"{self.home}/evil/bin/python"), "interpreter")
+            self.prefixes = ("/opt/python", "/opt/python")
+            self.assertEqual(self.place(site), "unplaced")
 
     def test_recorded(self):
         e = self.engine()
@@ -620,6 +656,27 @@ class Confirm(RecordCase):
             "This engine is not in a toolchain directory and not recorded on this machine: ~/my venv/lib (version 1.2.3, "
             "run by ~/my venv/bin/python). Type record to record it in ~/.config/zouj-ai-sdlc/engines and bind it: "
         ])  # fmt: skip
+
+    def test_foreign_interpreter(self):
+        with mock.patch("sdlc_engine.setup._is_tty", lambda: True):
+            opts = {"--dry-run": False, "--yes": False}
+            self.assertIs(engine_record.confirm_record(self.engine_, self.home, opts,
+                                                       ask=lambda p: self.asked.append(p) or "record",
+                                                       place="interpreter"), True)  # fmt: skip
+        self.assertEqual(self.asked, [
+            "This engine is run by an interpreter that is neither its own nor the system's: ~/my venv/bin/python runs "
+            "~/my venv/lib (version 1.2.3). Type record to record the engine in ~/.config/zouj-ai-sdlc/engines and bind "
+            "it with that interpreter: "
+        ])  # fmt: skip
+        self.assertEqual(
+            engine_record.placement_refusal(self.engine_, self.home, "bind", "codex", place="interpreter"),
+            "sdlc bind codex refused [G-FAIL-07]: the interpreter '~/my venv/bin/python' is neither the engine's own nor "
+            "the system's ('~/my venv/lib' is the engine), and binding an engine to another interpreter is the human's "
+            "step in their own terminal.\n"
+            "Procedure: run the engine with its own interpreter (the sdlc that uv, pipx or the virtualenv installed), "
+            "or, if you chose this one, run in your own terminal: "
+            f"{engine_record.engine_command('bind', 'codex', engine=self.engine_)}, and type record when asked.",
+        )
 
     def test_refusals(self):
         for answer in ("yes", "", "y", "Record", "record it", EOFError(), KeyboardInterrupt()):
@@ -672,6 +729,21 @@ class Command(RecordCase):
         entry.unlink()
         entry.mkdir()  # not a regular file
         self.assertEqual(command(spaced, "repair"), "/usr/bin/python3 -I -m sdlc_engine.cli repair")
+
+    def test_user_site(self):
+        """0053 review: `-I` leaves the user site out, so `-m` finds no engine of a `pip install --user`."""
+        import shlex
+        import shutil
+
+        lib = self.temp_home / ".local/lib/a b/site-packages"
+        lib.mkdir(parents=True)
+        shutil.copytree(ROOT / "lib" / "sdlc_engine", lib / "sdlc_engine", ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copy(ROOT / "pyproject.toml", lib.parent)  # the version, which an installed engine has in its metadata
+        with mock.patch("site.getusersitepackages", lambda: str(lib)):
+            text = engine_record.engine_command("--version", engine=engine_record.Engine(sys.executable, str(lib), "1.2.3"))
+        r = subprocess.run(shlex.split(text), capture_output=True, text=True, cwd=self.home)
+        self.assertEqual((r.returncode, r.stdout), (0, f"zouj-ai-sdlc {engine_record.running().version}\n"), r.stderr)
+        self.assertIn(" -I ", text)
 
     def test_default_is_the_running_engine(self):
         running = engine_record.running()

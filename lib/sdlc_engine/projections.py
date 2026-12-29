@@ -731,8 +731,8 @@ def _engine_note(note):
     from . import engine_record
 
     engine = engine_record.running()
-    shown = engine_record.shown(engine.lib, os.environ.get("HOME", ""))
-    return note.replace("{engine}", f"{shown}, {engine.version}")
+    lib, py = (engine_record.shown(p, os.environ.get("HOME", "")) for p in (engine.lib, engine.py))
+    return note.replace("{engine}", f"{lib}, {engine.version}, run by {py}")
 
 
 def render_engine(text, engine):

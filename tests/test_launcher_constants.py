@@ -387,13 +387,13 @@ class CodexHooks(Case):
         with mock.patch.object(engine_record, "running", lambda: engine_record.Engine("/usr/bin/python3", lib, VERSION)):
             codex, opencode = P.codex_hooks_note([P.CODEX_HOOKS]), P.opencode_note([P.OPENCODE_PLUGIN])
         self.assertIn(
-            "The hooks name the engine they run (~/opt/lib, 1.2.3): when you review them in /hooks, check that it is an "
+            "The hooks name the engine they run (~/opt/lib, 1.2.3, run by /usr/bin/python3): when you review them in /hooks, check that it is an "
             "engine you installed. .codex/hooks.json and .codex/sdlc-hook.sh are machine-local (git-ignored): each clone "
             "runs sdlc bind codex or sdlc repair once.\n", codex)  # fmt: skip
         for note in (codex, opencode):
             self.assertEqual(note.splitlines()[-1], "The launcher runs that engine with -I, never this working tree's, "
                                                     "$ZOUJ_SDLC_LIB or the first python3 on PATH.")  # fmt: skip
-        self.assertIn("(~/opt/lib, 1.2.3)", opencode)
+        self.assertIn("(~/opt/lib, 1.2.3, run by /usr/bin/python3)", opencode)
 
 
 class AdapterArgs(Case):

@@ -10,6 +10,7 @@ import errno
 import os
 import re
 import shlex
+import site
 import stat
 import sys
 import tempfile
@@ -67,7 +68,8 @@ WHAT = {"engine": "the engine directory", "interpreter": "the engine's interpret
 # in a temporary directory. No environment variable changes them, since the agent could set it.
 def _scratch_roots():
     """Directories anyone can write, refused whatever their modes say."""
-    return ("/tmp", "/var/tmp", "/dev/shm", os.path.abspath(tempfile.gettempdir()))
+    here = os.path.abspath(tempfile.gettempdir())
+    return tuple(dict.fromkeys(p for d in ("/tmp", "/var/tmp", "/dev/shm", here) for p in (d, os.path.realpath(d))))
 
 
 def _ancestors(path):
@@ -194,32 +196,57 @@ def _account_home():
         return ""
 
 
-def _system_site(lib):
-    """Whether `lib` is the site directory of a system Python that only root can write, up to `/`."""
-    import sysconfig
+def _prefixes():
+    """This process's environment and its base installation. Read through the module, as above."""
+    return sys.prefix, sys.base_prefix
 
-    if sys.base_prefix not in ("/usr", "/usr/local"):
-        return False
-    paths = sysconfig.get_paths()
-    if lib not in {os.path.realpath(paths[k]) for k in ("purelib", "platlib") if paths.get(k)}:
-        return False
+
+def _root_only(directory):
+    """Whether only root can write `directory` and every directory above it."""
     try:
-        return all(st.st_uid == 0 and not st.st_mode & 0o022 for st in map(os.stat, _ancestors(lib)))
+        return all(st.st_uid == 0 and not st.st_mode & 0o022 for st in map(os.stat, _ancestors(directory)))
     except OSError:
         return False
 
 
+def _system_site(lib):
+    """Whether `lib` is the site directory of a system Python that only root can write, up to `/`."""
+    import sysconfig
+
+    if _prefixes()[1] not in ("/usr", "/usr/local"):
+        return False
+    paths = sysconfig.get_paths()
+    return lib in {os.path.realpath(paths[k]) for k in ("purelib", "platlib") if paths.get(k)} and _root_only(lib)
+
+
+def _trusted_interpreter(engine, own):
+    """Whether the engine is run by the system's Python (in no virtualenv, at a path only root can change) or by one
+    whose path, as written, and environment are both inside `own`: an interpreter's environment runs code of its own
+    before the engine, under -I too (0053 review M-1)."""
+    written = os.path.dirname(os.path.abspath(engine.py))
+    prefix, base = _prefixes()
+    if prefix == base and base in ("/usr", "/usr/local") and _root_only(written):
+        return True
+    return all(engine_roots._inside(os.path.realpath(p), own) for p in (written, prefix))
+
+
 def placement(engine, home, recorded):
     """"static" (a directory the agent's parsed writes are refused in), "recorded" (in `recorded`, the record's entries
-    as read before the command) or "unplaced", judged on the engine directory as resolved."""
+    as read before the command), "interpreter" (either, but run by a Python that is neither its own nor the system's)
+    or "unplaced", judged on the engine directory as resolved."""
     lib = os.path.realpath(engine.lib)
     roots = list(HOMEBREW)
     account = _account_home()
     if os.path.isabs(account) and os.path.normpath(account) == os.path.normpath(home):
         roots += [os.path.join(os.path.realpath(home), d) for d in HOME_TOOLCHAINS]
-    if any(lib != r and engine_roots._inside(lib, r) for r in roots) or _system_site(lib):
-        return "static"
-    return "recorded" if engine.lib in recorded else "unplaced"
+    own = next((r for r in roots if lib != r and engine_roots._inside(lib, r)), None)
+    if own or _system_site(lib):
+        return "static" if _trusted_interpreter(engine, own or lib) else "interpreter"
+    if engine.lib not in recorded:
+        return "unplaced"
+    prefix = os.path.realpath(_prefixes()[0])  # its own: the environment the engine is installed in
+    own = prefix if engine_roots._inside(lib, prefix) else lib
+    return "recorded" if _trusted_interpreter(engine, own) else "interpreter"
 
 
 class Refused(ValueError):
@@ -251,10 +278,11 @@ def check(command, root, home, opts, args=None):
     if problems:
         raise Refused(location_refusal(command, problems[0], home))
     recorded = recorded_engines(command, home)
-    if placement(engine, home, recorded) == "unplaced" and (
-        approvals.running_under_agent() or not confirm_record(engine, home, opts)
+    place = placement(engine, home, recorded)
+    if place in ("unplaced", "interpreter") and (
+        approvals.running_under_agent() or not confirm_record(engine, home, opts, place=place)
     ):
-        raise Refused(placement_refusal(engine, home, *args))
+        raise Refused(placement_refusal(engine, home, *args, place=place))
     return engine, engine.lib in recorded
 
 
@@ -273,21 +301,31 @@ def report_update(home, say, warn, written, **change):
     return 0
 
 
-def confirm_record(engine, home, opts, ask=None):
-    """True only when the human types `record` on the command's terminal; `--yes` and `--dry-run` never ask."""
+def confirm_record(engine, home, opts, ask=None, place="unplaced"):
+    """True only when the human types `record` on the command's terminal; `--yes` and `--dry-run` never ask. `place` is
+    placement()'s answer, which says what is asked."""
     from . import setup
 
     if opts.get("--yes") or opts.get("--dry-run") or not setup._is_tty():
         return False
-    try:
-        answer = (ask or input)(
-            "This engine is not in a toolchain directory and not recorded on this machine: "
-            f"{shown(engine.lib, home)} (version {engine.version}, run by {shown(engine.py, home)}). Type record to "
-            f"record it in {RECORD} and bind it: "
+    lib, py = shown(engine.lib, home), shown(engine.py, home)
+    question = (
+        f"This engine is not in a toolchain directory and not recorded on this machine: {lib} (version "
+        f"{engine.version}, run by {py}). Type record to record it in {RECORD} and bind it: "
+    )
+    if place == "interpreter":
+        question = (
+            f"This engine is run by an interpreter that is neither its own nor the system's: {py} runs {lib} (version "
+            f"{engine.version}). Type record to record the engine in {RECORD} and bind it with that interpreter: "
         )
+    try:
+        answer = (ask or input)(question)
     except (EOFError, KeyboardInterrupt):
         return False
     return answer.strip() == "record"
+
+
+USER_SITE_ENTRY = "import sys; sys.path.insert(0, sys.argv.pop(1)); from sdlc_engine.cli import main; sys.exit(main())"
 
 
 def engine_command(*args, engine=None):
@@ -299,11 +337,23 @@ def engine_command(*args, engine=None):
     except OSError:
         checkout = False
     run = [entry] if checkout else ["-m", "sdlc_engine.cli"]
+    user = site.getusersitepackages()
+    if not checkout and user and os.path.realpath(user) == os.path.realpath(engine.lib):
+        run = ["-c", USER_SITE_ENTRY, engine.lib]  # `pip install --user`: -I leaves the user site out
     return " ".join(shlex.quote(a) for a in (engine.py, "-I", *run, *args))
 
 
-def placement_refusal(engine, home, *args):
-    """The message of `sdlc <args>` for an unplaced engine nobody confirmed."""
+def placement_refusal(engine, home, *args, place="unplaced"):
+    """The message of `sdlc <args>` for an engine that needed the typed `record` and nobody confirmed."""
+    if place == "interpreter":
+        return (
+            f"sdlc {' '.join(args)} refused [G-FAIL-07]: the interpreter '{shown(engine.py, home)}' is neither the "
+            f"engine's own nor the system's ('{shown(engine.lib, home)}' is the engine), and binding an engine to "
+            "another interpreter is the human's step in their own terminal.\n"
+            "Procedure: run the engine with its own interpreter (the sdlc that uv, pipx or the virtualenv installed), "
+            "or, if you chose this one, run in your own terminal: "
+            f"{engine_command(*args, engine=engine)}, and type record when asked."
+        )
     return (
         f"sdlc {' '.join(args)} refused [G-FAIL-07]: '{shown(engine.lib, home)}' is not in a toolchain directory (uv, "
         "pipx, pyenv, Homebrew or a system site directory) and not recorded on this machine, and recording an engine is "
