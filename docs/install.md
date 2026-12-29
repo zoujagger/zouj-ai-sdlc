@@ -58,7 +58,8 @@ version) into this machine's hook files, and the hooks run that engine and no ot
 2. **Bind.** An engine in the directories of uv's tools, pipx, pyenv, Homebrew or your system's Python is bound without
    a question. For any other one, such as a virtualenv's, `sdlc` shows its path and version and asks you to type
    `record`. It is then listed in `~/.config/zouj-ai-sdlc/engines`, so you are asked once per machine, and the guards
-   refuse the agent's edits to it.
+   refuse the agent's edits to it. You are also asked when the Python that runs the engine is neither its own nor your
+   system's: type `record` only if you chose that Python.
 3. **Commit** `.gitignore` and the rest. The files that name your engine stay out of git: `.codex/hooks.json`,
    `.codex/sdlc-hook.sh`, `.opencode/plugins/sdlc-zouj.ts` and `.opencode/sdlc-hook.sh`. Codex asks you to review the
    hooks in `/hooks`.
@@ -66,6 +67,8 @@ version) into this machine's hook files, and the hooks run that engine and no ot
 Run `sdlc repair` in your own terminal, from the engine you want, when:
 - **you cloned the repo:** until then Codex and OpenCode run no guard there. `sdlc doctor` and `sdlc status` say
   `missing on this machine`;
+- **`sdlc doctor` or `sdlc status` reports a hook file** that is changed, names another engine or records one that is
+  gone;
 - **you upgraded, moved or removed the engine:** the hooks block with `G-FAIL-04` until you do;
 - **you edited a hook file:** `sdlc repair` shows the difference and overwrites it only with `--force`;
 - **the engines record can't be read** (every guarded call then blocks with `G-FAIL-05`): `sdlc repair` moves it aside

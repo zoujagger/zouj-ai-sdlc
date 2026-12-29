@@ -30,7 +30,8 @@ The release intent sorts these into sections.
   hook files alone and print your command.
 - **0053 — `sdlc` writes the engines record.** `bind` and `repair` add the engine to `~/.config/zouj-ai-sdlc/engines`,
   and `unbind` drops the ones that are gone. An engine outside uv's, pipx's, pyenv's, Homebrew's and the system's
-  directories is recorded only when you type `record`. `sdlc repair` moves an unreadable record aside as `engines.bak`
+  directories, or one run by a Python that is neither its own nor the system's, is bound only when you type `record`.
+  `sdlc repair` moves an unreadable record aside as `engines.bak`
   and writes a readable one.
 - **0053 — `toolchain-paths` adds Homebrew's prefixes** (`/opt/homebrew`, `/usr/local/Cellar`, Linuxbrew): the agent's
   writes there are `G-TOOL-04`.
