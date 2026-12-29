@@ -678,8 +678,9 @@ CODEX_NOTE = (
 
 
 def render_engine(text, engine):
-    """`text` with the engine placeholders filled (0053 contract 1), or ProjectionRefused when a value can't sit between
-    single quotes as it is: nothing is escaped, so nothing can be escaped wrongly."""
+    """`text` with the engine placeholders filled (0053 contracts 1, 2; `…-json}}` as an ASCII JSON string), or
+    ProjectionRefused when a value can't sit between single quotes as it is: nothing is escaped for the shell, so
+    nothing can be escaped wrongly."""
     from . import engine_record
 
     reason = engine_record.unquotable(engine)
@@ -687,6 +688,7 @@ def render_engine(text, engine):
         raise ProjectionRefused("the engine constants", reason, engine_record.INSTALL + ", then run the command from it")
     for name, value in (("python", engine.py), ("dir", engine.lib), ("version", engine.version)):
         text = text.replace("{{sdlc:engine-" + name + "}}", value)
+        text = text.replace("{{sdlc:engine-" + name + "-json}}", json.dumps(value, ensure_ascii=True))
     return text
 
 

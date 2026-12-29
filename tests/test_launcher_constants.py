@@ -14,8 +14,9 @@ import time
 import unittest
 from pathlib import Path
 
-from helpers import ROOT, HomeIsolation, render_launcher
+from helpers import ROOT, HomeIsolation, render_binding, render_launcher
 
+NODE = shutil.which("node")
 FIXTURES = ROOT / "tests" / "fixtures" / "launchers"
 PRE_F2 = {
     "codex": ("codex-hook-0.7.4.sh", "f4b9328d0addd12237e3b55773e566bd8d8e8e347f9b9b75cae907dc5ae6c94a"),
@@ -214,8 +215,90 @@ class Launchers(Case):
             self.assertIn(f"({lib}, 1.2.3,", self.run_it(harness, mode="1", **run).stderr)
 
 
+@unittest.skipUnless(NODE or os.environ.get("CI"), "node isn't installed (CI installs it)")
+class OpenCodePlugin(Case):
+    """S12: the plugin names the same engine as its launcher, and passes the engine's warnings on."""
+
+    def setUp(self):
+        super().setUp()
+        self.assertTrue(NODE, "CI must provide node for the OpenCode plugin tests")
+        self.project = self.tmp / "project"
+        (self.project / "src").mkdir(parents=True)
+        (self.project / ".opencode").mkdir()
+        self.hook = self.project / ".opencode" / "sdlc-hook.sh"
+        self.plugin = self.tmp / "plugin.mjs"
+        self.bind()
+
+    def bind(self, **plugin):
+        engine = {"py": self.py, "lib": self.lib, "version": VERSION}
+        render_launcher("opencode", self.hook, **engine)
+        render_binding("opencode-plugin.ts", self.plugin, **{**engine, **plugin})
+
+    def run_plugin(self, scenario="tool", mode="0", **env):
+        full = {"PATH": os.environ["PATH"], "HOME": str(self.home), "FAKE_LOG": str(self.log), "FAKE_MODE": mode, **env}
+        r = subprocess.run([NODE, str(ROOT / "tests/fixtures/opencode-plugin-harness.mjs"), str(self.plugin),
+                            str(self.project), scenario], capture_output=True, text=True, env=full, timeout=60)  # fmt: skip
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)
+
+    def test_constants(self):
+        self.bind(lib="/opt/é x/lib")
+        lines = self.plugin.read_text().splitlines()
+        code = [ln for ln in lines if not ln.startswith("//") or ln.startswith("// sdlc-")]
+        self.assertEqual(code[0], "// sdlc-launcher: 1")
+        m = re.fullmatch(r"const ENGINE = Object\.freeze\(\{ py: (\".*\"), lib: (\".*\"), version: (\".*\") \}\)", code[1])
+        self.assertTrue(m, code[1])
+        self.assertEqual([json.loads(v) for v in m.groups()], [self.py, "/opt/é x/lib", VERSION])
+        self.assertTrue(code[1].isascii())
+        self.assertNotIn("{{", self.plugin.read_text())
+
+    def test_spawn_args(self):
+        self.hook.write_text('#!/bin/sh\nfor a in "$0" "$@"; do echo "$a" >> "$FAKE_LOG"; done\n')
+        for scenario in ("tool", "idle"):
+            self.log.unlink(missing_ok=True)
+            self.run_plugin(scenario, WAIT_MS="1000")
+            self.assertEqual(self.log.read_text().splitlines(),
+                             [str(self.hook), scenario, "--engine", self.py, self.lib, VERSION])  # fmt: skip
+
+    def test_runs_the_recorded_engine(self):
+        self.assertEqual(self.run_plugin()["outcome"], "allowed")
+        self.assertEqual(self.ran(), [{"who": "recorded", "argv": ["tool", "--launcher-version", VERSION], "py": self.py}])
+
+    def test_disagreement_refuses(self):
+        self.bind(version="1.2.4")
+        out = self.run_plugin()
+        self.assertEqual(out["outcome"], "thrown")
+        self.assertTrue(out["message"].startswith("BLOCKED [G-FAIL-04] by sdlc-hook: the engine named in the OpenCode"), out)
+        out = self.run_plugin("idle", WAIT_MS="1000")
+        self.assertIn("(mismatch)", "".join(out["warnings"]))
+        self.assertEqual(self.ran(), [])
+
+    def test_warning_passed_on(self):
+        err = "zouj-ai-sdlc: warning: x\nother text\nzouj-ai-sdlc: warning: y\n"
+        out = self.run_plugin(FAKE_ERR=err)
+        self.assertEqual((out["outcome"], out["warnings"]),
+                         ("allowed", ["zouj-ai-sdlc: warning: x", "zouj-ai-sdlc: warning: y"]))  # fmt: skip
+        self.assertEqual(self.run_plugin(FAKE_ERR="other text\n")["warnings"], [])
+        out = self.run_plugin("idle", FAKE_ERR="zouj-ai-sdlc: warning: x\n", WAIT_MS="1000")
+        self.assertEqual(out["warnings"], ["zouj-ai-sdlc: warning: x", "zouj-ai-sdlc idle check: no output"])
+
+    def test_missing_launcher_text(self):
+        self.hook.unlink()
+        out = self.run_plugin()
+        self.assertEqual(out["outcome"], "thrown")
+        self.assertTrue(out["message"].endswith("\nProcedure: tell the human; they run sdlc repair in their own terminal."))
+
+
 class Render(unittest.TestCase):
     TEXT = "a='{{sdlc:engine-python}}' b='{{sdlc:engine-dir}}' c='{{sdlc:engine-version}}'"
+
+    def test_renders_json(self):
+        from sdlc_engine import engine_record, projections
+
+        text = "[{{sdlc:engine-python-json}}, {{sdlc:engine-dir-json}}, {{sdlc:engine-version-json}}]"
+        got = projections.render_engine(text, engine_record.Engine("/usr/bin/python3", "/opt/é x/lib", VERSION))
+        self.assertTrue(got.isascii())
+        self.assertEqual(json.loads(got), ["/usr/bin/python3", "/opt/é x/lib", "1.2.3"])
 
     def test_renders(self):
         from sdlc_engine import engine_record, projections

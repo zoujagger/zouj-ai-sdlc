@@ -1,14 +1,16 @@
-// zouj-ai-sdlc's OpenCode plugin, written by `sdlc bind opencode` (human-owned: change it in your own terminal).
-// It relays every tool call to .opencode/sdlc-hook.sh, which runs the engine's guards, and refuses the call unless the
-// engine allows it: a block, a crash, a missing engine or no answer within 25 s all refuse it. Before a session goes
-// idle it starts `make check` and logs the result as a warning, never blocking. Written for OpenCode v2.6.6's plugin
-// API, with no npm dependency and no type syntax (it is plain JavaScript too). If OpenCode can't load this file, it
-// skips it and the guards are off: check OpenCode's log after an upgrade.
+// zouj-ai-sdlc's OpenCode plugin, written by `sdlc bind opencode` for this machine (human-owned, git-ignored: change it
+// with `sdlc repair` in your own terminal). It relays every tool call to .opencode/sdlc-hook.sh, naming the engine both
+// record, and refuses it unless the engine allows it: a block, a crash or no answer within 25 s refuses it. Before a
+// session goes idle it starts `make check` and logs the result, never blocking. Written for OpenCode v2.6.6's plugin API,
+// as plain JavaScript. If OpenCode can't load it, the guards are off: check OpenCode's log after an upgrade.
+// sdlc-launcher: 1
+const ENGINE = Object.freeze({ py: {{sdlc:engine-python-json}}, lib: {{sdlc:engine-dir-json}}, version: {{sdlc:engine-version-json}} })
 import { spawn } from "node:child_process"
 
 const TOOL_LIMIT_MS = 25000
 const IDLE_LIMIT_MS = 600000
-const FIX = "Procedure: install the zouj-ai-sdlc engine, or set ZOUJ_SDLC_LIB; run `sdlc doctor` in your own terminal."
+const FIX = "Procedure: tell the human; they run sdlc repair in their own terminal."
+const WARNINGS = /^zouj-ai-sdlc: warning:.*\n?/gm
 
 // A test may only lower the limit, never raise it.
 function limit(ms) {
@@ -23,14 +25,13 @@ function blocked(reason) {
 // Runs the launcher once: resolves to { status, out, err, why }, status null when it didn't exit on its own.
 function run(project, event, payload, ms) {
   return new Promise((resolve) => {
-    let out = ""
-    let err = ""
-    let done = false
-    let timer
+    let [out, err] = ["", ""]
+    let [done, timer] = [false, null]
     const finish = (status, why) => {
       if (done) return
       done = true
       clearTimeout(timer)
+      if (status === 0) err = err.replace(WARNINGS, (l) => (console.warn(l.trimEnd()), ""))
       resolve({ status, out, err, why })
     }
     let child
@@ -38,7 +39,8 @@ function run(project, event, payload, ms) {
     // OpenCode's, so a Ctrl-C that ends OpenCode ends its `make check`
     const opts = { cwd: project, detached: event !== "idle" }
     try {
-      child = spawn("/bin/sh", [project + "/.opencode/sdlc-hook.sh", event], opts)
+      const launcher = [project + "/.opencode/sdlc-hook.sh", event, "--engine", ENGINE.py, ENGINE.lib, ENGINE.version]
+      child = spawn("/bin/sh", launcher, opts)
     } catch (e) {
       finish(null, "the launcher could not start (" + String(e) + ")")
       return

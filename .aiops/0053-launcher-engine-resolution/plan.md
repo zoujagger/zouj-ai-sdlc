@@ -620,7 +620,7 @@ def text(route): ...      # contract 13's line, plus the Codex/OpenCode or the p
     `tests.test_codex_launcher`, `tests.test_opencode_launcher`, `tests.test_projection_integration` and the baseline.
   - Covers: AC-1, AC-5
 
-- [ ] **S12**: Carry the constants in the OpenCode plugin, spawn the launcher with `--engine`, and pass warnings on (contract 2, R-2)
+- [x] **S12**: Carry the constants in the OpenCode plugin, spawn the launcher with `--engine`, and pass warnings on (contract 2, R-2)
   - Files:
     - `lib/sdlc_engine/resources/templates/bindings/opencode-plugin.ts` (modify): `// sdlc-launcher: 1` and
       `const ENGINE = Object.freeze({ py: {{sdlc:engine-python-json}}, lib: …, version: … })` under the header;
@@ -1004,3 +1004,4 @@ def text(route): ...      # contract 13's line, plus the Codex/OpenCode or the p
 | 2026-12-29 | S10 | In `Toolchain.test_homebrew_listed`, `/usr/local/Cellar` may be refused as G-TOOL-01/02 instead of G-TOOL-04 | with a system Python its prefix `/usr` already covers that path, and that rule is read first | this commit |
 | 2026-12-29 | S11 | The two launchers were first written by a script from one text, before the red run, which was then taken on an export of the previous commit (49 errors, no `render_engine`) | one text keeps the twins equal; a shell edit of the test helper that named engine modules had been refused (G-GATE-07) and was made with the Edit tool | this commit |
 | 2026-12-29 | S11 | The size limit on the launchers stays 40 lines, with some long message lines, and the 0.7.4 cases stay whole in `PreF2Launcher` | contract 1's messages are single lines; the old launchers are supported until F3, so their behavior stays tested | this commit |
+| 2026-12-29 | S12 | The plugin harness `tests/fixtures/opencode-plugin-harness.mjs` also reports the warnings of a tool call, and `test_opencode_plugin` runs a rendered plugin | the template with its placeholders is not JavaScript, and contract 2 passes warnings on for tool calls too | this commit |

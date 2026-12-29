@@ -28,6 +28,7 @@ if (scenario === "tool") {
     result.outcome = "thrown"
     result.message = e instanceof Error ? e.message : String(e)
   }
+  result.warnings = warnings
 } else if (scenario === "idle") {
   const t0 = Date.now()
   const r = hooks["session.experimental.idle"]({ sessionID: "ses_1" })

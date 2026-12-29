@@ -1545,16 +1545,14 @@ class OpenCodeDesired(unittest.TestCase):
     harnesses don't change, and nothing targets OpenCode's config or the user's own plugins and agents."""
 
     def test_opencode(self):
-        from helpers import ROOT
         from sdlc_engine import projections as P
 
-        bindings = ROOT / "lib" / "sdlc_engine" / "resources" / "templates" / "bindings"
         specs = P.desired("opencode")
         launcher, plugin = specs[-2:]
         self.assertEqual((launcher.kind, launcher.path), ("file", ".opencode/sdlc-hook.sh"))
         self.assertEqual(launcher.content, bound("opencode-hook.sh"))
         self.assertEqual((plugin.kind, plugin.path), ("file", ".opencode/plugins/sdlc-zouj.ts"))
-        self.assertEqual(plugin.content, (bindings / "opencode-plugin.ts").read_bytes())
+        self.assertEqual(plugin.content, bound("opencode-plugin.ts"))
         paths = [s.path for s in specs]
         self.assertEqual(len([p for p in paths if p.startswith(".opencode/agents/sdlc-")]), 12)
         for p in paths:
