@@ -25,6 +25,19 @@ class EngineRecordUnusable(GuardError):
         self.reason = reason
 
 
+class EngineInProject(GuardError):
+    """The engine or its interpreter lies inside the session's project, where the agent can change it (G-FAIL-07, 0053
+    contract 7): `what` is "engine" or "interpreter", `path` it and `root` the project, both resolved; `home` is
+    shown as `~`. The message names no path."""
+
+    def __init__(self, what, path, root, home=""):
+        super().__init__(f"the {what} these guards run is inside this project")
+        self.what = what
+        self.path = path
+        self.root = root
+        self.home = home
+
+
 class PathUnresolvable(GuardError):
     """A path that can't be resolved (G-FAIL-05). `path` is the input named in the reason line, `shown` the path the
     block names (they differ when the lexical form is the one that failed)."""

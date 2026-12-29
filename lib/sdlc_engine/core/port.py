@@ -26,6 +26,22 @@ RECORD_PROCEDURE = (
     "world-writable, at most 64 KiB, the first line 'zouj-ai-sdlc-engines 1', then one absolute engine directory per "
     "line."
 )
+# 0053 contract 7: an engine or interpreter the agent can change judges nothing
+LOCATION_REASON = (
+    "the {what} these guards run ('{path}') is inside this project ('{root}'), where the agent can change it, so the "
+    "call is blocked."
+)
+LOCATION_PROCEDURE = (
+    "tell the human; they install the engine outside the project (uv tool install, pipx, Homebrew or a virtualenv "
+    "elsewhere) and run sdlc repair from it in their own terminal (this repository's own development uses make dev)."
+)
+
+
+def _tilde(path, home):
+    """`path` with the home directory shown as `~`, cut to short()'s length."""
+    if home and home != "/" and (path + "/").startswith(home + "/"):
+        path = "~" + path[len(home):]
+    return short(path)
 
 
 def from_error(err, hook):
@@ -39,6 +55,9 @@ def from_error(err, hook):
         )
     if isinstance(err, errors.EngineRecordUnusable):
         return Decision.block("G-FAIL-05", hook, RECORD_REASON.format(reason=err.reason), RECORD_PROCEDURE)
+    if isinstance(err, errors.EngineInProject):
+        shown = {"what": err.what, "path": _tilde(err.path, err.home), "root": _tilde(err.root, err.home)}
+        return Decision.block("G-FAIL-07", hook, LOCATION_REASON.format(**shown), LOCATION_PROCEDURE)
     if isinstance(err, errors.PathUnresolvable):
         return Decision.block(
             "G-FAIL-05",

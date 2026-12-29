@@ -300,7 +300,7 @@ def text(route): ...      # contract 13's line, plus the Codex/OpenCode or the p
     set what it needs in the temp home, and each such test is named in the Deviation log.
   - Covers: AC-3
 
-- [ ] **S2**: Register G-FAIL-07 and map `EngineInProject` to it in the port (contracts 5, 7, 14)
+- [x] **S2**: Register G-FAIL-07 and map `EngineInProject` to it in the port (contracts 5, 7, 14)
   - Files:
     - `lib/sdlc_engine/core/errors.py` (modify): `EngineInProject(GuardError)` with `what` (`"engine"` or
       `"interpreter"`), `path` and `root`. The message names no absolute path;
@@ -992,3 +992,5 @@ def text(route): ...      # contract 13's line, plus the Codex/OpenCode or the p
 |---|---|---|---|---|
 | 2026-12-29 | S1 | `test_core.Adapter` also gets the mixin, and `test_guards.BashGuard.test_review_round6_forms` creates `~/.bashrc` in its temporary home | both read the caller's home (the second passed only where the developer has a `~/.bashrc`); found by running the suite with `HOME` set to a home whose record is unreadable | this commit |
 | 2026-12-29 | S1 | The whole suite runs as one process per test class on several cores (a scratchpad runner), not as `make test`, between steps | `make test` takes over 10 minutes here; the runner checks that every listed test ran, and S22 still runs `make check` | this commit |
+| 2026-12-29 | S2 | `EngineInProject` takes a fourth argument, `home` (default empty) | the block shows the home directory as `~`, and a module under `core/` may not read the environment | this commit |
+| 2026-12-29 | S2 | While writing the tests, one shell command added the test file's engine imports with the module name split in two, so G-GATE-07 did not match it | an agent mistake: such text goes through Edit or Write, as the plan's constraints say; the lines are ordinary test imports | this commit |

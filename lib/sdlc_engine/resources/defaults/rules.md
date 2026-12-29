@@ -394,6 +394,20 @@ Instead: tell the human; they replace the list with a readable regular file unde
 and with at most two `*` per pattern,
 fix its permissions or path, or reinstall or repair the engine (or the plugin install). The message names the list.
 
+## G-FAIL-07
+Why: the engine that judges the agent's calls, or the Python interpreter that runs it, is where the agent or another
+user could change it (0053, ADR 0010 Contract 1). A guard blocks every call when either is inside the session's
+project; the prompt, stop, idle, session-start and post-edit hooks warn instead and do nothing, so nothing is approved.
+`sdlc bind`, `repair` and `upgrade` refuse to write a launcher for an engine or interpreter that is inside a project
+(any directory with a `.git` above it), in a directory others can write (a temporary directory included), at a path the
+launcher can't quote, or neither in a toolchain directory (uv, pipx, pyenv, Homebrew, a system site directory) nor in
+the engines record `~/.config/zouj-ai-sdlc/engines` and not confirmed by the human.
+Instead: tell the human; they install the engine outside every project and temporary directory (`uv tool install
+zouj-ai-sdlc`, `pipx install zouj-ai-sdlc`, Homebrew, or a virtualenv in a directory only they can write), then run
+`sdlc bind <harness>` or, in a repo already bound, `sdlc repair` from it in their own terminal. For an engine that is in
+no toolchain directory they type `record` when asked. This repository's own development runs the checkout through
+`make dev`, the one exception, and only for the guards: never at `bind`, `repair` or `upgrade`.
+
 ## G-BASH-01
 Why: shells nested more than three deep can't be inspected, so the guard can't tell what they write.
 Instead: run the inner command directly.
