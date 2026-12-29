@@ -437,5 +437,56 @@ class GateGuard(InProject):
         self.assertEqual(len(err.splitlines()), 1)
 
 
+class MakeDevTarget(HomeIsolation, unittest.TestCase):
+    """S20: `make dev` is what sets the variable of the exception above, for this checkout only."""
+
+    def setUp(self):
+        super().setUp()
+        stub = self.temp_home / "stub"
+        stub.mkdir()
+        self.log = stub / "log.json"
+        (stub / "claude").write_text(
+            f"#!{sys.executable} -I\nimport json, os, sys\nseen = [sys.argv[1:], os.getenv('ZOUJ_SDLC_DEV')]\n"
+            f"json.dump(seen, open({str(self.log)!r}, 'w'))\n"
+        )
+        (stub / "claude").chmod(0o755)
+        self.env = {"PATH": f"{stub}:/usr/local/bin:/usr/bin:/bin", "HOME": str(self.temp_home), "SDLC_AUDIT_LOG": "off"}
+
+    def make(self, *args):
+        r = subprocess.run(["make", "--no-print-directory", *args, "dev"], cwd=ROOT, env=self.env, capture_output=True,
+                           text=True, timeout=60)  # fmt: skip
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout
+
+    def hook(self, script, command, dev, *args):
+        data = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(ROOT), "session_id": "s"}
+        env = {**self.env, "CLAUDE_PROJECT_DIR": str(ROOT), "CLAUDE_PLUGIN_ROOT": str(ROOT)}
+        if dev:
+            env["ZOUJ_SDLC_DEV"] = dev
+        r = subprocess.run(["bash", str(ROOT / "hooks" / script), *args], input=json.dumps(data), cwd=ROOT, text=True,
+                           env=env, capture_output=True, timeout=60)  # fmt: skip
+        return r.returncode, r.stderr
+
+    def test_recipe(self):
+        self.assertEqual(self.make("-n"), f'ZOUJ_SDLC_DEV="{ROOT}" claude --plugin-dir .\n')
+        self.assertFalse(self.log.exists())
+        self.assertIn('\ndev: ## Start Claude Code with this checkout loaded as the plugin\n'
+                      '\tZOUJ_SDLC_DEV="$(CURDIR)" claude --plugin-dir .\n', (ROOT / "Makefile").read_text())  # fmt: skip
+
+    def test_session_allowed_and_agent_inline_refused(self):
+        self.make()
+        argv, dev = json.loads(self.log.read_text())
+        self.assertEqual((argv, dev), (["--plugin-dir", "."], str(ROOT)))
+        for script, args in (("guard-bash.sh", ()), ("engine.sh", ("pre-bash",))):
+            with self.subTest(script):
+                self.assertEqual(self.hook(script, "ls", dev, *args), (0, ""))
+                status, err = self.hook(script, "ls", None, *args)  # the same session without `make dev`
+                self.assertEqual(status, 2)
+                self.assertIn("BLOCKED [G-FAIL-07]", err)
+        status, err = self.hook("engine.sh", f"ZOUJ_SDLC_DEV={ROOT} claude --plugin-dir .", dev, "pre-bash")
+        self.assertEqual(status, 2)
+        self.assertIn("BLOCKED [G-ENV-06]", err)
+
+
 if __name__ == "__main__":
     unittest.main()

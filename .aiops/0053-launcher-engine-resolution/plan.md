@@ -878,7 +878,7 @@ def text(route): ...      # contract 13's line, plus the Codex/OpenCode or the p
     `tests.test_codex_launcher`, `tests.test_opencode_launcher`, `tests.test_cli` and the baseline.
   - Covers: AC-5
 
-- [ ] **S20**: Set `ZOUJ_SDLC_DEV` in the `Makefile`'s `dev` target (R-6, contract 7)
+- [x] **S20**: Set `ZOUJ_SDLC_DEV` in the `Makefile`'s `dev` target (R-6, contract 7)
   - Files:
     - `Makefile` (modify): `dev:` (`:45-46`) runs `ZOUJ_SDLC_DEV="$(CURDIR)" claude --plugin-dir .`;
     - `tests/test_engine_location.py`.
