@@ -50,7 +50,174 @@ def load(root):
         st = json.loads(f.read_text())
     except (OSError, ValueError):
         return None
-    return migrate(st) if isinstance(st, dict) and isinstance(st.get("files"), dict) else None
+    return merge_local(root, migrate(st)) if isinstance(st, dict) and isinstance(st.get("files"), dict) else None
+
+
+# ---------------------------------------------------------------- the machine-local ledger (0053 contract 15, ADR 0012)
+
+LOCAL_LEDGER = ".aiops/state/local-projections.json"  # ignored by git and protected with .aiops/state/
+LOCAL_SCHEMA = 1
+LOCAL_FILES = {  # the files that name this machine's engine, per harness
+    "codex": (".codex/sdlc-hook.sh", ".codex/hooks.json"),
+    "opencode": (".opencode/sdlc-hook.sh", ".opencode/plugins/sdlc-zouj.ts"),
+}
+LOCAL_PATHS = tuple(p for paths in LOCAL_FILES.values() for p in paths)
+MIGRATION_NOTE = (
+    "These files are now machine-local and must leave git: run git rm --cached -- {files}, then commit with .gitignore "
+    "and .aiops/install-state.json. After teammates pull, git deletes these files from their working trees; until each "
+    "of them runs sdlc repair in their own terminal, Codex and OpenCode run no guards there."
+)
+HOOKS_NOTE = (
+    ".codex/hooks.json may hold hooks of your own: ignoring it makes those machine-local too. Put the hooks you want on "
+    "every machine in ~/.codex/hooks.json."
+)
+
+
+class Projections(dict):
+    """The two ledgers merged by path. `problem` is (reason, procedure) when the local one can't be used, and every
+    writer refuses on it; `committed` holds the LOCAL_PATHS entries install-state still has."""
+
+    problem = None
+    committed = None
+
+
+def _read_local(root):
+    """(entries, problem) of the local ledger; ({}, None) when there is none."""
+    from pathlib import Path
+
+    f = Path(root) / LOCAL_LEDGER
+    link = cli.symlink_on_path(Path(root), LOCAL_LEDGER)
+    fix = f"look at {LOCAL_LEDGER}; if it can't be fixed, delete it and run sdlc repair in your own terminal"
+    if link:
+        return {}, (f"{link} is a symlink", "replace the link with the real file or directory")
+    if not f.exists():
+        return {}, None
+    try:
+        data = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return {}, ("it can't be read as JSON", fix)
+    if not isinstance(data, dict) or not isinstance(data.get("projections"), dict):
+        return {}, ("it holds no `projections` object", fix)
+    if data.get("schema") != LOCAL_SCHEMA:
+        return {}, (f"it is schema {data.get('schema')!r}, which this engine doesn't know", "upgrade the engine")
+    if set(data["projections"]) - set(LOCAL_PATHS):
+        return {}, ("it records a path that isn't machine-local", fix)
+    return data["projections"], None
+
+
+def merge_local(root, st):
+    """`st` with this machine's entries in its `projections` (Projections). Never raises: refuse_problem() does."""
+    if not isinstance(st.get("projections"), dict):
+        return st
+    merged = Projections(st["projections"])
+    merged.committed = {p: e for p, e in merged.items() if p in LOCAL_PATHS}
+    local, merged.problem = _read_local(root)
+    both = sorted(set(local) & set(merged.committed))
+    if both:
+        merged.problem = (
+            f"{', '.join(both)}: recorded in both {STATE} and {LOCAL_LEDGER}",
+            f"if this branch is older than the commit that took these files out of git, merge that commit; else delete "
+            f"{LOCAL_LEDGER} and run sdlc repair in your own terminal",
+        )
+    merged.update(local)
+    st["projections"] = merged
+    return st
+
+
+def local_problem(ledger):
+    """(reason, procedure) when the local ledger can't be used, else None."""
+    return getattr(ledger, "problem", None)
+
+
+def refuse_local(st, command):
+    """True, with the reason and the procedure printed, when the machine-local ledger can't be used."""
+    from . import projections
+
+    try:
+        projections.refuse_local(st.get("projections"))
+    except projections.ProjectionRefused as exc:
+        out(f"{command} refused: {exc}", sys.stderr)
+        return True
+    return False
+
+
+def split_ledger(root, ledger):
+    """(install-state's entries, the local ledger's or None to leave that file alone). Only the human's command moves an
+    entry: under an agent's marker, or with a problem, each entry stays where it is recorded."""
+    committed = {p: e for p, e in ledger.items() if p not in LOCAL_PATHS}
+    mine = {p: e for p, e in ledger.items() if p in LOCAL_PATHS}
+    local, problem = _read_local(root)
+    if problem or local_problem(ledger) or approvals.running_under_agent():
+        stay = getattr(ledger, "committed", None)
+        committed.update({p: e for p, e in mine.items() if p not in local} if stay is None else stay)
+        return committed, None
+    return committed, mine if mine != local else None
+
+
+def _save_local(root, entries):
+    from .projections import atomic_write
+
+    path = root / LOCAL_LEDGER
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = json.dumps({"schema": LOCAL_SCHEMA, "projections": entries}, indent=2, sort_keys=True) + "\n"
+    atomic_write(path, data.encode("utf-8"))
+
+
+def _ignore_block(harness):
+    return [f"# zouj-ai-sdlc: this machine's {harness} binding (sdlc bind {harness})", *("/" + p for p in LOCAL_FILES[harness])]
+
+
+def _read_gitignore(root):
+    if cli.symlink_on_path(root, ".gitignore"):
+        raise OSError(".gitignore is a symlink; refusing to write through it")
+    f = root / ".gitignore"
+    return f.read_bytes() if f.is_file() else b""
+
+
+def ensure_ignored(root, harness):
+    """Add the harness's machine-local files to the root .gitignore, each line only when missing: True if written."""
+    if harness not in LOCAL_FILES:
+        return False
+    old = _read_gitignore(root)
+    have = {ln.strip() for ln in old.decode("utf-8", errors="replace").splitlines()}
+    comment, *lines = _ignore_block(harness)
+    missing = [ln for ln in lines if ln not in have]
+    if not missing:
+        return False
+    new = old + (b"\n" if old and not old.endswith(b"\n") else b"")
+    cli.write_file(root, ".gitignore", new + "".join(ln + "\n" for ln in (comment, *missing)).encode())
+    return True
+
+
+def drop_ignored(root, harness):
+    """Remove exactly the lines ensure_ignored adds, keeping every other byte: True if written."""
+    if harness not in LOCAL_FILES:
+        return False
+    old = _read_gitignore(root)
+    ours = {ln.encode() for ln in _ignore_block(harness)}
+    new = b"".join(ln for ln in old.splitlines(keepends=True) if ln.rstrip(b"\r\n") not in ours)
+    if new == old:
+        return False
+    if new:
+        cli.write_file(root, ".gitignore", new)
+    else:
+        remove_file(root, ".gitignore")
+    return True
+
+
+def tracked_local(root):
+    """The machine-local files git still tracks (a binding committed before 0053), sorted."""
+    from .machine import git
+
+    return sorted((git(root, "ls-files", "--", *LOCAL_PATHS) or "").splitlines())
+
+
+def migration_note(files):
+    """What the human does about tracked machine-local files, or "" when there are none."""
+    if not files:
+        return ""
+    note = MIGRATION_NOTE.replace("{files}", " ".join(files))
+    return note + ("\n" + HOOKS_NOTE if ".codex/hooks.json" in files else "")
 
 
 def migrate(st):
@@ -74,7 +241,13 @@ def require_writable(st):
 
 
 def save(root, st):
+    """Write install-state, and the entries of the machine-local files to their own ledger first (0053 S15): a failure
+    between the two leaves an entry in both, which is refused, never lost."""
     require_writable(st)
+    committed, local = split_ledger(root, st.get("projections") or {})
+    if local is not None:
+        _save_local(root, local)
+    st = dict(st, projections=committed) if "projections" in st else st
     cli.write_file(root, STATE, (json.dumps(st, indent=2, sort_keys=True) + "\n").encode())
 
 
@@ -88,7 +261,7 @@ def record(root, written, profile=None, stack=None, ref=None, parts=None, data=N
     if not paths:
         return
     version = cli.plugin_version()
-    st = load(root) or {"schema": SCHEMA, "files": {}, "migrations": [], "projections": {}}
+    st = load(root) or merge_local(root, {"schema": SCHEMA, "files": {}, "migrations": [], "projections": {}})
     try:
         require_writable(st)
     except LedgerVersionError as exc:  # a newer plugin's record is never overwritten (0035 S1)
@@ -475,6 +648,9 @@ def cmd_list_installed(root, args):
     out("Summary: " + ", ".join(f"{n} {s}" for s, n in counts.items() if n))
     from . import projections
 
+    problem = local_problem(st.get("projections"))
+    if problem:
+        out(f"  ! {LOCAL_LEDGER}: {problem[0]}. Procedure: {problem[1]}")
     preview = json.loads(json.dumps(st.get("projections") or {}))
     adopted = projections.adopt_regions(root, preview)  # a preview only: nothing is written
     proj = projections.status(root, preview, _desired_projections(root, preview))
@@ -586,7 +762,7 @@ def adopt(root):
                 "declined": True,
                 "human_owned": bool(cli.HUMAN_OWNED_RE.match(rel)),
             }
-    return {
+    return merge_local(root, {
         "schema": SCHEMA,
         "adopted": True,
         "files": files,
@@ -598,7 +774,7 @@ def adopt(root):
         "parts": parts,
         "profile": config(root).get("profile", "team"),
         "updated_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-    }
+    })
 
 
 # ---------------------------------------------------------------- shared by repair, upgrade and uninstall
@@ -718,6 +894,8 @@ def cmd_repair(root, args):
         return 1
     if st is None:
         st, adopted = adopt(root), True
+    if refuse_local(st, "repair"):
+        return 1
     agent = approvals.running_under_agent()
     ref = st.get("ref") or f"v{cli.plugin_version()}"
     restore, human = [], []
@@ -927,6 +1105,8 @@ def cmd_upgrade(root, args):
         return 1
     if st is None:
         st, adopted = adopt(root), True
+    if refuse_local(st, "upgrade"):
+        return 1
     from . import projections
 
     ref, warning = resolve_ref()

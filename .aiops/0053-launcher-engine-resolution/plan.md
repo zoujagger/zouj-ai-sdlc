@@ -694,7 +694,7 @@ def text(route): ...      # contract 13's line, plus the Codex/OpenCode or the p
     (`CodexBind.NOTE` keeps `ZOUJ_SDLC_LIB`, now in the "never" line), `tests.test_projections` and the baseline.
   - Covers: AC-4
 
-- [ ] **S15**: Keep the four engine-bearing files in a machine-local ledger, git-ignored, and move a committed binding (contract 15, R-23)
+- [x] **S15**: Keep the four engine-bearing files in a machine-local ledger, git-ignored, and move a committed binding (contract 15, R-23)
   - Files:
     - `lib/sdlc_engine/lifecycle.py` (modify): `LOCAL_LEDGER`, `LOCAL_PATHS`, the merge in `load` (`:44-54`) and the
       split in `save` (`:76-79`), as in the Approach sketch. `ensure_ignored(root, harness)` and
@@ -1008,3 +1008,7 @@ def text(route): ...      # contract 13's line, plus the Codex/OpenCode or the p
 | 2026-12-29 | S13 | The `F2B_RESOURCE_ROWS` allowlist for the four binding templates is added here, not in S19 | the check reads `main...HEAD`, so S11 and S12 already need it; the rows are the ones the plan lists | this commit |
 | 2026-12-29 | S13 | `VERSION_RE` lives in `engine_roots.py` | the adapters match the version with it, and no hook may load `engine_record` | this commit |
 | 2026-12-29 | S14 | The OpenCode note also names the engine and says that the plugin and launcher are machine-local | contract 4 gives it only the last line, whose words `that engine` need something to refer to | this commit |
+| 2026-12-29 | S15 | `MIGRATION_NOTE` is filled by `migration_note(files)`, with contract 15's `.codex/hooks.json` sentence apart in `HOOKS_NOTE` | that sentence applies only when `.codex/hooks.json` is one of the tracked files | this commit |
+| 2026-12-29 | S15 | A local ledger that is a link, unreadable, of another schema or holding another path is refused by `bind`, `unbind`, `repair` and `upgrade`, and `save` leaves it alone | the plan names only a path in both ledgers; read as empty, a damaged ledger would be overwritten and its files forgotten | this commit |
+| 2026-12-29 | S15 | `engine_placed()` is added in S15, and the ledger helpers of `test_projection_integration` read both ledgers | S15's own tests run under it (the plan lists it under S16), and those helpers read install-state directly | this commit |
+| 2026-12-29 | S15 | `test_projections.HarnessProjections.test_summary_counts` fills the note's engine | it broke in S14, whose note names the engine; S14's targeted runs didn't include that class | this commit |

@@ -1288,8 +1288,9 @@ class HarnessProjections(RepoCase):
         self.assertIn("3 in .agents/sdlc-assets", r.stdout)
         from sdlc_engine.projections import CODEX_NOTE  # 0039 R-14: the first bind also prints the hooks' note
 
-        self.assertIn(CODEX_NOTE, r.stdout)
-        self.assertLess(len(r.stdout.replace(CODEX_NOTE + "\n", "").splitlines()), 6, r.stdout)
+        note = CODEX_NOTE.replace("{engine}", r.stdout.partition("the engine they run (")[2].partition("):")[0])
+        self.assertIn(note, r.stdout)
+        self.assertLess(len(r.stdout.replace(note + "\n", "").splitlines()), 6, r.stdout)
         r = self.run_sdlc("bind", "codex")
         self.assertIn("already current", r.stdout)
         self.assertLess(len(r.stdout.splitlines()), 6, r.stdout)

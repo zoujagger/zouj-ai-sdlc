@@ -68,7 +68,10 @@ class Case(RepoCase):
             p.write_bytes(data.replace(b"\n", b"\r\n") if crlf and rel in ("AGENTS.md", "GEMINI.md") else data)
 
     def ledger(self):
-        return json.loads((self.root / ".aiops" / "install-state.json").read_text())["projections"]
+        """Both ledgers, merged as the engine reads them (0053 S15)."""
+        from sdlc_engine import lifecycle
+
+        return lifecycle.load(self.root)["projections"]
 
     def projected(self, harness):
         from sdlc_engine import projections
@@ -226,7 +229,7 @@ class Round1Case(Case):
         """{(path, harness): status} from the projection rows of `sdlc list-installed`."""
         from sdlc_engine import lifecycle
 
-        st = json.loads((self.root / ".aiops" / "install-state.json").read_text())
+        st = lifecycle.load(self.root)
         rows = {(p, h): s for p, _k, h, s in lifecycle.classify_projections(self.root, st)}
         out = self.ok("list-installed")
         for (path, harness), status in rows.items():

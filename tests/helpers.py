@@ -1,5 +1,6 @@
 """Shared fixtures: a throwaway git repo initialized for zouj-ai-sdlc, and valid artifact bodies."""
 
+import contextlib
 import hashlib
 import json
 import os
@@ -61,6 +62,19 @@ def render_binding(name, dest, py, lib, version):
 def render_launcher(harness, dest, py, lib, version):
     """The `codex` or `opencode` launcher bound to an engine."""
     return render_binding(f"{harness}-hook.sh", dest, py, lib, version)
+
+
+@contextlib.contextmanager
+def engine_placed():
+    """The running engine, this checkout, counts as one that may be bound (0053 S15, S16): the real checks refuse a git
+    work tree and every temporary directory. In-process only; tests/test_engine_record.py runs the real checks."""
+    from unittest import mock
+
+    from sdlc_engine import engine_record
+
+    with mock.patch.object(engine_record, "location_problems", lambda *a: []), \
+            mock.patch.object(engine_record, "placement", lambda *a: "static"):  # fmt: skip
+        yield
 
 
 class HomeIsolation:

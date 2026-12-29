@@ -581,8 +581,18 @@ def _validate_owner(path, kind, owner):
             _refuse(path, "install-state records `empty_inner` text that isn't whitespace", LEDGER_FIX)
 
 
+def refuse_local(ledger):
+    from . import lifecycle
+
+    problem = lifecycle.local_problem(ledger)
+    if problem:
+        _refuse(lifecycle.LOCAL_LEDGER, *problem)
+
+
 def validate_ledger(root, ledger, harness=None):
-    """validate_entry for every recorded entry (only those harness owns, when given)."""
+    """validate_entry for every recorded entry (only those harness owns, when given), after the machine-local ledger's
+    own problem: unreadable, or a path recorded in both ledgers (0053 S15)."""
+    refuse_local(ledger)
     for path in sorted(ledger):
         entry = ledger[path]
         owners = entry.get("owners") if isinstance(entry, dict) else None
@@ -2021,6 +2031,7 @@ class Ledger:
             _refuse(lifecycle.STATE, str(exc).split(" Nothing was written.")[0],
                     "upgrade the plugin to a version that writes that schema, then run the command again")
         self.ledger = self.st.setdefault("projections", {})
+        refuse_local(self.ledger)
 
     def save(self, ledger=None):
         from . import lifecycle
@@ -2031,11 +2042,11 @@ class Ledger:
         self.fresh = False
 
     def text(self, ledger=None):
-        import copy
+        """install-state as save() would write it: the machine-local entries are in their own ledger (0053 S15)."""
+        from . import lifecycle
 
-        st = copy.deepcopy(self.st)
-        if ledger is not None:
-            st["projections"] = ledger
+        committed, _local = lifecycle.split_ledger(self.root, self.ledger if ledger is None else ledger)
+        st = dict(self.st, projections=committed)
         return json.dumps(st, indent=2, sort_keys=True) + "\n"
 
 
