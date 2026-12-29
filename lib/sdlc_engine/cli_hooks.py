@@ -204,8 +204,9 @@ def dispatch(event, actor="claude-code", start=None):
     _blocked_by[0] = None
     from . import engine_roots
 
-    # the Codex and OpenCode adapters run the gate guard in process and warn for their own launchers
-    warning = actor == "claude-code" and engine_roots.fallback_warning(
+    # The Codex and OpenCode adapters run the gate guard in process and warn for their own launchers. session-start's
+    # stdout is text for the agent, so the once-per-session warning is left to a hook that can show it to the human.
+    warning = actor == "claude-code" and event != "session-start" and engine_roots.fallback_warning(
         "claude-plugin", os.environ.get("CLAUDE_PROJECT_DIR"), data)  # fmt: skip
     status = _dispatch_warned(event, data, warning) if warning else _dispatch(event, data)
     if event in ("pre-edit", "pre-bash"):

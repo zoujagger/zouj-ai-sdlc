@@ -597,7 +597,7 @@ def _read():
     return _raw[0]
 
 
-def _warn_fallback(route):
+def _warn_fallback(route, say=cc._emit):
     """After the event's own output: a launcher written before 0.8, which names no version, may have run the first
     python3 on PATH (0053 contract 13). A recorded launcher never does. OpenCode's adapter uses it too."""
     if integration_version[0] is not None or os.access(SYSTEM_PYTHON, os.X_OK):
@@ -609,7 +609,7 @@ def _warn_fallback(route):
         data = root = None
     warning = fallback_warning(route, root, data)
     if warning:
-        cc._emit(warning + "\n")
+        say(warning + "\n")
 
 
 def _parse(raw):

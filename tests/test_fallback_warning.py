@@ -68,8 +68,8 @@ class Case(RepoCase):
     def call(self, route, *args, session="s1", command="ls", missing=True, markers=None, cwd=None, env=None, **more):
         cwd = str(cwd or self.root)
         payload = {
-            "opencode": {"v": 1, "event": "tool", "tool": "shell", "input": {"command": command}, "codemode": False,
-                         "sessionID": session, "agent": "build", "cwd": cwd},
+            "opencode": {"v": 1, "event": args[0] if args else "tool", "tool": "shell", "input": {"command": command},
+                         "codemode": False, "sessionID": session, "agent": "build", "cwd": cwd},
         }.get(route, {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": command},
                       "cwd": cwd, "session_id": session, **more})  # fmt: skip
         if session is None:
@@ -103,9 +103,11 @@ class Once(Case):
         self.warned(self.call("claude", "bash", session="s2"))
         self.warned(self.call("claude", "bash", env={"CLAUDE_PROJECT_DIR": str(self.temp_home)}))
         self.warned(self.call("codex", "pre-tool-use"), LAUNCHER_FIX)
-        self.warned(self.call("opencode", "tool"), LAUNCHER_FIX)
+        push = "git push --force origin x"  # OpenCode shows blocks only (V-2)
+        self.warned(self.call("opencode", "tool", command=push), LAUNCHER_FIX, status=2)
+        self.silent(self.call("opencode", "tool", command=push), status=2)
         for r in (self.call("claude", "bash"), self.call("claude", "bash", session="s2"),
-                  self.call("codex", "pre-tool-use"), self.call("opencode", "tool")):  # fmt: skip
+                  self.call("codex", "pre-tool-use")):  # fmt: skip
             self.silent(r)
 
     def test_no_usable_id(self):
@@ -205,9 +207,12 @@ class Routes(Case):
     def test_output_that_is_there_is_kept(self):
         plain = self.call("gate", "session-start", missing=False)
         r = self.call("gate", "session-start")
-        self.warned(r)
+        self.silent(r)
         self.assertEqual(r.stdout, plain.stdout)  # text for the agent: no JSON is mixed into it
         self.assertTrue(plain.stdout)
+        r = self.call("gate", "pre-bash")  # so the session's one warning is kept for a hook the human sees (C-3)
+        self.warned(r)
+        self.assertEqual(json.loads(r.stdout), {"systemMessage": r.stderr.strip()})
         self.write("intent", INTENT)
         r = self.call("gate", "prompt", session="s2", prompt="Intent Approved 0001")
         self.warned(r)
@@ -219,13 +224,25 @@ class Routes(Case):
         for route, event in (("codex", "pre-tool-use"), ("opencode", "tool")):
             with self.subTest(route):
                 r = self.call(route, event)
-                self.warned(r, LAUNCHER_FIX)
+                if route == "opencode":  # a plugin before 0.8 drops what an allowed call prints: the warning is kept
+                    self.silent(r)
+                    r = self.call(route, event, command="git push --force origin x")
+                self.warned(r, LAUNCHER_FIX, status=2 if route == "opencode" else 0)
                 self.assertEqual(r.stdout, "")
                 self.assertNotIn(PLUGIN_FIX, r.stderr)
                 r = self.call(route, event, session="s2", command="git push --force origin x")
                 self.warned(r, LAUNCHER_FIX, status=2)
                 self.assertTrue(r.stderr.startswith("BLOCKED [G-BASH-03]"), r.stderr)
         self.warned(self.call("codex", "user-prompt-submit", session="s3", prompt="hello"), LAUNCHER_FIX)
+
+    def test_opencode_idle(self):
+        """V-2: the plugin logs the idle check's stdout, and its stderr only when that is empty."""
+        r = self.call("opencode", "idle")
+        self.assertEqual((r.returncode, r.stdout.count(WARNING)), (0, 1), r.stderr)
+        self.assertTrue(r.stdout.startswith("sdlc idle check: "), r.stdout)
+        self.assertIn(LAUNCHER_FIX, r.stdout)
+        self.silent(self.call("opencode", "idle"))
+        self.silent(self.call("opencode", "tool", command="git push --force origin x"), status=2)
 
     def test_recorded_launcher_never_warns(self):
         for route, event in (("codex", "pre-tool-use"), ("opencode", "tool")):
@@ -245,14 +262,15 @@ class Routes(Case):
         fake.chmod(0o755)
         env = {**self.env, "PATH": f"{bindir}:/usr/bin:/bin", "ZOUJ_SDLC_LIB": str(ROOT / "lib")}
         for harness, event in (("codex", "pre-tool-use"), ("opencode", "tool")):
-            session = uuid.uuid4().hex
+            session, command = uuid.uuid4().hex, "ls" if harness == "codex" else "git push --force origin x"
+            status = 0 if harness == "codex" else 2
             marker = os.path.join("/tmp", Marker.name(self, session, harness))
             old = self.temp_home / f"{harness}-old.sh"
             old.write_text((FIXTURES / f"{harness}-hook-0.7.4.sh").read_text().replace("/usr/bin/python3", "/usr/bin/no-python3"))
             new = render_launcher(harness, self.temp_home / f"{harness}-new.sh", fake, ROOT / "lib", "0.8.0")
-            payload = {"codex": {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "ls"},
+            payload = {"codex": {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": command},
                                  "cwd": str(self.root), "session_id": session},
-                       "opencode": {"v": 1, "event": "tool", "tool": "shell", "input": {"command": "ls"},
+                       "opencode": {"v": 1, "event": "tool", "tool": "shell", "input": {"command": command},
                                     "codemode": False, "sessionID": session, "agent": "build", "cwd": str(self.root)}}[harness]  # fmt: skip
 
             def run(path, *args, event=event, payload=payload):
@@ -261,9 +279,9 @@ class Routes(Case):
 
             with self.subTest(harness):
                 try:
-                    self.silent(run(new, "--engine", str(fake), str(ROOT / "lib"), "0.8.0"))
-                    self.warned(run(old), LAUNCHER_FIX)
-                    self.silent(run(old))
+                    self.silent(run(new, "--engine", str(fake), str(ROOT / "lib"), "0.8.0"), status=status)
+                    self.warned(run(old), LAUNCHER_FIX, status=status)
+                    self.silent(run(old), status=status)
                 finally:
                     if os.path.isdir(marker):
                         os.rmdir(marker)
