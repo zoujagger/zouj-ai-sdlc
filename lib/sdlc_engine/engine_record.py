@@ -8,8 +8,10 @@ import collections
 import contextlib
 import errno
 import os
+import re
 import stat
 import sys
+import tempfile
 import time
 
 from . import engine_roots
@@ -47,6 +49,128 @@ def shown(path, home):
     """`path` for a message: `~` for the home directory, and no control character."""
     home = os.path.normpath(home) if os.path.isabs(home) else ""
     return "".join(c if c.isprintable() else "?" for c in _tilde(path, home))
+
+
+# ---------------------------------------------------------------- where an engine may be bound from (contract 5)
+
+VERSION_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.+-]{0,32}")
+UNQUOTABLE = "'\"\\`$"
+INSTALL = (
+    "install the engine outside every project and temporary directory (uv tool install zouj-ai-sdlc, pipx install "
+    "zouj-ai-sdlc, Homebrew, or a virtualenv in a directory only you can write)"
+)
+WHAT = {"engine": "the engine directory", "interpreter": "the engine's interpreter", "version": "the engine's version"}
+
+
+# The next two are read through the module so a test can stand in for them, in-process only: a fixture tree always sits
+# in a temporary directory. No environment variable changes them, since the agent could set it.
+def _scratch_roots():
+    """Directories anyone can write, refused whatever their modes say."""
+    return ("/tmp", "/var/tmp", "/dev/shm", os.path.abspath(tempfile.gettempdir()))
+
+
+def _ancestors(path):
+    """`path` and every directory above it, up to `/`."""
+    out = [path]
+    while out[-1] != "/":
+        out.append(os.path.dirname(out[-1]) or "/")
+    return out
+
+
+def _private_group(gid):
+    """Whether `gid` is the user's own group: their primary one, named as they are, with no other member."""
+    import grp
+    import pwd
+
+    try:
+        me, group = pwd.getpwuid(os.geteuid()), grp.getgrgid(gid)
+    except KeyError:
+        return False
+    return gid == me.pw_gid and group.gr_name == me.pw_name and set(group.gr_mem) <= {me.pw_name}
+
+
+def _others_can_write(directory):
+    try:
+        st = os.stat(directory)
+    except (FileNotFoundError, NotADirectoryError):
+        return False  # nothing there to write into; the engine that runs exists
+    except OSError:
+        return True  # can't be told: refused
+    if st.st_uid not in (os.geteuid(), 0) or st.st_mode & stat.S_IWOTH:
+        return True
+    return bool(st.st_mode & stat.S_IWGRP) and not _private_group(st.st_gid)
+
+
+def _unquotable(path):
+    """Why a launcher can't hold `path` between single quotes and in JSON as it is, or ""."""
+    holds = ""
+    try:
+        size = len(path.encode("utf-8"))
+    except UnicodeEncodeError:
+        size, holds = 0, "bytes that aren't UTF-8"
+    if any(ord(c) < 32 or ord(c) == 127 for c in path):
+        holds = "a control character"
+    holds = holds or next((c for c in path if c in UNQUOTABLE), "")
+    if holds:
+        return f"a path the launcher can't quote (it holds {holds})"
+    if size > engine_roots.MAX_PATH:
+        return "a path the launcher can't quote (it is over 4,095 bytes)"
+    if not path.startswith("/") or path.startswith("//") or os.path.normpath(path) != path:
+        return "a path the launcher can't quote (it is not a normal absolute path)"
+    return ""
+
+
+def location_problems(engine, root, home):
+    """[(what, path, reason)]: why `engine` can't be bound to the repository `root`, or [] (contract 5). `what` is
+    engine, interpreter or version. The interpreter's directory is checked as written and as resolved. Runs no git."""
+    home_real = os.path.realpath(home)
+    roots = [r for r in dict.fromkeys((os.path.abspath(root), os.path.realpath(root)))
+             if not engine_roots._no_project(os.path.realpath(r), home_real)]  # fmt: skip
+    problems = []
+
+    def project_of(directory):
+        for r in roots:
+            if engine_roots._inside(directory, r):
+                return r
+        for d in _ancestors(directory):
+            if not engine_roots._no_project(d, home_real) and os.path.lexists(os.path.join(d, ".git")):
+                return d
+        return None
+
+    if engine_roots._too_wide(engine.lib, home):
+        problems.append(("engine", engine.lib, "`/`, the home directory or a directory above it"))
+    written = os.path.dirname(os.path.abspath(engine.py))
+    resolved = os.path.dirname(os.path.realpath(engine.py))
+    checked = [("engine", engine.lib, os.path.abspath(engine.lib)), ("engine", engine.lib, os.path.realpath(engine.lib)),
+               ("interpreter", engine.py, written), ("interpreter", engine.py, resolved)]  # fmt: skip
+    for what, path, directory in checked:
+        project = project_of(directory)
+        if project:
+            problems.append((what, path, f"inside the project root '{shown(project, home)}', which the agent can change"))
+    for what, path, directory in checked:
+        open_ = next((s for s in _scratch_roots() if engine_roots._inside(directory, s)), None)
+        open_ = open_ or next((d for d in _ancestors(directory) if _others_can_write(d)), None)
+        if open_:
+            problems.append((what, path, f"in a directory others can write ('{shown(open_, home)}')"))
+    for what, path in (("engine", engine.lib), ("interpreter", engine.py)):
+        reason = _unquotable(path)
+        if reason:
+            problems.append((what, path, reason))
+    if not VERSION_RE.fullmatch(engine.version):
+        problems.append(("version", engine.version, "a version the launcher can't quote (it isn't like 1.2.3)"))
+    return list(dict.fromkeys(problems))
+
+
+def location_refusal(command, problem, home):
+    """The message of `sdlc <command>` for one of location_problems' refusals."""
+    what, path, reason = problem
+    return (
+        f"sdlc {command} refused [G-FAIL-07]: {WHAT[what]} '{shown(path, home)}' is {reason}.\n"
+        f"Procedure: {INSTALL}, then run sdlc {command} from it in your own terminal. (details: sdlc why G-FAIL-07)"
+    )
+
+
+# ---------------------------------------------------------------- the record (contracts 10, 11)
 
 
 def _directory(home, create):

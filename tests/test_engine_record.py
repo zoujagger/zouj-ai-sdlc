@@ -352,6 +352,188 @@ class Repair(RecordCase):
         self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["engines", "engines.lock"])
 
 
+class Location(RecordCase):
+    """S9: contract 5's checks before anything is written. The fixture trees sit under a temp directory, which the real
+    checks refuse, so `_scratch_roots` and `_ancestors` are patched in-process: the test's base counts as outside every
+    temp directory and the walk up stops there. test_unpatched_* runs the real ones."""
+
+    def setUp(self):
+        super().setUp()
+        self.base = self.temp_home
+        self.user = self.dir_at("home/me")  # HOME for these checks
+        self.repo = self.dir_at("home/me/repo")
+        self.good = self.make("srv/eng")
+        self.patch("_scratch_roots", lambda: ())
+        self.patch("_ancestors", self.walk)
+
+    def patch(self, name, value):
+        p = mock.patch.object(engine_record, name, value)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def walk(self, path):
+        out = [path]
+        while out[-1] not in (str(self.base), "/"):
+            out.append(os.path.dirname(out[-1]))
+        return out
+
+    def dir_at(self, rel):
+        d = self.base / rel
+        d.mkdir(parents=True, exist_ok=True)
+        return str(d)
+
+    def make(self, rel, version="1.2.3"):
+        """An engine installed as a virtualenv: <rel>/lib and <rel>/bin/python."""
+        lib, py = self.dir_at(rel + "/lib"), self.dir_at(rel + "/bin") + "/python"
+        with open(py, "w") as f:
+            f.write("#!/bin/sh\n")
+        return engine_record.Engine(py, lib, version)
+
+    def problems(self, engine=None, root=None):
+        return engine_record.location_problems(engine or self.good, root or self.repo, self.user)
+
+    def reasons(self, engine=None, **kw):
+        return [(what, reason) for what, _path, reason in self.problems(engine, **kw)]
+
+    def assertProblem(self, engine, what, *parts):
+        got = self.reasons(engine)
+        self.assertTrue(got, "accepted")
+        self.assertEqual(got[0][0], what, got)
+        for part in parts:
+            self.assertIn(part, got[0][1])
+
+    def test_good_engine(self):
+        self.assertEqual(self.problems(), [])
+
+    def test_inside_the_bound_repo(self):
+        inside = self.make("home/me/repo/.venv")
+        self.assertProblem(inside, "engine", "inside the project root '~/repo', which the agent can change")
+        self.assertProblem(self.good._replace(py=inside.py), "interpreter", "inside the project root '~/repo'")
+        into = self.dir_at("srv/links") + "/python"  # outside as written, inside as resolved
+        os.symlink(inside.py, into)
+        self.assertProblem(self.good._replace(py=into), "interpreter", "inside the project root")
+        out = self.repo + "/python"  # inside as written, outside as resolved
+        os.symlink(self.good.py, out)
+        self.assertProblem(self.good._replace(py=out), "interpreter", "inside the project root")
+        link = str(self.base / "repo-link")
+        os.symlink(self.repo, link)
+        self.assertTrue(self.problems(inside, root=link))
+
+    def test_below_a_git_ancestor(self):
+        other = self.make("srv/work/tree/.venv")
+        self.assertEqual(self.reasons(other), [])
+        os.mkdir(self.base / "srv/work/.git")
+        self.assertProblem(other, "engine", "inside the project root")
+        os.rmdir(self.base / "srv/work/.git")
+        (self.base / "srv/work/tree/.git").write_text("gitdir: /x\n")  # a worktree or a submodule
+        self.assertProblem(other, "engine", "inside the project root")
+        # home, and anything above it, is no project
+        for rel in ("home/me/.git", "home/.git", ".git"):
+            os.mkdir(self.base / rel)
+        self.assertEqual(self.reasons(self.make("home/me/tools/eng")), [])
+
+    def test_world_or_group_writable(self):
+        e, parent = self.good, self.base / "srv"
+        for mode in (0o777, 0o1777, 0o757):
+            parent.chmod(mode)
+            with self.subTest(oct(mode)):
+                self.assertProblem(e, "engine", "in a directory others can write ('", "srv')")
+        parent.chmod(0o775)
+        with mock.patch.object(engine_record, "_private_group", lambda gid: False):
+            self.assertProblem(e, "engine", "in a directory others can write")
+        with mock.patch.object(engine_record, "_private_group", lambda gid: True):
+            self.assertEqual(self.reasons(e), [])
+        parent.chmod(0o755)
+        real = os.stat
+
+        def foreign(path, *a, **kw):
+            st = real(path, *a, **kw)
+            if str(path) != str(parent):
+                return st
+            return os.stat_result([st.st_mode, st.st_ino, st.st_dev, st.st_nlink, os.geteuid() + 1, *st[5:]])
+
+        with mock.patch.object(os, "stat", foreign):
+            self.assertProblem(e, "engine", "in a directory others can write")
+
+    def test_private_group(self):
+        import types
+
+        me = types.SimpleNamespace(pw_name="me", pw_gid=1234)
+        for name, members, gid, want in (("me", [], 1234, True), ("me", ["me"], 1234, True), ("me", ["x"], 1234, False),
+                                         ("staff", [], 1234, False), ("me", [], 50, False)):  # fmt: skip
+            with self.subTest(name=name, members=members, gid=gid), \
+                    mock.patch("pwd.getpwuid", lambda uid: me), \
+                    mock.patch("grp.getgrgid", lambda g: types.SimpleNamespace(gr_name=name, gr_mem=members)):  # fmt: skip
+                self.assertIs(engine_record._private_group(gid), want)
+        with mock.patch("grp.getgrgid", side_effect=KeyError):
+            self.assertIs(engine_record._private_group(1234), False)
+
+    def test_interpreter_directory_writable(self):
+        e = self.make("srv/other")
+        (self.base / "srv/other/bin").chmod(0o777)
+        self.assertProblem(self.good._replace(py=e.py), "interpreter", "in a directory others can write", "/bin')")
+
+    def test_unquotable(self):
+        for ch, shown in (("'", "'"), ('"', '"'), ("\\", "\\"), ("`", "`"), ("$", "$"), ("\n", "a control character"),
+                          ("\x7f", "a control character"), ("\udcff", "bytes that aren't UTF-8")):  # fmt: skip
+            with self.subTest(ch=ch):
+                got = engine_record._unquotable(f"/opt/a{ch}b/lib")
+                self.assertIn("a path the launcher can't quote (it holds " + shown, got)
+        self.assertIn("4,095 bytes", engine_record._unquotable("/" + "x" * 4095))
+        self.assertIn("not a normal", engine_record._unquotable("/opt/../x"))
+        self.assertIn("not a normal", engine_record._unquotable("opt/x"))
+        for ok in ("/opt/my engines/lib", "/opt/é/lib", "/" + "x" * 4094):
+            self.assertEqual(engine_record._unquotable(ok), "")
+        self.assertProblem(self.make("srv/it's"), "engine", "can't quote")
+        self.assertEqual(self.reasons(self.make("srv/a é")), [])
+
+    def test_version(self):
+        for bad in ("1.0", "", "1.0.0;x", "1.0.0 ", "1.0.0\n", "v1.0.0", "1.0.0" + "a" * 33):
+            with self.subTest(bad=bad):
+                self.assertProblem(self.good._replace(version=bad), "version", "can't quote")
+        for ok in ("0.7.4", "0.8.0rc1", "1.0.0+local.2"):
+            self.assertEqual(self.reasons(self.good._replace(version=ok)), [])
+
+    def test_too_wide(self):
+        for lib in ("/", self.user, os.path.dirname(self.user)):
+            with self.subTest(lib=lib):
+                self.assertProblem(self.good._replace(lib=lib), "engine", "home directory")
+
+    def test_message(self):
+        inside = self.make("home/me/repo/.venv")
+        want = (
+            "sdlc bind codex refused [G-FAIL-07]: the engine directory '~/repo/.venv/lib' is inside the project root "
+            "'~/repo', which the agent can change.\n"
+            "Procedure: install the engine outside every project and temporary directory (uv tool install zouj-ai-sdlc, "
+            "pipx install zouj-ai-sdlc, Homebrew, or a virtualenv in a directory only you can write), then run sdlc "
+            "bind codex from it in your own terminal. (details: sdlc why G-FAIL-07)"
+        )
+        problem = self.problems(inside)[0]
+        self.assertEqual(engine_record.location_refusal("bind codex", problem, self.user), want)
+        problem = self.problems(self.good._replace(py=inside.py))[0]
+        text = engine_record.location_refusal("repair", problem, self.user)
+        self.assertTrue(text.startswith("sdlc repair refused [G-FAIL-07]: the engine's interpreter '~/repo/.venv/bin"), text)
+        self.assertIn("then run sdlc repair from it", text)
+
+    def test_scratch_lexical(self):
+        mock.patch.stopall()
+        for d in ("/tmp", "/var/tmp", "/dev/shm", __import__("tempfile").gettempdir()):
+            with self.subTest(d):
+                e = engine_record.Engine("/usr/bin/python3", d + "/x/lib", "1.2.3")
+                got = engine_record.location_problems(e, "/nonexistent-repo", "/home/nobody-here")
+                self.assertEqual(got[0][0], "engine")
+                self.assertIn("in a directory others can write", got[0][2])
+
+    def test_unpatched_refuses_temp_and_checkout(self):
+        mock.patch.stopall()
+        home = str(self.dir_at("home/other"))
+        checkout = engine_record.Engine("/usr/bin/python3", str(ROOT / "lib"), "1.2.3")
+        got = engine_record.location_problems(checkout, "/nonexistent-repo", home)
+        self.assertIn("inside the project root", got[0][2])
+        copy = engine_record.Engine("/usr/bin/python3", self.good.lib, "1.2.3")
+        self.assertTrue(engine_record.location_problems(copy, "/nonexistent-repo", home))
+
+
 class Message(unittest.TestCase):
     def test_g_fail_05_names_repair(self):
         from sdlc_engine.core import errors, port

@@ -513,7 +513,7 @@ def text(route): ...      # contract 13's line, plus the Codex/OpenCode or the p
     (`test_unreadable_record_blocks_every_guard`: same rule id, new procedure) and the baseline.
   - Covers: AC-3
 
-- [ ] **S9**: Refuse an engine inside a project, under a temporary or writable directory, or unquotable, at bind time (contract 5)
+- [x] **S9**: Refuse an engine inside a project, under a temporary or writable directory, or unquotable, at bind time (contract 5)
   - Files:
     - `lib/sdlc_engine/engine_record.py` (modify): `location_problems(engine, root, home)`, `_scratch_roots`,
       `_ancestors`, `_unquotable(path)` and `_VERSION_RE` (the Data model's path and version rules), and the message
