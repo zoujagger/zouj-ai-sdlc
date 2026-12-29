@@ -491,8 +491,12 @@ def _as_on_disk(root, spec, ledger):
     for item in owner["items"]:
         pointer = tuple(item["pointer"])
         marks = _markers(item["value"])
-        items += [(pointer, el) for el in kind.array(spec.path, doc, pointer) or []
-                  if _markers(el) & marks or _runs_launcher(el, only=True)][:1]  # fmt: skip
+        groups = [el for el in kind.array(spec.path, doc, pointer) or [] if _markers(el) & marks or _runs_launcher(el)]
+        if len(groups) > 1 or groups and not (_markers(groups[0]) & marks or _runs_launcher(groups[0], only=True)):
+            _refuse(spec.path, "more than one matcher group is the engine's or runs its launcher, or one also runs a "
+                    "hook of yours", "leave one group that runs only .codex/sdlc-hook.sh, then run the command again",
+                    name=_pkey(pointer))  # fmt: skip
+        items += [(pointer, el) for el in groups]
     owner["items"] = [{"pointer": list(p), "value": v} for p, v in items]
     owner["sha256"] = _items_canon(items)
     return out

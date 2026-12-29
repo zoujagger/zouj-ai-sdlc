@@ -650,6 +650,16 @@ class HandEdited(LifecycleCase):
             self.refused("repair", "--yes", parts=(self.HOOKS,))
             self.refused("repair", "--force", "--yes", parts=(self.HOOKS, '"PreToolUse"', "Procedure:"))
 
+    def test_a_group_shared_with_the_humans_hook(self):
+        """A relabelled group that also runs a hook of the human's isn't replaced: --force would drop theirs."""
+        self.bound()
+        self.relabel("Stop")
+        doc = json.loads((self.root / self.HOOKS).read_text())
+        doc["hooks"]["Stop"][0]["hooks"].append({"type": "command", "command": "ours"})
+        (self.root / self.HOOKS).write_text(json.dumps(doc, indent=2) + "\n")
+        with self.running(self.two, "static"):
+            self.refused("repair", "--force", "--yes", parts=(self.HOOKS, '"Stop"', "Procedure:"))
+
     def test_broken_hooks_file(self):
         """Not JSON any more: --force can't keep the human's hooks, so it refuses too."""
         self.bound()
