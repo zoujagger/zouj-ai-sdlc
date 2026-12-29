@@ -991,6 +991,17 @@ class Adapter(helpers.HomeIsolation, unittest.TestCase):
     """S7 (AC-2, AC-3): the Claude Code adapter: hook JSON → ToolCall → decide() → exit status and stderr. 0023 S7
     (AC-1, R-5): it decides guard-bash, guard-deploy and guard-tests too."""
 
+    def setUp(self):
+        import os
+        from unittest import mock
+
+        super().setUp()
+        project = self.temp_home / "project"  # from the checkout's top, this engine would be in the project (G-FAIL-07)
+        project.mkdir()
+        patch = mock.patch.dict(os.environ, {"CLAUDE_PROJECT_DIR": str(project)})
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def test_corpus_through_the_adapter(self):
         import json
         from concurrent.futures import ThreadPoolExecutor
