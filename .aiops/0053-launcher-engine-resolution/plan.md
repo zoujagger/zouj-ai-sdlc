@@ -723,7 +723,7 @@ def text(route): ...      # contract 13's line, plus the Codex/OpenCode or the p
     `tests.test_cli` and the baseline.
   - Covers: AC-1, AC-5
 
-- [ ] **S16**: Wire `bind` and `unbind`: location, placement, the record, the local files, and the agent's printed command (R-4, R-7, R-9, R-11, R-12)
+- [x] **S16**: Wire `bind` and `unbind`: location, placement, the record, the local files, and the agent's printed command (R-4, R-7, R-9, R-11, R-12)
   - Files:
     - `lib/sdlc_engine/projections.py` (modify): `run_bind` (`:2043-2107`) and `run_unbind` (`:2110-2146`) follow
       the spec's command order for `codex` and `opencode`:
@@ -1012,3 +1012,12 @@ def text(route): ...      # contract 13's line, plus the Codex/OpenCode or the p
 | 2026-12-29 | S15 | A local ledger that is a link, unreadable, of another schema or holding another path is refused by `bind`, `unbind`, `repair` and `upgrade`, and `save` leaves it alone | the plan names only a path in both ledgers; read as empty, a damaged ledger would be overwritten and its files forgotten | this commit |
 | 2026-12-29 | S15 | `engine_placed()` is added in S15, and the ledger helpers of `test_projection_integration` read both ledgers | S15's own tests run under it (the plan lists it under S16), and those helpers read install-state directly | this commit |
 | 2026-12-29 | S15 | `test_projections.HarnessProjections.test_summary_counts` fills the note's engine | it broke in S14, whose note names the engine; S14's targeted runs didn't include that class | this commit |
+| 2026-12-29 | S16 | `bind --dry-run` from an unplaced engine is refused, without a prompt | S16's order runs only steps 1 and 3 in a dry run, but its test and contract 6 refuse it; the stricter reading | this commit |
+| 2026-12-29 | S16 | The `.gitignore` lines are written before the files, not after | an interrupted bind must not leave machine-local files that git offers to commit | this commit |
+| 2026-12-29 | S16 | `unbind` keeps the `.gitignore` lines of a harness whose engine-bearing file was kept because it was edited | the file is still on disk and still machine-local | this commit |
+| 2026-12-29 | S16 | Without `.aiops/`, `bind codex` and `bind opencode` skip the engine checks | they write guidance only there, no engine-bearing file | this commit |
+| 2026-12-29 | S16 | `bind` with tracked machine-local files moves the entries and adds the ignore lines of both harnesses | `save` takes every machine-local entry out of install-state, so a half-moved binding would stay in git | this commit |
+| 2026-12-29 | S16 | `MIGRATION_NOTE` is printed by `bind`, not `unbind` | contract 15 names `repair`, `upgrade` and `bind`; `unbind` removes the files | this commit |
+| 2026-12-29 | S16 | `engine_record.check` and `report_update` hold steps 2 and 5, and refuse with `Refused`, which `cmd_bind` prints | S17's `repair` and `upgrade` need the same two steps | this commit |
+| 2026-12-29 | S16 | The bind tests that ran `bin/sdlc` run in process (`helpers.PlacedEngine`), and `test_through_bin_sdlc` binds claude and gemini | a subprocess can't be patched, and this checkout is refused, which that test now also pins | this commit |
+| 2026-12-29 | S16 | `engine_roots.VERSION_RE` becomes the text `VERSION` | S13 made every guard import `re` (`test_engine_roots.Imports`, found by S14's full run) | this commit |

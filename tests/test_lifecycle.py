@@ -9,7 +9,7 @@ import subprocess
 import sys
 import unittest
 
-from helpers import INTENT, ROOT, RepoCase
+from helpers import INTENT, ROOT, RepoCase, engine_placed
 from test_setup import SetupCase
 
 VERSION = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text())["version"]
@@ -1238,6 +1238,9 @@ class ProjectionLifecycle(RepoCase):
         shutil.rmtree(self.root / ".aiops")
         self.assertEqual(self.run_sdlc("init", "--with", "all").returncode, 0)
         self.version = {"gemini": 1}
+        placed = engine_placed()  # 0053 S16: this checkout can't be bound for real
+        placed.__enter__()
+        self.addCleanup(placed.__exit__, None, None, None)
         for harness in ("codex", "gemini", "opencode", "claude"):
             self.assertEqual(self.main("bind", harness)[0], 0, harness)
 

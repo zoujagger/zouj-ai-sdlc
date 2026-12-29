@@ -77,6 +77,30 @@ def engine_placed():
         yield
 
 
+class PlacedEngine:
+    """Before RepoCase in a class's bases: `run_sdlc` calls `cli.main` in this process, under engine_placed(), as a
+    subprocess from this checkout can't bind codex or opencode (0053 S16). Same arguments and result."""
+
+    placed = staticmethod(engine_placed)
+
+    def run_sdlc(self, *args, stdin="", env=None):
+        import io
+        from unittest import mock
+
+        from sdlc_engine import cli
+
+        out, err, cwd = io.StringIO(), io.StringIO(), os.getcwd()
+        with mock.patch.dict(os.environ, {**self.env, **(env or {})}, clear=True), self.placed(), \
+                mock.patch.object(sys, "stdin", io.StringIO(stdin)), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):  # fmt: skip
+            os.chdir(self.root)
+            try:
+                code = cli.main(list(args))
+            finally:
+                os.chdir(cwd)
+        return subprocess.CompletedProcess(args, code, out.getvalue(), err.getvalue())
+
+
 class HomeIsolation:
     """A mixin, before TestCase: each test gets its own empty HOME, and fails if the real engines record changed."""
 

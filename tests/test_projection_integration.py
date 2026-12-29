@@ -9,7 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from helpers import RepoCase
+from helpers import PlacedEngine, RepoCase, engine_placed
 
 HARNESSES = ("claude", "codex", "gemini", "opencode")
 USER_FILES = {
@@ -37,9 +37,12 @@ def tree(root):
     return out
 
 
-class Case(RepoCase):
+class Case(PlacedEngine, RepoCase):
     def setUp(self):
         super().setUp()
+        placed = engine_placed()  # `sdlc` and `ok` too: this checkout can't be bound for real (0053 S16)
+        placed.__enter__()
+        self.addCleanup(placed.__exit__, None, None, None)
         self._cwd = os.getcwd()
         os.chdir(self.root)
 
@@ -132,17 +135,24 @@ class BindUnbindOrders(Case):
         self.assertEqual(self.run_orders(self.CO_OWNERS, list(itertools.product(orders, repeat=2))), 36)
 
     def test_through_bin_sdlc(self):
-        """Twice through the real `bin/sdlc` subprocess (all four harnesses, 0038 R-9)."""
+        """Twice through the real `bin/sdlc` subprocess (0038 R-9). codex and opencode record the engine they run, and
+        this one is a checkout: refused, with nothing written (0053 S16)."""
         self.write_user_files()
         snapshot = tree(self.root)
-        for order in (("claude", "codex", "gemini", "opencode"), ("opencode", "gemini", "codex", "claude")):
+        for order in (("claude", "gemini"), ("gemini", "claude")):
             for h in order:
-                r = self.run_sdlc("bind", h)
+                r = RepoCase.run_sdlc(self, "bind", h)
                 self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            bound = tree(self.root)
+            for h in ("codex", "opencode"):
+                r = RepoCase.run_sdlc(self, "bind", h)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn("G-FAIL-07", r.stderr)
+                self.assertEqual(tree(self.root), bound)
             self.assertTrue((self.root / ".claude/agents/sdlc-implementer.md").is_file())
             self.assertTrue((self.root / ".agents/skills/sdlc-intent/SKILL.md").is_file())
             for h in reversed(order):
-                r = self.run_sdlc("unbind", h)
+                r = RepoCase.run_sdlc(self, "unbind", h)
                 self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertEqual(tree(self.root), snapshot)
 

@@ -138,12 +138,12 @@ class PluginRootOverride(unittest.TestCase):
             (("draft", "0001", "spec"), ""),
             (("validate",), ""),
             (("why", "G-FAIL-05"), ""),
-            (("bind", "codex"), ""),
+            (("bind", "claude"), ""),
             (("hook", "session-start"), session),
             (("init", "--dry-run"), ""),
             (("init", "--with", "review", "--dry-run"), ""),
             (("setup", "--stack", "python", "--dry-run"), ""),
-            (("bind", "claude", "--dry-run"), ""),
+            (("bind", "gemini", "--dry-run"), ""),
         ):
             r = self.sdlc(repo, env, *args, stdin=stdin)
             other = plugin_root if plugin_root is not None else ROOT

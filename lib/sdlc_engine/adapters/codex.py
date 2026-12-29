@@ -25,7 +25,7 @@ from pathlib import Path
 
 from ..core import errors, port
 from ..core.model import Decision, ToolCall
-from ..engine_roots import VERSION_RE
+from ..engine_roots import VERSION
 from . import claude_code as cc
 from .codex_patch import PatchError, apply_hunks, parse
 
@@ -697,7 +697,7 @@ def _launcher_args(argv):
     whose version is kept in `integration_version` and decides nothing. OpenCode's adapter uses it too."""
     integration_version[0] = None
     rest = list(argv[1:])
-    known = not rest or (len(rest) == 2 and rest[0] == "--launcher-version" and bool(VERSION_RE.fullmatch(rest[1])))
+    known = not rest or (len(rest) == 2 and rest[0] == "--launcher-version" and bool(re.fullmatch(VERSION, rest[1])))
     if known and rest:
         integration_version[0] = rest[1]
     return (argv[0] if argv else ""), known

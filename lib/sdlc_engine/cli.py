@@ -1043,13 +1043,16 @@ def cmd_bind(root, args):
     if len(args) not in (1, 2) or (len(args) == 2 and args[1] != "--dry-run"):
         out("usage: sdlc bind <claude|codex|gemini|opencode> [--dry-run]", sys.stderr)
         return 1
-    from . import projections
+    from . import engine_record, projections
 
     try:  # 0035: with .aiops/, bind records its projections in install-state (ADR 0008)
         code = projections.run_bind(root, args[0], "--dry-run" in args, out, lambda m: out(m, sys.stderr))
         if code is not None:
             return code
         path, old, result, changed = bindings.bind(root, args[0], dry_run="--dry-run" in args)
+    except engine_record.Refused as exc:  # 0053 S16: the engine's own refusal, already worded
+        out(str(exc), sys.stderr)
+        return 1
     except (OSError, ValueError, KeyError) as exc:
         out(f"bind refused: {exc}", sys.stderr)
         return 1

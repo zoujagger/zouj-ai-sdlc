@@ -174,19 +174,26 @@ def _read_gitignore(root):
     return f.read_bytes() if f.is_file() else b""
 
 
-def ensure_ignored(root, harness):
-    """Add the harness's machine-local files to the root .gitignore, each line only when missing: True if written."""
-    if harness not in LOCAL_FILES:
-        return False
-    old = _read_gitignore(root)
-    have = {ln.strip() for ln in old.decode("utf-8", errors="replace").splitlines()}
-    comment, *lines = _ignore_block(harness)
-    missing = [ln for ln in lines if ln not in have]
-    if not missing:
-        return False
-    new = old + (b"\n" if old and not old.endswith(b"\n") else b"")
-    cli.write_file(root, ".gitignore", new + "".join(ln + "\n" for ln in (comment, *missing)).encode())
-    return True
+def ignored_text(root, harnesses):
+    """(the root .gitignore's bytes, the same with the harnesses' machine-local files), each line added only when
+    missing. Refuses a link (OSError)."""
+    old = new = _read_gitignore(root)
+    for harness in harnesses:
+        have = {ln.strip() for ln in new.decode("utf-8", errors="replace").splitlines()}
+        comment, *lines = _ignore_block(harness)
+        missing = [ln for ln in lines if ln not in have]
+        if missing:
+            new += b"\n" if new and not new.endswith(b"\n") else b""
+            new += "".join(ln + "\n" for ln in (comment, *missing)).encode()
+    return old, new
+
+
+def ensure_ignored(root, *harnesses):
+    """Add the harnesses' machine-local files to the root .gitignore: True if written."""
+    old, new = ignored_text(root, [h for h in harnesses if h in LOCAL_FILES])
+    if new != old:
+        cli.write_file(root, ".gitignore", new)
+    return new != old
 
 
 def drop_ignored(root, harness):

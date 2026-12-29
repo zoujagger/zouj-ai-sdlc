@@ -8,6 +8,7 @@ import collections
 import contextlib
 import errno
 import os
+import re
 import shlex
 import stat
 import sys
@@ -53,7 +54,7 @@ def shown(path, home):
 
 # ---------------------------------------------------------------- where an engine may be bound from (contract 5)
 
-VERSION_RE = engine_roots.VERSION_RE
+VERSION_RE = re.compile(engine_roots.VERSION)
 UNQUOTABLE = "'\"\\`$"
 INSTALL = (
     "install the engine outside every project and temporary directory (uv tool install zouj-ai-sdlc, pipx install "
@@ -219,6 +220,52 @@ def placement(engine, home, recorded):
     if any(lib != r and engine_roots._inside(lib, r) for r in roots) or _system_site(lib):
         return "static"
     return "recorded" if engine.lib in recorded else "unplaced"
+
+
+class Refused(ValueError):
+    """A command refused over its engine: the whole message, printed as it is. Nothing was written."""
+
+
+def record_refusal(command, exc):
+    """The message of `sdlc <command>` for a RecordRefused raised before anything was written."""
+    return f"sdlc {command} refused [{exc.rule}]: {exc.reason}\nProcedure: {exc.procedure}"
+
+
+def check(command, root, home, opts, args=None):
+    """Contracts 5 and 6, before a command writes an engine-bearing file: (the running engine, whether the record has
+    it). Raises Refused when the engine's location, the record or its placement doesn't allow it. The human may be
+    asked, never an agent's command. `args` is the command as printed for the human (default: `command`)."""
+    from . import approvals
+
+    engine, args = running(), args or command.split()
+    problems = location_problems(engine, root, home)
+    if problems:
+        raise Refused(location_refusal(command, problems[0], home))
+    try:
+        _directory(home, create=False)
+        recorded = _read(home)[1]
+    except RecordRefused as e:
+        raise Refused(record_refusal(command, e)) from None
+    if placement(engine, home, recorded) == "unplaced" and (
+        approvals.running_under_agent() or not confirm_record(engine, home, opts)
+    ):
+        raise Refused(placement_refusal(engine, home, *args))
+    return engine, engine.lib in recorded
+
+
+def report_update(home, say, warn, written, **change):
+    """update() after a command wrote its files, reported through `say`: 0, or 1 with the way to finish on `warn`."""
+    try:
+        for line in change_lines(update(home, **change), home):
+            say(line)
+    except (RecordRefused, OSError) as e:
+        reason = e.reason if isinstance(e, RecordRefused) else f"{e}."
+        warn(
+            f"{written}, but the engines record wasn't updated [G-FAIL-05]: {reason}\n"
+            f"Procedure: run {engine_command('repair')} in your own terminal: sdlc repair updates the record."
+        )
+        return 1
+    return 0
 
 
 def confirm_record(engine, home, opts, ask=None):

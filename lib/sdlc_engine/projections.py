@@ -2073,11 +2073,11 @@ def _blocked(root, paths):
     return [p for p in paths if not lifecycle.agent_may_write(Path(root), p)]
 
 
-def _human(root, command, paths):
-    from . import lifecycle
+def _human(command, paths):
+    from . import engine_record
 
     return (f"the agent may not write {', '.join(paths)} (human-owned, protected, or locked in a read-only state)",
-            f"the human runs, in their own terminal: {lifecycle.human_command(command)}")
+            f"the human runs, in their own terminal: {engine_record.engine_command(*command.split())}")
 
 
 def no_ledger_hint(harness):
@@ -2090,10 +2090,11 @@ def no_ledger_hint(harness):
 
 def run_bind(root, harness, dry_run, out, err):
     """`sdlc bind <harness>` with the ledger: exit code. Without .aiops/ the caller keeps 0033's behavior, unless
-    a projection needs the ledger (R-10)."""
-    from . import lifecycle
+    a projection needs the ledger (R-10). codex and opencode carry the running engine: its location and placement are
+    checked first, then the plan, then come the files with their ledgers, and the engines record last (0053 S16)."""
+    from . import approvals, engine_record, lifecycle
 
-    root = Path(root)
+    root, home, agent = Path(root), os.environ.get("HOME", ""), approvals.running_under_agent()
     specs = desired(harness)
     if not (root / ".aiops").is_dir():
         # 0039 R-12: codex's hook items wait for the ledger, as its files do (guidance only)
@@ -2104,15 +2105,22 @@ def run_bind(root, harness, dry_run, out, err):
         # 0037 plan: the skill and agent files need the ledger, so without .aiops/ bind stays guidance only, as 0033;
         # the caller prints no_ledger_hint() once that guidance bind succeeded (review round 1, L-5)
         return None
+    local = harness in lifecycle.LOCAL_FILES
+    if local:
+        engine, recorded = engine_record.check(f"bind {harness}", root, home, {"--dry-run": dry_run})
     led = Ledger(root)
     before = led.text()
     adopted = adopt_regions(root, led.ledger)
     actions = plan(root, specs, led.ledger)
+    tracked = lifecycle.tracked_local(root) if local and not agent else []
+    # a binding committed before 0053 moves whole: save() takes every machine-local entry out of install-state
+    ignore = [h for h, files in lifecycle.LOCAL_FILES.items() if h == harness or set(files) & set(tracked)]
+    ignored = lifecycle.ignored_text(root, ignore) if local and not agent else (b"", b"")
     writes = [a for a in actions if a.op in ("create", "replace")]
     blocked = _blocked(root, sorted({a.spec.path for a in writes}))
     held = [p for p in blocked if _held(p)]  # 0039, 0040 R-13: the rest of the bind goes on
     if set(blocked) - set(held):
-        _refuse(*([blocked[0]] + list(_human(root, f"bind {harness}", blocked))))
+        _refuse(*([blocked[0]] + list(_human(f"bind {harness}", blocked))))
     if held:
         actions = [a for a in actions if a.spec.path not in held]
         writes = [a for a in writes if a.spec.path not in held]
@@ -2127,8 +2135,12 @@ def run_bind(root, harness, dry_run, out, err):
         after = led.text(ledger)
         if after != before:
             diffs.append(_diff(lifecycle.STATE, None if led.fresh else before, after))
+        if ignored[0] != ignored[1]:
+            diffs.append(_diff(".gitignore", ignored[0] or None, ignored[1]))
         out("".join(diffs) or "No changes.")
         return 0
+    if ignored[0] != ignored[1]:  # before the files, so an interrupted bind never leaves them to be committed
+        lifecycle.ensure_ignored(root, *ignore)
     if adopted:
         led.save()
     written = apply(root, actions, led.ledger, led.save)
@@ -2145,18 +2157,27 @@ def run_bind(root, harness, dry_run, out, err):
         out(f"Projected {len(wrote)} files: {_counts(wrote)}." if wrote
             else f"Projected files already current ({_counts(files)}).")
     if held:
-        reason, procedure = _human(root, f"bind {harness}", held)
-        out(f"  not written: {reason}; {procedure}")
+        out(f"  not written: {', '.join(held)}")
+    if local and agent and (held or not recorded):
+        out(engine_record.held_message(engine, home, "bind", harness))
     note = hooks_note(written)
     if note:
         out(note)
+    if tracked:
+        led.save()  # when every file was current, nothing above moved their entries
+        out(lifecycle.migration_note(tracked))
     if harness == "claude" and plugin_enabled(root):
         out(TWICE)
+    if local and not agent:
+        return engine_record.report_update(home, out, err, f"{harness} is bound", add=engine.lib)
     return 0
 
 
 def run_unbind(root, harness, out, err):
-    """`sdlc unbind <harness>` with the ledger: exit code, or None without .aiops/ (0033's behavior)."""
+    """`sdlc unbind <harness>` with the ledger: exit code, or None without .aiops/ (0033's behavior). codex and
+    opencode also give back their .gitignore lines and prune the engines record (0053 S16)."""
+    from . import approvals, engine_record, lifecycle
+
     root = Path(root)
     desired(harness)  # an unknown harness is refused
     if not (root / ".aiops").is_dir():
@@ -2170,8 +2191,11 @@ def run_unbind(root, harness, out, err):
     validate_ledger(root, led.ledger, harness)  # before any write, the adoption save included (H-1)
     paths = sorted(p for p, e in led.ledger.items() if harness in (e.get("owners") or {}))
     blocked = _blocked(root, paths)
+    local, agent = harness in lifecycle.LOCAL_FILES, approvals.running_under_agent()
+    if local and agent and paths:  # the machine-local files are the human's, also in a clone that lacks them
+        blocked = sorted({*blocked, *lifecycle.LOCAL_FILES[harness]})
     if blocked:
-        _refuse(*([blocked[0]] + list(_human(root, f"unbind {harness}", blocked))))
+        _refuse(*([blocked[0]] + list(_human(f"unbind {harness}", blocked))))
     if adopted:
         led.save()
     removed, kept = remove(root, harness, led.ledger, led.save)
@@ -2191,4 +2215,8 @@ def run_unbind(root, harness, out, err):
             out(f"Released {len(shared)} shared files (still used by {', '.join(users)}): {_counts(shared)}.")
     elif not kept:
         out("No matching managed binding; no changes.")
-    return 0
+    if not local or agent:
+        return 0
+    if not set(kept) & set(lifecycle.LOCAL_FILES[harness]):  # an edited one stays on disk: never offered to git
+        lifecycle.drop_ignored(root, harness)
+    return engine_record.report_update(os.environ.get("HOME", ""), out, err, f"{harness} is unbound", prune=True)

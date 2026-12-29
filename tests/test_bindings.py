@@ -2,7 +2,7 @@
 
 import unittest
 
-from helpers import HomeIsolation
+from helpers import HomeIsolation, engine_placed
 
 
 class ManagedRegion(unittest.TestCase):
@@ -86,6 +86,9 @@ class BindingCLI(HomeIsolation, unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION")}
         self._env = patch.dict(os.environ, env, clear=True)
         self._env.start()
+        placed = engine_placed()  # 0053 S16: this checkout can't be bound for real
+        placed.__enter__()
+        self.addCleanup(placed.__exit__, None, None, None)
 
     def tearDown(self):
         self._env.stop()
