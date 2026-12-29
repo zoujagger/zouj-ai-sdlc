@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
@@ -365,6 +366,40 @@ class LifecycleCase(Case):
     def names(self, engine, *paths):
         for path in paths:
             self.assertIn(engine.lib, (self.root / path).read_text(), path)
+
+
+class Guidance(Case):
+    """S18: a clone without this machine's hook files runs no guard, and only the guidance can say so there."""
+
+    LINE = ("This machine's hook files (.codex/ or .opencode/ launcher, hooks and plugin) are git-ignored: if one is "
+            "missing, stop and ask the human to run sdlc repair in their own terminal.")  # fmt: skip
+
+    def test_line_in_each_region(self):
+        with self.running(self.engine("one"), "static"):
+            for harness, name, times in (("codex", "AGENTS.md", 1), ("opencode", "AGENTS.md", 1),
+                                         ("claude", "AGENTS.md", 0), ("gemini", "GEMINI.md", 0)):  # fmt: skip
+                with self.subTest(harness=harness):
+                    self.ok("bind", harness)
+                    text = " ".join((self.root / name).read_text().split())
+                    self.assertEqual(text.count(self.LINE), times)
+                    self.ok("unbind", harness)
+
+    def test_upgrade_refreshes(self):
+        """A region bound before 0053 is stale, and upgrade writes the line."""
+        real = projections.desired
+
+        def before(harness):
+            return [replace(s, content=s.content.replace(" " + self.LINE, "")) if s.kind == "md-region" else s
+                    for s in real(harness)]  # fmt: skip
+
+        with self.running(self.engine("one"), "static"):
+            self.ok("init")
+            with mock.patch.object(projections, "desired", before):
+                self.ok("bind", "codex")
+            self.assertNotIn(self.LINE, (self.root / "AGENTS.md").read_text())
+            self.assertRegex(self.ok("list-installed"), r"stale\s+AGENTS\.md \(")
+            self.ok("upgrade", "--yes")
+        self.assertIn(self.LINE, (self.root / "AGENTS.md").read_text())
 
 
 class Repair(LifecycleCase):

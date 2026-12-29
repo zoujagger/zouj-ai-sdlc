@@ -226,6 +226,8 @@ class Guidance(unittest.TestCase):
             self.assertIn(phrase, codex["guidance"])
         for harness in ("gemini", "opencode"):
             self.assertNotIn("/hooks", profiles[harness]["guidance"])
+        for harness, says in (("codex", True), ("opencode", True), ("claude", False), ("gemini", False)):  # 0053 S18
+            self.assertEqual("ask the human to run sdlc repair" in profiles[harness]["guidance"], says, harness)
 
 
 if __name__ == "__main__":

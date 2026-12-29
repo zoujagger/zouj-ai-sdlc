@@ -9,7 +9,7 @@
     "capability": "passive",
     "target": "AGENTS.md",
     "template": "templates/bindings/agents.md",
-    "guidance": "Enforcement is advisory only. This guidance does not synchronously block tool execution. With `sdlc bind codex` in an initialized repository, Codex's PreToolUse hooks block once the project is trusted and the hooks are reviewed in `/hooks`; that trust is pinned to each hook's hash, and CI's approval audit stays the guarantee."
+    "guidance": "Enforcement is advisory only. This guidance does not synchronously block tool execution. With `sdlc bind codex` in an initialized repository, Codex's PreToolUse hooks block once the project is trusted and the hooks are reviewed in `/hooks`; that trust is pinned to each hook's hash, and CI's approval audit stays the guarantee. This machine's hook files (.codex/ or .opencode/ launcher, hooks and plugin) are git-ignored: if one is missing, stop and ask the human to run sdlc repair in their own terminal."
   },
   "gemini": {
     "capability": "passive",
@@ -21,6 +21,6 @@
     "capability": "passive",
     "target": "AGENTS.md",
     "template": "templates/bindings/agents.md",
-    "guidance": "Enforcement is advisory only. This guidance does not synchronously block tool execution. With `sdlc bind opencode` in an initialized repo, the `.opencode/plugins/sdlc-zouj.ts` plugin blocks tool calls once OpenCode loads it; OpenCode skips a plugin it can't load, and CI's approval audit stays the guarantee."
+    "guidance": "Enforcement is advisory only. This guidance does not synchronously block tool execution. With `sdlc bind opencode` in an initialized repo, the `.opencode/plugins/sdlc-zouj.ts` plugin blocks tool calls once OpenCode loads it; OpenCode skips a plugin it can't load, and CI's approval audit stays the guarantee. This machine's hook files (.codex/ or .opencode/ launcher, hooks and plugin) are git-ignored: if one is missing, stop and ask the human to run sdlc repair in their own terminal."
   }
 }

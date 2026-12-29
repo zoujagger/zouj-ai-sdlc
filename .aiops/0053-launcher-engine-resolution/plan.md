@@ -810,7 +810,7 @@ def text(route): ...      # contract 13's line, plus the Codex/OpenCode or the p
   - Green: the wiring. `tests.test_lifecycle`, `tests.test_projection_integration`, `tests.test_cli` and the baseline.
   - Covers: AC-1, AC-3, AC-5
 
-- [ ] **S18**: Tell the agent to stop and ask for `sdlc repair` when this machine's launcher is missing (R-23, open question 7)
+- [x] **S18**: Tell the agent to stop and ask for `sdlc repair` when this machine's launcher is missing (R-23, open question 7)
   - Files:
     - `lib/sdlc_engine/resources/defaults/harness-profiles.json` (modify): the `codex` and `opencode` `guidance`
       strings gain one sentence: `This machine's hook files (.codex/ or .opencode/ launcher, hooks and plugin) are
@@ -1026,3 +1026,4 @@ def text(route): ...      # contract 13's line, plus the Codex/OpenCode or the p
 | 2026-12-29 | S17 | `repair --dry-run` with an unreadable record says what it would do and stops with exit 0 | the rest of the plan needs a readable record | this commit |
 | 2026-12-29 | S17 | `--force` on a `.codex/hooks.json` that isn't JSON any more is refused | its other hooks are the human's and couldn't be kept | this commit |
 | 2026-12-29 | S17 | `test_projection_integration`'s two `test_user_edits_kept` expect a refusal, and `test_lifecycle.Upgrade` uses another unknown option | contract 12 replaces "kept with exit 0", and `--force` is an option now | this commit |
+| 2026-12-29 | S18 | The guidance text was written before its tests; the red run was taken on an export of S17's commit | a guard blocked the command that wrote the tests while the two edits sent with it went through | this commit |
