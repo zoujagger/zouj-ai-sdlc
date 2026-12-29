@@ -491,7 +491,8 @@ def _as_on_disk(root, spec, ledger):
     for item in owner["items"]:
         pointer = tuple(item["pointer"])
         marks = _markers(item["value"])
-        items += [(pointer, el) for el in kind.array(spec.path, doc, pointer) or [] if _markers(el) & marks][:1]
+        items += [(pointer, el) for el in kind.array(spec.path, doc, pointer) or []
+                  if _markers(el) & marks or _runs_launcher(el, only=True)][:1]  # fmt: skip
     owner["items"] = [{"pointer": list(p), "value": v} for p, v in items]
     owner["sha256"] = _items_canon(items)
     return out
@@ -1324,6 +1325,15 @@ def _markers(value):
             and h["statusMessage"].startswith(PREFIX)}
 
 
+def _runs_launcher(value, only=False):
+    """Whether a matcher group runs Codex's launcher, which makes it the engine's whatever its label says (0053 review
+    round 3); with `only`, whether that is all it does."""
+    handlers = value.get("hooks") if isinstance(value, dict) else None
+    runs = [isinstance(h, dict) and HOOK_LAUNCHER in str(h.get("command")) for h in handlers or ()] \
+        if isinstance(handlers, list) else []  # fmt: skip
+    return bool(runs) and (all(runs) if only else any(runs))
+
+
 def _vacant(v):
     return v == [] or (isinstance(v, dict) and all(_vacant(x) for x in v.values()))
 
@@ -1420,9 +1430,9 @@ class JsonItemsKind:
         for pointer, value in zip(spec.names, spec.content):
             marks = _markers(value) | _markers(recorded.get(pointer))
             for el in self.array(spec.path, doc, pointer) or []:
-                if _markers(el) & marks and el != recorded.get(pointer):
-                    _refuse(spec.path, "a matcher group with its `sdlc-` statusMessage exists and is not recorded in "
-                            "install-state", NOT_RECORDED, name=_pkey(pointer))
+                if (_markers(el) & marks or _runs_launcher(el)) and el != recorded.get(pointer):
+                    _refuse(spec.path, "a matcher group with its `sdlc-` statusMessage or that runs its launcher "
+                            "exists and is not recorded in install-state", NOT_RECORDED, name=_pkey(pointer))
         j = _Json(old if old is not None else "{}")
         if j.unit is None and not doc:
             j.unit = "  "
@@ -1503,9 +1513,10 @@ class JsonItemsKind:
             ok, arr = _jget(doc, tuple(item["pointer"]))
             if not ok or not isinstance(arr, list):
                 states.add("missing")
-            elif item["value"] in arr:
-                states.add("current")
-            elif any(_markers(el) & _markers(item["value"]) for el in arr):
+            elif item["value"] in arr:  # beside another group that runs the launcher, a re-point would miss that one
+                extra = any(el != item["value"] and _runs_launcher(el) for el in arr)
+                states.add("modified" if extra else "current")
+            elif any(_markers(el) & _markers(item["value"]) or _runs_launcher(el) for el in arr):
                 states.add("modified")
             else:
                 states.add("missing")
@@ -2153,7 +2164,8 @@ def run_bind(root, harness, dry_run, out, err):
     # a binding committed before 0053 moves whole: save() takes every machine-local entry out of install-state
     if local and not agent and getattr(led.ledger, "committed", None):
         led.ledger.moving = True
-    ignore = [h for h, files in lifecycle.LOCAL_FILES.items() if h == harness or set(files) & set(tracked)]
+    moved = set(tracked) | set(getattr(led.ledger, "committed", None) or ())
+    ignore = [h for h, files in lifecycle.LOCAL_FILES.items() if h == harness or set(files) & moved]
     ignored = lifecycle.ignored_text(root, ignore) if local and not agent else (b"", b"")
     writes = [a for a in actions if a.op in ("create", "replace")]
     blocked = _blocked(root, sorted({a.spec.path for a in writes}))

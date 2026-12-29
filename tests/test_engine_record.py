@@ -551,6 +551,13 @@ class Location(RecordCase):
             got = engine_record.location_problems(inside, root, below)
             self.assertTrue(got and "inside the project root" in got[0][2], got)
 
+    def test_its_environment(self):
+        """0053 review round 3: what a guard call refuses (`engine_roots.location_problem`), bind refuses too."""
+        inside = self.dir_at("home/me/repo/py")
+        for prefixes in ((inside, "/usr"), ("/usr", inside)):
+            with self.subTest(prefixes), mock.patch.object(engine_record, "_prefixes", lambda p=prefixes: p):
+                self.assertProblem(self.good, "interpreter", "inside the project root")
+
     def test_private_group(self):
         import types
 

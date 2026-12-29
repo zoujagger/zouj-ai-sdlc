@@ -470,7 +470,9 @@ class Repair(LifecycleCase):
             before = self.snapshot()
             self.assertIn("Dry run", self.ok("repair", "--dry-run"))
             self.assertEqual(self.snapshot(), before)
-            self.refused("repair", "--yes", env={"CLAUDECODE": "1"}, parts=("G-FAIL-05", "in your own terminal"))
+            self.refused("repair", "--yes", env={"CLAUDECODE": "1"}, 
+                         parts=("G-FAIL-05", "in your own terminal",
+                                engine_record.engine_command("repair", engine=self.one)))  # fmt: skip
             out = self.ok("repair", "--yes")
         self.assertIn("Backed up the unreadable engines record", out)
         self.assertTrue((self.record.parent / "engines.bak").is_file())
@@ -612,6 +614,42 @@ class HandEdited(LifecycleCase):
         self.assertEqual(now["hooks"]["Stop"][1:], doc["hooks"]["Stop"][1:])  # the human's own hook
         self.assertEqual(skill.read_bytes(), edited)
 
+    def relabel(self, *events):
+        """Our groups in .codex/hooks.json without their `sdlc-` label, which they still are: they run the launcher."""
+        doc = json.loads((self.root / self.HOOKS).read_text())
+        for event in events or doc["hooks"]:
+            doc["hooks"][event][0]["hooks"][0]["statusMessage"] = "my guards"
+        (self.root / self.HOOKS).write_text(json.dumps(doc, indent=2) + "\n")
+
+    def test_force_replaces_a_relabelled_group(self):
+        """0053 review round 3: the old group stayed beside the new one and blocked every call."""
+        for events in (("PreToolUse",), ()):
+            with self.subTest(events):
+                self.bound()
+                self.relabel(*events)
+                with self.running(self.two, "static"):
+                    self.refused("repair", "--yes", parts=(f"{self.HOOKS} was edited by hand",))
+                    self.ok("repair", "--force", "--yes")
+                text = (self.root / self.HOOKS).read_text()
+                self.assertNotIn("my guards", text)
+                self.assertNotIn(self.one.lib, text)
+                self.assertNotIn("names another engine", str(lifecycle.launcher_rows(self.root)))
+                with self.running(self.one, "static"):
+                    self.ok("repair", "--yes")
+
+    def test_a_second_group_that_runs_the_launcher(self):
+        """--force can't tell which one is ours, so it refuses before it writes; doctor reports the file."""
+        self.bound()
+        doc = json.loads((self.root / self.HOOKS).read_text())
+        group = json.loads(json.dumps(doc["hooks"]["PreToolUse"][0]).replace(self.one.lib, "/opt/old/lib"))
+        group["hooks"][0]["statusMessage"] = "my guards"
+        doc["hooks"]["PreToolUse"].append(group)
+        (self.root / self.HOOKS).write_text(json.dumps(doc, indent=2) + "\n")
+        self.assertIn("changed since the engine wrote it", str(lifecycle.launcher_rows(self.root)))
+        with self.running(self.two, "static"):
+            self.refused("repair", "--yes", parts=(self.HOOKS,))
+            self.refused("repair", "--force", "--yes", parts=(self.HOOKS, '"PreToolUse"', "Procedure:"))
+
     def test_broken_hooks_file(self):
         """Not JSON any more: --force can't keep the human's hooks, so it refuses too."""
         self.bound()
@@ -627,6 +665,15 @@ class HandEdited(LifecycleCase):
             for command in ("repair", "upgrade"):
                 self.refused(command, "--force", env={"CLAUDECODE": "1"},
                              parts=(engine_record.engine_command(command, "--force", engine=self.two),))  # fmt: skip
+
+    def test_uninstall_keeps_the_ledger_ignored(self):
+        """0053 review round 3: the machine-local ledger stays, so git must not offer it."""
+        self.bound()
+        out = self.ok("uninstall", "--yes")
+        self.assertIn(lifecycle.LOCAL_LEDGER, out)
+        self.assertTrue(self.local.is_file())
+        self.assertNotIn(".codex/", self.git("status", "--porcelain", "-uall"))
+        self.assertNotIn(".aiops/state", self.git("status", "--porcelain", "-uall"))
 
     def test_uninstall_has_no_force(self):
         self.refused("uninstall", "--force", parts=("unknown option '--force'",))

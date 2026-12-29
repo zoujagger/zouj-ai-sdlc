@@ -644,7 +644,7 @@ class EngineFiles:
         self.args = [command] + (["--force"] if opts["--force"] else [])
         ledger = st["projections"]
         harnesses, unusable = self._harnesses(ledger)
-        rows =[(p, h, s) for p, _k, h, s in classify_projections(root, st) if p in LOCAL_PATHS]
+        rows = [(p, h, s) for p, _k, h, s in classify_projections(root, st) if p in LOCAL_PATHS]
         edited = [(p, h) for p, h, s in rows if s == "modified"]
         self.held = [p for p in human if p in LOCAL_PATHS]
         self.tracked = tracked_local(root) if harnesses and not agent else []
@@ -664,7 +664,7 @@ class EngineFiles:
         self.forced = self._overwrites(ledger, edited)
         if self.forced and not opts["--force"]:
             self._refuse_edited()
-        written ={s.path for s in specs} | {a.spec.path for a in self.forced} | set(self.tracked)
+        written = {s.path for s in specs} | {a.spec.path for a in self.forced} | set(self.tracked)
         self.ignore = [h for h, files in LOCAL_FILES.items() if not agent and set(files) & written]
         ignored_text(root, self.ignore)  # a link is refused now, not after the files
 
@@ -778,7 +778,7 @@ def repair_record(opts, home):
         return None, False
     except engine_record.Refused as refused:
         if approvals.running_under_agent():
-            out(str(refused), sys.stderr)
+            out(f"{refused}\n  {engine_record.engine_command('repair')}", sys.stderr)
             return 1, False
         try:
             if opts["--dry-run"]:
@@ -1569,7 +1569,12 @@ def cmd_uninstall(root, args):
         out(f"  - remove {rel}")
     if (root / STATE).is_file():
         out(f"  - remove {STATE}")
-    out("  - remove the .aiops/state/ and .aiops/logs/ lines from .gitignore")
+    dropped = GITIGNORE_LINES
+    if (root / LOCAL_LEDGER).exists():  # it holds this machine's paths: still not for a commit
+        dropped = GITIGNORE_LINES[2:]
+        out(f"  = {LOCAL_LEDGER}: kept with its .gitignore line (this machine's Codex or OpenCode binding; `sdlc "
+            "unbind` first removes it)")  # fmt: skip
+    out(f"  - remove the {' and '.join(ln for ln in dropped if not ln.startswith('#'))} line(s) from .gitignore")
     for rel, reason in kept:
         out(f"  = {rel}: {reason}")
     out("Kept: .aiops/ and its intent folders (the audit trail), and every file the plugin didn't write.")
@@ -1585,7 +1590,7 @@ def cmd_uninstall(root, args):
             remove_file(root, STATE)
         gi = root / ".gitignore"
         if gi.is_file() and not gi.is_symlink():
-            lines = [ln for ln in gi.read_text().splitlines() if ln not in GITIGNORE_LINES]
+            lines = [ln for ln in gi.read_text().splitlines() if ln not in dropped]
             if any(ln.strip() for ln in lines):
                 cli.write_file(root, ".gitignore", ("\n".join(lines).rstrip("\n") + "\n").encode())
             else:

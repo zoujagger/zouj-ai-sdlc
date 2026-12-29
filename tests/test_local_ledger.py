@@ -92,6 +92,15 @@ class Ledger(Case):
         self.assertFalse(set(lifecycle.LOCAL_PATHS) & set(self.recorded(self.state)))
         self.assertEqual(set(self.recorded(self.local)), set(lifecycle.LOCAL_PATHS))
 
+    def test_a_moved_binding_gets_its_ignore_lines(self):
+        """0053 review round 3: also when its files were never committed."""
+        self.committed_binding()
+        gi = self.root / ".gitignore"
+        gi.write_text("")
+        self.assertEqual(lifecycle.tracked_local(self.root), [])
+        self.bind("opencode")
+        self.assertLessEqual({"/" + p for p in lifecycle.LOCAL_PATHS}, set(gi.read_text().splitlines()))
+
     def test_split_on_save(self):
         self.committed_binding()
         before = self.recorded(self.state)

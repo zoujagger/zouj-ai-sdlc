@@ -182,7 +182,8 @@ def location_problems(engine, root, home):
     resolved = os.path.dirname(os.path.realpath(engine.py))
     checked = [("engine", engine.lib, os.path.abspath(engine.lib)), ("engine", engine.lib, os.path.realpath(engine.lib)),
                ("interpreter", engine.py, written), ("interpreter", engine.py, resolved)]  # fmt: skip
-    for what, path, directory in checked:
+    environment = [("interpreter", p, d) for p in _prefixes() for d in (os.path.abspath(p), os.path.realpath(p))]
+    for what, path, directory in checked + environment:  # all that engine_roots.location_problem refuses in a call
         project = project_of(directory)
         if project:
             problems.append((what, path, f"inside the project root '{shown(project, home)}', which the agent can change"))
