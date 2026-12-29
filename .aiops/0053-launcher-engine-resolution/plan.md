@@ -325,7 +325,7 @@ def text(route): ...      # contract 13's line, plus the Codex/OpenCode or the p
     `tests.test_core` (`test_core_reads_no_harness_shape`) and the baseline.
   - Covers: AC-2
 
-- [ ] **S3**: Add `engine_roots.location_problem`, with the interpreter test and the four `make dev` conditions (R-5, R-6)
+- [x] **S3**: Add `engine_roots.location_problem`, with the interpreter test and the four `make dev` conditions (R-5, R-6)
   - Files:
     - `lib/sdlc_engine/engine_roots.py` (modify): `engine_dir()` factored out of `roots()` (`:156`, same value),
       `_inside` and `_no_project` (copies), `location_problem` and `_make_dev`, as in the Approach sketch;

@@ -148,12 +148,84 @@ def _narrow(what, path):
     return tuple(os.path.normpath(scheme[k]) for k in _SCHEME_KEYS if scheme.get(k))
 
 
+def engine_dir():
+    """The directory holding this package, resolved: a checkout's `lib/`, a `site-packages`."""
+    return os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+
+
+def _inside(target, root):
+    return (target + "/").startswith(root + "/")
+
+
+def _no_project(root_real, home_real):
+    """core.rules.files._no_project, copied for _absent's reason (it loads core.lists): a project root of `/`, the
+    home directory or above it is no project. tests/test_engine_location.py keeps the two equal."""
+    return root_real == "/" or _inside(home_real, root_real)
+
+
+def location_problem(engine, session_root, home, env, executable=None):
+    """None, or (what, path, root): the "engine" directory or the "interpreter" is inside the session's project, where
+    the agent can change it (0053 contract 7). 0052's project-code rule: a call is refused exactly when `core/` would
+    drop its engine root as project code. No file is read, but for an in-project engine's `make dev` test."""
+    if not session_root or not os.path.isabs(session_root):
+        return None
+    root = os.path.realpath(session_root)
+    if _no_project(root, os.path.realpath(home) if home and os.path.isabs(home) else ""):
+        return None
+    engine = os.path.realpath(engine)
+    if _inside(engine, root) and not _make_dev(engine, root, env):
+        return ("engine", engine, root)
+    executable = executable or sys.executable
+    if executable:
+        python = os.path.realpath(executable)
+        if _inside(python, root):
+            return ("interpreter", python, root)
+    return None
+
+
+def _make_dev(engine, root, env):
+    """This repository's own development (`make dev`), all four of contract 7's conditions: the harness was started
+    with ZOUJ_SDLC_DEV naming this project, the engine is its `lib/`, and it is a zouj-ai-sdlc checkout."""
+    return (
+        env.get("ZOUJ_SDLC_DEV") == root
+        and engine == os.path.join(root, "lib")
+        and os.path.isdir(os.path.join(root, "lib", "sdlc_engine"))
+        and _project_name(os.path.join(root, "pyproject.toml")) == "zouj-ai-sdlc"
+    )
+
+
+def _project_name(path):
+    """`name` under `[project]` in a regular pyproject.toml of at most 64 KiB, else "". A line reader: Python 3.9 has
+    no tomllib."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_BYTES:
+                return ""
+            text = os.read(fd, MAX_BYTES).decode("utf-8")
+        finally:
+            os.close(fd)
+    except (OSError, ValueError):
+        return ""
+    table = ""
+    for line in text.splitlines():
+        line = line.split("#", 1)[0].strip()
+        if line.startswith("["):
+            table = line
+        elif table == "[project]":
+            key, eq, value = line.partition("=")
+            if eq and key.strip() == "name":
+                return value.strip().strip("\"'")
+    return ""
+
+
 def roots(home):
     """(kind, path) pairs, the first kind kept on a duplicate: 'engine' (the directory holding this package),
     'interpreter' (sys.prefix, exec_prefix, base_prefix, base_exec_prefix and the executable's directory, each
     resolved), 'recorded' (read_record(home), as written). A too-wide engine or interpreter root is narrowed
     (`_narrow`), never dropped. Raises EngineRecordUnusable when the record can't be read."""
-    found = [("engine", "engine", os.path.dirname(os.path.dirname(os.path.realpath(__file__))))]
+    found = [("engine", "engine", engine_dir())]
     for p in (sys.prefix, sys.exec_prefix, sys.base_prefix, sys.base_exec_prefix):
         if p:
             found.append(("interpreter", "prefix", os.path.realpath(p)))
