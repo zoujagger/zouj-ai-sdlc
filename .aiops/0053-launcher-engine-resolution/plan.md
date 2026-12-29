@@ -893,7 +893,7 @@ def text(route): ...      # contract 13's line, plus the Codex/OpenCode or the p
     and the baseline.
   - Covers: AC-2, AC-4
 
-- [ ] **S21**: Document F2b: architecture, ADR 0010's rows, install, roadmap and the changelog (R-21)
+- [x] **S21**: Document F2b: architecture, ADR 0010's rows, install, roadmap and the changelog (R-21)
   - Files:
     - `docs/architecture.md` (modify):
       - the fail-closed contract note (the Codex and OpenCode bullets: the recorded engine, `--engine`, G-FAIL-07,

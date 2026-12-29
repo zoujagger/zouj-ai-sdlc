@@ -154,19 +154,30 @@ and guard-read (`core.decide`), then the gate guard (`sdlc hook pre-bash` / `pre
 | **Codex CLI** | `.codex/hooks.json`, written by `sdlc bind codex` in a repo with `.aiops/` (a trusted project, the hooks reviewed in `/hooks`). PreToolUse shell · `apply_patch` · `mcp__` → `.codex/sdlc-hook.sh pre-tool-use` | `adapters/codex.py` (with `codex_patch.py`), which runs the chains above | UserPromptSubmit → `sdlc-hook.sh user-prompt-submit`: "Plan Approved NNNN" ⇒ `approvals.approve()`. Stop → `sdlc-hook.sh stop` → stop-verify (`make check`). Both only warn on failure |
 | **OpenCode** | `.opencode/plugins/sdlc-zouj.ts`, written by `sdlc bind opencode` in a repo with `.aiops/` (OpenCode v2.6.6 loads `.opencode/plugins/`). `tool.execute.before` → `.opencode/sdlc-hook.sh tool` (a thrown error refuses the call) | `adapters/opencode.py`, which runs the chains above | No approval route. `experimental.idle` → `sdlc-hook.sh idle` → stop-verify (`make check`), a warning in OpenCode's log; `idle` never blocks |
 
-> **The fail-closed contract.** Each launcher runs its adapter with `/usr/bin/python3 -I` and passes only two
-> statuses through: exit `0` allows, exit `2` blocks. Any other status, no python3, or a signal blocks
+> **The fail-closed contract.** Each launcher runs its adapter with `python3 -I` and passes only two statuses
+> through: exit `0` allows, exit `2` blocks. Any other status, no python3, or a signal blocks
 > (`G-FAIL-04`/`G-FAIL-05`).
 > - *Claude Code:* seven thin shell adapters (the five `guard-*.sh`, `post-edit-format.sh`, `stop-verify.sh`; no
 >   shared shell file, no jq) run `adapters/claude_code.py`. `post-edit-format` and `stop-verify` test `.aiops/` in
 >   shell first, so they need no python3 in a repo without it.
-> - *Codex:* `.codex/sdlc-hook.sh` is a POSIX sh file that runs `sdlc_engine.adapters.codex` with `/usr/bin/python3
->   -I` (else `python3`), from `$ZOUJ_SDLC_LIB` or the installed package, never the working tree's `lib/`. Any other
->   status or a signal blocks a guard call, while the prompt and stop hooks only warn.
+> - *Codex:* `.codex/sdlc-hook.sh` is a POSIX sh file that runs `sdlc_engine.adapters.codex` on the engine that bound it
+>   (0053, [ADR 0012](adr/0012-launcher-engine-constants.md)): the absolute interpreter and engine directory written
+>   into it by `sdlc bind` or `sdlc repair`, never an environment variable, `PATH` or the working tree's `lib/`.
+>   `.codex/hooks.json` names the same engine (`--engine <python> <lib> <version>`), so a re-point changes the file
+>   Codex asks you to review in `/hooks`. A guard call blocks when the two differ or the engine is gone (`G-FAIL-04`,
+>   naming `sdlc repair`), and on any other status or a signal; the prompt and stop hooks only warn. The launcher tells
+>   the adapter its version (`--launcher-version`), which F3 will check.
 > - *OpenCode:* the plugin is plain JavaScript with one import (`node:child_process`) that spawns the launcher per
 >   call, with 25 s to answer, and refuses the call on any outcome but exit 0 (an exit 2 passes the engine's
 >   `BLOCKED` text on; anything else is `G-FAIL-04`). Its launcher is the Codex one's twin, running
->   `sdlc_engine.adapters.opencode`.
+>   `sdlc_engine.adapters.opencode`; the plugin holds the same three constants and passes them.
+> - *Machine-local files (0053):* the two launchers, `.codex/hooks.json` and the OpenCode plugin hold this machine's
+>   paths, so they are git-ignored and recorded in `.aiops/state/local-projections.json`, not in install-state. A clone
+>   runs no Codex or OpenCode guard until its human runs `sdlc repair`; `sdlc doctor` and `sdlc status` say so.
+> - *Where the engine may be (0053):* an engine or interpreter inside the session's project is refused on every route:
+>   guard calls block with `G-FAIL-07`, and the other hooks warn and do nothing (no approval, no `make`). The one
+>   exception is `make dev` in this repository. `bind` and `repair` also refuse one in a git work tree, in `/tmp` or in
+>   a directory others can write.
 > - *Every route (0052):* whichever launcher started it, each guard call protects the same directories:
 >   `engine_roots.roots()` gives the engine's own import directory, its interpreter's prefixes (`sys.prefix`,
 >   `exec_prefix`, both base prefixes, the executable's directory) and every engine in the user-level record
@@ -176,7 +187,9 @@ and guard-read (`core.decide`), then the gate guard (`sdlc hook pre-bash` / `pre
 >   session's project is project code. A record that exists but can't be read blocks every guarded call
 >   (`G-FAIL-05`).
 >
-> The `python3` fallback above is today's; F2b deprecates it ([distribution model](#distribution-model-target-adr-0010)).
+> The plugin's hooks run `/usr/bin/python3`, else the first `python3` on `PATH`, as does a Codex or OpenCode launcher
+> written before 0.8. That fallback is deprecated and goes at 1.0: the engine warns once per session, with the fix
+> (`fallback.py`), and `sdlc doctor` reports it.
 
 ## Distribution model (target, ADR 0010)
 **Target, not shipped.** [ADR 0010](adr/0010-unified-distribution-model.md) (`Proposed`) decides one distribution
@@ -189,8 +202,8 @@ version (`pyproject.toml`), and every harness is bound the same way: install the
 - **Contract 1, engine resolution:** a bound launcher runs the absolute interpreter and engine directory it recorded
   at `bind`, with `-I`, never the working tree, `PYTHONPATH` or the first `python3` on `PATH`, and every call
   protects its own engine directory, the interpreter's prefixes and every engine recorded on the machine, whichever
-  harness it comes from (G-TOOL-01). The protection half shipped with F2a (0052; the record is read, and written by
-  nothing yet); the launcher half is F2b.
+  harness it comes from (G-TOOL-01). The protection half shipped with F2a (0052), the launcher half and the record's
+  writer with F2b (0053), for Codex and OpenCode; Claude Code's launcher comes with F5.
 - **Contract 2, version compatibility:** the engine compares its version with the integration's at hook entry; a
   patch difference warns, a minor or major one blocks the agent's calls (`G-VER-01`, provisional), everything bound
   before F3 (a released pre-F2 launcher, older projections) only warns until 1.0, and the human's terminal only
@@ -216,10 +229,10 @@ flowchart LR
 | Today (v0.7.4) | Target | Follow-up |
 |---|---|---|
 | The Claude Code plugin's hooks and `bin/sdlc`, run from the plugin tree | user-level hooks and a launcher written by the human's `sdlc bind claude --user`; the plugin deprecated | F5, then removed by F6 |
-| The Codex and OpenCode launchers: `/usr/bin/python3`, else `python3`, `$ZOUJ_SDLC_LIB` or the system package | the recorded interpreter and engine directory (Contract 1), and a version check (Contract 2) | F2b, F3 |
+| The Codex and OpenCode launchers: `/usr/bin/python3`, else `python3`, `$ZOUJ_SDLC_LIB` or the system package (one written before 0053 still does) | the recorded interpreter and engine directory (Contract 1), and a version check (Contract 2) | F2b, done in 0053; the version check is F3 |
 | Two asset lookups (`CLAUDE_PLUGIN_ROOT`, then the package) and two copies (the root and `resources/`) | the package's `resources/` only; `canonical/` moved there; the plugin tree generated | F1, done in 0051 |
 | Three version files (`pyproject.toml`, two `plugin.json`) | `pyproject.toml` only; `plugin.json` generated while the plugin exists | F1, done in 0051 |
-| The engine protected per route (`plugin_root`; under Codex and OpenCode `_protect_engine`'s `PATH` join, removed by 0052) | the engine directory, the interpreter's prefixes and every recorded engine on every call, as a `ToolCall` field (`engine_roots`); the record (ADR 0011) read, not yet written | F2a, done in 0052; the record's writer is F2b |
+| The engine protected per route (`plugin_root`; under Codex and OpenCode `_protect_engine`'s `PATH` join, removed by 0052) | the engine directory, the interpreter's prefixes and every recorded engine on every call, as a `ToolCall` field (`engine_roots`); the record (ADR 0011) written by `bind`, `repair` and `unbind` | F2a, done in 0052; the record's writer is F2b, done in 0053 |
 | The CI audit fetches the repository at `ZOUJ_SDLC_REF` | the pinned package (Contract 3) | F4, then removed by F6 |
 | The typed `/zouj-ai-sdlc:setup <profile>`, matched by the plugin's prompt hook | the same rules, renamed with the projected skills (proposed `/sdlc-setup <profile>`; ADR 0003's name amended then) | F5 |
 
@@ -241,7 +254,7 @@ follow-ups and their order are in the [roadmap](roadmap.md).
 | Core | `core/contracts.py` | The port contracts: `HarnessAdapter`, `AgentAdapter`, `ForgeAdapter`, `Review`, `AuditSink`; imported by no hook |
 | Core | `secret_scan.py` | The always-on secret-read scan (shell words, Grep/Glob roots and globs), bounded per glob |
 | Core | `inner_loop.py` | post-edit-format (`make format`, `make lint`) and stop-verify (`make check`, the `/fix` lock release): run by the adapter, outside `core/` because they decide no tool call |
-| Guards | `guards/` | The gate guard (`sdlc hook pre-edit`, `pre-bash`), its modules layered, each importing only the ones before it: `bounds.py` (deadlines, the watchdog, budgets, `_block`), `paths.py` (resolution, links, globs, protected and toolchain paths), `git_ops.py` (git commands, refs, pathspecs, plumbing, incoming changes), `commands.py` (find, tar, patch, ln, write and delete targets; `_in_engine`, the engine roots for G-TOOL-02, 0052), `human_only.py` (G-GATE-06/07/08, G-ENV-02; `_copy_in_project`, G-GATE-07's in-project narrowing, 0052), `edit.py` (`check_edit()`, simulating Edit/Write/MultiEdit), `bash.py` (`check_bash()`, static write detection); `__init__.py` re-exports every name (map: `tests/fixtures/guards-layout.json`) |
+| Guards | `guards/` | The gate guard (`sdlc hook pre-edit`, `pre-bash`), its modules layered, each importing only the ones before it: `bounds.py` (deadlines, the watchdog, budgets, `_block`), `paths.py` (resolution, links, globs, protected and toolchain paths), `git_ops.py` (git commands, refs, pathspecs, plumbing, incoming changes), `commands.py` (find, tar, patch, ln, write and delete targets; `_in_engine`, the engine roots for G-TOOL-02, 0052), `human_only.py` (G-GATE-06/07/08, G-ENV-02, G-ENV-06; `_copy_in_project`, G-GATE-07's in-project narrowing, 0052), `edit.py` (`check_edit()`, simulating Edit/Write/MultiEdit), `bash.py` (`check_bash()`, static write detection); `__init__.py` re-exports every name (map: `tests/fixtures/guards-layout.json`) |
 | Adapters | `adapters/claude_code.py` | Turns Claude Code hook JSON into a `ToolCall` and a `Decision` into its exit 0/2 response |
 | Adapters | `adapters/codex.py` | Turns a Codex hook payload into the payloads Claude Code would send and runs the same chains, first block wins: shell and `exec_command` as Bash; each `apply_patch` operation as a Write or an `rm`; MCP through guard-deploy; the typed approval; stop-verify |
 | Adapters | `adapters/codex_patch.py` | Reads `apply_patch` strictly; shared with OpenCode |
@@ -251,7 +264,9 @@ follow-ups and their order are in the [roadmap](roadmap.md).
 | Forges | `forges.select` | Picks one (`AIOPS_FORGE`, `GITLAB_CI`, `GITHUB_ACTIONS`); imported only by `sdlc validate --ci` under `team` |
 | State & CLI | `artifacts.py` | Front matter, sections, checkboxes, approval hash |
 | State & CLI | `machine.py` | Project root, config, active intent, `gate()`, `evaluate() → Status`, `lock()`; `globs()`, which fails closed (`ListUnusable`, G-FAIL-06) on a missing, linked or non-regular shipped list (0052) |
-| State & CLI | `engine_roots.py` | The roots every guarded call protects (0052): `roots(home)` gives the engine's import directory, the interpreter's prefixes (a too-wide one narrowed to its `sysconfig` paths) and the engines in `~/.config/zouj-ai-sdlc/engines`, read by `read_record` (ADR 0011; `EngineRecordUnusable` when it can't be read). Outside `core/`: the adapters and the gate guard call it once per call, and `core/` only judges what it returns |
+| State & CLI | `engine_roots.py` | The roots every guarded call protects (0052): `roots(home)` gives the engine's import directory, the interpreter's prefixes (a too-wide one narrowed to its `sysconfig` paths) and the engines in `~/.config/zouj-ai-sdlc/engines`, read by `read_record` (ADR 0011; `EngineRecordUnusable` when it can't be read). `location_error` finds an engine or interpreter inside the session's project (G-FAIL-07, 0053). Outside `core/`: the adapters and the gate guard call it once per call, and `core/` only judges what it returns |
+| State & CLI | `engine_record.py` | The record's writer (0053): where an engine may be bound from, which directories need no question (uv, pyenv, pipx, Homebrew, the system's), the typed `record`, adding, pruning and repairing the record under a lock, and the exact command the human runs. Loaded by `bind`, `unbind`, `repair`, `upgrade` and `doctor` only, never by a hook |
+| State & CLI | `fallback.py` | The once-per-session warning of a hook that ran the first `python3` on `PATH` (0053); imported only then |
 | State & CLI | `schema.py` | `validate()` against `resources/schemas/*.json` + cross-artifact checks |
 | State & CLI | `approvals.py` | `approve()`, `close()`, `audit()` (CI) |
 | State & CLI | `rules.py` | The rule registry (`resources/defaults/rules`, `rules.md`), `sdlc why`, exact-command allowances |
@@ -380,7 +395,8 @@ follow-ups and their order are in the [roadmap](roadmap.md).
   `engine.sh` still runs `pre-bash`, and `check_bash` runs only those safety checks (`gates=False`) plus the
   human-only text checks, the same as in an initialized repo (0026,
   [ADR 0004](adr/0004-human-only-checks-run-in-every-repo.md)): G-GATE-06 (an approval trailer in the command),
-  G-ENV-02 (changing `CLAUDECODE` / `CLAUDE_CODE_CHILD_SESSION`, `env -i`) and G-GATE-07
+  G-ENV-02 (changing `CLAUDECODE` / `CLAUDE_CODE_CHILD_SESSION`, `env -i`), G-ENV-06 (setting or clearing
+  `ZOUJ_SDLC_LIB` / `ZOUJ_SDLC_DEV`, which choose the engine that judges the agent, 0053) and G-GATE-07
   (`sdlc approve|close|unlock|hook|legacy-approvals`, a real `uninstall`, and the hook-feeding forms: the plugin's
   own `hooks/engine.sh`; a project's script of that name runs when its path, after every `cd`/`pushd`, resolves to an
   existing file other than the plugin's; an unreadable path is refused), and since 0029 G-GATE-08 (the agent
@@ -434,11 +450,12 @@ bypasses; the CI audit, which reads the profile, roles and config from the base 
 | Threat | Mitigation | Residual |
 |---|---|---|
 | The agent edits `status:`/`approved-*`/`id` | the pre-edit guard compares old and new front matter | a case variant of an artifact or intent folder (`.aiops/0001-x/PLAN.md`, `.aiops/0001-X/plan.md`), the same file on APFS or NTFS, is refused with G-ART-01 since 0026; on NTFS only, the Windows names round 2 left open still reach an artifact (trailing dots and spaces, `plan.md.`; 8.3 short names, `AIOPS~1`; NTFS streams, `plan.md::$DATA`; [Known gaps](#known-gaps-intent-0006)) |
-| The agent runs a human-only engine command (`approve`, `close`, `unlock`, `hook`, `legacy-approvals`) | the pre-bash guard matches the command *after unquoting* (`sdl\c`, `"sdlc"`), dynamic command words (`$x approve`, `$(which sdlc) hook`), engine imports, and any change to `CLAUDECODE` / `CLAUDE_CODE_CHILD_SESSION` or `env -i`. These text checks (G-GATE-06, G-ENV-02, G-GATE-07) run in every repo, `.aiops/` or not, so a session started in an unrelated repo can't `cd` into an initialized one and close or approve there (0026, ADR 0004). The CLI also refuses under those markers. Copies of the engine (`cp`, `mv`, `install`, `rsync`, `ln`, `scp`, `cat`/`tee` naming `sdlc_engine` or `bin/sdlc`) are refused too, except, since 0052, a copy, move or `tee` whose every engine path, operand and redirect target lies inside the session's project, read from the cwd with no `cd` and no shell fed (`_copy_in_project`, contract 9): it is Write-equivalent there, and the lock and the G-TOOL checks still judge it | interpreter calls (`python -c`) aren't parsed; an in-project copy of `bin/sdlc` under another name ("Left open by 0052"). **Under `team`, the review CI requires keeps them from opening a gate** |
+| The agent runs a human-only engine command (`approve`, `close`, `unlock`, `hook`, `legacy-approvals`) | the pre-bash guard matches the command *after unquoting* (`sdl\c`, `"sdlc"`), dynamic command words (`$x approve`, `$(which sdlc) hook`), engine imports, and any change to `CLAUDECODE` / `CLAUDE_CODE_CHILD_SESSION` or `env -i`. These text checks (G-GATE-06, G-ENV-02, G-GATE-07, and since 0053 G-ENV-06) run in every repo, `.aiops/` or not, so a session started in an unrelated repo can't `cd` into an initialized one and close or approve there (0026, ADR 0004). The CLI also refuses under those markers. Copies of the engine (`cp`, `mv`, `install`, `rsync`, `ln`, `scp`, `cat`/`tee` naming `sdlc_engine` or `bin/sdlc`) are refused too, except, since 0052, a copy, move or `tee` whose every engine path, operand and redirect target lies inside the session's project, read from the cwd with no `cd` and no shell fed (`_copy_in_project`, contract 9): it is Write-equivalent there, and the lock and the G-TOOL checks still judge it | interpreter calls (`python -c`) aren't parsed; an in-project copy of `bin/sdlc` under another name ("Left open by 0052"). **Under `team`, the review CI requires keeps them from opening a gate** |
 | The agent writes code in states 1-3 via the shell | static write detection: redirects (heredoc-aware; on `cd`, `pushd`, `popd` and nested-command segments too, 0026 S37), `sed -i`/`awk -i inplace`, `tee`, `cp/mv -t`, `rm`, `find -delete/-exec`, installs, formatters, `git add/commit <pathspec>/apply/stash/checkout`, `git -C`, with `cd` tracking and recursion into `bash -c`/`eval` | interpreter writes aren't parsed |
 | A forged approval | CI accepts an open gate only if its approval commit is single-file, carries the matching `sha256=` and the `AIOps-Approval:` trailer, and isn't co-authored by Claude. Under `team` (the **target branch's** profile, `--base`), each approval commit the pull request brings in also needs an `APPROVED` review by a GitHub login in the gate's role, `team.roles` read from the target branch, at a head that contains it; a bot never counts, and any failure to read GitHub fails the audit (0029, [ADR 0006](adr/0006-two-profiles-and-forge-attested-approvals.md)). G-GATE-08 refuses the agent's own `gh pr review --approve`, `gh api` review writes and review mutations, in every repo | under `solo` the commit's structure is the whole proof: an agent that writes a well-formed approval commit by a route the guards miss opens a gate (the `python -c` class). Under `team`, the agent with a token that can review, through a client G-GATE-08 doesn't parse (`curl`, an interpreter); keep such a token out of its session, and require a Code Owner's review. The role list is as strong as CODEOWNERS on `.aiops/config*` |
 | A GitLab approval forged or misread (0030) | `GitLabForge` reads `approved_by` (every tier) and decides with `team.roles` from the target branch; each approval's head is the merge request's latest version created strictly before `approved_at`, and versions whose times aren't strictly increasing fail the audit; the author's approval (`AUTHOR`) and access-token bots' (`BOT`) never count, whatever the project's settings; `GITLAB_TOKEN` (`read_api`, never `CI_JOB_TOKEN`) only in an unredirected header to the https `CI_API_V4_URL`, no redirect followed, 10 s / 60 s / 100 pages; G-GATE-08 refuses the agent's `glab` approvals ([ADR 0007](adr/0007-gitlab-approvals.md)) | the token can't be a protected variable, so any merge request pipeline, the agent's included, can read it and a changed `.gitlab-ci.yml` can print it: `read_api` only, so it reads but can't approve. The merge request's own pipeline runs the audit: "Pipelines must succeed" reads the latest pipeline, so the job is in every pipeline but a tag's and fails where it can't audit; CODEOWNERS on `/.gitlab/` and `.gitlab-ci.yml`, and on Premium/Ultimate a pipeline execution policy. `.gitlab-ci.yml` and pipeline variables outrank GitLab's own, so `CI_API_V4_URL` can be replaced: pipeline variables "No one allowed", and the policy job sets the variables the audit reads. A fork's pipeline runs the fork's configuration: the engine refuses a pipeline of another project than the merge request's, but a fork can drop the job, so fork pipelines run in the parent project. The head is derived from GitLab's version times, whose meaning the API reference states inconsistently: an unexpected order fails closed |
 | The agent tampers with the approval toolchain (repo git config, `.git/hooks`, the installed plugin, the engine and its interpreter) | the approval commit is built with plumbing (`hash-object --no-filters`, a throwaway index, `commit-tree`), by git's absolute path, with no hooks, `core.fsmonitor=false`, attributes from the empty tree and no signing (0.5.0). `approve` and `doctor` refuse any repo-local or worktree config key outside a small allow-list (includes followed), under both profiles. The pre-bash guard blocks `git config` of signing, hook, fsmonitor, attributes, filter, include, alias and diff keys (also `git config set|unset|edit` and `-f` under `.git/`), and shell writes under `.git/` and the plugin root. Edit/Write/NotebookEdit into the installed plugin (`G-TOOL-01`) and into what runs when the human approves (`G-TOOL-04`: toolchain-paths, `~/bin`, user-writable PATH directories) are refused by the core's `core/rules/files.py` (0022), on both the physical and the lexical form of the path. Since 0052 `G-TOOL-01` (and `G-TOOL-02` for shell writes, in the gate guard's `_in_engine`) also covers the engine these guards run (its import directory: a checkout's `lib/`, a wheel's or virtualenv's `site-packages`, `ZOUJ_SDLC_LIB`), its interpreter's prefixes (`sys.base_prefix` included) and every engine in `~/.config/zouj-ai-sdlc/engines`, under Claude Code, Codex and OpenCode alike (`ToolCall.engine_roots`); a root inside the session's project is project code. `toolchain-paths` adds the record and uv's, pyenv's and pipx's directories (`G-TOOL-04`) | the global git config and the plugin cache are writable by anything running as you: see [Approval isolation](#approval-isolation); an interpreter write can change the engine or empty the record ("Left open by 0052") |
+| The agent chooses the engine that judges it (0053) | a launcher runs only the engine recorded in it; an engine or interpreter inside the project blocks every guarded call (`G-FAIL-07`); the agent's command can't set or clear `ZOUJ_SDLC_LIB` or `ZOUJ_SDLC_DEV` (`G-ENV-06`); under the agent's markers `bind`, `repair` and `upgrade` write no launcher and no record, and print the human's command. Without a marker (Codex), an engine outside uv's, pyenv's, pipx's, Homebrew's and the system's directories needs `record` typed in a terminal, and any re-point changes `.codex/hooks.json`, which Codex skips until it is reviewed in `/hooks` | "Left open by 0053" ([Known gaps](#known-gaps-intent-0006)): a terminal the agent answers itself, a package manager writing the same path; CI's audit is the guarantee |
 | A PR vouches for itself | CI reads the profile, the team roles and config from the base ref. This repo also audits with the base branch's *engine* | none, given CODEOWNERS on `.aiops/config*` |
 | A PR rewrites the workflow that audits it | shell writes are checked against `protected-paths` (`.github/workflows/deploy.yml`, `.github/workflows/aiops-gates.yml`, `.claude/settings.json`; other workflows aren't listed: round 10's Known gaps), and the scaffold CODEOWNERS covers `/.github/` and `/.claude/` | the PR's own `aiops-gates.yml` runs. Make the audit a **required workflow** (a repository ruleset), so the base branch's copy judges every PR |
 | The agent removes or rewrites `.aiops/` | `.aiops`, intent folders and their contents can't be a shell target (a redirect, on any segment, 0026 S37; `rm`, `mv`, `cp`, git rm/mv/checkout/restore, `tar -x`/`unzip` into them, `find -delete` with `-name`/`-iname`/`-path`/`-ipath`) in any state. Targets are brace-expanded, and `VAR=value` set earlier in the command is substituted (`export NAME=value`, `declare -x`/`typeset -x NAME=value` of `GIT_WORK_TREE`/`GIT_DIR` apply to the later git commands of the same reading as their prefix would, 0026 S39; export by name, `set -a` and child shells aren't read: round 15's Known gaps). Patches (`git apply`/`am`, `patch`) are read at every `-pN` strip level and under `--directory`/`-d`; piped patches are refused. A git-tracked `.aiops/` counts as initialized even if deleted. Git plumbing is judged like the porcelain it bypasses (G-ART-08, 0026): `update-index` and `checkout-index` by the paths they name (`--cacheinfo`, `--prefix`), `hash-object -w` by its files; `checkout-index -a`, `read-tree -u`, `update-index -g` and the forms that read their paths from input are refused. Names compare case-insensitively (0026, ADR 0005): `.aiops`, `.git` and the `protected-paths` and `secret-paths` globs match literally first, then `casefold()`ed on both sides, so `rm -rf .Aiops/0001-demo` and `echo x > .AIOPS/config.json` get G-ART-05 as the lower-case path does, and `Write .AIOPS/config.json` gets G-ART-01 from the gate guard (G-FILE-04 from guard-files). Folding only adds a block: allowances (`readonly-exempt`, the lock's `.aiops/` exemption, template names like `.env.example`), `test-paths` and `toolchain-paths` stay literal. On Linux a literal `.AIOPS`, a different directory there, is refused too | none for the parsed forms, except those named in [Known gaps](#known-gaps-intent-0006), all also on main: round 2's whole-tree pathspecs (`git checkout other -- .//`, `./.`, `..` from a subdirectory) and git writers with an output path (`git diff --output=`, `git archive -o`), and round 5's exclusion-only pathspecs (`git checkout other -- ':!src'`), a relative target after `cd $(…)`, `` cd `…` ``, `pushd $(…)` or `GIT_WORK_TREE=$(…)`/`GIT_DIR=$(…)`, and a backslash in a git path word (`'\.aiops/config.json'`); a patch file over 1 MiB, or a patch path over 4,096 bytes or 256 components, is refused rather than read (0025); what a filesystem folds beyond `casefold()` ([Known gaps](#known-gaps-intent-0006)); a process substitution inside a double-quoted `$(…)` and `-execdir`'s own directory (0027 judges `find -exec` of any command and `cat <(cp evil ~/bin/tool)`-style substitutions; "Left open by 0027" in [Known gaps](#known-gaps-intent-0006)) |
@@ -465,7 +482,7 @@ bypasses; the CI audit, which reads the profile, roles and config from the base 
 | A phrase typed into a Codex session the agent starts, or a script it writes (0039) | none locally: Codex sets no marker like `CLAUDECODE` that the engine could read, and `/zouj-ai-sdlc:setup` isn't accepted there | `codex exec "Plan Approved 0001"` reaches the prompt hook as a prompt, and a script the agent writes (an `apply_patch` Add, then `sh <script>`) can run `sdlc approve`, which the CLI refuses only under Claude Code's markers (round 1, R1-8): under `solo` either makes a well-formed approval commit ([Known gaps](#known-gaps-intent-0006)). Under `team` the role member's review is the control |
 | The agent turns OpenCode's guards off (0040) | in `defaults/protected-paths` and `cli.HUMAN_OWNED_RE`, at every depth (OpenCode reads config and `.opencode/` from each directory between a session's location and the root; review round 1, R1-4): the launcher, `opencode.json` and `opencode.jsonc`, and everything in `.opencode/{plugins,plugin}/` (OpenCode loads both, `plugin/` first, and the first plugin of an id wins) and `.opencode/{agents,agent,modes,mode}/` (a later agent file of the same name appends rules after ours; R1-6). `~/.config/opencode/` is in `defaults/toolchain-paths`, refused in every repo (R1-5). Edit/Write, `patch` and shell writes to them are refused, and the agent's `bind opencode` leaves them to the human. The tools that would run work outside `execute.before` (automations, other sessions, artifacts from local files) and paths on another machine are refused (R1-1 to R1-3, R1-7) | OpenCode loads a project plugin with no review step and skips one it can't load (logged, then the guards are off); a plugin the human adds that loads first, config under a `$XDG_CONFIG_HOME` other than `~/.config` or a system config directory, isn't seen; CI's audit is the guarantee |
 | A phrase typed into OpenCode, or the agent's `sdlc approve` there (0040) | no approval route: the adapter has no prompt hook, and `sdlc approve`, `close` and `unlock` refuse under `OPENCODE=1`, which OpenCode's shell tool sets | `OPENCODE=1` is a deterrent: a script the agent writes can unset it and approve under `solo`; under `team` the role member's review is the control |
-| Codex fails open where the engine can't see (0039) | the launcher maps every failure of a guard call to exit 2, the adapter blocks every payload, tool or patch it can't read, and every call ends within 25 s (at most 1,000 patch operations, the deadline read before each judgment and in each hunk seek; round 1, R1-5), well before Codex's 60 s hook timeout; the hook matcher names every tool the adapter judges | what Codex does with a hook that times out or crashes isn't documented in a form the fixtures can prove; `write_stdin` to a shell `exec_command` started runs commands no hook sees (Codex doesn't re-run PreToolUse for it; R1-6); Codex's own read tools (`read_file`, `grep_files`, `list_dir`, if a build offers them) and hosted tools (web search, image generation) are outside the matcher, so the secret-read guard never sees them (R1-10); a missing `/usr/bin/python3` falls back to the first `python3` on PATH, as the Claude plugin's guards do |
+| Codex fails open where the engine can't see (0039) | the launcher maps every failure of a guard call to exit 2, the adapter blocks every payload, tool or patch it can't read, and every call ends within 25 s (at most 1,000 patch operations, the deadline read before each judgment and in each hunk seek; round 1, R1-5), well before Codex's 60 s hook timeout; the hook matcher names every tool the adapter judges | what Codex does with a hook that times out or crashes isn't documented in a form the fixtures can prove; `write_stdin` to a shell `exec_command` started runs commands no hook sees (Codex doesn't re-run PreToolUse for it; R1-6); Codex's own read tools (`read_file`, `grep_files`, `list_dir`, if a build offers them) and hosted tools (web search, image generation) are outside the matcher, so the secret-read guard never sees them (R1-10); a launcher written before 0.8 falls back to the first `python3` on PATH when `/usr/bin/python3` is missing, as the Claude plugin's guards do, with a warning since 0053 (`sdlc repair` records an interpreter instead) |
 
 </details>
 
@@ -515,7 +532,8 @@ below hold every form, example and residual.
 | Left open by 0039 | Codex adapter | Shell `apply_patch`, `core.worktree`, nested repositories, `write_stdin`, read tools outside the matcher |
 | Left open by 0048 | audit log | A local record, not evidence: an interpreter can change it; secret file names and a hung network disk |
 | Left open by 0040 | OpenCode adapter | Refused loose edits and tools, unlisted config locations, link renames, no live OpenCode CLI in CI |
-| Left open by 0052 | engine roots, engines record, G-GATE-07 | Project-code venvs, interpreter writes to the record, fixed record path, narrowed prefixes, the narrowing's lexical paths, two kept false positives; F2b's launchers |
+| Left open by 0052 | engine roots, engines record, G-GATE-07 | Project-code venvs, interpreter writes to the record, fixed record path, narrowed prefixes, the narrowing's lexical paths, two kept false positives |
+| Left open by 0053 | launchers, `bind`/`repair`, engines record | A terminal the agent answers under Codex, package managers, clones before `sdlc repair`, `make dev`, the `/tmp` marker, G-ENV-06's false positives |
 
 <details>
 <summary>Detailed gap notes (by intent)</summary>
@@ -1022,7 +1040,8 @@ below hold every form, example and residual.
   missing shipped list as empty. What it leaves:
   - An in-repo virtualenv or interpreter (`.venv/` inside the project) is project code, as before: the agent can
     change its files, so a human who approves with an engine installed there (`.venv/bin/sdlc approve`) runs what the
-    agent changed. F2b refuses to bind an engine in a project root (spec flag 3).
+    agent changed. Closed by 0053 for the hooks (`G-FAIL-07`, and `bind` refuses it); the terminal's own `sdlc`
+    still runs.
   - The engines record is a toolchain path, so the agent's Edit/Write and parsed shell writes are refused, but an
     interpreter write (`python -c`, a script it wrote) can empty or rewrite it. An emptied record removes only the
     cross-harness protection; each call still protects its own engine and interpreter. The record's parent
@@ -1055,11 +1074,41 @@ below hold every form, example and residual.
     Code's gate guard reads `CLAUDE_PROJECT_DIR`, and under Codex and OpenCode the adapter hands its own project
     root (the payload's `cwd`'s repository) to the in-process gate guard through `_SESSION_ROOT` for the length of
     the call (flag 1, review round 1 F-1). With neither set, it is the git top level of the cwd.
-  - The test suite's `RepoCase` keeps the real `HOME`, so a developer's own engines record is read by the gate-guard
-    tests: isolate `HOME` there before F2b writes records.
-  - The launchers keep the `python3`-on-`PATH` fallback and `$ZOUJ_SDLC_LIB` until F2b; nothing writes or prunes the
-    record yet, and an unreadable one has no repair command (`sdlc repair` for it is F2b's). A record with a newer
-    header blocks an older engine until the human edits it (ADR 0011). "Left open by 0039" is unchanged.
+  - Closed by 0053: the test suite's `RepoCase` kept the real `HOME`; every test class has a home of its own now.
+  - Closed by 0053: the launchers' `python3`-on-`PATH` fallback and `$ZOUJ_SDLC_LIB` lookup, and the record without a
+    writer or a repair. A record with a newer header still blocks an older engine until the human edits it or runs
+    `sdlc repair` (ADR 0011). "Left open by 0039" is unchanged.
+- **Left open by 0053** (F2b, ADR 0010 Contract 1's launcher half; for a later intent). Its numbered flags are in
+  `.aiops/0053-launcher-engine-resolution/spec.md`:
+  - Codex sets no agent marker, and its `exec_command` can run with a terminal the agent answers through
+    `write_stdin`, so the typed `record` is a deterrent there; the control is `.codex/hooks.json`, which changes with
+    every re-point and is skipped until reviewed. While it is skipped, no guard runs (flags 1, 2).
+  - A package manager writes the agent's code under a path that needs no question, perhaps with the same version, so
+    nothing asks: `uv tool install --force <local path>`, `pipx install`, `brew install` of a local formula. The class
+    of `python -c` (flags 1, 3).
+  - `toolchain-paths` lists Homebrew's prefixes, so a script of the agent's that writes there is refused in every repo;
+    `brew` itself isn't (flag 3).
+  - The machine-local files: a fresh clone, or a teammate's tree after the commit that takes them out of git, runs no
+    Codex or OpenCode guard until its human runs `sdlc repair`. `sdlc doctor`, `sdlc status` and the committed guidance
+    say so; CI's audit doesn't depend on them. Your own hooks in `.codex/hooks.json` become local too (flag 4).
+  - The agent's own `make dev` in this repository: the Makefile sets `ZOUJ_SDLC_DEV`, which the guards don't read, so a
+    session the agent starts there runs on the `lib/` it can edit (flag 5).
+  - The command printed for the human names the engine the agent ran, perhaps a copy under `~`: the message and the
+    prompt show its path and version, and a human who typed `record` unread has recorded it (flag 6).
+  - The fallback's warning is marked by an empty directory in `/tmp`. The agent can make it first and silence one
+    session's warning, never a decision; `sdlc doctor` reports the fallback anyway. An OpenCode plugin written before
+    0.8 drops what an allowed call prints, so it shows only blocks and the idle check. The plugin's
+    `post-edit-format` and `stop-verify` don't warn (flag 7).
+  - At most ten backups of an unreadable record (`engines.bak`, then `.bak.1` to `.bak.9`), after which `sdlc repair`
+    refuses and names them (flag 8). A writer outside the lock, such as an editor, can lose a concurrent change
+    (flag 9).
+  - G-ENV-06 reads text, so an assignment of either name in a commit message or a heredoc is refused, as for G-ENV-02;
+    reading or searching for the names passes (flag 12).
+  - An older engine can't read the machine-local ledger: run the newer engine's `sdlc unbind <harness>` before
+    downgrading (ADR 0012).
+  - The checks of `bind` (the temporary directories, the ancestors' permissions, the account's home) are tested mostly
+    with in-process patches, each with one unpatched test. Real uv, pipx and Homebrew installs and live Codex and
+    OpenCode sessions are run by hand only.
 
 </details>
 

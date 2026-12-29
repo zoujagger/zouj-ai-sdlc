@@ -69,6 +69,10 @@ class StandaloneDistribution(unittest.TestCase):
                  ("README.md", "docs/install.md", "docs/adoption.md", "docs/sdlc.md")}
         for name, text in pages.items():
             with self.subTest(page=name):
+                if name == "docs/install.md":  # 0053 S21: named once, as a directory `sdlc bind` accepts, not a method
+                    self.assertNotIn("pipx install", text)
+                    before, _, rest = text.partition("\n### Bind Codex or OpenCode to an engine\n")
+                    text = before + "\n> **Official sources only" + rest.partition("\n> **Official sources only")[2]
                 self.assertNotIn("pipx", text)
                 self.assertRegex(text, r"\buv\b")
         readme = pages["README.md"].split("\n### Standalone CLI\n", 1)[1].split("\n### ", 1)[0]
@@ -254,7 +258,8 @@ class Docs0052(unittest.TestCase):
              "resolution and the record's writer, follows.")
     # sha256 of ADR 0010's `## Decision` section before 0052 S12 (this branch at 2770afa): the ADR is `Proposed`, and
     # S12 adds one note to its header only, so the decision itself is pinned by bytes, never compared with main.
-    DECISION_SHA256 = "7ccca4e357770d77830c6539b8b43e8e82269630eb8d20cbaf55ea8be5a06c90"
+    # 0053 S21 updates the pin: Contract 1's *Run* names G-FAIL-07, and the bound launchers are machine-local, git-ignored.
+    DECISION_SHA256 = "4dd89970d1e47eb9ff85cfee2f28e65c0e2b26c8dbebe3d4bcf78dec1d12e086"
 
     @staticmethod
     def arch():
@@ -328,6 +333,84 @@ class Docs0052(unittest.TestCase):
         unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
         self.assertIn("0052", unreleased)
         self.assertIn("~/.config/zouj-ai-sdlc/engines", unreleased)
+
+
+class Docs0053(unittest.TestCase):
+    """0053 S21 (AC-1 to AC-5): the docs describe F2b as built: launchers that run the engine they were bound with,
+    machine-local files, the record's writer, the refusals, the fallback's warning and what is left open."""
+
+    @staticmethod
+    def text(name):
+        return " ".join((ROOT / name).read_text().split())  # wrapped at 120
+
+    def test_architecture(self):
+        arch = self.text("docs/architecture.md")
+        for name in ("G-FAIL-07", "G-ENV-06", "--launcher-version", "local-projections.json"):
+            with self.subTest(name=name):
+                self.assertIn(name, arch)
+        modules = arch.split("## Module map", 1)[1].split("## Enforcement details", 1)[0]
+        for name in ("engine_record.py", "fallback.py"):
+            with self.subTest(module=name):
+                self.assertIn(f"| `{name}` |", modules)
+        note = arch.split("**The fail-closed contract.**", 1)[1].split("## Distribution model", 1)[0]
+        self.assertNotIn("from `$ZOUJ_SDLC_LIB` or the installed package", note)
+        self.assertNotIn("F2b deprecates it", note)
+        self.assertIn("`--engine <python> <lib> <version>`", note)
+        self.assertNotIn("nothing writes or prunes the record yet", arch)
+        self.assertNotIn("the launcher half is F2b", arch)
+
+    def test_left_open_by_0053(self):
+        raw = (ROOT / "docs" / "architecture.md").read_text()
+        self.assertRegex(raw, r"(?m)^\| Left open by 0053 \|")
+        entry = raw.split("- **Left open by 0053**", 1)[1].split("\n- **", 1)[0].split("</details>", 1)[0]
+        entry = " ".join(entry.split())
+        for residual in (
+            "`write_stdin`",                # flag 1: the agent answers its own terminal
+            "`uv tool install --force",     # flag 1: a package manager writes the same path
+            "Homebrew",                     # flag 3
+            "a fresh clone",                # flag 4
+            "`make dev`",                   # flag 5
+            "typed `record` unread",        # flag 6
+            "`/tmp`",                       # flag 7
+            "commit message",               # flag 12
+            "in-process patches",           # the test seam
+            "older engine",                 # the local ledger and rollback
+        ):  # fmt: skip
+            with self.subTest(residual=residual):
+                self.assertIn(residual, entry)
+
+    def test_adr_0010(self):
+        text = (ROOT / Docs0052.ADR).read_text()
+        self.assertIn("- Status: Proposed", text.split("\n## ", 1)[0].splitlines())
+        run = text.split("\n- *Run:*", 1)[1].split("\n- *", 1)[0]
+        self.assertIn("G-FAIL-07", run)
+        self.assertNotIn("G-FAIL-05", run)
+        rows = [r for r in text.splitlines() if r.startswith("| Repos bound for Codex or OpenCode |")]
+        self.assertEqual(len(rows), 1)
+        self.assertIn("machine-local, git-ignored", rows[0])
+
+    def test_install_and_roadmap(self):
+        install = self.text("docs/install.md")
+        for name in ("uv tool install", "pipx", "type `record`", "engines.bak", "git rm --cached", "sdlc repair"):
+            with self.subTest(name=name):
+                self.assertIn(name, install)
+        self.assertNotIn("so a `uv` install or one in a virtualenv doesn't count", install)
+        self.assertRegex(self.text("docs/roadmap.md"), r"\*\*F2b, [^*]*: done in 0053\.\*\*")
+
+    def test_readme(self):
+        readme = self.text("README.md")
+        self.assertNotIn("It starts `/usr/bin/python3 -I` (else `python3`)", readme)
+        self.assertNotIn("a `uv` install or one in a virtualenv doesn't count", readme)
+        self.assertIn("runs the engine that bound it", readme)
+
+    def test_changelog_unreleased(self):
+        raw = (ROOT / "CHANGELOG.md").read_text().split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
+        self.assertNotIn("\n###", raw)
+        unreleased = " ".join(raw.split())
+        for name in ("0053", "G-FAIL-07", "G-ENV-06", "git-ignored", "git rm --cached", "engines.bak", "Homebrew",
+                     "first `python3` on `PATH`", "before you move to an older release"):  # fmt: skip
+            with self.subTest(name=name):
+                self.assertIn(name, unreleased)
 
 
 if __name__ == "__main__":

@@ -130,10 +130,13 @@ removed at 1.0. These follow-ups implement it, in order, each with its own inten
      unreadable = `G-FAIL-05`), as `ToolCall.engine_roots`, in place of Codex's `PATH` join; the `toolchain-paths`
      entries (the record, uv, pyenv, pipx); and two 0051 follow-ups: `machine.globs` fails closed on a missing shipped
      list, and G-GATE-07 lets ordinary source edits inside the project through. Gap 6.
-   - **F2b, the launcher resolution and the record's writer: next.** `bind` and `repair` write the absolute
-     interpreter, engine directory and version into every launcher; the refusals; `bind`/`repair` adding to the record
-     and `unbind` pruning it, with an `sdlc repair` for an unreadable record; the `python3`-on-`PATH` fallback
-     deprecated; how re-pointing stays human-only under Codex. Gap 1.
+   - **F2b, the launcher resolution and the record's writer: done in 0053.** `bind` and `repair` write the absolute
+     interpreter, engine directory and version into the Codex and OpenCode launchers, which are git-ignored and
+     generated per machine ([ADR 0012](adr/0012-launcher-engine-constants.md)); an engine inside the project is
+     refused (`G-FAIL-07`), and so is the agent's `ZOUJ_SDLC_LIB=` (`G-ENV-06`); `bind` and `repair` add to the record
+     and `unbind` prunes it, and `sdlc repair` rebuilds an unreadable one; the `python3`-on-`PATH` fallback warns.
+     Under Codex, an engine outside the toolchain directories needs the human's typed `record`, and any re-point asks
+     for a `/hooks` review. Gap 1.
 3. **F3 Version compatibility check.** Contract 2: the recorded integration versions, `G-VER-01` registered in
    `defaults/rules`, one rule for everything whose version predates F3 (versionless launchers matched by a shipped
    list of released pre-F2 template hashes, F2's launchers, and projections) warned rather than blocked until 1.0,

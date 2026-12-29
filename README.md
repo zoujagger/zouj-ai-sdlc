@@ -209,11 +209,12 @@ In a repo with `.aiops/`, `bind codex` also installs the guards for Codex:
 <details>
 <summary>Technical details & limits</summary>
 
-- **`.codex/sdlc-hook.sh`** is the launcher those groups run. It starts `/usr/bin/python3 -I` (else `python3`) on the
-  engine in `$ZOUJ_SDLC_LIB`, else on the one installed for that interpreter, and never on the working tree's `lib/`.
-  `-I` skips user site-packages, so a `pip install --user`, a `uv` install or one in a virtualenv doesn't count: set
-  `ZOUJ_SDLC_LIB` to the directory holding `sdlc_engine/` (a clone's `lib/`, or the package's `site-packages`) in the
-  environment you start Codex from. This repository too needs one of the two. A guard call the launcher can't run is
+- **`.codex/sdlc-hook.sh`** is the launcher those groups run. It runs the engine that bound it: `sdlc bind` writes that
+  engine's Python, directory and version into it, and neither `ZOUJ_SDLC_LIB`, `PATH` nor the working tree's `lib/`
+  changes that. Install the engine outside the project (`uv tool install` or a virtualenv; a
+  `pip install --user` doesn't count, as `-I` skips user site-packages). The launcher and `.codex/hooks.json` are
+  git-ignored, so run `sdlc repair` in your own terminal after cloning or upgrading the engine
+  ([install guide](docs/install.md#bind-codex-or-opencode-to-an-engine)). A guard call the launcher can't run is
   blocked (`G-FAIL-04`); the prompt and stop hooks then only warn.
 - **Trust.** Codex runs a project's hooks only once the project is trusted and you review them in `/hooks`, and it pins
   that trust to each hook's hash: a hook that `sdlc upgrade` or `sdlc repair` changes is skipped until you review it
@@ -270,8 +271,8 @@ API (the source at that tag is what the adapter was checked against):
   otherwise, they are given OpenCode's absolute one. A shell `workdir` outside an initialized repo is refused, since the
   gates find the repo from the command's directory. An `edit` is judged only when its `oldString` is in the file
   verbatim; OpenCode's looser matches are refused.
-- **`.opencode/sdlc-hook.sh`** is the launcher, run as Codex's is: `/usr/bin/python3 -I` (else `python3`) on the engine
-  in `$ZOUJ_SDLC_LIB`, else on the one installed for that interpreter, never the working tree's `lib/`.
+- **`.opencode/sdlc-hook.sh`** is the launcher. Like Codex's, it runs the engine that bound it, and it and the plugin
+  file are git-ignored: run `sdlc repair` after cloning or upgrading the engine.
 - **`.opencode/agents/sdlc-<id>.md`** are the engine's 12 role contracts as OpenCode agents, whose `permissions` keep
   each contract's scope: every agent but the implementer denies every tool first, then allows only what its contract's
   capabilities name (`read`, `grep`, `glob`, and `edit` for writers) and its listed commands, so a read-only reviewer
@@ -326,8 +327,7 @@ plugin, the PyPI package or a clone's `bin/sdlc`; it needs no repository (0.7.1 
 The `sdlc` console command has the 23 public commands `sdlc --help` lists, with their flags and exit codes. Harness hook
 dispatch stays in the internal `sdlc hook <event>` namespace; the direct event aliases (`pre-edit`, `pre-bash`,
 `prompt`, `session-start`, `post-edit`) are deprecated and will be removed in 0.8.0. The Codex and OpenCode launchers
-that `sdlc bind` installs find the engine through `$ZOUJ_SDLC_LIB` or the package installed for `/usr/bin/python3` (else
-`python3`); a `uv` install or one in a virtualenv doesn't count for them ([Codex hooks](#codex-hooks)). PyPI publication
+that `sdlc bind` installs run the engine you ran `sdlc bind` from ([Codex hooks](#codex-hooks)). PyPI publication
 happens on a release tag, through Trusted Publishing (`.github/workflows/release.yml`).
 
 Changing a profile later is a run in your own terminal: `sdlc setup --profile solo|team`.
