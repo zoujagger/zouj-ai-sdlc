@@ -40,17 +40,20 @@ class ToolCall(_Frozen):
     """A tool call, normalized by an adapter. `action`: read | search | write | shell (a shell command in `content`)
     | mcp (an MCP tool, its arguments in `content`) | other (any other tool). `tool` names the tool, for a message
     only (0023 R-5). `scan_root` is the secret-read scan's root for a shell command, where it differs from
-    `project_root` (0023 S19); it defaults to it."""
+    `project_root` (0023 S19); it defaults to it. `engine_roots` is a tuple of `(kind, path)` pairs, `kind` one of
+    engine | interpreter | recorded: the directories G-TOOL-01 protects beside `plugin_root`, computed by the adapter
+    (`engine_roots.roots`, never under core/) and resolved again by the rule (0052 S3, spec contract 1)."""
 
     __slots__ = ("action", "paths", "content", "cwd", "project_root", "plugin_root", "home", "path_dirs", "hook", "tool",
-                 "scan_root")  # fmt: skip
+                 "scan_root", "engine_roots")  # fmt: skip
 
     def __init__(self, action, paths, content, cwd, project_root, plugin_root, home, path_dirs, hook, tool="",
-                 scan_root=None):  # fmt: skip
+                 scan_root=None, engine_roots=()):  # fmt: skip
         self._set(
             action=action, paths=tuple(paths), content=content, cwd=cwd, project_root=project_root,
             plugin_root=plugin_root, home=home, path_dirs=tuple(path_dirs), hook=hook, tool=tool,
             scan_root=project_root if scan_root is None else scan_root,
+            engine_roots=tuple(tuple(r) for r in engine_roots),
         )  # fmt: skip
 
 

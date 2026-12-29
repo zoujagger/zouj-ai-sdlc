@@ -20,6 +20,9 @@
 > the user-level hooks. F5 moves it to `Accepted`, a change the human approves with F5's own gates (stress test,
 > decided 2026-12-26).
 
+> **F2 was split** on 2026-12-28: F2a, the per-call protection, is intent 0052; F2b, the launcher resolution and the
+> record's writer, follows.
+
 ## Context
 zouj-ai-sdlc runs one engine (`core.decide`, the guards, the state machine, the CLI) under three harnesses with native
 hooks, Claude Code, Codex CLI and OpenCode, and projects guidance and skills for a fourth, Gemini CLI. Each harness

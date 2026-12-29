@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
@@ -20,6 +21,7 @@ from pathlib import Path
 
 from . import artifacts as A
 from . import asset_resources
+from .core.errors import ListUnusable
 
 ASSETS = Path(__file__).resolve().parent / "resources"  # the engine's own assets, the only source read by path (0051)
 _SOURCE_ROOT = Path(__file__).resolve().parents[2]
@@ -98,14 +100,33 @@ def config(root):
 
 
 def globs(root, name):
-    """[(glob, reason)] from the package's shipped defaults (0051) plus the project's .aiops/config/<name>."""
+    """[(glob, reason)] from the package's shipped defaults (0051) plus the project's .aiops/config/<name>.
+    The shipped list fails closed (0052 contract 7): missing, a link, not a regular file or unreadable raises
+    core.errors.ListUnusable. A project list that isn't a regular file holds no entries, as before."""
+    shipped = ASSETS / "defaults" / name
+    try:
+        mode = os.lstat(shipped).st_mode
+    except FileNotFoundError:
+        raise ListUnusable(name, "missing") from None
+    except OSError as exc:
+        raise ListUnusable(name, exc.strerror or type(exc).__name__) from None
+    if stat.S_ISLNK(mode):
+        raise ListUnusable(name, "a symbolic link")
+    if not stat.S_ISREG(mode):
+        raise ListUnusable(name, "not a regular file")
+    try:
+        texts = [shipped.read_text()]
+    except OSError as exc:
+        raise ListUnusable(name, exc.strerror or type(exc).__name__) from None
+    project = root / ".aiops" / "config" / name
+    if project.is_file():
+        texts.append(project.read_text())
     out = []
-    for f in (ASSETS / "defaults" / name, root / ".aiops" / "config" / name):
-        if f.is_file():
-            for line in f.read_text().splitlines():
-                glob, _, reason = line.strip().partition(" ")
-                if glob and not glob.startswith("#"):
-                    out.append((glob, reason.strip()))
+    for text in texts:
+        for line in text.splitlines():
+            glob, _, reason = line.strip().partition(" ")
+            if glob and not glob.startswith("#"):
+                out.append((glob, reason.strip()))
     return out
 
 

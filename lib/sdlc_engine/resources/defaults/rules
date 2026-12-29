@@ -75,8 +75,8 @@ G-ENV-05 secret every-repo reading a process environment (/proc/<pid>/environ)
 G-ENV-04 secret every-repo echoing a secret-named variable (echo $...TOKEN, KEY, SECRET, PASSWORD)
 
 # Approval toolchain (every repo)
-G-TOOL-01 toolchain every-repo editing the installed plugin
-G-TOOL-02 toolchain every-repo a shell write into the installed plugin
+G-TOOL-01 toolchain every-repo editing the engine, its interpreter, a recorded engine or the installed plugin
+G-TOOL-02 toolchain every-repo a shell write into the engine, its interpreter, a recorded engine or the installed plugin
 G-TOOL-03 toolchain initialized-repo a shell write under .git (config, hooks)
 G-TOOL-04 toolchain every-repo writing a path that runs when the human approves (PATH, shell startup, git config)
 G-TOOL-05 toolchain every-repo git config of signing, hook, monitor, filter, include, alias or diff keys

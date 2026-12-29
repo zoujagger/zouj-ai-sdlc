@@ -1143,4 +1143,10 @@ def main(argv=None):
     if argv[0] not in COMMANDS:
         out(f"unknown command {argv[0]!r}\n\n{USAGE}", sys.stderr)
         return 1
-    return COMMANDS[argv[0]](_root(), argv[1:])
+    from .core.errors import ListUnusable
+
+    try:
+        return COMMANDS[argv[0]](_root(), argv[1:])
+    except ListUnusable as exc:  # a shipped list machine.globs can't use (0052 contract 7): stop, writing nothing
+        out(f"sdlc: {exc}. Procedure: reinstall or repair the engine.", sys.stderr)
+        return 1

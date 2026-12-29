@@ -35,8 +35,18 @@ workflow's files; they are run by the human (or by Claude Code's hooks), never b
 `hooks/engine.sh` feeds `sdlc hook`, so running it is hook-only too. These are refused in every repo, `.aiops/` or
 not (0026, ADR 0004): a session started in an unrelated repo can name another repo's gate (`cd <repo> && sdlc close
 NNNN`). The command text is matched, so a commit message naming `sdlc close` and `xargs grep sdlc` are refused
-too.
-Instead: ask the human: they type `Intent|Spec|Plan Approved NNNN`, or run the command in their own terminal.
+too. A copy or an import of the engine can run those commands under another name, so copying the engine
+(`sdlc_engine`, `bin/sdlc`) with `cp`, `install`, `rsync`, `ln`, `mv`, `scp`, `cat` or `tee` is refused too, and so
+is running it through Python (`-m sdlc_engine`, `import sdlc_engine`, `from sdlc_engine`, `sdlc_engine.`, wherever
+the text appears). Since 0052 an ordinary source edit passes this rule when every engine path, every operand and
+every redirect target lies inside the session's project, read from the cwd (`cp`, `mv`, `tee` or a heredoc on
+`lib/sdlc_engine/` files of this checkout), with no `cd`, `pushd`, `popd`, `CDPATH` or `env -C` and no shell fed by
+a pipe, a heredoc, a here-string or `-c`. The read-only lock and the other guards still judge it. A copy to or from
+outside the project, an import, and every human-only or hook-feeding form, with or without an inline
+`CLAUDE_PLUGIN_ROOT=`, stay refused.
+Instead: ask the human: they type `Intent|Spec|Plan Approved NNNN`, or run the command in their own terminal. To
+change engine files, copy, move or edit them only inside this project (every path inside it, no `cd`), or use the
+Edit/Write tool; run the engine as `sdlc <command>`.
 
 ## G-GATE-08
 Why: under the `team` profile, CI reads an APPROVED pull request review by a member of the gate's role as that gate's
@@ -256,12 +266,25 @@ Why: printing a token (`gh auth token`, `git credential fill`, ...) puts the cre
 Instead: use the tool's own auth (gh, git, aws) without printing the token.
 
 ## G-TOOL-01
-Why: the installed plugin is what the human runs to approve; changing it could forge approvals.
-Instead: change the plugin through its own repo.
+Why: every call protects four kinds of directory, because each runs when the human approves and changing one could
+forge approvals (0052): the installed plugin; the engine these guards run (its import directory: `lib/` of a checkout,
+the `site-packages` of a wheel, a virtualenv or a uv tool, or `ZOUJ_SDLC_LIB`; its `.py` files, its `resources/` and
+any `.pth` or module beside it); the Python interpreter that runs the engine (`sys.prefix`, `sys.exec_prefix`, their
+base prefixes and the executable's directory); and an engine recorded on this machine (each directory listed in
+`~/.config/zouj-ai-sdlc/engines`, which a harness runs). The same rule applies under Claude Code, Codex and OpenCode.
+A directory inside the session's project is project code and isn't judged (this checkout's `lib/`, an in-repo
+`.venv`). The message names the kind and its directory.
+Instead: for the plugin or an engine, change it through its own repo, or ask the human to reinstall or upgrade it in
+their own terminal (pip, uv tool, pipx); for the interpreter, ask the human to change it with the tool that installed
+it (uv, pyenv, pipx, pip or the system's package manager); the engines record is the human's.
 
 ## G-TOOL-02
-Why: the installed plugin is what the human runs to approve; shell writes into it count too.
-Instead: change the plugin through its own repo.
+Why: the same four kinds as G-TOOL-01 (the installed plugin, the engine these guards run, the Python interpreter that
+runs the engine, an engine recorded on this machine), for shell writes: a redirect, `cp`, `mv`, `tee`, an extraction
+or a delete into one, or into a directory that holds one, could forge approvals too. A directory inside the session's
+project is project code. The message names the kind and the target.
+Instead: as for G-TOOL-01: change the plugin or the engine through its own repo, or ask the human to reinstall or
+upgrade it, or to change the interpreter, in their own terminal.
 
 ## G-TOOL-03
 Why: `.git/` holds config and hooks that run inside the human's approval; writing there could hijack signing.
@@ -341,9 +364,16 @@ where its bytes are kept), an `ln` names two destinations for one link name, so 
 resolved (a symlink loop, a parent that isn't a searchable directory, a newline, a link under `/proc` whose target
 depends on the process that reads it, a path whose resolved form reaches 1024 bytes, an input of more than 4096 bytes,
 or a path whose link targets make the walk exceed 8192 bytes), or the hook script was stopped by a signal (TERM, INT,
-HUP). Claude Code would let the call through on any exit other than 2, so the hook blocks.
+HUP). Claude Code would let the call through on any exit other than 2, so the hook blocks. Also when the engines
+record `~/.config/zouj-ai-sdlc/engines` exists but can't be read (0052, ADR 0011): a link, not a regular file, owned
+by another user, group- or world-writable, over 64 KiB, not UTF-8, without the `zouj-ai-sdlc-engines 1` header, a bad
+entry line (not an absolute or normal path, a control character, over 4,095 bytes, `/` or the home directory or
+above it), over 256 entries, or an error on open or read. The guard can't tell which engines to protect, so every
+guarded call blocks, Reads included, in every repo. A missing record means no recorded engine.
 Instead: tell the human; the message shows the signal, the path or the exception, and the reason above it. For a
-path, check it; otherwise they repair or reinstall the plugin, or fix the environment.
+path, check it; otherwise they repair or reinstall the plugin, or fix the environment. For the engines record, the
+human fixes or removes it in their own terminal: a regular file they own, not group- or world-writable, at most
+64 KiB, the first line `zouj-ai-sdlc-engines 1`, then one absolute engine directory per line.
 
 ## G-FAIL-06
 Why: a pattern list the guard consults (`defaults/<list>` in the plugin or `.aiops/config/<list>` in the repo) isn't a
@@ -356,10 +386,13 @@ missing (a partial install or a wrong `CLAUDE_PLUGIN_ROOT`). In `guard-read`, `g
 a pattern is over 256 bytes, or when reading, compiling and matching the lists take longer than 10 s in one call (the
 deadline is read before every entry), so the guard blocks before its hook could time out. Reading it as "no patterns", or waiting on it until the
 hook times out, would let calls through that the list was meant to stop, so the guard blocks instead. An absent
-optional (project) list still means no rule.
+optional (project) list still means no rule. Since 0052 the engine's own shipped lists (`protected-paths`,
+`secret-paths`, `toolchain-paths`, `readonly-exempt`) are required on every path that reads them: missing, a link or
+not a regular file, such a list blocks in the gate guard (`sdlc hook pre-bash`, `pre-edit`) too, and a CLI command
+that needs it exits 1 naming the list, writing nothing.
 Instead: tell the human; they replace the list with a readable regular file under 1 MiB without extglob operators
 and with at most two `*` per pattern,
-fix its permissions or path, or repair the plugin install. The message names the list.
+fix its permissions or path, or reinstall or repair the engine (or the plugin install). The message names the list.
 
 ## G-BASH-01
 Why: shells nested more than three deep can't be inspected, so the guard can't tell what they write.

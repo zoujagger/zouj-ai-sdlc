@@ -231,16 +231,23 @@ class EngineFiles(RepoCase):
     def test_r1_9_outside_the_project(self):
         engine = self.site / "sdlc_engine" / "adapters" / "codex.py"
         first = engine.read_text().splitlines()[0]
-        for data in (
-            {"tool_name": "apply_patch", "tool_input": {"command": patch(update(str(engine), "@@", f"-{first}",
-                                                                              '+"""mine"""'))}},
-            {"tool_name": "apply_patch", "tool_input": {"command": patch(add(str(self.site / "evil.pth"), "x"))}},
-            {"tool_name": "shell", "tool_input": {"command": f"echo x >> {engine}"}},
+        # 0052: the patch probes are Writes judged by the core's `engine` root (G-TOOL-01, S4), the shell probe by the
+        # gate guard's (G-TOOL-02, S5); S7 removed `_protect_engine`'s PATH join (and its G-TOOL-04), which they replace
+        for data, rule in (
+            ({"tool_name": "apply_patch", "tool_input": {"command": patch(update(str(engine), "@@", f"-{first}",
+                                                                               '+"""mine"""'))}}, "G-TOOL-01"),
+            ({"tool_name": "apply_patch", "tool_input": {"command": patch(add(str(self.site / "evil.pth"), "x"))}},
+             "G-TOOL-01"),
+            ({"tool_name": "shell", "tool_input": {"command": f"echo x >> {engine}"}}, "G-TOOL-02"),
         ):
             with self.subTest(data=json.dumps(data)[:70]):
                 result = self.codex(self.site, data)
                 self.assertEqual(result[0], 2, result[1])
-                self.assertIn("G-TOOL-04", result[1])
+                self.assertIn(rule, result[1])
+                if rule == "G-TOOL-01":
+                    self.assertIn("is inside the engine these guards run", result[1])
+                else:
+                    self.assertIn("writes into the engine these guards run", result[1])
 
     def test_inside_the_project_is_project_code(self):
         lib = self.root / "vendor"

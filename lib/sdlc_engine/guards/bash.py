@@ -8,9 +8,10 @@ import re
 import shlex
 from pathlib import Path
 
-from .. import secret_scan
+from .. import engine_roots, secret_scan
 from ..core import errors
 from ..core.model import short as _short
+from ..core.port import LIST_PROCEDURE
 from ..shell import RESET, flatten_substitutions, join_tokens, proc_cwd_text, scoped_segments, tokenize
 from ..machine import config, current_branch, initialized, lock, project_root
 from .bounds import (
@@ -28,6 +29,7 @@ from .bounds import (
     SUBSTITUTED_CALL_BYTES,
     SUBSTITUTED_CALL_LIMIT,
     _PATH_DIRS,
+    _ENGINE_ROOTS,
     SUBSTITUTED_LIMIT,
     _substituted,
 )
@@ -45,6 +47,7 @@ from .paths import (
     _prefix_dir,
     PATH_WORD_VALUE_OPTS,
     _device,
+    _session_root,
 )
 from .git_ops import (
     _in_git_dir,
@@ -106,6 +109,7 @@ from .commands import (
     _incoming_archive,
     SAFE_READ_COMMANDS,
     _write_safety_problem,
+    _record_refusal,
     delete_targets,
     _find_exec_commands,
     _find_hits_protected,
@@ -117,9 +121,10 @@ from .commands import (
     _judge_targets,
 )
 from .human_only import (
-    ENGINE_RES,
+    _engine_hits,
     _plugin_engine_sh,
     _dynamic_engine_call,
+    _copy_in_project,
     GIT_CONFIG_ENV_RE,
     _fold_newline_run,
     _human_only,
@@ -168,9 +173,14 @@ def _check_bash_bounded(data):
             "G-FAIL-05", f"the command is too long to check (over {MAX_COMMAND_BYTES} bytes), so it fails closed.",
             "split the command, or write long content to a file with the Write tool first.",
         )  # fmt: skip
+    try:  # the engine roots, once per call and in every repo, before any target is judged (0052 S5, contract 4)
+        roots = engine_roots.roots(str(Path.home()))
+    except errors.EngineRecordUnusable as e:
+        return _record_refusal(e)
     token = _DEADLINE.set(secret_scan._now() + secret_scan.SCAN_SECONDS)  # pre-bash's own 5 s (0025 R-1)
     dirs_token = _PATH_DIRS.set({})
     subst_token = _SUBSTITUTED.set([0])
+    roots_token = _ENGINE_ROOTS.set(roots)
     try:
         return _check_bash(data, cmd)
     except errors.ScanBounded as e:
@@ -180,7 +190,13 @@ def _check_bash_bounded(data):
             "protected-file listings, git lookups and patch reading are bounded), so it fails closed.",
             secret_scan.BOUNDED_PROCEDURE,
         )
+    except errors.ListUnusable as e:  # a shipped list machine.globs can't use (0052 contract 7), with core's wording
+        return _block(
+            "G-FAIL-06", f"the pattern list '{e.name}' can't be used, so the guard fails closed.",
+            LIST_PROCEDURE.format(name=e.name),
+        )  # fmt: skip
     finally:
+        _ENGINE_ROOTS.reset(roots_token)
         _SUBSTITUTED.reset(subst_token)
         _PATH_DIRS.reset(dirs_token)
         _DEADLINE.reset(token)
@@ -198,9 +214,15 @@ def _check_bash(data, cmd):
     if not cmd.strip():
         return None
     hook_sh = _plugin_engine_sh(plain, cwd)
-    human_only = hook_sh or any(r.search(plain) for r in ENGINE_RES) or _dynamic_engine_call(cmd, plain)
+    hits = _engine_hits(plain)
+    dynamic = _dynamic_engine_call(cmd, plain)
+    # 0052 S10 (contract 9): a command only the copy patterns match passes when every engine path stays inside the
+    # session project; the import pattern (9) and every other check are never lifted
+    copy_only = bool(hits) and set(hits) <= {7, 8, 9} and not hook_sh and not dynamic
+    lifted = copy_only and 9 not in hits and _copy_in_project(cmd, plain, cwd, _session_root(cwd))
+    human_only = hook_sh or (bool(hits) and not lifted) or dynamic
     initialized_ = initialized(root)
-    blocked = _human_only(cmd, plain, hook_sh, human_only, initialized_)
+    blocked = _human_only(cmd, plain, hook_sh, human_only, initialized_, copy=copy_only)
     if blocked:
         return blocked
     # the command, then (0027 S4, R-4) its text with a word-initial /proc/self/cwd read as `.`, the shell's own cwd:

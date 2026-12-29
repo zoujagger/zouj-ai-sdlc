@@ -23,7 +23,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from ..core import port
+from ..core import errors, port
 from ..core.model import Decision, ToolCall
 from . import claude_code as cc
 from .codex_patch import PatchError, apply_hunks, parse
@@ -295,19 +295,6 @@ def _nested_repository_refusal(command, cwd, root):
     return None
 
 
-def _protect_engine(root):
-    """Writes to the engine the hooks run, and to the import directory it lives in, are what runs at the next
-    approval (round 1, R1-9): when that directory isn't project code, it joins PATH for this call, so the guards'
-    toolchain rule (G-TOOL-04) covers it as it covers a user-writable PATH directory."""
-    lib = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
-    real_root = os.path.realpath(root)
-    if lib == real_root or lib.startswith(real_root + os.sep):
-        return
-    path = os.environ.get("PATH", "")
-    if lib not in path.split(os.pathsep):
-        os.environ["PATH"] = lib + (os.pathsep + path if path else "")
-
-
 def _env(root, cwd):
     """The environment Claude Code's hooks read, for the Codex session: the project root as CLAUDE_PROJECT_DIR, the
     call's directory as PWD."""
@@ -353,6 +340,8 @@ def _core(guard, claude, env):
             call = cc.to_call(guard, claude, json.dumps(claude), env)
         except cc.PayloadError as e:
             decision = cc._unreadable(hook, e)
+        except errors.GuardError as e:  # the engines record unreadable (0052 contract 5), as in claude_code.main
+            decision = port.from_error(e, hook)
         else:
             raw_tool = cc._subst(cc._jq(claude.get("tool_name")))
             decision = port.decide(call, rules={} if not cc._known_tool(guard, raw_tool) else None)
@@ -365,18 +354,24 @@ def _core(guard, claude, env):
 def _gate(event, claude, root):
     """`sdlc hook pre-bash|pre-edit` on the Claude-shaped payload, run in-process through cli_hooks.dispatch (its
     backstop, crash handling and messages included), as engine.sh runs it: pre-edit only in an initialized repo.
-    Returns (status, message)."""
+    The gate guard judges project code by `root`, the adapter's project root (the payload's `cwd`'s repo), not by the
+    repo of a directory the command `cd`s to (0052 review round 1, F-1): set for this call only, as a context
+    variable, so nothing else (the environment, `G-SCAF-01`'s session check) changes. Returns (status, message)."""
     from .. import cli, cli_hooks
 
     if event != "pre-bash" and not cli.initialized(Path(root)):
         return 0, ""
+    from ..guards.bounds import _SESSION_ROOT
+
     saved = sys.stdin, sys.stdout, sys.stderr
     with tempfile.TemporaryFile("w+", encoding="utf-8", errors="surrogateescape") as err:
+        token = _SESSION_ROOT.set(root)
         try:
             sys.stdin, sys.stdout, sys.stderr = io.StringIO(json.dumps(claude)), io.StringIO(), err
             status = cli_hooks.dispatch(event, actor[0], root)
         finally:
             sys.stdin, sys.stdout, sys.stderr = saved
+            _SESSION_ROOT.reset(token)
         err.seek(0)
         message = err.read()
     if status not in (0, 2):  # engine.sh: any other status of a pre-* event is a closed block
@@ -550,7 +545,6 @@ def _pre_tool_use(data):
     if tool in SHELL_TOOLS:
         command, cwd = _shell_call(data)
         root = _root(data["cwd"])
-        _protect_engine(root)
         why = _worktree_refusal(command)
         if why:
             raise Blocked(_refused(
@@ -577,7 +571,6 @@ def _pre_tool_use(data):
     if tool in PATCH_TOOLS:
         text = _patch_text(data)
         root = _root(data["cwd"])
-        _protect_engine(root)
         _judge_patch(text, data["cwd"], root)
         return
     if tool.startswith("mcp__"):  # Claude Code's `mcp__.*deploy.*` matcher runs guard-deploy; its rule allows the rest

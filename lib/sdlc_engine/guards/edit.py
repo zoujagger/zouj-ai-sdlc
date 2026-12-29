@@ -4,12 +4,16 @@ Moved verbatim from v0.4.3's guards.py (intent 0028).
 """
 
 import re
+from pathlib import Path
 
 from .. import artifacts as A
+from .. import engine_roots
+from ..core import errors
+from ..core.port import LIST_PROCEDURE
 from ..machine import SCHEMAS, gate, glob_hit, globs, initialized, lock, phrase, project_root
 from .bounds import _block
 from .paths import GUARDED_RE, INTENT_TREE_RE, INTENT_DIR_RE, _rel
-from .commands import lock_procedure, _in_plugin
+from .commands import lock_procedure, _in_engine, _engine_refusal, _record_refusal
 
 
 ARTIFACT_RE = re.compile(r"^\.aiops/(\d{4}-[a-z0-9-]+)/(intent|spec|plan|review)\.md$")
@@ -41,12 +45,19 @@ def check_edit(data):
     root = project_root(cwd)
     if not initialized(root):
         return None
-    if _in_plugin(path, cwd, root):
+    try:  # the engine roots, once per call (0052 S5, contract 4); dormant without `.aiops/`, as the rest is
+        roots = engine_roots.roots(str(Path.home()))
+    except errors.EngineRecordUnusable as e:
+        return _record_refusal(e)
+    hit = _in_engine(path, cwd, roots)
+    if hit and hit[0] == "plugin":
         return _block(
             "G-TOOL-01",
             f"'{path}' is inside the installed plugin, which the human runs to approve.",
             "change the plugin through its own repo.",
         )
+    if hit:
+        return _engine_refusal("G-TOOL-01", f"'{path}'", *hit)
     rel = _rel(root, path, cwd)
     if rel is None:
         return None
@@ -79,7 +90,16 @@ def check_edit(data):
     if m:
         new = simulate(data.get("tool_name", ""), ti, root / rel)
         return None if new is None else check_artifact(root / ".aiops" / m.group(1), m.group(2), new)
-    if rel.startswith(".aiops/") or glob_hit(rel, globs(root, "readonly-exempt")):
+    if rel.startswith(".aiops/"):
+        return None
+    try:  # the shipped list fails closed (0052 contract 7), with core's wording; check_edit's only list read
+        exempt = globs(root, "readonly-exempt")
+    except errors.ListUnusable as e:
+        return _block(
+            "G-FAIL-06", f"the pattern list '{e.name}' can't be used, so the guard fails closed.",
+            LIST_PROCEDURE.format(name=e.name),
+        )  # fmt: skip
+    if glob_hit(rel, exempt):
         return None
     locked, reason, st = lock(root)
     if locked:

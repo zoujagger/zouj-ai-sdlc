@@ -245,5 +245,90 @@ class Layout0051(unittest.TestCase):
         self.assertEqual(broken, [])
 
 
+class Docs0052(unittest.TestCase):
+    """0052 S12 (AC-1 to AC-5): the docs describe F2a as built: the engine roots on every route, the engines record,
+    the narrowed G-GATE-07 and what is left open; ADR 0010 gains only its split note."""
+
+    ADR = "docs/adr/0010-unified-distribution-model.md"
+    SPLIT = ("**F2 was split** on 2026-12-28: F2a, the per-call protection, is intent 0052; F2b, the launcher "
+             "resolution and the record's writer, follows.")
+    # sha256 of ADR 0010's `## Decision` section before 0052 S12 (this branch at 2770afa): the ADR is `Proposed`, and
+    # S12 adds one note to its header only, so the decision itself is pinned by bytes, never compared with main.
+    DECISION_SHA256 = "7ccca4e357770d77830c6539b8b43e8e82269630eb8d20cbaf55ea8be5a06c90"
+
+    @staticmethod
+    def arch():
+        return (ROOT / "docs" / "architecture.md").read_text()
+
+    def test_module_map_names_engine_roots(self):
+        modules = self.arch().split("## Module map", 1)[1].split("\n## ", 1)[0]
+        self.assertRegex(modules, r"\| `engine_roots\.py` \|")
+
+    def test_protection_row_says_f2a_done(self):
+        rows = [r for r in self.arch().splitlines() if r.startswith("| ") and "every recorded engine" in r
+                and r.rstrip().endswith("|") and "ToolCall" in r]
+        self.assertEqual(len(rows), 1, rows)
+        self.assertIn("F2a, done in 0052", rows[0])
+        self.assertNotIn("_protect_engine", rows[0].split("|")[2])  # the target column
+
+    def test_no_path_join_as_todays_state(self):
+        text = self.arch()
+        for line in text.splitlines():
+            if "_protect_engine" in line or "PATH` join" in line:
+                with self.subTest(line=line[:80]):
+                    self.assertIn("0052", line)  # only as what 0052 removed
+        self.assertNotIn("is a toolchain path for every call (G-TOOL-04, R1-9)", text)
+
+    def test_left_open_by_0052(self):
+        text = self.arch()
+        self.assertRegex(text, r"(?m)^\| Left open by 0052 \|")
+        entry = text.split("- **Left open by 0052**", 1)[1].split("\n- **", 1)[0].split("</details>", 1)[0]
+        entry = " ".join(entry.split())  # wrapped at 120
+        for residual in (
+            "in-repo virtualenv",            # flag 3
+            "python -c",                     # flag 4: an interpreter rewrites the record
+            "parent directories",            # flag 4: not checked for links
+            "$XDG_CONFIG_HOME",              # flag 5
+            "sysconfig",                     # flag 2: a too-wide prefix narrowed
+            "bin/x approve",                 # flag 7: an in-project copy of bin/sdlc under another name
+            "ENGINE_RES[9]",                 # flag 8
+            "bin/sdlc --version; X=$Y",      # S1: ENGINE_RES[3] reads across `;` (decision 9)
+            "`_SESSION_ROOT`",               # flag 1, review round 1 F-1: Codex and OpenCode, the adapter's root
+            "RepoCase",                      # Risks: the suite reads the real home's record
+            "python3`-on-`PATH` fallback",   # until F2b
+            "lexically",                     # S10: the in-project test reads paths as written
+            "python3 - <<'EOF'",             # review round 1, F-4: an interpreter given a heredoc
+            "--log-file=",                   # review round 1, F-5: copy options that write elsewhere (R13-9)
+            "cp -r lib/x /tmp/y",            # review round 1: the two-step copy-out
+        ):
+            with self.subTest(residual=residual):
+                self.assertIn(residual, entry)
+        self.assertNotIn("from the payload's `cwd`, as before", entry)  # review round 1, F-1 changed it
+
+    def test_adr_0010_split_note_only(self):
+        import hashlib
+
+        text = (ROOT / self.ADR).read_text()
+        header = text.split("\n## ", 1)[0]
+        self.assertIn("- Status: Proposed", header.splitlines())
+        # one block-quote note of its own, wrapped at 120
+        notes = [" ".join(line[2:] for line in p.splitlines()) for p in header.split("\n\n") if p.startswith("> ")]
+        self.assertIn(self.SPLIT, notes)
+        decision = text.split("\n## Decision\n", 1)[1].split("\n## ", 1)[0]
+        self.assertEqual(hashlib.sha256(decision.encode()).hexdigest(), self.DECISION_SHA256)
+
+    def test_roadmap_f2_item(self):
+        roadmap = (ROOT / "docs" / "roadmap.md").read_text()
+        item = roadmap.split("2. **F2 ", 1)[1].split("\n3. **F3 ", 1)[0]
+        self.assertIn("0052", item)
+        self.assertIn("F2b", item)
+
+    def test_changelog_unreleased(self):
+        changelog = (ROOT / "CHANGELOG.md").read_text()
+        unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
+        self.assertIn("0052", unreleased)
+        self.assertIn("~/.config/zouj-ai-sdlc/engines", unreleased)
+
+
 if __name__ == "__main__":
     unittest.main()

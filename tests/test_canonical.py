@@ -470,6 +470,12 @@ F1_RESOURCE_ROWS = (
     "A\tlib/sdlc_engine/resources/skills/setup/SKILL.md",
 )
 F1_RESOURCES = tuple(row.split("\t", 1)[1] for row in F1_RESOURCE_ROWS)
+# 0052 S11 (the plan's boundary allowlists): the G-TOOL-01/02 titles and their rules.md texts; toolchain-paths (S8)
+# is already in OPENCODE_RESOURCE_ROWS
+F2A_RESOURCE_ROWS = (
+    "M\tlib/sdlc_engine/resources/defaults/rules",
+    "M\tlib/sdlc_engine/resources/defaults/rules.md",
+)
 
 
 class Boundaries(unittest.TestCase):
@@ -530,6 +536,18 @@ class Boundaries(unittest.TestCase):
                  ":(exclude)lib/sdlc_engine/core/rules/files.py",  # 0051 S3: the shipped lists from the package
                  ":(exclude)lib/sdlc_engine/core/rules/read.py",  # 0051 S3: the shipped lists from the package
                  ":(exclude)lib/sdlc_engine/core/rules/tests.py",  # 0051 S3: the shipped lists from the package
+                 ":(exclude)lib/sdlc_engine/guards/human_only.py",  # 0052 S1: _engine_hits names G-GATE-07's check
+                 ":(exclude)lib/sdlc_engine/guards/bash.py",  # 0052 S1: _check_bash reads _engine_hits
+                 ":(exclude)lib/sdlc_engine/guards/__init__.py",  # 0052 S1: re-exports _engine_hits
+                 ":(exclude)lib/sdlc_engine/core/errors.py",  # 0052 S2: EngineRecordUnusable
+                 ":(exclude)lib/sdlc_engine/core/port.py",  # 0052 S2: the G-FAIL-05 record message
+                 ":(exclude)lib/sdlc_engine/core/model.py",  # 0052 S3: ToolCall.engine_roots
+                 ":(exclude)lib/sdlc_engine/guards/bounds.py",  # 0052 S5: _ENGINE_ROOTS, once per call
+                 ":(exclude)lib/sdlc_engine/guards/commands.py",  # 0052 S5: _in_engine, the per-kind G-TOOL-02
+                 ":(exclude)lib/sdlc_engine/guards/edit.py",  # 0052 S5: check_edit's G-TOOL-01 on every root
+                 ":(exclude)lib/sdlc_engine/resources/defaults/toolchain-paths",  # 0052 S8: the record, uv, pyenv, pipx
+                 ":(exclude)lib/sdlc_engine/resources/defaults/rules",  # 0052 S11: the G-TOOL-01/02 titles
+                 ":(exclude)lib/sdlc_engine/resources/defaults/rules.md",  # 0052 S11: the new kinds, record, narrowing
                  # a release adds its version to the byte copy of defaults/scaffold-history.json (0.7.0)
                  ":(exclude)lib/sdlc_engine/resources/defaults/scaffold-history.json"]
         out = subprocess.run(["git", "-C", str(ROOT), "diff", "--name-only", "main", "--", *paths],
@@ -568,6 +586,7 @@ class Boundaries(unittest.TestCase):
                         and ln.split("\t", 1)[1].startswith("lib/sdlc_engine/resources/canonical/"))
                        or ln == "M\t" + gemini or ln in CODEX_RESOURCE_ROWS or ln in OPENCODE_RESOURCE_ROWS
                        or ln in F1_RESOURCE_ROWS  # 0051 S5: open question 1
+                       or ln in F2A_RESOURCE_ROWS  # 0052 S11
                        or ln == "M\tlib/sdlc_engine/resources/.claude-plugin/plugin.json"  # 0041 R-5
                        or ln == "M\tlib/sdlc_engine/resources/templates/scaffold/.aiops/README.md"  # 0048 S5
                        or ln == "M\tlib/sdlc_engine/resources/defaults/scaffold-history.json")]  # a release (0.7.0)
