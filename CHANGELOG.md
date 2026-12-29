@@ -28,8 +28,9 @@ The release intent sorts these into sections.
   - **On a Mac with several admins,** Homebrew's folders are writable by all of them, so any of them can change a
     Homebrew-installed engine. Use `uv tool install` if you don't trust them all.
 - **0053 — The agent can't choose the engine.** A command that sets or clears `ZOUJ_SDLC_LIB` or `ZOUJ_SDLC_DEV` is
-  refused in every repo (`G-ENV-06`); reading them is fine. Run by the agent, `bind`, `repair` and `upgrade` leave the
-  hook files alone and print your command.
+  refused in every repo (`G-ENV-06`); reading them is fine. So are `git stash --all` and `git clean -x` or `-X` over the
+  whole tree while a bound harness's git-ignored hook files are there (`G-FILE-05`). Run by the agent, `bind`,
+  `repair` and `upgrade` leave the hook files alone and print your command.
 - **0053 — `sdlc` writes the engines record.** `bind` and `repair` add the engine to `~/.config/zouj-ai-sdlc/engines`,
   and `unbind` drops the ones that are gone. An engine outside uv's, pipx's, pyenv's, Homebrew's and the system's
   directories, or one run by a Python that is neither its own nor the system's, is bound only when you type `record`.

@@ -177,7 +177,8 @@ and guard-read (`core.decide`), then the gate guard (`sdlc hook pre-bash` / `pre
 > - *Where the engine may be (0053):* an engine or interpreter inside the session's project is refused on every route:
 >   guard calls block with `G-FAIL-07`, and the other hooks warn and do nothing (no approval, no `make`). The one
 >   exception is `make dev` in this repository. `bind` and `repair` also refuse one in a git work tree, in `/tmp` or in
->   a directory others can write.
+>   a directory others can write, with an exception for the standard pyenv and Homebrew folders ([Known
+>   gaps](#known-gaps-intent-0006), "Left open by 0053").
 > - *Every route (0052):* whichever launcher started it, each guard call protects the same directories:
 >   `engine_roots.roots()` gives the engine's own import directory, its interpreter's prefixes (`sys.prefix`,
 >   `exec_prefix`, both base prefixes, the executable's directory) and every engine in the user-level record
@@ -1099,8 +1100,17 @@ below hold every form, example and residual.
     directory the `admin` group can write is accepted. **The trade-off: every other admin account of that Mac can
     change such an engine, and with it what the guards decide, without a question or a notice.** On a Mac shared with
     admins you don't trust, use uv or pipx. World-writable directories, another account's prefix, any other group and
-    any other `.git` are refused there as elsewhere, so a Homebrew another account installed, and on an Intel Mac a
-    Python run from `/usr/local/opt` or `/usr/local/lib`, can't be bound.
+    any other `.git` are refused there as elsewhere. In a session whose project is `~/.pyenv` or a Homebrew prefix
+    itself, the engine there is project code: its own guard calls block (`G-FAIL-07`), but a session run by another
+    engine can edit it. Also refused: a Homebrew another account installed, and on an Intel Mac a
+    Python run from `/usr/local/opt` or `/usr/local/lib`.
+  - The engines record and the home directory's exemptions count only when `$HOME` is the account's own home. With
+    another `$HOME` (some containers), `bind` asks for `record` each time, and the record it writes is that home's,
+    which the guards of a session with the usual `$HOME` don't read.
+  - The hook files are git-ignored, so a command that removes ignored files takes them. The guard refuses
+    `git stash --all` and `git clean -x` or `-X` over the whole tree while one is there (`G-FILE-05`), as a parsed form:
+    the same through a user's git alias, a script or an interpreter isn't seen, nor is your own `git clean`.
+    `sdlc doctor` and `sdlc status` then report the file missing.
   - `toolchain-paths` lists Homebrew's prefixes, so a script of the agent's that writes there is refused in every repo;
     `brew` itself isn't (flag 3).
   - The machine-local files: a fresh clone, or a teammate's tree after the commit that takes them out of git, runs no

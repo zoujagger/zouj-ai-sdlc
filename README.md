@@ -211,8 +211,8 @@ In a repo with `.aiops/`, `bind codex` also installs the guards for Codex:
 
 - **`.codex/sdlc-hook.sh`** is the launcher those groups run. It runs the engine that bound it: `sdlc bind` writes that
   engine's Python, directory and version into it, and neither `ZOUJ_SDLC_LIB`, `PATH` nor the working tree's `lib/`
-  changes that. Install the engine outside the project (`uv tool install` or a virtualenv; a
-  `pip install --user` doesn't count, as `-I` skips user site-packages). The launcher and `.codex/hooks.json` are
+  changes that. Install the engine outside the project (`uv tool install` or a virtualenv;
+  for a `pip install --user` one, `sdlc` asks you to type `record` first). The launcher and `.codex/hooks.json` are
   git-ignored, so run `sdlc repair` in your own terminal after cloning or upgrading the engine
   ([install guide](docs/install.md#bind-codex-or-opencode-to-an-engine)). A guard call the launcher can't run is
   blocked (`G-FAIL-04`); the prompt and stop hooks then only warn.
