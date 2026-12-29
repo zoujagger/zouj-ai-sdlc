@@ -21,6 +21,8 @@
   "COPY_PLAIN_WRAPPERS",
   "COPY_WORDS",
   "DECLARERS",
+  "DECLARE_AFTER",
+  "DECLARE_RE",
   "DELETERS",
   "DEST_TARGET",
   "DEVICE_RE",
@@ -34,6 +36,8 @@
   "ENGINE_NOUNS",
   "ENGINE_RES",
   "ENGINE_SH_RE",
+  "ENGINE_VARS",
+  "ENGINE_VAR_RES",
   "ENGINE_WORD_RE",
   "ENV_RES",
   "FALSE_WORDS",
@@ -126,6 +130,7 @@
   "SHELL_RUN_RE",
   "SIGNING_CONFIG_RE",
   "SPACE_RUN_RE",
+  "STRING_RUN_RE",
   "SUBSTITUTED_CALL_BYTES",
   "SUBSTITUTED_CALL_LIMIT",
   "SUBSTITUTED_LIMIT",
@@ -170,9 +175,11 @@
   "_check_command",
   "_checkout_index_args",
   "_code_paths",
+  "_computed_declaration",
   "_contains_protected",
   "_copy_in_project",
   "_deadline",
+  "_declares",
   "_deletes_branches",
   "_dest_guarded",
   "_dev_proc_target",
@@ -270,6 +277,7 @@
   "_sed_inplace",
   "_segment_write",
   "_session_root",
+  "_sets_engine_var",
   "_short",
   "_short_flags",
   "_shown_root",
@@ -787,6 +795,81 @@
    "uses": [
     "MARKERS",
     "re"
+   ]
+  },
+  {
+   "names": [
+    "ENGINE_VARS"
+   ],
+   "sha256": "036f0e598ff16b1b467c3d90240fc1ea79fff46cfd5c344395cb92a60fe3c62c",
+   "uses": []
+  },
+  {
+   "names": [
+    "ENGINE_VAR_RES"
+   ],
+   "sha256": "188417d8ebb09c46aeb365bd7a2790790de71842172a2e787f77e8d6a478aa6e",
+   "uses": [
+    "ENGINE_VARS",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "DECLARE_RE"
+   ],
+   "sha256": "5a8e7a8aa8b9e6c87f8e08b2126cee8c9cef8738dd443f277c3fa917f89df95e",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "DECLARE_AFTER"
+   ],
+   "sha256": "36cf7c47d7ad8f23e831b2b44add6ae0fa44d9b9e2027105d8df448df53c39c2",
+   "uses": []
+  },
+  {
+   "names": [
+    "STRING_RUN_RE"
+   ],
+   "sha256": "4fb844e0dcaa9e5064cfbf7cd01a1f8c3e702469327280ea62794976ed76eb03",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "_declares"
+   ],
+   "sha256": "88e7390e0ec5e9e18cb51a0d3a006f43373973b2eeda646191b02d095bf0ea3f",
+   "uses": [
+    "DECLARE_AFTER",
+    "STRING_RUN_RE",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "_computed_declaration"
+   ],
+   "sha256": "0c8e9a163c6542c569a60328df21cf7492980d1a2cf0115a19d13552cb029f20",
+   "uses": [
+    "DECLARE_RE",
+    "_deadline",
+    "_declares",
+    "secret_scan"
+   ]
+  },
+  {
+   "names": [
+    "_sets_engine_var"
+   ],
+   "sha256": "2bb1ccf5d5e43a64ef6cf81f45c1659d6c215879035b1cb52d9cc71931bc5be1",
+   "uses": [
+    "ENGINE_VAR_RES",
+    "_computed_declaration"
    ]
   },
   {
@@ -1495,7 +1578,7 @@
    "names": [
     "_human_only"
    ],
-   "sha256": "3c59d27db24c2edcb9eb27be42f4104549dc14d8e79ae11dabd8a6763ce94a5a",
+   "sha256": "5ce992d10c07883e37d2e681344f28075314df34613bf6631d827a046ce9647c",
    "uses": [
     "ENV_RES",
     "FORMAT_TRAILER_RE",
@@ -1503,6 +1586,7 @@
     "UNINSTALL_RE",
     "_block",
     "_forge_approval",
+    "_sets_engine_var",
     "re"
    ]
   },

@@ -75,6 +75,16 @@ clearing them (`unset`, `env -u`, `env -i`) would let the agent pass as the huma
 not (0026, ADR 0004).
 Instead: leave the environment alone; human-only steps are run by the human.
 
+## G-ENV-06
+Why: `ZOUJ_SDLC_LIB` names the engine directory a launcher written before 0053 runs, and `ZOUJ_SDLC_DEV` lets this
+repository's checkout judge its own development (`make dev`). An agent that sets or clears one could choose the engine
+that judges its calls (0053). Refused in every repo, `.aiops/` or not (ADR 0004): an assignment or append anywhere
+(inside `env`, `env -S` and `bash -c` too), `unset`, `env -u`, `export`, `declare`, `typeset`, `readonly` or `local` of
+either name, `printf -v`, `read`, and a declaration whose name is computed (`export ${n}=…`), which could be either.
+Reading them (`echo "$ZOUJ_SDLC_LIB"`) passes.
+Instead: leave them alone; the human sets `ZOUJ_SDLC_LIB` in their own terminal before starting the harness, or runs
+`sdlc bind` or `sdlc repair` from the engine they want. A script that exports a computed name can use a literal one.
+
 ## G-LOCK-01
 Why: states 1-3 are read-only. Code changes only after the human types `Plan Approved NNNN`.
 Instead: finish the current artifact (intent, spec or plan) and ask for its approval; `sdlc status` shows which.

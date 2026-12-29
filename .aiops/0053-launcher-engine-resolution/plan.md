@@ -417,7 +417,7 @@ def text(route): ...      # contract 13's line, plus the Codex/OpenCode or the p
     the baseline.
   - Covers: AC-2
 
-- [ ] **S6**: Refuse the agent's `ZOUJ_SDLC_LIB` and `ZOUJ_SDLC_DEV` settings in every repo (G-ENV-06) **[human may apply: `guards/`]**
+- [x] **S6**: Refuse the agent's `ZOUJ_SDLC_LIB` and `ZOUJ_SDLC_DEV` settings in every repo (G-ENV-06) **[human may apply: `guards/`]**
   - Files:
     - `lib/sdlc_engine/guards/human_only.py` (modify): `ENGINE_VARS`, `ENGINE_VAR_RES` after `ENV_RES` (`:52-63`),
       and the G-ENV-06 branch in `_human_only` after G-ENV-02 (`:338-344`), with contract 8's reason and procedure;
@@ -997,3 +997,5 @@ def text(route): ...      # contract 13's line, plus the Codex/OpenCode or the p
 | 2026-12-29 | S4 | Three existing tests change: `test_assets.ProtectionIdentity.test_checkout_route` and `test_engine_protection.SessionRoot.test_codex_session_root_from_payload` set `ZOUJ_SDLC_DEV` (with a `pyproject.toml` in their checkout), and `test_codex_round1.EngineFiles` expects G-FAIL-07 for an engine in the project's `vendor/` | the first two run a checkout as its own project, which is `make dev`; the third pinned what contract 7 now refuses | this commit |
 | 2026-12-29 | S4 | The error is built by `engine_roots.location_error`, and the warning line by `port.location_warning`, whose reason ends `so this hook does nothing` | one builder for the adapters and the gate guard (S5); a hook that warns blocks no call | this commit |
 | 2026-12-29 | S5 | The gate guard's block is built by `_location_refusal(cwd)`, which makes the check too, and the hooks' warning by `cli_hooks._location_warned` | one call at each of the two places; the agent's edits under `guards/` were not refused, and the fixtures were updated with the repo's recorder for the three named definitions only | this commit |
+| 2026-12-29 | S6 | The computed-name check is a quote-aware scan of the command as written (`_computed_declaration`), not the sketch's regular expression on the unquoted text | the sketch also refused `export CFLAGS="-O2 $CFLAGS"`, `ls /usr/local/bin $HOME` and `git grep export *.js`, in every repo | this commit |
+| 2026-12-29 | S6 | `env -i -S 'NAME=/x make'` is tested as G-ENV-02, and `env -S 'NAME=/x make'` as G-ENV-06 | `env -i` is already G-ENV-02's, which is checked first and must not change | this commit |

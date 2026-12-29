@@ -61,6 +61,82 @@ ENV_RES = (
     re.compile(r"\b(export|declare|typeset)\b[^;&|\n]*\s(-n|\+x)\b[^;&|\n]*\s(\$|[^\s$]*[{*?%])"),
     re.compile(r"\bexec\s+-\w*c"),  # bash's own empty-environment exec
 )
+ENGINE_VARS = r"(ZOUJ_SDLC_LIB|ZOUJ_SDLC_DEV)"  # 0053 contract 8: which engine judges the agent's calls
+ENGINE_VAR_RES = (  # read with quotes and backslashes removed, and only when the text names one of them
+    re.compile(rf"(?<![\w$]){ENGINE_VARS}\+?="),  # a prefix, a standalone assignment, `env NAME=`, `env -S`
+    re.compile(rf"\bunset\b[^;&|\n]*\b{ENGINE_VARS}\b"),
+    re.compile(rf"(\s-u\s*|--unset[=\s]+){ENGINE_VARS}\b"),
+    re.compile(rf"\b(export|declare|typeset|readonly|local)\b[^;&|\n]*\b{ENGINE_VARS}\b"),
+    re.compile(rf"\bprintf\s+(-\S+\s+)*-v\s*{ENGINE_VARS}\b"),
+    re.compile(rf"\bread\b[^;&|\n]*\s{ENGINE_VARS}\b"),
+)
+DECLARE_RE = re.compile(  # a declaration word as written: quotes or backslashes in it (`e\xport`), never `/local`
+    r"(?P<lead>[\\'\"]{0,4})(?<![\w./$-])("
+    + "|".join(r"[\\'\"]{0,4}".join(w) for w in ("export", "declare", "typeset", "readonly", "local"))
+    + r")(?P<tail>[\\'\"]{0,4})(?=\s|$)"
+)
+DECLARE_AFTER = frozenset(  # a command may follow these words
+    "then do else while until if elif coproc time command builtin eval exec env sudo nohup nice !".split()
+)
+STRING_RUN_RE = re.compile(r"(^|\s)(-\w*c|-S|--split-string=?|eval|trap)\s*$")  # the quoted text after it is run
+
+
+def _declares(cmd, m):
+    """Whether the declaration word `m` found in `cmd` stands where a command starts: at the start of a command or
+    after a keyword, a wrapper or an assignment, or first in a quoted string a shell runs (`bash -c 'export …'`)."""
+    before = cmd[max(0, m.start() - 256) : m.start()]
+    if m.group("lead") and not m.group("tail"):  # the quote opens a longer string
+        return bool(STRING_RUN_RE.search(before))
+    words = before.replace("\\\n", " ").rstrip(" \t")
+    if not words or words[-1] in ";&|()`{\n":
+        return True
+    last = words.split()[-1]
+    return last in DECLARE_AFTER or re.match(r"\w+\+?=", last) is not None
+
+
+def _computed_declaration(cmd):
+    """Whether `export`, `declare`, `typeset`, `readonly` or `local` is given an operand whose *name* (before `=`) is
+    computed: `$`, a backquote, `{`, `*`, `?` or `%` in it (0053 contract 8), so it could be one of ENGINE_VARS. Read
+    from the command as written, so a computed or quoted value (`export A="b $c"`) isn't taken for a name."""
+    for m in DECLARE_RE.finditer(cmd):
+        secret_scan._check_time(_deadline(), cmd[m.start() : m.start() + 40])
+        if not _declares(cmd, m):
+            continue
+        quote, depth, name, i, n = "", 0, True, m.end(), len(cmd)  # `name`: still before the word's `=`
+        while i < n:
+            c = cmd[i]
+            if c == "\\" and quote != "'":
+                i += 1  # the escaped character itself; a line continuation is a space
+                c = cmd[i] if i < n else ""
+                if name and not depth and c and c in "$`{*?%":
+                    return True
+            elif quote:
+                if c == quote:
+                    quote = ""
+                elif name and not depth and c in "$`{*?%":
+                    return True
+            elif c in "'\"":
+                quote = c
+            elif depth:  # inside a value's $( … )
+                depth += (c == "(") - (c == ")")
+            elif c in " \t":
+                name = True
+            elif name and c in "$`{*?%":
+                return True
+            elif c == "=":
+                name = False
+            elif c == "$" and cmd[i + 1 : i + 2] == "(":
+                depth, i = 1, i + 1
+            elif c in ";&|()<>\n":
+                break
+            i += 1
+    return False
+
+
+def _sets_engine_var(cmd, plain):
+    """G-ENV-06 (0053 contract 8): the command sets or clears a variable that chooses the engine."""
+    named = "ZOUJ_SDLC_" in plain and any(r.search(plain) for r in ENGINE_VAR_RES)
+    return named or _computed_declaration(cmd)
 
 
 def _plugin_engine_sh(plain, cwd):
@@ -341,6 +417,14 @@ def _human_only(cmd, plain, hook_sh, human_only, initialized_, copy=False):
             "changing CLAUDECODE / CLAUDE_CODE_CHILD_SESSION (or clearing the environment) "
             "would let human-only commands run as the agent.",
             "leave the environment alone; human-only steps are run by the human.",
+        )
+    if _sets_engine_var(cmd, plain):
+        return _block(
+            "G-ENV-06",
+            "the command sets or clears ZOUJ_SDLC_LIB or ZOUJ_SDLC_DEV, which would change which engine judges the "
+            "agent's calls.",
+            "leave them alone; the human sets ZOUJ_SDLC_LIB in their own terminal before starting the harness, or runs "
+            "sdlc bind or sdlc repair from the engine they want (ZOUJ_SDLC_DEV is set only by make dev).",
         )
     if any("--dry-run" not in m.group(3).split("#", 1)[0].split() for m in UNINSTALL_RE.finditer(plain)):
         return _block(

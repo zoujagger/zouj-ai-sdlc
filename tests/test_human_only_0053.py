@@ -1,0 +1,122 @@
+"""0053 S6 (AC-4, R-10, contract 8): G-ENV-06. The agent's command can't set or clear ZOUJ_SDLC_LIB or ZOUJ_SDLC_DEV,
+which choose the engine that judges it, in any repo or in none (ADR 0004). Reads and mentions pass."""
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+from helpers import SDLC, RepoCase
+
+from sdlc_engine import guards
+from sdlc_engine.guards import human_only
+
+NAMES = ("ZOUJ_SDLC_LIB", "ZOUJ_SDLC_DEV")
+TEXT = (
+    "BLOCKED [G-ENV-06] by zouj-ai-sdlc: the command sets or clears ZOUJ_SDLC_LIB or ZOUJ_SDLC_DEV, which would change "
+    "which engine judges the agent's calls.\n"
+    "Procedure: leave them alone; the human sets ZOUJ_SDLC_LIB in their own terminal before starting the harness, or "
+    "runs sdlc bind or sdlc repair from the engine they want (ZOUJ_SDLC_DEV is set only by make dev). (details: `sdlc "
+    "why G-ENV-06`)"
+)
+REFUSED = (
+    "NAME=/x sdlc status", "NAME=/x", "NAME+=:/y", "a=1 NAME=/x make check",
+    "export NAME=/x", "export NAME", "declare -x NAME=/x", "typeset -x NAME", "readonly NAME", "local NAME=/x",
+    "env NAME=/x make", "env -S 'NAME=/x make'", "env -u NAME make", "env --unset=NAME make", "unset NAME",
+    "printf -v NAME %s /x", "read -r NAME <<<'/x'",
+    "bash -c 'NAME=/x sdlc status'", "bash -c 'export NAME=/x; make'", "cd /tmp && NAME=/x make", "cd /tmp && unset NAME",
+    'export "NAME"=/x', "exp\\ort NAME''=/x", "ZOUJ\\_SDLC''_LIB=/x make","make check\nexport NAME=/x",
+)  # fmt: skip
+COMPUTED = (
+    "export ${n}=/x", 'declare -x "Z${s}"=/x', "export `echo NAME`=/x", "export $(echo NAME)=/x", "typeset -x Z*=/x",
+    "readonly {ZOUJ_SDLC_LI,}B=/x", "local $n", "bash -c 'export ${n}=/x'", 'bash -lc "export \\${n}=/x; make"',
+    "cd /tmp && export ${n}=/x", "command export $n=/x", "eval 'export ${n}=/x'", "a=1 export $n=1",
+    "export A=$(f $(g)) ${n}=/x", 'export A="a b" ${n}=/x', "export \\\n  ${n}=/x", "if true; then export $n=1; fi",
+    "env -S 'bash -c \"export ${n}=/x\"'", "(export $n=1)", "! declare -gx $n=1",
+    '"export" ${n}=/x', "e\\xport ${n}=/x", "ex''port $n", "make\nexport ${n}=/x",
+)  # fmt: skip
+READS = (
+    'echo "$NAME"', "echo ${NAME:-unset}", '[ -n "$NAME" ] && echo y', 'test -z "$NAME"', "grep -rn NAME docs",
+    "rg NAME lib", "cat docs/NAME.md", "[ $NAME = /x ]", "printenv NAME",
+)  # fmt: skip
+ORDINARY = (  # an export or a local whose *name* is literal, or the word in another place
+    'export CFLAGS="-O2 $CFLAGS"', "export PATH=$HOME/bin:$PATH", "export A=1 B=$A", "export MSG='a $b' C=`date`",
+    "export A=$(echo $x | tr a b)", "ls /usr/local/bin $HOME", "git grep export *.js", "npm run export -- $x",
+    'echo "export $x"', "echo local $x", "local x=${1:-a} y=$2", "declare -A m=([a]=$x)", "declare -p PATH",
+    "readonly N=5 && echo $N", "export -p | grep $x", "grep -n 'export ' *.sh", "ls local/ $x",
+)  # fmt: skip
+
+
+class EngineVars(RepoCase):
+    def setUp(self):
+        super().setUp()
+        self.to_execution()
+        self.bare = Path(tempfile.mkdtemp()).resolve()  # a repo without .aiops/
+        self.none = Path(tempfile.mkdtemp()).resolve()  # no repo
+        for d in (self.bare, self.none):
+            self.addCleanup(shutil.rmtree, d, True)
+        subprocess.run(["git", "init", "-q", str(self.bare)], check=True)
+
+    def decide(self, cmd, cwd):
+        return guards.check_bash({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": str(cwd),
+                                  "hook_event_name": "PreToolUse"})  # fmt: skip
+
+    def where(self):
+        return (("initialized repo", self.root), ("repo without .aiops", self.bare), ("no repo", self.none))
+
+    def test_refused(self):
+        for place, cwd in self.where():
+            for form in REFUSED:
+                for name in NAMES:
+                    cmd = form.replace("NAME", name)
+                    with self.subTest(place, cmd=cmd):
+                        self.assertEqual((self.decide(cmd, cwd) or "").strip(), TEXT)
+
+    def test_computed_names_refused(self):
+        for place, cwd in self.where():
+            for form in COMPUTED:
+                cmd = form.replace("NAME", NAMES[0])
+                with self.subTest(place, cmd=cmd):
+                    self.assertIn("[G-ENV-06]", self.decide(cmd, cwd) or "")
+
+    def test_reads_pass(self):
+        for place, cwd in self.where():
+            for form in READS:
+                for name in NAMES:
+                    cmd = form.replace("NAME", name)
+                    with self.subTest(place, cmd=cmd):
+                        self.assertIsNone(self.decide(cmd, cwd))
+
+    def test_ordinary_declarations_pass(self):
+        for cmd in ORDINARY:
+            with self.subTest(cmd=cmd):
+                self.assertNotIn("G-ENV-06", self.decide(cmd, self.root) or "")
+
+    def test_after_env_02(self):
+        for cmd in ("CLAUDECODE= ZOUJ_SDLC_LIB=/x x", "env -i -S 'ZOUJ_SDLC_LIB=/x make'"):
+            with self.subTest(cmd=cmd):
+                self.assertIn("[G-ENV-02]", self.decide(cmd, self.root) or "")
+
+    def test_registry(self):
+        r = subprocess.run([sys.executable, "-I", SDLC, "why", "G-ENV-06"], capture_output=True, text=True,
+                           env={"PATH": os.environ["PATH"], "HOME": os.environ["HOME"]})  # fmt: skip
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("setting or clearing ZOUJ_SDLC_LIB or ZOUJ_SDLC_DEV, which choose the engine that judges the agent",
+                      " ".join(r.stdout.split()))  # fmt: skip
+
+    def test_scan_is_bounded(self):
+        """The computed-name scan of a command at the size cap: CPU time, far under the call's 5 s deadline."""
+        for unit in ("export a ", ";export a=1", "export $(", "'export ", '"', "\n", "export 'a", "`export "):
+            cmd = (unit * (65000 // len(unit)))[:65000]
+            with self.subTest(unit=unit):
+                t = time.process_time()
+                human_only._computed_declaration(cmd)
+                self.assertLess(time.process_time() - t, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

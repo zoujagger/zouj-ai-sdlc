@@ -287,5 +287,13 @@
  "write_targets": "commands",
  "_SESSION_ROOT": "bounds",
  "_no_project": "paths",
- "_location_refusal": "commands"
+ "_location_refusal": "commands",
+ "ENGINE_VARS": "human_only",
+ "ENGINE_VAR_RES": "human_only",
+ "DECLARE_RE": "human_only",
+ "DECLARE_AFTER": "human_only",
+ "STRING_RUN_RE": "human_only",
+ "_declares": "human_only",
+ "_computed_declaration": "human_only",
+ "_sets_engine_var": "human_only"
 }
