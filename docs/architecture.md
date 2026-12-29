@@ -1092,8 +1092,10 @@ below hold every form, example and residual.
     such as a checkout under a conda one, asks for `record` at each `bind` and at each `repair` that writes its files,
     so `--yes` alone doesn't do there.
   - A package manager writes the agent's code under a path that needs no question, perhaps with the same version, so
-    nothing asks: `uv tool install --force <local path>`, `pipx install`, `brew install` of a local formula. The class
-    of `python -c` (flags 1, 3).
+    nothing asks: `uv tool install --force <local path>`, `pipx install`, `brew install` of a local formula. So do
+    `python -m venv` and `pip install --target` with a path in uv's, pipx's, pyenv's or Homebrew's folders, which the
+    guard doesn't read as writes; `cp`, `git clone`, `git worktree add` and `git submodule add` there are refused
+    (`G-TOOL-04`). The class of `python -c` (flags 1, 3).
   - Standard pyenv and Homebrew folders are excepted from two of `bind`'s location checks (the human's decision, review
     round 1). In `~/.pyenv/versions/`, `/opt/homebrew`, `/usr/local/Cellar`, `/home/linuxbrew/.linuxbrew` and
     `~/.linuxbrew`, the tool's own `.git` at its top doesn't make a project; and in a Homebrew prefix on a Mac, a
@@ -1109,8 +1111,8 @@ below hold every form, example and residual.
     which the guards of a session with the usual `$HOME` don't read.
   - Git doesn't keep the hook files, so a command that removes untracked or ignored files takes them, and the next Codex
     or OpenCode session there runs no guard. The guard refuses the agent's `git stash` and `git clean` when git's own
-    listing says they would take one (`G-FILE-05`), and a `git add` that would stage one (`G-FILE-03`). It reads the
-    command's parsed form: the same through a user's git alias, a script or an interpreter isn't seen, nor a file
+    listing says they would take one (`G-FILE-05`), and a `git add` or `git commit` that would put one in git
+    (`G-FILE-03`), also one that 0.7.4 committed and `sdlc repair` rewrote. It reads the command's parsed form: the same through a user's git alias, a script or an interpreter isn't seen, nor a file
     staged earlier in the same command, nor your own commands. `sdlc doctor` and `sdlc status` then report the file
     missing.
   - The ignore lines are in `.gitignore`, so a branch from before the bind lacks them: your own `git add -A` there
