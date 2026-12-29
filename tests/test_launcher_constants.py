@@ -317,6 +317,85 @@ class Render(unittest.TestCase):
             self.assertIn("can't quote", str(e.exception))
 
 
+class CodexHooks(Case):
+    """S14 (contract 4): .codex/hooks.json names the engine, so binding another one changes the text Codex pins."""
+
+    EVENTS = {"PreToolUse": "pre-tool-use", "UserPromptSubmit": "user-prompt-submit", "Stop": "stop"}
+    # the core.worktree check (0039 round 3, R3-2), as 0.7.4 wrote it
+    CHECK = "6ba7e881b8adf691881ce9e3cbc02ab5811af1e7301e2a1257a999732671b8eb"
+
+    def commands(self, **kw):
+        dest = self.tmp / "hooks.json"
+        render_binding("codex-hooks.json", dest, **{"py": self.py, "lib": self.lib, "version": VERSION, **kw})
+        hooks = json.loads(dest.read_text())["hooks"]
+        return {e: hooks[e][0]["hooks"][0]["command"] for e in self.EVENTS}
+
+    def test_commands_name_the_engine(self):
+        launch = 'sh "$(git rev-parse --show-toplevel)/.codex/sdlc-hook.sh" '
+        lib = "/opt/é x/lib"
+        for event, command in self.commands(lib=lib).items():
+            with self.subTest(event=event):
+                check, _, rest = command.rpartition(launch)
+                self.assertEqual(rest, f"{self.EVENTS[event]} --engine '{self.py}' '{lib}' '{VERSION}' || exit 2")
+                if event == "Stop":
+                    self.assertEqual(check, "")
+                else:
+                    self.assertEqual(hashlib.sha256(check.encode()).hexdigest(), self.CHECK)
+
+    def test_repoint_changes_the_file(self):
+        before = self.commands()
+        for kw in ({"py": "/usr/bin/python3"}, {"lib": "/opt/other/lib"}, {"version": "1.2.4"}):
+            with self.subTest(**kw):
+                after = self.commands(**kw)
+                for event in self.EVENTS:
+                    self.assertNotEqual(before[event], after[event])
+
+    def test_end_to_end(self):
+        repo = self.tmp / "repo"
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        (repo / ".codex").mkdir()
+        (repo / "src").mkdir()
+        hook = repo / ".codex" / "sdlc-hook.sh"
+        env = {"PATH": "/usr/bin:/bin", "HOME": str(self.home), "FAKE_LOG": str(self.log),
+               "GIT_CEILING_DIRECTORIES": str(self.tmp)}  # fmt: skip
+
+        def run(event):
+            return subprocess.run(["sh", "-c", self.commands()[event]], cwd=repo / "src", input="{}", text=True,
+                                  capture_output=True, env=env, timeout=60)  # fmt: skip
+
+        render_launcher("codex", hook, self.py, self.lib, VERSION)
+        for event, arg in self.EVENTS.items():
+            with self.subTest(event=event):
+                self.log.unlink(missing_ok=True)
+                r = run(event)
+                self.assertEqual((r.returncode, r.stderr), (0, ""))
+                self.assertEqual(self.ran()[0]["argv"], [arg, "--launcher-version", VERSION])
+        self.log.unlink()
+        render_launcher("codex", hook, self.py, self.lib, "1.2.4")
+        r = run("PreToolUse")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("BLOCKED [G-FAIL-04] by sdlc-hook: the engine named in .codex/hooks.json differs", r.stderr)
+        self.assertIn("review the hooks in /hooks", r.stderr)
+        self.assertEqual(self.ran(), [])
+
+    def test_notes(self):
+        from unittest import mock
+
+        from sdlc_engine import engine_record, projections as P
+
+        lib = f"{self.home}/opt/lib"
+        with mock.patch.object(engine_record, "running", lambda: engine_record.Engine("/usr/bin/python3", lib, VERSION)):
+            codex, opencode = P.codex_hooks_note([P.CODEX_HOOKS]), P.opencode_note([P.OPENCODE_PLUGIN])
+        self.assertIn(
+            "The hooks name the engine they run (~/opt/lib, 1.2.3): when you review them in /hooks, check that it is an "
+            "engine you installed. .codex/hooks.json and .codex/sdlc-hook.sh are machine-local (git-ignored): each clone "
+            "runs sdlc bind codex or sdlc repair once.\n", codex)  # fmt: skip
+        for note in (codex, opencode):
+            self.assertEqual(note.splitlines()[-1], "The launcher runs that engine with -I, never this working tree's, "
+                                                    "$ZOUJ_SDLC_LIB or the first python3 on PATH.")  # fmt: skip
+        self.assertIn("(~/opt/lib, 1.2.3)", opencode)
+
+
 class AdapterArgs(Case):
     """S13 (contract 3): `[event]` (a pre-F2 launcher) or `[event, "--launcher-version", v]`, and nothing else."""
 

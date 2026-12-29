@@ -180,7 +180,8 @@ class HookTemplate(Case):
                 self.assertEqual(h["type"], "command")
                 self.assertEqual(h["timeout"], timeout)
                 self.assertEqual(h["statusMessage"], status)
-                launch = f'sh "$(git rev-parse --show-toplevel)/.codex/sdlc-hook.sh" {arg} || exit 2'
+                launch = f"sh \"$(git rev-parse --show-toplevel)/.codex/sdlc-hook.sh\" {arg} --engine '{{{{sdlc:engine-python}}}}' " \
+                         "'{{sdlc:engine-dir}}' '{{sdlc:engine-version}}' || exit 2"
                 if event == "Stop":
                     self.assertEqual(h["command"], launch)
                 else:  # round 3, R3-2: the core.worktree check runs first (test_codex_round3.HookWorktreeCheck)

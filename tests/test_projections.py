@@ -1578,16 +1578,14 @@ class CodexDesired(unittest.TestCase):
     changes, and nothing targets .codex/config.toml or .codex/agents/."""
 
     def test_codex(self):
-        from helpers import ROOT
         from sdlc_engine import projections as P
 
-        bindings = ROOT / "lib" / "sdlc_engine" / "resources" / "templates" / "bindings"
         specs = P.desired("codex")
         launcher, hooks = specs[-2:]
         self.assertEqual((launcher.kind, launcher.path), ("file", ".codex/sdlc-hook.sh"))
         self.assertEqual(launcher.content, bound("codex-hook.sh"))
         self.assertEqual((hooks.kind, hooks.path), ("json-items", ".codex/hooks.json"))
-        template = json.loads((bindings / "codex-hooks.json").read_text())["hooks"]
+        template = json.loads(bound("codex-hooks.json"))["hooks"]
         self.assertEqual(hooks.names, (("hooks", "PreToolUse"), ("hooks", "UserPromptSubmit"), ("hooks", "Stop")))
         self.assertEqual(hooks.content, tuple(template[event][0] for event in ("PreToolUse", "UserPromptSubmit", "Stop")))
         self.assertEqual([s.path for s in specs[1:-2]],

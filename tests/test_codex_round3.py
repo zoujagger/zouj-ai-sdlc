@@ -16,6 +16,7 @@ from test_codex_patch import INTENT_FILE, Case, add, delete, patch, update
 from test_codex_round1 import Deadline
 
 HOOKS = ROOT / "lib" / "sdlc_engine" / "resources" / "templates" / "bindings" / "codex-hooks.json"
+ENGINE = " --engine '{{sdlc:engine-python}}' '{{sdlc:engine-dir}}' '{{sdlc:engine-version}}'"  # 0053 S14
 
 
 class LineContinuation(Case):
@@ -106,9 +107,9 @@ class HookWorktreeCheck(unittest.TestCase):
             command = self.hooks[event][0]["hooks"][0]["command"]
             self.assertTrue(command.startswith("if git config --get core.worktree"), command)
             self.assertTrue(command.endswith('/.codex/sdlc-hook.sh" ' + {"PreToolUse": "pre-tool-use",
-                                             "UserPromptSubmit": "user-prompt-submit"}[event] + " || exit 2"))
+                                             "UserPromptSubmit": "user-prompt-submit"}[event] + ENGINE + " || exit 2"))
         self.assertEqual(self.hooks["Stop"][0]["hooks"][0]["command"],
-                         'sh "$(git rev-parse --show-toplevel)/.codex/sdlc-hook.sh" stop || exit 2')
+                         'sh "$(git rev-parse --show-toplevel)/.codex/sdlc-hook.sh" stop' + ENGINE + " || exit 2")
 
 
 class AbbreviatedOptions(Case):

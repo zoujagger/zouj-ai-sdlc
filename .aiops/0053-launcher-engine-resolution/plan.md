@@ -669,7 +669,7 @@ def text(route): ...      # contract 13's line, plus the Codex/OpenCode or the p
     baseline.
   - Covers: AC-1
 
-- [ ] **S14**: Name the recorded engine in `.codex/hooks.json`'s three commands, and say so in the notes (contract 4, R-8)
+- [x] **S14**: Name the recorded engine in `.codex/hooks.json`'s three commands, and say so in the notes (contract 4, R-8)
   - Files:
     - `lib/sdlc_engine/resources/templates/bindings/codex-hooks.json` (modify): each command gains
       ` --engine '{{sdlc:engine-python}}' '{{sdlc:engine-dir}}' '{{sdlc:engine-version}}'` after its event word,
@@ -1007,3 +1007,4 @@ def text(route): ...      # contract 13's line, plus the Codex/OpenCode or the p
 | 2026-12-29 | S12 | The plugin harness `tests/fixtures/opencode-plugin-harness.mjs` also reports the warnings of a tool call, and `test_opencode_plugin` runs a rendered plugin | the template with its placeholders is not JavaScript, and contract 2 passes warnings on for tool calls too | this commit |
 | 2026-12-29 | S13 | The `F2B_RESOURCE_ROWS` allowlist for the four binding templates is added here, not in S19 | the check reads `main...HEAD`, so S11 and S12 already need it; the rows are the ones the plan lists | this commit |
 | 2026-12-29 | S13 | `VERSION_RE` lives in `engine_roots.py` | the adapters match the version with it, and no hook may load `engine_record` | this commit |
+| 2026-12-29 | S14 | The OpenCode note also names the engine and says that the plugin and launcher are machine-local | contract 4 gives it only the last line, whose words `that engine` need something to refer to | this commit |

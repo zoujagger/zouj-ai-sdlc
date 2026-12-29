@@ -671,10 +671,21 @@ CODEX_NOTE = (
     "Codex runs these hooks only in a trusted project, after you review them in `/hooks`.\n"
     "Codex pins that trust to each hook's hash: a hook changed by `sdlc upgrade` or `sdlc repair` is skipped until "
     "you review it again in `/hooks`.\n"
+    "The hooks name the engine they run ({engine}): when you review them in /hooks, check that it is an engine you "
+    "installed. .codex/hooks.json and .codex/sdlc-hook.sh are machine-local (git-ignored): each clone runs sdlc bind "
+    "codex or sdlc repair once.\n"
     "The hooks are a guardrail; CI's approval audit is the guarantee.\n"
-    "The launcher runs the engine installed for /usr/bin/python3 (or python3), or the one in $ZOUJ_SDLC_LIB, never "
-    "this working tree's."
+    "The launcher runs that engine with -I, never this working tree's, $ZOUJ_SDLC_LIB or the first python3 on PATH."
 )
+
+
+def _engine_note(note):
+    """A harness note naming the engine that runs this command, the one just bound."""
+    from . import engine_record
+
+    engine = engine_record.running()
+    shown = engine_record.shown(engine.lib, os.environ.get("HOME", ""))
+    return note.replace("{engine}", f"{shown}, {engine.version}")
 
 
 def render_engine(text, engine):
@@ -702,10 +713,8 @@ def _rendered(name):
 
 def _codex_hooks():
     """0039 (R-10): codex's launcher (a `file`) and its three hook matcher groups (one `json-items` projection)."""
-    from . import asset_resources
-
     launcher = _rendered("codex-hook.sh")
-    groups = json.loads(asset_resources.read_text("templates/bindings/codex-hooks.json"))["hooks"]
+    groups = json.loads(_rendered("codex-hooks.json"))["hooks"]
     return [Projection("codex", "file", CODEX_LAUNCHER, (), launcher),
             Projection("codex", "json-items", CODEX_HOOKS, tuple(("hooks", e) for e in CODEX_EVENTS),
                        tuple(groups[e][0] for e in CODEX_EVENTS))]
@@ -718,9 +727,10 @@ OPENCODE_NOTE = (
     "upgrade (written for OpenCode v2.6.6's plugin API).\n"
     "The idle check runs `make check` and can only warn, in OpenCode's log; approvals typed in OpenCode are not "
     "accepted (run `sdlc approve` in your own terminal).\n"
+    "The plugin and its launcher name the engine they run ({engine}): check that it is an engine you installed. Both "
+    "are machine-local (git-ignored): each clone runs sdlc bind opencode or sdlc repair once.\n"
     "The plugin is a guardrail; CI's approval audit is the guarantee.\n"
-    "The launcher runs the engine installed for /usr/bin/python3 (or python3), or the one in $ZOUJ_SDLC_LIB, never "
-    "this working tree's."
+    "The launcher runs that engine with -I, never this working tree's, $ZOUJ_SDLC_LIB or the first python3 on PATH."
 )
 
 
@@ -732,7 +742,7 @@ def _opencode_files():
 
 def opencode_note(written):
     """R-14's lines, when a bind, upgrade or repair wrote opencode's plugin or launcher; else None."""
-    return OPENCODE_NOTE if {OPENCODE_LAUNCHER, OPENCODE_PLUGIN} & set(written) else None
+    return _engine_note(OPENCODE_NOTE) if {OPENCODE_LAUNCHER, OPENCODE_PLUGIN} & set(written) else None
 
 
 def hooks_note(written):
@@ -749,7 +759,7 @@ def _held(path):
 
 def codex_hooks_note(written):
     """R-14's lines, when a bind, upgrade or repair wrote codex's hooks or launcher; else None."""
-    return CODEX_NOTE if {CODEX_LAUNCHER, CODEX_HOOKS} & set(written) else None
+    return _engine_note(CODEX_NOTE) if {CODEX_LAUNCHER, CODEX_HOOKS} & set(written) else None
 
 
 def desired(harness):
