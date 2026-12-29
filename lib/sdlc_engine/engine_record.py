@@ -160,7 +160,8 @@ def unquotable(engine):
 def location_problems(engine, root, home):
     """[(what, path, reason)]: why `engine` can't be bound to the repository `root`, or [] (contract 5). `what` is
     engine, interpreter or version. The interpreter's directory is checked as written and as resolved. Runs no git."""
-    home_real = os.path.realpath(home)
+    account = _account_home()  # never `$HOME`, which the caller chooses: a home below a project would hide it
+    home_real = os.path.realpath(account) if os.path.isabs(account) else ""
     roots = [r for r in dict.fromkeys((os.path.abspath(root), os.path.realpath(root)))
              if not engine_roots._no_project(os.path.realpath(r), home_real)]  # fmt: skip
     problems = []
@@ -277,7 +278,7 @@ def placement(engine, home, recorded):
     own = next((r for r in roots if lib != r and engine_roots._inside(lib, r)), None)
     if own or _system_site(lib):
         return "static" if _trusted_interpreter(engine, own or lib) else "interpreter"
-    if engine.lib not in recorded:
+    if engine.lib not in recorded or not _toolchain_homes(home):  # a record under another `$HOME` is anyone's
         return "unplaced"
     prefix = os.path.realpath(_prefixes()[0])  # its own: the environment the engine is installed in
     own = prefix if engine_roots._inside(lib, prefix) else lib

@@ -26,6 +26,7 @@ class RepoCaseHome(RepoCase):
 
     def test_engine_reads_the_temp_home(self):
         record = Path(engine_roots.record_path(os.environ["HOME"]))
+        self.assertFalse(record.is_relative_to(pwd.getpwuid(os.getuid()).pw_dir), "not isolated: nothing is written")
         self.assertEqual(engine_roots.read_record(os.environ["HOME"]), ())
         record.parent.mkdir(parents=True)
         record.write_text(engine_roots.HEADER + "\n/opt/engine/lib\n")

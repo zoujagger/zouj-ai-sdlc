@@ -365,6 +365,7 @@ class Location(RecordCase):
         self.good = self.make("srv/eng")
         self.patch("_scratch_roots", lambda: ())
         self.patch("_ancestors", self.walk)
+        self.patch("_account_home", lambda: self.user)
 
     def patch(self, name, value):
         p = mock.patch.object(engine_record, name, value)
@@ -540,6 +541,16 @@ class Location(RecordCase):
         with mock.patch.object(sys, "platform", "darwin"), mock.patch("grp.getgrgid", side_effect=KeyError):
             self.assertIs(engine_record._mac_admin_group(80), False)
 
+    def test_another_home_exempts_nothing(self):
+        """0053 review round 2, S-1: `$HOME` is the caller's to choose, so only the account's own home is no project."""
+        inside = self.make("home/me/work/tree/.venv")
+        (self.base / "home/me/work/.git").mkdir()
+        below = self.dir_at("home/me/work/h")
+        self.assertProblem(inside, "engine", "inside the project root")
+        for root in (self.repo, str(self.base / "home/me/work")):
+            got = engine_record.location_problems(inside, root, below)
+            self.assertTrue(got and "inside the project root" in got[0][2], got)
+
     def test_private_group(self):
         import types
 
@@ -603,7 +614,7 @@ class Location(RecordCase):
     def test_scratch_lexical(self):
         mock.patch.stopall()
         for d in ("/tmp", "/var/tmp", "/dev/shm", __import__("tempfile").gettempdir()):
-            with self.subTest(d):
+            with self.subTest(d), mock.patch.object(engine_record, "_others_can_write", lambda *a: False):  # by name
                 e = engine_record.Engine("/usr/bin/python3", d + "/x/lib", "1.2.3")
                 got = engine_record.location_problems(e, "/nonexistent-repo", "/home/nobody-here")
                 self.assertEqual(got[0][0], "engine")
@@ -714,6 +725,8 @@ class Placement(RecordCase):
         e = self.engine()
         self.assertEqual(self.place(e), "unplaced")
         self.assertEqual(self.place(e, recorded=("/x", e)), "recorded")
+        with mock.patch.object(engine_record, "_account_home", lambda: "/home/someone-else"):  # round 2, S-1
+            self.assertEqual(self.place(e, recorded=("/x", e)), "unplaced")
 
 
 class Confirm(RecordCase):

@@ -46,6 +46,7 @@ class Case(PlacedEngine, RepoCase):
         with contextlib.ExitStack() as s:
             s.enter_context(mock.patch.object(engine_record, "running", lambda: engine))
             s.enter_context(mock.patch.object(engine_record, "_prefixes", lambda: ("/usr", "/usr")))  # engine()'s python
+            s.enter_context(mock.patch.object(engine_record, "_account_home", lambda: str(self.temp_home)))
             real = engine_record.placement
             if tty is not None:
                 s.enter_context(mock.patch.object(setup, "_is_tty", lambda: tty))
@@ -218,6 +219,18 @@ class Bind(Case):
             for harness in ("codex", "opencode"):
                 self.assertIn("run by ~/.local/share/uv/tools/zouj-ai-sdlc/bin/python)", self.ok("bind", harness))
         self.assertEqual(engine_roots.read_record(home), (str(lib),))
+
+    def test_a_forged_record_under_another_home(self):
+        """0053 review round 2, S-1: a record the agent wrote under a HOME it chose confirms nothing."""
+        e, forged = self.engine("mine"), self.root / "h"
+        record = Path(engine_roots.record_path(str(forged)))
+        record.parent.mkdir(parents=True, mode=0o700)
+        record.parent.chmod(0o700)
+        record.write_text(f"{engine_roots.HEADER}\n{e.lib}\n")
+        record.chmod(0o600)
+        with self.running(e, tty=False):
+            for command in (("bind", "codex"), ("bind", "opencode")):
+                self.refused(*command, env={"HOME": str(forged)}, parts=("refused [G-FAIL-07]", "type record when asked"))
 
     def test_unplaced_confirmation(self):
         e = self.engine("mine")
