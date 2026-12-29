@@ -10,6 +10,7 @@ import datetime
 import difflib
 import hashlib
 import json
+import os
 import re
 import shlex
 import sys
@@ -564,6 +565,147 @@ def classify_projections(root, st):
     return projections.status(root, ledger, _desired_projections(root, ledger))
 
 
+class EngineFiles:
+    """What one `repair` or `upgrade` does about the files that name this machine's engine (0053 contracts 5, 6, 9, 12,
+    15), decided before it writes anything. Raises engine_record.Refused or ProjectionRefused, with nothing written."""
+
+    def __init__(self, root, st, command, opts, agent, specs, human):
+        from . import engine_record, projections
+
+        self.root, self.command, self.agent = root, command, agent
+        self.home = os.environ.get("HOME", "")
+        self.engine = engine_record.running()
+        self.args = [command] + (["--force"] if opts["--force"] else [])
+        ledger = st["projections"]
+        harnesses, unusable = set(), False
+        for path, entry in ledger.items():
+            try:
+                projections.validate_entry(root, path, entry)
+            except projections.ProjectionRefused:
+                continue
+            harnesses.update(h for h in entry["owners"] if h in LOCAL_FILES)
+        for harness in harnesses:
+            try:
+                projections.desired(harness)
+            except projections.ProjectionRefused:  # an engine no launcher can name: contract 5 says which part
+                unusable = True
+        rows = [(p, h, s) for p, _k, h, s in classify_projections(root, st) if p in LOCAL_PATHS]
+        edited = [(p, h) for p, h, s in rows if s == "modified"]
+        self.held = [p for p in human if p in LOCAL_PATHS]
+        self.tracked = tracked_local(root) if harnesses and not agent else []
+        self.moving = not agent and bool(getattr(ledger, "committed", None))
+        writes = any(s.path in LOCAL_PATHS for s in specs) or bool(edited)
+        recorded = () if agent and not (harnesses and (writes or self.held or unusable)) else (
+            engine_record.recorded_engines(command, self.home))
+        bound = not agent and any(s == "current" for _p, _h, s in rows)
+        self.add = writes or bound and self.engine.lib not in recorded
+        if self.add or self.held or unusable:
+            engine_record.check(command, root, self.home, opts, self.args)
+        want = {(s.path, s.harness): s for s in _desired_projections(root, ledger)}
+        self.forced = []
+        for path, harness in edited:
+            spec = want.get((path, harness))
+            projections.validate_entry(root, path, ledger[path])  # a tampered entry is refused as such
+            if spec is not None:
+                self.forced.append(projections.overwrite_action(root, spec, ledger))
+        if self.forced and not opts["--force"]:
+            again = engine_record.engine_command(command, "--force", engine=self.engine)
+            lines = []
+            for a in self.forced:
+                show_diff(a.spec.path, a.old, a.new)
+                lines.append(
+                    f"{a.spec.path} was edited by hand since the engine wrote it, so {command} wrote nothing. To "
+                    f"replace it with the version above, run in your own terminal: {again}"
+                )
+            raise engine_record.Refused("\n".join(lines))
+        written = {s.path for s in specs} | {a.spec.path for a in self.forced} | set(self.tracked)
+        self.ignore = [h for h, files in LOCAL_FILES.items() if not agent and set(files) & written]
+        ignored_text(root, self.ignore)  # a link is refused now, not after the files
+
+    @property
+    def work(self):
+        return bool(self.forced or self.moving)
+
+    def announce(self):
+        from . import engine_record
+
+        if self.held:
+            out(f"  not written: {', '.join(self.held)}")
+            out(engine_record.held_message(self.engine, self.home, *self.args))
+        for a in self.forced:
+            out(f"  ~ overwrite {a.spec.path} ({a.spec.kind}, {a.spec.harness}): edited by hand, replaced by --force")
+        if self.moving:
+            out(f"  ~ move the machine-local files' records from {STATE} to {LOCAL_LEDGER}")
+
+    def before(self):
+        """Before the files, so an interrupted run never leaves them to be committed."""
+        ensure_ignored(self.root, *self.ignore)
+
+    def write(self, st):
+        """The forced files. The others go through apply_projections."""
+        from . import projections
+
+        def persist(_ledger):
+            stamp(st)
+            save(self.root, st)
+
+        return [projections.overwrite(self.root, a, st["projections"], persist) for a in self.forced]
+
+    def finish(self):
+        """After every other write, or when there was none: the record and the notes. The command's exit code."""
+        from . import engine_record
+
+        if self.tracked:
+            out(migration_note(self.tracked))
+        if self.agent:
+            return 0
+        return engine_record.report_update(
+            self.home, out, lambda m: out(m, sys.stderr), f"{self.command} is done",
+            add=self.engine.lib if self.add else None, prune=True)  # fmt: skip
+
+
+def _engine_files(*args):
+    """EngineFiles, or None with its refusal printed."""
+    from . import engine_record, projections
+
+    try:
+        return EngineFiles(*args)
+    except engine_record.Refused as exc:
+        out(str(exc), sys.stderr)
+    except (projections.ProjectionRefused, OSError) as exc:
+        out(f"{args[2]} refused: {exc}", sys.stderr)
+    return None
+
+
+def repair_record(opts, home):
+    """(exit code or None to go on, whether the record was repaired): contract 11, before anything else `repair` does."""
+    from . import engine_record
+
+    try:
+        engine_record.recorded_engines("repair", home)
+        return None, False
+    except engine_record.Refused as refused:
+        if approvals.running_under_agent():
+            out(str(refused), sys.stderr)
+            return 1, False
+        try:
+            if opts["--dry-run"]:
+                engine_record._directory(home, create=False)  # its problems aren't repair's to fix
+                out(f"The engines record ({engine_record.RECORD}) can't be read: sdlc repair backs it up beside it and "
+                    "writes a readable one, then plans the rest.\nDry run: nothing was written.")
+                return 0, False
+            report = engine_record.repair(home)
+        except engine_record.RecordRefused as exc:
+            out(engine_record.record_refusal("repair", exc), sys.stderr)
+            return 1, False
+        except OSError as exc:
+            out(f"repair refused: the engines record can't be replaced ({exc}).", sys.stderr)
+            return 1, False
+    if report is not None:
+        out(report.text(home))
+    return None, report is not None
+
+
 def plan_projections(root, st, agent, statuses):
     """(specs, human, kept, unplaced) for the recorded projections whose status is in statuses: the running
     plugin's projection to apply, the paths the agent may not write, and the modified ones (never changed). With
@@ -586,7 +728,7 @@ def plan_projections(root, st, agent, statuses):
     for path, _kind, harness, status in classify_projections(root, st):
         if status == "modified":
             kept.append((path, harness))
-        elif status in statuses and (path, harness) in want:
+        elif (status in statuses or path in LOCAL_PATHS and status == "stale") and (path, harness) in want:
             take(path, want[(path, harness)])
     if "missing" in statuses:
         for spec in wanted:
@@ -788,13 +930,37 @@ def adopt(root):
 
 
 def parse(args, name):
-    """({"--dry-run": bool, "--yes": bool}, None) or (None, why): the lifecycle commands take only these flags."""
-    opts = {"--dry-run": False, "--yes": False}
+    """({"--dry-run": bool, "--yes": bool, "--force": bool}, None) or (None, why): the lifecycle commands take only
+    these flags, and --force only `repair` and `upgrade` (0053 contract 12)."""
+    opts = {"--dry-run": False, "--yes": False, "--force": False}
+    force = name in ("repair", "upgrade")
     for a in args:
-        if a not in opts:
-            return None, f"unknown option {a!r}; `sdlc {name}` takes --dry-run and --yes"
+        if a not in opts or a == "--force" and not force:
+            return None, f"unknown option {a!r}; `sdlc {name}` takes --dry-run{', --yes and --force' if force else ' and --yes'}"
         opts[a] = True
     return opts, None
+
+
+def _force_refused(name, opts):
+    """True, with the human's command printed, for the agent's `--force` (0053 contract 9)."""
+    from . import engine_record
+
+    if not opts["--force"] or not approvals.running_under_agent():
+        return False
+    out(engine_record.held_message(engine_record.running(), os.environ.get("HOME", ""), name, "--force"), sys.stderr)
+    return True
+
+
+def _held_note(name, verb, human, tail=""):
+    """The paths the agent's run leaves to the human, but for the engine-bearing ones (EngineFiles.announce)."""
+    from . import engine_record
+
+    rest = [p for p in human if p not in LOCAL_PATHS]
+    if rest:
+        out(
+            f"Human-owned or locked, not {verb} when the agent runs {name}{tail}. The human runs, in their own terminal:\n"
+            f"  {engine_record.engine_command(name)}\n  for: " + ", ".join(rest)
+        )
 
 
 def human_command(name):
@@ -884,12 +1050,21 @@ def stamp(st):
 
 
 def cmd_repair(root, args):
-    """Re-create missing managed files. Never touches a modified, stale or current one (upgrade does stale)."""
+    """Re-create missing managed files. Never touches a modified, stale or current one (upgrade does stale), but for
+    the files that name this machine's engine: a stale one is pointed at the running engine, an edited one is refused
+    (`--force` overwrites it), and an unreadable engines record is replaced first (0053 S17)."""
     opts, why = parse(args, "repair")
     if why:
         out(f"{why}. Nothing was written.", sys.stderr)
         return 1
+    if _force_refused("repair", opts):
+        return 1
+    code, repaired = repair_record(opts, os.environ.get("HOME", ""))
+    if code is not None:
+        return code
     why = refusal(root)
+    if why and repaired:  # run outside a repo, for the record alone
+        return 0
     if why:
         out(why, sys.stderr)
         return 1
@@ -918,15 +1093,18 @@ def cmd_repair(root, args):
     regions = projections.adopt_regions(root, st.setdefault("projections", {}))
     proj, proj_human, _, unplaced = plan_projections(root, st, agent, ("missing",))
     human += proj_human
+    engine = _engine_files(root, st, "repair", opts, agent, proj, proj_human)
+    if engine is None:
+        return 1
     note_unplaced(unplaced)
     if adopted:
         out(
             f"No install state: adopting this repo ({len([1 for e in st['files'].values() if e['sha256']])} files "
             f"match a released scaffold; the others are `modified` and are never touched). Writes {STATE}."
         )
-    if not restore and not human and not adopted and not proj and not regions:
+    if not restore and not human and not adopted and not proj and not regions and not engine.work:
         out("Nothing to repair: every managed file is on disk.")
-        return 0
+        return 0 if opts["--dry-run"] else engine.finish()
     for rel in restore:
         out(f"  + restore {rel}")
     for spec in proj:
@@ -934,21 +1112,20 @@ def cmd_repair(root, args):
         out(f"  + {verb} {spec.path} ({spec.kind}, {spec.harness})")
     if regions:
         out(f"  + record the v1 guidance regions found without a record in {STATE}")
-    if human:
-        out(
-            "Human-owned or locked, not restored when the agent runs repair. The human runs, in their own terminal:\n"
-            f"  {human_command('repair')}\n  for: " + ", ".join(human)
-        )
+    engine.announce()
+    _held_note("repair", "restored", human)
     rc = confirm(opts, "repair")
     if rc is not None:
         return rc
     written = []
     try:
+        engine.before()
         for rel in restore:
             write_scaffold(root, st, rel, expected_for(rel, ref, st))
             written.append(rel)
         stamp(st)
         save(root, st)
+        written += engine.write(st)
         written += apply_projections(root, st, proj)
     except OSError as exc:
         out(cli.write_failure(exc, written), sys.stderr)
@@ -960,7 +1137,7 @@ def cmd_repair(root, args):
     note = projections.hooks_note(written)
     if note:
         out(note)
-    return 0
+    return engine.finish()
 
 
 # ---------------------------------------------------------------- the ref upgrade pins
@@ -1099,6 +1276,8 @@ def cmd_upgrade(root, args):
     if why:
         out(f"{why}. Nothing was written.", sys.stderr)
         return 1
+    if _force_refused("upgrade", opts):
+        return 1
     why = refusal(root)
     if why:
         out(why, sys.stderr)
@@ -1121,6 +1300,11 @@ def cmd_upgrade(root, args):
     regions = projections.adopt_regions(root, st.setdefault("projections", {}))
     proj, proj_human, proj_kept, unplaced = plan_projections(root, st, agent, ("stale", "missing"))
     human += proj_human
+    engine = _engine_files(root, st, "upgrade", opts, agent, proj, proj_human)
+    if engine is None:
+        return 1
+    replaced = {a.spec.path for a in engine.forced}
+    proj_kept = [(path, harness) for path, harness in proj_kept if path not in replaced]
     note_unplaced(unplaced)
     done = set(st.get("migrations") or [])
     pending = [m for m in migrations.MIGRATIONS if m.id not in done and m.applies(root)]
@@ -1128,7 +1312,7 @@ def cmd_upgrade(root, args):
     if warning:
         out(f"! {warning}")
     if (
-        not (actions or human or adopted or finished or proj or regions)
+        not (actions or human or adopted or finished or proj or regions or engine.work)
         and st.get("plugin_version") == version
         and st.get("ref") == ref
     ):
@@ -1137,7 +1321,7 @@ def cmd_upgrade(root, args):
         out(f"Already at {version} (ref {ref}). Nothing to upgrade.")
         for m in pending:
             out(f"  ! migration {m.id} is pending: {m.why}. The human runs `{m.command}` in their own terminal.")
-        return 0
+        return 0 if opts["--dry-run"] else engine.finish()
     out(f"Upgrade {st.get('plugin_version') or 'an adopted repo'} → {version}, ref {st.get('ref')} → {ref}")
     if adopted:
         out(f"  No install state: adopting this repo first ({STATE}).")
@@ -1167,12 +1351,8 @@ def cmd_upgrade(root, args):
     for rel, status in classify(root, st).items():
         if status == "declined":
             out(f"  ! {rel} is declined (removed before adoption); upgrade never re-creates it")
-    if human:
-        out(
-            "Human-owned or locked, not written when the agent runs upgrade (install-state keeps them at their old "
-            f"version). The human runs, in their own terminal:\n  {human_command('upgrade')}\n  for: "
-            + ", ".join(human)
-        )
+    engine.announce()
+    _held_note("upgrade", "written", human, " (install-state keeps them at their old version)")
     for m in pending:
         out(
             f"  ! migration {m.id}: {m.why}. "
@@ -1187,6 +1367,7 @@ def cmd_upgrade(root, args):
         return rc
     written = []
     try:
+        engine.before()
         for kind, rel, data in actions:
             if kind == "pin":
                 entry, before = st["files"].get(rel), sha256_file(root / rel)
@@ -1203,6 +1384,7 @@ def cmd_upgrade(root, args):
         st.pop("adopted", None)
         stamp(st)
         save(root, st)
+        written += engine.write(st)
         written += apply_projections(root, st, proj)
     except OSError as exc:
         out(cli.write_failure(exc, written), sys.stderr)
@@ -1217,7 +1399,7 @@ def cmd_upgrade(root, args):
     note = projections.hooks_note(written)
     if note:
         out(note)
-    return 0
+    return engine.finish()
 
 
 # ---------------------------------------------------------------- uninstall

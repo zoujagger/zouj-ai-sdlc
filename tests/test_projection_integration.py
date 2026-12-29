@@ -762,7 +762,9 @@ class OpenCodeRoundTrip(Round1Case):
         self.assertEqual((rows[(self.PLUGIN, "opencode")], rows[(self.AGENT, "opencode")]), ("modified", "modified"))
         for cmd in (("repair", "--yes"), ("upgrade", "--yes")):
             with self.subTest(cmd), self.bumped():
-                self.ok(*cmd)
+                code, _out, err = self.sdlc(*cmd)  # refused since 0053 (contract 12); before, kept with exit 0
+                self.assertEqual(code, 1, err)
+                self.assertIn(f"{self.PLUGIN} was edited by hand", err)
                 self.assertEqual((plugin.read_bytes(), agent.read_bytes()), edited)
         out = self.ok("unbind", "opencode")
         self.assertIn(f"kept {self.PLUGIN}", out)
@@ -981,7 +983,9 @@ class CodexRoundTrip(Round1Case):
         self.assertEqual((rows[(self.HOOKS, "codex")], rows[(self.LAUNCHER, "codex")]), ("modified", "modified"))
         for cmd in (("repair", "--yes"), ("upgrade", "--yes")):
             with self.subTest(cmd), self.bumped():
-                self.ok(*cmd)
+                code, _out, err = self.sdlc(*cmd)  # refused since 0053 (contract 12); before, kept with exit 0
+                self.assertEqual(code, 1, err)
+                self.assertIn(f"{self.LAUNCHER} was edited by hand", err)
                 self.assertEqual((hooks.read_bytes(), launcher.read_bytes()), edited)
         out = self.ok("unbind", "codex")
         self.assertIn(f"kept {self.LAUNCHER}", out)

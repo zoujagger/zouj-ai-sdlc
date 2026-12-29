@@ -231,6 +231,15 @@ def record_refusal(command, exc):
     return f"sdlc {command} refused [{exc.rule}]: {exc.reason}\nProcedure: {exc.procedure}"
 
 
+def recorded_engines(command, home):
+    """The record's entries, or Refused when it can't be read or written: before the command writes anything."""
+    try:
+        _directory(home, create=False)
+        return _read(home)[1]
+    except RecordRefused as e:
+        raise Refused(record_refusal(command, e)) from None
+
+
 def check(command, root, home, opts, args=None):
     """Contracts 5 and 6, before a command writes an engine-bearing file: (the running engine, whether the record has
     it). Raises Refused when the engine's location, the record or its placement doesn't allow it. The human may be
@@ -241,11 +250,7 @@ def check(command, root, home, opts, args=None):
     problems = location_problems(engine, root, home)
     if problems:
         raise Refused(location_refusal(command, problems[0], home))
-    try:
-        _directory(home, create=False)
-        recorded = _read(home)[1]
-    except RecordRefused as e:
-        raise Refused(record_refusal(command, e)) from None
+    recorded = recorded_engines(command, home)
     if placement(engine, home, recorded) == "unplaced" and (
         approvals.running_under_agent() or not confirm_record(engine, home, opts)
     ):

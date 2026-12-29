@@ -460,6 +460,43 @@ def apply(root, actions, ledger, save):
     return written
 
 
+def overwrite(root, action, ledger, save):
+    """Write an overwrite_action, record it and save, as apply() does for the others."""
+    _impl(action.spec.kind).write(Path(root), action)
+    _record(ledger, action.spec, action.entry)
+    save(ledger)
+    return action.spec.path
+
+
+def overwrite_action(root, spec, ledger):
+    """The Action that replaces a file edited by hand (0053 contract 12): planned against a copy of the ledger that
+    records what is on disk now. For codex's hook items that is the item with our `sdlc-` marker at each pointer; the
+    human's own hooks aren't in it, so they stay. Refuses an entry the engine wouldn't have written, or a file it
+    can't read."""
+    return _impl(spec.kind).plan(Path(root), spec, _as_on_disk(Path(root), spec, ledger))
+
+
+def _as_on_disk(root, spec, ledger):
+    import copy
+
+    validate_entry(root, spec.path, ledger.get(spec.path))
+    out = copy.deepcopy(ledger)
+    owner = out[spec.path]["owners"][spec.harness]
+    target = _confined(root, spec)
+    if spec.kind == "file":
+        owner["sha256"] = sha256(target.read_bytes())
+        return out
+    kind, (_old, doc) = KIND_IMPL["json-items"], KIND_IMPL["json-items"].read(spec.path, target)
+    items = []
+    for item in owner["items"]:
+        pointer = tuple(item["pointer"])
+        marks = _markers(item["value"])
+        items += [(pointer, el) for el in kind.array(spec.path, doc, pointer) or [] if _markers(el) & marks][:1]
+    owner["items"] = [{"pointer": list(p), "value": v} for p, v in items]
+    owner["sha256"] = _items_canon(items)
+    return out
+
+
 def _owner_state(root, path, kind, owner):
     return _impl(kind).state(Path(root), path, owner)
 

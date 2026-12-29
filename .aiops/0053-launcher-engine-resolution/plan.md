@@ -771,7 +771,7 @@ def text(route): ...      # contract 13's line, plus the Codex/OpenCode or the p
     `tests.test_cli`, `tests.test_assets`, `tests.test_lifecycle` and the baseline.
   - Covers: AC-1, AC-2, AC-3, AC-4
 
-- [ ] **S17**: Wire `repair` and `upgrade`: the record's repair, stale engine files, refused hand edits and `--force` (R-13, R-14, contracts 11, 12, 15)
+- [x] **S17**: Wire `repair` and `upgrade`: the record's repair, stale engine files, refused hand edits and `--force` (R-13, R-14, contracts 11, 12, 15)
   - Files:
     - `lib/sdlc_engine/lifecycle.py` (modify):
       - `parse` (`:607-614`) accepts `--force` for `repair` and `upgrade` only;
@@ -1021,3 +1021,8 @@ def text(route): ...      # contract 13's line, plus the Codex/OpenCode or the p
 | 2026-12-29 | S16 | `engine_record.check` and `report_update` hold steps 2 and 5, and refuse with `Refused`, which `cmd_bind` prints | S17's `repair` and `upgrade` need the same two steps | this commit |
 | 2026-12-29 | S16 | The bind tests that ran `bin/sdlc` run in process (`helpers.PlacedEngine`), and `test_through_bin_sdlc` binds claude and gemini | a subprocess can't be patched, and this checkout is refused, which that test now also pins | this commit |
 | 2026-12-29 | S16 | `engine_roots.VERSION_RE` becomes the text `VERSION` | S13 made every guard import `re` (`test_engine_roots.Imports`, found by S14's full run) | this commit |
+| 2026-12-29 | S17 | Outside a repo, `repair` exits 0 only when it repaired the record; with a readable one it refuses with exit 1, as before | exit 0 there would hide that nothing was done | this commit |
+| 2026-12-29 | S17 | `repair` and `upgrade` also record the running engine when the launchers on disk already name it and the record lost it | contract 11 puts "the running engine when this repository's launcher records it" in the new record; done after contracts 5 and 6, for every such loss | this commit |
+| 2026-12-29 | S17 | `repair --dry-run` with an unreadable record says what it would do and stops with exit 0 | the rest of the plan needs a readable record | this commit |
+| 2026-12-29 | S17 | `--force` on a `.codex/hooks.json` that isn't JSON any more is refused | its other hooks are the human's and couldn't be kept | this commit |
+| 2026-12-29 | S17 | `test_projection_integration`'s two `test_user_edits_kept` expect a refusal, and `test_lifecycle.Upgrade` uses another unknown option | contract 12 replaces "kept with exit 0", and `--force` is an option now | this commit |

@@ -2,14 +2,18 @@
 be, who confirms it, the engines record, the machine-local files, and what an agent's run leaves to the human."""
 
 import contextlib
+import json
 import os
+import re
 import subprocess
+import sys
 import unittest
+from pathlib import Path
 from unittest import mock
 
-from helpers import ROOT, PlacedEngine, RepoCase, engine_placed
+from helpers import ROOT, PlacedEngine, RepoCase, engine_placed, render_launcher
 
-from sdlc_engine import engine_record, engine_roots, lifecycle
+from sdlc_engine import engine_record, engine_roots, lifecycle, projections
 
 LOCAL = {"codex": lifecycle.LOCAL_FILES["codex"], "opencode": lifecycle.LOCAL_FILES["opencode"]}
 MARKERS = ("CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION", "OPENCODE")
@@ -309,6 +313,268 @@ class Agent(Case):
             self.ok("bind", "codex", env={"CLAUDECODE": "1"})
         self.assertTrue((self.root / ".agents/skills/sdlc-intent/SKILL.md").is_file())
         self.assertIn("### Harness: codex", (self.root / "AGENTS.md").read_text())
+
+
+class LifecycleCase(Case):
+    """S17: `repair` and `upgrade` on a repo made by `sdlc init` and committed."""
+
+    LAUNCHER, HOOKS = LOCAL["codex"]
+    SKILL = ".agents/skills/sdlc-intent/SKILL.md"
+
+    def setUp(self):
+        super().setUp()
+        self.one, self.two = self.engine("one"), self.engine("two")
+        with self.running(self.one, "static"):
+            self.ok("init")
+            self.ok("upgrade", "--yes")  # pins the ref, so a later upgrade has only the projections to do
+
+    def bound(self, *harnesses):
+        with self.running(self.one, "static"):
+            for harness in harnesses or ("codex",):
+                self.ok("bind", harness)
+
+    def pre_f2(self):
+        """Codex bound by 0.7.4 and committed: its launcher and hooks, every entry in install-state."""
+        self.bound()
+        state, st = self.root / lifecycle.STATE, json.loads((self.root / lifecycle.STATE).read_text())
+        mine = json.loads(self.local.read_text())["projections"]
+        old = (Path(__file__).parent / "fixtures/launchers/codex-hook-0.7.4.sh").read_bytes()
+        (self.root / self.LAUNCHER).write_bytes(old)
+        mine[self.LAUNCHER]["owners"]["codex"].update(sha256=projections.sha256(old), version="0.7.4")
+        owner = mine[self.HOOKS]["owners"]["codex"]
+        doc = json.loads((self.root / self.HOOKS).read_text())
+        for groups in (doc["hooks"].values(), [[i["value"]] for i in owner["items"]]):
+            for group in groups:
+                handler = group[0]["hooks"][0]
+                handler["command"] = re.sub(r" --engine '[^']*' '[^']*' '[^']*'", "", handler["command"])
+        owner.update(version="0.7.4",
+                     sha256=projections._items_canon([(i["pointer"], i["value"]) for i in owner["items"]]))
+        (self.root / self.HOOKS).write_text(json.dumps(doc, indent=2) + "\n")
+        st["projections"].update(mine)
+        state.write_text(json.dumps(st, indent=2, sort_keys=True) + "\n")
+        self.local.unlink()
+        lifecycle.drop_ignored(self.root, "codex")
+        self.record.unlink()
+        self.git("add", "-A")
+        self.git("commit", "-qm", "bound by 0.7.4")
+
+    def rows(self):
+        st = lifecycle.load(self.root)
+        return {p: s for p, _k, _h, s in lifecycle.classify_projections(self.root, st)}
+
+    def names(self, engine, *paths):
+        for path in paths:
+            self.assertIn(engine.lib, (self.root / path).read_text(), path)
+
+
+class Repair(LifecycleCase):
+    def unreadable(self):
+        self.record.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+        self.record.write_text(f"{engine_roots.HEADER}\n{self.one.lib}\n")
+        self.record.chmod(0o666)
+
+    def test_unreadable_record(self):
+        self.unreadable()
+        lib = str(ROOT / "lib")
+        launcher = render_launcher("codex", self.temp_home / "sdlc-hook.sh", sys.executable, lib, "0.8.0")
+        call = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "ls"},
+                           "cwd": str(self.root), "session_id": "s"})  # fmt: skip
+
+        def guard():
+            return subprocess.run(["sh", str(launcher), "pre-tool-use", "--engine", sys.executable, lib, "0.8.0"],
+                                  input=call, cwd=self.root, env=self.env, capture_output=True, text=True)  # fmt: skip
+
+        r = guard()
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("G-FAIL-05", r.stderr)
+        self.assertIn("sdlc repair", r.stderr)
+        with self.running(self.one, "static"):
+            before = self.snapshot()
+            self.assertIn("Dry run", self.ok("repair", "--dry-run"))
+            self.assertEqual(self.snapshot(), before)
+            self.refused("repair", "--yes", env={"CLAUDECODE": "1"}, parts=("G-FAIL-05", "in your own terminal"))
+            out = self.ok("repair", "--yes")
+        self.assertIn("Backed up the unreadable engines record", out)
+        self.assertTrue((self.record.parent / "engines.bak").is_file())
+        self.assertEqual(engine_roots.read_record(str(self.temp_home)), (self.one.lib,))
+        r = guard()
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_outside_a_repo(self):
+        self.unreadable()
+        root, self.root = self.root, self.temp_home
+        try:
+            with self.running(self.one, "static"):
+                self.assertIn("Backed up", self.ok("repair"))
+                r = self.run_sdlc("repair")  # readable now: the usual refusal
+                self.assertEqual(r.returncode, 1, r.stdout)
+                self.assertIn("not the top of a git repository", r.stderr)
+        finally:
+            self.root = root
+
+    def test_repoints_stale(self):
+        self.bound("codex", "opencode")
+        with self.running(self.two, "static"):
+            self.assertEqual({self.rows()[p] for p in lifecycle.LOCAL_PATHS}, {"stale"})
+            out = self.ok("repair", "--yes")
+            self.assertIn(f"{SHOWN} added ~/opt/two/lib.", out)
+            self.assertIn("review", out)
+            self.names(self.two, *lifecycle.LOCAL_PATHS)
+            self.assertEqual({self.rows()[p] for p in lifecycle.LOCAL_PATHS}, {"current"})
+            self.assertIn("Nothing to repair", self.ok("repair", "--yes"))
+        self.assertEqual(engine_roots.read_record(str(self.temp_home)), (self.one.lib, self.two.lib))
+
+    def test_other_stale_projections_kept(self):
+        """repair restores what is missing; only the engine-bearing files are also refreshed."""
+        self.bound()
+        with self.running(self.one, "static"), mock.patch.object(projections, "_version", return_value="9.0.0"):
+            path = ".agents/skills/sdlc-onboard/SKILL.md"  # it links to the docs at the release's tag
+            self.assertEqual(self.rows()[path], "stale")
+            before = (self.root / path).read_bytes()
+            self.ok("repair", "--yes")
+            self.assertEqual((self.root / path).read_bytes(), before)
+
+    def test_fresh_clone(self):
+        self.bound("codex", "opencode")
+        for path in (*lifecycle.LOCAL_PATHS, lifecycle.LOCAL_LEDGER):
+            (self.root / path).unlink()
+        self.record.unlink()
+        with self.running(self.two, "static"):
+            self.ok("repair", "--yes")
+        self.names(self.two, *lifecycle.LOCAL_PATHS)
+        self.assertEqual(engine_roots.read_record(str(self.temp_home)), (self.two.lib,))
+        self.assertEqual(set(json.loads(self.local.read_text())["projections"]), set(lifecycle.LOCAL_PATHS))
+
+    def test_records_a_bound_engine_the_record_lost(self):
+        self.bound()
+        self.record.write_text(engine_roots.HEADER + "\n")
+        with self.running(self.one, "static"):
+            self.ok("repair", "--yes")
+        self.assertEqual(engine_roots.read_record(str(self.temp_home)), (self.one.lib,))
+
+    def test_migrates_committed_files(self):
+        self.pre_f2()
+        tracked = self.git("ls-files")
+        with self.running(self.two, "static"):
+            self.assertEqual((self.rows()[self.LAUNCHER], self.rows()[self.HOOKS]), ("stale", "stale"))
+            out = self.ok("repair", "--yes")
+            self.names(self.two, self.LAUNCHER, self.HOOKS)
+            self.assertIn("run git rm --cached -- .codex/hooks.json .codex/sdlc-hook.sh, then commit", out)
+            self.assertEqual(self.git("ls-files"), tracked)  # no git rm of our own
+            committed = json.loads((self.root / lifecycle.STATE).read_text())["projections"]
+            self.assertFalse(set(committed) & set(lifecycle.LOCAL_PATHS))
+            self.assertEqual(set(json.loads(self.local.read_text())["projections"]), {self.LAUNCHER, self.HOOKS})
+            ignored = (self.root / ".gitignore").read_text().splitlines()
+            self.assertLessEqual({"/" + self.LAUNCHER, "/" + self.HOOKS}, set(ignored))
+            self.assertIn("git rm --cached", self.ok("repair", "--yes"))  # until the human has run it
+            self.git("rm", "-q", "--cached", "--", self.LAUNCHER, self.HOOKS)
+            self.assertNotIn("git rm --cached", self.ok("repair", "--yes"))
+
+    def test_agent_leaves_them(self):
+        self.bound()
+        with self.running(self.two, "static"):
+            before = self.snapshot()
+            out = self.ok("repair", "--yes", env={"CLAUDECODE": "1", "CLAUDE_PROJECT_DIR": str(self.root)})
+            self.assertIn(engine_record.held_message(self.two, str(self.temp_home), "repair"), out)
+            self.assertEqual(self.snapshot(), before)
+        with self.running(self.two, tty=False):
+            for command in ("repair", "upgrade"):
+                self.refused(command, "--yes", parts=("refused [G-FAIL-07]", "type record when asked"))
+
+    def test_location_refused(self):
+        self.bound()
+        with mock.patch.object(engine_record, "running", lambda: self.two):
+            self.placed = contextlib.nullcontext  # the real checks: this HOME is under /tmp
+            for command in ("repair", "upgrade"):
+                self.refused(command, "--yes", parts=(f"sdlc {command} refused [G-FAIL-07]", "others can write"))
+
+
+class HandEdited(LifecycleCase):
+    def edit(self, path):
+        p = self.root / path
+        p.write_bytes(p.read_bytes().replace(b'"timeout": 600', b'"timeout": 900') + (b"" if path == self.HOOKS else b"# ours\n"))
+        self.assertEqual(self.rows()[path], "modified")
+
+    def test_refused_with_diff(self):
+        self.pre_f2()
+        for path, line in ((self.LAUNCHER, "+# sdlc-launcher: 1"), (self.HOOKS, "--engine")):
+            self.edit(path)
+            with self.running(self.two, "static"):
+                for command in ("repair", "upgrade"):
+                    with self.subTest(path=path, command=command):
+                        r = self.refused(command, "--yes", parts=(
+                            f"{path} was edited by hand since the engine wrote it, so {command} wrote nothing.",
+                            engine_record.engine_command(command, "--force", engine=self.two)))  # fmt: skip
+                        self.assertIn(f"--- a/{path}", r.stdout)
+                        self.assertIn(line, r.stdout)
+            self.git("checkout", "--", path)
+
+    def test_force_overwrites_only_engine_files(self):
+        self.bound()
+        self.edit(self.LAUNCHER)
+        self.edit(self.HOOKS)
+        doc = json.loads((self.root / self.HOOKS).read_text())
+        doc["hooks"]["Stop"].append({"hooks": [{"type": "command", "command": "ours"}]})
+        (self.root / self.HOOKS).write_text(json.dumps(doc, indent=2) + "\n")
+        skill = self.root / self.SKILL
+        skill.write_bytes(skill.read_bytes() + b"ours\n")
+        edited = skill.read_bytes()
+        with self.running(self.two, "static"):
+            self.assertIn("Dry run", self.ok("repair", "--force", "--dry-run"))
+            self.assertIn("# ours", (self.root / self.LAUNCHER).read_text())
+            self.ok("repair", "--force", "--yes")
+            self.names(self.two, self.LAUNCHER, self.HOOKS)
+            self.assertNotIn("# ours", (self.root / self.LAUNCHER).read_text())
+            self.assertEqual({self.rows()[self.LAUNCHER], self.rows()[self.HOOKS]}, {"current"})
+        now = json.loads((self.root / self.HOOKS).read_text())
+        self.assertNotIn("900", json.dumps(now))
+        self.assertEqual(now["hooks"]["Stop"][1:], doc["hooks"]["Stop"][1:])  # the human's own hook
+        self.assertEqual(skill.read_bytes(), edited)
+
+    def test_broken_hooks_file(self):
+        """Not JSON any more: --force can't keep the human's hooks, so it refuses too."""
+        self.bound()
+        (self.root / self.HOOKS).write_text("{ nope")
+        with self.running(self.two, "static"):
+            self.refused("repair", "--yes", parts=(self.HOOKS,))
+            self.refused("repair", "--yes", "--force", parts=(self.HOOKS, "Procedure:"))
+
+    def test_force_refused_to_the_agent(self):
+        self.bound()
+        self.edit(self.LAUNCHER)
+        with self.running(self.two, "static"):
+            for command in ("repair", "upgrade"):
+                self.refused(command, "--force", env={"CLAUDECODE": "1"},
+                             parts=(engine_record.engine_command(command, "--force", engine=self.two),))  # fmt: skip
+
+    def test_uninstall_has_no_force(self):
+        self.refused("uninstall", "--force", parts=("unknown option '--force'",))
+
+
+class Upgrade(LifecycleCase):
+    def test_upgrade_repoints_and_prunes(self):
+        self.bound("codex", "opencode")
+        os.rmdir(self.one.lib)
+        with self.running(self.two, "static"):
+            out = self.ok("upgrade", "--yes")
+        self.names(self.two, *lifecycle.LOCAL_PATHS)
+        self.assertIn(f"{SHOWN} added ~/opt/two/lib.", out)
+        self.assertIn(f"{SHOWN} dropped ~/opt/one/lib (its directory is gone).", out)
+        self.assertEqual(engine_roots.read_record(str(self.temp_home)), (self.two.lib,))
+
+    def test_unreadable_refuses(self):
+        self.bound()
+        self.record.write_text("engines\n")
+        with self.running(self.two, "static"):
+            self.refused("upgrade", "--yes", parts=("sdlc upgrade refused [G-FAIL-05]", "run sdlc repair"))
+
+    def test_nothing_to_do_still_prunes(self):
+        with self.running(self.one, "static"):
+            engine_record.update(str(self.temp_home), add=self.two.lib)
+            os.rmdir(self.two.lib)
+            for command, line in (("repair", "Nothing to repair"), ("upgrade", "Nothing to upgrade")):
+                self.assertIn(line, self.ok(command, "--yes"))
+        self.assertEqual(self.record.read_text(), engine_roots.HEADER + "\n")
 
 
 if __name__ == "__main__":

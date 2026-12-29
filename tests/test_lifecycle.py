@@ -789,7 +789,7 @@ class Upgrade(RepoCase):
         self.assertEqual(self.snapshot(), before)
         self.assertEqual(self.upgrade().returncode, 2)
         self.assertEqual(self.snapshot(), before)
-        self.assertEqual(self.upgrade("--force").returncode, 1)
+        self.assertEqual(self.upgrade("--now").returncode, 1)  # an unknown option (--force is one since 0053)
 
     def test_agent_never_writes_human_owned(self):
         human_owned = [
