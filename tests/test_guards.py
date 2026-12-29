@@ -806,6 +806,7 @@ class BashGuard(RepoCase):
         import os
 
         self.to_execution()
+        (self.temp_home / ".bashrc").write_text("x\n")  # 0053 S1: `sed -i` below needs the file; it read the real one
         for cmd in (
             "cp /tmp/python3 ~/.local/bin/",
             "cp -t ~/.local/bin /tmp/python3",

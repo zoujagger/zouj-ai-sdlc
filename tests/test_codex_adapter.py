@@ -19,7 +19,7 @@ import re
 import shutil
 import tempfile
 
-from helpers import INTENT, PLAN, ROOT, SPEC, RepoCase, git
+from helpers import INTENT, PLAN, ROOT, SPEC, HomeIsolation, RepoCase, git
 
 import guard_corpus
 
@@ -172,8 +172,9 @@ class Shell(unittest.TestCase):
             fx.close()
 
 
-class FailClosed(unittest.TestCase):
+class FailClosed(HomeIsolation, unittest.TestCase):
     def setUp(self):
+        super().setUp()
         self.fx = guard_corpus.Fixture("init")
         self.addCleanup(self.fx.close)
 

@@ -987,7 +987,7 @@ class ScanBounds(unittest.TestCase):
         self.assertEqual(e.exception.limit, "1,000 directory entries")
 
 
-class Adapter(unittest.TestCase):
+class Adapter(helpers.HomeIsolation, unittest.TestCase):
     """S7 (AC-2, AC-3): the Claude Code adapter: hook JSON → ToolCall → decide() → exit status and stderr. 0023 S7
     (AC-1, R-5): it decides guard-bash, guard-deploy and guard-tests too."""
 

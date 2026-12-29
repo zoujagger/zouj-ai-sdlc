@@ -2,6 +2,8 @@
 
 import unittest
 
+from helpers import HomeIsolation
+
 
 class ManagedRegion(unittest.TestCase):
     BEGIN = "<!-- zouj-ai-sdlc:begin v1 -->"
@@ -68,8 +70,9 @@ class ManagedRegion(unittest.TestCase):
         self.assertIn("### Harness: claude\nNew\n", rendered)
 
 
-class BindingCLI(unittest.TestCase):
+class BindingCLI(HomeIsolation, unittest.TestCase):
     def setUp(self):
+        super().setUp()
         import tempfile
         from pathlib import Path
 
@@ -87,6 +90,7 @@ class BindingCLI(unittest.TestCase):
     def tearDown(self):
         self._env.stop()
         self.tmp.cleanup()
+        super().tearDown()
 
     def run_cli(self, command, *args):
         import contextlib

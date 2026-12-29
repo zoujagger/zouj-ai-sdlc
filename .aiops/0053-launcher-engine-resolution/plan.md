@@ -265,7 +265,7 @@ def text(route): ...      # contract 13's line, plus the Codex/OpenCode or the p
 ```
 
 ## Steps
-- [ ] **S1**: Isolate `HOME` in the test suite and fail the run when the real engines record changes (R-19)
+- [x] **S1**: Isolate `HOME` in the test suite and fail the run when the real engines record changes (R-19)
   - Files:
     - `tests/helpers.py` (modify):
       - `REAL_RECORD`, the snapshot taken at import: `(lexists, st_mtime_ns, st_size, sha256)` of
@@ -990,3 +990,5 @@ def text(route): ...      # contract 13's line, plus the Codex/OpenCode or the p
 ## Deviation log
 | Date | Step | Deviation from plan | Reason | Commit |
 |---|---|---|---|---|
+| 2026-12-29 | S1 | `test_core.Adapter` also gets the mixin, and `test_guards.BashGuard.test_review_round6_forms` creates `~/.bashrc` in its temporary home | both read the caller's home (the second passed only where the developer has a `~/.bashrc`); found by running the suite with `HOME` set to a home whose record is unreadable | this commit |
+| 2026-12-29 | S1 | The whole suite runs as one process per test class on several cores (a scratchpad runner), not as `make test`, between steps | `make test` takes over 10 minutes here; the runner checks that every listed test ran, and S22 still runs `make check` | this commit |

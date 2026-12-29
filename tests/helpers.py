@@ -1,7 +1,11 @@
 """Shared fixtures: a throwaway git repo initialized for zouj-ai-sdlc, and valid artifact bodies."""
 
+import hashlib
 import json
 import os
+import pwd
+import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -14,6 +18,56 @@ sys.path.insert(0, str(ROOT / "lib"))
 from sdlc_engine import approvals  # noqa: E402
 
 SDLC = str(ROOT / "bin" / "sdlc")
+
+# 0053 R-19: the developer's own engines record (ADR 0011), from the account's home and never $HOME.
+REAL_RECORD_PATH = os.path.join(pwd.getpwuid(os.getuid()).pw_dir, ".config", "zouj-ai-sdlc", "engines")
+
+
+def record_snapshot(path):
+    """(lexists, st_mtime_ns, st_size, sha256) of a record: never through a link, never more than 64 KiB read."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return (False, 0, 0, "")
+    digest = ""
+    if stat.S_ISREG(st.st_mode):
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except OSError:
+            digest = "unreadable"
+        else:
+            with os.fdopen(fd, "rb") as f:
+                digest = hashlib.sha256(f.read(65536)).hexdigest()
+    return (True, st.st_mtime_ns, st.st_size, digest)
+
+
+REAL_RECORD = record_snapshot(REAL_RECORD_PATH)  # taken at import, before any test runs
+
+
+def real_record_changed():
+    return record_snapshot(REAL_RECORD_PATH) != REAL_RECORD
+
+
+class HomeIsolation:
+    """A mixin, before TestCase: each test gets its own empty HOME, and fails if the real engines record changed."""
+
+    def setUp(self):
+        super().setUp()
+        self.temp_home = Path(tempfile.mkdtemp(suffix=".home")).resolve()  # mkdtemp makes it 0700
+        self._home_before = os.environ.get("HOME")
+        os.environ["HOME"] = str(self.temp_home)
+        if hasattr(self, "env"):
+            self.env["HOME"] = str(self.temp_home)
+
+    def tearDown(self):
+        if self._home_before is None:
+            os.environ.pop("HOME", None)
+        else:
+            os.environ["HOME"] = self._home_before
+        shutil.rmtree(self.temp_home, ignore_errors=True)
+        super().tearDown()
+        if real_record_changed():
+            self.fail(f"the real engines record changed during this test: {REAL_RECORD_PATH}")
 
 INTENT = """---
 id: {id}
@@ -156,7 +210,7 @@ def allowed_signer_line(email, key):
     return f'{email} namespaces="git" {Path(f"{key}.pub").read_text().strip()}\n'
 
 
-class RepoCase(unittest.TestCase):
+class RepoCase(HomeIsolation, unittest.TestCase):
     """Each test gets a fresh repo at self.root with `.aiops/` and intent 0001 on branch feat/0001-csv-export."""
 
     def setUp(self):
@@ -184,6 +238,7 @@ class RepoCase(unittest.TestCase):
         self._saved_env = dict(os.environ)
         os.environ.clear()
         os.environ.update(self.env)
+        super().setUp()  # HOME, before the first git or engine call
         git(self.root, "init", "-q", "-b", "main")
         git(self.root, "config", "user.name", "Human Owner")
         git(self.root, "config", "user.email", "owner@example.com")
@@ -207,6 +262,7 @@ class RepoCase(unittest.TestCase):
         os.environ.update(self._saved_env)
         self._tmp.cleanup()
         self.gitconfig.unlink(missing_ok=True)
+        super().tearDown()
 
     # artifact helpers
     def write(self, kind, text):

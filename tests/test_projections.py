@@ -11,7 +11,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from helpers import SDLC, RepoCase
+from helpers import SDLC, HomeIsolation, RepoCase
 
 
 def snapshot(root):
@@ -30,14 +30,16 @@ def snapshot(root):
     return out
 
 
-class TmpRoot(unittest.TestCase):
+class TmpRoot(HomeIsolation, unittest.TestCase):
     def setUp(self):
+        super().setUp()
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name).resolve()
         self.saves = []
 
     def tearDown(self):
         self._tmp.cleanup()
+        super().tearDown()
 
     def save(self, ledger):
         import copy
