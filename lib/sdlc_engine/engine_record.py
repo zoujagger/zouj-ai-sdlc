@@ -92,7 +92,32 @@ def _private_group(gid):
     return gid == me.pw_gid and group.gr_name == me.pw_name and set(group.gr_mem) <= {me.pw_name}
 
 
-def _others_can_write(directory):
+def _mac_admin_group(gid):
+    """Whether `gid` is macOS's `admin` group, which Homebrew's installer lets write its prefix."""
+    import grp
+
+    try:
+        return sys.platform == "darwin" and grp.getgrgid(gid).gr_name == "admin"
+    except KeyError:
+        return False
+
+
+def _own_checkout(directory, home):
+    """(the root of the Homebrew prefix or pyenv that `directory` is in, whether it is Homebrew's), or (None, False).
+    The two standard installs contract 5 would refuse: pyenv, and Homebrew on Apple silicon, are git checkouts of their
+    own, and Homebrew's prefix is writable by a Mac's `admin` group (0053 review C-1, the human's decision)."""
+    homes = _toolchain_homes(home)
+    for root in (*HOMEBREW, *(os.path.join(h, ".linuxbrew") for h in homes)):
+        if engine_roots._inside(directory, root):
+            return root, True
+    for h in homes:
+        if engine_roots._inside(directory, os.path.join(h, ".pyenv/versions")):
+            return os.path.join(h, ".pyenv"), False
+    return None, False
+
+
+def _others_can_write(directory, brew=None):
+    """Whether another account can write `directory`. In the Homebrew prefix `brew`, a Mac's `admin` group may."""
     try:
         st = os.stat(directory)
     except (FileNotFoundError, NotADirectoryError):
@@ -101,7 +126,9 @@ def _others_can_write(directory):
         return True  # can't be told: refused
     if st.st_uid not in (os.geteuid(), 0) or st.st_mode & stat.S_IWOTH:
         return True
-    return bool(st.st_mode & stat.S_IWGRP) and not _private_group(st.st_gid)
+    if not st.st_mode & stat.S_IWGRP or _private_group(st.st_gid):
+        return False
+    return not (brew and engine_roots._inside(directory, brew) and _mac_admin_group(st.st_gid))
 
 
 def _unquotable(path):
@@ -142,8 +169,9 @@ def location_problems(engine, root, home):
         for r in roots:
             if engine_roots._inside(directory, r):
                 return r
+        own = _own_checkout(directory, home)[0]
         for d in _ancestors(directory):
-            if not engine_roots._no_project(d, home_real) and os.path.lexists(os.path.join(d, ".git")):
+            if d != own and not engine_roots._no_project(d, home_real) and os.path.lexists(os.path.join(d, ".git")):
                 return d
         return None
 
@@ -159,7 +187,9 @@ def location_problems(engine, root, home):
             problems.append((what, path, f"inside the project root '{shown(project, home)}', which the agent can change"))
     for what, path, directory in checked:
         open_ = next((s for s in _scratch_roots() if engine_roots._inside(directory, s)), None)
-        open_ = open_ or next((d for d in _ancestors(directory) if _others_can_write(d)), None)
+        own, is_brew = _own_checkout(directory, home)
+        brew = own if is_brew else None
+        open_ = open_ or next((d for d in _ancestors(directory) if _others_can_write(d, brew)), None)
         if open_:
             problems.append((what, path, f"in a directory others can write ('{shown(open_, home)}')"))
     for what, path in (("engine", engine.lib), ("interpreter", engine.py)):
@@ -194,6 +224,14 @@ def _account_home():
         return pwd.getpwuid(os.geteuid()).pw_dir
     except KeyError:
         return ""
+
+
+def _toolchain_homes(home):
+    """`home` as given and resolved, or () when it isn't the account's own: `$HOME` alone makes nothing standard."""
+    account = _account_home()
+    if not os.path.isabs(account) or os.path.normpath(account) != os.path.normpath(home):
+        return ()
+    return tuple(dict.fromkeys((os.path.normpath(home), os.path.realpath(home))))
 
 
 def _prefixes():
@@ -235,10 +273,7 @@ def placement(engine, home, recorded):
     as read before the command), "interpreter" (either, but run by a Python that is neither its own nor the system's)
     or "unplaced", judged on the engine directory as resolved."""
     lib = os.path.realpath(engine.lib)
-    roots = list(HOMEBREW)
-    account = _account_home()
-    if os.path.isabs(account) and os.path.normpath(account) == os.path.normpath(home):
-        roots += [os.path.join(os.path.realpath(home), d) for d in HOME_TOOLCHAINS]
+    roots = [*HOMEBREW, *(os.path.join(h, d) for h in _toolchain_homes(home)[-1:] for d in HOME_TOOLCHAINS)]
     own = next((r for r in roots if lib != r and engine_roots._inside(lib, r)), None)
     if own or _system_site(lib):
         return "static" if _trusted_interpreter(engine, own or lib) else "interpreter"

@@ -455,6 +455,91 @@ class Location(RecordCase):
         with mock.patch.object(os, "stat", foreign):
             self.assertProblem(e, "engine", "in a directory others can write")
 
+    def brew(self):
+        """A Homebrew-like prefix: a git checkout its installer owns, its directories writable by a group. The formula's
+        engine is in Cellar, its python also at opt/, a link."""
+        prefix = self.base / "opt/homebrew"
+        e = self.make("opt/homebrew/Cellar/zouj/1.0/libexec")
+        (prefix / ".git").mkdir()
+        (prefix / "opt").mkdir()
+        (prefix / "opt/zouj").symlink_to(prefix / "Cellar/zouj/1.0")
+        for d in (prefix, prefix / "Cellar", prefix / "Cellar/zouj", prefix / "opt"):
+            d.chmod(0o775)
+        self.patch("HOMEBREW", (str(prefix),))
+        self.patch("_private_group", lambda gid: False)
+        return prefix, e._replace(py=str(prefix / "opt/zouj/libexec/bin/python"))
+
+    def test_homebrew_exception(self):
+        """0053 review C-1, the human's decision: Homebrew's own checkout and, on a Mac, its `admin` group."""
+        prefix, e = self.brew()
+        self.patch("_mac_admin_group", lambda gid: False)
+        self.assertProblem(e, "engine", "in a directory others can write", "homebrew")  # another group: as before
+        self.patch("_mac_admin_group", lambda gid: True)
+        self.assertEqual(self.reasons(e), [])
+        self.patch("_prefixes", lambda: (os.path.dirname(e.lib), "/x"))
+        self.assertEqual(engine_record.placement(e, self.user, ()), "static")
+        for what, change, undo in (
+            ("world-writable", lambda: (prefix / "Cellar").chmod(0o777), lambda: (prefix / "Cellar").chmod(0o775)),
+            ("admin above the prefix", lambda: prefix.parent.chmod(0o775), lambda: prefix.parent.chmod(0o755)),
+        ):
+            with self.subTest(what):
+                change()
+                self.assertProblem(e, "engine", "in a directory others can write")
+                undo()
+        for where in ("Cellar/zouj", "Cellar/zouj/1.0/libexec/lib"):  # a checkout below the tool's own is a project
+            with self.subTest(where):
+                (prefix / where / ".git").mkdir()
+                self.assertProblem(e, "engine", "inside the project root")
+                (prefix / where / ".git").rmdir()
+        (prefix.parent / ".git").mkdir()  # and so is one above it
+        self.assertProblem(e, "engine", "inside the project root")
+        (prefix.parent / ".git").rmdir()
+        self.assertTrue(self.problems(e, root=str(prefix)))  # the bound repository itself, never excepted
+        out = self.make("srv/admin")  # the group and the checkout count for nothing elsewhere
+        (self.base / "srv/admin").chmod(0o775)
+        self.assertProblem(out, "engine", "in a directory others can write")
+        real = os.stat
+
+        def foreign(path, *a, **kw):
+            st = real(path, *a, **kw)
+            if str(path) != str(prefix):
+                return st
+            return os.stat_result([st.st_mode, st.st_ino, st.st_dev, st.st_nlink, os.geteuid() + 1, *st[5:]])
+
+        with mock.patch.object(os, "stat", foreign):  # another account's Homebrew
+            self.assertProblem(e, "engine", "in a directory others can write")
+
+    def test_pyenv_exception(self):
+        self.patch("_account_home", lambda: self.user)
+        self.patch("_private_group", lambda gid: False)
+        self.patch("_mac_admin_group", lambda gid: True)
+        e = self.make("home/me/.pyenv/versions/3.12.1")
+        pyenv = self.base / "home/me/.pyenv"
+        (pyenv / ".git").mkdir()
+        self.assertEqual(self.reasons(e), [])
+        self.assertEqual(self.reasons(self.good._replace(py=e.py)), [])  # a virtualenv on a pyenv python
+        self.patch("_prefixes", lambda: (os.path.dirname(e.lib), "/x"))
+        self.assertEqual(engine_record.placement(e, self.user, ()), "static")
+        self.assertProblem(self.make("home/me/.pyenv/plugins/x"), "engine", "inside the project root")
+        (pyenv / "versions").chmod(0o775)  # the group exception is Homebrew's only
+        self.assertProblem(e, "engine", "in a directory others can write")
+        (pyenv / "versions").chmod(0o755)
+        (pyenv / "versions/3.12.1/.git").mkdir()
+        self.assertProblem(e, "engine", "inside the project root")
+        (pyenv / "versions/3.12.1/.git").rmdir()
+        self.patch("_account_home", lambda: "/home/someone-else")  # $HOME alone doesn't make it standard
+        self.assertProblem(e, "engine", "inside the project root")
+
+    def test_mac_admin_group(self):
+        import types
+
+        for platform, name, want in (("darwin", "admin", True), ("darwin", "staff", False), ("linux", "admin", False)):
+            with self.subTest(platform=platform, name=name), mock.patch.object(sys, "platform", platform), \
+                    mock.patch("grp.getgrgid", lambda g, name=name: types.SimpleNamespace(gr_name=name, gr_mem=[])):  # fmt: skip
+                self.assertIs(engine_record._mac_admin_group(80), want)
+        with mock.patch.object(sys, "platform", "darwin"), mock.patch("grp.getgrgid", side_effect=KeyError):
+            self.assertIs(engine_record._mac_admin_group(80), False)
+
     def test_private_group(self):
         import types
 

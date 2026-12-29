@@ -60,6 +60,10 @@ version) into this machine's hook files, and the hooks run that engine and no ot
    `record`. It is then listed in `~/.config/zouj-ai-sdlc/engines`, so you are asked once per machine, and the guards
    refuse the agent's edits to it. You are also asked when the Python that runs the engine is neither its own nor your
    system's: type `record` only if you chose that Python.
+
+   > **Homebrew on a shared Mac:** Homebrew lets every admin account of the Mac write its folders, and `sdlc` accepts
+   > that there. So any other admin of that Mac can change the engine that checks your agent, and nothing will tell
+   > you. If you don't trust them all, install the engine with `uv tool install` instead.
 3. **Commit** `.gitignore` and the rest. The files that name your engine stay out of git: `.codex/hooks.json`,
    `.codex/sdlc-hook.sh`, `.opencode/plugins/sdlc-zouj.ts` and `.opencode/sdlc-hook.sh`. Codex asks you to review the
    hooks in `/hooks`.

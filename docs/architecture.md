@@ -1093,6 +1093,14 @@ below hold every form, example and residual.
   - A package manager writes the agent's code under a path that needs no question, perhaps with the same version, so
     nothing asks: `uv tool install --force <local path>`, `pipx install`, `brew install` of a local formula. The class
     of `python -c` (flags 1, 3).
+  - Standard pyenv and Homebrew folders are excepted from two of `bind`'s location checks (the human's decision, review
+    round 1). In `~/.pyenv/versions/`, `/opt/homebrew`, `/usr/local/Cellar`, `/home/linuxbrew/.linuxbrew` and
+    `~/.linuxbrew`, the tool's own `.git` at its top doesn't make a project; and in a Homebrew prefix on a Mac, a
+    directory the `admin` group can write is accepted. **The trade-off: every other admin account of that Mac can
+    change such an engine, and with it what the guards decide, without a question or a notice.** On a Mac shared with
+    admins you don't trust, use uv or pipx. World-writable directories, another account's prefix, any other group and
+    any other `.git` are refused there as elsewhere, so a Homebrew another account installed, and on an Intel Mac a
+    Python run from `/usr/local/opt` or `/usr/local/lib`, can't be bound.
   - `toolchain-paths` lists Homebrew's prefixes, so a script of the agent's that writes there is refused in every repo;
     `brew` itself isn't (flag 3).
   - The machine-local files: a fresh clone, or a teammate's tree after the commit that takes them out of git, runs no

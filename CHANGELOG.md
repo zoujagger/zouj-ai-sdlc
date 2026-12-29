@@ -23,16 +23,17 @@ The release intent sorts these into sections.
     read the new machine-local ledger.
 - **0053 — An engine inside the project judges nothing.** If the engine the hooks run, or its Python, is in the
   session's project, every guarded call blocks with `G-FAIL-07`, under every harness, and the prompt, stop and idle
-  hooks warn and do nothing. `bind` and `repair` also refuse an engine in a git work tree, in `/tmp` or where others can
-  write. This repository's `make dev` is the one exception.
+  hooks warn and do nothing. This repository's `make dev` is the one exception. `bind` and `repair` also refuse an engine
+  in a git work tree, in `/tmp` or where others can write, but accept the standard pyenv and Homebrew folders.
+  - **On a Mac with several admins,** Homebrew's folders are writable by all of them, so any of them can change a
+    Homebrew-installed engine. Use `uv tool install` if you don't trust them all.
 - **0053 — The agent can't choose the engine.** A command that sets or clears `ZOUJ_SDLC_LIB` or `ZOUJ_SDLC_DEV` is
   refused in every repo (`G-ENV-06`); reading them is fine. Run by the agent, `bind`, `repair` and `upgrade` leave the
   hook files alone and print your command.
 - **0053 — `sdlc` writes the engines record.** `bind` and `repair` add the engine to `~/.config/zouj-ai-sdlc/engines`,
   and `unbind` drops the ones that are gone. An engine outside uv's, pipx's, pyenv's, Homebrew's and the system's
   directories, or one run by a Python that is neither its own nor the system's, is bound only when you type `record`.
-  `sdlc repair` moves an unreadable record aside as `engines.bak`
-  and writes a readable one.
+  `sdlc repair` moves an unreadable record aside as `engines.bak` and writes a readable one.
 - **0053 — `toolchain-paths` adds Homebrew's prefixes** (`/opt/homebrew`, `/usr/local/Cellar`, Linuxbrew): the agent's
   writes there are `G-TOOL-04`.
 - **0053 — Deprecated: running the first `python3` on `PATH`** when `/usr/bin/python3` is missing, in the plugin's hooks

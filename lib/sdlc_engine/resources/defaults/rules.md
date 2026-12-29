@@ -411,7 +411,9 @@ project; the prompt, stop, idle, session-start and post-edit hooks warn instead 
 `sdlc bind`, `repair` and `upgrade` refuse to write a launcher for an engine or interpreter that is inside a project
 (any directory with a `.git` above it), in a directory others can write (a temporary directory included), at a path the
 launcher can't quote, or neither in a toolchain directory (uv, pipx, pyenv, Homebrew, a system site directory) nor in
-the engines record `~/.config/zouj-ai-sdlc/engines` and not confirmed by the human.
+the engines record `~/.config/zouj-ai-sdlc/engines` and not confirmed by the human, or run by a Python that is neither its
+own nor the system's and not confirmed. In the standard pyenv and Homebrew folders the tool's own `.git` doesn't count,
+and on a Mac neither does Homebrew's `admin` group: any admin account of that Mac can then change the engine.
 Instead: tell the human; they install the engine outside every project and temporary directory (`uv tool install
 zouj-ai-sdlc`, `pipx install zouj-ai-sdlc`, Homebrew, or a virtualenv in a directory only they can write), then run
 `sdlc bind <harness>` or, in a repo already bound, `sdlc repair` from it in their own terminal. For an engine that is in
