@@ -332,7 +332,7 @@ HOSTILE = (  # repeated up to the 65,536-byte cap, after `unbind sdlc unbind `
   - Green: S2's commands, `test_engine_record.py`, `test_canonical.py`
   - Covers: AC-1
 
-- [ ] **S4**: Say it in the rule text
+- [x] **S4**: Say it in the rule text
   - Files: `tests/test_human_only_0054.py` (modify: class `RuleText`), `lib/sdlc_engine/resources/defaults/rules:17`
     (modify: the title lists `uninstall, unbind codex, unbind opencode`),
     `lib/sdlc_engine/resources/defaults/rules.md` (modify: `## G-GATE-07`)

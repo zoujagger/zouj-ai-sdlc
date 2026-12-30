@@ -3,7 +3,7 @@
 `Recogniser` pins `human_only._unbinds` alone (spec contract 1): what it recognises, the mentions it can't tell from a
 run, what passes, and the documented gaps. `Decisions` and `Routes` pin the refusal, in the gate guard and through each
 harness's real hook entry; `Human` that the human's own unbind still works; `Message` the text and the
-command it prints.
+command it prints; `RuleText` what `sdlc why` says.
 """
 
 import json
@@ -433,6 +433,22 @@ class Message(Placed):
         r = subprocess.run([sys.executable, "-I", "-c", code, str(ROOT / "lib")], cwd=self.root, env=self.env,
                            capture_output=True, text=True, timeout=60)  # fmt: skip
         self.assertEqual(r.stdout, "False False\nFalse False\nTrue True\n", r.stderr)
+
+
+class RuleText(Placed):
+    """S4: what `sdlc why G-GATE-07` prints about the refused unbind."""
+
+    def test_why(self):
+        r = subprocess.run([sys.executable, "-I", SDLC, "why", "G-GATE-07"], cwd=self.none, env=self.env, text=True,
+                           capture_output=True, timeout=60)  # fmt: skip
+        self.assertEqual(r.returncode, 0, r.stderr)
+        text = " ".join(r.stdout.split())
+        for piece in ("uninstall, unbind codex, unbind opencode)",  # the title
+                      "`sdlc unbind codex`", "`sdlc unbind opencode`", "call the guards", "`unbind claude`",
+                      "a name the guard can't read", "commit message", "`[0054] unbind codex`", "leave out",
+                      "Edit/Write"):  # fmt: skip
+            with self.subTest(piece=piece):
+                self.assertIn(piece, text)
 
 
 if __name__ == "__main__":
