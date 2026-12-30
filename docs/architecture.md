@@ -1041,8 +1041,8 @@ below hold every form, example and residual.
   missing shipped list as empty. What it leaves:
   - An in-repo virtualenv or interpreter (`.venv/` inside the project) is project code, as before: the agent can
     change its files, so a human who approves with an engine installed there (`.venv/bin/sdlc approve`) runs what the
-    agent changed. Closed by 0053 for the hooks (`G-FAIL-07`, and `bind` refuses it); the terminal's own `sdlc`
-    still runs.
+    agent changed. 0053 refuses it at `bind` and blocks the hooks' calls (`G-FAIL-07`); the terminal's own `sdlc`
+    still runs, and see "Left open by 0053" for an interpreter made to lie.
   - The engines record is a toolchain path, so the agent's Edit/Write and parsed shell writes are refused, but an
     interpreter write (`python -c`, a script it wrote) can empty or rewrite it. An emptied record removes only the
     cross-harness protection; each call still protects its own engine and interpreter. The record's parent
@@ -1104,14 +1104,22 @@ below hold every form, example and residual.
     admins you don't trust, use uv or pipx. World-writable directories, another account's prefix, any other group and
     any other `.git` are refused there as elsewhere. In a session whose project is `~/.pyenv` or a Homebrew prefix
     itself, the engine there is project code: its own guard calls block (`G-FAIL-07`), but a session run by another
-    engine can edit it. Also refused: a Homebrew another account installed, and on an Intel Mac a
+    engine can edit it. The same goes for a session whose project holds the installed Claude Code plugin, such as
+    `~/.claude` or a dotfiles repository it links into: every guarded call there blocks, where 0.7.4 worked, because the
+    agent could edit the engine that judges it. Start the session in another directory. Also refused: a Homebrew
+    another account installed, and on an Intel Mac a
     Python run from `/usr/local/opt` or `/usr/local/lib`.
+  - `G-FAIL-07` is decided by the engine, after its interpreter has started. An in-project virtualenv's Python that a hook
+    starts from `PATH` (no `/usr/bin/python3`) runs that virtualenv's `.pth` files first, under `-I` too, so one the agent
+    planted by a script can answer for the engine. As on 0.7.4; a launcher bound by 0.8 names an interpreter `bind`
+    accepted. The `PATH` fallback goes at 1.0.
   - The engines record and the home directory's exemptions count only when `$HOME` is the account's own home. With
     another `$HOME` (some containers), `bind` asks for `record` each time, and the record it writes is that home's,
     which the guards of a session with the usual `$HOME` don't read.
   - Git doesn't keep the hook files, so a command that removes untracked or ignored files takes them, and the next Codex
     or OpenCode session there runs no guard. The guard refuses the agent's `git stash` and `git clean` when git's own
-    listing says they would take one, and a switch, reset, merge, rebase or cherry-pick to a `main` that no longer tracks
+    listing says they would take one, a `git restore`, `checkout` or forced `switch` that would put back a copy 0.7.4
+    committed, `git sparse-checkout`, and a switch, reset, merge, rebase or cherry-pick to a `main` that no longer tracks
     one or still tracks 0.7.4's copy (`G-FILE-05`); and a `git add` or `git commit` that would put one in git
     (`G-FILE-03`), also one that 0.7.4 committed and `sdlc repair` rewrote. It reads the command's parsed form: the same
     through a user's git alias, a script or an interpreter isn't seen, nor a file staged earlier in the same command, nor
@@ -1139,7 +1147,7 @@ below hold every form, example and residual.
     refuses and names them (flag 8). A writer outside the lock, such as an editor, can lose a concurrent change
     (flag 9).
   - G-ENV-06 reads text, so an assignment of either name in a commit message or a heredoc is refused, as for G-ENV-02;
-    reading or searching for the names passes (flag 12). Not seen: a computed name given to `env` (`env "$n=/x" …`,
+    reading or searching for the names passes (flag 12). Not seen: a computed name given to `printf -v`, `read` or `${!n:=…}`, or to `env` (`env "$n=/x" …`,
     `env ZOUJ_SDLC_${x}=…`), and a declaration word the scan doesn't place at a command's start. An `export {` or
     `export *` line in a heredoc, a search or a message is text, unless a shell reads that heredoc (`bash <<E`, `| sh`)
     or an unquoted heredoc stands before it in the command.

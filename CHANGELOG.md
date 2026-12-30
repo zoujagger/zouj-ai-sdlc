@@ -23,14 +23,15 @@ The release intent sorts these into sections.
     read the new machine-local ledger.
 - **0053 — An engine inside the project judges nothing.** If the engine the hooks run, or its Python, is in the
   session's project, every guarded call blocks with `G-FAIL-07`, under every harness, and the prompt, stop and idle
-  hooks warn and do nothing. This repository's `make dev` is the one exception. `bind` and `repair` also refuse an engine
+  hooks warn and do nothing. This repository's `make dev` is the one exception. It also blocks a Claude Code session
+  started in `~/.claude`, which holds the installed plugin: start it in another directory. `bind` and `repair` also refuse an engine
   in a git work tree, in `/tmp` or where others can write, but accept the standard pyenv and Homebrew folders.
   - **On a Mac with several admins,** Homebrew's folders are writable by all of them, so any of them can change a
     Homebrew-installed engine. Use `uv tool install` if you don't trust them all.
 - **0053 — The agent can't choose the engine.** A command that sets or clears `ZOUJ_SDLC_LIB` or `ZOUJ_SDLC_DEV` is
   refused in every repo (`G-ENV-06`); reading them is fine. A git command that would remove a bound harness's hook files
-  (`git stash`, `git clean`, a move to a `main` that no longer tracks them) is refused with `G-FILE-05`, and a `git add`
-  or `git commit` that would put them in git with `G-FILE-03`. Run by the agent, `bind`, `repair` and `upgrade` leave the
+  or put an old copy back (`git stash`, `git clean`, `git restore`, a move to a `main` that no longer tracks them) is
+  refused with `G-FILE-05`, and a `git add` or `git commit` that would put them in git with `G-FILE-03`. Run by the agent, `bind`, `repair` and `upgrade` leave the
   hook files alone and print your command.
 - **0053 — `sdlc` writes the engines record.** `bind` and `repair` add the engine to `~/.config/zouj-ai-sdlc/engines`,
   and `unbind` drops the ones that are gone. An engine outside uv's, pipx's, pyenv's, Homebrew's and the system's
