@@ -823,7 +823,7 @@
    "names": [
     "ENGINE_VAR_RES"
    ],
-   "sha256": "35661cd7c9def6aea34cc748571157ad3a767aa7b84efc5c709bb14c34a494c4",
+   "sha256": "e9f47157d410c16d828dc5f168f85be94aba7b1ce3af7278c3112a37b9bea0b8",
    "uses": [
     "ENGINE_VARS",
     "re"
@@ -3229,7 +3229,7 @@
    "names": [
     "_check_command"
    ],
-   "sha256": "0e29787f628bdc8193874f642c64bbb45ba94898f2be63e3636f34a80cb31864",
+   "sha256": "fca2573b2e964898fe587102dad1af406f10d5ec2a8ce2b79dd4b3e78d150328",
    "uses": [
     "ASSIGN_RE",
     "BRACE_RE",
@@ -3382,7 +3382,7 @@
    "names": [
     "_machine_file_queries"
    ],
-   "sha256": "86ca50dec9fbcdcea96b8eeb4b1ebe50f7a9d94a9a3006d2279a0f5ae0ba1971",
+   "sha256": "387cdcde7c71113f6f05450cd31c41445f2fc58ba6934e71a703b2541ead1b97",
    "uses": [
     "MACHINE_LOCAL_FILES",
     "_clean_flags",
@@ -3396,7 +3396,7 @@
    "names": [
     "_takes_machine_files"
    ],
-   "sha256": "adf61230d4a70d8f6916284925cde2b950a44c778220b83abfd659e8a7cbfbe9",
+   "sha256": "bfcc2357c568e42b62121c47d9eb9781f68a93ba6ed07304ec6c27aee4e157c5",
    "uses": [
     "MACHINE_LOCAL_FILES",
     "_block",

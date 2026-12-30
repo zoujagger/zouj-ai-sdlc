@@ -108,11 +108,14 @@ def atomic_write(path, data, mode=None, prefix=".sdlc-tmp-", fsync_dir=False):
             pass
         raise
     if fsync_dir:
-        fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_CLOEXEC", 0))
         try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
+            fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_CLOEXEC", 0))
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        except OSError:  # path is replaced by now, and some network file systems refuse this (0053 review round 7)
+            pass
 
 
 def _refuse(path, reason, procedure, name=None):

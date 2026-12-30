@@ -265,7 +265,7 @@ follow-ups and their order are in the [roadmap](roadmap.md).
 | Forges | `forges.select` | Picks one (`AIOPS_FORGE`, `GITLAB_CI`, `GITHUB_ACTIONS`); imported only by `sdlc validate --ci` under `team` |
 | State & CLI | `artifacts.py` | Front matter, sections, checkboxes, approval hash |
 | State & CLI | `machine.py` | Project root, config, active intent, `gate()`, `evaluate() → Status`, `lock()`; `globs()`, which fails closed (`ListUnusable`, G-FAIL-06) on a missing, linked or non-regular shipped list (0052) |
-| State & CLI | `engine_roots.py` | The roots every guarded call protects (0052): `roots(home)` gives the engine's import directory, the interpreter's prefixes (a too-wide one narrowed to its `sysconfig` paths) and the engines in `~/.config/zouj-ai-sdlc/engines`, read by `read_record` (ADR 0011; `EngineRecordUnusable` when it can't be read). `location_error` finds an engine or interpreter inside the session's project (G-FAIL-07, 0053). Outside `core/`: the adapters and the gate guard call it once per call, and `core/` only judges what it returns |
+| State & CLI | `engine_roots.py` | The roots every guarded call protects (0052): `roots(home)` gives the engine's import directory, the interpreter's prefixes (a too-wide one narrowed to its `sysconfig` paths) and the engines in `~/.config/zouj-ai-sdlc/engines`, each with the virtualenv it is installed in (0053), read by `read_record` (ADR 0011; `EngineRecordUnusable` when it can't be read). `location_error` finds an engine or interpreter inside the session's project (G-FAIL-07, 0053). Outside `core/`: the adapters and the gate guard call it once per call, and `core/` only judges what it returns |
 | State & CLI | `engine_record.py` | The record's writer (0053): where an engine may be bound from, which directories need no question (uv, pyenv, pipx, Homebrew, the system's), the typed `record`, adding, pruning and repairing the record under a lock, and the exact command the human runs. Loaded by `bind`, `unbind`, `repair`, `upgrade` and `doctor` only, never by a hook |
 | State & CLI | `fallback.py` | The once-per-session warning of a hook that ran the first `python3` on `PATH` (0053); imported only then |
 | State & CLI | `schema.py` | `validate()` against `resources/schemas/*.json` + cross-artifact checks |
@@ -1087,7 +1087,7 @@ below hold every form, example and residual.
     nothing: there the control is that its shell tool sets `OPENCODE=1`, which a script can unset. `bind`'s note and
     `sdlc doctor` name the engine and the Python that runs it.
   - An interpreter counts as the engine's own when its path and its environment (`sys.prefix`) are in the engine's
-    toolchain directory or, for a recorded engine, in the environment that holds it. Code the agent put into that
+    toolchain directory or, for a recorded engine, in the environment it is installed in (`<prefix>/lib/python*/site-packages`). Code the agent put into that
     environment by an interpreter write isn't seen (the class of `python -c`). A recorded engine run by another Python,
     such as a checkout under a conda one, asks for `record` at each `bind` and at each `repair` that writes its files,
     so `--yes` alone doesn't do there.
@@ -1118,14 +1118,15 @@ below hold every form, example and residual.
     which the guards of a session with the usual `$HOME` don't read.
   - Git doesn't keep the hook files, so a command that removes untracked or ignored files takes them, and the next Codex
     or OpenCode session there runs no guard. The guard refuses the agent's `git stash` and `git clean` when git's own
-    listing says they would take one, a `git restore`, `checkout` or forced `switch` that would put back a copy 0.7.4
-    committed, `git sparse-checkout`, and a switch, reset, merge, rebase or cherry-pick to a `main` that no longer tracks
+    listing says they would take one, a `git restore`, `checkout`, forced `switch` or `reset --hard` that would put back
+    a copy 0.7.4 committed, `git sparse-checkout`, and a switch, reset, merge, rebase or cherry-pick to a `main` that no longer tracks
     one or still tracks 0.7.4's copy (`G-FILE-05`); and a `git add` or `git commit` that would put one in git
     (`G-FILE-03`), also one that 0.7.4 committed and `sdlc repair` rewrote. It reads the command's parsed form: the same
     through a user's git alias, a script or an interpreter isn't seen, nor a file staged earlier in the same command, nor
     your own commands. **An agent's `git pull` on `main` isn't inspected**: one that brings in a teammate's `git rm
     --cached` commit deletes the files, as your own pull does. `sdlc doctor` and `sdlc status` then report them missing,
-    and `sdlc repair` writes them again.
+    and `sdlc repair` writes them again. A `git clean` that excludes the files (`-e .codex`) is refused too: the guard
+    doesn't read its excludes.
   - The ignore lines are in `.gitignore`, so a branch from before the bind lacks them: your own `git add -A` there
     stages these files, with your account's name in their paths. `sdlc bind <harness>` on that branch adds the lines.
     A new git worktree starts without the files, as a clone does: run `sdlc repair` in it before a Codex or OpenCode

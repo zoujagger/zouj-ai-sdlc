@@ -119,10 +119,11 @@ class IgnoredFiles(RepoCase):
         for cmd in restores:  # round 6: each puts 0.7.4's copy back
             with self.subTest(cmd=cmd):
                 self.assertIn("BLOCKED [G-", self.decide(cmd))
-        for cmd in ("git stash", "git stash -u", "git restore .", "git checkout -- .", "git checkout -f"):
+        for cmd in ("git stash", "git stash -u", "git restore .", "git checkout -- .", "git checkout -f",
+                    "git reset -q --hard", "git reset --merge", "git reset -q --har HEAD"):  # fmt: skip
             self.refused(cmd)
             self.assertIn("[G-FILE-05]", self.decide(cmd))
-        self.allowed("git restore src", "git restore --staged .", "git checkout -- src", "git stash -- src")
+        self.allowed("git reset", "git reset -q HEAD src", "git reset --soft HEAD", "git restore src", "git restore --staged .", "git checkout -- src", "git stash -- src")
         for cmd in ("git add -A", "git add -u", "git add .", "git add .codex/hooks.json", "git commit -am wip",
                     "git commit --all -m wip", "git commit -m wip -- .codex", "git commit -m wip .codex/hooks.json",
                     "git commit -m wip -a"):  # fmt: skip

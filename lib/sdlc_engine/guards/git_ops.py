@@ -1540,7 +1540,7 @@ def _machine_file_queries(sub, rest, root):
         if any(re.match(r"--inc|-[^-mU]*u", w) for w in words):
             return (differs, unignored)
         return (differs,)
-    if sub in ("restore", "checkout", "switch"):
+    if sub in ("restore", "checkout", "switch", "reset"):
         index_only = sub == "restore" and any(re.match(r"--stag|-[a-zA-Z]*S", w) for w in words) and not any(
             re.match(r"--work|-[a-zA-Z]*W", w) for w in words
         )
@@ -1697,10 +1697,10 @@ def _takes_machine_files(sub, rest, ops, root, gcwd, expand):
             "Codex or OpenCode runs no guard here.",
             "ask the human to run it in their own terminal, then `sdlc repair`, which writes this machine's files again.",
         )  # fmt: skip
-    if sub in ("checkout", "switch"):
-        if any(re.match(r"--fo?r?c?e?$|--disc|-[a-zA-Z]*f", w) for w in rest):
+    if sub in ("checkout", "switch", "reset"):
+        if any(re.match(r"--har?d?$|--me" if sub == "reset" else r"--fo?r?c?e?$|--disc|-[a-zA-Z]*f", w) for w in rest):
             ops = [":/"]  # every local change
-        elif sub == "switch":
+        elif sub != "checkout":
             return None  # it keeps them
     if sub == "stash" and rest[:1] in (["push"], ["save"]):
         ops = ops[1:] if rest[0] == "push" else []  # `save`'s operands are its message

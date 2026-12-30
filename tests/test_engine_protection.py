@@ -355,6 +355,20 @@ class Routes(RouteCase):
         seen = {self.assertKind(result, "recorded", str(target)) for result in self.each_op("b", str(target))}
         self.assertEqual(seen, {("G-TOOL-01", REASONS["recorded"][0].format(root=other), REASONS["recorded"][1])})
 
+    def test_a_recorded_virtualenv_other_harness(self):
+        """0053 review round 7: its pyvenv.cfg and its bin/ are protected in a session another engine judges."""
+        venv = self.base / f"venv-{os.getpid()}-{id(self)}"
+        site = venv / "lib" / "python3.12" / "site-packages"
+        site.mkdir(parents=True)
+        (venv / "bin").mkdir()
+        self.addCleanup(shutil.rmtree, venv, True)
+        self.write_record(site)
+        for name in ("pyvenv.cfg", "bin/python"):
+            (venv / name).write_text("a = 1\n")
+            with self.subTest(name):
+                for result in self.each_op("b", str(venv / name)):
+                    self.assertKind(result, "recorded", str(venv / name))
+
     def decisions(self):
         out = []
         for harness, op, target in (("claude", "write", "src/app.py"), ("codex", "add", "src/new.py"),

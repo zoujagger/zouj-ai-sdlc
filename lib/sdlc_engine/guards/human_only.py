@@ -63,13 +63,14 @@ ENV_RES = (
 )
 ENGINE_VARS = r"(ZOUJ_SDLC_LIB|ZOUJ_SDLC_DEV)"  # 0053 contract 8: which engine judges the agent's calls
 ENGINE_VAR_RES = (  # read with quotes and backslashes removed, and only when the text names one of them
-    re.compile(rf"(?<![\w$]){ENGINE_VARS}\+?="),  # a prefix, a standalone assignment, `env NAME=`, `env -S`
+    # a prefix, a standalone assignment, `env NAME=`, `env -S`, and `NAME[0]=`, which sets NAME
+    re.compile(rf"(?<![\w$]){ENGINE_VARS}(\[[^\]\n]{{0,64}}\])?\+?="),
     re.compile(rf"\bunset\b[^;&|\n]*\b{ENGINE_VARS}\b"),
     re.compile(rf"(\s-u\s*|--unset[=\s]+){ENGINE_VARS}\b"),
     # a name after `$` or `${` is only read, `export FOO=$NAME` (0053 review round 3)
     re.compile(rf"\b(export|declare|typeset|readonly|local)\b[^;&|\n]*(?<!\$)(?<!\$\{{)\b{ENGINE_VARS}\b"),
     re.compile(rf"\bprintf\s+(-\S+\s+)*-v\s*{ENGINE_VARS}\b"),
-    re.compile(rf"\bread\b[^;&|\n]*\s{ENGINE_VARS}\b"),
+    re.compile(rf"\b(read|mapfile|readarray|getopts)\b[^;&|\n]*\s{ENGINE_VARS}\b"),
     re.compile(rf"\$\{{{ENGINE_VARS}:?="),  # ${NAME:=value} assigns (0053 review L-1), as a loop's variable does
     re.compile(rf"\b(for|select)\s+{ENGINE_VARS}(\s+in\b|\s*[;\n])"),
 )

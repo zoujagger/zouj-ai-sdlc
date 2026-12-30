@@ -167,6 +167,22 @@ class Writer(RecordCase):
                 self.assertEqual(self.record.read_bytes(), before)
                 self.assertEqual(self.leftovers(), [])
 
+    def test_the_directorys_fsync_may_fail(self):
+        """Review round 7: the record is written by then (some network homes refuse it), so nothing is undone."""
+        e, real = self.engine("e"), os.fsync
+
+        def fsync(fd):
+            if stat.S_ISDIR(os.fstat(fd).st_mode):
+                raise OSError(22, "Invalid argument")
+            real(fd)
+
+        with mock.patch.object(os, "fsync", fsync):
+            self.assertEqual(engine_record.update(self.home, add=e).added, (e,))
+        self.assertEqual(engine_roots.read_record(self.home), (e,))
+        self.record.chmod(0o666)
+        with mock.patch.object(os, "fsync", fsync):
+            self.assertEqual(engine_record.repair(self.home).engines, (e,))
+
     def test_lock(self):
         e = self.engine()
         self.put()
@@ -703,6 +719,9 @@ class Placement(RecordCase):
             ("recorded, the system's", "/usr/bin/python3", ("/usr", "/usr"), one, (one,), "recorded"),
             ("recorded, a foreign one", f"{evil}/bin/python", (evil, "/usr"), one, (one,), "interpreter"),
             ("not recorded", f"{venv}/bin/python", (venv, "/usr"), one, (), "unplaced"),
+            # review round 7: a virtualenv made around the recorded one holds it, but isn't its own
+            ("recorded, one around it", f"{self.home}/v/bin/python", (f"{self.home}/v", "/usr"),
+             f"{self.home}/v/sdlc/{site}", (f"{self.home}/v/sdlc/{site}",), "interpreter"),
         ):  # fmt: skip
             with self.subTest(name):
                 self.prefixes = prefixes

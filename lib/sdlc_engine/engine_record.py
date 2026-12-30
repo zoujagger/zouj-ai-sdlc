@@ -285,8 +285,9 @@ def placement(engine, home, recorded):
         return "static" if _trusted_interpreter(engine, own or lib) else "interpreter"
     if engine.lib not in recorded or not _toolchain_homes(home):  # a record under another `$HOME` is anyone's
         return "unplaced"
-    prefix = os.path.realpath(_prefixes()[0])  # its own: the environment the engine is installed in
-    own = prefix if engine_roots._inside(lib, prefix) else lib
+    # its own: the environment the engine is installed in, not one made around it (review round 7)
+    prefix = os.path.realpath(_prefixes()[0])
+    own = prefix if engine_roots.environment(lib) == prefix else lib
     return "recorded" if _trusted_interpreter(engine, own) else "interpreter"
 
 

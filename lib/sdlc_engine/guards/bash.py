@@ -855,7 +855,8 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                 msg = _unexpanded_problem(sub, [(a, gcwd) for a in ops], root)  # 0026 S28, R4-4
                 if msg:
                     return msg
-            if sub in ("stash", "clean", "add", "stage", "commit", "restore", "checkout", "switch", "sparse-checkout"):  # 0053
+            if sub in ("stash", "clean", "add", "stage", "commit", "restore", "checkout", "switch", "reset",
+                       "sparse-checkout"):  # fmt: skip  # 0053
                 expand = lambda a: [a, *(() if a.startswith(":") else _expand(a, gcwd))]  # noqa: B023, E731
                 if sub == "commit":
                     msg = _commits_machine_files(rest, root, gcwd, expand)

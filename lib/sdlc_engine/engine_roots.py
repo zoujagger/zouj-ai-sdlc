@@ -294,4 +294,16 @@ def roots(home):
                 add(kind, q)
     for p in read_record(home):
         add("recorded", p)
+        venv = environment(p)  # a launcher runs its Python, which reads pyvenv.cfg before the engine (0053 round 7)
+        if venv and not _too_wide(venv, home) and os.path.lexists(os.path.join(venv, "pyvenv.cfg")):
+            add("recorded", venv)
     return tuple(out)
+
+
+def environment(lib):
+    """The prefix of the environment `lib` is a site directory of (`<prefix>/lib/python3.12/site-packages`), or None."""
+    head, name = os.path.split(lib)
+    head, python = os.path.split(head)
+    prefix, base = os.path.split(head)
+    shaped = name in ("site-packages", "dist-packages") and python.startswith("python") and base in ("lib", "lib64")
+    return prefix if shaped else None
