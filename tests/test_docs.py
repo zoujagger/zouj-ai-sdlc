@@ -491,7 +491,8 @@ class Docs0055(unittest.TestCase):
         _, mitigation, residual = self.row("The agent runs a human-only engine command").split(" | ")
         self.holds(mitigation, "since 0055 their hidden forms", "backquotes", "a here-string", "a variable",
                    "a redirect", "a line continuation")  # fmt: skip
-        self.holds(residual, "a script the agent writes", "nothing backs the check up under Codex", "Left open by 0055")
+        self.holds(residual, "a script the agent writes", "nothing backs the check up under Codex", "Left open by 0055",
+                   "the deprecated alias `prompt`, which nothing stops under any harness")  # fmt: skip
 
     def test_left_open_by_0055(self):
         self.row("Left open by 0055 |")
@@ -506,7 +507,7 @@ class Docs0055(unittest.TestCase):
             "`sdlc -C /x approve 0001 plan`", "`sdlc 2>/dev/null $x 0001 plan`", "`xargs 2>&1 sdlc`",
             "`xargs -d ';' sdlc`", "`c=sdlc; c+=' approve 0001 plan'; $c`", "`bash <<<$'sdlc\\tapprove 0001 plan'`",
             "`env -S'sdlc approve 0001 plan'`", "deprecated aliases of the `hook` command", "before the next release",
-"`git log --grep=sdlc hook`",
+            "`git log --grep=sdlc hook`", "`**sdlc close**`", "splits `sdlc` itself",
             "`init`", "`setup`", "`upgrade`", "`repair`", "`uninstall`",  # their hidden forms
             "commit message", "`(sdlc) hook`", "`sdlc why G-GATE-07`",  # the refused mentions
             "`approve_command`", "`human_command`", "/.claude-plugin/plugin.json`", "`make dev`", "never recorded",

@@ -44,13 +44,14 @@ MENTIONS = (  # R-5: false positives by the contract, new in 0055
     "grep -rn '`sdlc close`' docs", "git commit -m 'the `sdlc close` text'", "cat > n.md <<'E'\nrun `sdlc close 1`\nE",
     "git commit -m 'the CLI (sdlc) hook'", "which sdlc 2>/dev/null\nclose",
     "grep -rl approve docs | xargs \\\n grep -n sdlc",
+    "git commit -m '**sdlc close** is human-only'", "git commit -m 'see [sdlc hook]'", "git commit -m '@sdlc close it'",
     "git log --grep=sdlc hook", "cat > c.yml <<'E'\nimage: repo:sdlc\nhook: x\nE",  # `=sdlc`, as in `c='sdlc …'`
 )  # fmt: skip
 STILL_REFUSED = (  # by ENGINE_RES, before and after
     "$x hook", "[0055] close the gap", "git commit -m 'fix `x` hook'", "grep -rn 'sdlc approve' docs",
     "grep -rn sdlc approve docs", "git commit -m 'sdlc close is human-only'", "git commit -m 'sdlc -- close it'",
     "git commit -m 'the `sdlc` hook'", "grep -rl approve docs | xargs grep -n sdlc", "sdlc $x 0001 plan",
-    "$s 2>/dev/null approve 0001 plan",
+    "$s 2>/dev/null approve 0001 plan", "x=approve; $s $x 0001 plan",
 )  # fmt: skip
 ALLOWED = (  # before and after
     "git commit -m '[0055] close the gap'", "git commit -m \"$x hook\"", "git commit -m 'sdlc: [0055] close the gap'",
@@ -74,6 +75,11 @@ GAPS = (  # "Left open by 0055": they pass; a later change that closes one moves
     "x=approve; sd\\\nlc $x 0001 plan",
     "echo approve 0001 plan | xargs 2>&1 sdlc", "printf 'approve;0001;plan' | xargs -d ';' sdlc",
     "c=sdlc; c+=' approve 0001 plan'; $c", "bash <<<$'sdlc\\tapprove 0001 plan'", "env -S'sdlc approve 0001 plan'",
+    "$s $x 0001 plan", "parallel sdlc ::: approve", "printf 'sdlc %s\\n' approve | sh",
+    "python3 -c \"import subprocess as s; s.run(['sdlc', 'approve', '0001', 'plan'])\"",
+    "echo a\\\\\nsdlc appr\\\nove 0001 plan", "echo approve 0001 plan | xargs -d '|' sdlc",
+    "echo `sdlc uninstall --yes`", "bash <<<'sdlc uninstall --yes'", "c='sdlc uninstall --yes'; $c",
+    "sdlc 2>/dev/null uninstall --yes", "sd\\\nlc uninstall --yes",  # `uninstall` keeps its older pattern
     "sdlc prompt < payload.json",  # a deprecated alias of `sdlc hook prompt`: the next intent closes it
 )  # fmt: skip
 HEADS = ("unbind sdlc unbind ", "approve sdlc ", "approve sdlc <<<", "approve \\\n{a[")
@@ -222,7 +228,7 @@ class RuleText(t0054.Placed):
                       "a line continuation",  # the forms
                       "`sdlc close` in backquotes in a search, a commit message or a heredoc", "`(sdlc) hook`",
                       "even on the next line", "`xargs` before a line continuation",  # the mentions
-                      "`git log --grep=sdlc hook`", "a variable after a hidden `sdlc`",
+                      "`git log --grep=sdlc hook`", "`**sdlc close**`", "a variable after a hidden `sdlc`",
                       "If a command only mentions one of the five, leave out `sdlc`", "Edit/Write tool",
                       "can't be complete"):  # fmt: skip
             with self.subTest(piece=piece):

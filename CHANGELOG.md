@@ -13,8 +13,8 @@ The release intent sorts these into sections.
   plain commands are, under Claude Code, Codex and OpenCode, wherever their hooks run. So are four more spellings of
   `sdlc unbind codex` and `sdlc unbind opencode`.
   - **Some harmless text is refused too**, in every repo: a search, a commit message or a heredoc with `sdlc close` in
-    backquotes, `(sdlc) hook`, `--grep=sdlc hook`, or `sdlc`, a redirect and then the word. `sdlc why G-GATE-07` says how to reword it. Text
-    without `sdlc`, such as `[0055] close the gap`, passes as before.
+    backquotes, `(sdlc) hook`, `**sdlc close**`, `--grep=sdlc hook`, or `sdlc`, a redirect and then the word.
+    `sdlc why G-GATE-07` says how to reword it. Text without `sdlc`, such as `[0055] close the gap`, passes as before.
   - **The printed command:** what `bind`, `unbind`, `repair` and `upgrade` print for your own terminal never names a
     `bin/sdlc` beside the engine, which the agent could have written in a `pip install --target` layout. It now also works
     for such an install. From a checkout the line is longer.
