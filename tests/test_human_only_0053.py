@@ -13,6 +13,7 @@ from pathlib import Path
 from helpers import SDLC, RepoCase
 
 from sdlc_engine import guards
+from sdlc_engine.core import errors
 from sdlc_engine.guards import human_only
 
 NAMES = ("ZOUJ_SDLC_LIB", "ZOUJ_SDLC_DEV")
@@ -42,6 +43,12 @@ COMPUTED = (
     """export A="${B:-'}" ${n}=/x""", "export A=`echo '` ${n}=/x'`; export ${n}=/x",
     '"export" ${n}=/x', "e\\xport ${n}=/x", "ex''port $n", "make\nexport ${n}=/x",
     'export "A=$x" "${n}=/x"', 'export "A=$x" ${n}=/x', "export 'A=$x' $n=1", 'declare -x "Z$s=/x"', "export -f $n",
+    # 0053 review round 5: text a shell reads, wherever it stands
+    "bash <<'E'\nexport ${n}=/x\nE", "cat <<'E' | sh\nexport $n=1\nE", "cat <<E\n$(export ${n}=/x; make)\nE",
+    "f() { export $n=1; }; f", "x=$(true) export $n=1", 'bash -c "x $(date); export ${n}=/x"',
+    'bash -c "export $(echo NAME)=/x"', "# don't\nexport ${n}=/x", "cat <<'E'\nit's\nE\nexport ${n}=/x",
+    "trap 'export $n=1' EXIT", 'echo "$(export $n=1)"', "cat > a.js <<'E'\nexport * from 'a'\nE\nexport $n=1",
+    "env -S 'export $n=1'", 'eval "a=1; export $n=1"',
 )  # fmt: skip
 READS = (
     'echo "$NAME"', "echo ${NAME:-unset}", '[ -n "$NAME" ] && echo y', 'test -z "$NAME"', "grep -rn NAME docs",
@@ -58,6 +65,17 @@ ORDINARY = (  # an export or a local whose *name* is literal, or the word in ano
     # 0053 review round 4: the `=` inside the quotes ends the name, and options that only print
     'export "PATH=$HOME/bin:$PATH"', "export 'A=$x'", 'declare -x "V=$(date)"', 'local "a=$1"', 'export FOO"=$x"',
     'export "A=$x" "B=${y}"', "export A\\=$x", "declare -f $fn", "declare -F $fn", "typeset -fp $fn", "declare -p $x",
+    # 0053 review round 5: another language's `export` in a heredoc, a search or a message
+    *(f"cat > src/index.js <<'EOT'\n{line}\nEOT" for line in (
+        "export * from './a'", "export { a, b } from './a'", "export class Foo {\n}", "export interface Foo {\n}",
+        "export default {\n}", "declare module '*.svg' {\n}", "const s = `it's`\nexport { s }")),
+    "cat > a.ts <<EOT\nexport { a } from './a'\nEOT", "cat > a.js <<-'EOT'\n\texport { a }\n\tEOT",
+    "cat > a.js <<'EOT'\nxs.reduce((a, b) => a)\nexport { xs }\nEOT\ncat > b.js <<'EOT'\nexport * from './a'\nEOT",
+    "export A=1; cat > a.js <<'EOT'\nexport { a }\nEOT", "grep -c 'export *' src/x.js", "grep -rnc 'export {' src",
+    "rg -c 'declare *' src", "rg -S 'export *' src", "git commit -m 'add\nexport * from b'",
+    "export A=1 && git commit -m \"add\nexport * from b\"",
+    "git commit -m \"$(cat <<'EOF'\nadd\n\nexport * from b\nit's {a}\nEOF\n)\"",
+    "export PATH=$(brew --prefix)/bin:$PATH", 'export A="$(date) $x" B=1',
 )  # fmt: skip
 
 
@@ -130,11 +148,14 @@ class EngineVars(RepoCase):
 
     def test_scan_is_bounded(self):
         """The computed-name scan of a command at the size cap: CPU time, far under the call's 5 s deadline."""
-        for unit in ("export a ", ";export a=1", "export $(", "'export ", '"', "\n", "export 'a", "`export "):
+        for unit in ("export a ", ";export a=1", "export $(", "'export ", '"', "\n", "export 'a", "`export ", 'bash -c "', "bash <<E\nexport a\n"):
             cmd = (unit * (65000 // len(unit)))[:65000]
             with self.subTest(unit=unit):
                 t = time.process_time()
-                human_only._computed_declaration(cmd)
+                try:
+                    human_only._computed_declaration(cmd)
+                except errors.ScanBounded:
+                    pass
                 self.assertLess(time.process_time() - t, 2)
 
 

@@ -23,7 +23,6 @@
   "DECLARERS",
   "DECLARE_AFTER",
   "DECLARE_PRINTS",
-  "DECLARE_RE",
   "DELETERS",
   "DEST_TARGET",
   "DEVICE_RE",
@@ -132,7 +131,6 @@
   "SHELL_RUN_RE",
   "SIGNING_CONFIG_RE",
   "SPACE_RUN_RE",
-  "STRING_RUN_RE",
   "SUBSTITUTED_CALL_BYTES",
   "SUBSTITUTED_CALL_LIMIT",
   "SUBSTITUTED_LIMIT",
@@ -143,6 +141,7 @@
   "TAR_ABSOLUTE_RE",
   "TAR_LONG",
   "TAR_REWRITE_RE",
+  "TEXT_RUNNERS",
   "TRAILER_RE",
   "UNINSTALL_RE",
   "UNREADABLE_PATH_RE",
@@ -160,6 +159,7 @@
   "_PATH_DIRS",
   "_SESSION_ROOT",
   "_SUBSTITUTED",
+  "_Simple",
   "__all__",
   "_added_trees",
   "_aiops_names",
@@ -184,7 +184,7 @@
   "_contains_protected",
   "_copy_in_project",
   "_deadline",
-  "_declares",
+  "_declarations",
   "_deletes_branches",
   "_dest_guarded",
   "_dev_proc_target",
@@ -229,6 +229,7 @@
   "_glob_states",
   "_glob_tokens",
   "_graphql_path",
+  "_head_or_empty",
   "_head_target",
   "_hits_main_ref",
   "_holds_toolchain",
@@ -241,6 +242,7 @@
   "_incoming_problem",
   "_incoming_revert",
   "_index_path",
+  "_is_dry",
   "_is_path",
   "_judge_targets",
   "_listed",
@@ -254,9 +256,11 @@
   "_main_commits",
   "_main_ref_write",
   "_main_refs",
+  "_main_takes_machine_files",
   "_main_target_directory",
   "_moves_head",
   "_named_machine_files",
+  "_names_computed",
   "_nested_command",
   "_never_in_git",
   "_no_project",
@@ -827,50 +831,24 @@
   },
   {
    "names": [
-    "DECLARE_RE"
-   ],
-   "sha256": "5a8e7a8aa8b9e6c87f8e08b2126cee8c9cef8738dd443f277c3fa917f89df95e",
-   "uses": [
-    "re"
-   ]
-  },
-  {
-   "names": [
     "DECLARE_AFTER"
    ],
-   "sha256": "36cf7c47d7ad8f23e831b2b44add6ae0fa44d9b9e2027105d8df448df53c39c2",
+   "sha256": "07473357f831c10042d3afe367b21f2bee51fd469e66faa571d4edf69886355e",
    "uses": []
-  },
-  {
-   "names": [
-    "STRING_RUN_RE"
-   ],
-   "sha256": "4fb844e0dcaa9e5064cfbf7cd01a1f8c3e702469327280ea62794976ed76eb03",
-   "uses": [
-    "re"
-   ]
-  },
-  {
-   "names": [
-    "_declares"
-   ],
-   "sha256": "88e7390e0ec5e9e18cb51a0d3a006f43373973b2eeda646191b02d095bf0ea3f",
-   "uses": [
-    "DECLARE_AFTER",
-    "STRING_RUN_RE",
-    "re"
-   ]
   },
   {
    "names": [
     "_computed_declaration"
    ],
-   "sha256": "5964c9129bf8ba55be3a437ef03ddf15b85b4da63005495542abccac7ff20b95",
+   "sha256": "7d1bae1b8bfea1128b2c897043df9e3fb842365bd64c44f7a58a9cf51927f189",
    "uses": [
+    "DECLARE",
     "DECLARE_PRINTS",
-    "DECLARE_RE",
     "_deadline",
-    "_declares",
+    "_declarations",
+    "_names_computed",
+    "errors",
+    "re",
     "secret_scan"
    ]
   },
@@ -3251,7 +3229,7 @@
    "names": [
     "_check_command"
    ],
-   "sha256": "efc145d2dc3a462db2231e8aa69073f0e4449143f83bc906f2bc6116b444cd8c",
+   "sha256": "4d9b98b4a24780a37f8db71c1ff1e9a497520611c842643f5c60e3ca825428ba",
    "uses": [
     "ASSIGN_RE",
     "BRACE_RE",
@@ -3319,6 +3297,7 @@
     "_judge_targets",
     "_ln_symbolic",
     "_main_ref_write",
+    "_main_takes_machine_files",
     "_main_target_directory",
     "_moves_head",
     "_nested_command",
@@ -3403,10 +3382,11 @@
    "names": [
     "_machine_file_queries"
    ],
-   "sha256": "ab678dee09297d35f047af3accb70790f8e48f5030f394b34a1a22070b8926c1",
+   "sha256": "58465074c7869265b147eb3cfe92d235aa398b00ccb606b4b93ae046598e615e",
    "uses": [
     "MACHINE_LOCAL_FILES",
     "_clean_flags",
+    "_is_dry",
     "os",
     "re"
    ]
@@ -3430,11 +3410,13 @@
    "names": [
     "_commits_machine_files"
    ],
-   "sha256": "b486f163aa2b859a31fd68db4460038799bc1320d0b65a2753ca521f48054610",
+   "sha256": "5195e550c9b2324f97ef905fcc157bbfac5790f72c893a6ad8cf90fc7a131017",
    "uses": [
     "GIT_COMMIT_VALUE_OPTS",
     "MACHINE_LOCAL_FILES",
     "_git_commit_pathspecs",
+    "_head_or_empty",
+    "_is_dry",
     "_listed",
     "_machine_files_here",
     "_named_machine_files",
@@ -3499,10 +3481,84 @@
    "names": [
     "DECLARE_PRINTS"
    ],
-   "sha256": "2f60d501614884fa9d22f2fb3149a6b6e69035cd3230c3103c719c60ebadbd7f",
+   "sha256": "82e837dce67f75c73943eb70b6e128852d683d528cd21d714af08cb7667303df",
    "uses": [
     "re"
    ]
+  },
+  {
+   "names": [
+    "_is_dry"
+   ],
+   "sha256": "b71cf952692ba1e9eb1258ec1e8963099c97c1d1b5a3eb6ecd929c23c59fc218",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "_head_or_empty"
+   ],
+   "sha256": "9b75670d79aecc1b171b2b82356bbfd13b43d7510a35b18544c6107c5c5f94be",
+   "uses": [
+    "EMPTY_TREE",
+    "_git_bounded"
+   ]
+  },
+  {
+   "names": [
+    "_main_takes_machine_files"
+   ],
+   "sha256": "e4ba3d0a3a5ebee0f60c57d66fd492e65c90c6bc08a013cd622f3c423855608c",
+   "uses": [
+    "MACHINE_LOCAL_FILES",
+    "_block",
+    "_git_bounded",
+    "_git_operands",
+    "_head_target",
+    "_listed",
+    "_listed_commits",
+    "_machine_files_here",
+    "os"
+   ]
+  },
+  {
+   "names": [
+    "TEXT_RUNNERS"
+   ],
+   "sha256": "808117a482a3652db460ceb99da77a406667c1a6310ff2d6b0a67c9ddfe8ff5e",
+   "uses": [
+    "SHELLS"
+   ]
+  },
+  {
+   "names": [
+    "_Simple"
+   ],
+   "sha256": "677d38ad7ce7c19ddfb841240225addd59ffdd070f675b66be1eaa55faaba847",
+   "uses": [
+    "TEXT_RUNNERS",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "_declarations"
+   ],
+   "sha256": "ded1819b40aa0e1c376999108aa2810d255d6c53f53c8a8afe20402db1ec20e8",
+   "uses": [
+    "DECLARE",
+    "DECLARE_AFTER",
+    "_Simple",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "_names_computed"
+   ],
+   "sha256": "7d5e1ed821f4176ccdc4d45f53fef7e382301f567cd06ec7dd9a5f5520a8746a",
+   "uses": []
   }
  ]
 }

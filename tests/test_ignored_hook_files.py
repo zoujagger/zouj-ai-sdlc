@@ -27,7 +27,8 @@ KEEPS = (
 )  # fmt: skip
 ADDS = ("git add -f .", "git add --force -A", "git add -fA", "git add -f .codex/hooks.json", "git add -f .codex",
         "git stage -f .", "git add -f -- ':!src'", "git add -f '.codex/*'", "git add -f .cod?x", "git add -f '.cod?x'",
-        "git add -f .[c]odex", "git add -f {.codex,src}")  # fmt: skip
+        "git add -f .[c]odex", "git add -f {.codex,src}", "git add -n --no-dry-run -f .codex",
+        "git add --dry-run -f --no-dry .codex")  # fmt: skip
 
 
 class IgnoredFiles(RepoCase):
@@ -117,9 +118,22 @@ class IgnoredFiles(RepoCase):
             self.refused(cmd)
         self.allowed("git add src", "git commit -m wip", "git commit -m '-a' -- src", "git add -n -A")
         git("add", "-u")  # the human's
-        self.refused("git commit -m wip")
+        for cmd in ("git commit -m wip", "git commit --dry-run --no-dry-run -m wip"):
+            self.refused(cmd)
+        self.allowed("git commit --dry-run -m wip")
         git("rm", "-q", "--cached", *lifecycle.LOCAL_PATHS)
         self.allowed("git commit -m 'take them out'", "git add -A", "git commit -am wip")
+
+    def test_first_commit(self):
+        """Round 5: without a HEAD the staged files are compared with the empty tree, not refused as a failed lookup."""
+        self.bound(*self.EVERY)
+        git = lambda *a: subprocess.run(["git", *a], cwd=self.root, check=True, capture_output=True)  # noqa: E731
+        git("symbolic-ref", "HEAD", "refs/heads/feat/0001-first")
+        git("rm", "-rq", "--cached", ".")
+        git("add", ".gitignore")
+        self.assertNotIn("G-FAIL-03", self.decide("git commit -m first"))
+        git("add", "-f", ".codex/hooks.json")
+        self.refused("git commit -m first")
 
     def test_the_list_is_the_ledgers(self):
         self.assertEqual(guards.MACHINE_LOCAL_FILES, self.EVERY)
@@ -138,6 +152,67 @@ class IgnoredFiles(RepoCase):
         subprocess.run(["git", "init", "-q", str(other)], check=True)
         self.bound(*self.EVERY)
         self.assertNotIn("[G-FILE-0", self.decide(f"git -C {other} stash -a"))
+
+
+class MovesToMain(RepoCase):
+    """Round 5: main is trusted for what it brings in, but git deletes a hook file that main no longer tracks, and
+    overwrites an ignored one that main still does."""
+
+    HOOK = ".codex/hooks.json"
+    MOVES = ("git merge main", "git merge origin/main", "git rebase main", "git switch main", "git checkout main",
+             "git switch -c next main", "git reset --keep main")  # fmt: skip
+    decide, refused, allowed = IgnoredFiles.decide, IgnoredFiles.refused, IgnoredFiles.allowed
+
+    def git(self, *args):
+        subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True)
+
+    def hook(self, text):
+        f = self.root / self.HOOK
+        f.parent.mkdir(exist_ok=True)
+        f.write_text(text)
+
+    def on_main(self, *change):
+        self.git("switch", "-q", "main")
+        self.git(*change)
+        self.git("commit", "-qm", "main moves", "--allow-empty")
+        self.git("update-ref", "refs/remotes/origin/main", "main")
+
+    def setUp(self):
+        super().setUp()
+        self.to_execution()
+        self.feature = subprocess.run(["git", "branch", "--show-current"], cwd=self.root, check=True,
+                                      capture_output=True, text=True).stdout.strip()  # fmt: skip
+        self.git("switch", "-q", "main")
+        self.hook("0.7.4\n")
+        self.git("add", "-f", self.HOOK)
+        self.git("commit", "-qm", "bound by 0.7.4")
+        self.git("update-ref", "refs/remotes/origin/main", "main")
+        self.git("switch", "-q", self.feature)
+        self.git("merge", "-q", "--no-edit", "main")
+
+    def test_main_took_them_out(self):
+        self.allowed(*self.MOVES)  # the same on both sides
+        self.on_main("rm", "-q", "--cached", self.HOOK)
+        (self.root / self.HOOK).unlink()
+        self.git("switch", "-q", self.feature)
+        for cmd in self.MOVES:
+            self.refused(cmd)
+            self.assertIn("[G-FILE-05]", self.decide(cmd))
+            self.assertIn("sdlc repair", self.decide(cmd))
+        self.allowed("git merge --abort", "git switch -c next", "git merge " + self.feature)
+        (self.root / self.HOOK).unlink()  # no file here to lose
+        self.allowed("git merge main")
+
+    def test_main_still_tracks_them(self):
+        self.git("rm", "-q", "--cached", self.HOOK)
+        self.git("commit", "-qm", "take them out")
+        self.hook("this machine's\n")
+        ledger = self.root / lifecycle.LOCAL_LEDGER
+        ledger.parent.mkdir(parents=True, exist_ok=True)
+        ledger.write_text("{}\n")
+        for cmd in ("git switch main", "git checkout main", "git rebase main", "git reset --keep main"):
+            self.refused(cmd)
+        self.allowed("git merge main")  # keeps this branch's removal
 
 
 class ToolchainParents(RepoCase):

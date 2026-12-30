@@ -165,8 +165,8 @@ PS_VALUE = frozenset((
 PS_BSD_VALUE = frozenset("oOpqtU")  # BSD letters taking the next word (`ps o user`); BSD `u` takes none
 
 
-def _lex(s):
-    """[(kind, text, quoted)]: "w" a word (quotes removed, escapes read), "r" a redirection operator, "o" an operator
+def _lex(s, ends=None):
+    """[(kind, text, quoted)] (`ends`, a dict, gets each word's index in it -> where the word ends in `s`, 0053): "w" a word (quotes removed, escapes read), "r" a redirection operator, "o" an operator
     (`;`, `|`, `&`, `(`, `)`, a backtick, `;;`, `;&`, `;;&`; a newline is `;`). A `$(…)` or backtick inside double
     quotes is lexed as a command between its operators, the quoted text around it as words of its own. An unterminated
     quote runs to the end as one word: bash runs nothing after it. 0026 S17: a backslash-newline joins; the body of a
@@ -205,6 +205,8 @@ def _lex(s):
                 cond = True
             elif not quoted and t == "]]" and not rx:
                 cond = False
+            if ends is not None:
+                ends[len(out)] = i
             out.append(("w", t, quoted))
         word, quoted, inword = [], False, False
 
@@ -459,6 +461,9 @@ class _Docs:
             if quoted:
                 if end is None:
                     break  # no delimiter line: read on (fail closed)
+                if self._start(line) <= self.keep_from < self._start(end):  # a `((` in this body is text (0053)
+                    m = _ARITH.search(self.s, self._start(end))
+                    self.keep_from = m.start() if m else len(self.s)
                 line = end
                 continue
             if end is None:  # no delimiter line: the body runs to the end

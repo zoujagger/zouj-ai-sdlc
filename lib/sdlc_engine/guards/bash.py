@@ -86,6 +86,7 @@ from .git_ops import (
     _tree_write_problem,
     _added_trees,
     _commits_machine_files,
+    _main_takes_machine_files,
     _takes_machine_files,
     UNREAD_WORD_RE,
     GIT_READS,
@@ -702,7 +703,7 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
         if not gates:
             if name == "git":
                 sub, rest, gcwd = _git_sub(args, cwd)
-                rest =_norm_git_config(rest) if sub == "config" else rest
+                rest = _norm_git_config(rest) if sub == "config" else rest
                 if (
                     sub == "config"
                     and _git_config_outside(rest, gcwd, root, config_env)
@@ -806,6 +807,9 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                     "`git fetch`, then `git merge <ref>` (inspected) for code; a "
                     "human brings in changes to human-owned config.",
                 )
+            msg = _main_takes_machine_files(sub, rest, root, gcwd)
+            if msg:
+                return msg
             if sub == "config" and _git_config_writes_signing(rest, gcwd, root):
                 return _block(
                     "G-TOOL-05",
