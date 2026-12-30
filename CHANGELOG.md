@@ -10,9 +10,8 @@ The release intent sorts these into sections.
 - **0054 — The agent can't unbind Codex or OpenCode** (`.aiops/0054-refuse-agent-unbind/`). `sdlc unbind codex` and
   `sdlc unbind opencode` remove the files that make those harnesses call the guards. The agent's shell commands that run
   them are now refused with `G-GATE-07`, under Claude Code, Codex and OpenCode, wherever their hooks run; the
-  message gives the
-  command for your own terminal. `unbind claude` and `unbind gemini` still pass. A search or a commit message with the
-  full command is refused too: `sdlc why G-GATE-07` says how to reword it.
+  message gives the command for your own terminal. `unbind claude` and `unbind gemini` still pass. A search or a commit
+  message with the full command is refused too: `sdlc why G-GATE-07` says how to reword it.
   - **Codex users: upgrade the engine, then run `sdlc repair` in each bound repo.** The 0039 entry says of the agent
     "its `unbind codex` is refused"; until now that held only under an agent marker, which Codex doesn't set.
   - A script the agent writes can still run them (`docs/architecture.md`, "Left open by 0054").

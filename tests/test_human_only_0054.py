@@ -59,7 +59,7 @@ REFUSED = (  # (the answer of `_unbinds`, the command)
     ("codex", "sdlc unbind < /dev/null codex"), ("codex", "sdlc unbind >| f codex"),
     ("codex", "sdlc unbind <&- codex"),
     ("codex", "sdlc 2>/dev/null unbind codex"), ("codex", "$s unbind 2>/dev/null codex"),
-    ("<harness>", "sdlc unbind {fd}>/dev/null codex"),
+    ("codex", "sdlc unbind {fd}>/dev/null codex"), ("codex", "sdlc {fd}>/dev/null unbind codex"),
     ("codex", "sdlc unbind codex --dry-run"),
     # not in the plan's list (S1 deviations): a target or a harness word that reads as `sdlc`, and a command that starts
     # right after a redirect operator (a process substitution, a here-string)
@@ -71,6 +71,8 @@ REFUSED = (  # (the answer of `_unbinds`, the command)
     # review round 1: an empty here-string or heredoc delimiter (without its quotes the next word looks like the
     # target), a `~` as the name, `unbind` and the name in one word, and `xargs` before a line continuation
     ("codex", "sdlc unbind <<<\"\" codex"), ("codex", "sdlc unbind <<'' codex"), ("codex", "sdlc unbind <<<x codex"),
+    ("codex", "sdlc <<<unbind unbind codex"), ("codex", "sdlc <<unbind unbind codex\nunbind"),
+    ("codex", "bash -c \"sdlc unbind <<<\\\"\\\" codex\""), ("codex", "sdlc unbi\\\nnd <<-'' codex"),
     ("codex", "sdlc <<<\"\" unbind codex"), ("codex", "$s unbind <<<\"\" codex"),
     ("<harness>", "OLDPWD=codex; sdlc unbind ~-"), ("<harness>", "HOME=codex; sdlc unbind ~"),
     ("<harness>", "$s unbind${IFS}codex"), ("<harness>", "$(which sdlc) unbind$IFS$h"),
@@ -84,7 +86,7 @@ MENTIONS = (  # false positives, by the contract: refused, and named in the rule
     ("codex", "grep -n \"sdlc unbind\" codex.md"), ("codex", "sdlc unbind\ncodex exec hi"),
     ("codex", "git commit -m \"sdlc unbind <harness>: codex is refused\""),
     ("codex", "git commit -m \"[0054] unbind codex is refused\""), ("codex", "git commit -m \"x\n\n* unbind codex\""),
-    ("codex", "echo $x unbind codex"),
+    ("codex", "echo $x unbind codex"), ("<harness>", "grep -rl unbind docs | xargs \\\n grep -n sdlc"),
 )  # fmt: skip
 EARLIER = (  # (the `ENGINE_RES` index that already refuses it, the command)
     (3, "sdlc $x codex"), (5, "alias u='sdlc unbind'; u codex"), (6, "echo codex | xargs sdlc unbind"),
@@ -104,7 +106,7 @@ ALLOWED = (
     "tmux unbind $key", "$TMUX_BIN unbind $key", "$x unbind-key codex", "sdlc status && echo unbind codex",
     # review round 1: a number is skipped only as a redirect's descriptor
     "git commit -m \"sdlc 0054 unbind codex\"", "grep -n \"sdlc unbind\" ~/notes.md",
-    "$TMUX_BIN unbind$x", "git commit -m \"docs: `sdlc unbind`, reworded\"",
+    "grep -c \"sdlc unbind\" <<<\"$out\"", "$TMUX_BIN unbind$x", "git commit -m \"docs: `sdlc unbind`, reworded\"",
 )  # fmt: skip
 GAPS = (  # "Left open by 0054": they pass; a later change that closes one moves it to REFUSED
     "sdlc {unbind,} codex", "sdlc unbin? codex", "sdlc ?nbind codex", "parallel sdlc unbind ::: codex",
@@ -113,7 +115,7 @@ GAPS = (  # "Left open by 0054": they pass; a later change that closes one moves
     "$(f \"$(g)\" y) unbind codex", "sdlc unbind < <(echo x) codex", "sh ./script-that-unbinds.sh",
     "sdlc unbind >\"a b\" codex", "$'\\x73dlc' $'\\x75nbind' codex", "$s $'\\x75nbind' codex",
     "python3 -c \"import subprocess as s; s.run(['sdlc', 'unbind', 'codex'])\"",
-    "sdlc unbind 2>'a;b' codex", "$'sdlc' $'unbind' codex", "echo a\\\\\nsdlc unb\\\nind codex",
+    "$s unbind`printf ' codex'`", "sdlc unbind 2>'a;b' codex", "$'sdlc' $'unbind' codex", "echo a\\\\\nsdlc unb\\\nind codex",
     # the name apart from the command
     "c='sdlc unbind'; $c codex", "$(echo sdlc unbind) codex", "s=(sdlc unbind); \"${s[@]}\" codex",
     "printf 'sdlc unbind %s\\n' codex | sh", "{ printf 'sdlc unbind '; echo codex; } | sh",

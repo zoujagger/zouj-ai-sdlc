@@ -28,6 +28,7 @@
   "DEVICE_RE",
   "DIR_CMD_RE",
   "DIR_ELSEWHERE_RE",
+  "EMPTY_HERE_RE",
   "EMPTY_TREE",
   "ENGINE_EVENTS",
   "ENGINE_EVENT_RE",
@@ -145,6 +146,7 @@
   "TAR_REWRITE_RE",
   "TEXT_RUNNERS",
   "TRAILER_RE",
+  "UNBIND_FD_RE",
   "UNBIND_NAMED_RE",
   "UNBIND_OPAQUE_RE",
   "UNBIND_SDLC_RE",
@@ -3654,8 +3656,9 @@
    "names": [
     "_unbind_scan"
    ],
-   "sha256": "9a571ffee39ab064d3d7987746e5099910bc06153f9dc892a61549e67588549b",
+   "sha256": "d5a4b260d70d775de0bb619a539ad738f13a168e8a0e6f6717afb46f10342c76",
    "uses": [
+    "UNBIND_FD_RE",
     "UNBIND_SDLC_RE",
     "UNBIND_WORD_RE",
     "UNREADABLE_WORD_RE",
@@ -3667,8 +3670,9 @@
    "names": [
     "_unbinds"
    ],
-   "sha256": "0188df69fb59acbd3c064a7b4024add682ceb1b85fbe966efd5817c11d5915a2",
+   "sha256": "cb9a28d9cd39421b120ef8abcbc1c1ec54d46a29a2e41aab107f4d2b0ae9ce13",
    "uses": [
+    "EMPTY_HERE_RE",
     "INNER_SUBST_RE",
     "_unbind_scan",
     "re"
@@ -3682,6 +3686,24 @@
    "uses": [
     "GUARDED_HARNESSES",
     "_block"
+   ]
+  },
+  {
+   "names": [
+    "UNBIND_FD_RE"
+   ],
+   "sha256": "065fb2cfde3a61b5dbd0eb0ba4e0f6aa8a502b6f2bb3343a1986e1dfd5e407b4",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "EMPTY_HERE_RE"
+   ],
+   "sha256": "a45065348a6c22405ecc633b1eb9662077c358eefd40ddd7f0e2055ef91ecb3a",
+   "uses": [
+    "re"
    ]
   }
  ]

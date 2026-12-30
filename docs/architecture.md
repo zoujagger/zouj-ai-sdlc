@@ -1179,7 +1179,8 @@ below hold every form, example and residual.
     Claude Code and OpenCode, `unbind` itself refuses while the agent's marker is set, in a repo with `.aiops/`; under
     Codex nothing does. Later sessions there then run no guard; CI's approval audit doesn't depend on them.
   - A session no hook watches: Codex and OpenCode run the guards only in a repo that `bind` wrote their hooks into, so
-    one started elsewhere can `cd` into a bound repo and unbind it. Gemini CLI has no hooks at all.
+    one started elsewhere can `cd` into a bound repo and unbind it: under Codex nothing stops it, under OpenCode only
+    `unbind`'s own marker check does. The engine binds no hooks for Gemini CLI.
   - Forms the text check doesn't read:
     - a subcommand behind a glob or a brace: `sdlc ?nbind codex`, `sdlc {unbind,} codex`;
     - a command word and a subcommand that are both unreadable: `$s $x codex`, `$s ${x:-unbind} codex`, or both in
@@ -1190,7 +1191,8 @@ below hold every form, example and residual.
     - a redirect after an unreadable command word (`$s 2>/dev/null unbind codex`), or one whose target holds a space or
       an operator (`sdlc unbind >"a b" codex`, `sdlc unbind 2>'a;b' codex`, `sdlc unbind < <(echo x) codex`);
     - the command in one word (`{sdlc,unbind,codex}`, `sdlc${IFS}unbind${IFS}codex`), a space inside `${…}`
-      (`${s:-sdlc } unbind codex`), and an escaped backslash at a line's end before a word split by a continuation;
+      (`${s:-sdlc } unbind codex`), a backquote right after an unreadable command's `unbind`, and an
+      escaped backslash at a line's end before a word split by a continuation;
     - `sdlc` under another name: `hash -p <path> x; x unbind codex`, a link or a copy, or `SDLC` on a disk that ignores
       case;
     - a substitution with another one and more text inside it: `$(f "$(g)" y) unbind codex`.

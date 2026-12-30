@@ -361,6 +361,8 @@ from .human_only import (
     UNBIND_SDLC_RE,
     UNBIND_OPAQUE_RE,
     UNREADABLE_WORD_RE,
+    UNBIND_FD_RE,
+    EMPTY_HERE_RE,
     INNER_SUBST_RE,
     _unbind_name,
     _unbind_scan,

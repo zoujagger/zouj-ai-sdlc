@@ -474,6 +474,9 @@ UNBIND_SDLC_RE = re.compile(r"(?<![\w.-])sdlc[)`}]*$")  # `sdlc`, a path to it, 
 # from here on, a word can expand to anything (`~`, `~-`: to a value the command can set)
 UNBIND_OPAQUE_RE = re.compile(r"[$`{\[]|[@!+?*]?\(|^~[^/]*$")
 UNREADABLE_WORD_RE = re.compile(r"[$`*?\[{]")
+UNBIND_FD_RE = re.compile(r"\d+|\{\w+\}")  # a descriptor, when a redirect follows at once
+# `<<<"" codex`: without its quotes the next word would be read as the target
+EMPTY_HERE_RE = re.compile(r"""(<<[<-]?[ \t]*)(?:\\*"\\*"|'')""")
 INNER_SUBST_RE = re.compile(r"\$\([^()]*\)|`[^`]*`")
 
 
@@ -497,51 +500,52 @@ def _unbind_scan(text, named):
     word = ""  # the command word, `unbind` may be next: "sdlc", or "dynamic" for one the guard can't read
     unbind = ""  # the command word of the `unbind` just read, the harness is next
     target = False  # the next word is a redirect's target
-    here = False  # of a heredoc or a here-string: `<<<"" codex` reads as `<<< codex`, so that word is judged as well
     for m in UNBIND_WORD_RE.finditer(text):
         w = m.group()
         if w == "\n":  # after `sdlc` a newline is a space, as in ENGINE_RES; after `$x` it ends the match
             word = "" if word == "dynamic" else word
             continue
         if w[0] in ";&|<>":
-            target, here = "<" in w or ">" in w, w.endswith("<<")
+            target = "<" in w or ">" in w
             if not re.match(r"&?[<>]", w):
                 word = unbind = ""
             elif word == "dynamic":
                 word = ""
             continue
         kind = "sdlc" if UNBIND_SDLC_RE.search(w) else "dynamic" if UNREADABLE_WORD_RE.search(w) else ""
-        if not target and w.isdigit() and text[m.end() : m.end() + 1] in ("<", ">"):  # a descriptor number
+        if target:  # skipped, but `<(sdlc …)`, `<($s …)` and `<<<'sdlc …'` also start a command here
+            word, target = word or kind, False
             continue
-        if unbind and (here or not target):
+        if text[m.end() : m.end() + 1] in ("<", ">") and UNBIND_FD_RE.fullmatch(w):
+            continue
+        if unbind:
             found = _unbind_name(w)
             if found and (unbind == "sdlc" or found != "<harness>" or named):
                 return found
-        if w == "unbind" and word and (here or not target):
+            unbind = ""
+        if w == "unbind" and word:
             word, unbind = "", word
-        elif target:  # skipped, but `<(sdlc …)`, `<($s …)` and `<<<'sdlc …'` also start a command here
-            word = word or kind
         elif named and word and re.match(r"unbind\$[\w{(]", w):  # `unbind${IFS}codex`
             return "<harness>"
-        else:
-            unbind = ""
-            if kind == "sdlc" or not word or not w.startswith("-"):
-                word = kind
-        target = here = False
+        elif kind == "sdlc" or not word or not w.startswith("-"):
+            word = kind
     return ""
 
 
 def _unbinds(cmd, plain):
     """`codex`, `opencode` or `<harness>` (it can't be read) when the command unbinds a guarded harness, else "" (0054
     contract 1). `plain` is `cmd` without quotes and backslashes, so nested `bash -c '…'` text shows, and so does a
-    mention in a message or a search. Linear: at most four readings, each one pass."""
+    mention in a message or a search. Linear: at most six readings, each one pass."""
     if "unbind" not in plain and "\\\n" not in cmd:
         return ""
     texts = [plain]
+    filled = EMPTY_HERE_RE.sub(r"\1_", cmd)
+    if filled != cmd:
+        texts.append(re.sub(r"[\\'\"]", "", filled))
     if "\\\n" in cmd:  # joined too, never instead: `echo a\\⏎sdlc …` joins nothing in the shell
-        texts.append(re.sub(r"\\\n|[\\'\"]", "", cmd))
-        if "unbind" in texts[1] and any(  # `xargs \⏎ sdlc`: ENGINE_RES[6] reads one line of `plain`
-            re.search(r"\bsdlc\b", part.partition("xargs")[2]) for part in re.split(r"[;&|\n]", texts[1])
+        texts.append(re.sub(r"\\\n|[\\'\"]", "", filled))
+        if "unbind" in texts[-1] and any(  # `xargs \⏎ sdlc`: ENGINE_RES[6] reads one line of `plain`
+            re.search(r"\bsdlc\b", part.partition("xargs")[2]) for part in re.split(r"[;&|\n]", texts[-1])
         ):
             return "<harness>"
     for text in texts:
