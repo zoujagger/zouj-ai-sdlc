@@ -369,7 +369,7 @@ HOSTILE = (  # repeated up to the 65,536-byte cap, after `unbind sdlc unbind `
   - Green: `test_docs.py`, `test_cli.py`, `test_canonical.py`, `test_projections.py`
   - Covers: AC-4
 
-- [ ] **S6**: Verify the whole
+- [x] **S6**: Verify the whole
   - Files: none, or `tests/test_human_only_0054.py` (modify) for a case the run turns up
   - Check: `make check`. On this machine 18 failures in `test_packaging.PackageBuild` and
     `test_smoke_install.SmokeScript` are the baseline and pass in CI; any other failure, or a different count, stops the
