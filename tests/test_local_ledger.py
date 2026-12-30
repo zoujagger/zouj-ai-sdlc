@@ -219,9 +219,9 @@ class Gitignore(Case):
                 self.assertEqual(gi.read_bytes(), text)
                 self.assertTrue(text.startswith(original or b""))
                 added = text[len(original or b""):].decode().strip("\n").split("\n")
-                self.assertEqual(len(added), 3)
+                self.assertEqual(len(added), 4)
                 self.assertTrue(added[0].startswith("# zouj-ai-sdlc"))
-                self.assertEqual(added[1:], ["/" + LAUNCHER, "/" + HOOKS])
+                self.assertEqual(added[1:], ["/" + LAUNCHER, "/" + HOOKS, "/" + lifecycle.LOCAL_LEDGER])
                 lifecycle.ensure_ignored(self.root, "opencode")
                 self.assertTrue(lifecycle.drop_ignored(self.root, "opencode"))
                 self.assertEqual(gi.read_bytes(), text)
@@ -229,6 +229,13 @@ class Gitignore(Case):
                 left = gi.read_bytes() if gi.exists() else b""
                 self.assertEqual(left.rstrip(b"\n"), (original or b"").rstrip(b"\n"))
                 self.assertFalse(lifecycle.drop_ignored(self.root, "codex"))
+
+    def test_the_ledger_is_covered_by_inits_line(self):
+        for line in (".aiops/state/", "/.aiops/state/", "/" + lifecycle.LOCAL_LEDGER):
+            (self.root / ".gitignore").write_text(line + "\n")
+            lifecycle.ensure_ignored(self.root, "codex")
+            text = (self.root / ".gitignore").read_text()
+            self.assertEqual(text.count(lifecycle.LOCAL_LEDGER), line.count(lifecycle.LOCAL_LEDGER), text)
 
     def test_a_missing_line_is_added(self):
         gi = self.root / ".gitignore"

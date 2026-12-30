@@ -110,12 +110,32 @@ class Bind(Case):
         changed = self.git("status", "--porcelain", "-uall")
         self.assertIn(".gitignore", changed)
         self.assertIn("AGENTS.md", changed)
-        for path in lifecycle.LOCAL_PATHS:
+        for path in (*lifecycle.LOCAL_PATHS, lifecycle.LOCAL_LEDGER):  # the ledger too (review round 5)
             self.assertNotIn(path, changed)
         with self.running(e, "static"):
             before = self.snapshot()
             self.assertNotIn("Engines record", self.ok("bind", "codex"))
             self.assertEqual(self.snapshot(), before)
+
+    def test_a_full_record_writes_nothing(self):
+        """Review round 5: refused before the files, with the way out."""
+        self.record.parent.mkdir(parents=True)
+        for i in range(256):
+            (self.temp_home / f"e{i}").mkdir()
+        self.record.write_text("\n".join([engine_roots.HEADER, *(f"{self.temp_home}/e{i}" for i in range(256))]) + "\n")
+        with self.running(self.engine("one"), "static"):
+            self.refused("bind", "codex", parts=("256 entries", "remove unused lines from"))
+
+    def test_an_engine_no_launcher_can_name(self):
+        """Review round 5: contract 5's refusal, and unbind renders nothing, so it goes on."""
+        with self.running(self.engine("one"), "static"):
+            self.ok("bind", "codex")
+        odd = engine_record.Engine("/usr/bin/python3", str(self.temp_home / "o'dd" / "lib"), "1.2.3")
+        with self.running(odd, "static"):
+            self.ok("unbind", "codex")
+        with mock.patch.object(engine_record, "running", lambda: odd):
+            self.placed = contextlib.nullcontext  # the real location check
+            self.refused("bind", "opencode", parts=("sdlc bind opencode refused [G-FAIL-07]", "sdlc why G-FAIL-07"))
 
     def test_dry_run_writes_nothing(self):
         with self.running(self.engine("one"), "static"):

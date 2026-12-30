@@ -2147,8 +2147,11 @@ def run_bind(root, harness, dry_run, out, err):
     from . import approvals, engine_record, lifecycle
 
     root, home, agent = Path(root), os.environ.get("HOME", ""), approvals.running_under_agent()
+    local, ledger = harness in lifecycle.LOCAL_FILES, (root / ".aiops").is_dir()
+    if local and ledger:  # before the files are rendered, which an engine no launcher can name would refuse
+        engine, recorded = engine_record.check(f"bind {harness}", root, home, {"--dry-run": dry_run})
     specs = desired(harness)
-    if not (root / ".aiops").is_dir():
+    if not ledger:
         # 0039 R-12: codex's hook items wait for the ledger, as its files do (guidance only)
         other = [s.path for s in specs if s.kind not in ("md-region", "file", "json-items")]
         if other:
@@ -2157,9 +2160,6 @@ def run_bind(root, harness, dry_run, out, err):
         # 0037 plan: the skill and agent files need the ledger, so without .aiops/ bind stays guidance only, as 0033;
         # the caller prints no_ledger_hint() once that guidance bind succeeded (review round 1, L-5)
         return None
-    local = harness in lifecycle.LOCAL_FILES
-    if local:
-        engine, recorded = engine_record.check(f"bind {harness}", root, home, {"--dry-run": dry_run})
     led = Ledger(root)
     before = led.text()
     adopted = adopt_regions(root, led.ledger)
@@ -2231,10 +2231,10 @@ def run_bind(root, harness, dry_run, out, err):
 def run_unbind(root, harness, out, err):
     """`sdlc unbind <harness>` with the ledger: exit code, or None without .aiops/ (0033's behavior). codex and
     opencode also give back their .gitignore lines and prune the engines record (0053 S16)."""
-    from . import approvals, engine_record, lifecycle
+    from . import approvals, bindings, engine_record, lifecycle
 
     root = Path(root)
-    desired(harness)  # an unknown harness is refused
+    bindings._profile_section(harness)  # an unknown harness is refused
     if not (root / ".aiops").is_dir():
         return None
     led = Ledger(root)

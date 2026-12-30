@@ -97,6 +97,13 @@ class Writer(RecordCase):
         self.refused("G-FAIL-05", "64 KiB", *fix, add=self.engine())
         self.assertEqual(self.record.read_bytes(), before)
 
+    def test_report_gives_the_records_own_way_out(self):
+        """0053 review round 5: `sdlc repair` can't free a full record whose engines all exist."""
+        self.put(*(f"/opt/e{i}/lib" for i in range(256)))
+        said = []
+        self.assertEqual(engine_record.report_update(self.home, said.append, said.append, "done", add=self.engine()), 1)
+        self.assertIn("remove unused lines from", said[-1])
+
     def test_unreadable_refused(self):
         e = self.engine()
         target = self.temp_home / "elsewhere"

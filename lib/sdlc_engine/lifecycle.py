@@ -170,6 +170,9 @@ def _save_local(root, entries):
     atomic_write(path, data.encode("utf-8"))
 
 
+STATE_IGNORES = {a + ".aiops/state" + b for a in ("", "/") for b in ("", "/")}  # .gitignore lines that cover the ledger
+
+
 def _ignore_block(harness):
     return [f"# zouj-ai-sdlc: this machine's {harness} binding (sdlc bind {harness})", *("/" + p for p in LOCAL_FILES[harness])]
 
@@ -188,6 +191,8 @@ def ignored_text(root, harnesses):
     for harness in harnesses:
         have = {ln.strip() for ln in new.decode("utf-8", errors="replace").splitlines()}
         comment, *lines = _ignore_block(harness)
+        if not have & STATE_IGNORES:  # `sdlc init` writes .aiops/state/; an uninstall may have taken it out
+            lines.append("/" + LOCAL_LEDGER)
         missing = [ln for ln in lines if ln not in have]
         if missing:
             new += b"\n" if new and not new.endswith(b"\n") else b""
@@ -209,6 +214,9 @@ def drop_ignored(root, harness):
         return False
     old = _read_gitignore(root)
     ours = {ln.encode() for ln in _ignore_block(harness)}
+    others = {("/" + p).encode() for h, files in LOCAL_FILES.items() if h != harness for p in files}
+    if not others & {ln.strip() for ln in old.splitlines()}:  # the last harness: its ledger names no file now
+        ours.add(("/" + LOCAL_LEDGER).encode())
     new = b"".join(ln for ln in old.splitlines(keepends=True) if ln.rstrip(b"\r\n") not in ours)
     if new == old:
         return False

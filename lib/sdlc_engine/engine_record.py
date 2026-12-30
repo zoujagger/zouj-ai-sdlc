@@ -324,6 +324,14 @@ def check(command, root, home, opts, args=None):
         approvals.running_under_agent() or not confirm_record(engine, home, opts, place=place)
     ):
         raise Refused(placement_refusal(engine, home, *args, place=place))
+    if engine.lib not in recorded and not approvals.running_under_agent():  # room for it, before any file is written
+        try:
+            lines = _read(home)[0]
+            if not command.startswith("bind"):  # repair and upgrade drop the engines that are gone
+                lines = [line for line in lines if engine_roots.is_note(line) or not _gone(line)]
+            _encoded(home, [engine_roots.HEADER, *lines, engine.lib])
+        except RecordRefused as e:
+            raise Refused(record_refusal(command, e)) from None
     return engine, engine.lib in recorded
 
 
@@ -333,10 +341,11 @@ def report_update(home, say, warn, written, **change):
         for line in change_lines(update(home, **change), home):
             say(line)
     except (RecordRefused, OSError) as e:
-        reason = e.reason if isinstance(e, RecordRefused) else f"{e}."
+        refused = isinstance(e, RecordRefused)
         warn(
-            f"{written}, but the engines record wasn't updated [G-FAIL-05]: {reason}\n"
-            f"Procedure: run {engine_command('repair')} in your own terminal: sdlc repair updates the record."
+            f"{written}, but the engines record wasn't updated [G-FAIL-05]: {e.reason if refused else f'{e}.'}\n"
+            f"Procedure: {e.procedure + ' Then ' if refused else ''}run {engine_command('repair')} in your own "
+            "terminal: sdlc repair updates the record."
         )
         return 1
     return 0
@@ -476,10 +485,8 @@ def _locked(directory, home):
         os.close(fd)  # releases the lock
 
 
-def _write(home, lines):
-    """Replace the record with `lines` (the header first), after reading them back with the reader's parser."""
-    from .projections import atomic_write
-
+def _encoded(home, lines):
+    """The record's bytes for `lines` (the header first), read back with the reader's parser."""
     data = ("\n".join(lines) + "\n").encode("utf-8")
     try:
         engine_roots.parse_record(data, home)
@@ -489,7 +496,15 @@ def _write(home, lines):
             f"remove unused lines from {RECORD} in an editor, or run `sdlc repair` in your own terminal to drop the "
             "ones whose directory is gone.",
         ) from None
-    atomic_write(engine_roots.record_path(home), data, mode=0o600, prefix=".engines-", fsync_dir=True)
+    return data
+
+
+def _write(home, lines):
+    """Replace the record with `lines` (the header first)."""
+    from .projections import atomic_write
+
+    data = _encoded(home, lines)
+    atomic_write(engine_roots.record_path(home), data,mode=0o600, prefix=".engines-", fsync_dir=True)
 
 
 def _read(home):
