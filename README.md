@@ -223,7 +223,8 @@ In a repo with `.aiops/`, `bind codex` also installs the guards for Codex:
 - **Yours to change.** Both files are human-owned (`defaults/protected-paths`), and so is `.codex/config.toml`, where
   `[features] hooks = false` would turn every hook off (bind never writes it): run by the agent, `bind codex` writes
   everything else and prints your terminal command for the two files. The agent's `sdlc unbind codex` and
-  `sdlc unbind opencode` are refused under every harness, in every repo (`G-GATE-07`): run them in your own terminal.
+  `sdlc unbind opencode` are refused under Claude Code, Codex and OpenCode, wherever their hooks run (`G-GATE-07`):
+  run them in your own terminal.
   A script the agent writes can still run them, and under Codex nothing stops it.
 - **More limits.** Commands fed to a running shell with `write_stdin` reach no hook, and neither does any tool outside
   the matcher (Codex's own read tools, if a build has them). The adapter is tested with documentation fixtures from

@@ -452,7 +452,8 @@ class Docs0054(unittest.TestCase):
         self.holds(
             entry, "A script the agent writes", "interpreter", "`write_stdin`",
             "`sdlc ?nbind codex`", "`parallel sdlc unbind ::: codex`", "`$s 2>/dev/null unbind codex`",
-            "`$s $x codex`", "`$s unbind $h`", "ANSI-C", "`sdlc unbind >\"a b\" codex`", "`sdlc -C /x unbind codex`",
+            "`$s $x codex`", "`$s unbind $h`", "`$'sdlc' $'unbind' codex`", "`sdlc unbind >\"a b\" codex`", "`sdlc -C /x unbind codex`",
+            "`c='sdlc unbind'; $c codex`", "`{sdlc,unbind,codex}`", "Gemini CLI", "`cd`",  # review round 1
             "commit message", "`[0054] unbind codex`",  # the false positives
             "`unbind claude`", "F5",
             "`<engine>/bin/sdlc`", "`pip install --target ~/x/lib`", "plain `sdlc unbind codex`", "0.7.4",
@@ -462,7 +463,7 @@ class Docs0054(unittest.TestCase):
     def test_readme(self):
         text = (ROOT / "README.md").read_text()
         codex, opencode = (" ".join(b.split("\n- **", 1)[0].split()) for b in text.split("- **Yours to change.**")[1:])
-        self.holds(codex, *self.BOTH, "under every harness", "A script the agent writes can still run them")
+        self.holds(codex, *self.BOTH, "Claude Code, Codex and OpenCode", "wherever their hooks run", "A script the agent writes can still run them")
         self.holds(opencode, "`sdlc unbind opencode`", "refused")
 
     def test_changelog(self):

@@ -471,7 +471,8 @@ GUARDED_HARNESSES = {"codex": "Codex", "opencode": "OpenCode"}
 UNBIND_WORD_RE = re.compile(r"\n|[;&|<>]+|[^\s;&|<>]+")
 UNBIND_NAMED_RE = re.compile(r"(codex|opencode)\b")
 UNBIND_SDLC_RE = re.compile(r"(?<![\w.-])sdlc[)`}]*$")  # `sdlc`, a path to it, `$(which sdlc)`
-UNBIND_OPAQUE_RE = re.compile(r"[$`{\[]|[@!+?*]?\(")  # from here on, a word can expand to anything
+# from here on, a word can expand to anything (`~`, `~-`: to a value the command can set)
+UNBIND_OPAQUE_RE = re.compile(r"[$`{\[]|[@!+?*]?\(|^~[^/]*$")
 UNREADABLE_WORD_RE = re.compile(r"[$`*?\[{]")
 INNER_SUBST_RE = re.compile(r"\$\([^()]*\)|`[^`]*`")
 
@@ -490,37 +491,43 @@ def _unbind_name(word):
 
 
 def _unbind_scan(text, named):
-    """One forward pass over the words of `text` (0054 contract 1, steps 3 to 5). `named`: the command names `sdlc` or a
-    guarded harness somewhere, which an unreadable command word with an unreadable harness needs."""
+    """One forward pass over the words of `text` (0054 contract 1, steps 3 to 5, and review round 1). `named`: the
+    command names `sdlc` or a guarded harness somewhere, which an unreadable command word with an unreadable harness
+    needs."""
     word = ""  # the command word, `unbind` may be next: "sdlc", or "dynamic" for one the guard can't read
     unbind = ""  # the command word of the `unbind` just read, the harness is next
     target = False  # the next word is a redirect's target
-    for w in UNBIND_WORD_RE.findall(text):
+    here = False  # of a heredoc or a here-string: `<<<"" codex` reads as `<<< codex`, so that word is judged as well
+    for m in UNBIND_WORD_RE.finditer(text):
+        w = m.group()
         if w == "\n":  # after `sdlc` a newline is a space, as in ENGINE_RES; after `$x` it ends the match
             word = "" if word == "dynamic" else word
             continue
         if w[0] in ";&|<>":
-            target = "<" in w or ">" in w
+            target, here = "<" in w or ">" in w, w.endswith("<<")
             if not re.match(r"&?[<>]", w):
                 word = unbind = ""
             elif word == "dynamic":
                 word = ""
             continue
         kind = "sdlc" if UNBIND_SDLC_RE.search(w) else "dynamic" if UNREADABLE_WORD_RE.search(w) else ""
-        if target:  # skipped, but `<(sdlc …)`, `<($s …)` and `<<<'sdlc …'` also start a command here
-            word, target = word or kind, False
+        if not target and w.isdigit() and text[m.end() : m.end() + 1] in ("<", ">"):  # a descriptor number
             continue
-        if unbind and w.isdigit():  # a descriptor number
-            continue
-        if unbind:
+        if unbind and (here or not target):
             found = _unbind_name(w)
             if found and (unbind == "sdlc" or found != "<harness>" or named):
                 return found
-            unbind = ""
-        if w == "unbind" and word:
+        if w == "unbind" and word and (here or not target):
             word, unbind = "", word
-        elif kind == "sdlc" or not word or not (w.startswith("-") or w.isdigit()):
-            word = kind
+        elif target:  # skipped, but `<(sdlc …)`, `<($s …)` and `<<<'sdlc …'` also start a command here
+            word = word or kind
+        elif named and word and re.match(r"unbind\$[\w{(]", w):  # `unbind${IFS}codex`
+            return "<harness>"
+        else:
+            unbind = ""
+            if kind == "sdlc" or not word or not w.startswith("-"):
+                word = kind
+        target = here = False
     return ""
 
 
@@ -533,6 +540,10 @@ def _unbinds(cmd, plain):
     texts = [plain]
     if "\\\n" in cmd:  # joined too, never instead: `echo a\\⏎sdlc …` joins nothing in the shell
         texts.append(re.sub(r"\\\n|[\\'\"]", "", cmd))
+        if "unbind" in texts[1] and any(  # `xargs \⏎ sdlc`: ENGINE_RES[6] reads one line of `plain`
+            re.search(r"\bsdlc\b", part.partition("xargs")[2]) for part in re.split(r"[;&|\n]", texts[1])
+        ):
+            return "<harness>"
     for text in texts:
         named = re.search(r"sdlc|codex|opencode", text)  # before a substitution's own words are dropped
         for reading in dict.fromkeys((text, INNER_SUBST_RE.sub("$", text))):
