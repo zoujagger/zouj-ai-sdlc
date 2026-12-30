@@ -222,7 +222,9 @@ In a repo with `.aiops/`, `bind codex` also installs the guards for Codex:
   the hard guarantee.
 - **Yours to change.** Both files are human-owned (`defaults/protected-paths`), and so is `.codex/config.toml`, where
   `[features] hooks = false` would turn every hook off (bind never writes it): run by the agent, `bind codex` writes
-  everything else and prints your terminal command for the two files, and its `unbind codex` is refused.
+  everything else and prints your terminal command for the two files. The agent's `sdlc unbind codex` and
+  `sdlc unbind opencode` are refused under every harness, in every repo (`G-GATE-07`): run them in your own terminal.
+  A script the agent writes can still run them, and under Codex nothing stops it.
 - **More limits.** Commands fed to a running shell with `write_stdin` reach no hook, and neither does any tool outside
   the matcher (Codex's own read tools, if a build has them). The adapter is tested with documentation fixtures from
   Codex's hooks page; no live Codex CLI runs in CI. CI's approval audit, and under `team` the role member's review, are
@@ -287,8 +289,8 @@ API (the source at that tag is what the adapter was checked against):
   linking one there is refused too. That list applies to shell writes in every session, Claude Code's included, anywhere
   outside an initialized repo: in a repo without `.aiops/`, a shell write to any of its own `opencode.json` files or
   into its own `.opencode/` is refused as well (an Edit or Write there passes). Run by the agent, `bind opencode` writes
-  the skills and prints your terminal command for the rest. Bind never writes `opencode.json`, your own plugins or your
-  own agents.
+  the skills and prints your terminal command for the rest, and its `sdlc unbind opencode` is refused, as for Codex.
+  Bind never writes `opencode.json`, your own plugins or your own agents.
 - **More limits.** A plugin you add that loads before ours, OpenCode config under a `$XDG_CONFIG_HOME` other than
   `~/.config`, or an OpenCode release after v2.6.6 that changes the plugin API, is outside what the engine checks.
   `webfetch`, `websearch` and the browser's web pages are not guarded, and neither are commands you run in your own

@@ -348,7 +348,7 @@ HOSTILE = (  # repeated up to the 65,536-byte cap, after `unbind sdlc unbind `
   - Green: `test_human_only_0054.py`, `test_rules.py`, `test_engine_protection.py`, `test_plugin_tree.py`
   - Covers: AC-4
 
-- [ ] **S5**: Correct the documentation
+- [x] **S5**: Correct the documentation
   - Files: `tests/test_docs.py` (modify: class `Docs0054`), `docs/architecture.md`, `README.md`, `CHANGELOG.md` (modify)
   - Test first: `Docs0054`, red on every phrase:
     - `test_threat_rows`: the rows "The agent turns Codex's guards off (0039)" and "The agent turns OpenCode's guards off
@@ -428,3 +428,6 @@ run by the human in their own terminal, which the guards never see.
 | 2026-12-30 | S3 | `Message::test_printed_command_unbinds` pastes the printed command into `sh` in the bound repo, instead of giving its words to `cli.main`; `test_unreadable_name` does the same. | It proves the whole printed line, interpreter and quoting included. | S3's commit |
 | 2026-12-30 | S3 | Added `Message::test_only_the_running_engine_is_named` (a planted `bin/sdlc`, `PATH`, `ZOUJ_SDLC_LIB`, `CLAUDE_PLUGIN_ROOT` and the agent's own paths change nothing), and `Routes` now also checks the exact command through each harness. | Spec flag 3 had no test of its own. | S3's commit |
 | 2026-12-30 | S3 | Found, not changed: `engine_command` prints `<dir>/bin/sdlc` when that file exists beside the engine's directory. For an engine in a bare directory (`pip install --target ~/x/lib`, no plugin manifest beside it), the guards let the agent create `~/x/bin/sdlc`, and the message then names it. A checkout's `bin/sdlc` is protected. | `engine_command` is 0053's and serves every refusal, contract 2 asks for it, and the plan doesn't change it. Spec flag 3's mitigation doesn't hold there; for the human to decide. | S3's commit |
+| 2026-12-30 | S5 | "Left open by 0054" writes the glob form as `sdlc ?nbind codex`, not `sdlc unbin? codex`. | `test_cli.py::Docs::test_documented_commands_exist` reads `sdlc unbin` in the docs as a command that doesn't exist. The gap is the same, and both are pinned. | S5's commit |
+| 2026-12-30 | S5 | ANSI-C escapes are described as a gap only when the command word and `unbind` are both unreadable. | Spec flag 1 lists them "in `sdlc` or `unbind`"; run, `$'\x73dlc' unbind codex` and `sdlc $'\x75nbind' codex` are refused. | S5's commit |
+| 2026-12-30 | S5 | "Left open by 0054" also names a quoted redirect target with a space, `sdlc -C /x unbind codex` (passes, but `sdlc` rejects an option before its command, so nothing is unbound), the planted `bin/sdlc` of the S3 row, and the plain `sdlc` fallback on the human's `PATH`. Six forms are added to `GAPS` in `tests/test_human_only_0054.py`, which the step doesn't list. | Found after the plan; the added forms pin what the entry says. They passed before and after. | S5's commit |

@@ -96,9 +96,12 @@ ALLOWED = (
     "tmux unbind $key", "$TMUX_BIN unbind $key", "$x unbind-key codex", "sdlc status && echo unbind codex",
 )  # fmt: skip
 GAPS = (  # "Left open by 0054": they pass; a later change that closes one moves it to REFUSED
-    "sdlc {unbind,} codex", "sdlc unbin? codex", "parallel sdlc unbind ::: codex", "echo codex | xargs $s unbind",
-    "$s unbind $h", "$s 2>/dev/null unbind codex", "x=unbind; $s $x codex", "$s ${x:-unbind} codex",
+    "sdlc {unbind,} codex", "sdlc unbin? codex", "sdlc ?nbind codex", "parallel sdlc unbind ::: codex",
+    "echo codex | xargs $s unbind", "$s unbind $h", "$s 2>/dev/null unbind codex", "x=unbind; $s $x codex", "$s ${x:-unbind} codex",
     "$(f \"$(g)\" y) unbind codex", "sdlc unbind < <(echo x) codex", "sh ./script-that-unbinds.sh",
+    "sdlc unbind >\"a b\" codex", "$'\\x73dlc' $'\\x75nbind' codex", "$s $'\\x75nbind' codex",
+    "python3 -c \"import subprocess as s; s.run(['sdlc', 'unbind', 'codex'])\"",
+    "sdlc -C /x unbind codex",  # harmless: `sdlc` knows no option there, and exits 1
 )  # fmt: skip
 HOSTILE = (  # repeated up to the 65,536-byte cap, after `unbind sdlc unbind `
     "-/sdlc ", "sdlc unbind ", "unbind ", "$(", "$(a ", "` ", "*", "sdlc unbind *a", "<", "< ", "&", "1", "sdlc",
