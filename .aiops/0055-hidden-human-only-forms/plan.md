@@ -282,7 +282,7 @@ TOKENS = (  # random texts, random.Random(55), 3 to 14 tokens each
     `test_guards.py`, `test_conformance.py`, `test_core_parity.py`
   - Covers: AC-1, AC-2, AC-4
 
-- [ ] **S2**: Print a command that never names `bin/sdlc` and runs from any directory
+- [x] **S2**: Print a command that never names `bin/sdlc` and runs from any directory
   - Files: `tests/test_engine_record.py` (modify: class `Command`), `lib/sdlc_engine/engine_record.py` (modify:
     `engine_command` only), and the tests below that pin the old text
   - Test first, in `tests/test_engine_record.py::Command`:
@@ -388,3 +388,5 @@ in the docs. Until then, the human can run a wrongly refused command in their ow
 |---|---|---|---|---|
 | 2026-12-30 | S1 | None in the code: the sketch passed every list on its first run, and no expectation was edited. The one-off comparison with `main`'s `_unbinds`: 1,000,000 texts, 78,923 refused by the old code, 0 answers changed. Where the old answer was empty, 7,908 are now `HUMAN_FORM`, 507 `codex` and 94 `<harness>`. | The result S1 asks for. The count differs from the prototype's 79,292 because the random seeds do (5500 to 5509, one per part). | S1's commit |
 | 2026-12-30 | S1 | `Recogniser` takes `answers` and `test_corpus_untouched` from 0054's class instead of repeating them; `UNBIND_STAYS` and `UNBIND` also run without `.aiops/` and in no repo. | The same check on the same corpus; ADR 0004 covers every repo. | S1's commit |
+| 2026-12-30 | S2 | None in the code: the sketch as written. The existing tests that failed were those in the table and no others. `test_forms` loses its three `bin/sdlc` cases (a file beside the engine, one in a path with a space, a directory of that name); `test_nothing_beside_the_engine_counts` covers the first, and the quoting cases stay with the new text. | The line no longer depends on that file. | S2's commit |
+| 2026-12-30 | S2 | In `test_layouts_run`, each installed layout carries metadata with a version of its own (9.0.1 to 9.0.4), and the interpreters name their own site directories. | The output then shows which engine ran; the directories differ between platforms. | S2's commit |

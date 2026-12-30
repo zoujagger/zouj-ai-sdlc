@@ -278,7 +278,8 @@ class Bind(Case):
         e = self.engine("mine")
         with self.running(e, tty=False):
             r = self.refused("bind", "codex")
-            self.assertIn("/usr/bin/python3 -I -m sdlc_engine.cli bind codex, and type record", r.stderr)
+            run = f"/usr/bin/python3 -I -c '{engine_record.USER_SITE_ENTRY}' {e.lib} bind codex, and type record"
+            self.assertIn(run, r.stderr)
         with self.running(e, "static", tty=False):
             self.ok("bind", "codex")
         with self.running(e, tty=False):  # recorded now
