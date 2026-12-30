@@ -323,5 +323,9 @@
  "_unbinds": "human_only",
  "_unbind_refusal": "human_only",
  "UNBIND_FD_RE": "human_only",
- "EMPTY_HERE_RE": "human_only"
+ "EMPTY_HERE_RE": "human_only",
+ "HUMAN_FORM": "human_only",
+ "HUMAN_SUB_RE": "human_only",
+ "ARRAY_FD_RE": "human_only",
+ "EMPTY_WORD_RE": "human_only"
 }

@@ -246,8 +246,8 @@ class Decisions(Placed):
                     self.assertTrue(self.decide(cmd, cwd).startswith("BLOCKED [G-GATE-07]"))
 
 
-class Routes(Placed):
-    """S2: the agent's command through each harness's real hook entry, in a repo bound to codex and opencode."""
+class RouteCase(Placed):
+    """A repo bound to codex and opencode, and a command through each harness's real hook entry (0055 uses it too)."""
 
     GUARDED = ("codex", "opencode")
     HARNESSES = ("claude", "codex", "opencode")
@@ -303,6 +303,10 @@ class Routes(Placed):
                 f"from sdlc_engine.adapters.{harness} import main\nsys.exit(main(sys.argv[2:]))")  # fmt: skip
         argv = [sys.executable, "-I", "-c", code, str(ROOT / "lib"), {"codex": "pre-tool-use"}.get(harness, "tool")]
         return self.run_entry(argv, self.payload(harness, command, cwd, **inp), cwd)
+
+
+class Routes(RouteCase):
+    """S2: the agent's command through each harness's real hook entry, in a repo bound to codex and opencode."""
 
     def refused(self, answer, name):
         status, message = answer

@@ -241,7 +241,7 @@ TOKENS = (  # random texts, random.Random(55), 3 to 14 tokens each
 ```
 
 ## Steps
-- [ ] **S1**: Refuse the hidden forms, and the four leftover spellings of `unbind`, with 0054's recogniser
+- [x] **S1**: Refuse the hidden forms, and the four leftover spellings of `unbind`, with 0054's recogniser
   - Files: `tests/test_human_only_0055.py` (create: the lists, classes `Recogniser`, `Decisions`, `Routes`),
     `tests/test_human_only_0054.py` (modify: `Routes`'s helpers, all but its three tests and `refused`, move to a
     `RouteCase(Placed)` that `Routes` extends; no assertion changes), `lib/sdlc_engine/guards/human_only.py` (modify: the
@@ -386,3 +386,5 @@ in the docs. Until then, the human can run a wrongly refused command in their ow
 ## Deviation log
 | Date | Step | Deviation from plan | Reason | Commit |
 |---|---|---|---|---|
+| 2026-12-30 | S1 | None in the code: the sketch passed every list on its first run, and no expectation was edited. The one-off comparison with `main`'s `_unbinds`: 1,000,000 texts, 78,923 refused by the old code, 0 answers changed. Where the old answer was empty, 7,908 are now `HUMAN_FORM`, 507 `codex` and 94 `<harness>`. | The result S1 asks for. The count differs from the prototype's 79,292 because the random seeds do (5500 to 5509, one per part). | S1's commit |
+| 2026-12-30 | S1 | `Recogniser` takes `answers` and `test_corpus_untouched` from 0054's class instead of repeating them; `UNBIND_STAYS` and `UNBIND` also run without `.aiops/` and in no repo. | The same check on the same corpus; ADR 0004 covers every repo. | S1's commit |
