@@ -54,9 +54,10 @@ such as `[0054] unbind codex`.
 in a here-string, in a variable that holds the command (`c='sdlc close 1'; $c`), behind a redirect
 (`sdlc 2>/dev/null close 1`), or split by a line continuation. The guard can't tell a mention from a command, so these
 are refused as well: `sdlc close` in backquotes in a search, a commit message or a heredoc; `sdlc` in brackets before the
-word, as in `(sdlc) hook`; `sdlc`, a redirect and then the word, even on the next line; and `xargs` before a line
-continuation, with `sdlc` and one of the five in the command. A check of the text can't be complete: a form that passes
-is still human-only.
+word, as in `(sdlc) hook`; `sdlc`, a redirect and then the word, even on the next line; `sdlc` right after `=`, `:` or
+`,` and then the word, as in `git log --grep=sdlc hook`; and `xargs` before a line continuation, with `sdlc` and one of the
+five in the command. A check of the text can't be complete (a variable after a hidden `sdlc` isn't read, for example): a
+form that passes is still human-only.
 Instead: ask the human: they type `Intent|Spec|Plan Approved NNNN`, or run the command in their own terminal. To
 change engine files, copy, move or edit them only inside this project (every path inside it, no `cd`), or use the
 Edit/Write tool; run the engine as `sdlc <command>`. If a command only mentions one of the five, leave out `sdlc` and any

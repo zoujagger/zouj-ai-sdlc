@@ -385,7 +385,7 @@ def engine_command(*args, engine=None):
     names the interpreter and the engine's directory only, never a file beside it: in a directory of its own, the agent
     could have written `bin/sdlc` and any marker of a checkout (0055 contract 3)."""
     engine = engine or running()
-    own = {os.path.realpath(p) for p in site.getsitepackages()}  # exactly where `-I -m` finds the module
+    own = {os.path.realpath(p) for p in site.getsitepackages()}  # where `-I -m` looks for the module
     run = ["-m", "sdlc_engine.cli"] if os.path.realpath(engine.lib) in own else ["-c", USER_SITE_ENTRY, engine.lib]
     return " ".join(shlex.quote(a) for a in (engine.py, "-I", *run, *args))
 

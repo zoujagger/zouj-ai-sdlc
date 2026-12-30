@@ -503,7 +503,10 @@ class Docs0055(unittest.TestCase):
             "`sdlc < <(echo x) approve 0001 plan`", "`$'sdlc' $'approve' 0001 plan`", "`{sdlc,approve,0001,plan}`",
             "`sdlc${IFS}approve${IFS}0001${IFS}plan`", "`${s:-sdlc } approve 0001 plan`",
             "`$(f \"$(g)\" y) approve 0001 plan`", "`hash -p <path> x; x approve 0001 plan`", "`SDLC`",
-            "`sdlc -C /x approve 0001 plan`",
+            "`sdlc -C /x approve 0001 plan`", "`sdlc 2>/dev/null $x 0001 plan`", "`xargs 2>&1 sdlc`",
+            "`xargs -d ';' sdlc`", "`c=sdlc; c+=' approve 0001 plan'; $c`", "`bash <<<$'sdlc\\tapprove 0001 plan'`",
+            "`env -S'sdlc approve 0001 plan'`", "deprecated aliases of the `hook` command", "before the next release",
+"`git log --grep=sdlc hook`",
             "`init`", "`setup`", "`upgrade`", "`repair`", "`uninstall`",  # their hidden forms
             "commit message", "`(sdlc) hook`", "`sdlc why G-GATE-07`",  # the refused mentions
             "`approve_command`", "`human_command`", "/.claude-plugin/plugin.json`", "`make dev`", "never recorded",

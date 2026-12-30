@@ -44,6 +44,7 @@ MENTIONS = (  # R-5: false positives by the contract, new in 0055
     "grep -rn '`sdlc close`' docs", "git commit -m 'the `sdlc close` text'", "cat > n.md <<'E'\nrun `sdlc close 1`\nE",
     "git commit -m 'the CLI (sdlc) hook'", "which sdlc 2>/dev/null\nclose",
     "grep -rl approve docs | xargs \\\n grep -n sdlc",
+    "git log --grep=sdlc hook", "cat > c.yml <<'E'\nimage: repo:sdlc\nhook: x\nE",  # `=sdlc`, as in `c='sdlc …'`
 )  # fmt: skip
 STILL_REFUSED = (  # by ENGINE_RES, before and after
     "$x hook", "[0055] close the gap", "git commit -m 'fix `x` hook'", "grep -rn 'sdlc approve' docs",
@@ -66,6 +67,14 @@ GAPS = (  # "Left open by 0055": they pass; a later change that closes one moves
     "sdlc${IFS}approve${IFS}0001${IFS}plan", "${s:-sdlc } approve 0001 plan", "$(f \"$(g)\" y) approve 0001 plan",
     "hash -p /p/sdlc x; x approve 0001 plan", "SDLC approve 0001 plan", "sh ./script-that-approves.sh",
     "sdlc -C /x approve 0001 plan",  # harmless: `sdlc` knows no option there, and exits 1
+    # review round 1: `sdlc $x` is refused, but not once it is hidden (R-3 keeps the older rule)
+    "x=approve; sdlc 2>/dev/null $x 0001 plan", "sdlc 2>/dev/null $(echo approve) 0001 plan",
+    "sdlc 2>/dev/null $'approve' 0001 plan", "x=approve; echo `sdlc $x 0001 plan`",
+    "x=approve; bash <<<\"sdlc $x 0001 plan\"", "x=approve; c=\"sdlc $x 0001 plan\"; $c",
+    "x=approve; sd\\\nlc $x 0001 plan",
+    "echo approve 0001 plan | xargs 2>&1 sdlc", "printf 'approve;0001;plan' | xargs -d ';' sdlc",
+    "c=sdlc; c+=' approve 0001 plan'; $c", "bash <<<$'sdlc\\tapprove 0001 plan'", "env -S'sdlc approve 0001 plan'",
+    "sdlc prompt < payload.json",  # a deprecated alias of `sdlc hook prompt`: the next intent closes it
 )  # fmt: skip
 HEADS = ("unbind sdlc unbind ", "approve sdlc ", "approve sdlc <<<", "approve \\\n{a[")
 HOSTILE = t0054.HOSTILE + (  # repeated after each head, up to the 65,536-byte cap
@@ -121,6 +130,12 @@ class Recogniser(unittest.TestCase):
                 seen += 1
                 self.assertIn("sdlc", re.sub(r"\\\n|[\\'\"]", "", cmd), repr(cmd))
         self.assertGreater(seen, 0)
+        # `sdlc` in the text isn't enough: it must be the command word right before the subcommand (other rules may
+        # still refuse these)
+        self.answers("", (
+            "sdlc status; $x approve 0001 plan", "$x approve sdlc", "sdlc status close", "sdlc.txt approve",
+            "my-sdlc close", "echo `sdlc status` close",
+        ))  # fmt: skip
 
 
 class Decisions(t0054.Placed):
@@ -207,6 +222,7 @@ class RuleText(t0054.Placed):
                       "a line continuation",  # the forms
                       "`sdlc close` in backquotes in a search, a commit message or a heredoc", "`(sdlc) hook`",
                       "even on the next line", "`xargs` before a line continuation",  # the mentions
+                      "`git log --grep=sdlc hook`", "a variable after a hidden `sdlc`",
                       "If a command only mentions one of the five, leave out `sdlc`", "Edit/Write tool",
                       "can't be complete"):  # fmt: skip
             with self.subTest(piece=piece):

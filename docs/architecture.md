@@ -538,7 +538,7 @@ below hold every form, example and residual.
 | Left open by 0052 | engine roots, engines record, G-GATE-07 | Project-code venvs, interpreter writes to the record, fixed record path, narrowed prefixes, the narrowing's lexical paths, two kept false positives |
 | Left open by 0053 | launchers, `bind`/`repair`, engines record | A terminal the agent answers under Codex, package managers, clones before `sdlc repair`, `make dev`, the `/tmp` marker, G-ENV-06's false positives |
 | Left open by 0054 | G-GATE-07, `unbind` | A script or a hidden form that runs `unbind`, which nothing stops under Codex; refused mentions; `unbind claude` until F5 |
-| Left open by 0055 | G-GATE-07, printed commands | A script, or a hidden form the text check doesn't read, that runs `approve`, which nothing stops under Codex; hidden forms of `uninstall`; refused mentions; three places that still print a `bin/sdlc` the agent may have written |
+| Left open by 0055 | G-GATE-07, printed commands | The deprecated alias `prompt` of `sdlc hook prompt`, which isn't refused (closed before the next release); a script, or a hidden form the text check doesn't read, that runs `approve`, which nothing stops under Codex; hidden forms of `uninstall`; refused mentions; three places that still print a `bin/sdlc` the agent may have written |
 
 <details>
 <summary>Detailed gap notes (by intent)</summary>
@@ -1222,14 +1222,24 @@ below hold every form, example and residual.
     Under Claude Code and OpenCode, `approve`, `close` and `unlock` themselves refuse while the agent's marker is set
     (`hook` doesn't, as real hooks run it); under Codex nothing does, so under `solo` the agent can open its own gate.
     Under `team`, the review is the control.
+  - **The deprecated aliases of the `hook` command aren't refused** (found in review round 1). `cli.main` takes each hook
+    event as a command of its own, so `sdlc` with `prompt` alone does what `sdlc hook prompt` does. The prompt event checks
+    no marker: a made-up approval phrase piped into it opens a gate under `solo`, whatever the harness. To be closed by the
+    next intent, before the next release.
   - Forms the text check doesn't read:
+    - a variable or a substitution as the subcommand, once `sdlc` is hidden: `x=approve; sdlc 2>/dev/null $x 0001 plan`
+      (`sdlc 2>/dev/null $x 0001 plan` alone passes too), and the same in backquotes, a here-string or a variable, or
+      after a line continuation. Plain `sdlc $x` is refused. For the same next intent;
     - a subcommand behind a glob or a brace (`sdlc ?pprove 0001 plan`, `sdlc {approve,} 0001 plan`), or `sdlc ~` once
       `HOME` holds the subcommand;
     - a command word the guard can't read, with a subcommand that is split or can't be read either: `$s appr\⏎ove 0001 plan`,
       `$s $x 0001 plan`, `$'sdlc' $'approve' 0001 plan`. After such a word only the older rule applies, by the human's
       decision: `approve`, `close` and `hook` are everyday words, as in the commit message `[0055] close the gap`;
-    - a subcommand that comes from elsewhere: `cat f | xargs \⏎ sdlc` (refused on one line), `parallel sdlc ::: approve`,
-      `printf 'sdlc %s\n' approve | sh`;
+    - a subcommand that comes from elsewhere: `cat f | xargs \⏎ sdlc`, `parallel sdlc ::: approve`,
+      `printf 'sdlc %s\n' approve | sh`. On one line, `xargs` before `sdlc` is refused, unless a `&`, `;` or `|` stands
+      between them: `xargs 2>&1 sdlc`, `xargs -d ';' sdlc`;
+    - a command built in two assignments (`c=sdlc; c+=' approve 0001 plan'; $c`), an escape as the space
+      (`bash <<<$'sdlc\tapprove 0001 plan'`), or a command glued to its option (`env -S'sdlc approve 0001 plan'`);
     - a redirect whose target holds a space or an operator: `sdlc >"a b" approve 0001 plan`,
       `sdlc 2>'a;b' approve 0001 plan`, `sdlc < <(echo x) approve 0001 plan`;
     - the command in one word (`{sdlc,approve,0001,plan}`, `sdlc${IFS}approve${IFS}0001${IFS}plan`), a space inside `${…}`
@@ -1243,14 +1253,14 @@ below hold every form, example and residual.
     `setup`, `upgrade` and `repair` aimed at another repository (G-SCAF-01) pass behind a redirect or with a line
     continuation.
   - Text that only mentions one of the five is refused, in every repo: `sdlc close` in backquotes in a search, a commit
-    message or a heredoc; `(sdlc) hook`; `sdlc`, a redirect and then the word, even on the next line; and `xargs` before a
-    line continuation. `sdlc why G-GATE-07` lists them, with how to reword; the refusal itself gives no such hint.
+    message or a heredoc; `(sdlc) hook`; `sdlc`, a redirect and then the word, even on the next line; `sdlc` right after
+    `=`, `:` or `,` and then the word (`git log --grep=sdlc hook`); and `xargs` before a line continuation. `sdlc why G-GATE-07` lists them, with how to reword; the refusal itself gives no such hint.
   - The command printed by `bind`, `unbind`, `repair`, `upgrade` and the `unbind` refusal names the engine's Python and
     directory. The guards let an ordinary edit change that engine under `make dev`, where it is the project's own, and
     when it was never recorded and another engine judges the session. An interpreter write can change any engine
     ("Left open by 0052").
   - Three other places still build a path to `bin/sdlc` from `PLUGIN_ROOT`: `human_command` (`sdlc where`, `sdlc status`,
-    and setup's replies), setup's profile step, and `approve_command`, which no command uses today. For an engine in
+    setup's replies, and the line that wires the Makefile), setup's profile step, and `approve_command`, which no command uses today. For an engine in
     `~/x/lib`, a planted `~/x/.claude-plugin/plugin.json` makes them name `~/x/bin/sdlc`, which the agent can write too.
     With nothing planted, the command they print fails there.
   - From a checkout, a plugin tree, a `--user` or a `--target` install, the printed command is longer: it holds a line of
