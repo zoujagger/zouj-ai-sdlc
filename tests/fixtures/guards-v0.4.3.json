@@ -75,6 +75,7 @@
   "GLOB_ANY",
   "GLOB_CHARS",
   "GLOB_STAR",
+  "GUARDED_HARNESSES",
   "GUARDED_RE",
   "HEAD_MOVERS",
   "HOME_VAR_RE",
@@ -82,6 +83,7 @@
   "HUMAN_WORD_RE",
   "ICASE",
   "INCOMING_GUARDED_RE",
+  "INNER_SUBST_RE",
   "INPLACE",
   "INTENT_DIR_RE",
   "INTENT_TREE_RE",
@@ -143,8 +145,13 @@
   "TAR_REWRITE_RE",
   "TEXT_RUNNERS",
   "TRAILER_RE",
+  "UNBIND_NAMED_RE",
+  "UNBIND_OPAQUE_RE",
+  "UNBIND_SDLC_RE",
+  "UNBIND_WORD_RE",
   "UNINSTALL_RE",
   "UNREADABLE_PATH_RE",
+  "UNREADABLE_WORD_RE",
   "UNREAD_WORD_RE",
   "VAR_RE",
   "WATCHDOG_SECONDS",
@@ -304,6 +311,9 @@
   "_toolchain_path",
   "_tracked_under",
   "_tree_write_problem",
+  "_unbind_name",
+  "_unbind_scan",
+  "_unbinds",
   "_unexpanded_problem",
   "_union",
   "_update_refs",
@@ -3562,6 +3572,104 @@
    ],
    "sha256": "7d5e1ed821f4176ccdc4d45f53fef7e382301f567cd06ec7dd9a5f5520a8746a",
    "uses": []
+  },
+  {
+   "names": [
+    "GUARDED_HARNESSES"
+   ],
+   "sha256": "f8343143e2116abd4a89f06556fc90312031caa0800a8fc542f3588ec08d8d5a",
+   "uses": []
+  },
+  {
+   "names": [
+    "UNBIND_WORD_RE"
+   ],
+   "sha256": "4620a97c60d52d14d634c9c5610e4f37b8e0ec1933c10fa5c7674aa1f3cdbd85",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "UNBIND_NAMED_RE"
+   ],
+   "sha256": "d3b86a089f9d0e2546e284293ba5c2bc06a15e6e978a313e60981700536b0eb1",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "UNBIND_SDLC_RE"
+   ],
+   "sha256": "ca51a3f3342aececdbaae6d835bdac7f580d8bf3e597702b6f27c7af0478492e",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "UNBIND_OPAQUE_RE"
+   ],
+   "sha256": "311b7ed84e50e1b7dbaaeb245b217017eb468f81f2d90cb83e06a7ec752f23b9",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "UNREADABLE_WORD_RE"
+   ],
+   "sha256": "2deb4417e0736da4dc1a82403e7d3284712524ad3e451fff92731ffc52c84b3e",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "INNER_SUBST_RE"
+   ],
+   "sha256": "92bfaae8f1abc935518da6b4ca3a0d671d009846f8d35bffefb12eeb6d1e5ac8",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "_unbind_name"
+   ],
+   "sha256": "331083253b151fae99da038e153b9e5ccdbea678189a3019652a93f7e7963c8b",
+   "uses": [
+    "GUARDED_HARNESSES",
+    "UNBIND_NAMED_RE",
+    "UNBIND_OPAQUE_RE",
+    "fnmatch",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "_unbind_scan"
+   ],
+   "sha256": "b14b5d43bde9bd39227148043e237f3e2540cb2108f875b6337275c00fdc165b",
+   "uses": [
+    "UNBIND_SDLC_RE",
+    "UNBIND_WORD_RE",
+    "UNREADABLE_WORD_RE",
+    "_unbind_name",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "_unbinds"
+   ],
+   "sha256": "6a4318dca0d09679be981ff445e3a63028cdc515d21d10098e1844b424fa6369",
+   "uses": [
+    "INNER_SUBST_RE",
+    "_unbind_scan",
+    "re"
+   ]
   }
  ]
 }

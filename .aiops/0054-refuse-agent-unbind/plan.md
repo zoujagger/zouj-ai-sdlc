@@ -271,7 +271,7 @@ HOSTILE = (  # repeated up to the 65,536-byte cap, after `unbind sdlc unbind `
 ```
 
 ## Steps
-- [ ] **S1**: Add the recogniser `_unbinds`, called by nothing yet
+- [x] **S1**: Add the recogniser `_unbinds`, called by nothing yet
   - Files: `tests/test_human_only_0054.py` (create: the case lists above, class `Recogniser`),
     `lib/sdlc_engine/guards/human_only.py` (modify: the constants, `_unbind_name`, `_unbind_scan`, `_unbinds`),
     `lib/sdlc_engine/guards/__init__.py` (modify: re-export the ten new names after `UNINSTALL_RE`),
@@ -422,3 +422,6 @@ run by the human in their own terminal, which the guards never see.
 ## Deviation log
 | Date | Step | Deviation from plan | Reason | Commit |
 |---|---|---|---|---|
+| 2026-12-30 | S1 | `_unbind_scan` keeps two variables (the command word, and the `unbind` just read) instead of the sketch's one `state`. A redirect target that reads as `sdlc` no longer ends the match (`sdlc unbind > sdlc codex`), and a harness word is judged as a harness before it is read as `sdlc` (`sdlc unbind $sdlc`). | Every listed case passed with the sketch, but these forms got through, against contract 1 steps 3 and 5. Seven forms were red first. | S1's commit |
+| 2026-12-30 | S1 | An unreadable word right after a redirect operator also starts a command, as the sketch already did for `sdlc`: `cat <($s unbind codex)`, `bash <<<"$s unbind codex"`. Side effect: `$s > $f unbind codex` and the mention `echo > $f unbind codex` are refused. The listed gap `$s 2>/dev/null unbind codex` still passes. | The same forms of `approve` are refused today (R-3: "reaches as far as"). | S1's commit |
+| 2026-12-30 | S1 | Ten cases added to `REFUSED` for the two rows above; `test_corpus_untouched` skips the corpus entries that hold raw text and no command. | They pin the fixes; the 11 raw entries have no `payload`. | S1's commit |

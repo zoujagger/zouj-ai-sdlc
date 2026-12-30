@@ -466,6 +466,80 @@ def _copy_in_project(cmd, plain, cwd, session):
 GIT_CONFIG_ENV_RE = re.compile(r"^GIT_CONFIG(_GLOBAL|_SYSTEM)?=")
 # a real uninstall is human-only; its --dry-run is open to anyone (group 3: the rest of that simple command)
 UNINSTALL_RE = re.compile(r"(^|[\s;&|(/])sdlc\s+(-\S+\s+)*uninstall\b([^;&|\n]*)")
+# 0054: unbinding one of these removes the files that make the harness call the guards. F5 adds claude.
+GUARDED_HARNESSES = {"codex": "Codex", "opencode": "OpenCode"}
+UNBIND_WORD_RE = re.compile(r"\n|[;&|<>]+|[^\s;&|<>]+")
+UNBIND_NAMED_RE = re.compile(r"(codex|opencode)\b")
+UNBIND_SDLC_RE = re.compile(r"(?<![\w.-])sdlc[)`}]*$")  # `sdlc`, a path to it, `$(which sdlc)`
+UNBIND_OPAQUE_RE = re.compile(r"[$`{\[]|[@!+?*]?\(")  # from here on, a word can expand to anything
+UNREADABLE_WORD_RE = re.compile(r"[$`*?\[{]")
+INNER_SUBST_RE = re.compile(r"\$\([^()]*\)|`[^`]*`")
+
+
+def _unbind_name(word):
+    """The guarded harness `word` names, `<harness>` when it could expand to one, else "" (0054 contract 1, step 5)."""
+    m = UNBIND_NAMED_RE.match(word)
+    if m:
+        return m.group(1)
+    head = UNBIND_OPAQUE_RE.split(word, maxsplit=1)
+    glob = re.sub(r"\*+", "*", head[0] + ("*" if len(head) > 1 else ""))
+    # 17: the longest useful pattern, a star around each letter of `opencode`; it also bounds fnmatch
+    if not re.search(r"[*?]", glob) or len(glob) > 17:
+        return ""
+    return "<harness>" if any(fnmatch.fnmatchcase(h, glob) for h in GUARDED_HARNESSES) else ""
+
+
+def _unbind_scan(text, named):
+    """One forward pass over the words of `text` (0054 contract 1, steps 3 to 5). `named`: the command names `sdlc` or a
+    guarded harness somewhere, which an unreadable command word with an unreadable harness needs."""
+    word = ""  # the command word, `unbind` may be next: "sdlc", or "dynamic" for one the guard can't read
+    unbind = ""  # the command word of the `unbind` just read, the harness is next
+    target = False  # the next word is a redirect's target
+    for w in UNBIND_WORD_RE.findall(text):
+        if w == "\n":  # after `sdlc` a newline is a space, as in ENGINE_RES; after `$x` it ends the match
+            word = "" if word == "dynamic" else word
+            continue
+        if w[0] in ";&|<>":
+            target = "<" in w or ">" in w
+            if not re.match(r"&?[<>]", w):
+                word = unbind = ""
+            elif word == "dynamic":
+                word = ""
+            continue
+        kind = "sdlc" if UNBIND_SDLC_RE.search(w) else "dynamic" if UNREADABLE_WORD_RE.search(w) else ""
+        if target:  # skipped, but `<(sdlc …)`, `<($s …)` and `<<<'sdlc …'` also start a command here
+            word, target = word or kind, False
+            continue
+        if unbind and w.isdigit():  # a descriptor number
+            continue
+        if unbind:
+            found = _unbind_name(w)
+            if found and (unbind == "sdlc" or found != "<harness>" or named):
+                return found
+            unbind = ""
+        if w == "unbind" and word:
+            word, unbind = "", word
+        elif kind == "sdlc" or not word or not (w.startswith("-") or w.isdigit()):
+            word = kind
+    return ""
+
+
+def _unbinds(cmd, plain):
+    """`codex`, `opencode` or `<harness>` (it can't be read) when the command unbinds a guarded harness, else "" (0054
+    contract 1). `plain` is `cmd` without quotes and backslashes, so nested `bash -c '…'` text shows, and so does a
+    mention in a message or a search. Linear: at most four readings, each one pass."""
+    if "unbind" not in plain and "\\\n" not in cmd:
+        return ""
+    texts = [plain]
+    if "\\\n" in cmd:  # joined too, never instead: `echo a\\⏎sdlc …` joins nothing in the shell
+        texts.append(re.sub(r"\\\n|[\\'\"]", "", cmd))
+    for text in texts:
+        named = re.search(r"sdlc|codex|opencode", text)  # before a substitution's own words are dropped
+        for reading in dict.fromkeys((text, INNER_SUBST_RE.sub("$", text))):
+            found = _unbind_scan(reading, named) if "unbind" in reading else ""
+            if found:
+                return found
+    return ""
 
 
 def _fold_newline_run(m):
