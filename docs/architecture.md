@@ -1111,10 +1111,13 @@ below hold every form, example and residual.
     which the guards of a session with the usual `$HOME` don't read.
   - Git doesn't keep the hook files, so a command that removes untracked or ignored files takes them, and the next Codex
     or OpenCode session there runs no guard. The guard refuses the agent's `git stash` and `git clean` when git's own
-    listing says they would take one (`G-FILE-05`), and a `git add` or `git commit` that would put one in git
-    (`G-FILE-03`), also one that 0.7.4 committed and `sdlc repair` rewrote. It reads the command's parsed form: the same through a user's git alias, a script or an interpreter isn't seen, nor a file
-    staged earlier in the same command, nor your own commands. `sdlc doctor` and `sdlc status` then report the file
-    missing.
+    listing says they would take one, and a switch, reset, merge, rebase or cherry-pick to a `main` that no longer tracks
+    one or still tracks 0.7.4's copy (`G-FILE-05`); and a `git add` or `git commit` that would put one in git
+    (`G-FILE-03`), also one that 0.7.4 committed and `sdlc repair` rewrote. It reads the command's parsed form: the same
+    through a user's git alias, a script or an interpreter isn't seen, nor a file staged earlier in the same command, nor
+    your own commands. **An agent's `git pull` on `main` isn't inspected**: one that brings in a teammate's `git rm
+    --cached` commit deletes the files, as your own pull does. `sdlc doctor` and `sdlc status` then report them missing,
+    and `sdlc repair` writes them again.
   - The ignore lines are in `.gitignore`, so a branch from before the bind lacks them: your own `git add -A` there
     stages these files, with your account's name in their paths. `sdlc bind <harness>` on that branch adds the lines.
     A new git worktree starts without the files, as a clone does: run `sdlc repair` in it before a Codex or OpenCode
@@ -1137,7 +1140,9 @@ below hold every form, example and residual.
     (flag 9).
   - G-ENV-06 reads text, so an assignment of either name in a commit message or a heredoc is refused, as for G-ENV-02;
     reading or searching for the names passes (flag 12). Not seen: a computed name given to `env` (`env "$n=/x" …`,
-    `env ZOUJ_SDLC_${x}=…`), and a declaration word the scan doesn't place at a command's start.
+    `env ZOUJ_SDLC_${x}=…`), and a declaration word the scan doesn't place at a command's start. An `export {` or
+    `export *` line in a heredoc, a search or a message is text, unless a shell reads that heredoc (`bash <<E`, `| sh`)
+    or an unquoted heredoc stands before it in the command.
   - A launcher written before 0.8 that no ledger records is refused as "not recorded", as before: no list of released
     launcher hashes ships until F3 (flag 10).
   - A removed engine, two hook files that name different engines, or an engine in the project block every guard call of
