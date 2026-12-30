@@ -312,6 +312,7 @@
   "_tracked_under",
   "_tree_write_problem",
   "_unbind_name",
+  "_unbind_refusal",
   "_unbind_scan",
   "_unbinds",
   "_unexpanded_problem",
@@ -1578,7 +1579,7 @@
    "names": [
     "_human_only"
    ],
-   "sha256": "5ce992d10c07883e37d2e681344f28075314df34613bf6631d827a046ce9647c",
+   "sha256": "b1a5b2f110d000213050decce812215104c57441ab5102258eafb4750218c9e7",
    "uses": [
     "ENV_RES",
     "FORMAT_TRAILER_RE",
@@ -1587,6 +1588,8 @@
     "_block",
     "_forge_approval",
     "_sets_engine_var",
+    "_unbind_refusal",
+    "_unbinds",
     "re"
    ]
   },
@@ -3669,6 +3672,16 @@
     "INNER_SUBST_RE",
     "_unbind_scan",
     "re"
+   ]
+  },
+  {
+   "names": [
+    "_unbind_refusal"
+   ],
+   "sha256": "eb1981bd5a182c190a7853d029c58bd34f6d9db5c735cf13d1d46c6fa7be7697",
+   "uses": [
+    "GUARDED_HARNESSES",
+    "_block"
    ]
   }
  ]

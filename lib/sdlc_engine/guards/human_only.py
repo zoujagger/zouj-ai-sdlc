@@ -542,6 +542,23 @@ def _unbinds(cmd, plain):
     return ""
 
 
+def _unbind_refusal(harness):
+    """G-GATE-07 for `_unbinds`'s answer (0054 contract 2)."""
+    known = harness in GUARDED_HARNESSES
+    shown = harness if known else f"'{harness}'"  # quoted: pasted as it is, unbind refuses it as unknown
+    run = f"sdlc unbind {shown}"
+    return _block(
+        "G-GATE-07",
+        f"`sdlc unbind {harness}` removes the files that make {GUARDED_HARNESSES.get(harness, 'that harness')} call "
+        "these guards, so later sessions there would run unguarded; it is human-only."
+        + ("" if known else " The harness name can't be read here, so it counts as codex or opencode."),
+        ("" if known else "for claude or gemini, write the name out. Otherwise ")
+        + "ask the human. If they want it, they run this in their own terminal, in the repository to unbind: "
+        f"{run}. If the command only mentions it, leave out `sdlc` or the harness name, or write the text with the "
+        "Edit/Write tool.",
+    )
+
+
 def _fold_newline_run(m):
     r"""A whitespace run with three or more newlines keeps what comes before its first and after its last, with two
     newlines between: a single `\s` crosses neither, `\s+` crosses both, so no pattern reads them differently."""
@@ -553,7 +570,8 @@ def _fold_newline_run(m):
 def _human_only(cmd, plain, hook_sh, human_only, initialized_, copy=False):
     """G-GATE-06, G-ENV-02, G-GATE-07 on the command text, in every repo (0026 R-5, ADR 0004): what they protect
     may be another repo's gate, so where the session started says nothing about the risk. `copy`: only the copy
-    and import patterns (ENGINE_RES[7..9]) matched, so the refusal says so (0052 S10, contract 9)."""
+    and import patterns (ENGINE_RES[7..9]) matched, so the refusal says so (0052 S10, contract 9).
+    0054: also an unbind of a harness whose hooks call the guards (`_unbinds`), with a message of its own."""
     if TRAILER_RE.search(plain) or (
         "AIOps-" in plain  # both alternatives need it; the scan is quadratic on one long word (0025 S17)
         and "Approval" in plain
@@ -587,6 +605,9 @@ def _human_only(cmd, plain, hook_sh, human_only, initialized_, copy=False):
             "`sdlc uninstall` removes the workflow's files; it is human-only.",
             "preview it with `sdlc uninstall --dry-run`; the human runs the real uninstall in their own terminal.",
         )
+    unbound = _unbinds(cmd, plain)
+    if unbound:
+        return _unbind_refusal(unbound)
     if human_only and copy:
         return _block(
             "G-GATE-07",

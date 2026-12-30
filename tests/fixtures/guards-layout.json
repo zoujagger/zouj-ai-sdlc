@@ -320,5 +320,6 @@
  "INNER_SUBST_RE": "human_only",
  "_unbind_name": "human_only",
  "_unbind_scan": "human_only",
- "_unbinds": "human_only"
+ "_unbinds": "human_only",
+ "_unbind_refusal": "human_only"
 }

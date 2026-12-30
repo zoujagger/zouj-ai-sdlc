@@ -1,18 +1,24 @@
 """0054: G-GATE-07 for the agent's own unbind of a harness whose hooks call the guards (codex, opencode).
 
 `Recogniser` pins `human_only._unbinds` alone (spec contract 1): what it recognises, the mentions it can't tell from a
-run, what passes, and the documented gaps.
+run, what passes, and the documented gaps. `Decisions` and `Routes` pin the refusal, in the gate guard and through each
+harness's real hook entry; `Human` that the human's own unbind still works.
 """
 
 import json
+import os
 import re
+import shutil
+import subprocess
+import sys
+import tempfile
 import time
 import unittest
 from pathlib import Path
 
-import helpers  # noqa: F401 - puts lib/ on sys.path
+from helpers import ROOT, PlacedEngine, RepoCase, git
 
-from sdlc_engine import guards
+from sdlc_engine import guards, lifecycle
 from sdlc_engine.guards import human_only
 
 CORPUS = Path(__file__).resolve().parent / "fixtures" / "guard-corpus.json"
@@ -103,7 +109,7 @@ def plain_of(cmd):
 
 
 class Recogniser(unittest.TestCase):
-    """`_unbinds` alone, called by nothing yet (S1)."""
+    """S1: `_unbinds` alone."""
 
     def answers(self, expected, cmds):
         for cmd in cmds:
@@ -145,6 +151,184 @@ class Recogniser(unittest.TestCase):
                 t = time.process_time()
                 human_only._unbinds(cmd, plain)
                 self.assertLess(time.process_time() - t, 2)
+
+
+class Placed(PlacedEngine, RepoCase):
+    """An initialized repo (self.root), one without `.aiops/` (self.bare) and a directory with no repo (self.none); the
+    environment has a temporary home and no agent marker."""
+
+    def setUp(self):
+        super().setUp()
+        self.to_execution()
+        for name in [n for n in self.env if n.startswith(("CLAUDE", "CODEX", "OPENCODE", "ZOUJ_SDLC"))]:
+            self.env.pop(name)
+            os.environ.pop(name, None)
+        self.env["SDLC_AUDIT_LOG"] = "off"
+        self.bare = Path(tempfile.mkdtemp()).resolve()
+        self.none = Path(tempfile.mkdtemp()).resolve()
+        for d in (self.bare, self.none):
+            self.addCleanup(shutil.rmtree, d, True)
+        git(self.bare, "init", "-q")
+
+    def where(self):
+        return (("initialized repo", self.root), ("repo without .aiops", self.bare), ("no repo", self.none))
+
+    def decide(self, cmd, cwd=None):
+        return guards.check_bash({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": str(cwd or self.root),
+                                  "hook_event_name": "PreToolUse"}) or ""  # fmt: skip
+
+    def bind(self, *harnesses):
+        for h in harnesses:
+            r = self.run_sdlc("bind", h)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def snapshot(self):
+        """Every file under the three directories and the home, git's own files aside: path -> content."""
+        out = {}
+        for base in (self.root, self.bare, self.none, self.temp_home):
+            for d, dirs, files in os.walk(base):
+                if ".git" in dirs:
+                    dirs.remove(".git")
+                for name in files:
+                    p = Path(d, name)
+                    out[str(p)] = os.readlink(p) if p.is_symlink() else p.read_bytes()
+        return out
+
+
+class Decisions(Placed):
+    """S2: what the gate guard decides, in an initialized repo, one without `.aiops/` and no repo (ADR 0004)."""
+
+    def test_refused_everywhere(self):
+        for place, cwd in self.where():
+            for _, cmd in REFUSED + MENTIONS:
+                with self.subTest(place, cmd=cmd):
+                    out = self.decide(cmd, cwd)
+                    self.assertTrue(out.startswith("BLOCKED [G-GATE-07]"), out)
+                    self.assertIn("removes the files that make", out)
+
+    def test_allowed_as_before(self):
+        for place, cwd in self.where():
+            for cmd in ALLOWED + GAPS:
+                with self.subTest(place, cmd=cmd):
+                    self.assertNotIn("G-GATE-07", self.decide(cmd, cwd))
+
+    def test_earlier_refusals_stay(self):
+        for place, cwd in self.where():
+            for _, cmd in EARLIER:
+                with self.subTest(place, cmd=cmd):
+                    self.assertTrue(self.decide(cmd, cwd).startswith("BLOCKED [G-GATE-07]"))
+
+
+class Routes(Placed):
+    """S2: the agent's command through each harness's real hook entry, in a repo bound to codex and opencode."""
+
+    GUARDED = ("codex", "opencode")
+    HARNESSES = ("claude", "codex", "opencode")
+
+    def setUp(self):
+        super().setUp()
+        self.bind(*self.GUARDED)
+        for name in ("CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION", "OPENCODE"):
+            self.assertNotIn(name, self.env)
+
+    def run_entry(self, argv, payload, cwd, **env):
+        r = subprocess.run(argv, input=json.dumps(payload), cwd=cwd, env={**self.env, **env}, capture_output=True,
+                           text=True, timeout=60)  # fmt: skip
+        return r.returncode, self.shown(r.stderr)
+
+    @staticmethod
+    def shown(text):
+        """`text` with the interpreter unnamed: engine.sh runs /usr/bin/python3, a launcher the one it was bound to."""
+        for py in {sys.executable, "/usr/bin/python3"}:
+            text = text.replace(f"{py} -I ", "<python> -I ")
+        return text
+
+    def payload(self, harness, command, cwd, **inp):
+        if harness == "opencode":
+            return {"v": 1, "event": "tool", "tool": "shell", "input": {"command": command, **inp}, "codemode": False,
+                    "sessionID": "ses_1", "agent": "build", "cwd": str(cwd)}  # fmt: skip
+        return {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": command},
+                "cwd": str(cwd), "session_id": "s"}  # fmt: skip
+
+    def claude(self, command, cwd):
+        return self.run_entry([str(ROOT / "hooks" / "engine.sh"), "pre-bash"], self.payload("claude", command, cwd),
+                              cwd, CLAUDE_PROJECT_DIR=str(cwd))  # fmt: skip
+
+    def bound(self, harness, command):
+        """(status, message) of `command` through the entry the harness calls in the bound repo."""
+        if harness == "claude":
+            return self.claude(command, self.root)
+        if harness == "codex":
+            hooks = json.loads((self.root / ".codex" / "hooks.json").read_text())["hooks"]
+            argv = ["sh", "-c", hooks["PreToolUse"][0]["hooks"][0]["command"]]
+        else:
+            plugin = (self.root / ".opencode" / "plugins" / "sdlc-zouj.ts").read_text()
+            m = re.search(r'ENGINE = Object\.freeze\(\{ py: (".*?"), lib: (".*?"), version: (".*?") \}\)', plugin)
+            engine = [json.loads(v) for v in m.groups()]
+            argv = ["/bin/sh", str(self.root / ".opencode" / "sdlc-hook.sh"), "tool", "--engine", *engine]
+        return self.run_entry(argv, self.payload(harness, command, self.root), self.root)
+
+    def elsewhere(self, harness, command, cwd, **inp):
+        """The same through engine.sh or the adapter's `main`, for a session in `cwd`, where nothing is bound."""
+        if harness == "claude":
+            return self.claude(command, cwd)
+        code = ("import sys; sys.path.insert(0, sys.argv[1])\n"
+                f"from sdlc_engine.adapters.{harness} import main\nsys.exit(main(sys.argv[2:]))")  # fmt: skip
+        argv = [sys.executable, "-I", "-c", code, str(ROOT / "lib"), {"codex": "pre-tool-use"}.get(harness, "tool")]
+        return self.run_entry(argv, self.payload(harness, command, cwd, **inp), cwd)
+
+    def refused(self, answer, name):
+        status, message = answer
+        self.assertEqual(status, 2, message)
+        reason = f"BLOCKED [G-GATE-07] by zouj-ai-sdlc: `sdlc unbind {name}` removes the files"
+        self.assertTrue(message.startswith(reason), message)
+        self.assertIn("Procedure: ask the human.", message)
+
+    def test_three_harnesses(self):
+        before = self.snapshot()
+        for name in self.GUARDED:
+            answers = {h: self.bound(h, f"sdlc unbind {name}") for h in self.HARNESSES}
+            for h, answer in answers.items():
+                with self.subTest(h, unbind=name):
+                    self.refused(answer, name)
+            self.assertEqual(len(set(answers.values())), 1, answers)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_other_directories(self):
+        before = self.snapshot()
+        for name in self.GUARDED:
+            for h in self.HARNESSES:
+                for cwd in (self.bare, self.none):
+                    with self.subTest(h, unbind=name, cwd=cwd):
+                        self.refused(self.elsewhere(h, f"sdlc unbind {name}", cwd), name)
+                    with self.subTest(h, unbind=name, cd=cwd):
+                        self.refused(self.bound(h, f"cd {cwd} && sdlc unbind {name}"), name)
+            with self.subTest("opencode workdir", unbind=name):  # refused for a reason of the adapter's own
+                status, message = self.elsewhere("opencode", f"sdlc unbind {name}", self.root, workdir=str(self.bare))
+                self.assertEqual(status, 2, message)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_claude_and_gemini_pass(self):
+        for name in ("claude", "gemini"):
+            for h in self.HARNESSES:
+                with self.subTest(h, unbind=name):
+                    self.assertEqual(self.bound(h, f"sdlc unbind {name}"), (0, ""))
+
+
+class Human(Placed):
+    def test_unbinds_all_four(self):
+        """The human's own terminal: no marker, no guard. `unbind` itself doesn't change (contract 3)."""
+        launchers = [self.root / p for h in ("codex", "opencode") for p in lifecycle.LOCAL_FILES[h]]
+        self.bind("claude", "codex", "gemini", "opencode")
+        self.assertTrue(all(p.is_file() for p in launchers), launchers)
+        for h in ("claude", "codex", "gemini", "opencode"):
+            with self.subTest(h):
+                r = self.run_sdlc("unbind", h)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertIn(f"Unbound {h} guidance", r.stdout)
+                owners = {o for e in lifecycle.load(self.root)["projections"].values() for o in e["owners"]}
+                self.assertNotIn(h, owners)
+        self.assertFalse([p for p in launchers if p.exists()])
 
 
 if __name__ == "__main__":

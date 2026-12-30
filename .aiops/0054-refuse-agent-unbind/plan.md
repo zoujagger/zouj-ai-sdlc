@@ -287,7 +287,7 @@ HOSTILE = (  # repeated up to the 65,536-byte cap, after `unbind sdlc unbind `
     `test_guards_package.py`
   - Covers: AC-2, AC-3
 
-- [ ] **S2**: Refuse the command in `_human_only`, in every repository and under the three harnesses
+- [x] **S2**: Refuse the command in `_human_only`, in every repository and under the three harnesses
   - Files: `tests/test_human_only_0054.py` (modify: classes `Decisions`, `Routes`, `Human`),
     `lib/sdlc_engine/guards/human_only.py` (modify: `_unbind_refusal` without its `try` block, the call in
     `_human_only`, whose docstring names 0054), `guards/__init__.py`, both fixtures (modify: `_unbind_refusal`, and
