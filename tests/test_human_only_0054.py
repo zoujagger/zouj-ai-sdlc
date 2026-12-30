@@ -2,12 +2,14 @@
 
 `Recogniser` pins `human_only._unbinds` alone (spec contract 1): what it recognises, the mentions it can't tell from a
 run, what passes, and the documented gaps. `Decisions` and `Routes` pin the refusal, in the gate guard and through each
-harness's real hook entry; `Human` that the human's own unbind still works.
+harness's real hook entry; `Human` that the human's own unbind still works; `Message` the text and the
+command it prints.
 """
 
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -15,10 +17,11 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from helpers import ROOT, PlacedEngine, RepoCase, git
+from helpers import ROOT, SDLC, PlacedEngine, RepoCase, git
 
-from sdlc_engine import guards, lifecycle
+from sdlc_engine import engine_record, engine_roots, guards, lifecycle
 from sdlc_engine.guards import human_only
 
 CORPUS = Path(__file__).resolve().parent / "fixtures" / "guard-corpus.json"
@@ -283,6 +286,7 @@ class Routes(Placed):
         reason = f"BLOCKED [G-GATE-07] by zouj-ai-sdlc: `sdlc unbind {name}` removes the files"
         self.assertTrue(message.startswith(reason), message)
         self.assertIn("Procedure: ask the human.", message)
+        self.assertIn(f"unbind: <python> -I {shlex.quote(SDLC)} unbind {name}. ", message)  # S3
 
     def test_three_harnesses(self):
         before = self.snapshot()
@@ -329,6 +333,106 @@ class Human(Placed):
                 owners = {o for e in lifecycle.load(self.root)["projections"].values() for o in e["owners"]}
                 self.assertNotIn(h, owners)
         self.assertFalse([p for p in launchers if p.exists()])
+
+
+class Message(Placed):
+    """S3 (contract 2): the reason, and the exact command of the engine that judged the call."""
+
+    CHECKOUT = f"{shlex.quote(sys.executable)} -I {shlex.quote(SDLC)}"
+
+    def printed(self, message):
+        """The command the message gives the human."""
+        m = re.search(r"in the repository to unbind: (.+)\. If the command only mentions it, ", message)
+        self.assertTrue(m, message)
+        return m.group(1)
+
+    def paste(self, message):
+        """The printed command, run as it is by the human's shell in self.root."""
+        return subprocess.run(["sh", "-c", self.printed(message)], cwd=self.root, env=self.env, text=True,
+                              stdin=subprocess.DEVNULL, capture_output=True, timeout=60)  # fmt: skip
+
+    def test_text(self):
+        for name, harness in (("codex", "Codex"), ("opencode", "OpenCode")):
+            with self.subTest(name):
+                self.assertEqual(
+                    self.decide(f"sdlc unbind {name}").strip(),
+                    f"BLOCKED [G-GATE-07] by zouj-ai-sdlc: `sdlc unbind {name}` removes the files that make {harness} "
+                    "call these guards, so later sessions there would run unguarded; it is human-only.\n"
+                    "Procedure: ask the human. If they want it, they run this in their own terminal, in the repository "
+                    f"to unbind: {self.CHECKOUT} unbind {name}. If the command only mentions it, leave out `sdlc` or "
+                    "the harness name, or write the text with the Edit/Write tool. (details: `sdlc why G-GATE-07`)",
+                )
+
+    def test_only_the_running_engine_is_named(self):
+        """Spec flag 3: nothing from the agent's command, the repository, the environment or PATH."""
+        planted = self.root / "bin" / "sdlc"
+        planted.parent.mkdir()
+        planted.write_text("#!/bin/sh\n")
+        planted.chmod(0o755)
+        want = f"{self.CHECKOUT} unbind codex"
+        elsewhere = {
+            "PATH": f"{planted.parent}:{os.environ['PATH']}",
+            "ZOUJ_SDLC_LIB": str(self.none),
+            "CLAUDE_PLUGIN_ROOT": str(self.root),
+        }
+        with mock.patch.dict(os.environ, elsewhere):
+            for cmd in ("bin/sdlc unbind codex", f"{planted} unbind codex", f"cd {self.bare} && sdlc unbind codex"):
+                with self.subTest(cmd=cmd):
+                    message = self.decide(cmd)
+                    self.assertEqual(self.printed(message), want)
+                    for path in (self.root, self.bare, self.none):
+                        self.assertNotIn(str(path), message)
+
+    def test_unreadable_name(self):
+        message = self.decide("h=codex; sdlc unbind $h")
+        self.assertEqual(self.printed(message), f"{self.CHECKOUT} unbind '<harness>'")
+        self.assertIn("The harness name can't be read here, so it counts as codex or opencode.", message)
+        self.assertIn("for claude or gemini, write the name out.", message)
+        self.bind("codex")
+        before = self.snapshot()
+        r = self.paste(message)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("<harness>", r.stderr)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_installed_without_bin(self):
+        lib = self.temp_home / "opt" / "site-packages"
+        lib.mkdir(parents=True)
+        with mock.patch.object(engine_roots, "engine_dir", lambda: str(lib)):
+            message = self.decide("sdlc unbind codex")
+        self.assertEqual(self.printed(message), f"{shlex.quote(sys.executable)} -I -m sdlc_engine.cli unbind codex")
+
+    def test_printed_command_unbinds(self):
+        """The procedure works: pasted into a terminal in the bound repo, it unbinds."""
+        self.bind("codex", "opencode")
+        for name in ("codex", "opencode"):
+            with self.subTest(name):
+                r = self.paste(self.decide(f"sdlc unbind {name}"))
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertIn(f"Unbound {name} guidance", r.stdout)
+                self.assertFalse([p for p in lifecycle.LOCAL_FILES[name] if (self.root / p).exists()])
+
+    def test_fallback(self):
+        """A command that can't be built never lifts the refusal."""
+        broken = mock.patch.object(engine_record, "engine_command", mock.Mock(side_effect=OSError("no")))
+        for label, patch in (("raises", broken), ("no interpreter", mock.patch.object(sys, "executable", ""))):
+            for cmd, run in (("sdlc unbind codex", "sdlc unbind codex"), ("sdlc unbind $h", "sdlc unbind '<harness>'")):
+                with self.subTest(label, cmd=cmd), patch:
+                    message = self.decide(cmd)
+                    self.assertTrue(message.startswith("BLOCKED [G-GATE-07]"), message)
+                    self.assertEqual(self.printed(message), run)
+
+    def test_loaded_only_to_refuse(self):
+        code = (
+            "import sys; sys.path.insert(0, sys.argv[1])\n"
+            "from sdlc_engine import guards\n"
+            "for cmd in ('ls', 'sdlc unbind claude', 'sdlc unbind codex'):\n"
+            "    out = guards.check_bash({'tool_name': 'Bash', 'tool_input': {'command': cmd}, 'cwd': '.'})\n"
+            "    print(bool(out), 'sdlc_engine.engine_record' in sys.modules)"
+        )
+        r = subprocess.run([sys.executable, "-I", "-c", code, str(ROOT / "lib")], cwd=self.root, env=self.env,
+                           capture_output=True, text=True, timeout=60)  # fmt: skip
+        self.assertEqual(r.stdout, "False False\nFalse False\nTrue True\n", r.stderr)
 
 
 if __name__ == "__main__":

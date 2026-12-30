@@ -1,7 +1,8 @@
 """The only writer of the user-level engines record `~/.config/zouj-ai-sdlc/engines` (0053, ADR 0011).
 
-The reader is engine_roots.read_record, which every guarded call runs; a hook never imports this module. Imported by
-cli.py, lifecycle.py and projections.py, inside the commands that need it (`bind`, `unbind`, `repair`, `upgrade`).
+The reader is engine_roots.read_record, which every guarded call runs; a hook imports it only to word a refusal
+(guards/human_only.py, 0054). Imported by cli.py, lifecycle.py and projections.py, inside the commands that need it
+(`bind`, `unbind`, `repair`, `upgrade`).
 """
 
 import collections

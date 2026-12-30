@@ -312,7 +312,7 @@ HOSTILE = (  # repeated up to the 65,536-byte cap, after `unbind sdlc unbind `
   - Green: the two commands of S1, then `test_conformance.py`, `test_core_parity.py`, `test_bind_engine.py`
   - Covers: AC-1, AC-2, AC-3
 
-- [ ] **S3**: Print the exact command of the engine that judged the call
+- [x] **S3**: Print the exact command of the engine that judged the call
   - Files: `tests/test_human_only_0054.py` (modify: class `Message`), `lib/sdlc_engine/guards/human_only.py` (modify: the
     `try` block), `tests/fixtures/guards-v0.4.3.json` (modify: `_unbind_refusal`'s `sha256`),
     `lib/sdlc_engine/engine_record.py:3` and `lib/sdlc_engine/engine_roots.py:18` (modify: "a hook never imports this
@@ -425,3 +425,6 @@ run by the human in their own terminal, which the guards never see.
 | 2026-12-30 | S1 | `_unbind_scan` keeps two variables (the command word, and the `unbind` just read) instead of the sketch's one `state`. A redirect target that reads as `sdlc` no longer ends the match (`sdlc unbind > sdlc codex`), and a harness word is judged as a harness before it is read as `sdlc` (`sdlc unbind $sdlc`). | Every listed case passed with the sketch, but these forms got through, against contract 1 steps 3 and 5. Seven forms were red first. | S1's commit |
 | 2026-12-30 | S1 | An unreadable word right after a redirect operator also starts a command, as the sketch already did for `sdlc`: `cat <($s unbind codex)`, `bash <<<"$s unbind codex"`. Side effect: `$s > $f unbind codex` and the mention `echo > $f unbind codex` are refused. The listed gap `$s 2>/dev/null unbind codex` still passes. | The same forms of `approve` are refused today (R-3: "reaches as far as"). | S1's commit |
 | 2026-12-30 | S1 | Ten cases added to `REFUSED` for the two rows above; `test_corpus_untouched` skips the corpus entries that hold raw text and no command. | They pin the fixes; the 11 raw entries have no `payload`. | S1's commit |
+| 2026-12-30 | S3 | `Message::test_printed_command_unbinds` pastes the printed command into `sh` in the bound repo, instead of giving its words to `cli.main`; `test_unreadable_name` does the same. | It proves the whole printed line, interpreter and quoting included. | S3's commit |
+| 2026-12-30 | S3 | Added `Message::test_only_the_running_engine_is_named` (a planted `bin/sdlc`, `PATH`, `ZOUJ_SDLC_LIB`, `CLAUDE_PLUGIN_ROOT` and the agent's own paths change nothing), and `Routes` now also checks the exact command through each harness. | Spec flag 3 had no test of its own. | S3's commit |
+| 2026-12-30 | S3 | Found, not changed: `engine_command` prints `<dir>/bin/sdlc` when that file exists beside the engine's directory. For an engine in a bare directory (`pip install --target ~/x/lib`, no plugin manifest beside it), the guards let the agent create `~/x/bin/sdlc`, and the message then names it. A checkout's `bin/sdlc` is protected. | `engine_command` is 0053's and serves every refusal, contract 2 asks for it, and the plan doesn't change it. Spec flag 3's mitigation doesn't hold there; for the human to decide. | S3's commit |

@@ -543,10 +543,21 @@ def _unbinds(cmd, plain):
 
 
 def _unbind_refusal(harness):
-    """G-GATE-07 for `_unbinds`'s answer (0054 contract 2)."""
+    """G-GATE-07 for `_unbinds`'s answer (0054 contract 2), with the command of the engine judging this call, never one
+    read from the repository, `PATH` or the agent's text."""
     known = harness in GUARDED_HARNESSES
     shown = harness if known else f"'{harness}'"  # quoted: pasted as it is, unbind refuses it as unknown
     run = f"sdlc unbind {shown}"
+    try:
+        import sys
+
+        from .. import engine_record, engine_roots  # here only, to word a refusal: no allowed call pays for it
+
+        if sys.executable:
+            engine = engine_record.Engine(sys.executable, engine_roots.engine_dir(), "")
+            run = engine_record.engine_command("unbind", harness, engine=engine)
+    except Exception:  # noqa: BLE001 - the refusal stands without the exact command
+        pass
     return _block(
         "G-GATE-07",
         f"`sdlc unbind {harness}` removes the files that make {GUARDED_HARNESSES.get(harness, 'that harness')} call "
