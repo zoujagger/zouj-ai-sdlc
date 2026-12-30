@@ -202,15 +202,67 @@ def dispatch(event, actor="claude-code", start=None):
     except ValueError:
         data = {}
     _blocked_by[0] = None
-    status = _dispatch(event, data)
+    from . import engine_roots
+
+    # The Codex and OpenCode adapters run the gate guard in process and warn for their own launchers. session-start's
+    # stdout is text for the agent, so the once-per-session warning is left to a hook that can show it to the human.
+    warning = actor == "claude-code" and event != "session-start" and engine_roots.fallback_warning(
+        "claude-plugin", os.environ.get("CLAUDE_PROJECT_DIR"), data)  # fmt: skip
+    status = _dispatch_warned(event, data, warning) if warning else _dispatch(event, data)
     if event in ("pre-edit", "pre-bash"):
         _log(event, data, status, actor, start)
     return status
 
 
+def _dispatch_warned(event, data, warning):
+    """_dispatch, with the fallback's warning (0053 contract 13) after what the event says: always on stderr, and as a
+    systemMessage when the event allows and its stdout is JSON or empty. Text for the agent stays as it is."""
+    import contextlib
+    import io
+
+    said, status = io.StringIO(), 1
+    try:
+        with contextlib.redirect_stdout(said):
+            status = _dispatch(event, data)
+        return status
+    finally:
+        text = said.getvalue()
+        if status == 0:
+            try:
+                out = json.loads(text) if text.strip() else {}
+            except ValueError:
+                out = None
+            if isinstance(out, dict):
+                out["systemMessage"] = "\n".join(m for m in (out.get("systemMessage"), warning) if m)
+                text = json.dumps(out) + "\n"
+        sys.stdout.write(text)
+        cli.out(warning, sys.stderr)
+
+
+def _location_warned(event, data):
+    """Whether the engine or its interpreter is inside the session's project (0053 contract 7): the event then prints
+    the warning and does nothing, so no approval is made by an engine the agent can change. The guards block instead
+    (`guards/`)."""
+    from . import engine_roots
+    from .core import port
+    from .guards.paths import _session_root
+
+    err = engine_roots.location_error(_session_root(data.get("cwd") or "."), str(Path.home()), os.environ)
+    if err is None:
+        return False
+    warning = port.location_warning(err)
+    if event == "post-edit":
+        cli.out(warning.rstrip("\n"), sys.stderr)
+    else:  # shown to the human
+        cli.out(json.dumps({"systemMessage": warning.rstrip("\n")}))
+    return True
+
+
 def _dispatch(event, data):
     backstop = _arm_backstop(cli.guards.WATCHDOG_SECONDS + 2) if event == "pre-bash" else None
     try:
+        if event not in ("pre-edit", "pre-bash") and _location_warned(event, data):
+            return 0
         return HOOKS[event](data)
     except Exception as exc:  # noqa: BLE001: a guard that crashes must not silently allow
         if event in ("pre-edit", "pre-bash"):

@@ -10,6 +10,7 @@ import datetime
 import difflib
 import hashlib
 import json
+import os
 import re
 import shlex
 import sys
@@ -50,7 +51,257 @@ def load(root):
         st = json.loads(f.read_text())
     except (OSError, ValueError):
         return None
-    return migrate(st) if isinstance(st, dict) and isinstance(st.get("files"), dict) else None
+    return merge_local(root, migrate(st)) if isinstance(st, dict) and isinstance(st.get("files"), dict) else None
+
+
+# ---------------------------------------------------------------- the machine-local ledger (0053 contract 15, ADR 0012)
+
+LOCAL_LEDGER = ".aiops/state/local-projections.json"  # ignored by git and protected with .aiops/state/
+LOCAL_SCHEMA = 1
+LOCAL_FILES = {  # the files that name this machine's engine, per harness
+    "codex": (".codex/sdlc-hook.sh", ".codex/hooks.json"),
+    "opencode": (".opencode/sdlc-hook.sh", ".opencode/plugins/sdlc-zouj.ts"),
+}
+LOCAL_PATHS = tuple(p for paths in LOCAL_FILES.values() for p in paths)
+MIGRATION_NOTE = (
+    "These files are now machine-local and must leave git: run git rm --cached -- {files}, then commit with .gitignore "
+    "and .aiops/install-state.json. After teammates pull, git deletes these files from their working trees; until each "
+    "of them runs sdlc repair in their own terminal, Codex and OpenCode run no guards there."
+)
+HOOKS_NOTE = (
+    ".codex/hooks.json may hold hooks of your own: ignoring it makes those machine-local too. Put the hooks you want on "
+    "every machine in ~/.codex/hooks.json."
+)
+
+
+class Projections(dict):
+    """The two ledgers merged by path. `problem` is (reason, procedure) when the local one can't be used, and every
+    writer refuses on it; `committed` holds the LOCAL_PATHS entries install-state still has. `moving` is set by the
+    commands that take those out of git whole, with the ignore lines and the note (bind codex or opencode, repair,
+    upgrade): any other save leaves them in install-state (0053 review C-2)."""
+
+    problem = None
+    committed = None
+    moving = False
+
+
+def _read_local(root):
+    """(entries, problem) of the local ledger; ({}, None) when there is none."""
+    from pathlib import Path
+
+    f = Path(root) / LOCAL_LEDGER
+    link = cli.symlink_on_path(Path(root), LOCAL_LEDGER)
+    fix = (f"look at {LOCAL_LEDGER}; if it can't be fixed, delete it, move the hook files it recorded aside "
+           f"({', '.join(LOCAL_PATHS)}), run `sdlc bind codex` or `sdlc bind opencode` (the harness you use) in your own "
+           "terminal, and copy hooks of your own back into .codex/hooks.json")  # fmt: skip
+    if link:
+        return {}, (f"{link} is a symlink", "replace the link with the real file or directory")
+    if not f.exists():
+        return {}, None
+    try:
+        data = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return {}, ("it can't be read as JSON", fix)
+    if not isinstance(data, dict) or not isinstance(data.get("projections"), dict):
+        return {}, ("it holds no `projections` object", fix)
+    if data.get("schema") != LOCAL_SCHEMA:
+        return {}, (f"it is schema {data.get('schema')!r}, which this engine doesn't know", "upgrade the engine")
+    if set(data["projections"]) - set(LOCAL_PATHS):
+        return {}, ("it records a path that isn't machine-local", fix)
+    return data["projections"], None
+
+
+def merge_local(root, st):
+    """`st` with this machine's entries in its `projections` (Projections). Never raises: refuse_problem() does."""
+    if not isinstance(st.get("projections"), dict):
+        return st
+    merged = Projections(st["projections"])
+    merged.committed = {p: e for p, e in merged.items() if p in LOCAL_PATHS}
+    local, merged.problem = _read_local(root)
+    both = sorted(set(local) & set(merged.committed))
+    if both:
+        merged.problem = (
+            f"{', '.join(both)}: recorded in both {STATE} and {LOCAL_LEDGER}",
+            f"if this branch is older than the commit that took these files out of git, merge that commit; else delete "
+            f"{LOCAL_LEDGER} and run sdlc repair in your own terminal",
+        )
+    merged.update(local)
+    st["projections"] = merged
+    return st
+
+
+def local_problem(ledger):
+    """(reason, procedure) when the local ledger can't be used, else None."""
+    return getattr(ledger, "problem", None)
+
+
+def refuse_local(st, command):
+    """True, with the reason and the procedure printed, when the machine-local ledger can't be used."""
+    from . import projections
+
+    try:
+        projections.refuse_local(st.get("projections"))
+    except projections.ProjectionRefused as exc:
+        out(f"{command} refused: {exc}", sys.stderr)
+        return True
+    return False
+
+
+def split_ledger(root, ledger):
+    """(install-state's entries, the local ledger's or None to leave that file alone). Only a human's command that is
+    `moving` them takes entries out of install-state: under an agent's marker, or with a problem, each stays as it is
+    recorded."""
+    committed = {p: e for p, e in ledger.items() if p not in LOCAL_PATHS}
+    mine = {p: e for p, e in ledger.items() if p in LOCAL_PATHS}
+    local, problem = _read_local(root)
+    stay = getattr(ledger, "committed", None)
+    if problem or local_problem(ledger) or approvals.running_under_agent():
+        committed.update({p: e for p, e in mine.items() if p not in local} if stay is None else stay)
+        return committed, None
+    if stay and not ledger.moving:
+        committed.update({p: mine.pop(p) for p in stay if p in mine})
+    return committed, mine if mine != local else None
+
+
+def _save_local(root, entries):
+    from .projections import atomic_write
+
+    path = root / LOCAL_LEDGER
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = json.dumps({"schema": LOCAL_SCHEMA, "projections": entries}, indent=2, sort_keys=True) + "\n"
+    atomic_write(path, data.encode("utf-8"))
+
+
+STATE_IGNORES = {a + ".aiops/state" + b for a in ("", "/") for b in ("", "/")}  # .gitignore lines that cover the ledger
+
+
+def _ignore_block(harness):
+    return [f"# zouj-ai-sdlc: this machine's {harness} binding (sdlc bind {harness})", *("/" + p for p in LOCAL_FILES[harness])]
+
+
+def _read_gitignore(root):
+    if cli.symlink_on_path(root, ".gitignore"):
+        raise OSError(".gitignore is a symlink; refusing to write through it")
+    f = root / ".gitignore"
+    return f.read_bytes() if f.is_file() else b""
+
+
+def ignored_text(root, harnesses):
+    """(the root .gitignore's bytes, the same with the harnesses' machine-local files), each line added only when
+    missing. Refuses a link (OSError)."""
+    old = new = _read_gitignore(root)
+    for harness in harnesses:
+        have = {ln.strip() for ln in new.decode("utf-8", errors="replace").splitlines()}
+        comment, *lines = _ignore_block(harness)
+        if not have & STATE_IGNORES:  # `sdlc init` writes .aiops/state/; an uninstall may have taken it out
+            lines.append("/" + LOCAL_LEDGER)
+        missing = [ln for ln in lines if ln not in have]
+        if missing:
+            new += b"\n" if new and not new.endswith(b"\n") else b""
+            new += "".join(ln + "\n" for ln in (comment, *missing)).encode()
+    return old, new
+
+
+def ensure_ignored(root, *harnesses):
+    """Add the harnesses' machine-local files to the root .gitignore: True if written."""
+    old, new = ignored_text(root, [h for h in harnesses if h in LOCAL_FILES])
+    if new != old:
+        cli.write_file(root, ".gitignore", new)
+    return new != old
+
+
+def drop_ignored(root, harness):
+    """Remove exactly the lines ensure_ignored adds, keeping every other byte: True if written."""
+    if harness not in LOCAL_FILES:
+        return False
+    old = _read_gitignore(root)
+    ours = {ln.encode() for ln in _ignore_block(harness)}
+    others = {("/" + p).encode() for h, files in LOCAL_FILES.items() if h != harness for p in files}
+    if not others & {ln.strip() for ln in old.splitlines()}:  # the last harness: its ledger names no file now
+        ours.add(("/" + LOCAL_LEDGER).encode())
+    new = b"".join(ln for ln in old.splitlines(keepends=True) if ln.rstrip(b"\r\n") not in ours)
+    if new == old:
+        return False
+    if new:
+        cli.write_file(root, ".gitignore", new)
+    else:
+        remove_file(root, ".gitignore")
+    return True
+
+
+def tracked_local(root):
+    """The machine-local files git still tracks (a binding committed before 0053), sorted."""
+    from .machine import git
+
+    return sorted((git(root, "ls-files", "--", *LOCAL_PATHS) or "").splitlines())
+
+
+LAUNCHER_LINE_RE = re.compile(
+    r"^(# sdlc-launcher: 1|engine_py='([^'\n]*)'|engine_lib='([^'\n]*)'|engine_version='([^'\n]*)')$", re.M
+)
+
+
+def _names_engine(text, py, lib, version):
+    """Whether .codex/hooks.json's commands or the OpenCode plugin's constants name the launcher's engine. The launcher
+    refuses the call when they differ."""
+    values = (py, lib, version)
+    try:
+        return " ".join(("--engine", *(f"'{v}'" for v in values))) in json.dumps(json.loads(text), ensure_ascii=False)
+    except ValueError:
+        return all(json.dumps(v) in text for v in values)
+
+
+def _launcher_row(root, harness, ledger):
+    """One harness's (ok, message): a tick only when both its files are as the engine wrote them, name the same engine,
+    and that engine is there (0053 review C-6), as anything else runs no guard or blocks every call."""
+    from . import engine_record, projections
+
+    launcher, other = LOCAL_FILES[harness]
+    names = {launcher: f"{harness} launcher {launcher}: ", other: f"{harness} hooks {other}: "}
+    for path, name in names.items():
+        if cli.symlink_on_path(root, path) or not (root / path).is_file():
+            return False, name + "missing on this machine: run sdlc repair"
+        if path not in ledger:
+            return False, name + "not written by sdlc on this machine: look at it, delete it, then run sdlc repair"
+        states = {s for _p, _k, h, s in projections.status(root, {path: ledger[path]}) if h == harness}
+        if states != {"current"}:
+            return False, name + "changed since the engine wrote it: run sdlc repair to see the difference"
+    text = {p: (root / p).read_text(encoding="utf-8", errors="replace") for p in names}
+    found = LAUNCHER_LINE_RE.findall(text[launcher])
+    py, lib, version = (next((m[i] for m in found if m[i]), "") for i in (1, 2, 3))
+    if not (any(m[0].startswith("#") for m in found) and py and lib and version):
+        return None, names[launcher] + "written before 0.8: run sdlc repair"
+    if not _names_engine(text[other], py, lib, version):
+        return False, names[other] + "names another engine than the launcher: run sdlc repair"
+    home = os.environ.get("HOME", "")
+    engine = f"{engine_record.shown(lib, home)} {engine_record.shown(version, '')}, run by {engine_record.shown(py, home)}"
+    if not os.access(py, os.X_OK) or not os.path.isdir(os.path.join(lib, "sdlc_engine")):
+        return False, (f"{names[launcher]}the engine it records is gone ({engine}): run sdlc repair from the engine "
+                       "this repository should run")  # fmt: skip
+    return True, f"{names[launcher]}records {engine}"
+
+
+def launcher_rows(root):
+    """`sdlc doctor`'s [(ok, message, fix)] for the machine-local ledger and each bound launcher: ok None is a warning.
+    Reads only, and runs no launcher."""
+
+    ledger = ((load(root) or {}).get("projections")) or {}
+    problem = local_problem(ledger)
+    if problem:
+        return [(False, f"{LOCAL_LEDGER}: {problem[0]}", problem[1])]
+    owners = set()
+    for entry in ledger.values():
+        if isinstance(entry, dict) and isinstance(entry.get("owners"), dict):
+            owners.update(entry["owners"])
+    return [(*_launcher_row(root, harness, ledger), "") for harness in LOCAL_FILES if harness in owners]
+
+
+def migration_note(files):
+    """What the human does about tracked machine-local files, or "" when there are none."""
+    if not files:
+        return ""
+    note = MIGRATION_NOTE.replace("{files}", " ".join(files))
+    return note + ("\n" + HOOKS_NOTE if ".codex/hooks.json" in files else "")
 
 
 def migrate(st):
@@ -74,7 +325,13 @@ def require_writable(st):
 
 
 def save(root, st):
+    """Write install-state, and the entries of the machine-local files to their own ledger first (0053 S15): a failure
+    between the two leaves an entry in both, which is refused, never lost."""
     require_writable(st)
+    committed, local = split_ledger(root, st.get("projections") or {})
+    if local is not None:
+        _save_local(root, local)
+    st = dict(st, projections=committed) if "projections" in st else st
     cli.write_file(root, STATE, (json.dumps(st, indent=2, sort_keys=True) + "\n").encode())
 
 
@@ -88,7 +345,7 @@ def record(root, written, profile=None, stack=None, ref=None, parts=None, data=N
     if not paths:
         return
     version = cli.plugin_version()
-    st = load(root) or {"schema": SCHEMA, "files": {}, "migrations": [], "projections": {}}
+    st = load(root) or merge_local(root, {"schema": SCHEMA, "files": {}, "migrations": [], "projections": {}})
     try:
         require_writable(st)
     except LedgerVersionError as exc:  # a newer plugin's record is never overwritten (0035 S1)
@@ -384,6 +641,173 @@ def classify_projections(root, st):
     return projections.status(root, ledger, _desired_projections(root, ledger))
 
 
+class EngineFiles:
+    """What one `repair` or `upgrade` does about the files that name this machine's engine (0053 contracts 5, 6, 9, 12,
+    15), decided before it writes anything. Raises engine_record.Refused or ProjectionRefused, with nothing written."""
+
+    def __init__(self, root, st, command, opts, agent, specs, human):
+        from . import engine_record
+
+        self.root, self.command, self.agent = root, command, agent
+        self.home = os.environ.get("HOME", "")
+        self.engine = engine_record.running()
+        self.args = [command] + (["--force"] if opts["--force"] else [])
+        ledger = st["projections"]
+        harnesses, unusable = self._harnesses(ledger)
+        rows = [(p, h, s) for p, _k, h, s in classify_projections(root, st) if p in LOCAL_PATHS]
+        edited = [(p, h) for p, h, s in rows if s == "modified"]
+        self.held = [p for p in human if p in LOCAL_PATHS]
+        self.tracked = tracked_local(root) if harnesses and not agent else []
+        self.moving = not agent and bool(getattr(ledger, "committed", None))
+        if self.moving:
+            ledger.moving = True
+        writes = any(s.path in LOCAL_PATHS for s in specs) or bool(edited)
+        # The human's command always reads the record; the agent's only when it concerns a bound harness's files.
+        concerned = writes or self.held or unusable
+        recorded = ()
+        if not agent or harnesses and concerned:
+            recorded = engine_record.recorded_engines(command, self.home)
+        bound = not agent and any(s == "current" for _p, _h, s in rows)
+        self.add = writes or bound and self.engine.lib not in recorded
+        if self.add or self.held or unusable:
+            engine_record.check(command, root, self.home, opts, self.args)
+        self.forced = self._overwrites(ledger, edited)
+        if self.forced and not opts["--force"]:
+            self._refuse_edited()
+        written = {s.path for s in specs} | {a.spec.path for a in self.forced} | set(self.tracked)
+        self.ignore = [h for h, files in LOCAL_FILES.items() if not agent and set(files) & written]
+        ignored_text(root, self.ignore)  # a link is refused now, not after the files
+
+    def _harnesses(self, ledger):
+        """(the harnesses with machine-local files that the ledger's valid entries name, whether the running engine is
+        one that no launcher can name: contract 5 then says which part)."""
+        from . import projections
+
+        harnesses, unusable = set(), False
+        for path, entry in ledger.items():
+            try:
+                projections.validate_entry(self.root, path, entry)
+            except projections.ProjectionRefused:
+                continue
+            harnesses.update(h for h in entry["owners"] if h in LOCAL_FILES)
+        for harness in harnesses:
+            try:
+                projections.desired(harness)
+            except projections.ProjectionRefused:
+                unusable = True
+        return harnesses, unusable
+
+    def _overwrites(self, ledger, edited):
+        """The overwrite of each hand-edited file; a tampered entry is refused as such."""
+        from . import projections
+
+        want = {(s.path, s.harness): s for s in _desired_projections(self.root, ledger)}
+        forced = []
+        for path, harness in edited:
+            projections.validate_entry(self.root, path, ledger[path])
+            spec = want.get((path, harness))
+            if spec is not None:
+                forced.append(projections.overwrite_action(self.root, spec, ledger))
+        return forced
+
+    def _refuse_edited(self):
+        """Without --force: each hand-edited file's difference, and the command that replaces it."""
+        from . import engine_record
+
+        again = engine_record.engine_command(self.command, "--force", engine=self.engine)
+        lines = []
+        for a in self.forced:
+            show_diff(a.spec.path, a.old, a.new)
+            lines.append(
+                f"{a.spec.path} was edited by hand since the engine wrote it, so {self.command} wrote nothing. To "
+                f"replace it with the version above, run in your own terminal: {again}"
+            )
+        raise engine_record.Refused("\n".join(lines))
+
+    @property
+    def work(self):
+        return bool(self.forced or self.moving)
+
+    def announce(self):
+        from . import engine_record
+
+        if self.held:
+            out(f"  not written: {', '.join(self.held)}")
+            out(engine_record.held_message(self.engine, self.home, *self.args))
+        for a in self.forced:
+            out(f"  ~ overwrite {a.spec.path} ({a.spec.kind}, {a.spec.harness}): edited by hand, replaced by --force")
+        if self.moving:
+            out(f"  ~ move the machine-local files' records from {STATE} to {LOCAL_LEDGER}")
+
+    def before(self):
+        """Before the files, so an interrupted run never leaves them to be committed."""
+        ensure_ignored(self.root, *self.ignore)
+
+    def write(self, st):
+        """The forced files. The others go through apply_projections."""
+        from . import projections
+
+        def persist(_ledger):
+            stamp(st)
+            save(self.root, st)
+
+        return [projections.overwrite(self.root, a, st["projections"], persist) for a in self.forced]
+
+    def finish(self):
+        """After every other write, or when there was none: the record and the notes. The command's exit code."""
+        from . import engine_record
+
+        if self.tracked:
+            out(migration_note(self.tracked))
+        if self.agent:
+            return 0
+        return engine_record.report_update(
+            self.home, out, lambda m: out(m, sys.stderr), f"{self.command} is done",
+            add=self.engine.lib if self.add else None, prune=True)  # fmt: skip
+
+
+def _engine_files(*args):
+    """EngineFiles, or None with its refusal printed."""
+    from . import engine_record, projections
+
+    try:
+        return EngineFiles(*args)
+    except engine_record.Refused as exc:
+        out(str(exc), sys.stderr)
+    except (projections.ProjectionRefused, OSError) as exc:
+        out(f"{args[2]} refused: {exc}", sys.stderr)
+    return None
+
+
+def repair_record(opts, home):
+    """(exit code or None to go on, whether the record was repaired): contract 11, before anything else `repair` does."""
+    from . import engine_record
+
+    try:
+        engine_record.recorded_engines("repair", home)
+        return None, False
+    except engine_record.Refused as refused:
+        if approvals.running_under_agent():
+            out(f"{refused}\n  {engine_record.engine_command('repair')}", sys.stderr)
+            return 1, False
+        try:
+            if opts["--dry-run"]:
+                engine_record._directory(home, create=False)  # its problems aren't repair's to fix
+                out(f"The engines record ({engine_record.RECORD}) can't be read: sdlc repair backs it up beside it and "
+                    "writes a readable one, then plans the rest.\nDry run: nothing was written.")
+                return 0, False
+            report = engine_record.repair(home)
+        except engine_record.RecordRefused as exc:
+            out(engine_record.record_refusal("repair", exc), sys.stderr)
+            return 1, False
+        except OSError as exc:
+            out(f"repair refused: the engines record can't be replaced ({exc}).", sys.stderr)
+            return 1, False
+    if report is not None:
+        out(report.text(home))
+    return None, report is not None
+
+
 def plan_projections(root, st, agent, statuses):
     """(specs, human, kept, unplaced) for the recorded projections whose status is in statuses: the running
     plugin's projection to apply, the paths the agent may not write, and the modified ones (never changed). With
@@ -406,7 +830,7 @@ def plan_projections(root, st, agent, statuses):
     for path, _kind, harness, status in classify_projections(root, st):
         if status == "modified":
             kept.append((path, harness))
-        elif status in statuses and (path, harness) in want:
+        elif (status in statuses or path in LOCAL_PATHS and status == "stale") and (path, harness) in want:
             take(path, want[(path, harness)])
     if "missing" in statuses:
         for spec in wanted:
@@ -475,6 +899,9 @@ def cmd_list_installed(root, args):
     out("Summary: " + ", ".join(f"{n} {s}" for s, n in counts.items() if n))
     from . import projections
 
+    problem = local_problem(st.get("projections"))
+    if problem:
+        out(f"  ! {LOCAL_LEDGER}: {problem[0]}. Procedure: {problem[1]}")
     preview = json.loads(json.dumps(st.get("projections") or {}))
     adopted = projections.adopt_regions(root, preview)  # a preview only: nothing is written
     proj = projections.status(root, preview, _desired_projections(root, preview))
@@ -586,7 +1013,7 @@ def adopt(root):
                 "declined": True,
                 "human_owned": bool(cli.HUMAN_OWNED_RE.match(rel)),
             }
-    return {
+    return merge_local(root, {
         "schema": SCHEMA,
         "adopted": True,
         "files": files,
@@ -598,20 +1025,44 @@ def adopt(root):
         "parts": parts,
         "profile": config(root).get("profile", "team"),
         "updated_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-    }
+    })
 
 
 # ---------------------------------------------------------------- shared by repair, upgrade and uninstall
 
 
 def parse(args, name):
-    """({"--dry-run": bool, "--yes": bool}, None) or (None, why): the lifecycle commands take only these flags."""
-    opts = {"--dry-run": False, "--yes": False}
+    """({"--dry-run": bool, "--yes": bool, "--force": bool}, None) or (None, why): the lifecycle commands take only
+    these flags, and --force only `repair` and `upgrade` (0053 contract 12)."""
+    opts = {"--dry-run": False, "--yes": False, "--force": False}
+    force = name in ("repair", "upgrade")
     for a in args:
-        if a not in opts:
-            return None, f"unknown option {a!r}; `sdlc {name}` takes --dry-run and --yes"
+        if a not in opts or a == "--force" and not force:
+            return None, f"unknown option {a!r}; `sdlc {name}` takes --dry-run{', --yes and --force' if force else ' and --yes'}"
         opts[a] = True
     return opts, None
+
+
+def _force_refused(name, opts):
+    """True, with the human's command printed, for the agent's `--force` (0053 contract 9)."""
+    from . import engine_record
+
+    if not opts["--force"] or not approvals.running_under_agent():
+        return False
+    out(engine_record.held_message(engine_record.running(), os.environ.get("HOME", ""), name, "--force"), sys.stderr)
+    return True
+
+
+def _held_note(name, verb, human, tail=""):
+    """The paths the agent's run leaves to the human, but for the engine-bearing ones (EngineFiles.announce)."""
+    from . import engine_record
+
+    rest = [p for p in human if p not in LOCAL_PATHS]
+    if rest:
+        out(
+            f"Human-owned or locked, not {verb} when the agent runs {name}{tail}. The human runs, in their own terminal:\n"
+            f"  {engine_record.engine_command(name)}\n  for: " + ", ".join(rest)
+        )
 
 
 def human_command(name):
@@ -701,12 +1152,21 @@ def stamp(st):
 
 
 def cmd_repair(root, args):
-    """Re-create missing managed files. Never touches a modified, stale or current one (upgrade does stale)."""
+    """Re-create missing managed files. Never touches a modified, stale or current one (upgrade does stale), but for
+    the files that name this machine's engine: a stale one is pointed at the running engine, an edited one is refused
+    (`--force` overwrites it), and an unreadable engines record is replaced first (0053 S17)."""
     opts, why = parse(args, "repair")
     if why:
         out(f"{why}. Nothing was written.", sys.stderr)
         return 1
+    if _force_refused("repair", opts):
+        return 1
+    code, repaired = repair_record(opts, os.environ.get("HOME", ""))
+    if code is not None:
+        return code
     why = refusal(root)
+    if why and repaired:  # run outside a repo, for the record alone
+        return 0
     if why:
         out(why, sys.stderr)
         return 1
@@ -718,6 +1178,8 @@ def cmd_repair(root, args):
         return 1
     if st is None:
         st, adopted = adopt(root), True
+    if refuse_local(st, "repair"):
+        return 1
     agent = approvals.running_under_agent()
     ref = st.get("ref") or f"v{cli.plugin_version()}"
     restore, human = [], []
@@ -733,15 +1195,18 @@ def cmd_repair(root, args):
     regions = projections.adopt_regions(root, st.setdefault("projections", {}))
     proj, proj_human, _, unplaced = plan_projections(root, st, agent, ("missing",))
     human += proj_human
+    engine = _engine_files(root, st, "repair", opts, agent, proj, proj_human)
+    if engine is None:
+        return 1
     note_unplaced(unplaced)
     if adopted:
         out(
             f"No install state: adopting this repo ({len([1 for e in st['files'].values() if e['sha256']])} files "
             f"match a released scaffold; the others are `modified` and are never touched). Writes {STATE}."
         )
-    if not restore and not human and not adopted and not proj and not regions:
+    if not restore and not human and not adopted and not proj and not regions and not engine.work:
         out("Nothing to repair: every managed file is on disk.")
-        return 0
+        return 0 if opts["--dry-run"] else engine.finish()
     for rel in restore:
         out(f"  + restore {rel}")
     for spec in proj:
@@ -749,21 +1214,20 @@ def cmd_repair(root, args):
         out(f"  + {verb} {spec.path} ({spec.kind}, {spec.harness})")
     if regions:
         out(f"  + record the v1 guidance regions found without a record in {STATE}")
-    if human:
-        out(
-            "Human-owned or locked, not restored when the agent runs repair. The human runs, in their own terminal:\n"
-            f"  {human_command('repair')}\n  for: " + ", ".join(human)
-        )
+    engine.announce()
+    _held_note("repair", "restored", human)
     rc = confirm(opts, "repair")
     if rc is not None:
         return rc
     written = []
     try:
+        engine.before()
         for rel in restore:
             write_scaffold(root, st, rel, expected_for(rel, ref, st))
             written.append(rel)
         stamp(st)
         save(root, st)
+        written += engine.write(st)
         written += apply_projections(root, st, proj)
     except OSError as exc:
         out(cli.write_failure(exc, written), sys.stderr)
@@ -775,7 +1239,7 @@ def cmd_repair(root, args):
     note = projections.hooks_note(written)
     if note:
         out(note)
-    return 0
+    return engine.finish()
 
 
 # ---------------------------------------------------------------- the ref upgrade pins
@@ -914,6 +1378,8 @@ def cmd_upgrade(root, args):
     if why:
         out(f"{why}. Nothing was written.", sys.stderr)
         return 1
+    if _force_refused("upgrade", opts):
+        return 1
     why = refusal(root)
     if why:
         out(why, sys.stderr)
@@ -927,6 +1393,8 @@ def cmd_upgrade(root, args):
         return 1
     if st is None:
         st, adopted = adopt(root), True
+    if refuse_local(st, "upgrade"):
+        return 1
     from . import projections
 
     ref, warning = resolve_ref()
@@ -934,6 +1402,11 @@ def cmd_upgrade(root, args):
     regions = projections.adopt_regions(root, st.setdefault("projections", {}))
     proj, proj_human, proj_kept, unplaced = plan_projections(root, st, agent, ("stale", "missing"))
     human += proj_human
+    engine = _engine_files(root, st, "upgrade", opts, agent, proj, proj_human)
+    if engine is None:
+        return 1
+    replaced = {a.spec.path for a in engine.forced}
+    proj_kept = [(path, harness) for path, harness in proj_kept if path not in replaced]
     note_unplaced(unplaced)
     done = set(st.get("migrations") or [])
     pending = [m for m in migrations.MIGRATIONS if m.id not in done and m.applies(root)]
@@ -941,7 +1414,7 @@ def cmd_upgrade(root, args):
     if warning:
         out(f"! {warning}")
     if (
-        not (actions or human or adopted or finished or proj or regions)
+        not (actions or human or adopted or finished or proj or regions or engine.work)
         and st.get("plugin_version") == version
         and st.get("ref") == ref
     ):
@@ -950,7 +1423,7 @@ def cmd_upgrade(root, args):
         out(f"Already at {version} (ref {ref}). Nothing to upgrade.")
         for m in pending:
             out(f"  ! migration {m.id} is pending: {m.why}. The human runs `{m.command}` in their own terminal.")
-        return 0
+        return 0 if opts["--dry-run"] else engine.finish()
     out(f"Upgrade {st.get('plugin_version') or 'an adopted repo'} → {version}, ref {st.get('ref')} → {ref}")
     if adopted:
         out(f"  No install state: adopting this repo first ({STATE}).")
@@ -980,12 +1453,8 @@ def cmd_upgrade(root, args):
     for rel, status in classify(root, st).items():
         if status == "declined":
             out(f"  ! {rel} is declined (removed before adoption); upgrade never re-creates it")
-    if human:
-        out(
-            "Human-owned or locked, not written when the agent runs upgrade (install-state keeps them at their old "
-            f"version). The human runs, in their own terminal:\n  {human_command('upgrade')}\n  for: "
-            + ", ".join(human)
-        )
+    engine.announce()
+    _held_note("upgrade", "written", human, " (install-state keeps them at their old version)")
     for m in pending:
         out(
             f"  ! migration {m.id}: {m.why}. "
@@ -1000,6 +1469,7 @@ def cmd_upgrade(root, args):
         return rc
     written = []
     try:
+        engine.before()
         for kind, rel, data in actions:
             if kind == "pin":
                 entry, before = st["files"].get(rel), sha256_file(root / rel)
@@ -1016,6 +1486,7 @@ def cmd_upgrade(root, args):
         st.pop("adopted", None)
         stamp(st)
         save(root, st)
+        written += engine.write(st)
         written += apply_projections(root, st, proj)
     except OSError as exc:
         out(cli.write_failure(exc, written), sys.stderr)
@@ -1030,7 +1501,7 @@ def cmd_upgrade(root, args):
     note = projections.hooks_note(written)
     if note:
         out(note)
-    return 0
+    return engine.finish()
 
 
 # ---------------------------------------------------------------- uninstall
@@ -1108,7 +1579,12 @@ def cmd_uninstall(root, args):
         out(f"  - remove {rel}")
     if (root / STATE).is_file():
         out(f"  - remove {STATE}")
-    out("  - remove the .aiops/state/ and .aiops/logs/ lines from .gitignore")
+    dropped = GITIGNORE_LINES
+    if (root / LOCAL_LEDGER).exists():  # it holds this machine's paths: still not for a commit
+        dropped = GITIGNORE_LINES[2:]
+        out(f"  = {LOCAL_LEDGER}: kept with its .gitignore line (this machine's Codex or OpenCode binding; `sdlc "
+            "unbind` first removes it)")  # fmt: skip
+    out(f"  - remove the {' and '.join(ln for ln in dropped if not ln.startswith('#'))} line(s) from .gitignore")
     for rel, reason in kept:
         out(f"  = {rel}: {reason}")
     out("Kept: .aiops/ and its intent folders (the audit trail), and every file the plugin didn't write.")
@@ -1124,7 +1600,7 @@ def cmd_uninstall(root, args):
             remove_file(root, STATE)
         gi = root / ".gitignore"
         if gi.is_file() and not gi.is_symlink():
-            lines = [ln for ln in gi.read_text().splitlines() if ln not in GITIGNORE_LINES]
+            lines = [ln for ln in gi.read_text().splitlines() if ln not in dropped]
             if any(ln.strip() for ln in lines):
                 cli.write_file(root, ".gitignore", ("\n".join(lines).rstrip("\n") + "\n").encode())
             else:

@@ -476,6 +476,18 @@ F2A_RESOURCE_ROWS = (
     "M\tlib/sdlc_engine/resources/defaults/rules",
     "M\tlib/sdlc_engine/resources/defaults/rules.md",
 )
+F2B_HOOKS = tuple(base + name + ".sh" for base in ("hooks/", "lib/sdlc_engine/resources/hooks/") for name in (
+    "engine", "guard-bash", "guard-deploy", "guard-files", "guard-read", "guard-tests", "post-edit-format",
+    "stop-verify"))  # fmt: skip
+# 0053 (the plan's boundary allowlists): the launchers, the plugin and the Codex hooks name the bound engine (S11-S14);
+# the plugin's hooks change one comment (S19)
+F2B_RESOURCE_ROWS = (
+    "M\tlib/sdlc_engine/resources/templates/bindings/codex-hook.sh",
+    "M\tlib/sdlc_engine/resources/templates/bindings/codex-hooks.json",
+    "M\tlib/sdlc_engine/resources/templates/bindings/opencode-hook.sh",
+    "M\tlib/sdlc_engine/resources/templates/bindings/opencode-plugin.ts",
+    *("M\t" + p for p in F2B_HOOKS if p.startswith("lib/")),
+)
 
 
 class Boundaries(unittest.TestCase):
@@ -548,6 +560,8 @@ class Boundaries(unittest.TestCase):
                  ":(exclude)lib/sdlc_engine/resources/defaults/toolchain-paths",  # 0052 S8: the record, uv, pyenv, pipx
                  ":(exclude)lib/sdlc_engine/resources/defaults/rules",  # 0052 S11: the G-TOOL-01/02 titles
                  ":(exclude)lib/sdlc_engine/resources/defaults/rules.md",  # 0052 S11: the new kinds, record, narrowing
+                 *(":(exclude)" + p for p in F2B_HOOKS),  # 0053 S19: one comment in each
+                 ":(exclude)lib/sdlc_engine/guards/git_ops.py",  # 0053 review round 2, M-B: the untracked hook files
                  # a release adds its version to the byte copy of defaults/scaffold-history.json (0.7.0)
                  ":(exclude)lib/sdlc_engine/resources/defaults/scaffold-history.json"]
         out = subprocess.run(["git", "-C", str(ROOT), "diff", "--name-only", "main", "--", *paths],
@@ -587,6 +601,7 @@ class Boundaries(unittest.TestCase):
                        or ln == "M\t" + gemini or ln in CODEX_RESOURCE_ROWS or ln in OPENCODE_RESOURCE_ROWS
                        or ln in F1_RESOURCE_ROWS  # 0051 S5: open question 1
                        or ln in F2A_RESOURCE_ROWS  # 0052 S11
+                       or ln in F2B_RESOURCE_ROWS  # 0053
                        or ln == "M\tlib/sdlc_engine/resources/.claude-plugin/plugin.json"  # 0041 R-5
                        or ln == "M\tlib/sdlc_engine/resources/templates/scaffold/.aiops/README.md"  # 0048 S5
                        or ln == "M\tlib/sdlc_engine/resources/defaults/scaffold-history.json")]  # a release (0.7.0)
@@ -598,7 +613,8 @@ class Boundaries(unittest.TestCase):
         import sys
 
         code = ("import sys; from sdlc_engine.adapters import claude_code; from sdlc_engine import cli, guards; "
-                "bad = [m for m in ('sdlc_engine.canonical', 'sdlc_engine.projections') if m in sys.modules]; "
+                "bad = [m for m in ('sdlc_engine.canonical', 'sdlc_engine.projections', 'sdlc_engine.engine_record') "
+                "if m in sys.modules]; "
                 "assert not bad, bad")
         r = subprocess.run([sys.executable, "-I", "-c", f"import sys; sys.path.insert(0, {str(ROOT / 'lib')!r}); "
                             + code], capture_output=True, text=True)

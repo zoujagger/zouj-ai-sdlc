@@ -75,6 +75,16 @@ clearing them (`unset`, `env -u`, `env -i`) would let the agent pass as the huma
 not (0026, ADR 0004).
 Instead: leave the environment alone; human-only steps are run by the human.
 
+## G-ENV-06
+Why: `ZOUJ_SDLC_LIB` names the engine directory a launcher written before 0053 runs, and `ZOUJ_SDLC_DEV` lets this
+repository's checkout judge its own development (`make dev`). An agent that sets or clears one could choose the engine
+that judges its calls (0053). Refused in every repo, `.aiops/` or not (ADR 0004): an assignment or append anywhere
+(inside `env`, `env -S` and `bash -c` too), `unset`, `env -u`, `export`, `declare`, `typeset`, `readonly` or `local` of
+either name, `printf -v`, `read`, and a declaration whose name is computed (`export ${n}=…`), which could be either.
+Reading them (`echo "$ZOUJ_SDLC_LIB"`) passes.
+Instead: leave them alone; the human sets `ZOUJ_SDLC_LIB` in their own terminal before starting the harness, or runs
+`sdlc bind` or `sdlc repair` from the engine they want. A script that exports a computed name can use a literal one.
+
 ## G-LOCK-01
 Why: states 1-3 are read-only. Code changes only after the human types `Plan Approved NNNN`.
 Instead: finish the current artifact (intent, spec or plan) and ask for its approval; `sdlc status` shows which.
@@ -173,7 +183,8 @@ Instead: propose the change in chat; a human edits protected files.
 ## G-FILE-05
 Why: deleting or moving a directory takes everything in it: the whole repo (`.aiops/`, `.git/`), the CI audit
 workflow, `.claude/`, or a committed secret. The check counts protected-path globs and git-tracked files, not
-untracked build output.
+untracked build output. `git stash` and `git clean` are refused when they would take the hook files of a bound Codex
+or OpenCode, which git doesn't keep (0053).
 Instead: name the paths you mean (`rm -rf build/`, `rm src/old.py`), outside `.aiops/`, `.git/` and protected paths.
 
 ## G-FILE-06
@@ -393,6 +404,23 @@ that needs it exits 1 naming the list, writing nothing.
 Instead: tell the human; they replace the list with a readable regular file under 1 MiB without extglob operators
 and with at most two `*` per pattern,
 fix its permissions or path, or reinstall or repair the engine (or the plugin install). The message names the list.
+
+## G-FAIL-07
+Why: the engine that judges the agent's calls, or the Python interpreter that runs it, is where the agent or another
+user could change it (0053, ADR 0010 Contract 1). A guard blocks every call when either is inside the session's
+project; the prompt, stop, idle, session-start and post-edit hooks warn instead and do nothing, so nothing is approved.
+`sdlc bind`, `repair` and `upgrade` refuse to write a launcher for an engine or interpreter that is inside a project
+(any directory with a `.git` above it), in a directory others can write (a temporary directory included), at a path the
+launcher can't quote, or neither in a toolchain directory (uv, pipx, pyenv, Homebrew, a system site directory) nor in
+the engines record `~/.config/zouj-ai-sdlc/engines` and not confirmed by the human, or run by a Python that is neither its
+own nor the system's and not confirmed. In the standard pyenv and Homebrew folders the tool's own `.git` doesn't count,
+and on a Mac neither does Homebrew's `admin` group: any admin account of that Mac can then change the engine.
+Instead: tell the human; they install the engine outside every project and temporary directory (`uv tool install
+zouj-ai-sdlc`, `pipx install zouj-ai-sdlc`, Homebrew, or a virtualenv in a directory only they can write), then run
+`sdlc bind <harness>` or, in a repo already bound, `sdlc repair` from it in their own terminal. For an engine that is in
+no toolchain directory they type `record` when asked. This repository's own development runs the checkout through
+`make dev`, the one exception, and only for the guards: never at `bind`, `repair` or `upgrade`. The installed Claude Code
+plugin can't be moved, so a session whose project holds it (`~/.claude`) has to be started in another directory.
 
 ## G-BASH-01
 Why: shells nested more than three deep can't be inspected, so the guard can't tell what they write.

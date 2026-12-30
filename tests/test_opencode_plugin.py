@@ -1,7 +1,7 @@
 """0040 S6 (spec R-8, R-16): the plugin `.opencode/plugins/sdlc-zouj.ts` under node, with a fake OpenCode v2.6.6
 context (tests/fixtures/opencode-plugin-harness.mjs) and a stub launcher.
 
-The plugin is plain JavaScript (S1's PluginText), so it is copied to a temporary `.mjs` and imported as is. node is
+The plugin is plain JavaScript (S1's PluginText), so it is rendered to a temporary `.mjs` and imported as is. node is
 present on CI (`actions/setup-node`); without it locally the tests skip, and under CI they fail instead.
 """
 
@@ -13,7 +13,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+from helpers import ROOT, render_binding
+
 PLUGIN = ROOT / "lib" / "sdlc_engine" / "resources" / "templates" / "bindings" / "opencode-plugin.ts"
 HARNESS = ROOT / "tests" / "fixtures" / "opencode-plugin-harness.mjs"
 NODE = shutil.which("node")
@@ -47,7 +48,7 @@ class Plugin(unittest.TestCase):
         self.launcher = self.project / ".opencode" / "sdlc-hook.sh"
         self.launcher.write_text(STUB)
         self.plugin = self.tmp / "plugin.mjs"
-        shutil.copyfile(PLUGIN, self.plugin)
+        render_binding("opencode-plugin.ts", self.plugin, "/usr/bin/python3", "/opt/eng/lib", "1.2.3")  # 0053 S12
         self.log = self.tmp / "log"
 
     def run_plugin(self, scenario, mode="0", **env):

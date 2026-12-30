@@ -249,13 +249,15 @@ class EngineFiles(RepoCase):
                 else:
                     self.assertIn("writes into the engine these guards run", result[1])
 
-    def test_inside_the_project_is_project_code(self):
+    def test_inside_the_project_judges_nothing(self):
+        """An engine in the project is project code (R1-9), so since 0053 (contract 7) it doesn't judge the call."""
         lib = self.root / "vendor"
         shutil.copytree(self.site, lib)
         target = lib / "sdlc_engine" / "notes.txt"
         result = self.codex(lib, {"tool_name": "apply_patch",
                                   "tool_input": {"command": patch(add(str(target.relative_to(self.root)), "x"))}})
-        self.assertEqual(result, (0, ""))
+        self.assertEqual(result[0], 2, result[1])
+        self.assertIn("BLOCKED [G-FAIL-07]", result[1])
 
 
 class DuplicatePaths(unittest.TestCase):

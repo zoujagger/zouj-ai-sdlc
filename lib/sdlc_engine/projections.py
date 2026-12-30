@@ -82,13 +82,14 @@ def _version():
     return cli.plugin_version()
 
 
-def atomic_write(path, data, mode=None):
+def atomic_write(path, data, mode=None, prefix=".sdlc-tmp-", fsync_dir=False):
     """Replace path with data (bytes, or text written with newline="") atomically: a temporary file in the same
-    directory, fsync, then os.replace. The mode is kept (0o644 for a new file); a failure leaves path as it was."""
+    directory (named `prefix`…), fsync, then os.replace, then with `fsync_dir` an fsync of the directory. The mode is
+    kept (0o644 for a new file); a failure leaves path as it was."""
     path = Path(path)
     if mode is None:
         mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o644
-    fd, temporary = tempfile.mkstemp(prefix=".sdlc-tmp-", dir=str(path.parent))
+    fd, temporary = tempfile.mkstemp(prefix=prefix, dir=str(path.parent))
     try:
         if isinstance(data, str):
             stream = os.fdopen(fd, "w", encoding="utf-8", newline="")
@@ -106,9 +107,24 @@ def atomic_write(path, data, mode=None):
         except OSError:
             pass
         raise
+    if fsync_dir:
+        try:
+            fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_CLOEXEC", 0))
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        except OSError:  # path is replaced by now, and some network file systems refuse this (0053 review round 7)
+            pass
 
 
 def _refuse(path, reason, procedure, name=None):
+    from .lifecycle import LOCAL_LEDGER, LOCAL_PATHS
+
+    if procedure is LEDGER_FIX and path in LOCAL_PATHS:  # `sdlc repair` moves these entries to a ledger of their own
+        reason = reason.replace("install-state records", "the ledger records")
+        procedure = (f"remove that entry by hand from {LOCAL_LEDGER}, or from .aiops/install-state.json if it is still "
+                     "there, then run the command again")
     raise ProjectionRefused(path, reason, procedure, name)
 
 
@@ -453,6 +469,48 @@ def apply(root, actions, ledger, save):
     return written
 
 
+def overwrite(root, action, ledger, save):
+    """Write an overwrite_action, record it and save, as apply() does for the others."""
+    _impl(action.spec.kind).write(Path(root), action)
+    _record(ledger, action.spec, action.entry)
+    save(ledger)
+    return action.spec.path
+
+
+def overwrite_action(root, spec, ledger):
+    """The Action that replaces a file edited by hand (0053 contract 12): planned against a copy of the ledger that
+    records what is on disk now. For codex's hook items that is the item with our `sdlc-` marker at each pointer; the
+    human's own hooks aren't in it, so they stay. Refuses an entry the engine wouldn't have written, or a file it
+    can't read."""
+    return _impl(spec.kind).plan(Path(root), spec, _as_on_disk(Path(root), spec, ledger))
+
+
+def _as_on_disk(root, spec, ledger):
+    import copy
+
+    validate_entry(root, spec.path, ledger.get(spec.path))
+    out = copy.deepcopy(ledger)
+    owner = out[spec.path]["owners"][spec.harness]
+    target = _confined(root, spec)
+    if spec.kind == "file":
+        owner["sha256"] = sha256(target.read_bytes())
+        return out
+    kind, (_old, doc) = KIND_IMPL["json-items"], KIND_IMPL["json-items"].read(spec.path, target)
+    items = []
+    for item in owner["items"]:
+        pointer = tuple(item["pointer"])
+        marks = _markers(item["value"])
+        groups = [el for el in kind.array(spec.path, doc, pointer) or [] if _markers(el) & marks or _runs_launcher(el)]
+        if len(groups) > 1 or groups and not (_markers(groups[0]) & marks or _runs_launcher(groups[0], only=True)):
+            _refuse(spec.path, "more than one matcher group is the engine's or runs its launcher, or one also runs a "
+                    "hook of yours", "leave one group that runs only .codex/sdlc-hook.sh, then run the command again",
+                    name=_pkey(pointer))  # fmt: skip
+        items += [(pointer, el) for el in groups]
+    owner["items"] = [{"pointer": list(p), "value": v} for p, v in items]
+    owner["sha256"] = _items_canon(items)
+    return out
+
+
 def _owner_state(root, path, kind, owner):
     return _impl(kind).state(Path(root), path, owner)
 
@@ -574,8 +632,18 @@ def _validate_owner(path, kind, owner):
             _refuse(path, "install-state records `empty_inner` text that isn't whitespace", LEDGER_FIX)
 
 
+def refuse_local(ledger):
+    from . import lifecycle
+
+    problem = lifecycle.local_problem(ledger)
+    if problem:
+        _refuse(lifecycle.LOCAL_LEDGER, *problem)
+
+
 def validate_ledger(root, ledger, harness=None):
-    """validate_entry for every recorded entry (only those harness owns, when given)."""
+    """validate_entry for every recorded entry (only those harness owns, when given), after the machine-local ledger's
+    own problem: unreadable, or a path recorded in both ledgers (0053 S15)."""
+    refuse_local(ledger)
     for path in sorted(ledger):
         entry = ledger[path]
         owners = entry.get("owners") if isinstance(entry, dict) else None
@@ -664,18 +732,50 @@ CODEX_NOTE = (
     "Codex runs these hooks only in a trusted project, after you review them in `/hooks`.\n"
     "Codex pins that trust to each hook's hash: a hook changed by `sdlc upgrade` or `sdlc repair` is skipped until "
     "you review it again in `/hooks`.\n"
+    "The hooks name the engine they run ({engine}): when you review them in /hooks, check that it is an engine you "
+    "installed. .codex/hooks.json and .codex/sdlc-hook.sh are machine-local (git-ignored): each clone runs sdlc bind "
+    "codex or sdlc repair once.\n"
     "The hooks are a guardrail; CI's approval audit is the guarantee.\n"
-    "The launcher runs the engine installed for /usr/bin/python3 (or python3), or the one in $ZOUJ_SDLC_LIB, never "
-    "this working tree's."
+    "The launcher runs that engine with -I, never this working tree's, $ZOUJ_SDLC_LIB or the first python3 on PATH."
 )
+
+
+def _engine_note(note):
+    """A harness note naming the engine that runs this command, the one just bound."""
+    from . import engine_record
+
+    engine = engine_record.running()
+    lib, py = (engine_record.shown(p, os.environ.get("HOME", "")) for p in (engine.lib, engine.py))
+    return note.replace("{engine}", f"{lib}, {engine.version}, run by {py}")
+
+
+def render_engine(text, engine):
+    """`text` with the engine placeholders filled (0053 contracts 1, 2; `…-json}}` as an ASCII JSON string), or
+    ProjectionRefused when a value can't sit between single quotes as it is: nothing is escaped for the shell, so
+    nothing can be escaped wrongly."""
+    from . import engine_record
+
+    reason = engine_record.unquotable(engine)
+    if reason:
+        raise ProjectionRefused("the engine constants", reason, engine_record.INSTALL + ", then run the command from it")
+    for name, value in (("python", engine.py), ("dir", engine.lib), ("version", engine.version)):
+        text = text.replace("{{sdlc:engine-" + name + "}}", value)
+        text = text.replace("{{sdlc:engine-" + name + "-json}}", json.dumps(value, ensure_ascii=True))
+    return text
+
+
+def _rendered(name):
+    """A launcher template's bytes for the engine that runs this command."""
+    from . import asset_resources, engine_record
+
+    text = asset_resources.read_text(f"templates/bindings/{name}")
+    return render_engine(text, engine_record.running()).encode("utf-8")
 
 
 def _codex_hooks():
     """0039 (R-10): codex's launcher (a `file`) and its three hook matcher groups (one `json-items` projection)."""
-    from . import asset_resources
-
-    launcher = asset_resources.read_bytes("templates/bindings/codex-hook.sh")
-    groups = json.loads(asset_resources.read_text("templates/bindings/codex-hooks.json"))["hooks"]
+    launcher = _rendered("codex-hook.sh")
+    groups = json.loads(_rendered("codex-hooks.json"))["hooks"]
     return [Projection("codex", "file", CODEX_LAUNCHER, (), launcher),
             Projection("codex", "json-items", CODEX_HOOKS, tuple(("hooks", e) for e in CODEX_EVENTS),
                        tuple(groups[e][0] for e in CODEX_EVENTS))]
@@ -688,24 +788,22 @@ OPENCODE_NOTE = (
     "upgrade (written for OpenCode v2.6.6's plugin API).\n"
     "The idle check runs `make check` and can only warn, in OpenCode's log; approvals typed in OpenCode are not "
     "accepted (run `sdlc approve` in your own terminal).\n"
+    "The plugin and its launcher name the engine they run ({engine}): check that it is an engine you installed. Both "
+    "are machine-local (git-ignored): each clone runs sdlc bind opencode or sdlc repair once.\n"
     "The plugin is a guardrail; CI's approval audit is the guarantee.\n"
-    "The launcher runs the engine installed for /usr/bin/python3 (or python3), or the one in $ZOUJ_SDLC_LIB, never "
-    "this working tree's."
+    "The launcher runs that engine with -I, never this working tree's, $ZOUJ_SDLC_LIB or the first python3 on PATH."
 )
 
 
 def _opencode_files():
     """0040 (R-10): opencode's launcher and plugin, as `file` projections (its agents come through the mapping)."""
-    from . import asset_resources
-
-    return [Projection("opencode", "file", path, (),
-                       asset_resources.read_bytes(f"templates/bindings/{name}"))
+    return [Projection("opencode", "file", path, (), _rendered(name))
             for path, name in ((OPENCODE_LAUNCHER, "opencode-hook.sh"), (OPENCODE_PLUGIN, "opencode-plugin.ts"))]
 
 
 def opencode_note(written):
     """R-14's lines, when a bind, upgrade or repair wrote opencode's plugin or launcher; else None."""
-    return OPENCODE_NOTE if {OPENCODE_LAUNCHER, OPENCODE_PLUGIN} & set(written) else None
+    return _engine_note(OPENCODE_NOTE) if {OPENCODE_LAUNCHER, OPENCODE_PLUGIN} & set(written) else None
 
 
 def hooks_note(written):
@@ -722,7 +820,7 @@ def _held(path):
 
 def codex_hooks_note(written):
     """R-14's lines, when a bind, upgrade or repair wrote codex's hooks or launcher; else None."""
-    return CODEX_NOTE if {CODEX_LAUNCHER, CODEX_HOOKS} & set(written) else None
+    return _engine_note(CODEX_NOTE) if {CODEX_LAUNCHER, CODEX_HOOKS} & set(written) else None
 
 
 def desired(harness):
@@ -1240,6 +1338,15 @@ def _markers(value):
             and h["statusMessage"].startswith(PREFIX)}
 
 
+def _runs_launcher(value, only=False):
+    """Whether a matcher group runs Codex's launcher, which makes it the engine's whatever its label says (0053 review
+    round 3); with `only`, whether that is all it does."""
+    handlers = value.get("hooks") if isinstance(value, dict) else None
+    runs = [isinstance(h, dict) and HOOK_LAUNCHER in str(h.get("command")) for h in handlers or ()] \
+        if isinstance(handlers, list) else []  # fmt: skip
+    return bool(runs) and (all(runs) if only else any(runs))
+
+
 def _vacant(v):
     return v == [] or (isinstance(v, dict) and all(_vacant(x) for x in v.values()))
 
@@ -1336,9 +1443,9 @@ class JsonItemsKind:
         for pointer, value in zip(spec.names, spec.content):
             marks = _markers(value) | _markers(recorded.get(pointer))
             for el in self.array(spec.path, doc, pointer) or []:
-                if _markers(el) & marks and el != recorded.get(pointer):
-                    _refuse(spec.path, "a matcher group with its `sdlc-` statusMessage exists and is not recorded in "
-                            "install-state", NOT_RECORDED, name=_pkey(pointer))
+                if (_markers(el) & marks or _runs_launcher(el)) and el != recorded.get(pointer):
+                    _refuse(spec.path, "a matcher group with its `sdlc-` statusMessage or that runs its launcher "
+                            "exists and is not recorded in install-state", NOT_RECORDED, name=_pkey(pointer))
         j = _Json(old if old is not None else "{}")
         if j.unit is None and not doc:
             j.unit = "  "
@@ -1419,9 +1526,10 @@ class JsonItemsKind:
             ok, arr = _jget(doc, tuple(item["pointer"]))
             if not ok or not isinstance(arr, list):
                 states.add("missing")
-            elif item["value"] in arr:
-                states.add("current")
-            elif any(_markers(el) & _markers(item["value"]) for el in arr):
+            elif item["value"] in arr:  # beside another group that runs the launcher, a re-point would miss that one
+                extra = any(el != item["value"] and _runs_launcher(el) for el in arr)
+                states.add("modified" if extra else "current")
+            elif any(_markers(el) & _markers(item["value"]) or _runs_launcher(el) for el in arr):
                 states.add("modified")
             else:
                 states.add("missing")
@@ -1984,6 +2092,7 @@ class Ledger:
             _refuse(lifecycle.STATE, str(exc).split(" Nothing was written.")[0],
                     "upgrade the plugin to a version that writes that schema, then run the command again")
         self.ledger = self.st.setdefault("projections", {})
+        refuse_local(self.ledger)
 
     def save(self, ledger=None):
         from . import lifecycle
@@ -1994,11 +2103,11 @@ class Ledger:
         self.fresh = False
 
     def text(self, ledger=None):
-        import copy
+        """install-state as save() would write it: the machine-local entries are in their own ledger (0053 S15)."""
+        from . import lifecycle
 
-        st = copy.deepcopy(self.st)
-        if ledger is not None:
-            st["projections"] = ledger
+        committed, _local = lifecycle.split_ledger(self.root, self.ledger if ledger is None else ledger)
+        st = dict(self.st, projections=committed)
         return json.dumps(st, indent=2, sort_keys=True) + "\n"
 
 
@@ -2025,11 +2134,11 @@ def _blocked(root, paths):
     return [p for p in paths if not lifecycle.agent_may_write(Path(root), p)]
 
 
-def _human(root, command, paths):
-    from . import lifecycle
+def _human(command, paths):
+    from . import engine_record
 
     return (f"the agent may not write {', '.join(paths)} (human-owned, protected, or locked in a read-only state)",
-            f"the human runs, in their own terminal: {lifecycle.human_command(command)}")
+            f"the human runs, in their own terminal: {engine_record.engine_command(*command.split())}")
 
 
 def no_ledger_hint(harness):
@@ -2042,12 +2151,16 @@ def no_ledger_hint(harness):
 
 def run_bind(root, harness, dry_run, out, err):
     """`sdlc bind <harness>` with the ledger: exit code. Without .aiops/ the caller keeps 0033's behavior, unless
-    a projection needs the ledger (R-10)."""
-    from . import lifecycle
+    a projection needs the ledger (R-10). codex and opencode carry the running engine: its location and placement are
+    checked first, then the plan, then come the files with their ledgers, and the engines record last (0053 S16)."""
+    from . import approvals, engine_record, lifecycle
 
-    root = Path(root)
+    root, home, agent = Path(root), os.environ.get("HOME", ""), approvals.running_under_agent()
+    local, ledger = harness in lifecycle.LOCAL_FILES, (root / ".aiops").is_dir()
+    if local and ledger:  # before the files are rendered, which an engine no launcher can name would refuse
+        engine, recorded = engine_record.check(f"bind {harness}", root, home, {"--dry-run": dry_run})
     specs = desired(harness)
-    if not (root / ".aiops").is_dir():
+    if not ledger:
         # 0039 R-12: codex's hook items wait for the ledger, as its files do (guidance only)
         other = [s.path for s in specs if s.kind not in ("md-region", "file", "json-items")]
         if other:
@@ -2060,11 +2173,18 @@ def run_bind(root, harness, dry_run, out, err):
     before = led.text()
     adopted = adopt_regions(root, led.ledger)
     actions = plan(root, specs, led.ledger)
+    tracked = lifecycle.tracked_local(root) if local and not agent else []
+    # a binding committed before 0053 moves whole: save() takes every machine-local entry out of install-state
+    if local and not agent and getattr(led.ledger, "committed", None):
+        led.ledger.moving = True
+    moved = set(tracked) | set(getattr(led.ledger, "committed", None) or ())
+    ignore = [h for h, files in lifecycle.LOCAL_FILES.items() if h == harness or set(files) & moved]
+    ignored = lifecycle.ignored_text(root, ignore) if local and not agent else (b"", b"")
     writes = [a for a in actions if a.op in ("create", "replace")]
     blocked = _blocked(root, sorted({a.spec.path for a in writes}))
     held = [p for p in blocked if _held(p)]  # 0039, 0040 R-13: the rest of the bind goes on
     if set(blocked) - set(held):
-        _refuse(*([blocked[0]] + list(_human(root, f"bind {harness}", blocked))))
+        _refuse(*([blocked[0]] + list(_human(f"bind {harness}", blocked))))
     if held:
         actions = [a for a in actions if a.spec.path not in held]
         writes = [a for a in writes if a.spec.path not in held]
@@ -2079,8 +2199,12 @@ def run_bind(root, harness, dry_run, out, err):
         after = led.text(ledger)
         if after != before:
             diffs.append(_diff(lifecycle.STATE, None if led.fresh else before, after))
+        if ignored[0] != ignored[1]:
+            diffs.append(_diff(".gitignore", ignored[0] or None, ignored[1]))
         out("".join(diffs) or "No changes.")
         return 0
+    if ignored[0] != ignored[1]:  # before the files, so an interrupted bind never leaves them to be committed
+        lifecycle.ensure_ignored(root, *ignore)
     if adopted:
         led.save()
     written = apply(root, actions, led.ledger, led.save)
@@ -2097,20 +2221,29 @@ def run_bind(root, harness, dry_run, out, err):
         out(f"Projected {len(wrote)} files: {_counts(wrote)}." if wrote
             else f"Projected files already current ({_counts(files)}).")
     if held:
-        reason, procedure = _human(root, f"bind {harness}", held)
-        out(f"  not written: {reason}; {procedure}")
+        out(f"  not written: {', '.join(held)}")
+    if local and agent and (held or not recorded):
+        out(engine_record.held_message(engine, home, "bind", harness))
     note = hooks_note(written)
     if note:
         out(note)
+    if tracked:
+        led.save()  # when every file was current, nothing above moved their entries
+        out(lifecycle.migration_note(tracked))
     if harness == "claude" and plugin_enabled(root):
         out(TWICE)
+    if local and not agent:
+        return engine_record.report_update(home, out, err, f"{harness} is bound", add=engine.lib)
     return 0
 
 
 def run_unbind(root, harness, out, err):
-    """`sdlc unbind <harness>` with the ledger: exit code, or None without .aiops/ (0033's behavior)."""
+    """`sdlc unbind <harness>` with the ledger: exit code, or None without .aiops/ (0033's behavior). codex and
+    opencode also give back their .gitignore lines and prune the engines record (0053 S16)."""
+    from . import approvals, bindings, engine_record, lifecycle
+
     root = Path(root)
-    desired(harness)  # an unknown harness is refused
+    bindings._profile_section(harness)  # an unknown harness is refused
     if not (root / ".aiops").is_dir():
         return None
     led = Ledger(root)
@@ -2122,8 +2255,11 @@ def run_unbind(root, harness, out, err):
     validate_ledger(root, led.ledger, harness)  # before any write, the adoption save included (H-1)
     paths = sorted(p for p, e in led.ledger.items() if harness in (e.get("owners") or {}))
     blocked = _blocked(root, paths)
+    local, agent = harness in lifecycle.LOCAL_FILES, approvals.running_under_agent()
+    if local and agent and paths:  # the machine-local files are the human's, also in a clone that lacks them
+        blocked = sorted({*blocked, *lifecycle.LOCAL_FILES[harness]})
     if blocked:
-        _refuse(*([blocked[0]] + list(_human(root, f"unbind {harness}", blocked))))
+        _refuse(*([blocked[0]] + list(_human(f"unbind {harness}", blocked))))
     if adopted:
         led.save()
     removed, kept = remove(root, harness, led.ledger, led.save)
@@ -2143,4 +2279,8 @@ def run_unbind(root, harness, out, err):
             out(f"Released {len(shared)} shared files (still used by {', '.join(users)}): {_counts(shared)}.")
     elif not kept:
         out("No matching managed binding; no changes.")
-    return 0
+    if not local or agent:
+        return 0
+    if not set(kept) & set(lifecycle.LOCAL_FILES[harness]):  # an edited one stays on disk: never offered to git
+        lifecycle.drop_ignored(root, harness)
+    return engine_record.report_update(os.environ.get("HOME", ""), out, err, f"{harness} is unbound", prune=True)

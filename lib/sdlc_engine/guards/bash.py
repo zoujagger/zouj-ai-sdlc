@@ -84,6 +84,10 @@ from .git_ops import (
     _checkout_index_args,
     _plumbing_targets,
     _tree_write_problem,
+    _added_trees,
+    _commits_machine_files,
+    _main_takes_machine_files,
+    _takes_machine_files,
     UNREAD_WORD_RE,
     GIT_READS,
     _git_dir_unread,
@@ -109,6 +113,7 @@ from .commands import (
     _incoming_archive,
     SAFE_READ_COMMANDS,
     _write_safety_problem,
+    _location_refusal,
     _record_refusal,
     delete_targets,
     _find_exec_commands,
@@ -177,6 +182,9 @@ def _check_bash_bounded(data):
         roots = engine_roots.roots(str(Path.home()))
     except errors.EngineRecordUnusable as e:
         return _record_refusal(e)
+    located = _location_refusal(data.get("cwd") or ".")
+    if located:  # an engine the agent can change judges nothing (0053 S5, contract 7)
+        return located
     token = _DEADLINE.set(secret_scan._now() + secret_scan.SCAN_SECONDS)  # pre-bash's own 5 s (0025 R-1)
     dirs_token = _PATH_DIRS.set({})
     subst_token = _SUBSTITUTED.set([0])
@@ -686,6 +694,12 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                     msg = _write_safety_problem(t, words, top, root, gates)[0]
                     if msg:
                         return msg
+        if name == "git":  # a worktree or a submodule put where the toolchain lives, in every repo (0053 review round 4)
+            sub, rest, gcwd = _git_sub(args, cwd)
+            for t in (e for a in _added_trees(sub, rest) for e in _expand(a, gcwd)):
+                msg = _write_safety_problem(t, words, gcwd, root, gates)[0]
+                if msg:
+                    return msg
         if not gates:
             if name == "git":
                 sub, rest, gcwd = _git_sub(args, cwd)
@@ -793,6 +807,9 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                     "`git fetch`, then `git merge <ref>` (inspected) for code; a "
                     "human brings in changes to human-owned config.",
                 )
+            msg = _main_takes_machine_files(sub, rest, root, gcwd)
+            if msg:
+                return msg
             if sub == "config" and _git_config_writes_signing(rest, gcwd, root):
                 return _block(
                     "G-TOOL-05",
@@ -836,6 +853,16 @@ def _check_command(cmd, cwd, root, locked, reason, st, on_main, depth, gates=Tru
                     return msg
                 ops = _git_operands(sub, rest, PATH_WORD_VALUE_OPTS.get(sub, ()))[0]
                 msg = _unexpanded_problem(sub, [(a, gcwd) for a in ops], root)  # 0026 S28, R4-4
+                if msg:
+                    return msg
+            if sub in ("stash", "clean", "add", "stage", "commit", "restore", "checkout", "switch", "reset",
+                       "sparse-checkout"):  # fmt: skip  # 0053
+                expand = lambda a: [a, *(() if a.startswith(":") else _expand(a, gcwd))]  # noqa: B023, E731
+                if sub == "commit":
+                    msg = _commits_machine_files(rest, root, gcwd, expand)
+                else:
+                    ops = _git_operands(sub, rest, PATH_WORD_VALUE_OPTS.get(sub, ()))[0]
+                    msg = _takes_machine_files(sub, rest, ops, root, gcwd, expand)
                 if msg:
                     return msg
             plumbing_rels = []

@@ -43,4 +43,4 @@ evals: ## Behavioural evals against a live model (needs claude + ANTHROPIC_API_K
 	claude plugin eval . --scaffold --trust-plugin --allow-tools Bash Write Edit --no-publish
 
 dev: ## Start Claude Code with this checkout loaded as the plugin
-	claude --plugin-dir .
+	ZOUJ_SDLC_DEV="$(CURDIR)" claude --plugin-dir .

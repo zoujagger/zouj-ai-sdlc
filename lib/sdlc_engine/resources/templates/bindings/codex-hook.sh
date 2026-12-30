@@ -1,27 +1,40 @@
 #!/bin/sh
-# zouj-ai-sdlc's Codex hook launcher, written by `sdlc bind codex` (human-owned: change it in your own terminal).
-# It runs the engine's Codex adapter on the hook's stdin and parses nothing itself. The engine is found in
-# $ZOUJ_SDLC_LIB (a directory holding sdlc_engine/), else in the package installed for python3, never in this
-# working tree. A guard call the engine can't decide is blocked (exit 2).
+# sdlc-launcher: 1
+engine_py='{{sdlc:engine-python}}'
+engine_lib='{{sdlc:engine-dir}}'
+engine_version='{{sdlc:engine-version}}'
+# zouj-ai-sdlc's Codex hook launcher, written by `sdlc bind codex` for this machine (human-owned and git-ignored:
+# change it with `sdlc repair` in your own terminal). It runs the engine recorded above on the hook's stdin and parses
+# nothing itself; no environment variable, PATH or file of this working tree chooses another one. .codex/hooks.json
+# names the same engine. A guard call the engine can't decide is blocked (exit 2).
 trap 'echo "BLOCKED [G-FAIL-05] by sdlc-hook: interrupted, so the call is blocked." >&2; exit 2' TERM INT HUP
-py=/usr/bin/python3
-[ -x "$py" ] || py=python3
-if [ -n "${ZOUJ_SDLC_LIB:-}" ]; then
-  "$py" -I -c 'import sys; sys.path.insert(0, sys.argv[1]); from sdlc_engine.adapters.codex import main
-sys.exit(main(sys.argv[2:]))' "$ZOUJ_SDLC_LIB" "$1"
+event=${1:-}
+if [ "$#" -ne 5 ] || [ "$2" != --engine ] || [ "$3" != "$engine_py" ] || [ "$4" != "$engine_lib" ] ||
+  [ "$5" != "$engine_version" ]; then
+  why=mismatch
+elif [ ! -x "$engine_py" ] || [ ! -d "$engine_lib/sdlc_engine" ]; then
+  why=missing
 else
-  "$py" -I -m sdlc_engine.adapters.codex "$1"
+  "$engine_py" -I -c 'import sys; sys.path.insert(0, sys.argv[1]); from sdlc_engine.adapters.codex import main
+sys.exit(main(sys.argv[2:]))' "$engine_lib" "$event" --launcher-version "$engine_version"
+  rc=$?
+  case $rc in 0 | 2) exit "$rc" ;; esac
+  why="status $rc"
 fi
-rc=$?
-case $rc in
-  0 | 2) exit "$rc" ;;
-esac
-fix="Procedure: install the zouj-ai-sdlc engine for $py, or set ZOUJ_SDLC_LIB to the directory holding sdlc_engine/."
-case $1 in
+tilde() {
+  case ${HOME:+$1} in "${HOME:-/}"/*) echo "~${1#"$HOME"}" ;; *) echo "$1" ;; esac
+}
+engine="engine ($(tilde "$engine_lib"), $engine_version, run by $(tilde "$engine_py")) did not run ($why)"
+case $event in
   user-prompt-submit | stop)
-    echo "zouj-ai-sdlc: the engine did not run (status $rc), so its $1 hook was skipped. $fix" >&2
+    echo "zouj-ai-sdlc: the recorded $engine, so its $event hook was skipped. Run sdlc repair in your own terminal." >&2
     exit 0 ;;
 esac
-echo "BLOCKED [G-FAIL-04] by sdlc-hook: the zouj-ai-sdlc engine did not run (status $rc), so the call is blocked." >&2
-echo "$fix" >&2
+if [ "$why" = mismatch ]; then
+  echo "BLOCKED [G-FAIL-04] by sdlc-hook: the engine named in .codex/hooks.json differs from the one this launcher records, so the call is blocked." >&2
+  echo "Procedure: tell the human; they run sdlc repair in their own terminal from the engine this repository should run, then review the hooks in /hooks." >&2
+  exit 2
+fi
+echo "BLOCKED [G-FAIL-04] by sdlc-hook: the recorded zouj-ai-sdlc $engine, so the call is blocked." >&2
+echo "Procedure: tell the human; they reinstall that engine, or run sdlc repair in their own terminal from the engine this repository should run." >&2
 exit 2

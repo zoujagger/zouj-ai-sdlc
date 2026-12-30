@@ -131,12 +131,22 @@ def _known_tool(name, tool):
     )
 
 
+def location_warning(root, env):
+    """The warning line of a hook that isn't a guard, when the engine or its interpreter is inside `root` (0053
+    contract 7), else "". The Codex and OpenCode adapters use it too."""
+    err = engine_roots.location_error(root, env.get("HOME", ""), env)
+    return port.location_warning(err) if err else ""
+
+
 def to_call(name, data, raw, env):
     """The ToolCall for guard `name` (a key of HOOKS) from the decoded payload `data`, its raw text and the
-    environment."""
+    environment. Raises errors.EngineInProject when the engine is inside the project (0053 contract 7)."""
     hook = HOOKS[name]
     root = env.get("CLAUDE_PROJECT_DIR") or _cwd(env)
     home = env.get("HOME", "")
+    err = engine_roots.location_error(root, home, env)
+    if err:
+        raise err
     if name in ("bash", "deploy", "tests"):
         action, args, content, cwd, tool, scan_root = _guard_call(name, data, env)
         return ToolCall(
@@ -259,6 +269,9 @@ def _inner_main(name):
         raw = _read_stdin()
         if name == "stop-verify" and _second_stop(raw):
             return 0, ""
+        warning = location_warning(os.getcwd(), os.environ)  # the script has already run `cd` to the project
+        if warning:
+            return 0, warning
         return _inner(name, os.environ)
     except Exception as e:  # noqa: BLE001 - a crash blocks, with the reason, rather than skipping
         return 2, _inner_failed(e, name).message()
@@ -317,7 +330,7 @@ def main(argv):
         status, message = encode_decision(decision)
         _emit(message)
         return status
-    call = None
+    call = data = None
     try:
         raw = sys.stdin.read()
         try:
@@ -345,6 +358,14 @@ def main(argv):
     status, message = encode_decision(d)
     if message:
         _emit(message)
+    warning = engine_roots.fallback_warning("claude-plugin", os.environ.get("CLAUDE_PROJECT_DIR"), data)
+    if warning:
+        _emit(warning + "\n")
+        if status == 0:  # Claude Code shows the human a systemMessage, and reads stdout only on an allow
+            try:
+                print(json.dumps({"systemMessage": warning}), flush=True)
+            except (AttributeError, OSError, ValueError):
+                pass  # as _emit: a closed stdout changes no status
     if argv and argv[0] in HOOKS:
         log_decision("claude-code", os.environ.get("CLAUDE_PROJECT_DIR") or ".", hook, call, d, os.environ)
     return status

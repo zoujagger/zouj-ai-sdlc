@@ -17,7 +17,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
-from helpers import ROOT, RepoCase
+from helpers import ROOT, HomeIsolation, RepoCase
 
 import guard_corpus
 
@@ -209,8 +209,9 @@ class Mcp(unittest.TestCase):
             fx.close()
 
 
-class FailClosed(unittest.TestCase):
+class FailClosed(HomeIsolation, unittest.TestCase):
     def setUp(self):
+        super().setUp()
         self.fx = guard_corpus.Fixture("init")
         self.addCleanup(self.fx.close)
 

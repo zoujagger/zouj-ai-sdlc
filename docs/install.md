@@ -4,17 +4,16 @@ The short version is in the [README](../README.md#quick-start). This page has th
 install paths, the scaffold parts, the profiles and the per-repo configuration.
 
 Requirements: `git`, `make`, `python3` ≥ 3.9 (stdlib only); for the Claude Code route, Claude Code ≥ 2.1 (check your
-installed release with `/plugin list`); for Codex CLI and OpenCode, the engine where their launcher finds it
-([Codex hooks](../README.md#codex-hooks), [OpenCode plugin](../README.md#opencode-plugin)). `gh` and `jq` are optional.
+installed release with `/plugin list`); for Codex CLI and OpenCode, the engine installed outside your
+project ([below](#bind-codex-or-opencode-to-an-engine)). `gh` and `jq` are optional.
 The setup command, the marketplace and `.claude/settings.json` below are the Claude Code route; under Codex CLI and
 OpenCode, set a repo up with `sdlc setup --profile solo|team` in your own terminal, then `sdlc bind codex` or
 `sdlc bind opencode`.
 
 ## Standalone CLI installation
 The standalone CLI is the engine without a harness: setup, bind and the human-only commands in your own terminal.
-The Codex and OpenCode launchers don't run it: they start `/usr/bin/python3 -I` (else `python3`) on the engine in
-`$ZOUJ_SDLC_LIB` or the one installed for that interpreter, so a `uv` install or one in a virtualenv doesn't count for
-them ([Codex hooks](../README.md#codex-hooks)), and the native Claude Code plugin carries its own. To install the CLI
+The Codex and OpenCode hooks run the engine that bound them
+([below](#bind-codex-or-opencode-to-an-engine)), and the native Claude Code plugin carries its own. To install the CLI
 after a tagged release is published to PyPI, use an exact version pin.
 
 With [uv](https://docs.astral.sh/uv/) (recommended), install the command, or run it once without installing:
@@ -45,10 +44,45 @@ reviewed in `/hooks` (README, "Codex hooks"), and `bind opencode` installs the O
 (`.opencode/plugins/sdlc-zouj.ts`, its launcher and the `sdlc-` agents; README, "OpenCode plugin"). That is native
 support for `claude`, `codex` and `opencode`; Google Antigravity CLI is planned for a later intent.
 
-The OpenCode plugin is written for OpenCode v2.6.6. Its launcher, like Codex's, runs the engine in `$ZOUJ_SDLC_LIB` or
-the one installed for `/usr/bin/python3` (the package above), never the working tree's. Its limits: OpenCode skips a
+The OpenCode plugin is written for OpenCode v2.6.6. Its limits: OpenCode skips a
 plugin it can't load, so check its log; approvals aren't accepted there (`sdlc approve` refuses under `OPENCODE=1`);
 the idle check runs `make check` and can only warn; and no live OpenCode CLI runs in CI.
+
+### Bind Codex or OpenCode to an engine
+`sdlc bind codex` and `sdlc bind opencode` write the engine you run them from (its Python, its directory and its
+version) into this machine's hook files, and the hooks run that engine and no other. Run them in your own terminal.
+
+1. **Install the engine outside your project,** with `uv tool install` or in a virtualenv in a directory only you can
+   write, as above. An engine inside a project, in another git work tree, in `/tmp` or where others can write is
+   refused (`G-FAIL-07`).
+2. **Bind.** An engine in the directories of uv's tools, pipx, pyenv, Homebrew or your system's Python is bound without
+   a question. For any other one, such as a virtualenv's, `sdlc` shows its path and version and asks you to type
+   `record`. It is then listed in `~/.config/zouj-ai-sdlc/engines`, so you are asked once per machine, and the guards
+   refuse the agent's edits to it. You are also asked when the Python that runs the engine is neither its own nor your
+   system's: type `record` only if you chose that Python.
+
+   > **Homebrew on a shared Mac:** Homebrew lets every admin account of the Mac write its folders, and `sdlc` accepts
+   > that there. So any other admin of that Mac can change the engine that checks your agent, and nothing will tell
+   > you. If you don't trust them all, install the engine with `uv tool install` instead.
+3. **Commit** `.gitignore` and the rest. The files that name your engine stay out of git: `.codex/hooks.json`,
+   `.codex/sdlc-hook.sh`, `.opencode/plugins/sdlc-zouj.ts` and `.opencode/sdlc-hook.sh`. Codex asks you to review the
+   hooks in `/hooks`.
+
+Run `sdlc repair` in your own terminal, from the engine you want, when:
+- **you cloned the repo or made a git worktree:** until then Codex and OpenCode run no guard there. `sdlc doctor` and `sdlc status` say
+  `missing on this machine`;
+- **`sdlc doctor` or `sdlc status` reports a hook file** that is changed, names another engine or records one that is
+  gone;
+- **you moved or removed the engine:** the hooks block with `G-FAIL-04` until you do;
+- **you upgraded the engine in place** (`uv tool upgrade`): nothing blocks, but the hook files keep the old version's
+  text and label;
+- **you edited a hook file:** `sdlc repair` shows the difference and overwrites it only with `--force`;
+- **the engines record can't be read** (every guarded call then blocks with `G-FAIL-05`): `sdlc repair` moves it aside
+  as `engines.bak` and writes a readable one from the lines it could keep.
+
+**Bound before 0.8?** Those hook files were committed. `sdlc repair` rewrites them and prints what is left to do:
+`git rm --cached` on the files it names, then a commit. Tell your team first: when they pull that commit, git deletes
+the files from their trees, and each of them has to run `sdlc repair`.
 
 > **Official sources only:** the repository `github.com/zoujagger/zouj-ai-sdlc` and the marketplace/plugin id
 > `zouj-ai-sdlc@zouj`. Copies elsewhere aren't reviewed.

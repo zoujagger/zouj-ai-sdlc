@@ -25,6 +25,7 @@ from pathlib import Path
 
 from ..core import errors, port
 from ..core.model import Decision, ToolCall
+from ..engine_roots import SYSTEM_PYTHON, VERSION, fallback_warning
 from . import claude_code as cc
 from .codex_patch import PatchError, apply_hunks, parse
 
@@ -587,9 +588,28 @@ def _pre_tool_use(data):
     ).message())
 
 
+_raw = [""]  # the payload as read, for _warn_fallback
+
+
 def _read():
     stream = getattr(sys.stdin, "buffer", None)
-    return stream.read().decode("utf-8", "surrogateescape") if stream is not None else sys.stdin.read()
+    _raw[0] = stream.read().decode("utf-8", "surrogateescape") if stream is not None else sys.stdin.read()
+    return _raw[0]
+
+
+def _warn_fallback(route, say=cc._emit):
+    """After the event's own output: a launcher written before 0.8, which names no version, may have run the first
+    python3 on PATH (0053 contract 13). A recorded launcher never does. OpenCode's adapter uses it too."""
+    if integration_version[0] is not None or os.access(SYSTEM_PYTHON, os.X_OK):
+        return
+    try:
+        data = json.loads(_raw[0])
+        root = _root(data["cwd"])
+    except Exception:  # noqa: BLE001 - an unreadable payload names no session: the warning shows
+        data = root = None
+    warning = fallback_warning(route, root, data)
+    if warning:
+        say(warning + "\n")
 
 
 def _parse(raw):
@@ -642,6 +662,9 @@ def _prompt_main():
         if not os.path.isabs(cwd) or not os.path.isdir(cwd):
             raise PayloadError(f"cwd {cwd!r} is not an existing absolute directory")
         root = _root(cwd)
+        warning = cc.location_warning(root, os.environ)
+        if warning:  # an approval is never made by an engine the agent can change (0053 contract 7)
+            return "", warning
         os.environ["CLAUDE_PROJECT_DIR"] = root
         os.chdir(root)
         saved = sys.stdout
@@ -674,14 +697,42 @@ def _stop_main():
         cwd = data.get("cwd") if isinstance(data, dict) else None
         if isinstance(cwd, str) and os.path.isabs(cwd):
             os.chdir(_root(cwd))
+        warning = cc.location_warning(os.getcwd(), os.environ)
+        if warning:
+            return 0, warning
         return cc._inner("stop-verify", os.environ)
     except Exception as e:  # noqa: BLE001 - a crash blocks once, with the reason
         return 2, cc._inner_failed(e, "stop-verify").message()
 
 
+integration_version = [None]  # the version the launcher was written by, or None (a pre-F2 one); F3 compares it
+ARGS_PROBLEM = "the launcher passed arguments this engine doesn't know"
+ARGS_FIX = "run sdlc repair in your own terminal"
+ARGS_WARNING = f"zouj-ai-sdlc: warning: {ARGS_PROBLEM}; {ARGS_FIX}.\n"
+
+
+def _launcher_args(argv):
+    """(event, known) of a launcher's arguments (0053 contract 3): `[event]`, or `[event, "--launcher-version", v]`,
+    whose version is kept in `integration_version` and decides nothing. OpenCode's adapter uses it too."""
+    integration_version[0] = None
+    rest = list(argv[1:])
+    known = not rest or (len(rest) == 2 and rest[0] == "--launcher-version" and bool(re.fullmatch(VERSION, rest[1])))
+    if known and rest:
+        integration_version[0] = rest[1]
+    return (argv[0] if argv else ""), known
+
+
 def main(argv):
-    actor[0] = "codex"
-    event = argv[0] if argv else ""
+    actor[0], _raw[0] = "codex", ""
+    event, known = _launcher_args(argv)
+    status = _main(event, known)
+    _warn_fallback("codex")
+    return status
+
+
+def _main(event, known):
+    if not known and event in ("user-prompt-submit", "stop"):
+        cc._emit(ARGS_WARNING)
     if event == "user-prompt-submit":
         out, err = _prompt_main()
         if out:
@@ -700,6 +751,9 @@ def main(argv):
             status, message = cc.encode_decision(_refused(
                 f"the Codex event '{event}' does not declare native synchronous blocking, so the guard fails closed.",
                 "tell the human; use an event whose harness can apply a block before the requested tool runs."))
+        elif not known:
+            status, message = cc.encode_decision(_refused(f"{ARGS_PROBLEM}, so the guard fails closed.", f"{ARGS_FIX}."))
+            _log_refusal(None, message)
         else:
             status, message = _guard_main()
     else:

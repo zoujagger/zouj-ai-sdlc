@@ -179,6 +179,17 @@ Run it in your own terminal for the human-only commands (they are refused inside
 
 def cmd_status(root, args):
     _need_init(root)
+    status = _status(root, args)
+    if "--json" not in args:  # a harness bound here with no launcher runs no guard, and says nothing (0053 flag 4)
+        from . import lifecycle
+
+        for ok, msg, _fix in lifecycle.launcher_rows(root):
+            if ok is False:
+                out(f"! {msg}")
+    return status
+
+
+def _status(root, args):
     as_json = "--json" in args
     ids = [a for a in args if not a.startswith("--")]
     if ids or active_dir(root):
@@ -928,6 +939,15 @@ def cmd_doctor(root, args):
     for b in ("git", "make", "python3"):
         row(shutil.which(b) is not None, b, "see README → Prerequisites")
     row(sys.version_info >= (3, 9), f"python {sys.version.split()[0]} (>= 3.9)", "upgrade python3")
+    from . import engine_roots
+
+    if os.access(engine_roots.SYSTEM_PYTHON, os.X_OK):
+        out(f"  ✓ {engine_roots.SYSTEM_PYTHON} (the hooks run it)")
+    else:  # 0053 contract 13
+        from . import fallback
+
+        said, _, fix = fallback.text("claude-plugin").partition("warning: ")[2].partition(" Fix: ")
+        out(f"  ! {said}\n      fix: {fix}")
     row(initialized(root), f"{root} initialized (.aiops/)", "sdlc init")
     if initialized(root) and (root / "Makefile").exists():
         mk = (root / "Makefile").read_text()
@@ -978,6 +998,14 @@ def cmd_doctor(root, args):
             "remove them (`git config --local --unset <key>`): approvals refuse keys that can run code or change "
             "how git behaves",
         )
+    if initialized(root):  # which engine this machine's launchers run (0053 contracts 13, 15)
+        from . import lifecycle
+
+        for ok, msg, fix in lifecycle.launcher_rows(root):
+            if ok is None:
+                out(f"  ! {msg}")
+            else:
+                row(ok, msg, fix)
     if initialized(root):  # the guards say nothing when they can't log (0048), so this is where it shows
         from . import audit
 
@@ -1043,13 +1071,16 @@ def cmd_bind(root, args):
     if len(args) not in (1, 2) or (len(args) == 2 and args[1] != "--dry-run"):
         out("usage: sdlc bind <claude|codex|gemini|opencode> [--dry-run]", sys.stderr)
         return 1
-    from . import projections
+    from . import engine_record, projections
 
     try:  # 0035: with .aiops/, bind records its projections in install-state (ADR 0008)
         code = projections.run_bind(root, args[0], "--dry-run" in args, out, lambda m: out(m, sys.stderr))
         if code is not None:
             return code
         path, old, result, changed = bindings.bind(root, args[0], dry_run="--dry-run" in args)
+    except engine_record.Refused as exc:  # 0053 S16: the engine's own refusal, already worded
+        out(str(exc), sys.stderr)
+        return 1
     except (OSError, ValueError, KeyError) as exc:
         out(f"bind refused: {exc}", sys.stderr)
         return 1
@@ -1150,3 +1181,7 @@ def main(argv=None):
     except ListUnusable as exc:  # a shipped list machine.globs can't use (0052 contract 7): stop, writing nothing
         out(f"sdlc: {exc}. Procedure: reinstall or repair the engine.", sys.stderr)
         return 1
+
+
+if __name__ == "__main__":  # `python -I -m` with this module: an installed engine (0053 contract 9)
+    sys.exit(main())

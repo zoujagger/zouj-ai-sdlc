@@ -1,8 +1,9 @@
 """0040 S1 (spec R-8, R-9): the OpenCode launcher `.opencode/sdlc-hook.sh` and the plugin `sdlc-zouj.ts`'s text.
 
-The launcher finds the engine (`$ZOUJ_SDLC_LIB`, else the installed package, never the working tree), runs it with
-`/usr/bin/python3 -I` (else `python3 -I`), and turns every failure of a `tool` call into exit 2; an `idle` check the
-engine can't run passes with a message. The plugin's behavior under node is S6's (tests/test_opencode_plugin.py).
+Since 0053 S11 a launcher runs the engine recorded when it was bound (tests/test_launcher_constants.py). PreF2Launcher
+keeps the cases of the one 0.7.4 wrote: it finds the engine (`$ZOUJ_SDLC_LIB`, else the installed package, never the
+working tree), runs it with `/usr/bin/python3 -I` (else `python3 -I`), and turns every failure of a `tool` call into
+exit 2; an `idle` check the engine can't run passes with a message. The plugin's behavior under node is S6's (tests/test_opencode_plugin.py).
 """
 
 import os
@@ -17,7 +18,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BINDINGS = ROOT / "lib" / "sdlc_engine" / "resources" / "templates" / "bindings"
-LAUNCHER = BINDINGS / "opencode-hook.sh"
+TEMPLATE = BINDINGS / "opencode-hook.sh"
+LAUNCHER = ROOT / "tests" / "fixtures" / "launchers" / "opencode-hook-0.7.4.sh"  # a pre-F2 launcher (0053 R-16)
 PLUGIN = BINDINGS / "opencode-plugin.ts"
 MODULE = "sdlc_engine.adapters.opencode"
 
@@ -60,7 +62,7 @@ class Case(unittest.TestCase):
                               capture_output=True, text=True, timeout=60)
 
 
-class Launcher(Case):
+class PreF2Launcher(Case):
     def test_status_mapping(self):
         lib = fake_engine(self.tmp / "lib")
         for mode, want in (("0", 0), ("2", 2), ("1", 2), ("3", 2), ("raise", 2)):
@@ -135,17 +137,21 @@ class Launcher(Case):
                 if mode != "0":
                     self.assertIn("zouj-ai-sdlc", r.stderr)
 
+
+class Launcher(unittest.TestCase):
+    """Today's template (0053 contract 1): small, no parsing, the recorded interpreter and engine only."""
+
     def test_minimal(self):
-        text = LAUNCHER.read_text()
+        text = TEMPLATE.read_text()
         self.assertLessEqual(len(text.splitlines()), 40)
         code = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
-        for word in ("jq", "sed", "awk", "grep", "read", "cat", "eval"):
+        for word in ("jq", "sed", "awk", "grep", "read", "cat", "eval", "python3"):
             with self.subTest(word=word):
                 self.assertNotRegex(code, rf"\b{word}\b")
-        self.assertIn("/usr/bin/python3", code)
-        self.assertIn(" -I ", code)
+        self.assertIn('"$engine_py" -I -c ', code)
         self.assertIn(MODULE, code)
-        self.assertNotIn("lib/", code.replace("ZOUJ_SDLC_LIB", ""))
+        self.assertNotIn("ZOUJ_SDLC_LIB", text)
+        self.assertNotIn("lib/", code.replace("$engine_lib/", ""))
 
 
 class PluginText(unittest.TestCase):

@@ -9,7 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from helpers import RepoCase
+from helpers import PlacedEngine, RepoCase, engine_placed
 
 HARNESSES = ("claude", "codex", "gemini", "opencode")
 USER_FILES = {
@@ -37,9 +37,12 @@ def tree(root):
     return out
 
 
-class Case(RepoCase):
+class Case(PlacedEngine, RepoCase):
     def setUp(self):
         super().setUp()
+        placed = engine_placed()  # `sdlc` and `ok` too: this checkout can't be bound for real (0053 S16)
+        placed.__enter__()
+        self.addCleanup(placed.__exit__, None, None, None)
         self._cwd = os.getcwd()
         os.chdir(self.root)
 
@@ -68,7 +71,10 @@ class Case(RepoCase):
             p.write_bytes(data.replace(b"\n", b"\r\n") if crlf and rel in ("AGENTS.md", "GEMINI.md") else data)
 
     def ledger(self):
-        return json.loads((self.root / ".aiops" / "install-state.json").read_text())["projections"]
+        """Both ledgers, merged as the engine reads them (0053 S15)."""
+        from sdlc_engine import lifecycle
+
+        return lifecycle.load(self.root)["projections"]
 
     def projected(self, harness):
         from sdlc_engine import projections
@@ -129,17 +135,24 @@ class BindUnbindOrders(Case):
         self.assertEqual(self.run_orders(self.CO_OWNERS, list(itertools.product(orders, repeat=2))), 36)
 
     def test_through_bin_sdlc(self):
-        """Twice through the real `bin/sdlc` subprocess (all four harnesses, 0038 R-9)."""
+        """Twice through the real `bin/sdlc` subprocess (0038 R-9). codex and opencode record the engine they run, and
+        this one is a checkout: refused, with nothing written (0053 S16)."""
         self.write_user_files()
         snapshot = tree(self.root)
-        for order in (("claude", "codex", "gemini", "opencode"), ("opencode", "gemini", "codex", "claude")):
+        for order in (("claude", "gemini"), ("gemini", "claude")):
             for h in order:
-                r = self.run_sdlc("bind", h)
+                r = RepoCase.run_sdlc(self, "bind", h)
                 self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            bound = tree(self.root)
+            for h in ("codex", "opencode"):
+                r = RepoCase.run_sdlc(self, "bind", h)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn("G-FAIL-07", r.stderr)
+                self.assertEqual(tree(self.root), bound)
             self.assertTrue((self.root / ".claude/agents/sdlc-implementer.md").is_file())
             self.assertTrue((self.root / ".agents/skills/sdlc-intent/SKILL.md").is_file())
             for h in reversed(order):
-                r = self.run_sdlc("unbind", h)
+                r = RepoCase.run_sdlc(self, "unbind", h)
                 self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertEqual(tree(self.root), snapshot)
 
@@ -226,7 +239,7 @@ class Round1Case(Case):
         """{(path, harness): status} from the projection rows of `sdlc list-installed`."""
         from sdlc_engine import lifecycle
 
-        st = json.loads((self.root / ".aiops" / "install-state.json").read_text())
+        st = lifecycle.load(self.root)
         rows = {(p, h): s for p, _k, h, s in lifecycle.classify_projections(self.root, st)}
         out = self.ok("list-installed")
         for (path, harness), status in rows.items():
@@ -749,7 +762,9 @@ class OpenCodeRoundTrip(Round1Case):
         self.assertEqual((rows[(self.PLUGIN, "opencode")], rows[(self.AGENT, "opencode")]), ("modified", "modified"))
         for cmd in (("repair", "--yes"), ("upgrade", "--yes")):
             with self.subTest(cmd), self.bumped():
-                self.ok(*cmd)
+                code, _out, err = self.sdlc(*cmd)  # refused since 0053 (contract 12); before, kept with exit 0
+                self.assertEqual(code, 1, err)
+                self.assertIn(f"{self.PLUGIN} was edited by hand", err)
                 self.assertEqual((plugin.read_bytes(), agent.read_bytes()), edited)
         out = self.ok("unbind", "opencode")
         self.assertIn(f"kept {self.PLUGIN}", out)
@@ -968,7 +983,9 @@ class CodexRoundTrip(Round1Case):
         self.assertEqual((rows[(self.HOOKS, "codex")], rows[(self.LAUNCHER, "codex")]), ("modified", "modified"))
         for cmd in (("repair", "--yes"), ("upgrade", "--yes")):
             with self.subTest(cmd), self.bumped():
-                self.ok(*cmd)
+                code, _out, err = self.sdlc(*cmd)  # refused since 0053 (contract 12); before, kept with exit 0
+                self.assertEqual(code, 1, err)
+                self.assertIn(f"{self.LAUNCHER} was edited by hand", err)
                 self.assertEqual((hooks.read_bytes(), launcher.read_bytes()), edited)
         out = self.ok("unbind", "codex")
         self.assertIn(f"kept {self.LAUNCHER}", out)

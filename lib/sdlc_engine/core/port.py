@@ -22,10 +22,39 @@ RECORD_REASON = (
     "engines to protect and fails closed."
 )
 RECORD_PROCEDURE = (
-    "tell the human; they fix or remove the record in their own terminal: a regular file they own, not group- or "
-    "world-writable, at most 64 KiB, the first line 'zouj-ai-sdlc-engines 1', then one absolute engine directory per "
-    "line."
+    "tell the human; they run sdlc repair in their own terminal (it backs the record up beside it and writes a "
+    "readable one), or fix or remove it by hand: a regular file they own, not group- or world-writable, at most 64 KiB, "
+    "the first line 'zouj-ai-sdlc-engines 1', then one absolute engine directory per line."
 )
+# 0053 contract 7: an engine or interpreter the agent can change judges nothing
+LOCATION_REASON = (
+    "the {what} these guards run ('{path}') is inside this project ('{root}'), where the agent can change it, so "
+    "{effect}."
+)
+LOCATION_PROCEDURE = (
+    "tell the human; they install the engine outside the project (uv tool install, pipx, Homebrew or a virtualenv "
+    "elsewhere) and run sdlc repair from it in their own terminal (this repository's own development uses make dev). The "
+    "Claude Code plugin can't be moved: when it is what's inside the project (~/.claude, say), they start the session "
+    "in another directory."
+)
+
+
+def _tilde(path, home):
+    """`path` with the home directory shown as `~`, cut to short()'s length."""
+    if home and home != "/" and (path + "/").startswith(home + "/"):
+        path = "~" + path[len(home):]
+    return short(path)
+
+
+def location_reason(err, effect):
+    """Contract 7's reason for an errors.EngineInProject; `effect` says what follows for this hook."""
+    path, root = _tilde(err.path, err.home), _tilde(err.root, err.home)
+    return LOCATION_REASON.format(what=err.what, path=path, root=root, effect=effect)
+
+
+def location_warning(err):
+    """The one line a hook that isn't a guard prints instead of doing its work (contract 7, *Other hooks*)."""
+    return f"zouj-ai-sdlc: warning: {location_reason(err, 'this hook does nothing')} Procedure: {LOCATION_PROCEDURE}\n"
 
 
 def from_error(err, hook):
@@ -39,6 +68,8 @@ def from_error(err, hook):
         )
     if isinstance(err, errors.EngineRecordUnusable):
         return Decision.block("G-FAIL-05", hook, RECORD_REASON.format(reason=err.reason), RECORD_PROCEDURE)
+    if isinstance(err, errors.EngineInProject):
+        return Decision.block("G-FAIL-07", hook, location_reason(err, "the call is blocked"), LOCATION_PROCEDURE)
     if isinstance(err, errors.PathUnresolvable):
         return Decision.block(
             "G-FAIL-05",

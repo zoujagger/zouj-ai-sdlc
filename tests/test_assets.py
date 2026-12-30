@@ -138,12 +138,12 @@ class PluginRootOverride(unittest.TestCase):
             (("draft", "0001", "spec"), ""),
             (("validate",), ""),
             (("why", "G-FAIL-05"), ""),
-            (("bind", "codex"), ""),
+            (("bind", "claude"), ""),
             (("hook", "session-start"), session),
             (("init", "--dry-run"), ""),
             (("init", "--with", "review", "--dry-run"), ""),
             (("setup", "--stack", "python", "--dry-run"), ""),
-            (("bind", "claude", "--dry-run"), ""),
+            (("bind", "gemini", "--dry-run"), ""),
         ):
             r = self.sdlc(repo, env, *args, stdin=stdin)
             other = plugin_root if plugin_root is not None else ROOT
@@ -266,6 +266,7 @@ class ProtectionIdentity(unittest.TestCase):
             shutil.copytree(ROOT / sub, dest / sub, ignore=IGNORE)
         (dest / ".claude-plugin").mkdir()
         shutil.copy2(ROOT / ".claude-plugin" / "plugin.json", dest / ".claude-plugin" / "plugin.json")
+        shutil.copy2(ROOT / "pyproject.toml", dest / "pyproject.toml")
         self.assertFalse((dest / "defaults").exists())
         return dest
 
@@ -305,6 +306,7 @@ class ProtectionIdentity(unittest.TestCase):
     def test_checkout_route(self):
         co = self.project(self.checkout(self.tmp / "checkout"))
         target = co / "lib" / "sdlc_engine" / "resources" / "defaults" / "rules"
+        self.env["ZOUJ_SDLC_DEV"] = os.path.realpath(co)  # 0053: a checkout judges its own project only as `make dev`
         for cmd in ([str(co / "hooks" / "guard-files.sh")], [str(co / "hooks" / "engine.sh"), "pre-edit"]):
             with self.subTest(hook=cmd[-1]):
                 self.assertEqual(self.hook(cmd, co, self.write(target)), (0, ""))
@@ -317,6 +319,7 @@ class ProtectionIdentity(unittest.TestCase):
 
         self.assertEqual(Path(claude_code.PLUGIN_ROOT).resolve(), ROOT)
         own = ROOT / "lib" / "sdlc_engine" / "resources" / "defaults" / "rules"
+        self.env["ZOUJ_SDLC_DEV"] = str(ROOT)
         self.assertEqual(self.hook([str(ROOT / "hooks" / "guard-files.sh")], ROOT, self.write(own)), (0, ""))
 
     def test_plugin_route(self):

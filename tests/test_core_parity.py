@@ -17,6 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import guard_corpus  # noqa: E402
+from helpers import HomeIsolation  # noqa: E402
 
 WORDING_MAY_CHANGE = {"G-FAIL-02"}
 RULES = {
@@ -33,7 +34,7 @@ RULES = {
 CORPUS_0022 = 217  # entries recorded by 0022 S1, kept unchanged ahead of 0023's
 
 
-class Parity(unittest.TestCase):
+class Parity(HomeIsolation, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.entries = json.loads(guard_corpus.FIXTURE.read_text())

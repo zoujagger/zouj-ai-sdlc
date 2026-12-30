@@ -987,9 +987,20 @@ class ScanBounds(unittest.TestCase):
         self.assertEqual(e.exception.limit, "1,000 directory entries")
 
 
-class Adapter(unittest.TestCase):
+class Adapter(helpers.HomeIsolation, unittest.TestCase):
     """S7 (AC-2, AC-3): the Claude Code adapter: hook JSON → ToolCall → decide() → exit status and stderr. 0023 S7
     (AC-1, R-5): it decides guard-bash, guard-deploy and guard-tests too."""
+
+    def setUp(self):
+        import os
+        from unittest import mock
+
+        super().setUp()
+        project = self.temp_home / "project"  # from the checkout's top, this engine would be in the project (G-FAIL-07)
+        project.mkdir()
+        patch = mock.patch.dict(os.environ, {"CLAUDE_PROJECT_DIR": str(project)})
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def test_corpus_through_the_adapter(self):
         import json
@@ -2393,6 +2404,8 @@ class BashRule(helpers.LockWork, unittest.TestCase):
             lambda n: "echo " + "$((" * (n // 6) + "1<<2\n" + "set",
             lambda n: "echo " + "$$" * (n // 2) + "\nset",
             lambda n: "cat <<A\n" + "$\\\n" * (n // 3) + "(set)\nA",
+            # 0053 review round 5: a `((` in each dropped body, each searched for again from the body's end
+            lambda n: "cat <<'E'\n((\nE\n" * (n // 15) + "set",
         )
         sizes = (16000, 32000, 64000)
         cmds = [[fit(m, s) for m in makers] for s in sizes]

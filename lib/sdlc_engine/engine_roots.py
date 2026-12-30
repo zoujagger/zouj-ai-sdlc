@@ -12,8 +12,12 @@ import sys
 
 from .core import errors
 
+SYSTEM_PYTHON = "/usr/bin/python3"  # what every hook runs when it can; the shell files test the same path
 HEADER = "zouj-ai-sdlc-engines 1"
 MAX_BYTES, MAX_ENTRIES, MAX_PATH = 65536, 256, 4095
+# an engine version a launcher may hold and pass (0053 contracts 1, 3): here because the adapters read it, and no hook
+# loads engine_record. The pattern's text, for re.fullmatch: no hook imports `re` for it
+VERSION = r"[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.+-]{0,32}"
 _SCHEME_KEYS = ("stdlib", "platstdlib", "purelib", "platlib", "scripts", "include")
 _memo = {}  # record path -> ((st_dev, st_ino, st_size, st_mtime_ns), entries): one read per process while unchanged
 
@@ -110,28 +114,42 @@ def read_record(home):
             os.close(fd)
     except OSError as e:
         raise bad(e.strerror) from None
-    if size > MAX_BYTES:
-        raise bad("over 64 KiB")
     try:
-        text = b"".join(chunks).decode("utf-8")
+        out = parse_record(b"".join(chunks), home)
+    except ValueError as e:
+        raise bad(str(e)) from None
+    _memo[path] = (key, out)
+    return out
+
+
+def parse_record(data, home):
+    """The entries of a record's bytes, or ValueError(reason): the format alone (ADR 0011), not the file's kind, owner
+    or mode. The writer checks what it is about to write with it (engine_record.py, 0053)."""
+    if len(data) > MAX_BYTES:
+        raise ValueError("over 64 KiB")
+    try:
+        text = data.decode("utf-8")
     except UnicodeDecodeError:
-        raise bad("not UTF-8") from None
+        raise ValueError("not UTF-8") from None
     lines = text.split("\n")
     if lines[0] != HEADER:
-        raise bad(f"no '{HEADER}' header")
+        raise ValueError(f"no '{HEADER}' header")
     entries = []
     for n, line in enumerate(lines[1:], start=2):
-        if not line.strip(" \t") or line.startswith("#"):
+        if is_note(line):
             continue
         problem = _entry_problem(line, home)
         if problem:
-            raise bad(f"line {n}: {problem}")
+            raise ValueError(f"line {n}: {problem}")
         entries.append(line)
         if len(entries) > MAX_ENTRIES:
-            raise bad("over 256 entries")
-    out = tuple(entries)
-    _memo[path] = (key, out)
-    return out
+            raise ValueError("over 256 entries")
+    return tuple(entries)
+
+
+def is_note(line):
+    """A blank or comment line of the record."""
+    return not line.strip(" \t") or line.startswith("#")
 
 
 def _narrow(what, path):
@@ -148,12 +166,116 @@ def _narrow(what, path):
     return tuple(os.path.normpath(scheme[k]) for k in _SCHEME_KEYS if scheme.get(k))
 
 
+def fallback_warning(route, root, data):
+    """The line a hook adds when it ran the first python3 on PATH, as SYSTEM_PYTHON can't be run (0053 contract 13),
+    else "". `root` is the project (default: the cwd), `data` the hook's payload, if it was read. Here because every
+    hook route loads this module; it never raises."""
+    if os.access(SYSTEM_PYTHON, os.X_OK):
+        return ""
+    try:
+        from . import fallback
+
+        session = data.get("session_id", data.get("sessionID")) if isinstance(data, dict) else None
+        return fallback.text(route) if fallback.warn_once(route, root or os.getcwd(), session) else ""
+    except Exception:  # noqa: BLE001 - a warning can't turn into a failed guard
+        return ""
+
+
+def engine_dir():
+    """The directory holding this package, resolved: a checkout's `lib/`, a `site-packages`."""
+    return os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+
+
+def _inside(target, root):
+    return (target + "/").startswith(root + "/")
+
+
+def _no_project(root_real, home_real):
+    """core.rules.files._no_project, copied for _absent's reason (it loads core.lists): a project root of `/`, the
+    home directory or above it is no project. tests/test_engine_location.py keeps the two equal."""
+    return root_real == "/" or _inside(home_real, root_real)
+
+
+def location_problem(engine, session_root, home, env, executable=None):
+    """None, or (what, path, root): the "engine" directory or the "interpreter" is inside the session's project, where
+    the agent can change it (0053 contract 7). 0052's project-code rule: a call is refused exactly when `core/` would
+    drop its engine root as project code. No file is read, but for an in-project engine's `make dev` test."""
+    if not session_root or not os.path.isabs(session_root):
+        return None
+    root = os.path.realpath(session_root)
+    if _no_project(root, os.path.realpath(home) if home and os.path.isabs(home) else ""):
+        return None
+    engine = os.path.realpath(engine)
+    if _inside(engine, root) and not _make_dev(engine, root, env):
+        return ("engine", engine, root)
+    # As resolved and as written, and its environment: a virtualenv's python is a link out of the project, but the
+    # .pth files it runs, under -I too, are the virtualenv's (0053 review C-4).
+    executable = executable or sys.executable
+    for path in (executable, sys.prefix, sys.base_prefix):
+        for python in (os.path.realpath(path), _as_written(path)) if path else ():
+            if _inside(python, root):
+                return ("interpreter", python, root)
+    return None
+
+
+def _as_written(path):
+    """`path` with its directory resolved, its last component not followed."""
+    head, name = os.path.split(os.path.abspath(path))
+    return os.path.join(os.path.realpath(head), name)
+
+
+def location_error(session_root, home, env):
+    """The errors.EngineInProject for the running engine and interpreter, or None (contract 7): what the guards raise
+    and the other hooks warn with."""
+    found = location_problem(engine_dir(), session_root, home, env)
+    if found is None:
+        return None
+    return errors.EngineInProject(*found, home=os.path.realpath(home) if home and os.path.isabs(home) else "")
+
+
+def _make_dev(engine, root, env):
+    """This repository's own development (`make dev`), all four of contract 7's conditions: the harness was started
+    with ZOUJ_SDLC_DEV naming this project, the engine is its `lib/`, and it is a zouj-ai-sdlc checkout."""
+    return (
+        env.get("ZOUJ_SDLC_DEV") == root
+        and engine == os.path.join(root, "lib")
+        and os.path.isdir(os.path.join(root, "lib", "sdlc_engine"))
+        and _project_name(os.path.join(root, "pyproject.toml")) == "zouj-ai-sdlc"
+    )
+
+
+def _project_name(path):
+    """`name` under `[project]` in a regular pyproject.toml of at most 64 KiB, else "". A line reader: Python 3.9 has
+    no tomllib."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_BYTES:
+                return ""
+            text = os.read(fd, MAX_BYTES).decode("utf-8")
+        finally:
+            os.close(fd)
+    except (OSError, ValueError):
+        return ""
+    table = ""
+    for line in text.splitlines():
+        line = line.split("#", 1)[0].strip()
+        if line.startswith("["):
+            table = line
+        elif table == "[project]":
+            key, eq, value = line.partition("=")
+            if eq and key.strip() == "name":
+                return value.strip().strip("\"'")
+    return ""
+
+
 def roots(home):
     """(kind, path) pairs, the first kind kept on a duplicate: 'engine' (the directory holding this package),
     'interpreter' (sys.prefix, exec_prefix, base_prefix, base_exec_prefix and the executable's directory, each
     resolved), 'recorded' (read_record(home), as written). A too-wide engine or interpreter root is narrowed
     (`_narrow`), never dropped. Raises EngineRecordUnusable when the record can't be read."""
-    found = [("engine", "engine", os.path.dirname(os.path.dirname(os.path.realpath(__file__))))]
+    found = [("engine", "engine", engine_dir())]
     for p in (sys.prefix, sys.exec_prefix, sys.base_prefix, sys.base_exec_prefix):
         if p:
             found.append(("interpreter", "prefix", os.path.realpath(p)))
@@ -172,4 +294,17 @@ def roots(home):
                 add(kind, q)
     for p in read_record(home):
         add("recorded", p)
+        env = environment(p)  # a launcher runs its Python, whose files run before the engine (0053 rounds 7 and 8)
+        if env and not _too_wide(env, home):
+            if any(os.path.lexists(os.path.join(env, name)) for name in ("pyvenv.cfg", "conda-meta")):
+                add("recorded", env)
     return tuple(out)
+
+
+def environment(lib):
+    """The prefix of the environment `lib` is a site directory of (`<prefix>/lib/python3.12/site-packages`), or None."""
+    head, name = os.path.split(lib)
+    head, python = os.path.split(head)
+    prefix, base = os.path.split(head)
+    shaped = name in ("site-packages", "dist-packages") and python.startswith("python") and base in ("lib", "lib64")
+    return prefix if shaped else None

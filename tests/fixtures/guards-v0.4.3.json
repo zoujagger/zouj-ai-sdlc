@@ -21,6 +21,8 @@
   "COPY_PLAIN_WRAPPERS",
   "COPY_WORDS",
   "DECLARERS",
+  "DECLARE_AFTER",
+  "DECLARE_PRINTS",
   "DELETERS",
   "DEST_TARGET",
   "DEVICE_RE",
@@ -34,6 +36,8 @@
   "ENGINE_NOUNS",
   "ENGINE_RES",
   "ENGINE_SH_RE",
+  "ENGINE_VARS",
+  "ENGINE_VAR_RES",
   "ENGINE_WORD_RE",
   "ENV_RES",
   "FALSE_WORDS",
@@ -83,6 +87,7 @@
   "INTENT_TREE_RE",
   "LS_FILES_BYTES",
   "LS_FILES_CHUNK",
+  "MACHINE_LOCAL_FILES",
   "MAKE_WRITERS",
   "MARKERS",
   "MAX_COMMAND_BYTES",
@@ -136,6 +141,7 @@
   "TAR_ABSOLUTE_RE",
   "TAR_LONG",
   "TAR_REWRITE_RE",
+  "TEXT_RUNNERS",
   "TRAILER_RE",
   "UNINSTALL_RE",
   "UNREADABLE_PATH_RE",
@@ -153,7 +159,9 @@
   "_PATH_DIRS",
   "_SESSION_ROOT",
   "_SUBSTITUTED",
+  "_Simple",
   "__all__",
+  "_added_trees",
   "_aiops_names",
   "_aiops_protected",
   "_ambiguous_option",
@@ -169,10 +177,14 @@
   "_check_bash_bounded",
   "_check_command",
   "_checkout_index_args",
+  "_clean_flags",
   "_code_paths",
+  "_commits_machine_files",
+  "_computed_declaration",
   "_contains_protected",
   "_copy_in_project",
   "_deadline",
+  "_declarations",
   "_deletes_branches",
   "_dest_guarded",
   "_dev_proc_target",
@@ -217,6 +229,7 @@
   "_glob_states",
   "_glob_tokens",
   "_graphql_path",
+  "_head_or_empty",
   "_head_target",
   "_hits_main_ref",
   "_holds_toolchain",
@@ -229,18 +242,27 @@
   "_incoming_problem",
   "_incoming_revert",
   "_index_path",
+  "_is_dry",
   "_is_path",
   "_judge_targets",
+  "_listed",
   "_listed_commits",
   "_ln_symbolic",
+  "_location_refusal",
   "_long_is",
   "_long_opts",
+  "_machine_file_queries",
+  "_machine_files_here",
   "_main_commits",
   "_main_ref_write",
   "_main_refs",
+  "_main_takes_machine_files",
   "_main_target_directory",
   "_moves_head",
+  "_named_machine_files",
+  "_names_computed",
   "_nested_command",
+  "_never_in_git",
   "_no_project",
   "_norm_git_config",
   "_norm_tar",
@@ -269,12 +291,14 @@
   "_sed_inplace",
   "_segment_write",
   "_session_root",
+  "_sets_engine_var",
   "_short",
   "_short_flags",
   "_shown_root",
   "_strip_count",
   "_strip_prefix",
   "_substituted",
+  "_takes_machine_files",
   "_tar_absolute_members",
   "_target_directory",
   "_toolchain_path",
@@ -469,7 +493,7 @@
    "names": [
     "check_edit"
    ],
-   "sha256": "059485dc2c7adbc58b2fe3f3328fa39f93dca57ac9dff233368fd8873eebec7f",
+   "sha256": "935a532640e3d1effaf28567be4f0535df2bca802929f0625fbb2c988f1c0915",
    "uses": [
     "ARTIFACT_RE",
     "GUARDED_RE",
@@ -480,6 +504,7 @@
     "_block",
     "_engine_refusal",
     "_in_engine",
+    "_location_refusal",
     "_record_refusal",
     "_rel",
     "check_artifact",
@@ -641,7 +666,7 @@
    "names": [
     "ENGINE_RES"
    ],
-   "sha256": "ba5a2ccc561b51ab68704f36511207a1bd183acff45a296ca0d0610c161bc72d",
+   "sha256": "e59438475c557686dcd81c3dadd49fa1f4d2c82609843f99bb859c3840a09b11",
    "uses": [
     "CMD_POS",
     "HUMAN_SUBS",
@@ -785,6 +810,56 @@
    "uses": [
     "MARKERS",
     "re"
+   ]
+  },
+  {
+   "names": [
+    "ENGINE_VARS"
+   ],
+   "sha256": "036f0e598ff16b1b467c3d90240fc1ea79fff46cfd5c344395cb92a60fe3c62c",
+   "uses": []
+  },
+  {
+   "names": [
+    "ENGINE_VAR_RES"
+   ],
+   "sha256": "8214a46faa19a7aa799a653f192162602563156167ddcfa16be83bf7ed74b30c",
+   "uses": [
+    "ENGINE_VARS",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "DECLARE_AFTER"
+   ],
+   "sha256": "07473357f831c10042d3afe367b21f2bee51fd469e66faa571d4edf69886355e",
+   "uses": []
+  },
+  {
+   "names": [
+    "_computed_declaration"
+   ],
+   "sha256": "7d1bae1b8bfea1128b2c897043df9e3fb842365bd64c44f7a58a9cf51927f189",
+   "uses": [
+    "DECLARE",
+    "DECLARE_PRINTS",
+    "_deadline",
+    "_declarations",
+    "_names_computed",
+    "errors",
+    "re",
+    "secret_scan"
+   ]
+  },
+  {
+   "names": [
+    "_sets_engine_var"
+   ],
+   "sha256": "2bb1ccf5d5e43a64ef6cf81f45c1659d6c215879035b1cb52d9cc71931bc5be1",
+   "uses": [
+    "ENGINE_VAR_RES",
+    "_computed_declaration"
    ]
   },
   {
@@ -1039,7 +1114,7 @@
    "names": [
     "_holds_toolchain"
    ],
-   "sha256": "c690bcbe3f5712d1a4a9ff94166d679dd7e08166d78cecdaa4a431b4916b7ff4",
+   "sha256": "c1fc82ab894a5b17cd0b547dd4675708c75f1a7c98857ee5b7ec78931233d082",
    "uses": [
     "PLUGIN_ROOT",
     "Path",
@@ -1444,7 +1519,7 @@
    "names": [
     "_check_bash_bounded"
    ],
-   "sha256": "cc1732e3ebe801dc3ea083799c79e1530b7f0ec382f8774d8c5b91ea9d4e12b3",
+   "sha256": "12029cbe2af4313ef2cca9c26d8c854138810491dec5bf2e10853be742fddb4b",
    "uses": [
     "LIST_PROCEDURE",
     "MAX_COMMAND_BYTES",
@@ -1455,6 +1530,7 @@
     "_SUBSTITUTED",
     "_block",
     "_check_bash",
+    "_location_refusal",
     "_record_refusal",
     "_short",
     "engine_roots",
@@ -1492,7 +1568,7 @@
    "names": [
     "_human_only"
    ],
-   "sha256": "3c59d27db24c2edcb9eb27be42f4104549dc14d8e79ae11dabd8a6763ce94a5a",
+   "sha256": "5ce992d10c07883e37d2e681344f28075314df34613bf6631d827a046ce9647c",
    "uses": [
     "ENV_RES",
     "FORMAT_TRAILER_RE",
@@ -1500,6 +1576,7 @@
     "UNINSTALL_RE",
     "_block",
     "_forge_approval",
+    "_sets_engine_var",
     "re"
    ]
   },
@@ -2507,6 +2584,21 @@
   },
   {
    "names": [
+    "_location_refusal"
+   ],
+   "sha256": "b1b4b743dfa7eeda3ffb3e6a9339ebf704c5804e098c5476da7e2db47a3b21bc",
+   "uses": [
+    "LOCATION_PROCEDURE",
+    "Path",
+    "_block",
+    "_session_root",
+    "engine_roots",
+    "location_reason",
+    "os"
+   ]
+  },
+  {
+   "names": [
     "_write_safety_problem"
    ],
    "sha256": "e2bc1bb2be060de74bcd23e5adcc4c66b64c917d37dfe4788d836df7450c21b1",
@@ -3137,7 +3229,7 @@
    "names": [
     "_check_command"
    ],
-   "sha256": "a4d48d66f5c0f9f065512d6e041955d1faeb8bdb8e75661f213a4867523a47e8",
+   "sha256": "fca2573b2e964898fe587102dad1af406f10d5ec2a8ce2b79dd4b3e78d150328",
    "uses": [
     "ASSIGN_RE",
     "BRACE_RE",
@@ -3171,11 +3263,13 @@
     "UNREAD_WORD_RE",
     "VAR_RE",
     "_SUBSTITUTED",
+    "_added_trees",
     "_aiops_protected",
     "_ambiguous_option",
     "_block",
     "_checkout_index_args",
     "_code_paths",
+    "_commits_machine_files",
     "_contains_protected",
     "_deadline",
     "_deletes_branches",
@@ -3203,6 +3297,7 @@
     "_judge_targets",
     "_ln_symbolic",
     "_main_ref_write",
+    "_main_takes_machine_files",
     "_main_target_directory",
     "_moves_head",
     "_nested_command",
@@ -3217,6 +3312,7 @@
     "_segment_write",
     "_strip_prefix",
     "_substituted",
+    "_takes_machine_files",
     "_tar_absolute_members",
     "_target_directory",
     "_tracked_under",
@@ -3265,6 +3361,207 @@
     "Path",
     "_realpath"
    ]
+  },
+  {
+   "names": [
+    "MACHINE_LOCAL_FILES"
+   ],
+   "sha256": "2a92c3fddebf577d604184a56bbade7c7d4a9e97ca36f69d4945bfe3f5ba5487",
+   "uses": []
+  },
+  {
+   "names": [
+    "_clean_flags"
+   ],
+   "sha256": "636da7e509729a268f095584604c713eefbbbc597088182d0bc639e239fb9daa",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "_machine_file_queries"
+   ],
+   "sha256": "387cdcde7c71113f6f05450cd31c41445f2fc58ba6934e71a703b2541ead1b97",
+   "uses": [
+    "MACHINE_LOCAL_FILES",
+    "_clean_flags",
+    "_head_or_empty",
+    "_is_dry",
+    "os",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "_takes_machine_files"
+   ],
+   "sha256": "bfcc2357c568e42b62121c47d9eb9781f68a93ba6ed07304ec6c27aee4e157c5",
+   "uses": [
+    "MACHINE_LOCAL_FILES",
+    "_block",
+    "_listed",
+    "_machine_file_queries",
+    "_machine_files_here",
+    "_named_machine_files",
+    "_never_in_git",
+    "os",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "_commits_machine_files"
+   ],
+   "sha256": "5195e550c9b2324f97ef905fcc157bbfac5790f72c893a6ad8cf90fc7a131017",
+   "uses": [
+    "GIT_COMMIT_VALUE_OPTS",
+    "MACHINE_LOCAL_FILES",
+    "_git_commit_pathspecs",
+    "_head_or_empty",
+    "_is_dry",
+    "_listed",
+    "_machine_files_here",
+    "_named_machine_files",
+    "_never_in_git",
+    "os",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "_machine_files_here"
+   ],
+   "sha256": "d1330aa4ada587fb064f9c170a0509cf0b0d4e76a7fe5856bb5208264678ccce",
+   "uses": [
+    "MACHINE_LOCAL_FILES",
+    "_git_top",
+    "_realpath",
+    "os"
+   ]
+  },
+  {
+   "names": [
+    "_named_machine_files"
+   ],
+   "sha256": "52c409a61eb6c46a5c178f2392c62874b861562998624f1c083d09dac5303e34",
+   "uses": [
+    "MACHINE_LOCAL_FILES",
+    "Path",
+    "_rel",
+    "fnmatch"
+   ]
+  },
+  {
+   "names": [
+    "_listed"
+   ],
+   "sha256": "73b8144f8329b598c9d7bc98bcc04ed573b99b59506f21a4dd5d4ebaafe0ba25",
+   "uses": [
+    "_git_bounded",
+    "os"
+   ]
+  },
+  {
+   "names": [
+    "_never_in_git"
+   ],
+   "sha256": "0381601565c0d82341e24e7a6bd36e3fa102254d7d5e094bfb6f75840a2d13dd",
+   "uses": [
+    "_block"
+   ]
+  },
+  {
+   "names": [
+    "_added_trees"
+   ],
+   "sha256": "2a8e7117ce72583879735256996fa07550ea5885d12a42a2be30fc58511a3158",
+   "uses": [
+    "_git_operands"
+   ]
+  },
+  {
+   "names": [
+    "DECLARE_PRINTS"
+   ],
+   "sha256": "82e837dce67f75c73943eb70b6e128852d683d528cd21d714af08cb7667303df",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "_is_dry"
+   ],
+   "sha256": "b71cf952692ba1e9eb1258ec1e8963099c97c1d1b5a3eb6ecd929c23c59fc218",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "_head_or_empty"
+   ],
+   "sha256": "9b75670d79aecc1b171b2b82356bbfd13b43d7510a35b18544c6107c5c5f94be",
+   "uses": [
+    "EMPTY_TREE",
+    "_git_bounded"
+   ]
+  },
+  {
+   "names": [
+    "_main_takes_machine_files"
+   ],
+   "sha256": "e4ba3d0a3a5ebee0f60c57d66fd492e65c90c6bc08a013cd622f3c423855608c",
+   "uses": [
+    "MACHINE_LOCAL_FILES",
+    "_block",
+    "_git_bounded",
+    "_git_operands",
+    "_head_target",
+    "_listed",
+    "_listed_commits",
+    "_machine_files_here",
+    "os"
+   ]
+  },
+  {
+   "names": [
+    "TEXT_RUNNERS"
+   ],
+   "sha256": "808117a482a3652db460ceb99da77a406667c1a6310ff2d6b0a67c9ddfe8ff5e",
+   "uses": [
+    "SHELLS"
+   ]
+  },
+  {
+   "names": [
+    "_Simple"
+   ],
+   "sha256": "677d38ad7ce7c19ddfb841240225addd59ffdd070f675b66be1eaa55faaba847",
+   "uses": [
+    "TEXT_RUNNERS",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "_declarations"
+   ],
+   "sha256": "ded1819b40aa0e1c376999108aa2810d255d6c53f53c8a8afe20402db1ec20e8",
+   "uses": [
+    "DECLARE",
+    "DECLARE_AFTER",
+    "_Simple",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "_names_computed"
+   ],
+   "sha256": "7d5e1ed821f4176ccdc4d45f53fef7e382301f567cd06ec7dd9a5f5520a8746a",
+   "uses": []
   }
  ]
 }

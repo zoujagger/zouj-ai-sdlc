@@ -1,7 +1,9 @@
 """0039 S1 (spec R-8, R-9): the Codex launcher `.codex/sdlc-hook.sh` and the `.codex/hooks.json` hook template.
 
-The launcher finds the engine (`$ZOUJ_SDLC_LIB`, else the installed package, never the working tree), runs it with
-`/usr/bin/python3 -I` (else `python3 -I`), and turns every failure of a guard call into exit 2. It parses nothing.
+Since 0053 S11 a launcher runs the engine recorded when it was bound (tests/test_launcher_constants.py). PreF2Launcher
+keeps the cases of the one 0.7.4 wrote: it finds the engine (`$ZOUJ_SDLC_LIB`, else the installed package, never the
+working tree), runs it with `/usr/bin/python3 -I` (else `python3 -I`), and turns every failure of a guard call into
+exit 2. Neither parses anything.
 """
 
 import json
@@ -17,7 +19,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BINDINGS = ROOT / "lib" / "sdlc_engine" / "resources" / "templates" / "bindings"
-LAUNCHER = BINDINGS / "codex-hook.sh"
+TEMPLATE = BINDINGS / "codex-hook.sh"
+LAUNCHER = ROOT / "tests" / "fixtures" / "launchers" / "codex-hook-0.7.4.sh"  # a pre-F2 launcher (0053 R-16)
 HOOKS = BINDINGS / "codex-hooks.json"
 
 FAKE = """import os, sys, time
@@ -60,7 +63,7 @@ class Case(unittest.TestCase):
                               cwd=cwd or self.tmp, capture_output=True, text=True, timeout=60)
 
 
-class Launcher(Case):
+class PreF2Launcher(Case):
     def test_status_mapping(self):
         lib = fake_engine(self.tmp / "lib")
         for mode, want in (("0", 0), ("2", 2), ("1", 2), ("3", 2), ("raise", 2)):
@@ -142,17 +145,20 @@ class Launcher(Case):
                 r = self.run_launcher(event=event, mode="2", lib=lib)
                 self.assertEqual(r.returncode, 2)
 
+
+class Launcher(unittest.TestCase):
+    """Today's template (0053 contract 1): small, no parsing, the recorded interpreter and engine only."""
+
     def test_minimal(self):
-        text = LAUNCHER.read_text()
+        text = TEMPLATE.read_text()
         self.assertLessEqual(len(text.splitlines()), 40)
         code = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
-        for word in ("jq", "sed", "awk", "grep", "read", "cat", "eval"):
+        for word in ("jq", "sed", "awk", "grep", "read", "cat", "eval", "python3"):
             with self.subTest(word=word):
                 self.assertNotRegex(code, rf"\b{word}\b")
-        self.assertIn("/usr/bin/python3", code)
-        self.assertIn(" -I ", code)
-        self.assertIn("ZOUJ_SDLC_LIB", code)
-        self.assertNotIn("lib/", code.replace("ZOUJ_SDLC_LIB", ""))
+        self.assertIn('"$engine_py" -I -c ', code)
+        self.assertNotIn("ZOUJ_SDLC_LIB", text)
+        self.assertNotIn("lib/", code.replace("$engine_lib/", ""))
 
 
 class HookTemplate(Case):
@@ -174,7 +180,8 @@ class HookTemplate(Case):
                 self.assertEqual(h["type"], "command")
                 self.assertEqual(h["timeout"], timeout)
                 self.assertEqual(h["statusMessage"], status)
-                launch = f'sh "$(git rev-parse --show-toplevel)/.codex/sdlc-hook.sh" {arg} || exit 2'
+                launch = f"sh \"$(git rev-parse --show-toplevel)/.codex/sdlc-hook.sh\" {arg} --engine '{{{{sdlc:engine-python}}}}' " \
+                         "'{{sdlc:engine-dir}}' '{{sdlc:engine-version}}' || exit 2"
                 if event == "Stop":
                     self.assertEqual(h["command"], launch)
                 else:  # round 3, R3-2: the core.worktree check runs first (test_codex_round3.HookWorktreeCheck)
@@ -219,6 +226,8 @@ class Guidance(unittest.TestCase):
             self.assertIn(phrase, codex["guidance"])
         for harness in ("gemini", "opencode"):
             self.assertNotIn("/hooks", profiles[harness]["guidance"])
+        for harness, says in (("codex", True), ("opencode", True), ("claude", False), ("gemini", False)):  # 0053 S18
+            self.assertEqual("ask the human to run sdlc repair" in profiles[harness]["guidance"], says, harness)
 
 
 if __name__ == "__main__":

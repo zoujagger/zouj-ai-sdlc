@@ -432,6 +432,9 @@ def _idle_main():
         if not os.path.isabs(cwd) or not os.path.isdir(cwd):
             raise PayloadError(f"cwd {cwd!r} is not an existing absolute directory")
         os.chdir(codex._root(cwd))
+        warning = cc.location_warning(os.getcwd(), os.environ)
+        if warning:
+            return warning
         status, message = cc._inner("stop-verify", os.environ)
     except Exception as e:  # noqa: BLE001 - an idle check that can't run is reported, never a block
         return f"sdlc idle check: not run ({type(e).__name__}: {e})\n"
@@ -454,9 +457,23 @@ def to_call(name, data, raw, env):
 
 
 def main(argv):
-    codex.actor[0] = "opencode"
-    event = argv[0] if argv else ""
+    codex.actor[0], codex._raw[0] = "opencode", ""
+    event, known = codex._launcher_args(argv)
+    status = _main(event, known)
+    # Only a plugin written before 0.8 gets here with a warning: it drops what an allowed call prints, and logs idle's
+    # stdout, so the once-per-session warning is kept for what it shows (0053 review V-2).
     if event == "idle":
+        codex._warn_fallback("opencode", sys.stdout.write)
+        sys.stdout.flush()
+    elif status:
+        codex._warn_fallback("opencode")
+    return status
+
+
+def _main(event, known):
+    if event == "idle":
+        if not known:
+            cc._emit(codex.ARGS_WARNING)
         sys.stdout.write(_idle_main())
         sys.stdout.flush()
         return 0
@@ -467,6 +484,10 @@ def main(argv):
             status, message = cc.encode_decision(Decision.block(
                 "G-FAIL-05", HOOK, f"the OpenCode event '{event}' does not declare native synchronous blocking, so "
                 "the guard fails closed.", "tell the human."))
+        elif not known:
+            status, message = cc.encode_decision(
+                codex._refused(f"{codex.ARGS_PROBLEM}, so the guard fails closed.", f"{codex.ARGS_FIX}."))
+            codex._log_refusal(None, message)
         else:
             status, message = _tool_main()
     else:

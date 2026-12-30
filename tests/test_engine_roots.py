@@ -182,6 +182,34 @@ class Roots(HomeCase):
         self.assertEqual([k for k, _ in got].count("engine"), 1)  # the duplicate kept its first kind
         self.assertEqual(engine_roots.roots(self.home), tuple(got))
 
+    def test_a_recorded_virtualenv(self):
+        """0053 review round 7: the launcher runs the virtualenv's Python too, which reads its pyvenv.cfg first."""
+        venv = os.path.join(self.home, "venvs", "sdlc")
+        for lib in ("lib", "lib64"):
+            site = os.path.join(venv, lib, "python3.12", "site-packages")
+            self.write(HEADER + site + "\n")
+            cfg = Path(venv, "pyvenv.cfg")
+            with self.subTest(lib):
+                cfg.unlink(missing_ok=True)
+                self.assertNotIn(("recorded", venv), engine_roots.roots(self.home))  # ~/.local, say, is no virtualenv
+                cfg.parent.mkdir(parents=True, exist_ok=True)
+                cfg.write_text("home = /usr/bin\n")
+                got = engine_roots.roots(self.home)
+                self.assertIn(("recorded", site), got)
+                self.assertIn(("recorded", venv), got)
+        Path(self.home, "pyvenv.cfg").write_text("home = /usr/bin\n")  # the home directory itself: too wide
+        self.write(HEADER + os.path.join(self.home, "lib/python3.12/site-packages") + "\n")
+        self.assertNotIn(("recorded", self.home), engine_roots.roots(self.home))
+
+    def test_a_recorded_conda_environment(self):
+        """0053 review round 8: a conda environment has no pyvenv.cfg, but a conda-meta directory."""
+        env = os.path.join(self.home, "miniconda3", "envs", "sdlc")
+        site = os.path.join(env, "lib", "python3.12", "site-packages")
+        self.write(HEADER + site + "\n")
+        self.assertNotIn(("recorded", env), engine_roots.roots(self.home))
+        Path(env, "conda-meta").mkdir(parents=True)
+        self.assertIn(("recorded", env), engine_roots.roots(self.home))
+
     def test_no_record(self):
         kinds = {k for k, _ in engine_roots.roots(self.home)}
         self.assertNotIn("recorded", kinds)
@@ -232,8 +260,8 @@ class Message(unittest.TestCase):
         self.assertEqual(d.message(), (
             "BLOCKED [G-FAIL-05] by guard-files: the engines record '~/.config/zouj-ai-sdlc/engines' can't be read "
             "(line 3: not a normal path), so the guard can't tell which engines to protect and fails closed.\n"
-            "Procedure: tell the human; they fix or remove the record in their own terminal: a regular file they own, "
-            "not group- or world-writable, at most 64 KiB, the first line 'zouj-ai-sdlc-engines 1', then one absolute "
+            "Procedure: tell the human; they run sdlc repair in their own terminal (it backs the record up beside it "
+            "and writes a readable one), or fix or remove it by hand: a regular file they own, not group- or world-writable, at most 64 KiB, the first line 'zouj-ai-sdlc-engines 1', then one absolute "
             "engine directory per line. (details: `sdlc why G-FAIL-05`)\n"))
         self.assertNotIn(home, d.message())
 

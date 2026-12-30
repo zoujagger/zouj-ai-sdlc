@@ -355,6 +355,20 @@ class Routes(RouteCase):
         seen = {self.assertKind(result, "recorded", str(target)) for result in self.each_op("b", str(target))}
         self.assertEqual(seen, {("G-TOOL-01", REASONS["recorded"][0].format(root=other), REASONS["recorded"][1])})
 
+    def test_a_recorded_virtualenv_other_harness(self):
+        """0053 review round 7: its pyvenv.cfg and its bin/ are protected in a session another engine judges."""
+        venv = self.base / f"venv-{os.getpid()}-{id(self)}"
+        site = venv / "lib" / "python3.12" / "site-packages"
+        site.mkdir(parents=True)
+        (venv / "bin").mkdir()
+        self.addCleanup(shutil.rmtree, venv, True)
+        self.write_record(site)
+        for name in ("pyvenv.cfg", "bin/python"):
+            (venv / name).write_text("a = 1\n")
+            with self.subTest(name):
+                for result in self.each_op("b", str(venv / name)):
+                    self.assertKind(result, "recorded", str(venv / name))
+
     def decisions(self):
         out = []
         for harness, op, target in (("claude", "write", "src/app.py"), ("codex", "add", "src/new.py"),
@@ -680,8 +694,9 @@ class SessionRoot(RepoCase):
         repo, as today. The adapter runs from the checkout's own engine copy, so that copy is the `engine` root."""
         shutil.copytree(ROOT / "lib" / "sdlc_engine", self.checkout / "lib" / "sdlc_engine", ignore=IGNORE,
                         dirs_exist_ok=True)  # fmt: skip
+        shutil.copy2(ROOT / "pyproject.toml", self.checkout)  # 0053: such a checkout judges itself only as `make dev`
         env = {"PATH": "/usr/bin:/bin", "HOME": str(self.home), "LANG": "C.UTF-8", "SDLC_AUDIT_LOG": "off",
-               "GIT_CONFIG_GLOBAL": str(self.gitconfig), "GIT_CONFIG_NOSYSTEM": "1"}  # fmt: skip
+               "ZOUJ_SDLC_DEV": str(self.checkout), "GIT_CONFIG_GLOBAL": str(self.gitconfig), "GIT_CONFIG_NOSYSTEM": "1"}  # fmt: skip
         target = str(self.checkout / "lib" / "sdlc_engine" / "zz_0052_probe.py")
         for tool, inp in (("shell", {"command": ["bash", "-lc", "echo x > lib/sdlc_engine/zz_0052_probe.py"]}),
                           ("apply_patch", {"command": patch(add(target, "x"))})):  # fmt: skip
@@ -815,6 +830,11 @@ TOOLCHAIN_ADDED = (
     ("*/.local/share/uv/*", "uv tools and uv-managed Pythons (an engine and its interpreter)"),
     ("*/.pyenv/versions/*", "pyenv Pythons (an engine's interpreter)"),
     ("*/.local/share/pipx/*", "pipx virtualenvs (an engine and its interpreter)"),
+    # 0053 S10: an engine under a Homebrew prefix is recorded without asking, so the agent's writes there are refused
+    ("/opt/homebrew/*", "Homebrew prefix (an engine and its interpreter)"),
+    ("/usr/local/Cellar/*", "Homebrew prefix (an engine and its interpreter)"),
+    ("/home/linuxbrew/.linuxbrew/*", "Homebrew prefix (an engine and its interpreter)"),
+    ("*/.linuxbrew/*", "Homebrew prefix (an engine and its interpreter)"),
 )
 # every glob the list held before S8 (0051's file); none may go
 TOOLCHAIN_BEFORE = (
@@ -893,6 +913,24 @@ class Toolchain(RepoCase):
                 msg, _ = guards._write_safety_problem(str(target), ["echo", "x"], str(self.root), self.root, False)
                 self.assertIsNotNone(msg)
                 self.assertIn("BLOCKED [G-TOOL-04]", msg)
+
+    def test_homebrew_listed(self):
+        """0053 S10 (contract 6, flag 3)."""
+        from sdlc_engine import guards
+
+        for target in ("/opt/homebrew/lib/x.py", "/usr/local/Cellar/python/3/x.py", "/home/linuxbrew/.linuxbrew/lib/x.py",
+                       self.home / ".linuxbrew" / "lib" / "x.py"):  # fmt: skip
+            with self.subTest(target=str(target)):
+                rc, err = self.run_files(target, self.root)
+                self.assertEqual(rc, 2, err)
+                msg = guards.check_bash({"tool_input": {"command": f"echo x > {target}"}, "cwd": str(self.root)}) or ""
+                if str(target).startswith(sys.base_prefix + "/"):  # /usr/local under a system Python: refused earlier
+                    self.assertRegex(err, r"BLOCKED \[G-TOOL-0[14]\] by guard-files:")
+                    self.assertRegex(msg, r"BLOCKED \[G-TOOL-0[24]\] by zouj-ai-sdlc:")
+                    continue
+                self.assertIn("BLOCKED [G-TOOL-04] by guard-files:", err)
+                self.assertIn("(Homebrew prefix (an engine and its interpreter)).", err)
+                self.assertIn("BLOCKED [G-TOOL-04] by zouj-ai-sdlc:", msg)
 
     def test_list_lines(self):
         entries = [ln.split(" ", 1) for ln in TOOLCHAIN_LIST.read_text().splitlines() if ln and not ln.startswith("#")]

@@ -1,7 +1,12 @@
 """Shared fixtures: a throwaway git repo initialized for zouj-ai-sdlc, and valid artifact bodies."""
 
+import contextlib
+import hashlib
 import json
 import os
+import pwd
+import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -14,6 +19,108 @@ sys.path.insert(0, str(ROOT / "lib"))
 from sdlc_engine import approvals  # noqa: E402
 
 SDLC = str(ROOT / "bin" / "sdlc")
+
+# 0053 R-19: the developer's own engines record (ADR 0011), from the account's home and never $HOME.
+REAL_RECORD_PATH = os.path.join(pwd.getpwuid(os.getuid()).pw_dir, ".config", "zouj-ai-sdlc", "engines")
+
+
+def record_snapshot(path):
+    """(lexists, st_mtime_ns, st_size, sha256) of a record: never through a link, never more than 64 KiB read."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return (False, 0, 0, "")
+    digest = ""
+    if stat.S_ISREG(st.st_mode):
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except OSError:
+            digest = "unreadable"
+        else:
+            with os.fdopen(fd, "rb") as f:
+                digest = hashlib.sha256(f.read(65536)).hexdigest()
+    return (True, st.st_mtime_ns, st.st_size, digest)
+
+
+REAL_RECORD = record_snapshot(REAL_RECORD_PATH)  # taken at import, before any test runs
+
+
+def real_record_changed():
+    return record_snapshot(REAL_RECORD_PATH) != REAL_RECORD
+
+
+def render_binding(name, dest, py, lib, version):
+    """Write the binding template `name` bound to an engine (0053 S11, S12) at `dest`, and return `dest`."""
+    from sdlc_engine import engine_record, projections
+
+    text = (ROOT / "lib/sdlc_engine/resources/templates/bindings" / name).read_text(encoding="utf-8")
+    engine = engine_record.Engine(str(py), str(lib), version)
+    Path(dest).write_text(projections.render_engine(text, engine), encoding="utf-8")
+    return dest
+
+
+def render_launcher(harness, dest, py, lib, version):
+    """The `codex` or `opencode` launcher bound to an engine."""
+    return render_binding(f"{harness}-hook.sh", dest, py, lib, version)
+
+
+@contextlib.contextmanager
+def engine_placed():
+    """The running engine, this checkout, counts as one that may be bound (0053 S15, S16): the real checks refuse a git
+    work tree and every temporary directory. In-process only; tests/test_engine_record.py runs the real checks."""
+    from unittest import mock
+
+    from sdlc_engine import engine_record
+
+    with mock.patch.object(engine_record, "location_problems", lambda *a: []), \
+            mock.patch.object(engine_record, "placement", lambda *a: "static"):  # fmt: skip
+        yield
+
+
+class PlacedEngine:
+    """Before RepoCase in a class's bases: `run_sdlc` calls `cli.main` in this process, under engine_placed(), as a
+    subprocess from this checkout can't bind codex or opencode (0053 S16). Same arguments and result."""
+
+    placed = staticmethod(engine_placed)
+
+    def run_sdlc(self, *args, stdin="", env=None):
+        import io
+        from unittest import mock
+
+        from sdlc_engine import cli
+
+        out, err, cwd = io.StringIO(), io.StringIO(), os.getcwd()
+        with mock.patch.dict(os.environ, {**self.env, **(env or {})}, clear=True), self.placed(), \
+                mock.patch.object(sys, "stdin", io.StringIO(stdin)), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):  # fmt: skip
+            os.chdir(self.root)
+            try:
+                code = cli.main(list(args))
+            finally:
+                os.chdir(cwd)
+        return subprocess.CompletedProcess(args, code, out.getvalue(), err.getvalue())
+
+
+class HomeIsolation:
+    """A mixin, before TestCase: each test gets its own empty HOME, and fails if the real engines record changed."""
+
+    def setUp(self):
+        super().setUp()
+        self.temp_home = Path(tempfile.mkdtemp(suffix=".home")).resolve()  # mkdtemp makes it 0700
+        self._home_before = os.environ.get("HOME")
+        os.environ["HOME"] = str(self.temp_home)
+        if hasattr(self, "env"):
+            self.env["HOME"] = str(self.temp_home)
+
+    def tearDown(self):
+        if self._home_before is None:
+            os.environ.pop("HOME", None)
+        else:
+            os.environ["HOME"] = self._home_before
+        shutil.rmtree(self.temp_home, ignore_errors=True)
+        super().tearDown()
+        if real_record_changed():
+            self.fail(f"the real engines record changed during this test: {REAL_RECORD_PATH}")
 
 INTENT = """---
 id: {id}
@@ -156,7 +263,7 @@ def allowed_signer_line(email, key):
     return f'{email} namespaces="git" {Path(f"{key}.pub").read_text().strip()}\n'
 
 
-class RepoCase(unittest.TestCase):
+class RepoCase(HomeIsolation, unittest.TestCase):
     """Each test gets a fresh repo at self.root with `.aiops/` and intent 0001 on branch feat/0001-csv-export."""
 
     def setUp(self):
@@ -184,6 +291,7 @@ class RepoCase(unittest.TestCase):
         self._saved_env = dict(os.environ)
         os.environ.clear()
         os.environ.update(self.env)
+        super().setUp()  # HOME, before the first git or engine call
         git(self.root, "init", "-q", "-b", "main")
         git(self.root, "config", "user.name", "Human Owner")
         git(self.root, "config", "user.email", "owner@example.com")
@@ -207,6 +315,7 @@ class RepoCase(unittest.TestCase):
         os.environ.update(self._saved_env)
         self._tmp.cleanup()
         self.gitconfig.unlink(missing_ok=True)
+        super().tearDown()
 
     # artifact helpers
     def write(self, kind, text):

@@ -11,7 +11,7 @@ from pathlib import Path
 
 from .. import secret_scan
 from ..core import errors
-from ..shell import segments, tokenize
+from ..shell import DECLARE, segments, tokenize
 from ..machine import PLUGIN_ROOT
 from .bounds import _block, PATH_BYTES, PATH_LIMIT, ENGINE_MENTIONS, ENGINE_MENTIONS_LIMIT, _deadline
 from .paths import _resolved, DIR_ELSEWHERE_RE, DIR_CMD_RE, PLUGIN_DIR_RE, UNREADABLE_PATH_RE
@@ -30,7 +30,7 @@ ENGINE_RES = (  # matched against the command with quotes and backslashes remove
     re.compile(r"\bxargs\b[^;&|\n]*\bsdlc\b"),
     re.compile(r"\b(cp|install|rsync|ln|mv|scp)\b[^;&|\n]*(\bbin/sdlc\b|\bsdlc_engine\b)"),  # copying the engine
     re.compile(r"\b(cat|tee)\b[^;&|\n]*(\bbin/sdlc\b|\bsdlc_engine\b)[^;&|\n]*>"),
-    re.compile(r"-m\s+sdlc_engine\b|\bsdlc_engine\.|\b(import|from)\s+sdlc_engine\b"),
+    re.compile(r"-m\s+sdlc_engine\b|(?<!\S)-\w*m\s*sdlc_engine\b|\bsdlc_engine\.|\b(import|from)\s+sdlc_engine\b"),
 )
 
 
@@ -61,6 +61,163 @@ ENV_RES = (
     re.compile(r"\b(export|declare|typeset)\b[^;&|\n]*\s(-n|\+x)\b[^;&|\n]*\s(\$|[^\s$]*[{*?%])"),
     re.compile(r"\bexec\s+-\w*c"),  # bash's own empty-environment exec
 )
+ENGINE_VARS = r"(ZOUJ_SDLC_LIB|ZOUJ_SDLC_DEV)"  # 0053 contract 8: which engine judges the agent's calls
+ENGINE_VAR_RES = (  # read with quotes and backslashes removed, and only when the text names one of them
+    # a prefix, a standalone assignment, `env NAME=`, `env -S`, and `NAME[0]=`, which sets NAME
+    re.compile(rf"(?<![\w$]){ENGINE_VARS}(\[[^\]\n]{{0,64}}\])?\+?="),
+    re.compile(rf"\bunset\b[^;&|\n]*\b{ENGINE_VARS}\b"),
+    re.compile(rf"(\s-u\s*|--unset[=\s]+){ENGINE_VARS}\b"),
+    # a name after `$` or `${` is only read, `export FOO=$NAME` (0053 review round 3)
+    re.compile(rf"\b(export|declare|typeset|readonly|local)\b[^;&|\n]*(?<!\$)(?<!\$\{{)\b{ENGINE_VARS}\b"),
+    re.compile(rf"\bprintf\s+(-\S+\s+)*-v\s*{ENGINE_VARS}\b"),
+    re.compile(rf"\b(read|mapfile|readarray|getopts)\b[^;&|\n]*\s{ENGINE_VARS}\b"),
+    re.compile(rf"\$\{{{ENGINE_VARS}:?="),  # ${NAME:=value} assigns (0053 review L-1), as a loop's variable does
+    re.compile(rf"\b(for|select)\s+{ENGINE_VARS}(\s+(in|do)\b|\s*[;\n])"),
+)
+DECLARE_PRINTS = re.compile(r"[ \t]+-[a-zA-Z]*[fFp]")  # declare/typeset: functions, or a listing; nothing is set
+DECLARE_AFTER = frozenset(  # a command may follow these words
+    "then do else while until if elif coproc time command builtin eval exec env sudo nohup nice ! {".split()
+)
+TEXT_RUNNERS = frozenset(SHELLS) | {"busybox", "su", "runuser", "flock", "script"}  # `-c TEXT` runs TEXT
+
+
+class _Simple:
+    """What `_declarations` knows of the simple command it is reading: whether a shell or `env` is in it, whether it
+    has a heredoc or reads a pipe, its declaration word, and the words whose text it runs."""
+
+    def __init__(self, piped=False):
+        self.shell = self.env = self.heredoc = self.declared = self.runs = False
+        self.piped, self.text = piped, []
+
+    def word(self, t, base):
+        """Read a word; the text a shell's -c, `eval`, `trap` or `env -S` runs is collected in `text`."""
+        if self.runs:
+            self.text.append(" " + t)
+            return
+        m = re.match(r"-\w*?c", t) if self.shell else re.match(r"-S|--split-string=?", t) if self.env else None
+        if m or t in ("eval", "trap"):
+            self.runs = True
+            self.text.append(t[m.end() :] if m else "")
+        self.shell = self.shell or base in TEXT_RUNNERS or t in ("source", ".")
+        self.env = self.env or base == "env"
+
+
+def _declarations(text):
+    """([(word, where its operands start in `text`)] for each declaration word that stands where a command starts, the
+    texts that a shell in `text` runs). The words come from the dump scan's lexer, which knows quotes, comments and
+    heredocs (0053 review round 5): an `export` in a message, a search or another language's file isn't a command."""
+    from ..core.rules import bash as lexer  # here: only a command that may declare a computed name pays for it
+
+    ends, spots, nested, stack, cur, heredoc = {}, [], [], [], _Simple(), False
+    toks = lexer._lex(text, ends)
+    for i, (kind, t, _quoted) in enumerate(toks):
+        before = toks[i - 1] if i else ("o", ";", False)
+        if kind == "r":
+            cur.heredoc = cur.heredoc or t in ("<<", "<<-")
+            heredoc = heredoc or cur.heredoc
+        elif kind == "w":
+            cur.word(t, t.rsplit("/", 1)[-1])
+            starts = before[0] == "o" or before[1] in DECLARE_AFTER or re.match(r"\w+\+?=", before[1])
+            if starts and t in DECLARE and not cur.declared:
+                cur.declared = True
+                spots.append((t, ends[i]))
+        if cur.shell and (cur.heredoc or cur.piped and heredoc):  # its body is a script: the lines after the first
+            nested.append(text.partition("\n")[2])
+            heredoc = cur.heredoc = False
+        if kind != "o":
+            continue
+        inner = stack[-1][0] if stack else ""
+        if t == "(" or t == "`" and inner != "`":
+            stack.append((t, cur))
+            cur = _Simple()
+        else:
+            nested.append("".join(cur.text))
+            if t in ")`" and inner == ("(" if t == ")" else "`"):
+                cur = stack.pop()[1]
+                if cur.runs:
+                    cur.text.append("$")  # what the substitution gives isn't known
+            else:
+                cur = _Simple(piped=t == "|")
+    nested += ["".join(c.text) for c in (cur, *(c for _t, c in stack))]
+    return spots, [t for t in nested if t]
+
+
+def _names_computed(cmd, i):
+    """Whether an operand from `cmd[i]` to the end of the simple command has a computed name: `$`, a backquote, `{`,
+    `*`, `?` or `%` before its `=`. Read as written, so a computed or quoted value (`A="b $c"`) isn't a name."""
+    # `open_`: (what closes it, inside double quotes) for each quote, $( ), ${ } and ` ` around the character.
+    # `name`: still before the word's `=`, where only a quote can be open, as the others make the name computed.
+    open_, name, n = [], True, len(cmd)
+    while i < n:
+        c = cmd[i]
+        closes, quoted = open_[-1] if open_ else ("", False)
+        if closes == "'":
+            if c == "'":
+                open_.pop()
+            elif name and c in "$`{*?%":
+                return True
+            elif c == "=":
+                name = False
+        elif c == "\\":
+            i += 1  # the escaped character itself; a line continuation is a space
+            c = cmd[i] if i < n else ""
+            if name and c and c in "$`{*?%":
+                return True
+            name = name and c != "="
+        elif name and c in "$`{*?%":
+            return True
+        elif c == closes:
+            open_.pop()
+        elif name and c == "=":  # also inside quotes: `export "A=$x"`
+            name = False
+        elif c == "`":
+            open_.append(("`", False))
+        elif c == "$" and cmd[i + 1 : i + 2] in ("(", "{"):
+            i += 1
+            open_.append((")", False) if cmd[i] == "(" else ("}", quoted))
+        elif c == '"':
+            open_.append(('"', True))
+        elif c == "'" and not quoted:
+            open_.append(("'", False))
+        elif c == "(" and closes == ")":
+            open_.append((")", False))
+        elif open_:
+            pass
+        elif c in " \t":
+            name = True
+        elif c in ";&|()<>\n" or c == "#" and cmd[i - 1] in " \t":
+            break
+        i += 1
+    return False
+
+
+def _computed_declaration(cmd):
+    """Whether `export`, `declare`, `typeset`, `readonly` or `local` is given an operand whose *name* is computed (0053
+    contract 8), so it could be one of ENGINE_VARS: in `cmd`, or in the text a shell in it runs. That text is at most
+    four times the command (and 4 KiB), as in the dump scan; past it the guard stops (ScanBounded)."""
+    budget, work = 4 * len(cmd) + 4096, [cmd]
+    while work:
+        text = work.pop()
+        secret_scan._check_time(_deadline(), text[:40])
+        bare = re.sub(r"\\\n|[\\'\"]", "", text)
+        if not any(w in bare for w in DECLARE) or not re.search(r"[$`{*?%]", bare):
+            continue
+        spots, nested = _declarations(text)
+        for word, start in spots:
+            secret_scan._check_time(_deadline(), text[start : start + 40])
+            if not (word in ("declare", "typeset") and DECLARE_PRINTS.match(text, start)) and _names_computed(text, start):
+                return True
+        budget -= sum(len(t) + 1 for t in nested)
+        if budget < 0:
+            raise errors.ScanBounded(text[:40], "4 times the command's length of nested shell text")
+        work += nested
+    return False
+
+
+def _sets_engine_var(cmd, plain):
+    """G-ENV-06 (0053 contract 8): the command sets or clears a variable that chooses the engine."""
+    named = "ZOUJ_SDLC_" in plain and any(r.search(plain) for r in ENGINE_VAR_RES)
+    return named or _computed_declaration(cmd)
 
 
 def _plugin_engine_sh(plain, cwd):
@@ -341,6 +498,14 @@ def _human_only(cmd, plain, hook_sh, human_only, initialized_, copy=False):
             "changing CLAUDECODE / CLAUDE_CODE_CHILD_SESSION (or clearing the environment) "
             "would let human-only commands run as the agent.",
             "leave the environment alone; human-only steps are run by the human.",
+        )
+    if _sets_engine_var(cmd, plain):
+        return _block(
+            "G-ENV-06",
+            "the command sets or clears ZOUJ_SDLC_LIB or ZOUJ_SDLC_DEV, which would change which engine judges the "
+            "agent's calls.",
+            "leave them alone; the human sets ZOUJ_SDLC_LIB in their own terminal before starting the harness, or runs "
+            "sdlc bind or sdlc repair from the engine they want (ZOUJ_SDLC_DEV is set only by make dev).",
         )
     if any("--dry-run" not in m.group(3).split("#", 1)[0].split() for m in UNINSTALL_RE.finditer(plain)):
         return _block(

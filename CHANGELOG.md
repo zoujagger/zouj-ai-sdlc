@@ -7,6 +7,42 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 The release intent sorts these into sections.
 
+- **0053 — Codex and OpenCode run the engine you bound** (`.aiops/0053-launcher-engine-resolution/`, ADR 0010 F2b,
+  [ADR 0012](docs/adr/0012-launcher-engine-constants.md)). `sdlc bind` and `sdlc repair` write the running engine's
+  Python, directory and version into the launcher, and the hooks run that engine only: not `ZOUJ_SDLC_LIB`, not the
+  first `python3` on `PATH`, not the working tree. A `uv tool install` or virtualenv engine now
+  counts. If its directory or its Python is gone, guard calls block with `G-FAIL-04` and name `sdlc repair`; an upgrade in
+  the same directory isn't noticed yet (F3).
+  - **Run `sdlc repair` in each bound repo after every engine upgrade**, in your own terminal, from the new engine.
+    Codex then asks for a `/hooks` review. If you edited a hook file, `sdlc repair` shows the
+    difference and overwrites it only with `--force`.
+  - **The hook files are git-ignored.** `.codex/hooks.json`, `.codex/sdlc-hook.sh`, `.opencode/plugins/sdlc-zouj.ts` and
+    `.opencode/sdlc-hook.sh` hold your machine's paths, so each clone runs `sdlc repair` once and has no Codex or
+    OpenCode guard until then; `sdlc doctor`, `sdlc status` and the guidance in `AGENTS.md` say so. Bound before? `sdlc
+    repair` names the `git rm --cached` to run. After teammates pull that commit, each of them runs `sdlc repair`.
+  - **To go back**, run `sdlc unbind codex` and `sdlc unbind opencode` before you move to an older release, which can't
+    read the new machine-local ledger.
+- **0053 — An engine inside the project judges nothing.** If the engine the hooks run, or its Python, is in the
+  session's project, every guarded call blocks with `G-FAIL-07`, under every harness, and the prompt, stop and idle
+  hooks warn and do nothing. This repository's `make dev` is the one exception. It also blocks a Claude Code session
+  started in `~/.claude`, which holds the installed plugin: start it in another directory. `bind` and `repair` also refuse an engine
+  in a git work tree, in `/tmp` or where others can write, but accept the standard pyenv and Homebrew folders.
+  - **On a Mac with several admins,** Homebrew's folders are writable by all of them, so any of them can change a
+    Homebrew-installed engine. Use `uv tool install` if you don't trust them all.
+- **0053 — The agent can't choose the engine.** A command that sets or clears `ZOUJ_SDLC_LIB` or `ZOUJ_SDLC_DEV` is
+  refused in every repo (`G-ENV-06`); reading them is fine. A git command that would remove a bound harness's hook files
+  or put an old copy back (`git stash`, `git clean`, `git restore`, a move to a `main` that no longer tracks them) is
+  refused with `G-FILE-05`, and a `git add` or `git commit` that would put them in git with `G-FILE-03`. Run by the agent, `bind`, `repair` and `upgrade` leave the
+  hook files alone and print your command.
+- **0053 — `sdlc` writes the engines record.** `bind` and `repair` add the engine to `~/.config/zouj-ai-sdlc/engines`,
+  and `unbind` drops the ones that are gone. An engine outside uv's, pipx's, pyenv's, Homebrew's and the system's
+  directories, or one run by a Python that is neither its own nor the system's, is bound only when you type `record`.
+  `sdlc repair` moves an unreadable record aside as `engines.bak` and writes a readable one.
+- **0053 — `toolchain-paths` adds Homebrew's prefixes** (`/opt/homebrew`, `/usr/local/Cellar`, Linuxbrew): the agent's
+  writes there are `G-TOOL-04`.
+- **0053 — Deprecated: running the first `python3` on `PATH`** when `/usr/bin/python3` is missing, in the plugin's hooks
+  and in launchers written before 0.8. It still works, with a warning once per session that names the fix, and goes at
+  1.0. `sdlc doctor` reports it, and what each launcher records.
 - **0052 — The engine is protected the same way on every route** (`.aiops/0052-engine-protection-every-route/`, ADR
   0010 F2a). Under Claude Code, Codex CLI and OpenCode, each guarded call now protects three kinds of directory beside
   the installed plugin: the engine these guards run (a checkout's `lib/`, a wheel's, virtualenv's or uv tool's

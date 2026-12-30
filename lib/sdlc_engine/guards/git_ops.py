@@ -3,6 +3,7 @@
 Moved verbatim from v0.4.3's guards.py (intent 0028).
 """
 
+import fnmatch
 import os
 import posixpath
 import re
@@ -14,6 +15,7 @@ from ..core import errors
 from ..machine import GIT, config, current_branch, git, glob_hit_ci, globs
 from .bounds import _block, _deadline, LS_FILES_BYTES, _short_flags
 from .paths import _aiops_protected, _rel, GLOB_CHARS, _secret_template, _toolchain_path, _dir_rel, ICASE, _index_path
+from .paths import _realpath
 
 
 def _in_git_dir(rel):
@@ -1494,6 +1496,231 @@ def _tree_write_problem(sub, rels, root, verb=None):
             "propose the change in chat; a human edits protected files.",
         )
     return None
+
+
+MACHINE_LOCAL_FILES = (  # lifecycle.LOCAL_PATHS and their ledger (0053): a binding's files, which never enter git
+    ".codex/sdlc-hook.sh",
+    ".codex/hooks.json",
+    ".opencode/sdlc-hook.sh",
+    ".opencode/plugins/sdlc-zouj.ts",
+    ".aiops/state/local-projections.json",
+)
+
+
+def _clean_flags(words):
+    """(mode, dry run) of `git clean`: mode "x", "X" or "" (untracked files only). The value of `-e` isn't an option,
+    and `--no-dry-run` undoes `-n`."""
+    mode, dry, skip = "", False, False
+    for w in words:
+        if skip:
+            skip = False
+        elif w.startswith("--"):
+            dry = dry or re.match(r"--dr?y?(-|$)", w) is not None
+            dry = dry and not w.startswith("--no-d")
+            skip = "--exclude".startswith(w) and len(w) > 2
+        elif w.startswith("-"):
+            flags, exclude, value = w[1:].partition("e")
+            dry = dry or "n" in flags
+            mode = "x" if "x" in flags else "X" if "X" in flags else mode
+            skip = bool(exclude) and not value
+    return mode, dry
+
+
+def _machine_file_queries(sub, rest, root):
+    """The git listings that name what `git stash`, `clean` or `add` would take, or () when it takes nothing."""
+    untracked, unignored = ("ls-files", "-o"), ("ls-files", "-o", "--exclude-standard")
+    words = rest[: rest.index("--")] if "--" in rest else rest
+    # staged, or committed by 0.7.4 and rewritten by `sdlc repair`: git puts HEAD's state back (0053 review round 6)
+    differs = ("diff", "--name-only", _head_or_empty(root))
+    if sub == "stash":
+        if rest and rest[0] not in ("push", "save") and not rest[0].startswith("-"):
+            return ()
+        if any(re.match(r"--al?l?$|-[^-mU]*a", w) for w in words):
+            return (differs, untracked)
+        if any(re.match(r"--inc|-[^-mU]*u", w) for w in words):
+            return (differs, unignored)
+        return (differs,)
+    if sub in ("restore", "checkout", "switch", "reset"):
+        index_only = sub == "restore" and any(re.match(r"--stag|-[a-zA-Z]*S", w) for w in words) and not any(
+            re.match(r"--work|-[a-zA-Z]*W", w) for w in words
+        )
+        return () if index_only else (differs,)
+    if sub == "clean":
+        mode, dry = _clean_flags(words)
+        ignored = ("ls-files", "-o", "-i", "--exclude-standard")
+        return () if dry else ({"x": untracked, "X": ignored}.get(mode, unignored),)
+    if not os.path.lexists(os.path.join(root, MACHINE_LOCAL_FILES[-1])):  # nothing was bound: the repo's own files
+        return ()
+    if _is_dry(words, r"-[a-zA-Z]*n"):
+        return ()
+    changed = ("ls-files", "-m")  # committed by 0.7.4, then rewritten by `sdlc repair` (review round 4)
+    if any(re.match(r"--upd|-[a-zA-Z]*u", w) for w in words):
+        return (changed,)
+    return (changed, untracked if any(re.match(r"--fo?r?c?e?$|-[a-zA-Z]*f", w) for w in words) else unignored)
+
+
+def _is_dry(words, short=None):
+    """Whether the last word that says so asks for a dry run: `--no-dry-run` undoes an earlier one (0053 round 5)."""
+    dry = False
+    for w in words:
+        if re.match(r"--no-dr?y?(-|$)", w):
+            dry = False
+        elif re.match(r"--dr?y?(-|$)", w) or short and re.match(short, w):
+            dry = True
+    return dry
+
+
+def _head_or_empty(root):
+    """"HEAD", or the empty tree before the first commit."""
+    return "HEAD" if _git_bounded(root, "rev-parse", "-q", "--verify", "HEAD^{commit}") else EMPTY_TREE
+
+
+def _main_takes_machine_files(sub, rest, root, gcwd):
+    """The block for a move to main (`_incoming_git` trusts it) that would delete a hook file which HEAD tracks and
+    main doesn't any more, or overwrite an ignored one with the copy main still tracks (0053 review round 5). A pull
+    can't be inspected: `docs/architecture.md`, "Left open by 0053"."""
+    if sub not in ("switch", "checkout", "reset", "merge", "rebase", "cherry-pick") or not _machine_files_here(root, gcwd):
+        return None
+    if sub in ("merge", "rebase", "cherry-pick"):
+        if any(a in ("--abort", "--continue", "--skip", "--quit") for a in rest):
+            return None
+        ops, vals = _git_operands(sub, rest)
+        targets = ops + ([vals["--onto"]] if "--onto" in vals else []) or ["@{u}"]
+        if sub == "cherry-pick":
+            targets = _listed_commits(ops, lambda *a: _git_bounded(root, *a)) or []  # ranges too
+    else:
+        targets = [_head_target(sub, rest, root, gcwd)[3]]
+    bound = os.path.lexists(os.path.join(root, MACHINE_LOCAL_FILES[-1]))
+    for ref in filter(None, targets):
+        sha = _git_bounded(root, "rev-parse", "-q", "--verify", f"{ref}^{{commit}}", word=ref)
+        if sha is None:
+            continue
+        # a merge changes what main changed since the branches parted; the others put main's own files in place
+        span = {"merge": (f"HEAD...{sha}",), "cherry-pick": (f"{sha}^", sha)}.get(sub, ("HEAD", sha))
+        for kept, query in ((False, "--diff-filter=D"), (True, "--diff-filter=d")):
+            if kept and not bound:
+                continue  # both sides are the repo's own committed binding
+            listing = ("diff", "--name-only", "--no-renames", query, *span)
+            found = _listed(root, (listing,), MACHINE_LOCAL_FILES)
+            if found:
+                return _block(
+                    "G-FILE-05",
+                    f"`git {sub}` would {'overwrite' if kept else 'delete'} {', '.join(sorted(found))}, without which "
+                    "Codex or OpenCode runs no guard here, or an older one.",
+                    f"ask the human to run this `git {sub}` in their own terminal, then `sdlc repair`, which writes "
+                    "this machine's files again.",
+                )
+    return None
+
+
+def _commits_machine_files(rest, root, gcwd, expand):
+    """The block for a `git commit` that would commit one of this machine's hook files: one already staged, or a
+    changed tracked one named on the line or taken by `-a` (0053 review round 4). A staged removal passes."""
+    if not _machine_files_here(root, gcwd) or not os.path.lexists(os.path.join(root, MACHINE_LOCAL_FILES[-1])):
+        return None
+    words = []
+    for i, w in enumerate(rest):  # the options, without their values: `-m -a` is a message
+        if w == "--":
+            break
+        before = rest[i - 1] if i else ""
+        if before not in GIT_COMMIT_VALUE_OPTS and not re.match(r"-[a-zA-Z]*[mFCct]$", before):
+            words.append(w)
+    if _is_dry(words):  # `-n` is --no-verify here
+        return None
+    staged = ("diff", "--cached", "--name-only", "--diff-filter=d", _head_or_empty(root))
+    found = _listed(root, (staged,), MACHINE_LOCAL_FILES)
+    if any(re.match(r"--al?l?$|-[^-mFCctuS]*a", w) for w in words):
+        found |= _listed(root, (("ls-files", "-m"),), MACHINE_LOCAL_FILES)
+    named = _named_machine_files([e for a in _git_commit_pathspecs(rest) for e in expand(a)], root, gcwd)
+    found |= _listed(root, (("ls-files", "-m"),), named)
+    return _never_in_git("commit", found) if found else None
+
+
+def _machine_files_here(root, gcwd):
+    """Whether `root` has a machine-local hook file or ledger, and the git command acts on that repository.
+    `.codex/hooks.json` alone is Codex's own file, which a repo may have without a binding (0053 review round 6)."""
+    ours = (p for p in MACHINE_LOCAL_FILES if p != ".codex/hooks.json")
+    return any(os.path.lexists(os.path.join(root, p)) for p in ours) and _realpath(
+        str(_git_top(gcwd))
+    ) == _realpath(str(root))
+
+
+def _named_machine_files(ops, root, gcwd):
+    """The machine-local files that the pathspecs `ops` cover: by name, by a directory above them, or by a glob that
+    matches either. A magic pathspec counts as the whole tree, which `:!src` is."""
+    rels = [None if a.startswith(":") else _rel(root, a, gcwd) or "" for a in ops]
+    covers = lambda p, r: any(q == r or fnmatch.fnmatch(q, r) for q in (p, *map(str, Path(p).parents)) if q != ".")  # noqa: E731
+    return [p for p in MACHINE_LOCAL_FILES if any(r in (None, ".") or r and covers(p, r) for r in rels)]
+
+
+def _listed(root, queries, named):
+    """The existing files among `named` that git lists for any of `queries`."""
+    found = set()
+    for query in queries if named else ():
+        found.update((_git_bounded(root, *query, "--", *named, strict=True) or "").splitlines())
+    return {p for p in found if os.path.lexists(os.path.join(root, p))}
+
+
+def _never_in_git(sub, found):
+    return _block(
+        "G-FILE-03",
+        f"`git {sub}` would {'commit' if sub == 'commit' else 'stage'} {', '.join(sorted(found))}, which hold this "
+        "machine's paths and never enter git.",
+        "name the paths you mean, without -f or -a. The human takes them out of git in their own terminal: `git rm "
+        "--cached` for a file git still tracks, and `sdlc bind codex` (or `opencode`) again for missing .gitignore "
+        "lines.",
+    )
+
+
+def _added_trees(sub, rest):
+    """The directories where `git worktree add|move` or `git submodule add` puts a tree, as `git clone` does."""
+    if sub == "worktree":
+        ops = _git_operands(sub, rest)[0]
+        return ops[1:2] if ops[:1] == ["add"] else ops[2:3] if ops[:1] == ["move"] else []
+    if sub == "submodule":
+        ops = _git_operands(sub, rest, ("-b", "--branch", "--name", "--reference", "--depth"))[0]
+        return ops[2:3] if ops[:1] == ["add"] else []
+    return []
+
+
+def _takes_machine_files(sub, rest, ops, root, gcwd, expand):
+    """The block for a `git stash`, `git clean` or `git add` that would remove or stage one of this machine's hook
+    files, else None. Git doesn't keep them, so once removed the next Codex or OpenCode session runs no guard, and
+    once committed they publish this machine's paths (0053 review rounds 2 and 3, M-B)."""
+    if not _machine_files_here(root, gcwd):
+        return None
+    if sub == "sparse-checkout":  # it deletes the ignored files of a directory it takes out of the work tree
+        found = [p for p in MACHINE_LOCAL_FILES if os.path.lexists(os.path.join(root, p))]
+        return None if rest[:1] in ([], ["list"], ["disable"]) else _block(
+            "G-FILE-05",
+            f"`git sparse-checkout {rest[0]}` can delete {', '.join(found)}, which git doesn't keep and without which "
+            "Codex or OpenCode runs no guard here.",
+            "ask the human to run it in their own terminal, then `sdlc repair`, which writes this machine's files again.",
+        )  # fmt: skip
+    if sub in ("checkout", "switch", "reset"):
+        if any(re.match(r"--har?d?$|--me" if sub == "reset" else r"--fo?r?c?e?$|--disc|-[a-zA-Z]*f", w) for w in rest):
+            ops = [":/"]  # every local change
+        elif sub != "checkout":
+            return None  # it keeps them
+    if sub == "stash" and rest[:1] in (["push"], ["save"]):
+        ops = ops[1:] if rest[0] == "push" else []  # `save`'s operands are its message
+    if not ops:
+        if sub not in ("stash", "clean") and not any(re.match(r"--al?l?$|--upd|-[a-zA-Z]*[Au]", w) for w in rest):
+            return None  # `git add` with no path
+        ops = ["."] if sub == "clean" else [":/"]
+    ops = [e for a in ops for e in expand(a)]
+    found = _listed(root, _machine_file_queries(sub, rest, root), _named_machine_files(ops, root, gcwd))
+    if not found:
+        return None
+    if sub in ("add", "stage"):
+        return _never_in_git(sub, found)
+    return _block(
+        "G-FILE-05",
+        f"`git {sub}` would remove {', '.join(sorted(found))}, or put an old copy back. Git doesn't keep this machine's "
+        "copy, and without it Codex or OpenCode runs no guard here, or an older one.",
+        f"name the paths you mean (`git {sub} {'push ' if sub == 'stash' else ''}-- <path>`), outside .codex/, "
+        ".opencode/ and .aiops/.",
+    )
 
 
 UNREAD_WORD_RE = re.compile(r"\$\{|\$\(|`|\$$")  # `${x:-…}`, a substitution, a word the tokenizer cut at `$(`
