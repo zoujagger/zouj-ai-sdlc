@@ -166,7 +166,7 @@ PS_BSD_VALUE = frozenset("oOpqtU")  # BSD letters taking the next word (`ps o us
 
 
 def _lex(s, ends=None):
-    """[(kind, text, quoted)] (`ends`, a dict, gets each word's index in it -> where the word ends in `s`, 0053): "w" a word (quotes removed, escapes read), "r" a redirection operator, "o" an operator
+    """[(kind, text, quoted)]: "w" a word (quotes removed, escapes read), "r" a redirection operator, "o" an operator
     (`;`, `|`, `&`, `(`, `)`, a backtick, `;;`, `;&`, `;;&`; a newline is `;`). A `$(…)` or backtick inside double
     quotes is lexed as a command between its operators, the quoted text around it as words of its own. An unterminated
     quote runs to the end as one word: bash runs nothing after it. 0026 S17: a backslash-newline joins; the body of a
@@ -178,7 +178,8 @@ def _lex(s, ends=None):
     delimiter line (a substitution still open there ends with it), so a quote or a `#` in it hides nothing. 0026 S26
     (review R4-2): no heredoc inside `$((…))`, `((…))` or `$[…]`, where `<<` is a shift (`ar`, `sq`); `$$` is one
     token, read before `${`, `$[` and `$'`; and a backslash-newline joins before `$(`, `${`, `$$`, `$[` and `$'` are
-    looked for, in every mode, as bash removes it first."""
+    looked for, in every mode, as bash removes it first. 0053: `ends`, a dict, gets the index of each word -> where it
+    ends in `s`; with it, a `((` in a dropped heredoc body is text (`_Docs`), which the dump scan doesn't assume."""
     out, word = [], []
     quoted = inword = False
     mode = "c"  # "c" commands, "d" inside a double quote, "b" inside an unquoted heredoc body
@@ -195,7 +196,7 @@ def _lex(s, ends=None):
     cont = (-1, -1)  # the last run of backslash-newlines read in command mode: (start, end)
     i, n = 0, len(s)
     lim, lim_line = n, None  # where the text being read ends: the innermost body's delimiter line (index, line)
-    docs = _Docs(s)  # the heredocs whose bodies start after the next unquoted newline
+    docs = _Docs(s, ends is not None)  # the heredocs whose bodies start after the next unquoted newline
 
     def flush():
         nonlocal word, quoted, inword, cond
@@ -417,8 +418,9 @@ class _Docs:
     the text. An unquoted body with no delimiter line runs to the end, as bash reads it. `_Bodies` compares stripped
     lines, so a body never ends after bash's end."""
 
-    def __init__(self, s):
+    def __init__(self, s, bodies_are_text=False):
         self.s, self.pending, self.bodies, self.nls = s, [], None, None
+        self.bodies_are_text = bodies_are_text
         m = _ARITH.search(s)
         self.keep_from = m.start() if m else len(s)  # quoted bodies after this point are read as commands
 
@@ -461,7 +463,7 @@ class _Docs:
             if quoted:
                 if end is None:
                     break  # no delimiter line: read on (fail closed)
-                if self._start(line) <= self.keep_from < self._start(end):  # a `((` in this body is text (0053)
+                if self.bodies_are_text and self._start(line) <= self.keep_from < self._start(end):  # its `((` too
                     m = _ARITH.search(self.s, self._start(end))
                     self.keep_from = m.start() if m else len(self.s)
                 line = end

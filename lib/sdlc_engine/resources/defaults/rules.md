@@ -419,7 +419,8 @@ Instead: tell the human; they install the engine outside every project and tempo
 zouj-ai-sdlc`, `pipx install zouj-ai-sdlc`, Homebrew, or a virtualenv in a directory only they can write), then run
 `sdlc bind <harness>` or, in a repo already bound, `sdlc repair` from it in their own terminal. For an engine that is in
 no toolchain directory they type `record` when asked. This repository's own development runs the checkout through
-`make dev`, the one exception, and only for the guards: never at `bind`, `repair` or `upgrade`.
+`make dev`, the one exception, and only for the guards: never at `bind`, `repair` or `upgrade`. The installed Claude Code
+plugin can't be moved, so a session whose project holds it (`~/.claude`) has to be started in another directory.
 
 ## G-BASH-01
 Why: shells nested more than three deep can't be inspected, so the guard can't tell what they write.

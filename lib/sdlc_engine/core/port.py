@@ -33,7 +33,9 @@ LOCATION_REASON = (
 )
 LOCATION_PROCEDURE = (
     "tell the human; they install the engine outside the project (uv tool install, pipx, Homebrew or a virtualenv "
-    "elsewhere) and run sdlc repair from it in their own terminal (this repository's own development uses make dev)."
+    "elsewhere) and run sdlc repair from it in their own terminal (this repository's own development uses make dev). The "
+    "Claude Code plugin can't be moved: when it is what's inside the project (~/.claude, say), they start the session "
+    "in another directory."
 )
 
 

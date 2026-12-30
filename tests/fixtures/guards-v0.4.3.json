@@ -3229,7 +3229,7 @@
    "names": [
     "_check_command"
    ],
-   "sha256": "4d9b98b4a24780a37f8db71c1ff1e9a497520611c842643f5c60e3ca825428ba",
+   "sha256": "0e29787f628bdc8193874f642c64bbb45ba94898f2be63e3636f34a80cb31864",
    "uses": [
     "ASSIGN_RE",
     "BRACE_RE",
@@ -3382,10 +3382,11 @@
    "names": [
     "_machine_file_queries"
    ],
-   "sha256": "58465074c7869265b147eb3cfe92d235aa398b00ccb606b4b93ae046598e615e",
+   "sha256": "86ca50dec9fbcdcea96b8eeb4b1ebe50f7a9d94a9a3006d2279a0f5ae0ba1971",
    "uses": [
     "MACHINE_LOCAL_FILES",
     "_clean_flags",
+    "_head_or_empty",
     "_is_dry",
     "os",
     "re"
@@ -3395,14 +3396,16 @@
    "names": [
     "_takes_machine_files"
    ],
-   "sha256": "b2d3716cc5d316fa945507356abb5b2faec9baac6f4c1dcd15007ee24488be5c",
+   "sha256": "adf61230d4a70d8f6916284925cde2b950a44c778220b83abfd659e8a7cbfbe9",
    "uses": [
+    "MACHINE_LOCAL_FILES",
     "_block",
     "_listed",
     "_machine_file_queries",
     "_machine_files_here",
     "_named_machine_files",
     "_never_in_git",
+    "os",
     "re"
    ]
   },
@@ -3429,7 +3432,7 @@
    "names": [
     "_machine_files_here"
    ],
-   "sha256": "c53b46edfb6afd8f7de261101bc48a8647561e2b4bee59a971089de8b7b3d2f4",
+   "sha256": "d1330aa4ada587fb064f9c170a0509cf0b0d4e76a7fe5856bb5208264678ccce",
    "uses": [
     "MACHINE_LOCAL_FILES",
     "_git_top",

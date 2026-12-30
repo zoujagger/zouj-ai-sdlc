@@ -263,6 +263,18 @@ class Gitignore(Case):
         self.assertEqual(target.read_text(), "*.pyc\n")
 
 
+class LedgerNames(Case):
+    def test_a_bad_entry_names_its_ledger(self):
+        """Review round 6: a machine-local file's entry isn't in install-state."""
+        from sdlc_engine import projections
+
+        for path, ledger in ((HOOKS, lifecycle.LOCAL_LEDGER), ("AGENTS.md", lifecycle.STATE)):
+            with self.subTest(path), self.assertRaises(projections.ProjectionRefused) as e:
+                projections.validate_entry(self.root, path, {"kind": "nope"})
+            self.assertIn(ledger, str(e.exception))
+        self.assertNotIn("install-state records", str(e.exception) if path == HOOKS else "")
+
+
 class Migration(Case):
     def test_tracked_files_found(self):
         self.bind()

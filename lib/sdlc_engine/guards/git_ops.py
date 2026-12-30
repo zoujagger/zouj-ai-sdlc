@@ -1530,15 +1530,21 @@ def _machine_file_queries(sub, rest, root):
     """The git listings that name what `git stash`, `clean` or `add` would take, or () when it takes nothing."""
     untracked, unignored = ("ls-files", "-o"), ("ls-files", "-o", "--exclude-standard")
     words = rest[: rest.index("--")] if "--" in rest else rest
+    # staged, or committed by 0.7.4 and rewritten by `sdlc repair`: git puts HEAD's state back (0053 review round 6)
+    differs = ("diff", "--name-only", _head_or_empty(root))
     if sub == "stash":
         if rest and rest[0] not in ("push", "save") and not rest[0].startswith("-"):
             return ()
-        staged = ("diff", "--cached", "--name-only", "--diff-filter=A", "HEAD")  # a stash takes these with it
         if any(re.match(r"--al?l?$|-[^-mU]*a", w) for w in words):
-            return (staged, untracked)
+            return (differs, untracked)
         if any(re.match(r"--inc|-[^-mU]*u", w) for w in words):
-            return (staged, unignored)
-        return (staged,)
+            return (differs, unignored)
+        return (differs,)
+    if sub in ("restore", "checkout", "switch"):
+        index_only = sub == "restore" and any(re.match(r"--stag|-[a-zA-Z]*S", w) for w in words) and not any(
+            re.match(r"--work|-[a-zA-Z]*W", w) for w in words
+        )
+        return () if index_only else (differs,)
     if sub == "clean":
         mode, dry = _clean_flags(words)
         ignored = ("ls-files", "-o", "-i", "--exclude-standard")
@@ -1631,8 +1637,10 @@ def _commits_machine_files(rest, root, gcwd, expand):
 
 
 def _machine_files_here(root, gcwd):
-    """Whether `root` has a machine-local hook file or ledger, and the git command acts on that repository."""
-    return any(os.path.lexists(os.path.join(root, p)) for p in MACHINE_LOCAL_FILES) and _realpath(
+    """Whether `root` has a machine-local hook file or ledger, and the git command acts on that repository.
+    `.codex/hooks.json` alone is Codex's own file, which a repo may have without a binding (0053 review round 6)."""
+    ours = (p for p in MACHINE_LOCAL_FILES if p != ".codex/hooks.json")
+    return any(os.path.lexists(os.path.join(root, p)) for p in ours) and _realpath(
         str(_git_top(gcwd))
     ) == _realpath(str(root))
 
@@ -1681,6 +1689,19 @@ def _takes_machine_files(sub, rest, ops, root, gcwd, expand):
     once committed they publish this machine's paths (0053 review rounds 2 and 3, M-B)."""
     if not _machine_files_here(root, gcwd):
         return None
+    if sub == "sparse-checkout":  # it deletes the ignored files of a directory it takes out of the work tree
+        found = [p for p in MACHINE_LOCAL_FILES if os.path.lexists(os.path.join(root, p))]
+        return None if rest[:1] in ([], ["list"], ["disable"]) else _block(
+            "G-FILE-05",
+            f"`git sparse-checkout {rest[0]}` can delete {', '.join(found)}, which git doesn't keep and without which "
+            "Codex or OpenCode runs no guard here.",
+            "ask the human to run it in their own terminal, then `sdlc repair`, which writes this machine's files again.",
+        )  # fmt: skip
+    if sub in ("checkout", "switch"):
+        if any(re.match(r"--fo?r?c?e?$|--disc|-[a-zA-Z]*f", w) for w in rest):
+            ops = [":/"]  # every local change
+        elif sub == "switch":
+            return None  # it keeps them
     if sub == "stash" and rest[:1] in (["push"], ["save"]):
         ops = ops[1:] if rest[0] == "push" else []  # `save`'s operands are its message
     if not ops:
@@ -1691,12 +1712,12 @@ def _takes_machine_files(sub, rest, ops, root, gcwd, expand):
     found = _listed(root, _machine_file_queries(sub, rest, root), _named_machine_files(ops, root, gcwd))
     if not found:
         return None
-    if sub not in ("stash", "clean"):
+    if sub in ("add", "stage"):
         return _never_in_git(sub, found)
     return _block(
         "G-FILE-05",
-        f"`git {sub}` would remove {', '.join(sorted(found))}, which git doesn't keep and without which Codex or "
-        "OpenCode runs no guard here.",
+        f"`git {sub}` would remove {', '.join(sorted(found))}, or put an old copy back. Git doesn't keep this machine's "
+        "copy, and without it Codex or OpenCode runs no guard here, or an older one.",
         f"name the paths you mean (`git {sub} {'push ' if sub == 'stash' else ''}-- <path>`), outside .codex/, "
         ".opencode/ and .aiops/.",
     )

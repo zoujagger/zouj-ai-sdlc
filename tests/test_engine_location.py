@@ -23,7 +23,8 @@ ENGINE_TEXT = (
     "where the agent can change it, so the call is blocked.\n"
     "Procedure: tell the human; they install the engine outside the project (uv tool install, pipx, Homebrew or a "
     "virtualenv elsewhere) and run sdlc repair from it in their own terminal (this repository's own development uses "
-    "make dev). (details: `sdlc why G-FAIL-07`)\n"
+    "make dev). The Claude Code plugin can't be moved: when it is what's inside the project (~/.claude, say), they start "
+    "the session in another directory. (details: `sdlc why G-FAIL-07`)\n"
 )
 
 
@@ -124,6 +125,15 @@ class Location(Trees):
                                  ("interpreter", venv, self.proj))  # fmt: skip
         with mock.patch.object(sys, "prefix", self.mkdir("venv-outside")):
             self.assertIsNone(self.problem(self.outside, executable="/usr/bin/python3"))
+
+    def test_the_plugin_inside_the_project(self):
+        """Review round 6: a session in ~/.claude holds the plugin, which can't be installed elsewhere."""
+        from sdlc_engine.core import port
+
+        plugin = self.mkdir("p/plugins/cache/zouj/zouj-ai-sdlc/0.8.0/lib")
+        self.assertEqual(self.problem(plugin), ("engine", plugin, self.proj))
+        self.assertIn("Claude Code plugin", port.LOCATION_PROCEDURE)
+        self.assertIn("start the session in another directory", port.LOCATION_PROCEDURE)
 
     def test_no_project(self):
         engine = self.mkdir("p/lib")

@@ -53,7 +53,7 @@ class IgnoredFiles(RepoCase):
         return guards.check_bash({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": str(cwd or self.root),
                                   "hook_event_name": "PreToolUse"}) or ""  # fmt: skip
 
-    def refused(self, cmd, path=".codex/hooks.json", **kw):
+    def refused(self, cmd, path=".codex/", **kw):
         with self.subTest(cmd=cmd, **kw):
             got = self.decide(cmd, **kw)
             self.assertIn("BLOCKED [G-FILE-0", got)
@@ -112,6 +112,17 @@ class IgnoredFiles(RepoCase):
         self.bound(lifecycle.LOCAL_LEDGER)
         self.allowed("git add -A", "git commit -am wip", "git add -u")  # unchanged: nothing of this machine in them
         (self.root / ".codex/hooks.json").write_text("this machine's\n")
+        restores = ("git stash", "git stash -u", "git stash push -m wip", "git restore .", "git restore -W -S .",
+                    "git restore --source HEAD .codex", "git checkout .", "git checkout -- .", "git checkout HEAD -- .",
+                    "git checkout -f", "git checkout --force", "git switch -f main", "git switch --discard-changes main",
+                    "git restore '*.json'")  # fmt: skip
+        for cmd in restores:  # round 6: each puts 0.7.4's copy back
+            with self.subTest(cmd=cmd):
+                self.assertIn("BLOCKED [G-", self.decide(cmd))
+        for cmd in ("git stash", "git stash -u", "git restore .", "git checkout -- .", "git checkout -f"):
+            self.refused(cmd)
+            self.assertIn("[G-FILE-05]", self.decide(cmd))
+        self.allowed("git restore src", "git restore --staged .", "git checkout -- src", "git stash -- src")
         for cmd in ("git add -A", "git add -u", "git add .", "git add .codex/hooks.json", "git commit -am wip",
                     "git commit --all -m wip", "git commit -m wip -- .codex", "git commit -m wip .codex/hooks.json",
                     "git commit -m wip -a"):  # fmt: skip
@@ -122,6 +133,7 @@ class IgnoredFiles(RepoCase):
             self.refused(cmd)
         self.allowed("git commit --dry-run -m wip")
         git("rm", "-q", "--cached", *lifecycle.LOCAL_PATHS)
+        self.refused("git stash")  # until that is committed, HEAD still has 0.7.4's
         self.allowed("git commit -m 'take them out'", "git add -A", "git commit -am wip")
 
     def test_first_commit(self):
@@ -138,9 +150,25 @@ class IgnoredFiles(RepoCase):
     def test_the_list_is_the_ledgers(self):
         self.assertEqual(guards.MACHINE_LOCAL_FILES, self.EVERY)
 
+    def test_a_repo_with_its_own_codex_hooks(self):
+        """Round 6: `.codex/hooks.json` alone is Codex's own file, not a binding."""
+        self.bound(".codex/hooks.json", ignored=False)
+        self.allowed("git stash -u", "git clean -f -d", "git add -A", "git sparse-checkout set src")
+
+    def test_sparse_checkout(self):
+        """Round 6: git deletes the ignored files of a directory it takes out of the work tree."""
+        self.allowed("git sparse-checkout set src")
+        self.bound(*self.EVERY)
+        for cmd in ("git sparse-checkout set src", "git sparse-checkout add src", "git sparse-checkout init --cone",
+                    "git sparse-checkout reapply"):  # fmt: skip
+            self.refused(cmd)
+        self.allowed("git sparse-checkout list", "git sparse-checkout disable")
+
     def test_each_file_alone(self):
         for path in self.EVERY:
             self.bound(path)
+            if path == ".codex/hooks.json":
+                continue
             self.refused("git stash -a", path)
             (self.root / path).unlink()
 
@@ -158,7 +186,7 @@ class MovesToMain(RepoCase):
     """Round 5: main is trusted for what it brings in, but git deletes a hook file that main no longer tracks, and
     overwrites an ignored one that main still does."""
 
-    HOOK = ".codex/hooks.json"
+    HOOK = ".codex/sdlc-hook.sh"
     MOVES = ("git merge main", "git merge origin/main", "git rebase main", "git switch main", "git checkout main",
              "git switch -c next main", "git reset --keep main")  # fmt: skip
     decide, refused, allowed = IgnoredFiles.decide, IgnoredFiles.refused, IgnoredFiles.allowed

@@ -504,7 +504,7 @@ def _write(home, lines):
     from .projections import atomic_write
 
     data = _encoded(home, lines)
-    atomic_write(engine_roots.record_path(home), data,mode=0o600, prefix=".engines-", fsync_dir=True)
+    atomic_write(engine_roots.record_path(home), data, mode=0o600, prefix=".engines-", fsync_dir=True)
 
 
 def _read(home):

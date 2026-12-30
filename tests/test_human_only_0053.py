@@ -148,7 +148,8 @@ class EngineVars(RepoCase):
 
     def test_scan_is_bounded(self):
         """The computed-name scan of a command at the size cap: CPU time, far under the call's 5 s deadline."""
-        for unit in ("export a ", ";export a=1", "export $(", "'export ", '"', "\n", "export 'a", "`export ", 'bash -c "', "bash <<E\nexport a\n"):
+        for unit in ("export a ", ";export a=1", "export $(", "'export ", '"', "\n", "export 'a", "`export ", 'bash -c "', "bash <<E\nexport a\n",
+                     "cat <<'E'\n((\nE\nexport a=$b\n"):  # fmt: skip
             cmd = (unit * (65000 // len(unit)))[:65000]
             with self.subTest(unit=unit):
                 t = time.process_time()

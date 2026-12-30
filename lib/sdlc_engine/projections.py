@@ -116,6 +116,12 @@ def atomic_write(path, data, mode=None, prefix=".sdlc-tmp-", fsync_dir=False):
 
 
 def _refuse(path, reason, procedure, name=None):
+    from .lifecycle import LOCAL_LEDGER, LOCAL_PATHS
+
+    if procedure is LEDGER_FIX and path in LOCAL_PATHS:  # `sdlc repair` moves these entries to a ledger of their own
+        reason = reason.replace("install-state records", "the ledger records")
+        procedure = (f"remove that entry by hand from {LOCAL_LEDGER}, or from .aiops/install-state.json if it is still "
+                     "there, then run the command again")
     raise ProjectionRefused(path, reason, procedure, name)
 
 
