@@ -333,7 +333,7 @@ TOKENS = (  # random texts, random.Random(55), 3 to 14 tokens each
   - Green: `test_human_only_0055.py`, `test_docs.py`, `test_rules.py`, `test_cli.py`, `test_canonical.py`, `test_projections.py`
   - Covers: AC-5
 
-- [ ] **S4**: Verify the whole
+- [x] **S4**: Verify the whole
   - Files: none, or `tests/test_human_only_0055.py` (modify) for a case the run turns up
   - Check: `make lint`, `make typecheck`, and the full suite (`make test`). On this machine 18 failures in
     `test_packaging.PackageBuild` and `test_smoke_install.SmokeScript` are the baseline and pass in CI; any other failure, or
