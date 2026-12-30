@@ -666,7 +666,7 @@
    "names": [
     "ENGINE_RES"
    ],
-   "sha256": "ba5a2ccc561b51ab68704f36511207a1bd183acff45a296ca0d0610c161bc72d",
+   "sha256": "e59438475c557686dcd81c3dadd49fa1f4d2c82609843f99bb859c3840a09b11",
    "uses": [
     "CMD_POS",
     "HUMAN_SUBS",
@@ -823,7 +823,7 @@
    "names": [
     "ENGINE_VAR_RES"
    ],
-   "sha256": "e9f47157d410c16d828dc5f168f85be94aba7b1ce3af7278c3112a37b9bea0b8",
+   "sha256": "8214a46faa19a7aa799a653f192162602563156167ddcfa16be83bf7ed74b30c",
    "uses": [
     "ENGINE_VARS",
     "re"

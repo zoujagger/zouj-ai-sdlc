@@ -326,6 +326,16 @@ class StillRefused(NarrowCase):
                     self.assertIn("G-GATE-07", out)
                     self.assertIn("removes the workflow", out)
 
+    def test_a_module_option_without_a_space(self):
+        """0053 review round 8: python takes `-mNAME` too, also at the end of joined options."""
+        last = len(human_only.ENGINE_RES) - 1
+        for text in ("python3 -msdlc_engine.cli status", "python3 -Imsdlc_engine.cli hook prompt",
+                     "python3 -I -m'sdlc_engine.cli' status", "python3 -Bm sdlc_engine.adapters.codex x",
+                     "python3 -msdlc_engine"):  # fmt: skip
+            self.assertIn(last, human_only._engine_hits(plain_of(text)), text)
+        for text in ("ls lib/sdlc_engine", "grep -rn main lib/sdlc_engine", "ls --form sdlc_engine"):
+            self.assertNotIn(last, human_only._engine_hits(plain_of(text)), text)
+
     def test_s12_unchanged(self):
         suite = unittest.defaultTestLoader.loadTestsFromTestCase(MakeDevS12)
         result = unittest.TestResult()

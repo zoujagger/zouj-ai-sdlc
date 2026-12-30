@@ -73,7 +73,9 @@ Run `sdlc repair` in your own terminal, from the engine you want, when:
   `missing on this machine`;
 - **`sdlc doctor` or `sdlc status` reports a hook file** that is changed, names another engine or records one that is
   gone;
-- **you upgraded, moved or removed the engine:** the hooks block with `G-FAIL-04` until you do;
+- **you moved or removed the engine:** the hooks block with `G-FAIL-04` until you do;
+- **you upgraded the engine in place** (`uv tool upgrade`): nothing blocks, but the hook files keep the old version's
+  text and label;
 - **you edited a hook file:** `sdlc repair` shows the difference and overwrites it only with `--force`;
 - **the engines record can't be read** (every guarded call then blocks with `G-FAIL-05`): `sdlc repair` moves it aside
   as `engines.bak` and writes a readable one from the lines it could keep.

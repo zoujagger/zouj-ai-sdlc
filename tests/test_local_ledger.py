@@ -161,6 +161,26 @@ class Ledger(Case):
         self.assertIn(LAUNCHER, self.recorded(self.state))
         self.assertEqual(self.local.read_bytes(), before[1])
 
+    def test_a_lost_ledgers_procedure_works(self):
+        """0053 review round 8: its steps, followed, bind again; `sdlc repair` can't adopt files nothing records."""
+        for harness, files in (("codex", (HOOKS, LAUNCHER)),
+                               ("opencode", (".opencode/plugins/sdlc-zouj.ts", ".opencode/sdlc-hook.sh"))):  # fmt: skip
+            with self.subTest(harness):
+                self.bind(harness)
+                self.local.write_text("{")
+                with self.assertRaises(projections.ProjectionRefused) as e:
+                    self.bind(harness)
+                for part in ("delete it", "move the hook files", HOOKS, "sdlc bind codex", "sdlc bind opencode",
+                             "copy hooks of your own back"):  # fmt: skip
+                    self.assertIn(part, str(e.exception))
+                self.assertNotIn("sdlc repair", str(e.exception))
+                self.local.unlink()
+                for f in files:
+                    (self.root / f).rename(self.root / (f + ".old"))
+                self.bind(harness)
+                self.assertEqual(sorted(self.recorded(self.local)), sorted(files))
+                self.local.unlink()
+
     def test_unusable_local_ledger(self):
         self.bind()
         entry = self.recorded(self.local)[LAUNCHER]

@@ -265,7 +265,7 @@ follow-ups and their order are in the [roadmap](roadmap.md).
 | Forges | `forges.select` | Picks one (`AIOPS_FORGE`, `GITLAB_CI`, `GITHUB_ACTIONS`); imported only by `sdlc validate --ci` under `team` |
 | State & CLI | `artifacts.py` | Front matter, sections, checkboxes, approval hash |
 | State & CLI | `machine.py` | Project root, config, active intent, `gate()`, `evaluate() → Status`, `lock()`; `globs()`, which fails closed (`ListUnusable`, G-FAIL-06) on a missing, linked or non-regular shipped list (0052) |
-| State & CLI | `engine_roots.py` | The roots every guarded call protects (0052): `roots(home)` gives the engine's import directory, the interpreter's prefixes (a too-wide one narrowed to its `sysconfig` paths) and the engines in `~/.config/zouj-ai-sdlc/engines`, each with the virtualenv it is installed in (0053), read by `read_record` (ADR 0011; `EngineRecordUnusable` when it can't be read). `location_error` finds an engine or interpreter inside the session's project (G-FAIL-07, 0053). Outside `core/`: the adapters and the gate guard call it once per call, and `core/` only judges what it returns |
+| State & CLI | `engine_roots.py` | The roots every guarded call protects (0052): `roots(home)` gives the engine's import directory, the interpreter's prefixes (a too-wide one narrowed to its `sysconfig` paths) and the engines in `~/.config/zouj-ai-sdlc/engines`, each with the virtualenv or conda environment it is installed in (0053), read by `read_record` (ADR 0011; `EngineRecordUnusable` when it can't be read). `location_error` finds an engine or interpreter inside the session's project (G-FAIL-07, 0053). Outside `core/`: the adapters and the gate guard call it once per call, and `core/` only judges what it returns |
 | State & CLI | `engine_record.py` | The record's writer (0053): where an engine may be bound from, which directories need no question (uv, pyenv, pipx, Homebrew, the system's), the typed `record`, adding, pruning and repairing the record under a lock, and the exact command the human runs. Loaded by `bind`, `unbind`, `repair`, `upgrade` and `doctor` only, never by a hook |
 | State & CLI | `fallback.py` | The once-per-session warning of a hook that ran the first `python3` on `PATH` (0053); imported only then |
 | State & CLI | `schema.py` | `validate()` against `resources/schemas/*.json` + cross-artifact checks |
@@ -1087,10 +1087,19 @@ below hold every form, example and residual.
     nothing: there the control is that its shell tool sets `OPENCODE=1`, which a script can unset. `bind`'s note and
     `sdlc doctor` name the engine and the Python that runs it.
   - An interpreter counts as the engine's own when its path and its environment (`sys.prefix`) are in the engine's
-    toolchain directory or, for a recorded engine, in the environment it is installed in (`<prefix>/lib/python*/site-packages`). Code the agent put into that
-    environment by an interpreter write isn't seen (the class of `python -c`). A recorded engine run by another Python,
-    such as a checkout under a conda one, asks for `record` at each `bind` and at each `repair` that writes its files,
+    toolchain directory or, for a recorded engine, in the environment it is installed in
+    (`<prefix>/lib/python*/site-packages`). Code the agent put into that environment by an interpreter write isn't seen
+    (the class of `python -c`). A recorded engine run by another Python, such as a `pip install --target` directory, asks for `record` at each `bind` and at each `repair` that writes its files,
     so `--yes` alone doesn't do there.
+  - The record names an engine, not its Python. A session judged by another engine protects the recorded engine, the
+    virtualenv or conda environment it is installed in, and uv's, pyenv's, pipx's and Homebrew's directories, but not a
+    Python elsewhere: the one a virtualenv was made from (`~/anaconda3`, say), or another one you confirmed with
+    `record`. An Edit there changes what the Codex or OpenCode launcher runs, with no `/hooks` review. The engine's own
+    sessions protect it. Recording the Python needs a new record format (ADR 0011).
+  - An upgrade in the same directory (`uv tool upgrade`) isn't noticed: the launcher runs the new code under the old
+    version label until `sdlc repair`. F3 compares versions.
+  - Not tested: a Mac with Python from python.org. Its `/Library/Frameworks/Python.framework` is normally writable by
+    the `admin` group, which `bind` accepts for Homebrew only, so it probably refuses an engine run by that Python.
   - A package manager writes the agent's code under a path that needs no question, perhaps with the same version, so
     nothing asks: `uv tool install --force <local path>`, `pipx install`, `brew install` of a local formula. So do
     `python -m venv` and `pip install --target` with a path in uv's, pipx's, pyenv's or Homebrew's folders, which the

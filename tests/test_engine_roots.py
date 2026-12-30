@@ -201,6 +201,15 @@ class Roots(HomeCase):
         self.write(HEADER + os.path.join(self.home, "lib/python3.12/site-packages") + "\n")
         self.assertNotIn(("recorded", self.home), engine_roots.roots(self.home))
 
+    def test_a_recorded_conda_environment(self):
+        """0053 review round 8: a conda environment has no pyvenv.cfg, but a conda-meta directory."""
+        env = os.path.join(self.home, "miniconda3", "envs", "sdlc")
+        site = os.path.join(env, "lib", "python3.12", "site-packages")
+        self.write(HEADER + site + "\n")
+        self.assertNotIn(("recorded", env), engine_roots.roots(self.home))
+        Path(env, "conda-meta").mkdir(parents=True)
+        self.assertIn(("recorded", env), engine_roots.roots(self.home))
+
     def test_no_record(self):
         kinds = {k for k, _ in engine_roots.roots(self.home)}
         self.assertNotIn("recorded", kinds)

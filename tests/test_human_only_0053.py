@@ -32,7 +32,7 @@ REFUSED = (
     ': "${NAME:=/x}"', "echo ${NAME=/x}", "for NAME in /x; do make; done", "for NAME; do make; done",
     "bash -c 'NAME=/x sdlc status'", "bash -c 'export NAME=/x; make'", "cd /tmp && NAME=/x make", "cd /tmp && unset NAME",
     'export "NAME"=/x', "exp\\ort NAME''=/x", "ZOUJ\\_SDLC''_LIB=/x make","make check\nexport NAME=/x",
-    "NAME[0]=/x make", "NAME[0]+=/x", "mapfile -t NAME <<<'/x'", "readarray NAME < f", "getopts a NAME",
+    "for NAME do make; done", "NAME[0]=/x make", "NAME[0]+=/x", "mapfile -t NAME <<<'/x'", "readarray NAME < f", "getopts a NAME",
 )  # fmt: skip
 COMPUTED = (
     "export ${n}=/x", 'declare -x "Z${s}"=/x', "export `echo NAME`=/x", "export $(echo NAME)=/x", "typeset -x Z*=/x",

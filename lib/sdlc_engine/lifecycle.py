@@ -91,7 +91,9 @@ def _read_local(root):
 
     f = Path(root) / LOCAL_LEDGER
     link = cli.symlink_on_path(Path(root), LOCAL_LEDGER)
-    fix = f"look at {LOCAL_LEDGER}; if it can't be fixed, delete it and run sdlc repair in your own terminal"
+    fix = (f"look at {LOCAL_LEDGER}; if it can't be fixed, delete it, move the hook files it recorded aside "
+           f"({', '.join(LOCAL_PATHS)}), run `sdlc bind codex` or `sdlc bind opencode` (the harness you use) in your own "
+           "terminal, and copy hooks of your own back into .codex/hooks.json")  # fmt: skip
     if link:
         return {}, (f"{link} is a symlink", "replace the link with the real file or directory")
     if not f.exists():

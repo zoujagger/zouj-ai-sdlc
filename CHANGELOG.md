@@ -11,7 +11,8 @@ The release intent sorts these into sections.
   [ADR 0012](docs/adr/0012-launcher-engine-constants.md)). `sdlc bind` and `sdlc repair` write the running engine's
   Python, directory and version into the launcher, and the hooks run that engine only: not `ZOUJ_SDLC_LIB`, not the
   first `python3` on `PATH`, not the working tree. A `uv tool install` or virtualenv engine now
-  counts. If the engine is gone or changed, guard calls block with `G-FAIL-04` and name `sdlc repair`.
+  counts. If its directory or its Python is gone, guard calls block with `G-FAIL-04` and name `sdlc repair`; an upgrade in
+  the same directory isn't noticed yet (F3).
   - **Run `sdlc repair` in each bound repo after every engine upgrade**, in your own terminal, from the new engine.
     Codex then asks for a `/hooks` review. If you edited a hook file, `sdlc repair` shows the
     difference and overwrites it only with `--force`.

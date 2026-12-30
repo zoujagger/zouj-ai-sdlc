@@ -30,7 +30,7 @@ ENGINE_RES = (  # matched against the command with quotes and backslashes remove
     re.compile(r"\bxargs\b[^;&|\n]*\bsdlc\b"),
     re.compile(r"\b(cp|install|rsync|ln|mv|scp)\b[^;&|\n]*(\bbin/sdlc\b|\bsdlc_engine\b)"),  # copying the engine
     re.compile(r"\b(cat|tee)\b[^;&|\n]*(\bbin/sdlc\b|\bsdlc_engine\b)[^;&|\n]*>"),
-    re.compile(r"-m\s+sdlc_engine\b|\bsdlc_engine\.|\b(import|from)\s+sdlc_engine\b"),
+    re.compile(r"-m\s+sdlc_engine\b|(?<!\S)-\w*m\s*sdlc_engine\b|\bsdlc_engine\.|\b(import|from)\s+sdlc_engine\b"),
 )
 
 
@@ -72,7 +72,7 @@ ENGINE_VAR_RES = (  # read with quotes and backslashes removed, and only when th
     re.compile(rf"\bprintf\s+(-\S+\s+)*-v\s*{ENGINE_VARS}\b"),
     re.compile(rf"\b(read|mapfile|readarray|getopts)\b[^;&|\n]*\s{ENGINE_VARS}\b"),
     re.compile(rf"\$\{{{ENGINE_VARS}:?="),  # ${NAME:=value} assigns (0053 review L-1), as a loop's variable does
-    re.compile(rf"\b(for|select)\s+{ENGINE_VARS}(\s+in\b|\s*[;\n])"),
+    re.compile(rf"\b(for|select)\s+{ENGINE_VARS}(\s+(in|do)\b|\s*[;\n])"),
 )
 DECLARE_PRINTS = re.compile(r"[ \t]+-[a-zA-Z]*[fFp]")  # declare/typeset: functions, or a listing; nothing is set
 DECLARE_AFTER = frozenset(  # a command may follow these words

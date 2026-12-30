@@ -294,9 +294,10 @@ def roots(home):
                 add(kind, q)
     for p in read_record(home):
         add("recorded", p)
-        venv = environment(p)  # a launcher runs its Python, which reads pyvenv.cfg before the engine (0053 round 7)
-        if venv and not _too_wide(venv, home) and os.path.lexists(os.path.join(venv, "pyvenv.cfg")):
-            add("recorded", venv)
+        env = environment(p)  # a launcher runs its Python, whose files run before the engine (0053 rounds 7 and 8)
+        if env and not _too_wide(env, home):
+            if any(os.path.lexists(os.path.join(env, name)) for name in ("pyvenv.cfg", "conda-meta")):
+                add("recorded", env)
     return tuple(out)
 
 
