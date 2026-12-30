@@ -2404,6 +2404,8 @@ class BashRule(helpers.LockWork, unittest.TestCase):
             lambda n: "echo " + "$((" * (n // 6) + "1<<2\n" + "set",
             lambda n: "echo " + "$$" * (n // 2) + "\nset",
             lambda n: "cat <<A\n" + "$\\\n" * (n // 3) + "(set)\nA",
+            # 0053 review round 5: a `((` in each dropped body, each searched for again from the body's end
+            lambda n: "cat <<'E'\n((\nE\n" * (n // 15) + "set",
         )
         sizes = (16000, 32000, 64000)
         cmds = [[fit(m, s) for m in makers] for s in sizes]
