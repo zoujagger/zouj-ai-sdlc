@@ -5,6 +5,7 @@
   "AIOPS_LISTING_ENTRIES",
   "ALL_TARGETS",
   "AM_CONTROL",
+  "ARRAY_FD_RE",
   "ARTIFACT_PROBES",
   "ARTIFACT_RE",
   "ASSIGN_RE",
@@ -30,6 +31,7 @@
   "DIR_ELSEWHERE_RE",
   "EMPTY_HERE_RE",
   "EMPTY_TREE",
+  "EMPTY_WORD_RE",
   "ENGINE_EVENTS",
   "ENGINE_EVENT_RE",
   "ENGINE_MENTIONS",
@@ -80,7 +82,9 @@
   "GUARDED_RE",
   "HEAD_MOVERS",
   "HOME_VAR_RE",
+  "HUMAN_FORM",
   "HUMAN_SUBS",
+  "HUMAN_SUB_RE",
   "HUMAN_WORD_RE",
   "ICASE",
   "INCOMING_GUARDED_RE",
@@ -1581,10 +1585,11 @@
    "names": [
     "_human_only"
    ],
-   "sha256": "b1a5b2f110d000213050decce812215104c57441ab5102258eafb4750218c9e7",
+   "sha256": "91d1be0f03c9fd89dba534d0aba6ed9fd6e07fa5973b7c9034286295ff90014e",
    "uses": [
     "ENV_RES",
     "FORMAT_TRAILER_RE",
+    "HUMAN_FORM",
     "TRAILER_RE",
     "UNINSTALL_RE",
     "_block",
@@ -3656,8 +3661,11 @@
    "names": [
     "_unbind_scan"
    ],
-   "sha256": "d5a4b260d70d775de0bb619a539ad738f13a168e8a0e6f6717afb46f10342c76",
+   "sha256": "e09a47bda07d7b2f0281cd0a31016daa3972748949c0d79e8ba1f0a84fa33f95",
    "uses": [
+    "ARRAY_FD_RE",
+    "HUMAN_FORM",
+    "HUMAN_SUB_RE",
     "UNBIND_FD_RE",
     "UNBIND_SDLC_RE",
     "UNBIND_WORD_RE",
@@ -3670,9 +3678,12 @@
    "names": [
     "_unbinds"
    ],
-   "sha256": "cb9a28d9cd39421b120ef8abcbc1c1ec54d46a29a2e41aab107f4d2b0ae9ce13",
+   "sha256": "cc4fa2f5f40b56e1328347cf2bc3a3ddfa6f9046bdaf6e020f82f17b92098b26",
    "uses": [
     "EMPTY_HERE_RE",
+    "EMPTY_WORD_RE",
+    "HUMAN_FORM",
+    "HUMAN_SUB_RE",
     "INNER_SUBST_RE",
     "_unbind_scan",
     "re"
@@ -3702,6 +3713,41 @@
     "EMPTY_HERE_RE"
    ],
    "sha256": "a45065348a6c22405ecc633b1eb9662077c358eefd40ddd7f0e2055ef91ecb3a",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "HUMAN_FORM"
+   ],
+   "sha256": "2c09f1cacb5b1b497798cc37ca40b4028e19c1e99db9dd6f0b7a69c54b57d288",
+   "uses": []
+  },
+  {
+   "names": [
+    "HUMAN_SUB_RE"
+   ],
+   "sha256": "ff14e7fad4c4e2dac100c6d4c859c2d223d93420846c9e108008dc1c6323da3f",
+   "uses": [
+    "HUMAN_SUBS",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "ARRAY_FD_RE"
+   ],
+   "sha256": "27a4c455fa4d42b397ba508d442c69dcd12bc1fe8197bbfc8b8dafbd08515f45",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "EMPTY_WORD_RE"
+   ],
+   "sha256": "45b8f0c802eabbb739ed325ecfd6cd1851013dea8689fab6cad0dc2a0a99eecf",
    "uses": [
     "re"
    ]

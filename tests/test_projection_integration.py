@@ -214,7 +214,7 @@ class AgentRun(Case):
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn(".claude/", r.stderr)
         self.assertIn("in their own terminal", r.stderr)
-        self.assertIn("sdlc bind claude", r.stderr)
+        self.assertIn("/lib bind claude", r.stderr)
         self.assertEqual(tree(self.root), before)
         r = self.run_sdlc("bind", "codex", env=env)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -698,7 +698,7 @@ class OpenCodeBind(Round1Case):
                     self.assertFalse((self.root / held).exists(), held)  # the template asset isn't protected
                 self.assertIn(".opencode/plugins/sdlc-zouj.ts", r.stdout)
                 self.assertIn("in their own terminal", r.stdout)
-                self.assertIn("sdlc bind opencode", r.stdout)
+                self.assertIn("/lib bind opencode", r.stdout)
         r = self.run_sdlc("bind", "opencode")  # the human, in a terminal
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertTrue((self.root / self.PLUGIN).is_file())
@@ -838,7 +838,7 @@ class CodexBind(Round1Case):
         self.assertFalse((self.root / ".codex").exists())
         self.assertIn(".codex/hooks.json", r.stdout)
         self.assertIn("in their own terminal", r.stdout)
-        self.assertIn("sdlc bind codex", r.stdout)
+        self.assertIn("/lib bind codex", r.stdout)
         r = self.run_sdlc("bind", "codex")  # the human, in a terminal
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertTrue((self.root / self.LAUNCHER).is_file())

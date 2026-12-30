@@ -413,7 +413,7 @@ class Repair(RepoCase):
         self.assertTrue((self.root / "docs" / "runbooks" / "README.md").exists())
         self.assertIn(".github/workflows/ci.yml", r.stdout)
         self.assertIn("ops/bands.yaml", r.stdout)
-        self.assertRegex(r.stdout, r"-I \S+/bin/sdlc repair")  # the human's terminal command
+        self.assertRegex(r.stdout, r"-I -c .* \S+/lib repair")  # the human's terminal command
 
     def test_agent_env_cannot_lift_the_lock(self):
         (self.root / "ops" / "bands.yaml").unlink()  # code: locked with no active intent
@@ -806,7 +806,7 @@ class Upgrade(RepoCase):
         for rel in human_owned:
             self.assertEqual((self.root / rel).read_bytes(), before[rel], rel)
         self.assertIn(".github/workflows/aiops-gates.yml", r.stdout)
-        self.assertRegex(r.stdout, r"-I \S+/bin/sdlc upgrade")
+        self.assertRegex(r.stdout, r"-I -c .* \S+/lib upgrade")
         st = json.loads((self.root / STATE).read_text())
         self.assertEqual(
             st["files"][".github/workflows/aiops-gates.yml"], st0["files"][".github/workflows/aiops-gates.yml"]

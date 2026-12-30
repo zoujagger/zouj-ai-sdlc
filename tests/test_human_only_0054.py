@@ -26,6 +26,7 @@ from sdlc_engine.guards import human_only
 
 CORPUS = Path(__file__).resolve().parent / "fixtures" / "guard-corpus.json"
 CAP = 65536  # the command size cap of every pre-bash call
+RUN = f"-I -c '{engine_record.USER_SITE_ENTRY}' {shlex.quote(str(ROOT / 'lib'))}"  # this checkout's engine (0055)
 REFUSED = (  # (the answer of `_unbinds`, the command)
     ("codex", "sdlc unbind codex"), ("opencode", "sdlc unbind opencode"),
     # a path, options, quotes, a line continuation
@@ -246,8 +247,8 @@ class Decisions(Placed):
                     self.assertTrue(self.decide(cmd, cwd).startswith("BLOCKED [G-GATE-07]"))
 
 
-class Routes(Placed):
-    """S2: the agent's command through each harness's real hook entry, in a repo bound to codex and opencode."""
+class RouteCase(Placed):
+    """A repo bound to codex and opencode, and a command through each harness's real hook entry (0055 uses it too)."""
 
     GUARDED = ("codex", "opencode")
     HARNESSES = ("claude", "codex", "opencode")
@@ -304,13 +305,17 @@ class Routes(Placed):
         argv = [sys.executable, "-I", "-c", code, str(ROOT / "lib"), {"codex": "pre-tool-use"}.get(harness, "tool")]
         return self.run_entry(argv, self.payload(harness, command, cwd, **inp), cwd)
 
+
+class Routes(RouteCase):
+    """S2: the agent's command through each harness's real hook entry, in a repo bound to codex and opencode."""
+
     def refused(self, answer, name):
         status, message = answer
         self.assertEqual(status, 2, message)
         reason = f"BLOCKED [G-GATE-07] by zouj-ai-sdlc: `sdlc unbind {name}` removes the files"
         self.assertTrue(message.startswith(reason), message)
         self.assertIn("Procedure: ask the human.", message)
-        self.assertIn(f"unbind: <python> -I {shlex.quote(SDLC)} unbind {name}. ", message)  # S3
+        self.assertIn(f"unbind: <python> {RUN} unbind {name}. ", message)  # S3
 
     def test_three_harnesses(self):
         before = self.snapshot()
@@ -362,7 +367,7 @@ class Human(Placed):
 class Message(Placed):
     """S3 (contract 2): the reason, and the exact command of the engine that judged the call."""
 
-    CHECKOUT = f"{shlex.quote(sys.executable)} -I {shlex.quote(SDLC)}"
+    CHECKOUT = f"{shlex.quote(sys.executable)} {RUN}"
 
     def printed(self, message):
         """The command the message gives the human."""
@@ -422,9 +427,12 @@ class Message(Placed):
     def test_installed_without_bin(self):
         lib = self.temp_home / "opt" / "site-packages"
         lib.mkdir(parents=True)
-        with mock.patch.object(engine_roots, "engine_dir", lambda: str(lib)):
-            message = self.decide("sdlc unbind codex")
-        self.assertEqual(self.printed(message), f"{shlex.quote(sys.executable)} -I -m sdlc_engine.cli unbind codex")
+        entry = f"-c '{engine_record.USER_SITE_ENTRY}' {shlex.quote(str(lib))}"
+        for own, run in (([], entry), ([str(lib)], "-m sdlc_engine.cli")):  # the interpreter's own site directory or not
+            with self.subTest(run=run), mock.patch("site.getsitepackages", lambda own=own: own):
+                with mock.patch.object(engine_roots, "engine_dir", lambda: str(lib)):
+                    message = self.decide("sdlc unbind codex")
+                self.assertEqual(self.printed(message), f"{shlex.quote(sys.executable)} -I {run} unbind codex")
 
     def test_printed_command_unbinds(self):
         """The procedure works: pasted into a terminal in the bound repo, it unbinds."""

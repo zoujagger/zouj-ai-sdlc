@@ -2,10 +2,12 @@
 `bind`, `repair` or `upgrade` may record. Every test has its own HOME (helpers.HomeIsolation)."""
 
 import os
+import shutil
 import stat
 import subprocess
 import sys
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from helpers import ROOT, HomeIsolation
@@ -13,6 +15,7 @@ from helpers import ROOT, HomeIsolation
 from sdlc_engine import engine_record, engine_roots
 
 HEADER = engine_roots.HEADER
+RUN = f"-I -c '{engine_record.USER_SITE_ENTRY}'"  # the printed command, between the interpreter and the engine (0055)
 
 
 class RecordCase(HomeIsolation, unittest.TestCase):
@@ -845,7 +848,7 @@ class Confirm(RecordCase):
             "Homebrew or a system site directory) and not recorded on this machine, and recording an engine is the "
             "human's step in their own terminal.\n"
             "Procedure: if you installed this engine, run in your own terminal: "
-            f"'{self.home}/my venv/bin/python' -I -m sdlc_engine.cli bind codex, and type record when asked.",
+            f"'{self.home}/my venv/bin/python' {RUN} '{self.home}/my venv/lib' bind codex, and type record when asked.",
         )
 
     def test_agent_text(self):
@@ -853,7 +856,7 @@ class Confirm(RecordCase):
             engine_record.held_message(self.engine_, self.home, "repair"),
             "Not written (the engines record and the machine-local hook files are the human's). Check that this is an "
             "engine you installed: ~/my venv/lib, version 1.2.3, run by ~/my venv/bin/python. Then the human runs, in "
-            f"their own terminal:\n  '{self.home}/my venv/bin/python' -I -m sdlc_engine.cli repair",
+            f"their own terminal:\n  '{self.home}/my venv/bin/python' {RUN} '{self.home}/my venv/lib' repair",
         )
 
 
@@ -865,19 +868,88 @@ class Command(RecordCase):
             return engine_record.engine_command(*args, engine=engine_record.Engine(py, str(lib), "1.2.3"))
 
         lib = self.engine("co")
-        self.assertEqual(command(lib, "repair", "--force"), "/usr/bin/python3 -I -m sdlc_engine.cli repair --force")
-        entry = self.temp_home / "opt/co/bin/sdlc"
-        entry.parent.mkdir()
-        entry.write_text("")
-        self.assertEqual(command(lib, "bind", "codex"), f"/usr/bin/python3 -I {entry} bind codex")
+        self.assertEqual(command(lib, "repair", "--force"), f"/usr/bin/python3 {RUN} {lib} repair --force")
         spaced = self.engine("my co")
-        entry = self.temp_home / "opt/my co/bin/sdlc"
-        entry.parent.mkdir()
-        entry.write_text("")
-        self.assertEqual(command(spaced, "bind", "codex", py="/a b/python"), f"'/a b/python' -I '{entry}' bind codex")
-        entry.unlink()
-        entry.mkdir()  # not a regular file
-        self.assertEqual(command(spaced, "repair"), "/usr/bin/python3 -I -m sdlc_engine.cli repair")
+        self.assertEqual(command(spaced, "bind", "codex", py="/a b/python"), f"'/a b/python' {RUN} '{spaced}' bind codex")
+        self.assertEqual(command(lib, "unbind", "<harness>"), f"/usr/bin/python3 {RUN} {lib} unbind '<harness>'")
+
+    def installed(self, lib, version):
+        """The engine as an installer leaves it in `lib`: the package and its metadata."""
+        lib.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(ROOT / "lib" / "sdlc_engine", lib / "sdlc_engine", ignore=shutil.ignore_patterns("__pycache__"))
+        info = lib / f"zouj_ai_sdlc-{version}.dist-info"
+        info.mkdir()
+        (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: zouj-ai-sdlc\nVersion: {version}\n")
+        return lib
+
+    def plant(self, beside):
+        """What the agent can write beside an engine in a directory of its own, each naming PLANTED."""
+        for name, text in (
+            ("bin/sdlc", "print('PLANTED')\n"),
+            (".claude-plugin/plugin.json", '{"name": "zouj-ai-sdlc", "version": "PLANTED"}\n'),
+        ):
+            (beside / name).parent.mkdir(exist_ok=True)
+            (beside / name).write_text(text)
+
+    def output(self, *argv, **kw):
+        r = subprocess.run(argv, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60, **kw)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout
+
+    def test_layouts_run(self):
+        """0055 AC-3: the line each layout's own interpreter prints runs when pasted, from any directory."""
+        env = {**os.environ, "PYTHONUSERBASE": str(self.temp_home / "user base")}
+        venv = self.temp_home / "my venv"
+        self.output(sys.executable, "-m", "venv", "--without-pip", str(venv), env=env)
+        venv_py = str(venv / "bin" / "python")
+        site_dir = self.output(venv_py, "-I", "-c", "import site; print(site.getsitepackages()[0])", env=env)
+        user = self.output(sys.executable, "-c", "import site; print(site.getusersitepackages())", env=env)
+        for found in (site_dir, user):  # never outside this test's directory
+            self.assertTrue(engine_roots._inside(os.path.realpath(found.rstrip("\n")), self.home), found)
+        planted = self.installed(self.temp_home / "opt" / "x" / "lib", "9.0.1")
+        self.plant(planted.parent)
+        layouts = (  # each version is its own, so the output names the engine that ran
+            ("checkout", sys.executable, ROOT / "lib", engine_record.running().version),
+            ("target, planted", sys.executable, planted, "9.0.1"),
+            ("target", sys.executable, self.installed(self.temp_home / "opt" / "my x" / "lib", "9.0.2"), "9.0.2"),
+            ("virtualenv", venv_py, self.installed(Path(site_dir.rstrip("\n")), "9.0.3"), "9.0.3"),
+            ("user site", sys.executable, self.installed(Path(user.rstrip("\n")), "9.0.4"), "9.0.4"),
+        )
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); from sdlc_engine import engine_record; "
+                "print(engine_record.engine_command('--version'))")  # fmt: skip
+        for layout, py, lib, version in layouts:
+            with self.subTest(layout):
+                line = self.output(py, "-I", "-c", code, str(lib), env=env)
+                r = subprocess.run(["sh", "-c", line], cwd="/", env=env, capture_output=True, text=True,
+                                   stdin=subprocess.DEVNULL, timeout=60)  # fmt: skip
+                self.assertEqual((r.returncode, r.stdout), (0, f"zouj-ai-sdlc {version}\n"), line + r.stderr)
+                self.assertNotIn("bin/sdlc", line)
+                self.assertEqual("-m sdlc_engine.cli" in line, layout == "virtualenv", line)
+
+    def test_nothing_beside_the_engine_counts(self):
+        """0055 contract 3: the agent could have written any file there, so none is read."""
+        lib = self.engine("co")
+        engine = engine_record.Engine("/usr/bin/python3", lib, "1.2.3")
+        before = engine_record.engine_command("repair", engine=engine)
+        beside = self.temp_home / "opt" / "co"
+        self.plant(beside)
+        (beside / "pyproject.toml").write_text('[project]\nname = "zouj-ai-sdlc"\nversion = "1.2.3"\n')
+        after = engine_record.engine_command("repair", engine=engine)
+        self.assertEqual(after, before)
+        self.assertNotIn("bin/sdlc", after)
+
+    def test_site_directory(self):
+        """Exactly where `-I -m` finds the module: this interpreter's own site directory, through a link too."""
+        lib = self.engine("co")
+        link = self.temp_home / "link"
+        link.symlink_to(lib)
+        engine = engine_record.Engine("/a b/python", lib, "1.2.3")
+        for own in (lib, str(link)):
+            with self.subTest(own=own), mock.patch("site.getsitepackages", lambda own=own: ["/nowhere", own]):
+                self.assertEqual(engine_record.engine_command("bind", "codex", engine=engine),
+                                 "'/a b/python' -I -m sdlc_engine.cli bind codex")  # fmt: skip
+        with mock.patch("site.getsitepackages", lambda: ["/nowhere"]):
+            self.assertNotIn(" -m ", engine_record.engine_command("bind", "codex", engine=engine))
 
     def test_user_site(self):
         """0053 review: `-I` leaves the user site out, so `-m` finds no engine of a `pip install --user`."""
@@ -898,7 +970,7 @@ class Command(RecordCase):
         running = engine_record.running()
         self.assertEqual((running.py, running.lib), (sys.executable, str(ROOT / "lib")))
         self.assertTrue(engine_record.VERSION_RE.fullmatch(running.version), running.version)
-        self.assertEqual(engine_record.engine_command("repair"), f"{sys.executable} -I {ROOT / 'bin' / 'sdlc'} repair")
+        self.assertEqual(engine_record.engine_command("repair"), f"{sys.executable} {RUN} {ROOT / 'lib'} repair")
 
     def test_module_entry_runs(self):
         code = ("import runpy, sys; sys.path.insert(0, sys.argv.pop(1)); sys.argv[0] = 'sdlc'; "

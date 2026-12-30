@@ -7,6 +7,21 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 The release intent sorts these into sections.
 
+- **0055 — Hidden forms of the human-only commands are refused** (`.aiops/0055-hidden-human-only-forms/`). The agent's
+  `sdlc approve`, `close`, `unlock`, `hook` and `legacy-approvals` passed the guard when written in backquotes, in a
+  here-string, in a variable, behind a redirect or with a line continuation. They are now refused with `G-GATE-07`, as the
+  plain commands are, under Claude Code, Codex and OpenCode, wherever their hooks run. So are four more spellings of
+  `sdlc unbind codex` and `sdlc unbind opencode`.
+  - **Some harmless text is refused too**, in every repo: a search, a commit message or a heredoc with `sdlc close` in
+    backquotes, `(sdlc) hook`, `**sdlc close**`, `--grep=sdlc hook`, or `sdlc`, a redirect and then the word.
+    `sdlc why G-GATE-07` says how to reword it. Text without `sdlc`, such as `[0055] close the gap`, passes as before.
+  - **The printed command:** what `bind`, `unbind`, `repair` and `upgrade` print for your own terminal never names a
+    `bin/sdlc` beside the engine, which the agent could have written in a `pip install --target` layout. It now also works
+    for such an install. From a checkout the line is longer.
+  - **Codex users: upgrade the engine, then run `sdlc repair` in each bound repo.** The same goes for OpenCode.
+  - **Not every form is refused.** A script the agent writes, a variable as the subcommand after a hidden `sdlc`, and rarer
+    spellings still pass, and under Codex nothing else stops them. The deprecated alias `prompt` of `sdlc hook prompt` isn't
+    refused under any harness; the next intent closes it (`docs/architecture.md`, "Left open by 0055").
 - **0054 — The agent can't unbind Codex or OpenCode** (`.aiops/0054-refuse-agent-unbind/`). `sdlc unbind codex` and
   `sdlc unbind opencode` remove the files that make those harnesses call the guards. The agent's shell commands that run
   them are now refused with `G-GATE-07`, under Claude Code, Codex and OpenCode, wherever their hooks run; the

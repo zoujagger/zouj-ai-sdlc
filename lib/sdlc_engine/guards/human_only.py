@@ -478,6 +478,12 @@ UNBIND_FD_RE = re.compile(r"\d+|\{\w+\}")  # a descriptor, when a redirect follo
 # `<<<"" codex`: without its quotes the next word would be read as the target
 EMPTY_HERE_RE = re.compile(r"""(<<[<-]?[ \t]*)(?:\\*"\\*"|'')""")
 INNER_SUBST_RE = re.compile(r"\$\([^()]*\)|`[^`]*`")
+# 0055: the hidden forms of the five human-only subcommands, read by 0054's recogniser
+HUMAN_FORM = "human-only"  # `_unbinds`'s answer for one of them; never a harness name
+HUMAN_SUB_RE = re.compile(rf"\b{HUMAN_SUBS}\b")
+ARRAY_FD_RE = re.compile(r"\{\w+\[.*\]\}")  # `{a[0]}>f`: an array element as the redirect's descriptor
+# a here-string or heredoc word made only of quotes and backslashes: empty once the shell reads it
+EMPTY_WORD_RE = re.compile(r"""(<<[<-]?[ \t]*)[\\'"]+(?=[\s;&|<>)]|$)""")
 
 
 def _unbind_name(word):
@@ -496,9 +502,10 @@ def _unbind_name(word):
 def _unbind_scan(text, named):
     """One forward pass over the words of `text` (0054 contract 1, steps 3 to 5, and review round 1). `named`: the
     command names `sdlc` or a guarded harness somewhere, which an unreadable command word with an unreadable harness
-    needs."""
-    word = ""  # the command word, `unbind` may be next: "sdlc", or "dynamic" for one the guard can't read
+    needs. HUMAN_FORM for one of the five subcommands after `sdlc` itself, when no harness is found (0055)."""
+    word = ""  # the command word, `unbind` may be next: "sdlc", "dash" after its lone `-`, or "dynamic" (unreadable)
     unbind = ""  # the command word of the `unbind` just read, the harness is next
+    human = ""  # `sdlc` and one of the five were read; the scan goes on, as an unbind has its own message
     target = False  # the next word is a redirect's target
     for m in UNBIND_WORD_RE.finditer(text):
         w = m.group()
@@ -516,8 +523,12 @@ def _unbind_scan(text, named):
         if target:  # skipped, but `<(sdlc …)`, `<($s …)` and `<<<'sdlc …'` also start a command here
             word, target = word or kind, False
             continue
-        if text[m.end() : m.end() + 1] in ("<", ">") and UNBIND_FD_RE.fullmatch(w):
+        if text[m.end() : m.end() + 1] in ("<", ">") and (
+            UNBIND_FD_RE.fullmatch(w) or not unbind and ARRAY_FD_RE.fullmatch(w)
+        ):  # after `unbind`, `{a[0]}` stays a name the guard can't read
             continue
+        if word == "sdlc" and HUMAN_SUB_RE.match(w):
+            human = HUMAN_FORM
         if unbind:
             found = _unbind_name(w)
             if found and (unbind == "sdlc" or found != "<harness>" or named):
@@ -527,34 +538,43 @@ def _unbind_scan(text, named):
             word, unbind = "", word
         elif named and word and re.match(r"unbind\$[\w{(]", w):  # `unbind${IFS}codex`
             return "<harness>"
+        elif w == "-" and word == "sdlc":  # `sdlc - close the gap` is prose; `sdlc - unbind codex` stays refused
+            word = "dash"
         elif kind == "sdlc" or not word or not w.startswith("-"):
             word = kind
-    return ""
+    return human
 
 
 def _unbinds(cmd, plain):
-    """`codex`, `opencode` or `<harness>` (it can't be read) when the command unbinds a guarded harness, else "" (0054
-    contract 1). `plain` is `cmd` without quotes and backslashes, so nested `bash -c '…'` text shows, and so does a
-    mention in a message or a search. Linear: at most six readings, each one pass."""
-    if "unbind" not in plain and "\\\n" not in cmd:
+    """`codex`, `opencode` or `<harness>` (it can't be read) when the command unbinds a guarded harness (0054 contract 1),
+    HUMAN_FORM when it only hides one of the five human-only subcommands behind `sdlc` (0055 contract 1), else "".
+    `plain` is `cmd` without quotes and backslashes, so nested `bash -c '…'` text shows, and so does a mention in a
+    message or a search. Linear: at most eight readings, each one pass."""
+    joined = cmd.replace("\\\n", "")
+    if joined == cmd and "unbind" not in plain and not HUMAN_SUB_RE.search(plain):
         return ""
-    texts = [plain]
+    texts, human = [plain], ""
     filled = EMPTY_HERE_RE.sub(r"\1_", cmd)
     if filled != cmd:
         texts.append(re.sub(r"[\\'\"]", "", filled))
-    if "\\\n" in cmd:  # joined too, never instead: `echo a\\⏎sdlc …` joins nothing in the shell
+    if joined != cmd:  # joined too, never instead: `echo a\\⏎sdlc …` joins nothing in the shell
         texts.append(re.sub(r"\\\n|[\\'\"]", "", filled))
-        if "unbind" in texts[-1] and any(  # `xargs \⏎ sdlc`: ENGINE_RES[6] reads one line of `plain`
+        if any(  # `xargs \⏎ sdlc`: ENGINE_RES[6] reads one line of `plain`
             re.search(r"\bsdlc\b", part.partition("xargs")[2]) for part in re.split(r"[;&|\n]", texts[-1])
         ):
-            return "<harness>"
-    for text in texts:
+            if "unbind" in texts[-1]:
+                return "<harness>"
+            human = HUMAN_FORM if HUMAN_SUB_RE.search(texts[-1]) else ""
+    # 0055: an empty word in any spelling, once joined; added, as widening EMPTY_HERE_RE itself lost refusals
+    texts.append(re.sub(r"[\\'\"]", "", EMPTY_WORD_RE.sub(r"\1_", joined)))
+    for text in dict.fromkeys(texts):
         named = re.search(r"sdlc|codex|opencode", text)  # before a substitution's own words are dropped
         for reading in dict.fromkeys((text, INNER_SUBST_RE.sub("$", text))):
-            found = _unbind_scan(reading, named) if "unbind" in reading else ""
-            if found:
+            found = _unbind_scan(reading, named) if "unbind" in reading or HUMAN_SUB_RE.search(reading) else ""
+            if found and found != HUMAN_FORM:
                 return found
-    return ""
+            human = human or found
+    return human
 
 
 def _unbind_refusal(harness):
@@ -597,7 +617,8 @@ def _human_only(cmd, plain, hook_sh, human_only, initialized_, copy=False):
     """G-GATE-06, G-ENV-02, G-GATE-07 on the command text, in every repo (0026 R-5, ADR 0004): what they protect
     may be another repo's gate, so where the session started says nothing about the risk. `copy`: only the copy
     and import patterns (ENGINE_RES[7..9]) matched, so the refusal says so (0052 S10, contract 9).
-    0054: also an unbind of a harness whose hooks call the guards (`_unbinds`), with a message of its own."""
+    0054: also an unbind of a harness whose hooks call the guards (`_unbinds`), with a message of its own.
+    0055: and the hidden forms of the five, with the generic one."""
     if TRAILER_RE.search(plain) or (
         "AIOps-" in plain  # both alternatives need it; the scan is quadratic on one long word (0025 S17)
         and "Approval" in plain
@@ -632,7 +653,9 @@ def _human_only(cmd, plain, hook_sh, human_only, initialized_, copy=False):
             "preview it with `sdlc uninstall --dry-run`; the human runs the real uninstall in their own terminal.",
         )
     unbound = _unbinds(cmd, plain)
-    if unbound:
+    if unbound == HUMAN_FORM:
+        human_only, copy = True, False  # the generic message below; a copy lifted by 0052 lifts nothing here
+    elif unbound:
         return _unbind_refusal(unbound)
     if human_only and copy:
         return _block(

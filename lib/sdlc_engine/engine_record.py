@@ -381,17 +381,12 @@ USER_SITE_ENTRY = "import sys; sys.path.insert(0, sys.argv.pop(1)); from sdlc_en
 
 
 def engine_command(*args, engine=None):
-    """The exact command the human runs in their own terminal: this engine's, not the plugin's (contract 9)."""
+    """The exact command the human runs in their own terminal: this engine's, not the plugin's (0053 contract 9). It
+    names the interpreter and the engine's directory only, never a file beside it: in a directory of its own, the agent
+    could have written `bin/sdlc` and any marker of a checkout (0055 contract 3)."""
     engine = engine or running()
-    entry = os.path.join(os.path.dirname(engine.lib), "bin", "sdlc")
-    try:
-        checkout = stat.S_ISREG(os.lstat(entry).st_mode)
-    except OSError:
-        checkout = False
-    run = [entry] if checkout else ["-m", "sdlc_engine.cli"]
-    user = site.getusersitepackages()
-    if not checkout and user and os.path.realpath(user) == os.path.realpath(engine.lib):
-        run = ["-c", USER_SITE_ENTRY, engine.lib]  # `pip install --user`: -I leaves the user site out
+    own = {os.path.realpath(p) for p in site.getsitepackages()}  # where `-I -m` looks for the module
+    run = ["-m", "sdlc_engine.cli"] if os.path.realpath(engine.lib) in own else ["-c", USER_SITE_ENTRY, engine.lib]
     return " ".join(shlex.quote(a) for a in (engine.py, "-I", *run, *args))
 
 
