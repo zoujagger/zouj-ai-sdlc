@@ -466,6 +466,123 @@ def _copy_in_project(cmd, plain, cwd, session):
 GIT_CONFIG_ENV_RE = re.compile(r"^GIT_CONFIG(_GLOBAL|_SYSTEM)?=")
 # a real uninstall is human-only; its --dry-run is open to anyone (group 3: the rest of that simple command)
 UNINSTALL_RE = re.compile(r"(^|[\s;&|(/])sdlc\s+(-\S+\s+)*uninstall\b([^;&|\n]*)")
+# 0054: unbinding one of these removes the files that make the harness call the guards. F5 adds claude.
+GUARDED_HARNESSES = {"codex": "Codex", "opencode": "OpenCode"}
+UNBIND_WORD_RE = re.compile(r"\n|[;&|<>]+|[^\s;&|<>]+")
+UNBIND_NAMED_RE = re.compile(r"(codex|opencode)\b")
+UNBIND_SDLC_RE = re.compile(r"(?<![\w.-])sdlc[)`}]*$")  # `sdlc`, a path to it, `$(which sdlc)`
+# from here on, a word can expand to anything (`~`, `~-`: to a value the command can set)
+UNBIND_OPAQUE_RE = re.compile(r"[$`{\[]|[@!+?*]?\(|^~[^/]*$")
+UNREADABLE_WORD_RE = re.compile(r"[$`*?\[{]")
+UNBIND_FD_RE = re.compile(r"\d+|\{\w+\}")  # a descriptor, when a redirect follows at once
+# `<<<"" codex`: without its quotes the next word would be read as the target
+EMPTY_HERE_RE = re.compile(r"""(<<[<-]?[ \t]*)(?:\\*"\\*"|'')""")
+INNER_SUBST_RE = re.compile(r"\$\([^()]*\)|`[^`]*`")
+
+
+def _unbind_name(word):
+    """The guarded harness `word` names, `<harness>` when it could expand to one, else "" (0054 contract 1, step 5)."""
+    m = UNBIND_NAMED_RE.match(word)
+    if m:
+        return m.group(1)
+    head = UNBIND_OPAQUE_RE.split(word, maxsplit=1)
+    glob = re.sub(r"\*+", "*", head[0] + ("*" if len(head) > 1 else ""))
+    # 17: the longest useful pattern, a star around each letter of `opencode`; it also bounds fnmatch
+    if not re.search(r"[*?]", glob) or len(glob) > 17:
+        return ""
+    return "<harness>" if any(fnmatch.fnmatchcase(h, glob) for h in GUARDED_HARNESSES) else ""
+
+
+def _unbind_scan(text, named):
+    """One forward pass over the words of `text` (0054 contract 1, steps 3 to 5, and review round 1). `named`: the
+    command names `sdlc` or a guarded harness somewhere, which an unreadable command word with an unreadable harness
+    needs."""
+    word = ""  # the command word, `unbind` may be next: "sdlc", or "dynamic" for one the guard can't read
+    unbind = ""  # the command word of the `unbind` just read, the harness is next
+    target = False  # the next word is a redirect's target
+    for m in UNBIND_WORD_RE.finditer(text):
+        w = m.group()
+        if w == "\n":  # after `sdlc` a newline is a space, as in ENGINE_RES; after `$x` it ends the match
+            word = "" if word == "dynamic" else word
+            continue
+        if w[0] in ";&|<>":
+            target = "<" in w or ">" in w
+            if not re.match(r"&?[<>]", w):
+                word = unbind = ""
+            elif word == "dynamic":
+                word = ""
+            continue
+        kind = "sdlc" if UNBIND_SDLC_RE.search(w) else "dynamic" if UNREADABLE_WORD_RE.search(w) else ""
+        if target:  # skipped, but `<(sdlc …)`, `<($s …)` and `<<<'sdlc …'` also start a command here
+            word, target = word or kind, False
+            continue
+        if text[m.end() : m.end() + 1] in ("<", ">") and UNBIND_FD_RE.fullmatch(w):
+            continue
+        if unbind:
+            found = _unbind_name(w)
+            if found and (unbind == "sdlc" or found != "<harness>" or named):
+                return found
+            unbind = ""
+        if w == "unbind" and word:
+            word, unbind = "", word
+        elif named and word and re.match(r"unbind\$[\w{(]", w):  # `unbind${IFS}codex`
+            return "<harness>"
+        elif kind == "sdlc" or not word or not w.startswith("-"):
+            word = kind
+    return ""
+
+
+def _unbinds(cmd, plain):
+    """`codex`, `opencode` or `<harness>` (it can't be read) when the command unbinds a guarded harness, else "" (0054
+    contract 1). `plain` is `cmd` without quotes and backslashes, so nested `bash -c '…'` text shows, and so does a
+    mention in a message or a search. Linear: at most six readings, each one pass."""
+    if "unbind" not in plain and "\\\n" not in cmd:
+        return ""
+    texts = [plain]
+    filled = EMPTY_HERE_RE.sub(r"\1_", cmd)
+    if filled != cmd:
+        texts.append(re.sub(r"[\\'\"]", "", filled))
+    if "\\\n" in cmd:  # joined too, never instead: `echo a\\⏎sdlc …` joins nothing in the shell
+        texts.append(re.sub(r"\\\n|[\\'\"]", "", filled))
+        if "unbind" in texts[-1] and any(  # `xargs \⏎ sdlc`: ENGINE_RES[6] reads one line of `plain`
+            re.search(r"\bsdlc\b", part.partition("xargs")[2]) for part in re.split(r"[;&|\n]", texts[-1])
+        ):
+            return "<harness>"
+    for text in texts:
+        named = re.search(r"sdlc|codex|opencode", text)  # before a substitution's own words are dropped
+        for reading in dict.fromkeys((text, INNER_SUBST_RE.sub("$", text))):
+            found = _unbind_scan(reading, named) if "unbind" in reading else ""
+            if found:
+                return found
+    return ""
+
+
+def _unbind_refusal(harness):
+    """G-GATE-07 for `_unbinds`'s answer (0054 contract 2), with the command of the engine judging this call, never one
+    read from the repository, `PATH` or the agent's text."""
+    known = harness in GUARDED_HARNESSES
+    shown = harness if known else f"'{harness}'"  # quoted: pasted as it is, unbind refuses it as unknown
+    run = f"sdlc unbind {shown}"
+    try:
+        import sys
+
+        from .. import engine_record, engine_roots  # here only, to word a refusal: no allowed call pays for it
+
+        if sys.executable:
+            engine = engine_record.Engine(sys.executable, engine_roots.engine_dir(), "")
+            run = engine_record.engine_command("unbind", harness, engine=engine)
+    except Exception:  # noqa: BLE001 - the refusal stands without the exact command
+        pass
+    return _block(
+        "G-GATE-07",
+        f"`sdlc unbind {harness}` removes the files that make {GUARDED_HARNESSES.get(harness, 'that harness')} call "
+        "these guards, so later sessions there would run unguarded; it is human-only."
+        + ("" if known else " The harness name can't be read here, so it counts as codex or opencode."),
+        ("" if known else "for claude or gemini, write the name out. Otherwise ")
+        + "ask the human. If they want it, they run this in their own terminal, in the repository to unbind: "
+        f"{run}. If the command only mentions it, leave out `sdlc` or the harness name, or write the text with the "
+        "Edit/Write tool.",
+    )
 
 
 def _fold_newline_run(m):
@@ -479,7 +596,8 @@ def _fold_newline_run(m):
 def _human_only(cmd, plain, hook_sh, human_only, initialized_, copy=False):
     """G-GATE-06, G-ENV-02, G-GATE-07 on the command text, in every repo (0026 R-5, ADR 0004): what they protect
     may be another repo's gate, so where the session started says nothing about the risk. `copy`: only the copy
-    and import patterns (ENGINE_RES[7..9]) matched, so the refusal says so (0052 S10, contract 9)."""
+    and import patterns (ENGINE_RES[7..9]) matched, so the refusal says so (0052 S10, contract 9).
+    0054: also an unbind of a harness whose hooks call the guards (`_unbinds`), with a message of its own."""
     if TRAILER_RE.search(plain) or (
         "AIOps-" in plain  # both alternatives need it; the scan is quadratic on one long word (0025 S17)
         and "Approval" in plain
@@ -513,6 +631,9 @@ def _human_only(cmd, plain, hook_sh, human_only, initialized_, copy=False):
             "`sdlc uninstall` removes the workflow's files; it is human-only.",
             "preview it with `sdlc uninstall --dry-run`; the human runs the real uninstall in their own terminal.",
         )
+    unbound = _unbinds(cmd, plain)
+    if unbound:
+        return _unbind_refusal(unbound)
     if human_only and copy:
         return _block(
             "G-GATE-07",

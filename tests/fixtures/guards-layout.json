@@ -310,5 +310,18 @@
  "TEXT_RUNNERS": "human_only",
  "_Simple": "human_only",
  "_declarations": "human_only",
- "_names_computed": "human_only"
+ "_names_computed": "human_only",
+ "GUARDED_HARNESSES": "human_only",
+ "UNBIND_WORD_RE": "human_only",
+ "UNBIND_NAMED_RE": "human_only",
+ "UNBIND_SDLC_RE": "human_only",
+ "UNBIND_OPAQUE_RE": "human_only",
+ "UNREADABLE_WORD_RE": "human_only",
+ "INNER_SUBST_RE": "human_only",
+ "_unbind_name": "human_only",
+ "_unbind_scan": "human_only",
+ "_unbinds": "human_only",
+ "_unbind_refusal": "human_only",
+ "UNBIND_FD_RE": "human_only",
+ "EMPTY_HERE_RE": "human_only"
 }

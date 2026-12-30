@@ -413,5 +413,69 @@ class Docs0053(unittest.TestCase):
                 self.assertIn(name, unreleased)
 
 
+class Docs0054(unittest.TestCase):
+    """0054 S5 (AC-4): the docs say which unbind the agent may not run, and which routes stay open."""
+
+    BOTH = ("`sdlc unbind codex`", "`sdlc unbind opencode`")
+
+    def holds(self, text, *pieces):
+        for piece in pieces:
+            with self.subTest(piece=piece):
+                self.assertIn(piece, text)
+
+    def row(self, start):
+        rows = [r for r in Docs0052.arch().splitlines() if r.startswith(f"| {start}")]
+        self.assertEqual(len(rows), 1, start)
+        return rows[0]
+
+    def test_threat_rows(self):
+        for start in ("The agent turns Codex's guards off (0039)", "The agent turns OpenCode's guards off (0040)"):
+            _, mitigation, residual = self.row(start).split(" | ")
+            self.holds(mitigation, *self.BOTH, "`G-GATE-07`", "0054")
+            self.holds(residual, "a script the agent writes", "Left open by 0054")
+
+    def test_command_lists(self):
+        dormant = Docs0052.arch().split("- **Gates dormant by default.**", 1)[1].split("\n- **", 1)[0]
+        self.holds(" ".join(dormant.split()), *self.BOTH)
+        self.holds(self.row("The agent runs a human-only engine command"), "`unbind codex`", "`unbind opencode`")
+
+    def test_module_map(self):
+        row = self.row("State & CLI | `engine_record.py`")
+        self.holds(row, "only to word a refusal")
+        self.assertNotIn("never by a hook", row)
+
+    def test_left_open_by_0054(self):
+        self.row("Left open by 0054 |")
+        parts = Docs0052.arch().split("- **Left open by 0054**", 1)
+        self.assertEqual(len(parts), 2)
+        entry = " ".join(parts[1].split("\n- **", 1)[0].split("</details>", 1)[0].split())
+        self.holds(
+            entry, "A script the agent writes", "interpreter", "`write_stdin`",
+            "`sdlc ?nbind codex`", "`parallel sdlc unbind ::: codex`", "`$s 2>/dev/null unbind codex`",
+            "`$s $x codex`", "`$s unbind $h`", "`$'sdlc' $'unbind' codex`", "`sdlc unbind >\"a b\" codex`", "`sdlc -C /x unbind codex`",
+            "`c='sdlc unbind'; $c codex`", "`{sdlc,unbind,codex}`", "Gemini CLI", "`cd`",  # review round 1
+            "commit message", "`[0054] unbind codex`",  # the false positives
+            "`unbind claude`", "F5",
+            "`<engine>/bin/sdlc`", "`pip install --target ~/x/lib`", "plain `sdlc unbind codex`", "0.7.4",
+            "without this change", "No live Codex or OpenCode session",
+        )  # fmt: skip
+
+    def test_readme(self):
+        text = (ROOT / "README.md").read_text()
+        codex, opencode = (" ".join(b.split("\n- **", 1)[0].split()) for b in text.split("- **Yours to change.**")[1:])
+        self.holds(codex, *self.BOTH, "Claude Code, Codex and OpenCode", "wherever their hooks run", "A script the agent writes can still run them")
+        self.holds(opencode, "`sdlc unbind opencode`", "refused")
+
+    def test_changelog(self):
+        raw = (ROOT / "CHANGELOG.md").read_text()
+        entry = raw.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0].split("\n- **0054", 1)
+        self.assertEqual(len(entry), 2)
+        self.holds(" ".join(entry[1].split("\n- **", 1)[0].split()), "`G-GATE-07`", *self.BOTH, "0039",
+                   "\"its `unbind codex` is refused\"", "only under an agent marker, which Codex doesn't set",
+                   "upgrade the engine", "`sdlc repair`")  # fmt: skip
+        released = " ".join(raw.split("\n## [0.", 1)[1].split())
+        self.assertIn("leaves them to you, and its `unbind codex` is refused.", released)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -44,9 +44,16 @@ every redirect target lies inside the session's project, read from the cwd (`cp`
 a pipe, a heredoc, a here-string or `-c`. The read-only lock and the other guards still judge it. A copy to or from
 outside the project, an import, and every human-only or hook-feeding form, with or without an inline
 `CLAUDE_PLUGIN_ROOT=`, stay refused.
+`sdlc unbind codex` and `sdlc unbind opencode` are refused too (0054): they remove the files that make that harness
+call the guards. `unbind claude` and `unbind gemini` pass. The text is read without its quotes, so these are refused as
+well: a name the guard can't read (`sdlc unbind $h`); the full command in a search, a commit message or a heredoc;
+`sdlc unbind` followed by a word the guard can't read, by `<harness>` and then a name, or by a line or a file name that
+starts with `codex` or `opencode`; and `unbind codex` right after a word with `$`, a backquote, `*`, `?`, `[` or `{`,
+such as `[0054] unbind codex`.
 Instead: ask the human: they type `Intent|Spec|Plan Approved NNNN`, or run the command in their own terminal. To
 change engine files, copy, move or edit them only inside this project (every path inside it, no `cd`), or use the
-Edit/Write tool; run the engine as `sdlc <command>`.
+Edit/Write tool; run the engine as `sdlc <command>`. If a command only mentions an unbind, leave out the harness name,
+or `sdlc` and any word like `[0054]` right before `unbind`, or write the text with the Edit/Write tool.
 
 ## G-GATE-08
 Why: under the `team` profile, CI reads an APPROVED pull request review by a member of the gate's role as that gate's
