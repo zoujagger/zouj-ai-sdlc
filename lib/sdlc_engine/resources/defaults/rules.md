@@ -50,10 +50,19 @@ well: a name the guard can't read (`sdlc unbind $h`); the full command in a sear
 `sdlc unbind` followed by a word the guard can't read, by `<harness>` and then a name, or by a line or a file name that
 starts with `codex` or `opencode`; and `unbind codex` right after a word with `$`, a backquote, `*`, `?`, `[` or `{`,
 such as `[0054] unbind codex`.
+`sdlc approve`, `close`, `unlock`, `hook` and `legacy-approvals` are refused when they are hidden too (0055): in backquotes,
+in a here-string, in a variable that holds the command (`c='sdlc close 1'; $c`), behind a redirect
+(`sdlc 2>/dev/null close 1`), or split by a line continuation. The guard can't tell a mention from a command, so these
+are refused as well: `sdlc close` in backquotes in a search, a commit message or a heredoc; `sdlc` in brackets before the
+word, as in `(sdlc) hook`; `sdlc`, a redirect and then the word, even on the next line; and `xargs` before a line
+continuation, with `sdlc` and one of the five in the command. A check of the text can't be complete: a form that passes
+is still human-only.
 Instead: ask the human: they type `Intent|Spec|Plan Approved NNNN`, or run the command in their own terminal. To
 change engine files, copy, move or edit them only inside this project (every path inside it, no `cd`), or use the
-Edit/Write tool; run the engine as `sdlc <command>`. If a command only mentions an unbind, leave out the harness name,
-or `sdlc` and any word like `[0054]` right before `unbind`, or write the text with the Edit/Write tool.
+Edit/Write tool; run the engine as `sdlc <command>`. If a command only mentions one of the five, leave out `sdlc` and any
+word with `$` or a backquote right before the subcommand, or write the text with the Edit/Write tool. If it only mentions
+an unbind, leave out the harness name, or `sdlc` and any word like `[0054]` right before `unbind`, or write the text with
+the Edit/Write tool.
 
 ## G-GATE-08
 Why: under the `team` profile, CI reads an APPROVED pull request review by a member of the gate's role as that gate's

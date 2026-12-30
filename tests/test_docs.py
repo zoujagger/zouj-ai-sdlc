@@ -477,5 +477,53 @@ class Docs0054(unittest.TestCase):
         self.assertIn("leaves them to you, and its `unbind codex` is refused.", released)
 
 
+class Docs0055(unittest.TestCase):
+    """0055 S3 (AC-5): the docs say that hidden forms are refused, which mentions are, and which routes stay open."""
+
+    holds, row = Docs0054.holds, Docs0054.row
+
+    def entry(self, name):
+        parts = Docs0052.arch().split(f"- **Left open by {name}**", 1)
+        self.assertEqual(len(parts), 2, name)
+        return " ".join(parts[1].split("\n- **", 1)[0].split("</details>", 1)[0].split())
+
+    def test_threat_row(self):
+        _, mitigation, residual = self.row("The agent runs a human-only engine command").split(" | ")
+        self.holds(mitigation, "since 0055 their hidden forms", "backquotes", "a here-string", "a variable",
+                   "a redirect", "a line continuation")  # fmt: skip
+        self.holds(residual, "a script the agent writes", "nothing backs the check up under Codex", "Left open by 0055")
+
+    def test_left_open_by_0055(self):
+        self.row("Left open by 0055 |")
+        self.holds(
+            self.entry("0055"), "script the agent writes", "interpreter", "`write_stdin`", "under Codex nothing does",
+            # human_only's gaps (test_human_only_0055.GAPS)
+            "`sdlc ?pprove 0001 plan`", "`sdlc {approve,} 0001 plan`", "`sdlc ~`", "`$s appr\\⏎ove 0001 plan`",
+            "`cat f | xargs \\⏎ sdlc`", "`sdlc >\"a b\" approve 0001 plan`", "`sdlc 2>'a;b' approve 0001 plan`",
+            "`sdlc < <(echo x) approve 0001 plan`", "`$'sdlc' $'approve' 0001 plan`", "`{sdlc,approve,0001,plan}`",
+            "`sdlc${IFS}approve${IFS}0001${IFS}plan`", "`${s:-sdlc } approve 0001 plan`",
+            "`$(f \"$(g)\" y) approve 0001 plan`", "`hash -p <path> x; x approve 0001 plan`", "`SDLC`",
+            "`sdlc -C /x approve 0001 plan`",
+            "`init`", "`setup`", "`upgrade`", "`repair`", "`uninstall`",  # their hidden forms
+            "commit message", "`(sdlc) hook`", "`sdlc why G-GATE-07`",  # the refused mentions
+            "`approve_command`", "`human_command`", "/.claude-plugin/plugin.json`", "`make dev`", "never recorded",
+            "longer", "uv, pipx", "No live Codex",
+        )  # fmt: skip
+
+    def test_left_open_by_0054_is_closed(self):
+        bullets = [b for b in self.entry("0054").split(" - ") if "`<engine>/bin/sdlc`" in b]
+        self.assertEqual(len(bullets), 1)
+        self.holds(bullets[0], "Closed by 0055", "`pip install --target ~/x/lib`")
+        self.assertNotIn("the command printed for the human", self.row("Left open by 0054 |"))
+
+    def test_changelog(self):
+        raw = (ROOT / "CHANGELOG.md").read_text().split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
+        parts = raw.split("\n- **0055", 1)
+        self.assertEqual(len(parts), 2)
+        self.holds(" ".join(parts[1].split("\n- **", 1)[0].split()), "`G-GATE-07`", "commit message", "in backquotes",
+                   "`sdlc why G-GATE-07`", "never names a `bin/sdlc`", "Codex users: upgrade the engine",
+                   "`sdlc repair`", "Left open by 0055")  # fmt: skip
+
+
 if __name__ == "__main__":
     unittest.main()

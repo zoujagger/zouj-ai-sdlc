@@ -1,15 +1,19 @@
 """0055: G-GATE-07 for the hidden forms of the five human-only subcommands, and four leftover spellings of `unbind`.
 
 `Recogniser` pins `human_only._unbinds` alone (spec contract 1). `Decisions` pins what the gate guard says (contract 2),
-in an initialized repo, one without `.aiops/` and no repo; `Routes` the same through each harness's real hook entry.
+in an initialized repo, one without `.aiops/` and no repo; `Routes` the same through each harness's real hook entry;
+`RuleText` what `sdlc why` says.
 """
 
 import random
 import re
+import subprocess
+import sys
 import time
 import unittest
 
 import test_human_only_0054 as t0054  # the module, not its classes: unittest would run 0054's tests twice
+from helpers import SDLC
 
 from sdlc_engine.guards import human_only
 
@@ -189,6 +193,24 @@ class Routes(t0054.RouteCase):
                     self.assertTrue(message.startswith("BLOCKED [G-GATE-07]"), message)
                     self.assertEqual((status, message), self.elsewhere(harness, "sdlc close 0001", cwd))
         self.assertEqual(self.snapshot(), before)
+
+
+class RuleText(t0054.Placed):
+    """S3: what `sdlc why G-GATE-07` prints about the hidden forms (AC-5)."""
+
+    def test_why(self):
+        r = subprocess.run([sys.executable, "-I", SDLC, "why", "G-GATE-07"], cwd=self.none, env=self.env, text=True,
+                           capture_output=True, timeout=60)  # fmt: skip
+        self.assertEqual(r.returncode, 0, r.stderr)
+        text = " ".join(r.stdout.split())
+        for piece in ("(0055)", "in backquotes", "in a here-string", "in a variable", "behind a redirect",
+                      "a line continuation",  # the forms
+                      "`sdlc close` in backquotes in a search, a commit message or a heredoc", "`(sdlc) hook`",
+                      "even on the next line", "`xargs` before a line continuation",  # the mentions
+                      "If a command only mentions one of the five, leave out `sdlc`", "Edit/Write tool",
+                      "can't be complete"):  # fmt: skip
+            with self.subTest(piece=piece):
+                self.assertIn(piece, text)
 
 
 if __name__ == "__main__":

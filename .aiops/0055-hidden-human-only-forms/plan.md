@@ -309,7 +309,7 @@ TOKENS = (  # random texts, random.Random(55), 3 to 14 tokens each
   - Green: the five files above, `test_cli.py`, `test_projections.py`, `test_local_ledger.py`
   - Covers: AC-3
 
-- [ ] **S3**: Say it in the rule text and the documentation
+- [x] **S3**: Say it in the rule text and the documentation
   - Files: `tests/test_human_only_0055.py` (modify: class `RuleText`), `tests/test_docs.py` (modify: class `Docs0055`),
     `lib/sdlc_engine/resources/defaults/rules.md` (modify: `## G-GATE-07`), `docs/architecture.md`, `CHANGELOG.md` (modify)
   - Test first, red on every phrase:
@@ -390,3 +390,6 @@ in the docs. Until then, the human can run a wrongly refused command in their ow
 | 2026-12-30 | S1 | `Recogniser` takes `answers` and `test_corpus_untouched` from 0054's class instead of repeating them; `UNBIND_STAYS` and `UNBIND` also run without `.aiops/` and in no repo. | The same check on the same corpus; ADR 0004 covers every repo. | S1's commit |
 | 2026-12-30 | S2 | None in the code: the sketch as written. The existing tests that failed were those in the table and no others. `test_forms` loses its three `bin/sdlc` cases (a file beside the engine, one in a path with a space, a directory of that name); `test_nothing_beside_the_engine_counts` covers the first, and the quoting cases stay with the new text. | The line no longer depends on that file. | S2's commit |
 | 2026-12-30 | S2 | In `test_layouts_run`, each installed layout carries metadata with a version of its own (9.0.1 to 9.0.4), and the interpreters name their own site directories. | The output then shows which engine ran; the directories differ between platforms. | S2's commit |
+| 2026-12-30 | S3 | "Left open by 0055" says that `approve_command` is used by no command today, and names a third place that builds the same `bin/sdlc` path: setup's profile step (`setup.py:680`). | Found by reading the code. Open question 1 of the spec names two functions; the fix it defers now has three places. | S3's commit |
+| 2026-12-30 | S3 | The hidden forms of the other commands are told apart: a real `uninstall` passes in all five, but `init`, `setup`, `upgrade` and `repair` (`G-SCAF-01`) only behind a redirect or with a line continuation. | Asked of the guard: `SCAFFOLD_RE` already reads the other three. R-9 names the five commands together. | S3's commit |
+| 2026-12-30 | S3 | One more place in `docs/architecture.md` names the hidden forms: the G-GATE-07 list under "Gates dormant by default". The search of README and `docs/` found no other sentence that S1 or S2 made false. | That list says what the rule refuses in every repo. | S3's commit |
