@@ -16,7 +16,7 @@ SYSTEM_PYTHON = "/usr/bin/python3"  # what every hook runs when it can; the shel
 HEADER = "zouj-ai-sdlc-engines 1"
 MAX_BYTES, MAX_ENTRIES, MAX_PATH = 65536, 256, 4095
 # an engine version a launcher may hold and pass (0053 contracts 1, 3): here because the adapters read it, and a hook
-# imports engine_record only to word a refusal. The pattern's text, for re.fullmatch: no hook imports `re` for it
+# imports engine_record only for the human's command. The pattern's text, for re.fullmatch: no hook imports `re` for it
 VERSION = r"[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.+-]{0,32}"
 _SCHEME_KEYS = ("stdlib", "platstdlib", "purelib", "platlib", "scripts", "include")
 _memo = {}  # record path -> ((st_dev, st_ino, st_size, st_mtime_ns), entries): one read per process while unchanged
