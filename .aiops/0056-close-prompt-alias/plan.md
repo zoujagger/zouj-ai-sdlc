@@ -504,7 +504,7 @@ TOKENS = (  # random texts, random.Random(56), 3 to 14 tokens each
     `test_plugin_tree.py`, `test_shell_hooks.py`; `make plugin` twice, the second writing nothing; `bin/sdlc validate --all`
   - Covers: AC-1, AC-3, AC-5
 
-- [ ] **S5**: Verify the whole change
+- [x] **S5**: Verify the whole change
   - Files: none, unless a check finds something; `.aiops/0056-close-prompt-alias/plan.md` (the Deviation log)
   - Test first: no new test. Each check fails if an earlier step broke something:
     1. The full suite in a separate git worktree, not a clone, so `test_canonical.py` finds `main`. Expected: only the 18
@@ -576,3 +576,5 @@ No migration, stored data or setting is involved.
 | 2026-12-31 | S4 | One text beyond the step's list: the module map's row of `engine_record.py` in `docs/architecture.md`, which said that a hook loads it only to word a refusal. `Docs0056` has two tests more, `test_module_map` and `test_human_only_lists`. | S3 made that row wrong: `where`, `status`, `setup` and two hooks load the module to print the line. | S4's commit |
 | 2026-12-31 | S4 | `docs/install.md` names `uv tool install` and not pipx for the virtualenv form; "Left open by 0056" and the changelog name pipx. `COMMANDS-QUICK-REF.md` says "the deprecated direct aliases … are gone". "Left open by 0056" describes `sdlc pro?pt` and the script in words, and `test_left_open_by_0056` reads the other rows from `GAPS`. | Two tests that the step doesn't list, both unchanged: `test_standalone_install_methods` refuses the word pipx there, and `test_cli_and_hook_surface_documented` needs the word "deprecated". For `sdlc pro?pt`, finding 3 above. | S4's commit |
 | 2026-12-31 | S4 | `test_docs.py` imports `re` at the top, and its three local imports of it go. | The new class needs it too. | S4's commit |
+| 2026-12-31 | S5 | Two comments changed, in `engine_record.py` and `engine_roots.py`: a hook also loads `engine_record` to print the human's command. | S3 made them out of date; S4 found it. | 7f1ee0e |
+| 2026-12-31 | S5 | None in the checks. Full suite at 7f1ee0e in a worktree: 2,009 tests, only the 18 known local failures. `make lint typecheck` (without ruff), `make plugin` without drift, `make validate`, and the approval audit against `main` pass. Cold start, twice, new against `main`: guards 79.5 and 79.5 ms against 79.3 and 79.4, CLI 81.7 and 82.2 against 83.2 and 83.4. The ten listed test files on Python 3.9.25: 618 tests, 0 failures. `guards/` hasn't changed since S1, so check 5's comparison is S1's. | The results S5 asks for. | S5's commit |
