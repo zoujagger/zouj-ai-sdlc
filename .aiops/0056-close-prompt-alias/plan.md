@@ -346,7 +346,7 @@ TOKENS = (  # random texts, random.Random(56), 3 to 14 tokens each
 ```
 
 ## Steps
-- [ ] **S1**: Refuse `prompt`, and a variable as the subcommand, after `sdlc` in every form 0055 reads
+- [x] **S1**: Refuse `prompt`, and a variable as the subcommand, after `sdlc` in every form 0055 reads
   - Files: `tests/test_human_only_0056.py` (create: the lists, classes `Recogniser`, `Decisions`, `Routes`),
     `tests/test_human_only_0055.py` (modify, below), `lib/sdlc_engine/guards/human_only.py` (modify: the sketch and the two
     texts), `lib/sdlc_engine/guards/__init__.py` (modify: re-export the seven new names after `EMPTY_WORD_RE`),
@@ -569,3 +569,5 @@ No migration, stored data or setting is involved.
 ## Deviation log
 | Date | Step | Deviation from plan | Reason | Commit |
 |---|---|---|---|---|
+| 2026-12-31 | S1 | None in the logic: the sketch's functions and constants as written, and no expectation was edited. Red as predicted: 98, 301 and 27 failures. The one-off comparison with `main`'s `_unbinds`: 2,400,000 texts, 11,350 refused by the old code, 0 answers changed. Where the old answer was empty, 25,104 are now `HUMAN_FORM`, all naming `sdlc`. None of `main`'s 1,603 commit messages is newly refused. | The result S1 asks for. Seeds 5600 to 5623, 100,000 texts each. | S1's commit |
+| 2026-12-31 | S1 | Three texts differ from the sketch: the docstrings of `_unbinds` (words and line breaks) and `_human_only` ("0055 and 0056: … the six"), and where the reason of `G-GATE-07` is split between two source lines; the message itself is the plan's. | Lines within 120 characters, and a docstring that would have been out of date. The fixture hashes are of this text. | S1's commit |

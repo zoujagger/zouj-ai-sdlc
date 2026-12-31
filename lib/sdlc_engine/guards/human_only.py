@@ -484,6 +484,14 @@ HUMAN_SUB_RE = re.compile(rf"\b{HUMAN_SUBS}\b")
 ARRAY_FD_RE = re.compile(r"\{\w+\[.*\]\}")  # `{a[0]}>f`: an array element as the redirect's descriptor
 # a here-string or heredoc word made only of quotes and backslashes: empty once the shell reads it
 EMPTY_WORD_RE = re.compile(r"""(<<[<-]?[ \t]*)[\\'"]+(?=[\s;&|<>)]|$)""")
+# 0056: `prompt`, and a word that could expand to a subcommand, after a hidden `sdlc`
+# not in HUMAN_SUBS: that one is also read across lines and after `$x`, where `prompt` is an everyday word
+HIDDEN_SUBS = ("approve", "close", "unlock", "hook", "legacy-approvals", "prompt")
+PROMPT_RE = re.compile(r"\bprompt\b")
+MAYBE_SUB_RE = re.compile(r"\bprompt\b|[$`]")  # without one of these, the two readings of 0056 can't answer
+LITERAL_RE = re.compile(r"[^$`{\[?*(]*")  # a word up to the first character that can expand
+RUNNERS = WRAPPER_WORDS | SHELLS  # after one of these, any word of the command may start another
+START_WORDS = frozenset("then do else while until if elif coproc ! {".split())
 
 
 def _unbind_name(word):
@@ -499,40 +507,80 @@ def _unbind_name(word):
     return "<harness>" if any(fnmatch.fnmatchcase(h, glob) for h in GUARDED_HARNESSES) else ""
 
 
+def _could_be_sub(word):
+    """Whether `word` holds a `$` or a backquote and could expand to one of HIDDEN_SUBS (0056 contract 1, step 4)."""
+    if "$" not in word and "`" not in word:
+        return False
+    head = LITERAL_RE.match(word).group()
+    return any(s.startswith(head) for s in HIDDEN_SUBS)
+
+
 def _unbind_scan(text, named):
     """One forward pass over the words of `text` (0054 contract 1, steps 3 to 5, and review round 1). `named`: the
     command names `sdlc` or a guarded harness somewhere, which an unreadable command word with an unreadable harness
-    needs. HUMAN_FORM for one of the five subcommands after `sdlc` itself, when no harness is found (0055)."""
+    needs. HUMAN_FORM for one of the five subcommands after `sdlc` itself, when no harness is found (0055), and, on the
+    same line, for `prompt` or a word that could expand to one of the six (0056)."""
     word = ""  # the command word, `unbind` may be next: "sdlc", "dash" after its lone `-`, or "dynamic" (unreadable)
     unbind = ""  # the command word of the `unbind` just read, the harness is next
-    human = ""  # `sdlc` and one of the five were read; the scan goes on, as an unbind has its own message
+    human = ""  # `sdlc` and one of the six were read; the scan goes on, as an unbind has its own message
     target = False  # the next word is a redirect's target
+    near = ""  # 0056, `sdlc` on this line: "any" (both readings), "name" (`prompt` only) or ""
+    first, runner = True, False  # a command starts at the next word; or at any, after a wrapper or a shell
+    sub = ""  # the substitution being read: "start" where a command starts, else "open"
+    after, closed = (False, False), False  # `first` and `runner` once it ends; it ended with the last word
     for m in UNBIND_WORD_RE.finditer(text):
         w = m.group()
+        if closed:
+            sub, closed, (first, runner) = "", False, after
         if w == "\n":  # after `sdlc` a newline is a space, as in ENGINE_RES; after `$x` it ends the match
             word = "" if word == "dynamic" else word
+            near, first, runner = "", True, False
             continue
         if w[0] in ";&|<>":
             target = "<" in w or ">" in w
             if not re.match(r"&?[<>]", w):
-                word = unbind = ""
+                word = unbind = near = ""
+                first, runner = True, False
             elif word == "dynamic":
                 word = ""
             continue
+        opens = max(w.rfind("$("), w.rfind("`", 0, len(w) - 1), 0 if w == "`" and not sub else -1)
+        if opens >= 0:
+            if not sub:
+                after = (first and bool(re.match(r"\w+=", w)), runner)
+            sub = "start" if (w[opens - 1] in "(`" if opens else first or runner) else "open"
+        closes = w[-1] in ")`" and w != "`"
+        closed = bool(sub) and (closes or w == "`" and opens < 0)
+        if not target:
+            inner = re.split(r"[(`]", w)[-1]
+            begins = first or inner != w
+            runner = runner or begins and inner.rsplit("/", 1)[-1] in RUNNERS
+            first = begins and (not inner or inner in START_WORDS or bool(re.match(r"\w+=", inner)))
         kind = "sdlc" if UNBIND_SDLC_RE.search(w) else "dynamic" if UNREADABLE_WORD_RE.search(w) else ""
+        found = ""  # what `near` becomes: not after `$sdlc`, `--name=sdlc`, or a substitution that only gives a word
+        if kind == "sdlc":
+            shows = sub == "start" if closes else w[-1] != "}" and not w.endswith("$sdlc") and w[0] != "-"
+            found = "any" if shows else "name"
+        ended = closed and sub == "open"  # `$(sdlc --version) $x`: what follows isn't its subcommand
         if target:  # skipped, but `<(sdlc …)`, `<($s …)` and `<<<'sdlc …'` also start a command here
-            word, target = word or kind, False
+            target = False
+            if not word:
+                word, near = kind, found
+            elif ended:
+                near = ""
             continue
         if text[m.end() : m.end() + 1] in ("<", ">") and (
             UNBIND_FD_RE.fullmatch(w) or not unbind and ARRAY_FD_RE.fullmatch(w)
         ):  # after `unbind`, `{a[0]}` stays a name the guard can't read
             continue
-        if word == "sdlc" and HUMAN_SUB_RE.match(w):
+        if word == "sdlc" and (
+            HUMAN_SUB_RE.match(w) or near and PROMPT_RE.match(w) or near == "any" and _could_be_sub(w)
+        ):
             human = HUMAN_FORM
         if unbind:
-            found = _unbind_name(w)
-            if found and (unbind == "sdlc" or found != "<harness>" or named):
-                return found
+            name = _unbind_name(w)
+            if name and (unbind == "sdlc" or name != "<harness>" or named):
+                return name
             unbind = ""
         if w == "unbind" and word:
             word, unbind = "", word
@@ -541,17 +589,23 @@ def _unbind_scan(text, named):
         elif w == "-" and word == "sdlc":  # `sdlc - close the gap` is prose; `sdlc - unbind codex` stays refused
             word = "dash"
         elif kind == "sdlc" or not word or not w.startswith("-"):
-            word = kind
+            word, near = kind, found
+        elif ended:
+            near = ""
     return human
 
 
 def _unbinds(cmd, plain):
     """`codex`, `opencode` or `<harness>` (it can't be read) when the command unbinds a guarded harness (0054 contract 1),
-    HUMAN_FORM when it only hides one of the five human-only subcommands behind `sdlc` (0055 contract 1), else "".
-    `plain` is `cmd` without quotes and backslashes, so nested `bash -c '…'` text shows, and so does a mention in a
-    message or a search. Linear: at most eight readings, each one pass."""
+    HUMAN_FORM when it only hides one of the human-only subcommands behind `sdlc` (contract 1 of 0055 and of 0056), else
+    "". `plain` is `cmd` without quotes and backslashes, so nested `bash -c '…'` text shows, and so does a mention in
+    a message or a search. Linear: at most eight readings, each one pass."""
+
+    def may(text):
+        return "unbind" in text or HUMAN_SUB_RE.search(text) or "sdlc" in text and MAYBE_SUB_RE.search(text)
+
     joined = cmd.replace("\\\n", "")
-    if joined == cmd and "unbind" not in plain and not HUMAN_SUB_RE.search(plain):
+    if joined == cmd and not may(plain):
         return ""
     texts, human = [plain], ""
     filled = EMPTY_HERE_RE.sub(r"\1_", cmd)
@@ -564,13 +618,13 @@ def _unbinds(cmd, plain):
         ):
             if "unbind" in texts[-1]:
                 return "<harness>"
-            human = HUMAN_FORM if HUMAN_SUB_RE.search(texts[-1]) else ""
+            human = HUMAN_FORM if HUMAN_SUB_RE.search(texts[-1]) or PROMPT_RE.search(texts[-1]) else ""
     # 0055: an empty word in any spelling, once joined; added, as widening EMPTY_HERE_RE itself lost refusals
     texts.append(re.sub(r"[\\'\"]", "", EMPTY_WORD_RE.sub(r"\1_", joined)))
     for text in dict.fromkeys(texts):
         named = re.search(r"sdlc|codex|opencode", text)  # before a substitution's own words are dropped
         for reading in dict.fromkeys((text, INNER_SUBST_RE.sub("$", text))):
-            found = _unbind_scan(reading, named) if "unbind" in reading or HUMAN_SUB_RE.search(reading) else ""
+            found = _unbind_scan(reading, named) if may(reading) else ""
             if found and found != HUMAN_FORM:
                 return found
             human = human or found
@@ -618,7 +672,7 @@ def _human_only(cmd, plain, hook_sh, human_only, initialized_, copy=False):
     may be another repo's gate, so where the session started says nothing about the risk. `copy`: only the copy
     and import patterns (ENGINE_RES[7..9]) matched, so the refusal says so (0052 S10, contract 9).
     0054: also an unbind of a harness whose hooks call the guards (`_unbinds`), with a message of its own.
-    0055: and the hidden forms of the five, with the generic one."""
+    0055 and 0056: and the hidden forms of the six, with the generic one."""
     if TRAILER_RE.search(plain) or (
         "AIOps-" in plain  # both alternatives need it; the scan is quadratic on one long word (0025 S17)
         and "Approval" in plain
@@ -628,8 +682,8 @@ def _human_only(cmd, plain, hook_sh, human_only, initialized_, copy=False):
         return _block(
             "G-GATE-06",
             "approval commits are created only by a human approval.",
-            "ask the human to approve in their terminal (`<plugin>/bin/sdlc approve NNNN intent|spec|plan`, "
-            "the exact path is in the refusal message).",
+            "ask the human to approve in their terminal (`sdlc approve NNNN intent|spec|plan`; `sdlc where` prints "
+            "the exact command).",
         )
     if any(r.search(plain) for r in ENV_RES):
         return _block(
@@ -669,8 +723,8 @@ def _human_only(cmd, plain, hook_sh, human_only, initialized_, copy=False):
     if human_only:
         return _block(
             "G-GATE-07",
-            "`sdlc approve|close|unlock|hook|legacy-approvals` and the plugin's `hooks/engine.sh` are human-only "
-            "(or hook-only).",
+            "`sdlc approve|close|unlock|hook|prompt|legacy-approvals` and the plugin's `hooks/engine.sh` are "
+            "human-only (or hook-only).",
             "stop and ask the human: they type `Intent|Spec|Plan Approved NNNN` in the prompt, "
             "or run the command in their own terminal."
             if initialized_

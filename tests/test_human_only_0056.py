@@ -1,0 +1,227 @@
+"""0056: G-GATE-07 for `sdlc prompt`, and for a variable as the subcommand of a hidden `sdlc`.
+
+`Recogniser` pins `human_only._unbinds` alone (spec contract 1). `Decisions` pins what the gate guard says (contract 2),
+in an initialized repo, one without `.aiops/` and no repo; `Routes` the same through each harness's real hook entry.
+"""
+
+import random
+import re
+import time
+import unittest
+
+import test_human_only_0055 as t0055  # the modules, not their classes: unittest would run those tests twice
+
+from sdlc_engine.guards import human_only
+
+t0054 = t0055.t0054
+
+PROMPT = (  # R-2: allowed on main, HUMAN_FORM after
+    "sdlc prompt < f", "echo x | sdlc prompt", "uvx --from zouj-ai-sdlc==0.7.4 sdlc prompt < f", "sdlc -x prompt < f",
+    "v/bin/sdlc prompt < f", "python3 -I v/bin/sdlc prompt < f",  # files that exist (Decisions makes them)
+    "(sdlc prompt < f)", "A=1 sdlc prompt < f", "true && sdlc prompt", "sdlc prompt-hook",
+    "bash -c 'sdlc prompt < f'", "echo `sdlc prompt < f`", "bash <<<'sdlc prompt'", "c='sdlc prompt'; $c < f",
+    "sdlc 2>/dev/null prompt < f", "sdlc <f prompt", "sdlc {fd}>/dev/null prompt", "sdlc {a[0]}>/dev/null prompt",
+    "sdlc <<<'' prompt", "sdlc <<< \\\n\"\" prompt", "sd\\\nlc prompt < f", "sdlc pro\\\nmpt < f", "sdlc \\\n prompt < f",
+    "$(which sdlc) prompt < f", "`which sdlc` prompt < f", "$(which sdlc 2>/dev/null) prompt < f",
+    "echo prompt | xargs \\\n sdlc", "$'sdlc' 2>/dev/null prompt", "sdlc status; sdlc 2>f prompt",
+)  # fmt: skip
+VARIABLE = (  # R-3: allowed on main, HUMAN_FORM after
+    "x=approve; sdlc 2>/dev/null $x 0001 plan", "sdlc 2>/dev/null $(echo approve) 0001 plan",
+    "sdlc 2>/dev/null `echo approve` 0001 plan", "sdlc 2>/dev/null $( echo approve) 0001 plan",
+    "sdlc 2>/dev/null ` echo approve` 0001 plan", "sdlc 2>/dev/null $'approve' 0001 plan",
+    "sdlc 2>/dev/null appr$x 0001 plan", "sdlc 2>/dev/null ${x}ve 0001 plan", "sdlc 2>/dev/null a${x}e 0001 plan",
+    "sdlc 2>/dev/null ${x:-approve} 0001 plan", "sdlc 2>/dev/null ?ppr$x 0001 plan", "sdlc 2>/dev/null {$x,} 0001 plan",
+    "sdlc 2>/dev/null legacy-$x", "sdlc 2>/dev/null prom$x < f", "sdlc 2>/dev/null $x-0056", "sdlc 2>/dev/null \"\"$x 1 plan",
+    "sdlc 2>/dev/null -x $x 0001 plan", "sdlc -q 2>&1 $x 0001 plan", "sdlc &>f $x 0001 plan", "sdlc >|f $x 0001 plan",
+    "sdlc {fd}>/dev/null $x 0001 plan", "sdlc <<<'' $x 0001 plan", "sdlc 2>/dev/null \\\n $x 0001 plan",
+    "sdlc 2>f \\\n$x 0001 plan", "eval sdlc 2>f $x 0001 plan",
+    "echo `sdlc $x 0001 plan`", "bash <<<\"sdlc $x 0001 plan\"", "c='sdlc $x 0001 plan'; $c", "sd\\\nlc $x 0001 plan",
+    "$(which sdlc) $x 0001 plan", "`which sdlc` $x 0001 plan",
+    "$(which sdlc) 2>/dev/null $x 0001 plan", "$(which sdlc 2>/dev/null) $x 0001 plan", "$(true; which sdlc) $x 0001 plan",
+    "V=$($(which sdlc) $x 0001 plan)", "if $(which sdlc) $x 0001 plan; then :; fi", "A=1 $(which sdlc) $x 0001 plan",
+    "A=$(true) $(which sdlc) $x 0001 plan", "A=$(date 2>f) $(which sdlc) $x 0001 plan",
+    "exec $(which sdlc) $x 0001 plan", "sudo -u me $(which sdlc) $x 0001 plan", "bash -c '$(which sdlc) $x 0001 plan'",
+    "sudo $(true) $(which sdlc) $x 0001 plan", "$(dirname $(which sdlc))/sdlc 2>f $x 0001 plan",
+)  # fmt: skip
+MOVED = (  # the nine rows of test_human_only_0055.py that 0056 refuses: eight of its GAPS, and one ALLOWED message split
+    "sdlc prompt < payload.json", "x=approve; sdlc 2>/dev/null $x 0001 plan", "sdlc 2>/dev/null $(echo approve) 0001 plan",
+    "sdlc 2>/dev/null $'approve' 0001 plan", "x=approve; echo `sdlc $x 0001 plan`",
+    "x=approve; bash <<<\"sdlc $x 0001 plan\"", "x=approve; c=\"sdlc $x 0001 plan\"; $c", "x=approve; sd\\\nlc $x 0001 plan",
+    "git commit -m 'sdlc hooks, `sdlc hooks`, sdlc closes, the sdlc prompt hook'",
+)  # fmt: skip
+MENTIONS = (  # false positives by the contract: allowed on main, HUMAN_FORM after; the rule text names them
+    "sdlc 2>/dev/null \"$@\"", "cat > s.sh <<'E'\nsdlc 2>/dev/null \"$@\"\nE", "which sdlc 2>/dev/null $x",
+    "ls sdlc 2>/dev/null $x", "time echo \"$(which sdlc) $x\"", "bash -c 'echo \"$(which sdlc) $x\"'",
+    "git commit -m 'the sdlc prompt hook'", "grep -rn 'sdlc prompt' docs", "git commit -m 'the `sdlc prompt` alias'",
+    "git commit -m 'the CLI (sdlc) prompt'", "git log --grep=sdlc prompt", "cat > n.md <<'E'\nrun `sdlc prompt`\nE",
+    "git commit -m 'the `sdlc $x` form'", "grep -rn 'sdlc 2>/dev/null $x' docs", "cat > n.md <<'E'\nrun `sdlc $x` here\nE",
+    "grep -rl prompt docs | xargs \\\n grep -n sdlc",
+)  # fmt: skip
+ALREADY = (  # refused on main, by ENGINE_RES or the engine-event check, and after
+    "sdlc hook prompt < f", "$s prompt < f", "./x.sh prompt < f", "/p/bin/sdlc prompt < f", "echo prompt | xargs sdlc",
+    "python3 -I -m sdlc_engine.cli prompt < f", "x=prompt; sdlc $x < f",
+    "sdlc $x 0001 plan", "sdlc \"$@\"", "echo \"sdlc $x\"", "sdlc \\\n $x 0001 plan", "(sdlc $x 0001 plan)",
+    "$(which sdlc) $(echo approve) 0001 plan", "sdlc >\"$f\" status", "sdlc\n$x status", "echo \"$(sdlc --version) $x\"",
+    "echo \"$(command -v sdlc) $(sdlc --version) $x\"", "git add sdlc $x", "docker build -t sdlc $dir", "PATH=~/sdlc $cmd",
+    "S=bin/sdlc\n$S status", "echo `bin/sdlc status`", "x=approve; $s $x 0001 plan",
+    "git commit -m 'sdlc $x is refused'", "git commit -m 'the `sdlc` prompt'", "cat > a.yml <<'E'\nname: sdlc\nhook: x\nE",
+)  # fmt: skip
+ALLOWED = (  # allowed on main and after
+    "S=$(command -v sdlc)\n$S status", "S=$(command -v sdlc); $S status", "S=`command -v sdlc`\n$S status",
+    "command -v sdlc >/dev/null 2>&1\n$S status", "command -v sdlc >/dev/null 2>&1 || $S status",
+    "command -v sdlc 2>&1 >/dev/null \\\n && $x", "which sdlc 2>/dev/null\n$x", "which sdlc 2>/dev/null\nprompt",
+    "sdlc 2>/dev/null status $x", "sdlc status $x", "sdlc status > $x", "sdlc 2>&1 | tee $x",
+    "sdlc 2>/dev/null new $slug", "sdlc validate 2>/dev/null $id", "sdlc 2>/dev/null", "sdlc 2>/dev/null; $x",
+    "sdlc --version 2>/dev/null || echo $x", "sdlc --help 2>&1 | head -$n", "sdlc\nprompt",
+    "sdlc 2>/dev/null \"0056-$x\"", "sdlc 2>/dev/null src/$x", "sdlc 2>/dev/null a=$x", "sdlc 2>/dev/null APPR$x",
+    "echo \"sdlc: $x\"", "echo \"sdlc - $x\"", "echo \"(sdlc) $x\"", "echo \"sdlc | $x\"", "`sdlc status` $x",
+    "for i in 0001; do sdlc status \"$i\"; done", "echo \"$(command -v sdlc) $(sdlc --version)\"",
+    "echo \"$(command -v sdlc) $(sdlc --version 2>/dev/null) $x\"", "echo \"$(sdlc -V) on $(uname)\"",
+    "echo \"found $(which sdlc) $x\"", "echo \"$(which sdlc 2>/dev/null) $x\"", "echo \"$(sdlc --version 2>/dev/null) $x\"",
+    "V=$(sdlc --version 2>/dev/null) D=$(mktemp -d)", "S=$(command -v sdlc) D=$(mktemp -d)", "S=$(which sdlc) $x",
+    "[ -n \"$(command -v sdlc 2>/dev/null)\" ] && echo \"$x\"", "sdlc=bin/x\n$sdlc $a", "${sdlc} $a",
+    "for a in status next; do \"$sdlc\" $a; done",
+    "git log --grep=sdlc $range", "docker run --name=sdlc $image", "S=sdlc; $S status",
+    "cd ~/sdlc && $x",
+    "make prompt", "npm run prompt", "sdlc new close-prompt-alias", "sdlc feedback prompt", "sdlc why G-GATE-07",
+    "sdlc pre-bash < f", "sdlc pre-edit < f", "sdlc session-start < f", "sdlc post-edit < f", "v/bin/sdlc pre-bash < f",
+    "git commit -m 'sdlc prompts'", "git commit -m \"sdlc's prompt hook\"", "git commit -m 'sdlc: prompt alias'",
+    "git commit -m 'sdlc - prompt alias'", "git commit -m 'fix(sdlc): prompt alias'", "git commit -m '[0056] prompt alias'",
+    "git commit -m \"fix(sdlc): $x\"", "git commit -m 'the `sdlc` `repair` step'", "git commit -m '`sdlc`, `$x`'",
+    "git commit -m \"$x prompt\"", "mode=prompt; $cmd $arg", "cat > a.yml <<'E'\nname: sdlc\nprompt: x\nE",
+)  # fmt: skip
+GAPS = (  # "Left open by 0056": they pass; a later change that closes one moves it
+    "x=prompt; $s $x < f", "sdlc pro?pt < f", "sdlc ?rompt < f", "sdlc {prompt,} < f", "$s 2>/dev/null prompt < f",
+    "$s pro\\\nmpt < f", "$sdlc $x 0001 plan", "env --split-string=\"sdlc $x 0001 plan\"", "${s:=sdlc} $x 0001 plan",
+    "y='$(' sdlc 2>'f)' $x 0001 plan", "sdlc 2>\"a b\" $x 0001 plan",
+    "case a in a) $(which sdlc) $x 0001 plan;; esac", "sh ./script-that-runs-an-older-sdlc.sh",
+)  # fmt: skip
+HEADS = ("", "unbind sdlc unbind ", "approve \\\n", "sdlc 2>f ")
+HOSTILE = (  # with 0054's and 0055's, after each head, up to the 65,536-byte cap
+    "sdlc $x ", "sdlc ", "`sdlc` ", "$(sdlc) ", "sdlc <x ", "sdlc 2>f ", "a=b ", "a=b\n", "sdlc a$", "`", "$(", "$(sdlc ",
+    "(", ")", "$( ", "env ", "env\n", "sdlc 2>f)", "$(which sdlc 2>f) ", "<", "sdlc -x ", "{", "sdlc $(", "a", "A=$(b) ",
+    "` ", "sdlc prompt", "xargs sdlc \\\n",
+)  # fmt: skip
+TOKENS = (  # random texts, random.Random(56), 3 to 14 tokens each
+    "sdlc", "sdlc", "sdlc", "unbind", "codex", "approve", "prompt", "$x", "appr$x", "`", "`", "$(", "$(which ", ")",
+    "'", '"', "\\", "\\\n", "\n", " ", " ", " ", " ", "<<<", "<", "2>f ", "2>", ";", "|", "-", "-x", "{a[0]}>", "xargs ",
+    "echo ", "A=", "sudo ",
+)  # fmt: skip
+
+
+class Recogniser(unittest.TestCase):
+    """`_unbinds` alone."""
+
+    answers = t0054.Recogniser.answers
+    test_corpus_untouched = t0054.Recogniser.test_corpus_untouched
+
+    def test_hidden(self):
+        self.answers(human_only.HUMAN_FORM, PROMPT + VARIABLE + MOVED + MENTIONS)
+
+    def test_allowed_and_gaps(self):
+        self.answers("", ALLOWED + GAPS)
+
+    def test_an_unbind_keeps_its_own_answer(self):
+        self.answers("codex", ("sdlc prompt; sdlc unbind codex", "echo `sdlc $x`; sdlc unbind codex"))
+        self.answers("opencode", ("sdlc 2>f $x; sdlc unbind opencode",))
+        self.answers("<harness>", ("sdlc 2>f unbind $x",))
+
+    def test_bounded_at_the_cap(self):
+        """CPU time, not wall time, so load can't fail it."""
+        for head in HEADS:
+            for unit in HOSTILE + t0055.HOSTILE:
+                cmd = (head + unit * t0054.CAP)[: t0054.CAP]
+                plain = t0054.plain_of(cmd)
+                with self.subTest(head=head, unit=unit):
+                    t = time.process_time()
+                    human_only._unbinds(cmd, plain)
+                    self.assertLess(time.process_time() - t, 2)
+
+    def test_only_where_sdlc_shows(self):
+        rnd, seen = random.Random(56), 0
+        for _ in range(20_000):
+            cmd = "".join(rnd.choice(TOKENS) for _ in range(rnd.randint(3, 14)))
+            if human_only._unbinds(cmd, t0054.plain_of(cmd)) == human_only.HUMAN_FORM:
+                seen += 1
+                self.assertIn("sdlc", re.sub(r"\\\n|[\\'\"]", "", cmd), repr(cmd))
+        self.assertGreater(seen, 0)
+
+
+class Decisions(t0054.Placed):
+    """What the gate guard says, in an initialized repo, one without `.aiops/` and no repo (ADR 0004)."""
+
+    def setUp(self):
+        super().setUp()
+        for d in (self.root, self.bare, self.none):  # `v/bin/sdlc` exists, so only 0056 can refuse it; never run
+            (d / "v" / "bin").mkdir(parents=True)
+            (d / "v" / "bin" / "sdlc").write_text("x\n")
+
+    def test_same_message_as_the_plain_command(self):
+        said = {}
+        for place, cwd in self.where():
+            said[place] = plain = self.decide("sdlc close 0001", cwd)
+            self.assertTrue(plain.startswith("BLOCKED [G-GATE-07]"), plain)
+            for cmd in PROMPT + VARIABLE + MOVED + MENTIONS + ("sdlc prompt < f; gh pr review 1 --approve",):
+                with self.subTest(place, cmd=cmd):
+                    self.assertEqual(self.decide(cmd, cwd), plain)
+        for plain in said.values():
+            self.assertIn("`sdlc approve|close|unlock|hook|prompt|legacy-approvals`", plain)
+        self.assertIn("they type `Intent|Spec|Plan Approved NNNN`", said["initialized repo"])
+        for place in ("repo without .aiops", "no repo"):
+            self.assertIn("/zouj-ai-sdlc:setup", said[place])
+
+    def test_a_copy_lifts_nothing(self):
+        """0052's exemption of a copy inside the project (contract 9) never covers these either."""
+        copy, plain = "cp lib/sdlc_engine/a.py lib/sdlc_engine/b.py", self.decide("sdlc close 0001")
+        self.assertNotIn("G-GATE-07", self.decide(copy))
+        for cmd in ("sdlc prompt < f", "sdlc 2>/dev/null $x 0001 plan"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.decide(f"{copy} && {cmd}"), plain)
+
+    def test_as_before(self):
+        for place, cwd in self.where():
+            for cmd in ALREADY:
+                with self.subTest(place, cmd=cmd):
+                    self.assertTrue(self.decide(cmd, cwd).startswith("BLOCKED [G-GATE-07]"))
+            for cmd in ALLOWED + GAPS:
+                with self.subTest(place, cmd=cmd):
+                    self.assertNotIn("G-GATE-07", self.decide(cmd, cwd))
+
+    def test_trailer_procedure(self):
+        """R-5: G-GATE-06 names commands that exist, not a path no message holds."""
+        said = self.decide("git commit -m 'AIOps-Approval: plan 0001 sha256=0'")
+        self.assertTrue(said.startswith("BLOCKED [G-GATE-06]"), said)
+        self.assertIn("`sdlc approve NNNN intent|spec|plan`; `sdlc where` prints the exact command", said)
+
+
+class Routes(t0054.RouteCase):
+    """Through each harness's real hook entry, with no agent marker (AC-1, AC-2)."""
+
+    ASKED = ("sdlc prompt < f", "echo `sdlc prompt < f`", "x=approve; sdlc 2>/dev/null $x 0001 plan")
+
+    def test_three_harnesses(self):
+        before = self.snapshot()
+        for harness in self.HARNESSES:
+            plain = self.bound(harness, "sdlc close 0001")
+            self.assertEqual(plain[0], 2, plain[1])
+            for cmd in self.ASKED:
+                with self.subTest(harness, cmd=cmd):
+                    self.assertEqual(self.bound(harness, cmd), plain)
+            with self.subTest(harness, cmd="an ordinary script"):
+                self.assertEqual(self.bound(harness, "S=$(command -v sdlc)\n$S status"), (0, ""))
+        self.assertEqual(self.snapshot(), before)
+
+    def test_other_directories(self):
+        before = self.snapshot()
+        for harness in self.HARNESSES:
+            for cwd in (self.bare, self.none):
+                plain = self.elsewhere(harness, "sdlc close 0001", cwd)
+                self.assertEqual(plain[0], 2, plain[1])
+                for cmd in self.ASKED:
+                    with self.subTest(harness, cwd=cwd, cmd=cmd):
+                        self.assertEqual(self.elsewhere(harness, cmd, cwd), plain)
+        self.assertEqual(self.snapshot(), before)
+
+
+if __name__ == "__main__":
+    unittest.main()
