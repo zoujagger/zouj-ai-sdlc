@@ -494,6 +494,7 @@ START_WORDS = frozenset("then do else while until if elif coproc ! {".split())  
 # after one of these any later word may start one: `coproc NAME { …` too, but not a keyword (0056 review round 1)
 RUNNERS = (WRAPPER_WORDS - START_WORDS) | TEXT_RUNNERS | {"chroot", "coproc"}
 SETS_RE = re.compile(r"\w+(?:\[|\+?=)")  # `A=`, `A+=`, `A[0]=`: an assignment, a command may follow it
+PART_RE = re.compile(r"\$\(|[][()`]|(?:[^][()`$]|\$(?!\())+")  # a bracket or a backquote, or the text between two
 
 
 def _unbind_name(word):
@@ -517,86 +518,81 @@ def _could_be_sub(word):
     return any(s.startswith(head) for s in HIDDEN_SUBS)
 
 
-def _unbind_scan(text, named):
+def _unbind_scan(text, named, split=False):
     """One forward pass over the words of `text` (0054 contract 1, steps 3 to 5, and review round 1). `named`: the
     command names `sdlc` or a guarded harness somewhere, which an unreadable command word with an unreadable harness
     needs. HUMAN_FORM for one of the five subcommands after `sdlc` itself, when no harness is found (0055), and, on the
-    same line, for `prompt` or a word that could expand to one of the six (0056)."""
+    same line, for `prompt` or a word that could expand to one of the six (0056). `split`: a line end of `text` may be a
+    continuation, so it starts no command; the joined reading shows the real ones."""
     word = ""  # the command word, `unbind` may be next: "sdlc", "dash" after its lone `-`, or "dynamic" (unreadable)
     unbind = ""  # the command word of the `unbind` just read, the harness is next
     human = ""  # `sdlc` and one of the six were read; the scan goes on, as an unbind has its own message
     target = False  # the next word is a redirect's target
-    near = ""  # 0056, `sdlc` on this line: "any" (both readings), "name" (`prompt` only) or ""
+    # 0056, all about the innermost open substitution, subshell or array:
+    # `sdlc` was just read on this line: "any" (both readings), "name" (`prompt` only), "inner" (neither: a substitution
+    # that gives an argument, but one around it can stand where a command starts) or ""
+    near = ""
+    seen = False  # `sdlc` stood before an operator or a line end: `$(which sdlc | head -1)`
     first, runner = True, False  # a command starts at the next word; or at any, after a wrapper or a shell
-    sub = ""  # the substitution being read: "start" where a command starts, else "open"
-    after, closed = (False, False), False  # `first` and `runner` once it ends; it ended with the last word
-    piped = False  # the substitution read at a command's start found `sdlc`, then an operator: `$(which sdlc | head -1)`
-    # assignments and redirects before a command: the bracket level each began at; back there, a command can still start
-    level, tick, held = 0, False, []
+    # each open one: what closes it, whether its words are data (`A=(`, `A[`), whether it is a substitution where a
+    # command starts, and `first`, `runner`, `near` and `seen` as they stand after the word it is in
+    opened = []
     for m in UNBIND_WORD_RE.finditer(text):
         w = m.group()
-        if closed:
-            near = "piped" if piped else near
-            sub, closed, piped, (first, runner) = "", False, False, after
-        while held and level <= held[-1]:
-            held.pop()
-            first = True
+        control = w != "\n" and w[0] in ";&|<>" and not re.match(r"&?[<>]", w)
+        if control or w == "\n":
+            seen = seen or near != ""
+            while opened and opened[-1][1] and (";" in w or opened[-1][0] == "]"):  # an array may span lines, or hold `&`
+                seen = opened.pop()[-1]
+            near, runner = "", False
+            first = not (opened and opened[-1][1] or split and w == "\n")
         if w == "\n":  # after `sdlc` a newline is a space, as in ENGINE_RES; after `$x` it ends the match
             word = "" if word == "dynamic" else word
-            near, first, runner = "", True, False
             continue
         if w[0] in ";&|<>":
             target = "<" in w or ">" in w
-            if not re.match(r"&?[<>]", w):
-                piped = sub == "start" and (piped or word == "sdlc")
-                word = unbind = near = ""
-                first, runner = True, False
+            if control:
+                word = unbind = ""
             elif word == "dynamic":
                 word = ""
             continue
-        fd = text[m.end() : m.end() + 1] in ("<", ">") and (  # after `unbind`, `{a[0]}` stays a name it can't read
-            UNBIND_FD_RE.fullmatch(w) or not unbind and ARRAY_FD_RE.fullmatch(w)
-        )
-        lead = len(w) - len(w.lstrip("$(`"))
-        if first and (target or fd):
-            held.append(level)
-        elif (first or lead) and SETS_RE.match(w, lead):
-            held.append(level + w.count("(", 0, lead) + w.count("`", 0, lead))
-        level += w.count("(") + w.count("[") - w.count(")") - w.count("]")
-        if w.count("`") % 2:
-            level, tick = level + (-1 if tick else 1), not tick
-        opens = max(w.rfind("$("), w.rfind("`", 0, len(w) - 1), 0 if w == "`" and not sub else -1)
-        if opens >= 0:
-            if not sub:
-                after = (first and bool(re.match(r"\w+=", w)), runner)
-            sub = "start" if (w[opens - 1] in "(`" if opens else first or runner) else "open"
-        closes = w[-1] in ")`" and w != "`"
-        closed = bool(sub) and (closes or w == "`" and opens < 0)
         if not target:
-            inner = re.split(r"[(`]", w)[-1]
-            begins = first or inner != w
-            runner = runner or begins and inner.rsplit("/", 1)[-1] in RUNNERS
-            first = begins and (not inner or inner in START_WORDS or bool(SETS_RE.match(inner)))
+            if text[m.end() : m.end() + 1] in ("<", ">") and (
+                UNBIND_FD_RE.fullmatch(w) or not unbind and ARRAY_FD_RE.fullmatch(w)
+            ):  # after `unbind`, `{a[0]}` stays a name the guard can't read
+                continue
+            if near in ("any", "name") and PROMPT_RE.match(w) or near == "any" and _could_be_sub(w):
+                human = HUMAN_FORM
         kind = "sdlc" if UNBIND_SDLC_RE.search(w) else "dynamic" if UNREADABLE_WORD_RE.search(w) else ""
-        found = ""  # what `near` becomes: not after `$sdlc`, `--name=sdlc`, or a substitution that only gives a word
-        if kind == "sdlc":
-            shows = sub == "start" if closes else w[-1] != "}" and not w.endswith("$sdlc") and w[0] != "-"
-            found = "any" if shows else "name"
-        ended = closed and sub == "open"  # `$(sdlc --version) $x`: what follows isn't its subcommand
+        fresh, skip, before, kept = True, target, "", ""  # `kept`: `near` after this word, if the word gives no `sdlc`
+        for part in PART_RE.finditer(w):
+            p, starts = part.group(), False
+            if fresh:  # a word of the innermost one starts here; a redirect's target changes nothing
+                starts = not skip and (first or runner)
+                kept = near if skip or p[0] == "-" and w != "-" else ""
+                if not skip and not (first and SETS_RE.match(w, part.start())):
+                    runner = runner or first and p.rsplit("/", 1)[-1] in RUNNERS
+                    first = first and p in START_WORDS
+                fresh = skip = False
+            if opened and p == opened[-1][0]:
+                _, _, begun, first, runner, kept, was = opened.pop()
+                near, seen = "any" if begun and (near or seen) else kept or ("inner" if near or seen else ""), was
+            elif p in ("$(", "(", "`") or p == "[" and first and before.isidentifier():
+                data = p == "[" or p == "(" and before.endswith("=")
+                closer = {"[": "]", "`": "`"}.get(p, ")")
+                opened.append((closer, data, starts and p != "(", first, runner, kept, seen))
+                near, seen, first, runner, fresh = "", False, not data, False, True
+            else:
+                near = kept
+                if UNBIND_SDLC_RE.search(p):  # not `$sdlc`, `${sdlc}` or `--name=sdlc`
+                    near = "name" if p[-1] == "}" or p.endswith("$sdlc") or p[0] == "-" else "any"
+            before = p
+        if kind == "sdlc" and near in ("", "inner"):
+            near = "name"
         if target:  # skipped, but `<(sdlc …)`, `<($s …)` and `<<<'sdlc …'` also start a command here
-            target = False
-            if not word:
-                word, near = kind, found or near
-            elif ended and (opens < 0 or w.count("(") != w.count(")")):  # not by `>$(f)`, a target of its own
-                near = ""
+            word, target = word or kind, False
             continue
-        if fd:
-            continue
-        if word == "sdlc" and (
-            HUMAN_SUB_RE.match(w) or near and PROMPT_RE.match(w) or near == "any" and _could_be_sub(w)
-        ):
-            human = HUMAN_FORM
-        if near == "piped" and (PROMPT_RE.match(w) or _could_be_sub(w)):
+        if word == "sdlc" and HUMAN_SUB_RE.match(w):
             human = HUMAN_FORM
         if unbind:
             name = _unbind_name(w)
@@ -610,9 +606,7 @@ def _unbind_scan(text, named):
         elif w == "-" and word == "sdlc":  # `sdlc - close the gap` is prose; `sdlc - unbind codex` stays refused
             word = "dash"
         elif kind == "sdlc" or not word or not w.startswith("-"):
-            word, near = kind, found
-        elif ended:
-            near = ""
+            word = kind
     return human
 
 
@@ -628,11 +622,12 @@ def _unbinds(cmd, plain):
     joined = cmd.replace("\\\n", "")
     if joined == cmd and not may(plain):
         return ""
-    texts, human = [plain], ""
+    texts, human, split = [plain], "", ()
     filled = EMPTY_HERE_RE.sub(r"\1_", cmd)
     if filled != cmd:
         texts.append(re.sub(r"[\\'\"]", "", filled))
     if joined != cmd:  # joined too, never instead: `echo a\\⏎sdlc …` joins nothing in the shell
+        split = tuple(texts)
         texts.append(re.sub(r"\\\n|[\\'\"]", "", filled))
         if any(  # `xargs \⏎ sdlc`: ENGINE_RES[6] reads one line of `plain`
             re.search(r"\bsdlc\b", part.partition("xargs")[2]) for part in re.split(r"[;&|\n]", texts[-1])
@@ -645,7 +640,7 @@ def _unbinds(cmd, plain):
     for text in dict.fromkeys(texts):
         named = re.search(r"sdlc|codex|opencode", text)  # before a substitution's own words are dropped
         for reading in dict.fromkeys((text, INNER_SUBST_RE.sub("$", text))):
-            found = _unbind_scan(reading, named) if may(reading) else ""
+            found = _unbind_scan(reading, named, text in split) if may(reading) else ""
             if found and found != HUMAN_FORM:
                 return found
             human = human or found

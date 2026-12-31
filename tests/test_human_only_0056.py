@@ -11,6 +11,7 @@ import io
 import json
 import random
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -58,6 +59,11 @@ VARIABLE = (  # R-3: allowed on main, HUMAN_FORM after
     "$(which sdlc | head -1) $x 0001 plan", "$(which sdlc 2>/dev/null | head -1) 2>f $x 0001 plan",
     "`which sdlc | head -1` $x 0001 plan", "$(which sdlc || true) $x 0001 plan",
     "$(which sdlc) >$(f) $x 0001 plan", "{ $(which sdlc) 2>`f` $x 0001 plan; }",  # a target that is a substitution
+    # review round 2: a lookup inside a lookup, one with a line end, and a substitution that leaves the wrapper in place
+    "$(readlink -f $(which sdlc)) $x 0001 plan", "$(realpath \"$(command -v sdlc)\") $x 0001 plan",
+    "$(echo $(which sdlc)) $x 0001 plan", "$(readlink -f `which sdlc`) $x 0001 plan", "$(which sdlc\n) $x 0001 plan",
+    "$(which sdlc ) $x 0001 plan", "$(readlink $(which sdlc) | head -1) $x 0001 plan",
+    "echo $(pwd)/x; time $(true) $(which sdlc) $x 0001 plan", "A=$(pwd)/x sudo -u $(id) me $(which sdlc) $x 0001 plan",
 )  # fmt: skip
 STARTS = (  # review round 1: what may stand before a command; each is put before `$(which sdlc) $x 0001 plan`
     "if true; then ", "{ ", "! ", "for i in 1; do ", "while true; do ", "if ! ", "time { ", "coproc N { ",  # keywords
@@ -77,7 +83,6 @@ MENTIONS = (  # false positives by the contract: allowed on main, HUMAN_FORM aft
     "sdlc 2>/dev/null \"$@\"", "cat > s.sh <<'E'\nsdlc 2>/dev/null \"$@\"\nE", "which sdlc 2>/dev/null $x",
     "ls sdlc 2>/dev/null $x", "time echo \"$(which sdlc) $x\"", "bash -c 'echo \"$(which sdlc) $x\"'",
     "sudo cp $(which sdlc) $dir", "su -c 'echo \"$(which sdlc) $x\"'",  # review round 1
-    "A=$(pwd)/x echo \"$(date) $(which sdlc) $x\"",
     "git commit -m 'the sdlc prompt hook'", "grep -rn 'sdlc prompt' docs", "git commit -m 'the `sdlc prompt` alias'",
     "git commit -m 'the CLI (sdlc) prompt'", "git log --grep=sdlc prompt", "cat > n.md <<'E'\nrun `sdlc prompt`\nE",
     "git commit -m 'the `sdlc $x` form'", "grep -rn 'sdlc 2>/dev/null $x' docs", "cat > n.md <<'E'\nrun `sdlc $x` here\nE",
@@ -126,6 +131,18 @@ ALLOWED = (  # allowed on main and after
     "$(which sdlc | head -1)\n$x", "2>f echo \"$(which sdlc) $x\"", "A=() echo \"$(which sdlc) $x\"",
     "A=$(pwd)/x echo \"$(which sdlc) $x\"", "echo \"$(pwd)/x $(which sdlc) $x\"", "echo a 2>&1 \"$(which sdlc) $x\"",
     "S=$(which sdlc)\nsudo cp \"$S\" \"$dir\"",  # the way round for `sudo cp $(which sdlc) $dir`
+    # review round 2: nothing read in one command or line changes the next
+    "D=$(mktemp -d)/repo\necho \"$(date) $(which sdlc) $x\"", "A=$(pwd)/x echo \"$(date) $(which sdlc) $x\"",
+    "ROOT=$(git rev-parse --show-toplevel)/x\nmkdir -p \"$ROOT\"\nprintf '%s %s %s\\n' \"$(date)\" \"$(which sdlc)\" \"$x\"",
+    "D=$(pwd)/a\nfor f in *; do cmp \"$(ls $f)\" \"$(which sdlc)\" \"$f\"; done",
+    "ROOT=$(pwd)/x\ncp $(ls a) $(which sdlc) $dir",
+    # an array's elements are data
+    "PATHS=(\"$(command -v sdlc)\" \"$HOME/bin\")", "files=($(which sdlc) $x)", "arr+=(\"$(which sdlc)\" \"$x\")",
+    "local files=($(which sdlc) $x)", "PATHS=(\n  \"$(command -v sdlc)\" \"$x\"\n  \"$(which sdlc)\" \"$x\"\n)",
+    "PAGES=(\"https://x/?a=1&b=2\" \"$(which sdlc)\" \"$x\")", "echo \"$(readlink -f $(which sdlc)) $x\"",
+    # a continuation starts no command
+    "install -m 755 \\\n  \"$(which sdlc)\" \"$dest\"", "cp \\\n  $(command -v sdlc) \\\n  $HOME/bin/",
+    "\"$(dirname \"$(command -v sdlc)\")/python\" $x",
 )  # fmt: skip
 WRAPS = ("if true; then %s; fi", "{ %s; }", "! %s", "for i in 1; do %s; done")  # round every row of ALLOWED
 GAPS = (  # "Left open by 0056": they pass; a later change that closes one moves it
@@ -134,14 +151,19 @@ GAPS = (  # "Left open by 0056": they pass; a later change that closes one moves
     "y='$(' sdlc 2>'f)' $x 0001 plan", "sdlc 2>\"a b\" $x 0001 plan",
     "case a in a) $(which sdlc) $x 0001 plan;; esac", "sh ./script-that-runs-an-older-sdlc.sh",
     "find . -exec $(which sdlc) $x 0001 plan \\;", "python3 $(which sdlc) $x 0001 plan",  # review round 1
-    "A=$(echo ')' a)/x $(which sdlc) $x 0001 plan", "A=$(pwd)/x sudo -u $(id) me $(which sdlc) $x 0001 plan",
+    "A=$(echo ')' a)/x $(which sdlc) $x 0001 plan",
+    "A=\"a b\" $(which sdlc) $x 0001 plan", "A=a\\ b $(which sdlc) $x 0001 plan",  # review round 2
+    "<<<\"a b\" $(which sdlc) $x 0001 plan", "2>\"a b\" $(which sdlc) $x 0001 plan", "$'sdlc' $x 0001 plan",
+    "echo a\\\\\n$(which sdlc) $x 0001 plan", "$\"sdlc\" $x 0001 plan", "$(which sdlc)$y $x 0001 plan",
 )  # fmt: skip
-BY_HAND = "sh .codex/sdlc-hook.sh user-prompt-submit < payload.json"  # review round 1: open too, for the next intent
+# review round 1: open too, for the next intent; `%s` is the engine the launcher asks for, from .codex/hooks.json
+BY_HAND = "sh .codex/sdlc-hook.sh user-prompt-submit %s < payload.json"
 HEADS = ("", "unbind sdlc unbind ", "approve \\\n", "sdlc 2>f ")
 HOSTILE = (  # with 0054's and 0055's, after each head, up to the 65,536-byte cap
     "sdlc $x ", "sdlc ", "`sdlc` ", "$(sdlc) ", "sdlc <x ", "sdlc 2>f ", "a=b ", "a=b\n", "sdlc a$", "`", "$(", "$(sdlc ",
     "(", ")", "$( ", "env ", "env\n", "sdlc 2>f)", "$(which sdlc 2>f) ", "<", "sdlc -x ", "{", "sdlc $(", "a", "A=$(b) ",
     "` ", "sdlc prompt", "xargs sdlc \\\n", "A=( ", "A[", "A=$(b)/x ", "A=(", "2>f ", "$(which sdlc | head -1) ", "$(sdlc|",
+    "$(a ", "$(which sdlc) ", "A[ ", "`a (", ") $(", "A=(\n",
 )  # fmt: skip
 TOKENS = (  # random texts, random.Random(56), 3 to 14 tokens each
     "sdlc", "sdlc", "sdlc", "unbind", "codex", "approve", "prompt", "$x", "appr$x", "`", "`", "$(", "$(which ", ")",
@@ -262,12 +284,21 @@ class Routes(t0054.RouteCase):
 
     def test_codex_launcher_by_hand_stays_open(self):
         """Review round 1, "Left open by 0056": no guard refuses the agent's own run of the Codex launcher's prompt
-        event. Only judged here, never run. The change that closes it turns this test round."""
-        self.assertTrue((self.root / ".codex" / "sdlc-hook.sh").is_file())
+        event, with the arguments it asks for. Only judged here, never run. The change that closes it turns this test
+        round."""
+        hooks = json.loads((self.root / ".codex" / "hooks.json").read_text())["hooks"]
+        said = hooks["UserPromptSubmit"][0]["hooks"][0]["command"]
+        engine = re.search(r"sdlc-hook\.sh\" user-prompt-submit (--engine .*) \|\| exit 2$", said).group(1)
+        launcher = (self.root / ".codex" / "sdlc-hook.sh").read_text()
+        flag, *values = shlex.split(engine)
+        self.assertEqual((flag, len(values)), ("--engine", 3))
+        for name, value in zip(("engine_py", "engine_lib", "engine_version"), values):  # else it does nothing
+            self.assertIn(f"\n{name}={shlex.quote(value)}\n".replace("'", ""), launcher.replace("'", ""))
+        by_hand = BY_HAND % engine
         (self.root / "payload.json").write_text("{}\n")
         for harness in self.HARNESSES:
             with self.subTest(harness):
-                self.assertEqual(self.bound(harness, BY_HAND), (0, ""))
+                self.assertEqual(self.bound(harness, by_hand), (0, ""))
 
     def test_other_directories(self):
         before = self.snapshot()
@@ -374,6 +405,7 @@ class RuleText(t0054.Placed):
         for piece in ("(0056)", "`sdlc prompt`", "`sdlc 2>/dev/null $x`", "`$(which sdlc) $x`",  # what is refused
                       "the sdlc prompt hook", "`sdlc 2>/dev/null \"$@\"`", "`which sdlc 2>/dev/null $x`",
                       "`time echo \"$(which sdlc) $x\"`", "`sudo cp $(which sdlc) $dir`",  # the mentions
+                      "`exec \"$(command -v sdlc)\" \"$@\"`",  # review round 2: a script's line, in a heredoc
                       "`S=$(which sdlc)`", "`sudo cp \"$S\" \"$dir\"`",  # the way round for that one
                       "`sdlc: prompt alias`", "`sdlc 2>/dev/null status $x`"):  # how to reword one
             with self.subTest(piece=piece):

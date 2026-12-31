@@ -103,6 +103,7 @@
   "MAYBE_SUB_RE",
   "NEW_BRANCH_OPTS",
   "PARALLEL_VALUE_OPTS",
+  "PART_RE",
   "PATCH_BYTES",
   "PATCH_LIMIT",
   "PATCH_PATH_LIMIT",
@@ -3669,11 +3670,12 @@
    "names": [
     "_unbind_scan"
    ],
-   "sha256": "f99f12b307d0b9127a3c7ed2e45dac2e8e4cf37846ec1f86d0ce15149c784753",
+   "sha256": "0f60aecb5334c2ad94d4ce5eeda8e4cf968dd021d92cffe6d9ab00ebddf15810",
    "uses": [
     "ARRAY_FD_RE",
     "HUMAN_FORM",
     "HUMAN_SUB_RE",
+    "PART_RE",
     "PROMPT_RE",
     "RUNNERS",
     "SETS_RE",
@@ -3691,7 +3693,7 @@
    "names": [
     "_unbinds"
    ],
-   "sha256": "664747297aab4c69cdef09a0b3f7ac270255f9988c4b8dbd7d2a3880008d7c9b",
+   "sha256": "52f797b96ccc318976b3b863573e24e20522ab79638dd45c41e622bb23e09ecb",
    "uses": [
     "EMPTY_HERE_RE",
     "EMPTY_WORD_RE",
@@ -3834,6 +3836,15 @@
     "SETS_RE"
    ],
    "sha256": "1146104bd2d20843c73ea25d24086d8614e59cb76624011c965b024c6462a610",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "PART_RE"
+   ],
+   "sha256": "9c32ffc1845bc9b956d36f44554eb137fb71e8e62c4f1e6b5c472e20c678eed1",
    "uses": [
     "re"
    ]

@@ -335,5 +335,6 @@
  "RUNNERS": "human_only",
  "START_WORDS": "human_only",
  "_could_be_sub": "human_only",
- "SETS_RE": "human_only"
+ "SETS_RE": "human_only",
+ "PART_RE": "human_only"
 }

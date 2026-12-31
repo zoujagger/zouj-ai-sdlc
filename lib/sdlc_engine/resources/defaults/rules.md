@@ -62,7 +62,8 @@ and before it does what `sdlc hook prompt` does, so a made-up approval phrase co
 a variable after a hidden `sdlc` is refused when it could become one of these subcommands, as in `sdlc 2>/dev/null $x` or
 `$(which sdlc) $x`; after a plain `sdlc` it already was. Harmless text is refused with them:
 `sdlc prompt` in a search, a commit message or a heredoc, as in `git commit -m 'the sdlc prompt hook'`; `(sdlc) prompt`;
-`sdlc $x` in backquotes; a wrapper's `sdlc 2>/dev/null "$@"`, also in a heredoc that writes the script;
+`sdlc $x` in backquotes; a wrapper's `sdlc 2>/dev/null "$@"` or `exec "$(command -v sdlc)" "$@"`, also in a heredoc that
+writes the script;
 `which sdlc 2>/dev/null $x` on one line; and a command after a wrapper (`time`, `sudo`, `su`) or a shell, as in
 `time echo "$(which sdlc) $x"` or `sudo cp $(which sdlc) $dir`.
 A check of the text can't be complete (`sdlc ?pprove`, with a glob, isn't read, for example): a form that passes is still

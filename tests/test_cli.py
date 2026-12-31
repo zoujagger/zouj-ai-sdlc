@@ -1649,12 +1649,14 @@ class Docs(unittest.TestCase):
 
     def test_command_count_in_docs(self):
         """0041 R-9 (AC-3): README's Standalone CLI section, docs/adoption.md and, since 0056, the quick reference
-        state the CLI's own public command count, read from cli.USAGE (23). The quick reference names each one, with the retired `legacy-approvals` in place of `hook`,
-        which it calls internal."""
+        state the CLI's own public command count, read from cli.USAGE (23). The quick reference names each one, and the
+        retired `legacy-approvals` apart from them."""
         n = len(self.public_commands())
-        listed = self.text("COMMANDS-QUICK-REF.md").split("\n## Engine commands (terminal)\n", 1)[1].split("\n\n", 1)[0]
-        named = self.public_commands() - {"hook"} | {"legacy-approvals"}
-        self.assertEqual(set(re.findall(r"`sdlc ([a-z-]+)`", listed)), named)
+        quick = self.text("COMMANDS-QUICK-REF.md").split("\n## Engine commands (terminal)\n", 1)[1]
+        listed, rest = quick.split("\n\n", 1)
+        self.assertEqual(set(re.findall(r"`sdlc ([a-z-]+)`", listed)), self.public_commands())
+        self.assertRegex(" ".join(rest.split()), r"^The retired `sdlc legacy-approvals` ")
+        self.assertNotRegex(" ".join(listed.split()), r"public CLI has \d+ public")
         section = self.text("README.md").split("\n### Standalone CLI\n", 1)[1].split("\n### ", 1)[0]
         for name, text in (("README.md Standalone CLI", section), ("docs/adoption.md", self.text("docs/adoption.md")),
                            ("COMMANDS-QUICK-REF.md", listed)):  # fmt: skip

@@ -581,15 +581,21 @@ class Docs0056(unittest.TestCase):
 
     def test_left_open_by_0056(self):
         row, entry = self.row("Left open by 0056 |"), self.entry("0056")
-        by_hand = t0056.BY_HAND.replace(" <", " … <")  # review round 1: the launcher's prompt event, run by the agent
+        by_hand = t0056.BY_HAND % "…"  # review round 1: the launcher's prompt event, run by the agent
         self.holds(row, "`.codex/sdlc-hook.sh`")
         self.holds(self.row("A phrase typed into a Codex session"), by_hand, "0056")
+        changelog = self.text("CHANGELOG.md").split("- **0056", 1)[1].split("- **0055", 1)[0]
+        for text in (row, entry, self.row("A phrase typed into a Codex session"), changelog):  # one certainty everywhere
+            self.holds(text, "by the code", "wasn't run", "recorded engine", "outside the project")
         self.holds(entry, by_hand, "whatever harness", "To be closed by the next intent, before the next release",
                    "`sudo cp $(which sdlc) $dir`")  # fmt: skip
-        prose = {"sdlc pro?pt < f",  # as inline code, Docs.test_documented_commands_exist reads an unknown command
-                 "sh ./script-that-runs-an-older-sdlc.sh"}  # fmt: skip
-        self.assertLessEqual(prose, set(t0056.GAPS))
-        self.holds(entry, *(f"`{gap}`".replace("\\\n", "\\⏎") for gap in t0056.GAPS if gap not in prose))
+        classes = (  # one example of each class; test_human_only_0056.GAPS has the others
+            "sdlc ?rompt < f", "x=prompt; $s $x < f", "$sdlc $x 0001 plan", "env --split-string=\"sdlc $x 0001 plan\"",
+            "A=\"a b\" $(which sdlc) $x 0001 plan", "$'sdlc' $x 0001 plan", "$(which sdlc)$y $x 0001 plan",
+            "find . -exec $(which sdlc) $x 0001 plan \\;", "echo a\\\\\n$(which sdlc) $x 0001 plan",
+        )  # fmt: skip
+        self.assertLessEqual(set(classes), set(t0056.GAPS))
+        self.holds(entry, *(f"`{gap}`".replace("\n", "⏎") for gap in classes))
         self.holds(
             entry, "an older `sdlc`", "checks no marker", "A script", "interpreter", "Under `team`",  # flag 1
             "`sdlc 2>/dev/null \"$@\"`", "`sdlc why G-GATE-07`",  # flag 2

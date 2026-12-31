@@ -49,14 +49,15 @@ Playbook, and only a human opens a gate (✋). The engine itself is `sdlc` (see 
 | `/zouj-ai-sdlc:adr "<decision>"` | An Architecture Decision Record in `docs/adr/` |
 
 ## Engine commands (terminal)
-The stable public CLI has 23 public commands: `sdlc status`, `sdlc next`, `sdlc new`, `sdlc draft`, `sdlc use`,
-`sdlc validate`, `sdlc approve`, `sdlc close`, `sdlc lock`, `sdlc unlock`, `sdlc legacy-approvals`, `sdlc init`,
-`sdlc doctor`, `sdlc setup`, `sdlc feedback`, `sdlc why`, `sdlc where`, `sdlc list-installed`, `sdlc repair`,
-`sdlc upgrade`, `sdlc uninstall`, `sdlc bind`, and `sdlc unbind`. Their flags and exit codes remain stable.
+The stable CLI has 23 public commands: `sdlc status`, `sdlc next`, `sdlc new`, `sdlc draft`, `sdlc use`,
+`sdlc validate`, `sdlc approve`, `sdlc close`, `sdlc lock`, `sdlc unlock`, `sdlc init`, `sdlc doctor`,
+`sdlc setup`, `sdlc feedback`, `sdlc why`, `sdlc where`, `sdlc list-installed`, `sdlc repair`, `sdlc upgrade`,
+`sdlc uninstall`, `sdlc bind`, `sdlc unbind`, and `sdlc hook`. Their flags and exit codes remain stable.
 
-Claude's internal state hooks use `sdlc hook <event>` (`pre-edit`, `pre-bash`, `prompt`, `session-start`,
-`post-edit`). This is internal hook dispatch, not additional public CLI commands. The deprecated direct
-aliases without `hook` are gone: each is now an unknown command.
+The retired `sdlc legacy-approvals` only prints a notice, until 0.8.0.
+
+`sdlc hook <event>` (`pre-edit`, `pre-bash`, `prompt`, `session-start`, `post-edit`) is internal: the harnesses' hooks
+call it, you don't. The deprecated direct aliases without `hook` are gone: each is now an unknown command.
 
 | Command | What it does |
 |---|---|

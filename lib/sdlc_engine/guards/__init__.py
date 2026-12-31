@@ -375,6 +375,7 @@ from .human_only import (
     START_WORDS,
     RUNNERS,
     SETS_RE,
+    PART_RE,
     _could_be_sub,
     _unbind_name,
     _unbind_scan,
