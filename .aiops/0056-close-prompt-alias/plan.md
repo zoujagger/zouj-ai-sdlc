@@ -420,7 +420,7 @@ TOKENS = (  # random texts, random.Random(56), 3 to 14 tokens each
     `test_shell_hooks.py`
   - Covers: AC-1
 
-- [ ] **S3**: Print one command that runs from every layout and names no file beside the engine
+- [x] **S3**: Print one command that runs from every layout and names no file beside the engine
   - Files: `lib/sdlc_engine/engine_record.py` (modify: `in_own_site`), `lib/sdlc_engine/lifecycle.py` (modify: the sketch;
     `import shlex` goes, `PLUGIN_ROOT` stays), `lib/sdlc_engine/approvals.py` (modify: `approve_command`, `import shlex` and
     the `PLUGIN_ROOT` import go), `lib/sdlc_engine/cli.py`, `cli_hooks.py` and `setup.py` (modify: the callers below),
@@ -572,3 +572,4 @@ No migration, stored data or setting is involved.
 | 2026-12-31 | S1 | None in the logic: the sketch's functions and constants as written, and no expectation was edited. Red as predicted: 98, 301 and 27 failures. The one-off comparison with `main`'s `_unbinds`: 2,400,000 texts, 11,350 refused by the old code, 0 answers changed. Where the old answer was empty, 25,104 are now `HUMAN_FORM`, all naming `sdlc`. None of `main`'s 1,603 commit messages is newly refused. | The result S1 asks for. Seeds 5600 to 5623, 100,000 texts each. | S1's commit |
 | 2026-12-31 | S1 | Three texts differ from the sketch: the docstrings of `_unbinds` (words and line breaks) and `_human_only` ("0055 and 0056: … the six"), and where the reason of `G-GATE-07` is split between two source lines; the message itself is the plan's. | Lines within 120 characters, and a docstring that would have been out of date. The fixture hashes are of this text. | S1's commit |
 | 2026-12-31 | S2 | None in the code. `Aliases` was red as predicted: 15 failures. In `test_cli.py`, two tests that the step doesn't list were red too, `CliSurface::test_help_lists_the_version_flag` and `Docs::test_command_count_in_docs`; their text didn't change. | Both count the commands through `Docs::public_commands`, which no longer skips the alias line, so they saw 24 commands until that line went. | S2's commit |
+| 2026-12-31 | S3 | None in the logic. `Command` was red as predicted (11), and so was each updated test (14 more). Three small differences: the docstring of `human_command` breaks its lines elsewhere; `test_user_site` loses its own `import shlex`; `test_neutral_recipe` checks the line with its indent, through a `prefix` variable. | Lines within 120 characters; the file now imports `shlex` at the top. | S3's commit |

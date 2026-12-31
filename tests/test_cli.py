@@ -1047,7 +1047,7 @@ class SetupCommand(RepoCase):
         head = git(self.root, "rev-parse", "HEAD")
         ctx = self.context("/zouj-ai-sdlc:setup solo")  # a downgrade: a terminal run only
         self.assertIn("profile NOT set", ctx)
-        self.assertIn("bin/sdlc setup --profile solo", ctx)
+        self.assertIn(f"`{terminal_command()} setup --profile solo`", ctx)
         self.assertEqual((self.profile(), git(self.root, "rev-parse", "HEAD")), ("team", head))
 
     def test_approval_phrases_unchanged(self):
@@ -1060,7 +1060,7 @@ class SetupCommand(RepoCase):
     def test_agent_setup_and_writes_still_cannot_change_config(self):
         r = self.run_sdlc("setup", "--profile", "solo", "--yes", env={"CLAUDECODE": "1"})
         self.assertEqual((self.root / CONFIG).read_bytes(), self.before, r.stdout + r.stderr)
-        self.assertIn("sdlc setup --profile solo", r.stdout)
+        self.assertIn(f"{terminal_command()} setup --profile solo\n", r.stdout)
         self.assertNotIn("Setup Profile", r.stdout)
         self.assertIn('(profile solo)" --', r.stdout)  # the scaffold commit names the chosen profile, not the default
         edit = self.hook("pre-edit", self.hook_input("Write", file_path=str(self.root / CONFIG), content="{}"))
@@ -1093,9 +1093,9 @@ class SetupCommand(RepoCase):
 def terminal_command():
     import shlex
     from helpers import ROOT
-    from sdlc_engine import approvals
+    from sdlc_engine import approvals, engine_record
 
-    return f"{approvals.PYTHON} -I {shlex.quote(str(ROOT / 'bin' / 'sdlc'))}"
+    return f"{approvals.PYTHON} -I -c '{engine_record.USER_SITE_ENTRY}' {shlex.quote(str(ROOT / 'lib'))}"
 
 
 class Where(RepoCase):

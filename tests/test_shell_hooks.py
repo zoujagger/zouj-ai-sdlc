@@ -421,7 +421,7 @@ class ShellHooks(RepoCase):
         import sys
 
         sys.path.insert(0, str(ROOT / "lib"))
-        from sdlc_engine import approvals as ap
+        from sdlc_engine import lifecycle
 
         texts = {}  # 0029: SIGNING_HELP and KEY_HELP are gone with signing
         for rel in (
@@ -439,10 +439,8 @@ class ShellHooks(RepoCase):
             self.assertIsNone(re.search(r"git config (gpg\.|user\.signingkey)", text), name)  # repo-local is refused
             self.assertNotIn("`bin/sdlc approve", text, name)  # consumer repos have no bin/sdlc
             self.assertNotIn("id_ed25519", text, name)  # a dedicated key, not the SSH login identity
-        cmd = ap.approve_command("0001", "plan")
-        self.assertTrue(
-            cmd.startswith("/") and " -I " in cmd and cmd.endswith(f"{ROOT}/bin/sdlc approve 0001 plan"), cmd
-        )
+        cmd = lifecycle.human_command("approve", "0001", "plan")  # what `sdlc where` prints, completed (0056)
+        self.assertTrue(cmd.startswith("/") and " -I " in cmd and cmd.endswith(f"{ROOT}/lib approve 0001 plan"), cmd)
         for rel in (
             "README.md",
             "skills/intent/SKILL.md",
