@@ -3,6 +3,7 @@
 `Recogniser` pins `human_only._unbinds` alone (spec contract 1). `Decisions` pins what the gate guard says (contract 2),
 in an initialized repo, one without `.aiops/` and no repo; `Routes` the same through each harness's real hook entry.
 `Aliases` pins the CLI without its five hook aliases (contract 3), and that 0.7.x's hook files still work.
+`RuleText` pins what `sdlc why` says.
 """
 
 import contextlib
@@ -310,6 +311,25 @@ class Aliases(RepoCase):
         r = subprocess.run(["sh", str(launcher), "user-prompt-submit"], input=payload, cwd=self.root, env=env,
                            capture_output=True, text=True, timeout=60)  # fmt: skip
         self.assertApproved(r)
+
+
+class RuleText(t0054.Placed):
+    """S4: what `sdlc why G-GATE-07` prints about 0056's readings (AC-5)."""
+
+    def test_why(self):
+        r = subprocess.run([sys.executable, "-I", t0055.SDLC, "why", "G-GATE-07"], cwd=self.none, env=self.env,
+                           text=True, capture_output=True, timeout=60)  # fmt: skip
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("hook, prompt, legacy-approvals", r.stdout)  # the title
+        text = " ".join(r.stdout.split())
+        for piece in ("(0056)", "`sdlc prompt`", "`sdlc 2>/dev/null $x`", "`$(which sdlc) $x`",  # what is refused
+                      "the sdlc prompt hook", "`sdlc 2>/dev/null \"$@\"`", "`which sdlc 2>/dev/null $x`",
+                      "`time echo \"$(which sdlc) $x\"`",  # the mentions
+                      "`sdlc: prompt alias`", "`sdlc 2>/dev/null status $x`"):  # how to reword one
+            with self.subTest(piece=piece):
+                self.assertIn(piece, text)
+        self.assertIn("Edit/Write tool", text.split("instead:", 1)[1])
+        self.assertNotIn("a variable after a hidden `sdlc` isn't read", text)
 
 
 if __name__ == "__main__":

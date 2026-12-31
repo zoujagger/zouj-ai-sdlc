@@ -266,7 +266,7 @@ follow-ups and their order are in the [roadmap](roadmap.md).
 | State & CLI | `artifacts.py` | Front matter, sections, checkboxes, approval hash |
 | State & CLI | `machine.py` | Project root, config, active intent, `gate()`, `evaluate() → Status`, `lock()`; `globs()`, which fails closed (`ListUnusable`, G-FAIL-06) on a missing, linked or non-regular shipped list (0052) |
 | State & CLI | `engine_roots.py` | The roots every guarded call protects (0052): `roots(home)` gives the engine's import directory, the interpreter's prefixes (a too-wide one narrowed to its `sysconfig` paths) and the engines in `~/.config/zouj-ai-sdlc/engines`, each with the virtualenv or conda environment it is installed in (0053), read by `read_record` (ADR 0011; `EngineRecordUnusable` when it can't be read). `location_error` finds an engine or interpreter inside the session's project (G-FAIL-07, 0053). Outside `core/`: the adapters and the gate guard call it once per call, and `core/` only judges what it returns |
-| State & CLI | `engine_record.py` | The record's writer (0053): where an engine may be bound from, which directories need no question (uv, pyenv, pipx, Homebrew, the system's), the typed `record`, adding, pruning and repairing the record under a lock, and the exact command the human runs. Loaded by `bind`, `unbind`, `repair`, `upgrade` and `doctor`, and by a hook only to word a refusal (0054) |
+| State & CLI | `engine_record.py` | The record's writer (0053): where an engine may be bound from, which directories need no question (uv, pyenv, pipx, Homebrew, the system's), the typed `record`, adding, pruning and repairing the record under a lock, and the exact command the human runs. Loaded by `bind`, `unbind`, `repair`, `upgrade` and `doctor`, and by a hook only to word a refusal (0054). Since 0056 `where`, `status` and `setup` load it too, and so do the session-start hook while no profile is chosen and the prompt hook on the typed setup command |
 | State & CLI | `fallback.py` | The once-per-session warning of a hook that ran the first `python3` on `PATH` (0053); imported only then |
 | State & CLI | `schema.py` | `validate()` against `resources/schemas/*.json` + cross-artifact checks |
 | State & CLI | `approvals.py` | `approve()`, `close()`, `audit()` (CI) |
@@ -398,8 +398,9 @@ follow-ups and their order are in the [roadmap](roadmap.md).
   [ADR 0004](adr/0004-human-only-checks-run-in-every-repo.md)): G-GATE-06 (an approval trailer in the command),
   G-ENV-02 (changing `CLAUDECODE` / `CLAUDE_CODE_CHILD_SESSION`, `env -i`), G-ENV-06 (setting or clearing
   `ZOUJ_SDLC_LIB` / `ZOUJ_SDLC_DEV`, which choose the engine that judges the agent, 0053) and G-GATE-07
-  (`sdlc approve|close|unlock|hook|legacy-approvals`, since 0055 also hidden in backquotes, a here-string, a variable,
-  behind a redirect or by a line continuation; a real `uninstall`, since 0054 `sdlc unbind codex` and
+  (`sdlc approve|close|unlock|hook|legacy-approvals` and since 0056 the former alias `prompt`, since 0055 also hidden in
+  backquotes, a here-string, a variable, behind a redirect or by a line continuation, where since 0056 a variable as the
+  subcommand is refused too; a real `uninstall`, since 0054 `sdlc unbind codex` and
   `sdlc unbind opencode`, and the hook-feeding forms: the plugin's own `hooks/engine.sh`; a project's script of
   that name runs when its path, after every `cd`/`pushd`, resolves to an existing file other than the plugin's;
   an unreadable path is refused), and since 0029 G-GATE-08 (the agent
@@ -453,7 +454,7 @@ bypasses; the CI audit, which reads the profile, roles and config from the base 
 | Threat | Mitigation | Residual |
 |---|---|---|
 | The agent edits `status:`/`approved-*`/`id` | the pre-edit guard compares old and new front matter | a case variant of an artifact or intent folder (`.aiops/0001-x/PLAN.md`, `.aiops/0001-X/plan.md`), the same file on APFS or NTFS, is refused with G-ART-01 since 0026; on NTFS only, the Windows names round 2 left open still reach an artifact (trailing dots and spaces, `plan.md.`; 8.3 short names, `AIOPS~1`; NTFS streams, `plan.md::$DATA`; [Known gaps](#known-gaps-intent-0006)) |
-| The agent runs a human-only engine command (`approve`, `close`, `unlock`, `hook`, `legacy-approvals`, and since 0054 `unbind codex` and `unbind opencode`) | the pre-bash guard matches the command *after unquoting* (`sdl\c`, `"sdlc"`), dynamic command words (`$x approve`, `$(which sdlc) hook`), since 0055 their hidden forms after `sdlc` itself (in backquotes, a here-string or a variable, behind a redirect, or split by a line continuation), engine imports, and any change to `CLAUDECODE` / `CLAUDE_CODE_CHILD_SESSION` or `env -i`. These text checks (G-GATE-06, G-ENV-02, G-GATE-07, and since 0053 G-ENV-06) run in every repo, `.aiops/` or not, so a session started in an unrelated repo can't `cd` into an initialized one and close or approve there (0026, ADR 0004). The CLI also refuses under those markers. Copies of the engine (`cp`, `mv`, `install`, `rsync`, `ln`, `scp`, `cat`/`tee` naming `sdlc_engine` or `bin/sdlc`) are refused too, except, since 0052, a copy, move or `tee` whose every engine path, operand and redirect target lies inside the session's project, read from the cwd with no `cd` and no shell fed (`_copy_in_project`, contract 9): it is Write-equivalent there, and the lock and the G-TOOL checks still judge it | interpreter calls (`python -c`) aren't parsed; an in-project copy of `bin/sdlc` under another name ("Left open by 0052"); a script the agent writes, and hidden forms the text doesn't show ("Left open by 0055"): nothing backs the check up under Codex, which sets no marker; the deprecated alias `prompt`, which nothing stops under any harness. **Under `team`, the review CI requires keeps them from opening a gate** |
+| The agent runs a human-only engine command (`approve`, `close`, `unlock`, `hook`, `legacy-approvals`, since 0054 `unbind codex` and `unbind opencode`, and since 0056 the former alias `prompt`) | the pre-bash guard matches the command *after unquoting* (`sdl\c`, `"sdlc"`), dynamic command words (`$x approve`, `$(which sdlc) hook`), since 0055 their hidden forms after `sdlc` itself (in backquotes, a here-string or a variable, behind a redirect, or split by a line continuation) and since 0056 a variable or a substitution as the subcommand there, engine imports, and any change to `CLAUDECODE` / `CLAUDE_CODE_CHILD_SESSION` or `env -i`. These text checks (G-GATE-06, G-ENV-02, G-GATE-07, and since 0053 G-ENV-06) run in every repo, `.aiops/` or not, so a session started in an unrelated repo can't `cd` into an initialized one and close or approve there (0026, ADR 0004). The CLI also refuses under those markers. Copies of the engine (`cp`, `mv`, `install`, `rsync`, `ln`, `scp`, `cat`/`tee` naming `sdlc_engine` or `bin/sdlc`) are refused too, except, since 0052, a copy, move or `tee` whose every engine path, operand and redirect target lies inside the session's project, read from the cwd with no `cd` and no shell fed (`_copy_in_project`, contract 9): it is Write-equivalent there, and the lock and the G-TOOL checks still judge it | interpreter calls (`python -c`) aren't parsed; an in-project copy of `bin/sdlc` under another name ("Left open by 0052"); a script the agent writes, and hidden forms the text doesn't show ("Left open by 0055", "Left open by 0056"): nothing backs the check up under Codex, which sets no marker. Closed by 0056: the alias `prompt` of `sdlc hook prompt`, and a variable after a hidden `sdlc`; an older `sdlc` run by such a route still has the alias, and nothing stops it there under any harness. **Under `team`, the review CI requires keeps them from opening a gate** |
 | The agent writes code in states 1-3 via the shell | static write detection: redirects (heredoc-aware; on `cd`, `pushd`, `popd` and nested-command segments too, 0026 S37), `sed -i`/`awk -i inplace`, `tee`, `cp/mv -t`, `rm`, `find -delete/-exec`, installs, formatters, `git add/commit <pathspec>/apply/stash/checkout`, `git -C`, with `cd` tracking and recursion into `bash -c`/`eval` | interpreter writes aren't parsed |
 | A forged approval | CI accepts an open gate only if its approval commit is single-file, carries the matching `sha256=` and the `AIOps-Approval:` trailer, and isn't co-authored by Claude. Under `team` (the **target branch's** profile, `--base`), each approval commit the pull request brings in also needs an `APPROVED` review by a GitHub login in the gate's role, `team.roles` read from the target branch, at a head that contains it; a bot never counts, and any failure to read GitHub fails the audit (0029, [ADR 0006](adr/0006-two-profiles-and-forge-attested-approvals.md)). G-GATE-08 refuses the agent's own `gh pr review --approve`, `gh api` review writes and review mutations, in every repo | under `solo` the commit's structure is the whole proof: an agent that writes a well-formed approval commit by a route the guards miss opens a gate (the `python -c` class). Under `team`, the agent with a token that can review, through a client G-GATE-08 doesn't parse (`curl`, an interpreter); keep such a token out of its session, and require a Code Owner's review. The role list is as strong as CODEOWNERS on `.aiops/config*` |
 | A GitLab approval forged or misread (0030) | `GitLabForge` reads `approved_by` (every tier) and decides with `team.roles` from the target branch; each approval's head is the merge request's latest version created strictly before `approved_at`, and versions whose times aren't strictly increasing fail the audit; the author's approval (`AUTHOR`) and access-token bots' (`BOT`) never count, whatever the project's settings; `GITLAB_TOKEN` (`read_api`, never `CI_JOB_TOKEN`) only in an unredirected header to the https `CI_API_V4_URL`, no redirect followed, 10 s / 60 s / 100 pages; G-GATE-08 refuses the agent's `glab` approvals ([ADR 0007](adr/0007-gitlab-approvals.md)) | the token can't be a protected variable, so any merge request pipeline, the agent's included, can read it and a changed `.gitlab-ci.yml` can print it: `read_api` only, so it reads but can't approve. The merge request's own pipeline runs the audit: "Pipelines must succeed" reads the latest pipeline, so the job is in every pipeline but a tag's and fails where it can't audit; CODEOWNERS on `/.gitlab/` and `.gitlab-ci.yml`, and on Premium/Ultimate a pipeline execution policy. `.gitlab-ci.yml` and pipeline variables outrank GitLab's own, so `CI_API_V4_URL` can be replaced: pipeline variables "No one allowed", and the policy job sets the variables the audit reads. A fork's pipeline runs the fork's configuration: the engine refuses a pipeline of another project than the merge request's, but a fork can drop the job, so fork pipelines run in the parent project. The head is derived from GitLab's version times, whose meaning the API reference states inconsistently: an unexpected order fails closed |
@@ -538,7 +539,8 @@ below hold every form, example and residual.
 | Left open by 0052 | engine roots, engines record, G-GATE-07 | Project-code venvs, interpreter writes to the record, fixed record path, narrowed prefixes, the narrowing's lexical paths, two kept false positives |
 | Left open by 0053 | launchers, `bind`/`repair`, engines record | A terminal the agent answers under Codex, package managers, clones before `sdlc repair`, `make dev`, the `/tmp` marker, G-ENV-06's false positives |
 | Left open by 0054 | G-GATE-07, `unbind` | A script or a hidden form that runs `unbind`, which nothing stops under Codex; refused mentions; `unbind claude` until F5 |
-| Left open by 0055 | G-GATE-07, printed commands | The deprecated alias `prompt` of `sdlc hook prompt`, which isn't refused (to be closed before the next release); a script, or a hidden form the text check doesn't read, that runs `approve`, which nothing stops under Codex; hidden forms of `uninstall`; refused mentions; three places that still print a `bin/sdlc` the agent may have written |
+| Left open by 0055 | G-GATE-07, printed commands | A script, or a hidden form the text check doesn't read, that runs `approve`, which nothing stops under Codex; hidden forms of `uninstall`; refused mentions. Closed by 0056: the alias `prompt`, a variable after a hidden `sdlc`, and three printed paths to `bin/sdlc` |
+| Left open by 0056 | G-GATE-07, printed commands | An older `sdlc`, whose alias `prompt` checks no marker, run by a script or a form the text check doesn't read; more refused mentions, and wrappers such as `sdlc 2>/dev/null "$@"`; the printed line without a system Python 3.9, or for an engine inside the project |
 
 <details>
 <summary>Detailed gap notes (by intent)</summary>
@@ -1222,14 +1224,12 @@ below hold every form, example and residual.
     Under Claude Code and OpenCode, `approve`, `close` and `unlock` themselves refuse while the agent's marker is set
     (`hook` doesn't, as real hooks run it); under Codex nothing does, so under `solo` the agent can open its own gate.
     Under `team`, the review is the control.
-  - **The deprecated aliases of the `hook` command aren't refused** (found in review round 1). `cli.main` takes each hook
-    event as a command of its own, so `sdlc` with `prompt` alone does what `sdlc hook prompt` does. The prompt event checks
-    no marker: a made-up approval phrase piped into it opens a gate under `solo`, whatever the harness. To be closed by the
-    next intent, before the next release.
+  - Closed by 0056: the deprecated aliases of the `hook` command weren't refused (found in review round 1). `cli.main` took
+    each hook event as a command of its own, so `sdlc` with `prompt` alone did what `sdlc hook prompt` does. The prompt event
+    checks no marker: a made-up approval phrase piped into it opened a gate under `solo`, whatever the harness.
   - Forms the text check doesn't read:
-    - a variable or a substitution as the subcommand, once `sdlc` is hidden: `x=approve; sdlc 2>/dev/null $x 0001 plan`
-      (`sdlc 2>/dev/null $x 0001 plan` alone passes too), and the same in backquotes, a here-string or a variable, or
-      when a line continuation splits `sdlc` itself. Plain `sdlc $x` is refused. For the same next intent;
+    - Closed by 0056: a variable or a substitution as the subcommand, once `sdlc` is hidden: `sdlc 2>/dev/null $x 0001 plan`,
+      and the same in backquotes, a here-string or a variable, or when a line continuation splits `sdlc` itself;
     - a subcommand behind a glob or a brace (`sdlc ?pprove 0001 plan`, `sdlc {approve,} 0001 plan`), or `sdlc ~` once
       `HOME` holds the subcommand;
     - a command word the guard can't read, with a subcommand that is split or can't be read either: `$s appr\⏎ove 0001 plan`,
@@ -1260,10 +1260,10 @@ below hold every form, example and residual.
     directory. The guards let an ordinary edit change that engine under `make dev`, where it is the project's own, and
     when it was never recorded and another engine judges the session. An interpreter write can change any engine
     ("Left open by 0052").
-  - Three other places still build a path to `bin/sdlc` from `PLUGIN_ROOT`: `human_command` (`sdlc where`, `sdlc status`,
-    setup's replies, and the line that wires the Makefile), setup's profile step, and `approve_command`, which no command
-    uses today. For an engine in `~/x/lib`, a planted `~/x/.claude-plugin/plugin.json` makes them name `~/x/bin/sdlc`, which the agent can write too.
-    With nothing planted, the command they print fails there.
+  - Closed by 0056: three other places built a path to `bin/sdlc` from `PLUGIN_ROOT`: `human_command` (`sdlc where`,
+    `sdlc status`, setup's replies, and the line that wires the Makefile), setup's profile step, and `approve_command`, which
+    no command used. For an engine in `~/x/lib`, a planted `~/x/.claude-plugin/plugin.json` made them name `~/x/bin/sdlc`,
+    which the agent can write too. With nothing planted, the command they printed failed there.
   - From a checkout, a plugin tree, a `--user` or a `--target` install, the printed command is longer: it holds a line of
     Python in quotes. Copied with a line break inside the quotes, it fails with a syntax error.
   - The tests paste the printed command from a checkout, a virtualenv, a user site and a `--target` directory. Real uv, pipx
@@ -1271,6 +1271,37 @@ below hold every form, example and residual.
   - An engine without this change (0.7.4 and before) doesn't refuse the hidden forms: upgrade the engine, then run
     `sdlc repair` in each bound repo.
   - No live Codex or OpenCode session was run, as for 0054.
+- **Left open by 0056** (the alias `prompt`, a variable after a hidden `sdlc`, and the command printed for your terminal; for
+  a later intent). What "Left open by 0055" doesn't mark as closed still holds:
+  - The alias is gone from this version, but an older `sdlc` (0.7.4 and before) on the same machine still has it, and its
+    prompt event checks no marker: a made-up approval phrase piped into it opens a gate under `solo`, whatever the harness.
+    The guard refuses the command by its text. A script the agent writes, an interpreter that doesn't spell the command
+    out, or a form listed here still runs it. Under `team`, the review is the control.
+  - Forms the text check doesn't read, for the alias, or for a variable that holds `approve`:
+    - `prompt` behind a glob, at any of its letters, or a brace: `sdlc ?rompt < f`, `sdlc {prompt,} < f`;
+    - a command word the guard can't read: `x=prompt; $s $x < f`, `$s 2>/dev/null prompt < f`, `$s pro\⏎mpt < f`. Plain
+      `$s prompt` is refused;
+    - a variable that is named after `sdlc` or sets it: `$sdlc $x 0001 plan`, `${s:=sdlc} $x 0001 plan`. Scripts often keep
+      the path to `sdlc` in such a variable;
+    - a command glued to its option: `env --split-string="sdlc $x 0001 plan"`;
+    - a redirect whose target holds a space, or a `)` after a quoted `$(`: `sdlc 2>"a b" $x 0001 plan`,
+      `y='$(' sdlc 2>'f)' $x 0001 plan`;
+    - a substitution that gives `sdlc` in a `case` arm: `case a in a) $(which sdlc) $x 0001 plan;; esac`.
+  - More harmless text is refused, in every repo: `sdlc` and then `prompt` in a search, a commit message or a heredoc; a wrapper's
+    `sdlc 2>/dev/null "$@"`, also in a heredoc that writes the script; `which sdlc 2>/dev/null $x` on one line; and
+    `time echo "$(which sdlc) $x"`. `sdlc why G-GATE-07` says how to reword each; a script file that already holds such a line
+    runs as before.
+  - The command that `sdlc where`, `sdlc status` and setup print names a Python and the engine's directory, no other file:
+    - for an engine inside the project, such as its own `.venv`, both can be changed by the agent. `sdlc where` prints the
+      line all the same. Hooks that run that engine block every call (`G-FAIL-07`);
+    - on a machine without `/usr/bin/python3`, the line for a plugin, a checkout, a `--user` or a `--target` install names the
+      Python that ran `sdlc`, which can be a project virtualenv's;
+    - where `/usr/bin/python3` is older than 3.9, the line for those four installs fails. The plugin's own hooks run that
+      Python too;
+    - under `make dev`, and for an engine that was never recorded when another one judges the session, an ordinary edit can
+      change the engine it names, as "Left open by 0055" says.
+  - No live Codex or OpenCode session was run, and the printed line wasn't pasted from a real uv, pipx or plugin install: the
+    tests build each layout themselves. CI runs Ubuntu with Python 3.12 only.
 
 </details>
 

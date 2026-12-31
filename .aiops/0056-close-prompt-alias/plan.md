@@ -462,7 +462,7 @@ TOKENS = (  # random texts, random.Random(56), 3 to 14 tokens each
     (0055's callers keep their output), `test_canonical.py` (`test_hook_cold_start_skips_renderer`)
   - Covers: AC-3
 
-- [ ] **S4**: Document it, correct the two review records, and regenerate the plugin tree
+- [x] **S4**: Document it, correct the two review records, and regenerate the plugin tree
   - Files: `tests/test_human_only_0056.py` (modify: class `RuleText`), `tests/test_docs.py` (modify: `Docs0056`, `Docs0055`),
     `tests/test_canonical.py` (modify: the allowlist), and the texts below
   - Test first:
@@ -573,3 +573,6 @@ No migration, stored data or setting is involved.
 | 2026-12-31 | S1 | Three texts differ from the sketch: the docstrings of `_unbinds` (words and line breaks) and `_human_only` ("0055 and 0056: … the six"), and where the reason of `G-GATE-07` is split between two source lines; the message itself is the plan's. | Lines within 120 characters, and a docstring that would have been out of date. The fixture hashes are of this text. | S1's commit |
 | 2026-12-31 | S2 | None in the code. `Aliases` was red as predicted: 15 failures. In `test_cli.py`, two tests that the step doesn't list were red too, `CliSurface::test_help_lists_the_version_flag` and `Docs::test_command_count_in_docs`; their text didn't change. | Both count the commands through `Docs::public_commands`, which no longer skips the alias line, so they saw 24 commands until that line went. | S2's commit |
 | 2026-12-31 | S3 | None in the logic. `Command` was red as predicted (11), and so was each updated test (14 more). Three small differences: the docstring of `human_command` breaks its lines elsewhere; `test_user_site` loses its own `import shlex`; `test_neutral_recipe` checks the line with its indent, through a `prefix` variable. | Lines within 120 characters; the file now imports `shlex` at the top. | S3's commit |
+| 2026-12-31 | S4 | One text beyond the step's list: the module map's row of `engine_record.py` in `docs/architecture.md`, which said that a hook loads it only to word a refusal. `Docs0056` has two tests more, `test_module_map` and `test_human_only_lists`. | S3 made that row wrong: `where`, `status`, `setup` and two hooks load the module to print the line. | S4's commit |
+| 2026-12-31 | S4 | `docs/install.md` names `uv tool install` and not pipx for the virtualenv form; "Left open by 0056" and the changelog name pipx. `COMMANDS-QUICK-REF.md` says "the deprecated direct aliases … are gone". "Left open by 0056" describes `sdlc pro?pt` and the script in words, and `test_left_open_by_0056` reads the other rows from `GAPS`. | Two tests that the step doesn't list, both unchanged: `test_standalone_install_methods` refuses the word pipx there, and `test_cli_and_hook_surface_documented` needs the word "deprecated". For `sdlc pro?pt`, finding 3 above. | S4's commit |
+| 2026-12-31 | S4 | `test_docs.py` imports `re` at the top, and its three local imports of it go. | The new class needs it too. | S4's commit |

@@ -36,7 +36,8 @@ terminal after that.
 
      `<python> -I <plugin>/bin/sdlc setup --profile <profile>`
 
-     Use the absolute python and plugin paths from the preview's human steps (`sdlc where` prints them too).
+     That form works from a plugin install only. The preview's human steps hold the exact command for this engine:
+     give that one, whole and unchanged (`sdlc where` prints it without `setup --profile <profile>`).
 
    Then ask them to commit `.aiops/config.json` and anything else that changed, through a reviewed PR. CI reads the
    config from the target branch.

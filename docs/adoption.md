@@ -20,7 +20,7 @@ under the internal `sdlc hook <event>` namespace.
 | 3 `team` + the loop | Org-wide settings, and the Maintain loop feeding new intents | `<plugin>/bin/sdlc setup --profile team --with maintain` in your terminal, managed settings ([governance](governance.md#org-level-enforcement)), real queries in `ops/bands.yaml` | — |
 
 The typed `/zouj-ai-sdlc:setup <profile>` sets a repo's **first** profile. Changing one that is set is a run in your own terminal:
-`sdlc where` (in Claude Code) prints the full command that `<plugin>/bin/sdlc` stands for.
+`sdlc where` (in Claude Code) prints the whole command to paste in place of `<plugin>/bin/sdlc`.
 
 ## Bind a repository to a harness
 Use `sdlc bind <harness> [--dry-run]` to add or refresh guidance, and `sdlc unbind <harness>` to remove only that

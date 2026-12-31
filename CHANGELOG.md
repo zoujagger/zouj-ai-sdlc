@@ -7,6 +7,24 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 The release intent sorts these into sections.
 
+- **0056 — The hook aliases are gone, and the guard refuses `prompt`** (`.aiops/0056-close-prompt-alias/`). `sdlc` no longer
+  takes `pre-edit`, `pre-bash`, `prompt`, `session-start` or `post-edit` as commands: each is an unknown command, exit 1.
+  The alias `prompt` let the agent open a gate under `solo` with a made-up approval phrase. If a script of yours calls an
+  alias, use `sdlc hook <event>`. The hook files that 0.7.x wrote don't call them and keep working.
+  - **The guard refuses more** (`G-GATE-07`), under Claude Code, Codex and OpenCode, wherever their hooks run: the agent's
+    `sdlc prompt`, as an older `sdlc` still has it, and a variable as the subcommand of a hidden `sdlc`, such as
+    `sdlc 2>/dev/null $x`.
+  - **Some harmless text is refused with it**, in every repo: a search, a commit message or a heredoc with `sdlc prompt`, a
+    wrapper line such as `sdlc 2>/dev/null "$@"`, and `which sdlc 2>/dev/null $x` on one line. To reword it, leave out `sdlc`,
+    name the subcommand before the variable (`sdlc 2>/dev/null status $x`), or write the file with the Edit/Write tool.
+    `sdlc why G-GATE-07` lists the cases.
+  - **A new line for your terminal:** `sdlc where`, `sdlc status` and setup print a command that names a Python and the
+    engine's directory, no longer a `bin/sdlc`, which the agent could have planted and which most installs don't have. From a
+    plugin install or a checkout it is longer: copy it in one piece. It needs `/usr/bin/python3` to be 3.9 or later there, as
+    before. It hasn't been pasted from a real uv, pipx or plugin install yet.
+  - **Codex users: upgrade the engine, then run `sdlc repair` in each bound repo.** The same goes for OpenCode. An older
+    `sdlc` left on the machine keeps its aliases.
+  - What still gets through is in `docs/architecture.md`, "Left open by 0056".
 - **0055 — Hidden forms of the human-only commands are refused** (`.aiops/0055-hidden-human-only-forms/`). The agent's
   `sdlc approve`, `close`, `unlock`, `hook` and `legacy-approvals` passed the guard when written in backquotes, in a
   here-string, in a variable, behind a redirect or with a line continuation. They are now refused with `G-GATE-07`, as the
@@ -19,9 +37,9 @@ The release intent sorts these into sections.
     `bin/sdlc` beside the engine, which the agent could have written in a `pip install --target` layout. It now also works
     for such an install. From a checkout the line is longer.
   - **Codex users: upgrade the engine, then run `sdlc repair` in each bound repo.** The same goes for OpenCode.
-  - **Not every form is refused.** A script the agent writes, a variable as the subcommand after a hidden `sdlc`, and rarer
-    spellings still pass, and under Codex nothing else stops them. The deprecated alias `prompt` of `sdlc hook prompt` isn't
-    refused under any harness; the next intent closes it (`docs/architecture.md`, "Left open by 0055").
+  - **Not every form is refused.** A script the agent writes and rarer spellings still pass, and under Codex nothing else
+    stops them (`docs/architecture.md`, "Left open by 0055"). 0056 closed two that this change left: the alias `prompt` of
+    `sdlc hook prompt`, and a variable as the subcommand after a hidden `sdlc`.
 - **0054 — The agent can't unbind Codex or OpenCode** (`.aiops/0054-refuse-agent-unbind/`). `sdlc unbind codex` and
   `sdlc unbind opencode` remove the files that make those harnesses call the guards. The agent's shell commands that run
   them are now refused with `G-GATE-07`, under Claude Code, Codex and OpenCode, wherever their hooks run; the

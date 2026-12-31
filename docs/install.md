@@ -111,10 +111,21 @@ Inside Claude Code, `sdlc` is on PATH. In your own terminal it isn't, and a few 
 - `approve`, `close`, `unlock`;
 - `uninstall`.
 
-Run `sdlc where` in Claude Code (or ask Claude to). Its first line is the command to paste, with the absolute paths,
-for example `/usr/bin/python3 -I ~/.claude/plugins/cache/zouj/zouj-ai-sdlc/<version>/bin/sdlc`. That is what
-`<plugin>/bin/sdlc` stands for in these docs. When a human step is pending, `sdlc status` and the session card show
-the same line as `Your terminal:`.
+Run `sdlc where` in Claude Code (or ask Claude to). Its first line is the whole command to paste; add what you want to
+run after it, such as `setup --profile solo`. It names a Python and the engine's directory, in one of two forms:
+- **a virtualenv,** which is also what `uv tool install` makes: `<python> -I -m sdlc_engine.cli`;
+- **a plugin install, a checkout, or a `pip install --user` or `--target` one:**
+  ```bash
+  /usr/bin/python3 -I -c 'import sys; sys.path.insert(0, sys.argv.pop(1)); from sdlc_engine.cli import main; sys.exit(main())' <engine directory>
+  ```
+  Copy it in one piece, as a line break inside the quotes makes it fail. `/usr/bin/python3` must be 3.9 or later. Without
+  one, the line names the Python that ran `sdlc where`.
+
+The line hasn't been tried from a real uv or plugin install yet, only from test copies of these layouts. Until you
+choose a profile, `sdlc status` and the session card show it as `Your terminal:`.
+
+These docs also write `/usr/bin/python3 -I <plugin>/bin/sdlc …`, which is shorter. `<plugin>/bin/sdlc` exists only in a
+plugin install or a checkout, where `<plugin>` is its directory. With any other install, use the line from `sdlc where`.
 
 ## Core by default, the rest opt-in
 Setup and `init` install the core scaffold:
@@ -210,7 +221,8 @@ loop.
 Without `.aiops/`, the plugin's **SDLC gates are dormant** until you run setup or init. Its safety guards are on in
 every repo:
 - secret reads, and environment dumps (`env`, `printenv`, `export -p`, a bare `set`, `ps e`);
-- the human-only engine commands (`sdlc approve|close|unlock|hook`, a real `sdlc uninstall`), approval trailers and
+- the human-only engine commands (`sdlc approve|close|unlock|hook`, the former alias `prompt`, a real `sdlc uninstall`),
+  approval trailers and
   changes to `CLAUDECODE` (ADR 0004): they may name another repo's gate;
 - the agent approving a pull request or merge request in the forge (`gh pr review --approve`, `glab mr approve` and
   their `api` forms, G-GATE-08);

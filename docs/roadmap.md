@@ -161,8 +161,7 @@ Gaps 10 (Gemini CLI, until it has an adapter) and 11 (`make dev`) are accepted, 
 harness can do the step (Codex's `/hooks` review, OpenCode's log check).
 
 ### 0.8.0 — Next minor
-- **Remove the deprecated hook aliases** (`pre-edit`, `pre-bash`, `prompt`, `session-start`, `post-edit`) and the
-  retired `legacy-approvals` notice, as announced in 0.7.0.
+- **Remove the retired `legacy-approvals` notice**, as announced in 0.7.0.
 - **Evals in CI.** Weekly and on changes to skills, agents, hooks and CLAUDE.md; about 20 cases; an opt-in eval
   workflow for consumers.
 - **One-pass approval for small changes** (`/fix` and `risk: low`). One phrase opens every pending gate whose

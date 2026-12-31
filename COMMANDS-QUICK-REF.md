@@ -55,14 +55,14 @@ The stable public CLI has 21 commands: `sdlc status`, `sdlc next`, `sdlc new`, `
 `sdlc upgrade`, and `sdlc uninstall`. Their flags and exit codes remain stable.
 
 Claude's internal state hooks use `sdlc hook <event>` (`pre-edit`, `pre-bash`, `prompt`, `session-start`,
-`post-edit`). Direct `sdlc <event>` aliases are deprecated and remain available for existing plugin hook manifests.
-They are internal hook dispatch, not additional public CLI commands.
+`post-edit`). This is internal hook dispatch, not additional public CLI commands. The deprecated direct
+aliases without `hook` are gone: each is now an unknown command.
 
 | Command | What it does |
 |---|---|
 | `sdlc setup [--profile P] [--stack S] [--with PARTS] [--dry-run] [--yes]` | The guided setup, as above. `--stack` (default `auto`) detects the stack and, when you run it yourself, wires a new or untouched stub Makefile from the repo's own commands (run by Claude it only lists them); `--stack <name>` forces one, `--stack none` keeps the stubs. `--with` adds opt-in parts: `review`, `maintain`, `deploy`, `governance`, `issues`, `dsl`, `gitlab` (the GitLab CI audit; comma-separated, or `all`, which leaves out `dsl` and `gitlab`). It never removes one |
 | `sdlc init [--stack S] [--with PARTS]` | The scaffold alone: the core files, plus the parts you name. Never overwrites a file |
-| `sdlc where` | Prints the `sdlc` command for your own terminal (absolute python and plugin paths), then the human-only subcommands. Writes nothing |
+| `sdlc where` | Prints the whole command to paste in your own terminal in place of `sdlc` (a Python and the engine's directory), then the human-only subcommands. Writes nothing |
 | `sdlc status [--json]` · `sdlc next` | State and next step |
 | `sdlc doctor` | Checks prerequisites, the profile, signing, artifacts and `allowed-commands` |
 | `sdlc list-installed` | What the plugin installed here, each file `current`, `stale`, `modified`, `missing`, `unmanaged`, `dropped` or `new`, then the profile and the parts that aren't installed |

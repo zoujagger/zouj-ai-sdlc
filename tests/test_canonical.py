@@ -488,6 +488,10 @@ F2B_RESOURCE_ROWS = (
     "M\tlib/sdlc_engine/resources/templates/bindings/opencode-plugin.ts",
     *("M\t" + p for p in F2B_HOOKS if p.startswith("lib/")),
 )
+# 0056 S4 (the plan's boundary allowlist): what `sdlc where` prints, in the three hand-written skills
+F0056_RESOURCE_ROWS = tuple(
+    f"M\tlib/sdlc_engine/resources/skills/{name}/SKILL.md" for name in ("configure", "setup", "using-zouj-ai-sdlc"))
+F0056_RESOURCES = tuple(row.split("\t", 1)[1] for row in F0056_RESOURCE_ROWS)
 
 
 class Boundaries(unittest.TestCase):
@@ -561,6 +565,7 @@ class Boundaries(unittest.TestCase):
                  ":(exclude)lib/sdlc_engine/resources/defaults/rules",  # 0052 S11: the G-TOOL-01/02 titles
                  ":(exclude)lib/sdlc_engine/resources/defaults/rules.md",  # 0052 S11: the new kinds, record, narrowing
                  *(":(exclude)" + p for p in F2B_HOOKS),  # 0053 S19: one comment in each
+                 *(":(exclude)" + p for p in F0056_RESOURCES),  # 0056 S4
                  ":(exclude)lib/sdlc_engine/guards/git_ops.py",  # 0053 review round 2, M-B: the untracked hook files
                  # a release adds its version to the byte copy of defaults/scaffold-history.json (0.7.0)
                  ":(exclude)lib/sdlc_engine/resources/defaults/scaffold-history.json"]
@@ -602,6 +607,7 @@ class Boundaries(unittest.TestCase):
                        or ln in F1_RESOURCE_ROWS  # 0051 S5: open question 1
                        or ln in F2A_RESOURCE_ROWS  # 0052 S11
                        or ln in F2B_RESOURCE_ROWS  # 0053
+                       or ln in F0056_RESOURCE_ROWS  # 0056 S4
                        or ln == "M\tlib/sdlc_engine/resources/.claude-plugin/plugin.json"  # 0041 R-5
                        or ln == "M\tlib/sdlc_engine/resources/templates/scaffold/.aiops/README.md"  # 0048 S5
                        or ln == "M\tlib/sdlc_engine/resources/defaults/scaffold-history.json")]  # a release (0.7.0)

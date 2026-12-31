@@ -75,7 +75,7 @@ plugin with `/plugin` first). Both keep every file the user modified. `/zouj-ai-
 change.
 
 The typed command sets a repo's **first** profile only. To change it later, the human runs
-`sdlc setup --profile <new>` in their own terminal; `sdlc where` prints that command with the plugin's full path.
+`sdlc setup --profile <new>` in their own terminal; `sdlc where` prints the whole command to paste in place of `sdlc`.
 Run by the agent, setup only prints the change. That "never under the agent" check reads Claude Code's environment
 markers, so it is a deterrent, like the other local guards: the guarantee is CI, which reads the config, the signers
 and CODEOWNERS from the target branch.

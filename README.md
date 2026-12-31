@@ -97,7 +97,7 @@ standalone `sdlc` CLI.
 | See where you are and what's next | `/zouj-ai-sdlc:status` | any |
 | Upgrade, repair or remove the setup | `sdlc list-installed`, then `sdlc upgrade`, `repair` or `uninstall --dry-run` | Maintain |
 | Understand a block | `sdlc why <id>` (the id is in `BLOCKED [G-…]`) | any |
-| Run a human-only command in your own terminal | `sdlc where` prints it with the plugin's full path | any |
+| Run a human-only command in your own terminal | `sdlc where` prints the whole command to paste | any |
 | Not sure | `/zouj-ai-sdlc:help-me "<what you want>"` | any |
 
 All commands: [COMMANDS-QUICK-REF.md](COMMANDS-QUICK-REF.md). Stuck? [TROUBLESHOOTING.md](TROUBLESHOOTING.md) or
@@ -157,8 +157,8 @@ Requires Claude Code ≥ 2.1. Install the plugin once (A or B), then configure e
    ```text
    ! git add -A && git commit -m "chore: adopt zouj-ai-sdlc (profile solo)"
    ```
-4. Wire the Makefile contract if the reply lists commands for your stack. Run this in your own terminal (`sdlc where`
-   prints the full path for `<plugin>/bin/sdlc`):
+4. Wire the Makefile contract if the reply lists commands for your stack. Run this in your own terminal, or paste the
+   whole command from the reply:
    ```bash
    /usr/bin/python3 -I <plugin>/bin/sdlc setup --stack auto --yes
    ```
@@ -329,9 +329,9 @@ plugin, the PyPI package or a clone's `bin/sdlc`; it needs no repository (0.7.1 
 
 The `sdlc` console command has the 23 public commands `sdlc --help` lists, with their flags and exit codes. Harness hook
 dispatch stays in the internal `sdlc hook <event>` namespace; the direct event aliases (`pre-edit`, `pre-bash`,
-`prompt`, `session-start`, `post-edit`) are deprecated and will be removed in 0.8.0. The Codex and OpenCode launchers
-that `sdlc bind` installs run the engine you ran `sdlc bind` from ([Codex hooks](#codex-hooks)). PyPI publication
-happens on a release tag, through Trusted Publishing (`.github/workflows/release.yml`).
+`prompt`, `session-start`, `post-edit`) are gone, as announced in 0.7.0: each is now an unknown command. The Codex and
+OpenCode launchers that `sdlc bind` installs run the engine you ran `sdlc bind` from ([Codex hooks](#codex-hooks)). PyPI
+publication happens on a release tag, through Trusted Publishing (`.github/workflows/release.yml`).
 
 Changing a profile later is a run in your own terminal: `sdlc setup --profile solo|team`.
 
@@ -378,7 +378,8 @@ Codex, Gemini CLI and OpenCode have no user-only skills, so their agents may sta
   `.aiops/config.json`; a role member then reviews the pull request that brings the approval commit
   ([approver setup](docs/approver-setup.md), [ADR 0006](docs/adr/0006-two-profiles-and-forge-attested-approvals.md)).
   No signing key is needed since 0.5.0. Under either profile you can also approve from your own terminal:
-  `/usr/bin/python3 -I <plugin>/bin/sdlc approve NNNN intent|spec|plan` (`sdlc where` prints the path).
+  `/usr/bin/python3 -I <plugin>/bin/sdlc approve NNNN intent|spec|plan` from a plugin install. For any
+  install, `sdlc where` prints the whole command to paste before `approve`.
 - **The Makefile contract:** setup detects the stack at the repo top (Java/Spring Boot with Maven or Gradle, Node,
   React, Angular, Python, Go) and wires `make check` from the repo's own commands. Only a `setup` or `init` you run
   yourself wires it. Run by Claude, or as the typed `/zouj-ai-sdlc:setup`, they list the commands and the terminal

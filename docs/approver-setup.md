@@ -35,8 +35,8 @@ Each gate's approvers are GitHub logins, or GitLab usernames on GitLab, in `.aio
 
 ## Approving under `team`
 1. The approver types `Intent|Spec|Plan Approved NNNN` as their whole prompt (or runs
-   `/usr/bin/python3 -I <plugin>/bin/sdlc approve NNNN intent|spec|plan` in their terminal; `sdlc where` prints the
-   path). That writes the approval commit on the branch.
+   `/usr/bin/python3 -I <plugin>/bin/sdlc approve NNNN intent|spec|plan` in their terminal; for any install,
+   `sdlc where` prints the whole command to paste before `approve`). That writes the approval commit on the branch.
 2. Once it is pushed, a member of that gate's role reviews the pull request on GitHub and approves it, at a head that
    contains the approval commit. A later push of other commits is fine (the head still contains it); a review from
    before the approval commit doesn't count, and neither does one by a bot.
