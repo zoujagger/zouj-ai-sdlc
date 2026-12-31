@@ -15,8 +15,10 @@ The release intent sorts these into sections.
     `sdlc prompt`, as an older `sdlc` still has it, and a variable as the subcommand of a hidden `sdlc`, such as
     `sdlc 2>/dev/null $x`.
   - **Some harmless text is refused with it**, in every repo: a search, a commit message or a heredoc with `sdlc prompt`, a
-    wrapper line such as `sdlc 2>/dev/null "$@"`, and `which sdlc 2>/dev/null $x` on one line. To reword it, leave out `sdlc`,
-    name the subcommand before the variable (`sdlc 2>/dev/null status $x`), or write the file with the Edit/Write tool.
+    wrapper line such as `sdlc 2>/dev/null "$@"`, `which sdlc 2>/dev/null $x` on one line, and a real command such as
+    `sudo cp $(which sdlc) $dir`. To reword it, leave out `sdlc`, name the subcommand before the variable
+    (`sdlc 2>/dev/null status $x`), or write the file with the Edit/Write tool. For the copy, use two lines: `S=$(which sdlc)`,
+    then `sudo cp "$S" "$dir"`.
     `sdlc why G-GATE-07` lists the cases.
   - **A new line for your terminal:** `sdlc where`, `sdlc status` and setup print a command that names a Python and the
     engine's directory, no longer a `bin/sdlc`, which the agent could have planted and which most installs don't have. From a
@@ -24,7 +26,9 @@ The release intent sorts these into sections.
     before. It hasn't been pasted from a real uv, pipx or plugin install yet.
   - **Codex users: upgrade the engine, then run `sdlc repair` in each bound repo.** The same goes for OpenCode. An older
     `sdlc` left on the machine keeps its aliases.
-  - What still gets through is in `docs/architecture.md`, "Left open by 0056".
+  - What still gets through is in `docs/architecture.md`, "Left open by 0056". One route is to be closed before the next
+    release: in a repo bound to Codex, no guard refuses the agent's own run of the Codex launcher's prompt event with a
+    made-up approval phrase, which opens a gate under `solo`.
 - **0055 — Hidden forms of the human-only commands are refused** (`.aiops/0055-hidden-human-only-forms/`). The agent's
   `sdlc approve`, `close`, `unlock`, `hook` and `legacy-approvals` passed the guard when written in backquotes, in a
   here-string, in a variable, behind a redirect or with a line continuation. They are now refused with `G-GATE-07`, as the

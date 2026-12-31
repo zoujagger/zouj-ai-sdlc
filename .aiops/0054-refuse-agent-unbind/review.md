@@ -69,8 +69,9 @@ tests at the same time; alone it passed 5 times out of 5, and the branch doesn't
 type checks pass.
 
 **Not verified:** no live Codex or OpenCode session was run; that they honour the hook's exit status is their documented
-behavior. The human's live Codex check comes before the release (plan, stress-test answer 3). CI runs Ubuntu with Python 3.12 only: it covers neither macOS nor Python 3.9. The installed 0.7.4 guard blocked the reviewers' own probe scripts, so they traced some forms by hand; those
-of the first round were then run by the authoring session.
+behavior. The human's live Codex check comes before the release (plan, stress-test answer 3). CI runs Ubuntu with
+Python 3.12 only: it covers neither macOS nor Python 3.9. The installed 0.7.4 guard blocked the reviewers' own probe
+scripts, so they traced some forms by hand; those of the first round were then run by the authoring session.
 
 ## Score
 | Dimension | Weight | Score | Notes |

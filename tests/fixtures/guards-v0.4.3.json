@@ -135,6 +135,7 @@
   "SAFE_READ_COMMANDS",
   "SCAFFOLD_RE",
   "SCHEMAS",
+  "SETS_RE",
   "SHELLS",
   "SHELLS_RE",
   "SHELL_C",
@@ -3668,13 +3669,14 @@
    "names": [
     "_unbind_scan"
    ],
-   "sha256": "acc190ef6b63073de49a6465803538b6281b699fa6a008aad614964cf0b21f1f",
+   "sha256": "f99f12b307d0b9127a3c7ed2e45dac2e8e4cf37846ec1f86d0ce15149c784753",
    "uses": [
     "ARRAY_FD_RE",
     "HUMAN_FORM",
     "HUMAN_SUB_RE",
     "PROMPT_RE",
     "RUNNERS",
+    "SETS_RE",
     "START_WORDS",
     "UNBIND_FD_RE",
     "UNBIND_SDLC_RE",
@@ -3803,9 +3805,10 @@
    "names": [
     "RUNNERS"
    ],
-   "sha256": "a1b45ce41a9ab993086dd862d665ccdbfc74f476e9b011cba4832cae36f0b32f",
+   "sha256": "db98492e4fcd2c1f0ec1c6b01c1b9c9673a9d98bd5604f6cf95f20a478dc4022",
    "uses": [
-    "SHELLS",
+    "START_WORDS",
+    "TEXT_RUNNERS",
     "WRAPPER_WORDS"
    ]
   },
@@ -3824,6 +3827,15 @@
    "uses": [
     "HIDDEN_SUBS",
     "LITERAL_RE"
+   ]
+  },
+  {
+   "names": [
+    "SETS_RE"
+   ],
+   "sha256": "1146104bd2d20843c73ea25d24086d8614e59cb76624011c965b024c6462a610",
+   "uses": [
+    "re"
    ]
   }
  ]

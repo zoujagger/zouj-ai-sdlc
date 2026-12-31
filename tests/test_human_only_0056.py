@@ -35,6 +35,7 @@ PROMPT = (  # R-2: allowed on main, HUMAN_FORM after
     "sdlc <<<'' prompt", "sdlc <<< \\\n\"\" prompt", "sd\\\nlc prompt < f", "sdlc pro\\\nmpt < f", "sdlc \\\n prompt < f",
     "$(which sdlc) prompt < f", "`which sdlc` prompt < f", "$(which sdlc 2>/dev/null) prompt < f",
     "echo prompt | xargs \\\n sdlc", "$'sdlc' 2>/dev/null prompt", "sdlc status; sdlc 2>f prompt",
+    "$(which sdlc | head -1) prompt < f", "$(which sdlc | head -1) <f prompt",  # review round 1
 )  # fmt: skip
 VARIABLE = (  # R-3: allowed on main, HUMAN_FORM after
     "x=approve; sdlc 2>/dev/null $x 0001 plan", "sdlc 2>/dev/null $(echo approve) 0001 plan",
@@ -53,6 +54,18 @@ VARIABLE = (  # R-3: allowed on main, HUMAN_FORM after
     "A=$(true) $(which sdlc) $x 0001 plan", "A=$(date 2>f) $(which sdlc) $x 0001 plan",
     "exec $(which sdlc) $x 0001 plan", "sudo -u me $(which sdlc) $x 0001 plan", "bash -c '$(which sdlc) $x 0001 plan'",
     "sudo $(true) $(which sdlc) $x 0001 plan", "$(dirname $(which sdlc))/sdlc 2>f $x 0001 plan",
+    # review round 1: `sdlc` found and then piped
+    "$(which sdlc | head -1) $x 0001 plan", "$(which sdlc 2>/dev/null | head -1) 2>f $x 0001 plan",
+    "`which sdlc | head -1` $x 0001 plan", "$(which sdlc || true) $x 0001 plan",
+    "$(which sdlc) >$(f) $x 0001 plan", "{ $(which sdlc) 2>`f` $x 0001 plan; }",  # a target that is a substitution
+)  # fmt: skip
+STARTS = (  # review round 1: what may stand before a command; each is put before `$(which sdlc) $x 0001 plan`
+    "if true; then ", "{ ", "! ", "for i in 1; do ", "while true; do ", "if ! ", "time { ", "coproc N { ",  # keywords
+    "2>/dev/null ", "2>&1 ", "0<f ", "{fd}>f ", "{a[0]}>f ", ">$(echo f) ", "2>`echo f` ", "if 2>f ",  # redirects
+    "A+=1 ", "A[0]=1 ", "A[$i]=1 ", "A[ 0 ]=1 ", "A=() ", "A=(a b) ", "(A+=(a) ", "V=$(A+=1 ",  # assignments
+    "A=$(pwd)/x ", "A=$(echo a b)/x ", "A=`pwd`/x ", "A=`echo a`/x ", "A=x$(a; b)y$(c)z ", "A=$(dirname $(pwd) x) ",
+    "A=1 B=$(pwd)/x 2>f ", "A=$(pwd)/x sudo ", "A=$(true; B=1 pwd)/x ", "A='('; B=$(pwd)/x ",
+    "su -c ", "runuser -u me -- ", "chroot /x ", "/usr/bin/script -qc ", "flock f ", "busybox ",  # programs that run one
 )  # fmt: skip
 MOVED = (  # the nine rows of test_human_only_0055.py that 0056 refuses: eight of its GAPS, and one ALLOWED message split
     "sdlc prompt < payload.json", "x=approve; sdlc 2>/dev/null $x 0001 plan", "sdlc 2>/dev/null $(echo approve) 0001 plan",
@@ -63,6 +76,8 @@ MOVED = (  # the nine rows of test_human_only_0055.py that 0056 refuses: eight o
 MENTIONS = (  # false positives by the contract: allowed on main, HUMAN_FORM after; the rule text names them
     "sdlc 2>/dev/null \"$@\"", "cat > s.sh <<'E'\nsdlc 2>/dev/null \"$@\"\nE", "which sdlc 2>/dev/null $x",
     "ls sdlc 2>/dev/null $x", "time echo \"$(which sdlc) $x\"", "bash -c 'echo \"$(which sdlc) $x\"'",
+    "sudo cp $(which sdlc) $dir", "su -c 'echo \"$(which sdlc) $x\"'",  # review round 1
+    "A=$(pwd)/x echo \"$(date) $(which sdlc) $x\"",
     "git commit -m 'the sdlc prompt hook'", "grep -rn 'sdlc prompt' docs", "git commit -m 'the `sdlc prompt` alias'",
     "git commit -m 'the CLI (sdlc) prompt'", "git log --grep=sdlc prompt", "cat > n.md <<'E'\nrun `sdlc prompt`\nE",
     "git commit -m 'the `sdlc $x` form'", "grep -rn 'sdlc 2>/dev/null $x' docs", "cat > n.md <<'E'\nrun `sdlc $x` here\nE",
@@ -100,18 +115,33 @@ ALLOWED = (  # allowed on main and after
     "git commit -m 'sdlc - prompt alias'", "git commit -m 'fix(sdlc): prompt alias'", "git commit -m '[0056] prompt alias'",
     "git commit -m \"fix(sdlc): $x\"", "git commit -m 'the `sdlc` `repair` step'", "git commit -m '`sdlc`, `$x`'",
     "git commit -m \"$x prompt\"", "mode=prompt; $cmd $arg", "cat > a.yml <<'E'\nname: sdlc\nprompt: x\nE",
+    # review round 1: after a keyword only the next word starts a command
+    "for d in a b; do cp $(which sdlc) $d; done",
+    "if command -v sdlc >/dev/null; then echo \"found $(which sdlc) $x\"; fi",
+    "if true; then echo \"$(command -v sdlc) $(sdlc --version)\"; fi",
+    "for i in 1 2; do echo \"$(which sdlc 2>/dev/null) $x\"; done", "{ echo \"$(sdlc --version 2>/dev/null) $x\"; }",
+    "! echo \"found $(which sdlc) $x\"", "if true; then git commit -m 'the `sdlc` `repair` step'; fi",
+    # and what the other fixes of that round leave alone
+    "echo \"$(which sdlc | head -1) $x\"", "V=$(which sdlc | head -1) $x", "`sdlc status | head -1` $x",
+    "$(which sdlc | head -1)\n$x", "2>f echo \"$(which sdlc) $x\"", "A=() echo \"$(which sdlc) $x\"",
+    "A=$(pwd)/x echo \"$(which sdlc) $x\"", "echo \"$(pwd)/x $(which sdlc) $x\"", "echo a 2>&1 \"$(which sdlc) $x\"",
+    "S=$(which sdlc)\nsudo cp \"$S\" \"$dir\"",  # the way round for `sudo cp $(which sdlc) $dir`
 )  # fmt: skip
+WRAPS = ("if true; then %s; fi", "{ %s; }", "! %s", "for i in 1; do %s; done")  # round every row of ALLOWED
 GAPS = (  # "Left open by 0056": they pass; a later change that closes one moves it
     "x=prompt; $s $x < f", "sdlc pro?pt < f", "sdlc ?rompt < f", "sdlc {prompt,} < f", "$s 2>/dev/null prompt < f",
     "$s pro\\\nmpt < f", "$sdlc $x 0001 plan", "env --split-string=\"sdlc $x 0001 plan\"", "${s:=sdlc} $x 0001 plan",
     "y='$(' sdlc 2>'f)' $x 0001 plan", "sdlc 2>\"a b\" $x 0001 plan",
     "case a in a) $(which sdlc) $x 0001 plan;; esac", "sh ./script-that-runs-an-older-sdlc.sh",
+    "find . -exec $(which sdlc) $x 0001 plan \\;", "python3 $(which sdlc) $x 0001 plan",  # review round 1
+    "A=$(echo ')' a)/x $(which sdlc) $x 0001 plan", "A=$(pwd)/x sudo -u $(id) me $(which sdlc) $x 0001 plan",
 )  # fmt: skip
+BY_HAND = "sh .codex/sdlc-hook.sh user-prompt-submit < payload.json"  # review round 1: open too, for the next intent
 HEADS = ("", "unbind sdlc unbind ", "approve \\\n", "sdlc 2>f ")
 HOSTILE = (  # with 0054's and 0055's, after each head, up to the 65,536-byte cap
     "sdlc $x ", "sdlc ", "`sdlc` ", "$(sdlc) ", "sdlc <x ", "sdlc 2>f ", "a=b ", "a=b\n", "sdlc a$", "`", "$(", "$(sdlc ",
     "(", ")", "$( ", "env ", "env\n", "sdlc 2>f)", "$(which sdlc 2>f) ", "<", "sdlc -x ", "{", "sdlc $(", "a", "A=$(b) ",
-    "` ", "sdlc prompt", "xargs sdlc \\\n",
+    "` ", "sdlc prompt", "xargs sdlc \\\n", "A=( ", "A[", "A=$(b)/x ", "A=(", "2>f ", "$(which sdlc | head -1) ", "$(sdlc|",
 )  # fmt: skip
 TOKENS = (  # random texts, random.Random(56), 3 to 14 tokens each
     "sdlc", "sdlc", "sdlc", "unbind", "codex", "approve", "prompt", "$x", "appr$x", "`", "`", "$(", "$(which ", ")",
@@ -128,6 +158,13 @@ class Recogniser(unittest.TestCase):
 
     def test_hidden(self):
         self.answers(human_only.HUMAN_FORM, PROMPT + VARIABLE + MOVED + MENTIONS)
+
+    def test_command_starts(self):
+        self.answers(human_only.HUMAN_FORM, [start + "$(which sdlc) $x 0001 plan" for start in STARTS])
+
+    def test_allowed_inside_a_compound_command(self):
+        """A keyword before an ordinary command changes nothing (review round 1). A heredoc's end stays on its line."""
+        self.answers("", [wrap % (cmd + "\n" * cmd.endswith("\nE")) for cmd in ALLOWED for wrap in WRAPS])
 
     def test_allowed_and_gaps(self):
         self.answers("", ALLOWED + GAPS)
@@ -172,7 +209,8 @@ class Decisions(t0054.Placed):
         for place, cwd in self.where():
             said[place] = plain = self.decide("sdlc close 0001", cwd)
             self.assertTrue(plain.startswith("BLOCKED [G-GATE-07]"), plain)
-            for cmd in PROMPT + VARIABLE + MOVED + MENTIONS + ("sdlc prompt < f; gh pr review 1 --approve",):
+            starts = tuple(start + "$(which sdlc) $x 0001 plan" for start in STARTS)
+            for cmd in PROMPT + VARIABLE + starts + MOVED + MENTIONS + ("sdlc prompt < f; gh pr review 1 --approve",):
                 with self.subTest(place, cmd=cmd):
                     self.assertEqual(self.decide(cmd, cwd), plain)
         for plain in said.values():
@@ -221,6 +259,15 @@ class Routes(t0054.RouteCase):
             with self.subTest(harness, cmd="an ordinary script"):
                 self.assertEqual(self.bound(harness, "S=$(command -v sdlc)\n$S status"), (0, ""))
         self.assertEqual(self.snapshot(), before)
+
+    def test_codex_launcher_by_hand_stays_open(self):
+        """Review round 1, "Left open by 0056": no guard refuses the agent's own run of the Codex launcher's prompt
+        event. Only judged here, never run. The change that closes it turns this test round."""
+        self.assertTrue((self.root / ".codex" / "sdlc-hook.sh").is_file())
+        (self.root / "payload.json").write_text("{}\n")
+        for harness in self.HARNESSES:
+            with self.subTest(harness):
+                self.assertEqual(self.bound(harness, BY_HAND), (0, ""))
 
     def test_other_directories(self):
         before = self.snapshot()
@@ -280,7 +327,9 @@ class Aliases(RepoCase):
 
     def test_released_engine_sh_still_works(self):
         """0.7.x's hooks/engine.sh (test_fallback_warning.py pins its text by hash): all five events, on this engine."""
-        text = (ROOT / "hooks" / "engine.sh").read_text().replace(test_fallback_warning.Hooks.COMMENT, "")
+        now = (ROOT / "hooks" / "engine.sh").read_text()
+        self.assertEqual(now.count(test_fallback_warning.Hooks.COMMENT), 1)  # else what runs below isn't 0.7.x's text
+        text = now.replace(test_fallback_warning.Hooks.COMMENT, "")
         old = self.root.parent / f"{self.root.name}.engine-0.7.sh"
         old.write_text(text)
         self.addCleanup(old.unlink)
@@ -324,7 +373,8 @@ class RuleText(t0054.Placed):
         text = " ".join(r.stdout.split())
         for piece in ("(0056)", "`sdlc prompt`", "`sdlc 2>/dev/null $x`", "`$(which sdlc) $x`",  # what is refused
                       "the sdlc prompt hook", "`sdlc 2>/dev/null \"$@\"`", "`which sdlc 2>/dev/null $x`",
-                      "`time echo \"$(which sdlc) $x\"`",  # the mentions
+                      "`time echo \"$(which sdlc) $x\"`", "`sudo cp $(which sdlc) $dir`",  # the mentions
+                      "`S=$(which sdlc)`", "`sudo cp \"$S\" \"$dir\"`",  # the way round for that one
                       "`sdlc: prompt alias`", "`sdlc 2>/dev/null status $x`"):  # how to reword one
             with self.subTest(piece=piece):
                 self.assertIn(piece, text)

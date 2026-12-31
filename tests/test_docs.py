@@ -558,7 +558,8 @@ class Docs0056(unittest.TestCase):
     def test_where_texts(self):
         install = self.text("docs/install.md")
         self.holds(install, "`<python> -I -m sdlc_engine.cli`", f"/usr/bin/python3 -I -c '{USER_SITE_ENTRY}' ",
-                   "exists only in a plugin install or a checkout", "3.9 or later")  # fmt: skip
+                   "exists only in a plugin install or a checkout", "3.9 or later",
+                   "the Python's own site directory", "system-wide")  # fmt: skip
         skills = [f"{base}skills/{name}/SKILL.md" for base in ("", "lib/sdlc_engine/resources/")
                   for name in ("configure", "setup", "using-zouj-ai-sdlc")]  # fmt: skip
         texts = {rel: self.text(rel) for rel in (
@@ -572,10 +573,19 @@ class Docs0056(unittest.TestCase):
             with self.subTest(rel):
                 self.assertIn("where", text)
                 self.assertEqual([m.group() for m in old.finditer(text)], [])
+        for rel in skills:
+            if "configure" in rel:  # review round 1: it hands over the preview's own line, not a template to fill in
+                with self.subTest(rel):
+                    self.assertNotIn("bin/sdlc", texts[rel])
+                    self.assertIn("exact command", texts[rel])
 
     def test_left_open_by_0056(self):
-        self.row("Left open by 0056 |")
-        entry = self.entry("0056")
+        row, entry = self.row("Left open by 0056 |"), self.entry("0056")
+        by_hand = t0056.BY_HAND.replace(" <", " … <")  # review round 1: the launcher's prompt event, run by the agent
+        self.holds(row, "`.codex/sdlc-hook.sh`")
+        self.holds(self.row("A phrase typed into a Codex session"), by_hand, "0056")
+        self.holds(entry, by_hand, "whatever harness", "To be closed by the next intent, before the next release",
+                   "`sudo cp $(which sdlc) $dir`")  # fmt: skip
         prose = {"sdlc pro?pt < f",  # as inline code, Docs.test_documented_commands_exist reads an unknown command
                  "sh ./script-that-runs-an-older-sdlc.sh"}  # fmt: skip
         self.assertLessEqual(prose, set(t0056.GAPS))
@@ -603,7 +613,8 @@ class Docs0056(unittest.TestCase):
         entry = " ".join(parts[1].split("\n- **", 1)[0].split())
         self.holds(entry, "`pre-edit`", "`pre-bash`", "`prompt`", "`session-start`", "`post-edit`", "`sdlc hook <event>`",
                    "`G-GATE-07`", "commit message", "`sdlc 2>/dev/null \"$@\"`", "`sdlc why G-GATE-07`", "`sdlc where`",
-                   "upgrade the engine", "`sdlc repair`", "Left open by 0056")  # fmt: skip
+                   "upgrade the engine", "`sdlc repair`", "Left open by 0056",
+                   "`sudo cp $(which sdlc) $dir`", "launcher")  # fmt: skip
         self.assertIn("0056 closed", " ".join(raw.split("\n- **0055", 1)[1].split("\n- **", 1)[0].split()))
 
     def test_review_records(self):

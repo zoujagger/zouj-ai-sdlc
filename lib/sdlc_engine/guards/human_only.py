@@ -490,8 +490,10 @@ HIDDEN_SUBS = ("approve", "close", "unlock", "hook", "legacy-approvals", "prompt
 PROMPT_RE = re.compile(r"\bprompt\b")
 MAYBE_SUB_RE = re.compile(r"\bprompt\b|[$`]")  # without one of these, the two readings of 0056 can't answer
 LITERAL_RE = re.compile(r"[^$`{\[?*(]*")  # a word up to the first character that can expand
-RUNNERS = WRAPPER_WORDS | SHELLS  # after one of these, any word of the command may start another
-START_WORDS = frozenset("then do else while until if elif coproc ! {".split())
+START_WORDS = frozenset("then do else while until if elif coproc ! {".split())  # the next word starts a command
+# after one of these any later word may start one: `coproc NAME { …` too, but not a keyword (0056 review round 1)
+RUNNERS = (WRAPPER_WORDS - START_WORDS) | TEXT_RUNNERS | {"chroot", "coproc"}
+SETS_RE = re.compile(r"\w+(?:\[|\+?=)")  # `A=`, `A+=`, `A[0]=`: an assignment, a command may follow it
 
 
 def _unbind_name(word):
@@ -528,10 +530,17 @@ def _unbind_scan(text, named):
     first, runner = True, False  # a command starts at the next word; or at any, after a wrapper or a shell
     sub = ""  # the substitution being read: "start" where a command starts, else "open"
     after, closed = (False, False), False  # `first` and `runner` once it ends; it ended with the last word
+    piped = False  # the substitution read at a command's start found `sdlc`, then an operator: `$(which sdlc | head -1)`
+    # assignments and redirects before a command: the bracket level each began at; back there, a command can still start
+    level, tick, held = 0, False, []
     for m in UNBIND_WORD_RE.finditer(text):
         w = m.group()
         if closed:
-            sub, closed, (first, runner) = "", False, after
+            near = "piped" if piped else near
+            sub, closed, piped, (first, runner) = "", False, False, after
+        while held and level <= held[-1]:
+            held.pop()
+            first = True
         if w == "\n":  # after `sdlc` a newline is a space, as in ENGINE_RES; after `$x` it ends the match
             word = "" if word == "dynamic" else word
             near, first, runner = "", True, False
@@ -539,11 +548,23 @@ def _unbind_scan(text, named):
         if w[0] in ";&|<>":
             target = "<" in w or ">" in w
             if not re.match(r"&?[<>]", w):
+                piped = sub == "start" and (piped or word == "sdlc")
                 word = unbind = near = ""
                 first, runner = True, False
             elif word == "dynamic":
                 word = ""
             continue
+        fd = text[m.end() : m.end() + 1] in ("<", ">") and (  # after `unbind`, `{a[0]}` stays a name it can't read
+            UNBIND_FD_RE.fullmatch(w) or not unbind and ARRAY_FD_RE.fullmatch(w)
+        )
+        lead = len(w) - len(w.lstrip("$(`"))
+        if first and (target or fd):
+            held.append(level)
+        elif (first or lead) and SETS_RE.match(w, lead):
+            held.append(level + w.count("(", 0, lead) + w.count("`", 0, lead))
+        level += w.count("(") + w.count("[") - w.count(")") - w.count("]")
+        if w.count("`") % 2:
+            level, tick = level + (-1 if tick else 1), not tick
         opens = max(w.rfind("$("), w.rfind("`", 0, len(w) - 1), 0 if w == "`" and not sub else -1)
         if opens >= 0:
             if not sub:
@@ -555,7 +576,7 @@ def _unbind_scan(text, named):
             inner = re.split(r"[(`]", w)[-1]
             begins = first or inner != w
             runner = runner or begins and inner.rsplit("/", 1)[-1] in RUNNERS
-            first = begins and (not inner or inner in START_WORDS or bool(re.match(r"\w+=", inner)))
+            first = begins and (not inner or inner in START_WORDS or bool(SETS_RE.match(inner)))
         kind = "sdlc" if UNBIND_SDLC_RE.search(w) else "dynamic" if UNREADABLE_WORD_RE.search(w) else ""
         found = ""  # what `near` becomes: not after `$sdlc`, `--name=sdlc`, or a substitution that only gives a word
         if kind == "sdlc":
@@ -565,17 +586,17 @@ def _unbind_scan(text, named):
         if target:  # skipped, but `<(sdlc …)`, `<($s …)` and `<<<'sdlc …'` also start a command here
             target = False
             if not word:
-                word, near = kind, found
-            elif ended:
+                word, near = kind, found or near
+            elif ended and (opens < 0 or w.count("(") != w.count(")")):  # not by `>$(f)`, a target of its own
                 near = ""
             continue
-        if text[m.end() : m.end() + 1] in ("<", ">") and (
-            UNBIND_FD_RE.fullmatch(w) or not unbind and ARRAY_FD_RE.fullmatch(w)
-        ):  # after `unbind`, `{a[0]}` stays a name the guard can't read
+        if fd:
             continue
         if word == "sdlc" and (
             HUMAN_SUB_RE.match(w) or near and PROMPT_RE.match(w) or near == "any" and _could_be_sub(w)
         ):
+            human = HUMAN_FORM
+        if near == "piped" and (PROMPT_RE.match(w) or _could_be_sub(w)):
             human = HUMAN_FORM
         if unbind:
             name = _unbind_name(w)

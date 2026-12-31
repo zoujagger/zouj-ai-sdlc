@@ -113,7 +113,8 @@ Inside Claude Code, `sdlc` is on PATH. In your own terminal it isn't, and a few 
 
 Run `sdlc where` in Claude Code (or ask Claude to). Its first line is the whole command to paste; add what you want to
 run after it, such as `setup --profile solo`. It names a Python and the engine's directory, in one of two forms:
-- **a virtualenv,** which is also what `uv tool install` makes: `<python> -I -m sdlc_engine.cli`;
+- **an install in the Python's own site directory:** a virtualenv, which is also what `uv tool install` makes, or a
+  system-wide pip or conda install: `<python> -I -m sdlc_engine.cli`;
 - **a plugin install, a checkout, or a `pip install --user` or `--target` one:**
   ```bash
   /usr/bin/python3 -I -c 'import sys; sys.path.insert(0, sys.argv.pop(1)); from sdlc_engine.cli import main; sys.exit(main())' <engine directory>

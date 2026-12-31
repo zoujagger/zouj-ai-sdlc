@@ -387,8 +387,9 @@ class Skills(unittest.TestCase):
         self.assertTrue(ran)
         for cmd in ran:
             self.assertRegex(cmd, r"^sdlc (list-installed|doctor|setup --profile <\w+> --dry-run)$", cmd)
-        self.assertIn("-I <plugin>/bin/sdlc setup --profile", text)  # the human's terminal command, at the end
-        self.assertLess(text.index("--dry-run"), text.index("-I <plugin>/bin/sdlc setup --profile"))
+        hand_over = "exact command"  # the human's terminal command comes from the preview, at the end (0056 round 1)
+        self.assertIn(hand_over, text)
+        self.assertLess(text.index("--dry-run"), text.index(hand_over))
         for word in ("--yes", "uninstall", "approve"):
             self.assertNotIn(f"Run `sdlc {word}", text)
 
