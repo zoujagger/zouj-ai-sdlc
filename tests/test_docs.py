@@ -593,6 +593,7 @@ class Docs0056(unittest.TestCase):
             "sdlc ?rompt < f", "x=prompt; $s $x < f", "$sdlc $x 0001 plan", "env --split-string=\"sdlc $x 0001 plan\"",
             "A=\"a b\" $(which sdlc) $x 0001 plan", "$'sdlc' $x 0001 plan", "$(which sdlc)$y $x 0001 plan",
             "find . -exec $(which sdlc) $x 0001 plan \\;", "echo a\\\\\n$(which sdlc) $x 0001 plan",
+            "$(find / -name sdlc -type f | head -1) $x 0001 plan", "pipx run zouj-ai-sdlc approve 0001 plan",
         )  # fmt: skip
         self.assertLessEqual(set(classes), set(t0056.GAPS))
         self.holds(entry, *(f"`{gap}`".replace("\n", "⏎") for gap in classes))

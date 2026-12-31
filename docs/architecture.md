@@ -1292,6 +1292,9 @@ below hold every form, example and residual.
     - text that means something else once its quotes are gone: a value or a redirect's target with a space,
       `A="a b" $(which sdlc) $x 0001 plan`, a quoted bracket, or `$'sdlc' $x 0001 plan`;
     - more text glued to a substitution: `$(which sdlc)$y $x 0001 plan`;
+    - a lookup in which another word follows `sdlc`: `$(find / -name sdlc -type f | head -1) $x 0001 plan`;
+    - the package's name in place of `sdlc`: `pipx run zouj-ai-sdlc approve 0001 plan`, and the same with `prompt`. Whether
+      pipx starts the engine that way hasn't been tried; it is to be checked by hand before the next release. `uvx` doesn't;
     - a substitution that gives `sdlc` where the guard doesn't see a command start: after a program that runs its arguments
       and isn't on the guard's list, `find . -exec $(which sdlc) $x 0001 plan \;`, in a `case` arm, or after an escaped
       backslash at a line's end, `echo a\\⏎$(which sdlc) $x 0001 plan`.

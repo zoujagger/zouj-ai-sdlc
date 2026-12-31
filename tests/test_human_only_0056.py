@@ -87,6 +87,7 @@ MENTIONS = (  # false positives by the contract: allowed on main, HUMAN_FORM aft
     "git commit -m 'the CLI (sdlc) prompt'", "git log --grep=sdlc prompt", "cat > n.md <<'E'\nrun `sdlc prompt`\nE",
     "git commit -m 'the `sdlc $x` form'", "grep -rn 'sdlc 2>/dev/null $x' docs", "cat > n.md <<'E'\nrun `sdlc $x` here\nE",
     "grep -rl prompt docs | xargs \\\n grep -n sdlc",
+    "git commit -m 'fix\n\n`sdlc` `repair` writes it'", "cat > f.md <<'E'\n`sdlc` `repair` writes it\nE",  # round 3
 )  # fmt: skip
 ALREADY = (  # refused on main, by ENGINE_RES or the engine-event check, and after
     "sdlc hook prompt < f", "$s prompt < f", "./x.sh prompt < f", "/p/bin/sdlc prompt < f", "echo prompt | xargs sdlc",
@@ -155,6 +156,8 @@ GAPS = (  # "Left open by 0056": they pass; a later change that closes one moves
     "A=\"a b\" $(which sdlc) $x 0001 plan", "A=a\\ b $(which sdlc) $x 0001 plan",  # review round 2
     "<<<\"a b\" $(which sdlc) $x 0001 plan", "2>\"a b\" $(which sdlc) $x 0001 plan", "$'sdlc' $x 0001 plan",
     "echo a\\\\\n$(which sdlc) $x 0001 plan", "$\"sdlc\" $x 0001 plan", "$(which sdlc)$y $x 0001 plan",
+    "$(find / -name sdlc -type f | head -1) $x 0001 plan",  # review round 3
+    "pipx run zouj-ai-sdlc approve 0001 plan", "pipx run zouj-ai-sdlc prompt < f",
 )  # fmt: skip
 # review round 1: open too, for the next intent; `%s` is the engine the launcher asks for, from .codex/hooks.json
 BY_HAND = "sh .codex/sdlc-hook.sh user-prompt-submit %s < payload.json"
@@ -406,6 +409,7 @@ class RuleText(t0054.Placed):
                       "the sdlc prompt hook", "`sdlc 2>/dev/null \"$@\"`", "`which sdlc 2>/dev/null $x`",
                       "`time echo \"$(which sdlc) $x\"`", "`sudo cp $(which sdlc) $dir`",  # the mentions
                       "`exec \"$(command -v sdlc)\" \"$@\"`",  # review round 2: a script's line, in a heredoc
+                      "a line that starts with `sdlc` in backquotes",  # review round 3
                       "`S=$(which sdlc)`", "`sudo cp \"$S\" \"$dir\"`",  # the way round for that one
                       "`sdlc: prompt alias`", "`sdlc 2>/dev/null status $x`"):  # how to reword one
             with self.subTest(piece=piece):
