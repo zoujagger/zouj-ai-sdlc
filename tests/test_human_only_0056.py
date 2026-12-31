@@ -2,15 +2,25 @@
 
 `Recogniser` pins `human_only._unbinds` alone (spec contract 1). `Decisions` pins what the gate guard says (contract 2),
 in an initialized repo, one without `.aiops/` and no repo; `Routes` the same through each harness's real hook entry.
+`Aliases` pins the CLI without its five hook aliases (contract 3), and that 0.7.x's hook files still work.
 """
 
+import contextlib
+import io
+import json
 import random
 import re
+import subprocess
+import sys
 import time
 import unittest
+from unittest import mock
 
-import test_human_only_0055 as t0055  # the modules, not their classes: unittest would run those tests twice
+import test_fallback_warning  # the modules, not their classes: unittest would run those tests twice
+import test_human_only_0055 as t0055
+from helpers import INTENT, ROOT, RepoCase, git
 
+from sdlc_engine import cli
 from sdlc_engine.guards import human_only
 
 t0054 = t0055.t0054
@@ -221,6 +231,85 @@ class Routes(t0054.RouteCase):
                     with self.subTest(harness, cwd=cwd, cmd=cmd):
                         self.assertEqual(self.elsewhere(harness, cmd, cwd), plain)
         self.assertEqual(self.snapshot(), before)
+
+
+class Aliases(RepoCase):
+    """R-1: an alias is an unknown command. Every run is in the test's own throwaway repo."""
+
+    EVENTS = ("pre-edit", "pre-bash", "prompt", "session-start", "post-edit")
+
+    def setUp(self):
+        super().setUp()
+        self.write("intent", INTENT)
+        self.payload = {"prompt": "Intent Approved 0001", "cwd": str(self.root), "hook_event_name": "UserPromptSubmit"}
+
+    def state(self):
+        files = {p.relative_to(self.root): p.read_bytes() for p in self.root.rglob("*")
+                 if p.is_file() and ".git" not in p.relative_to(self.root).parts}  # fmt: skip
+        return files, git(self.root, "rev-parse", "HEAD"), git(self.root, "status", "--porcelain")
+
+    def assertApproved(self, r):
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("status: Approved", (self.d / "intent.md").read_text())
+
+    def test_unknown_command(self):
+        before = self.state()
+        for event in self.EVENTS:
+            for env in ({}, {"CLAUDE_PROJECT_DIR": str(self.root)}):
+                with self.subTest(event, env=env):
+                    r = self.run_sdlc(event, stdin=json.dumps(self.payload), env=env)
+                    self.assertEqual((r.returncode, r.stdout), (1, ""))
+                    said = f"unknown command '{event}'\n\nusage: sdlc <command>"
+                    self.assertTrue(r.stderr.startswith(said), r.stderr)
+                    self.assertEqual(self.state(), before)
+
+    def test_the_payload_is_a_real_approval(self):
+        """The control: the same input, given to the real prompt event, opens the gate."""
+        before = self.state()
+        self.assertApproved(self.hook("prompt", self.payload))
+        self.assertNotEqual(self.state()[1], before[1])
+
+    def test_input_is_not_read(self):
+        for event in self.EVENTS:
+            stdin = mock.Mock(read=mock.Mock(side_effect=AssertionError("read")))
+            with self.subTest(event), mock.patch.object(sys, "stdin", stdin), \
+                    contextlib.redirect_stderr(io.StringIO()):  # fmt: skip
+                self.assertEqual(cli.main([event]), 1)
+                stdin.read.assert_not_called()
+
+    def test_released_engine_sh_still_works(self):
+        """0.7.x's hooks/engine.sh (test_fallback_warning.py pins its text by hash): all five events, on this engine."""
+        text = (ROOT / "hooks" / "engine.sh").read_text().replace(test_fallback_warning.Hooks.COMMENT, "")
+        old = self.root.parent / f"{self.root.name}.engine-0.7.sh"
+        old.write_text(text)
+        self.addCleanup(old.unlink)
+        env = {**self.env, "CLAUDE_PLUGIN_ROOT": str(ROOT), "CLAUDE_PROJECT_DIR": str(self.root)}
+
+        def run(event, payload):
+            return subprocess.run(["bash", str(old), event], input=json.dumps(payload), cwd=self.root, env=env,
+                                  capture_output=True, text=True, timeout=60)  # fmt: skip
+
+        shell = self.hook_input("Bash", command="echo x > src/app.py")
+        write = self.hook_input("Write", file_path=str(self.root / "src/app.py"), content="x")
+        for event, payload in (("pre-bash", shell), ("pre-edit", write)):  # state 1: code is read-only
+            r = run(event, payload)
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertIn("BLOCKED [G-LOCK-", r.stderr)
+        r = run("session-start", {"cwd": str(self.root), "source": "startup"})
+        self.assertIn("## zouj-ai-sdlc · intent 0001-csv-export", r.stdout)
+        saved = self.hook_input("Write", file_path=str(self.d / "intent.md"), content="x")
+        r = run("post-edit", {**saved, "hook_event_name": "PostToolUse"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertApproved(run("prompt", self.payload))
+
+    def test_released_codex_launcher_still_approves(self):
+        """0.7.4's Codex launcher (a pinned fixture) hands the human's phrase to its adapter, not to an alias."""
+        launcher = ROOT / "tests" / "fixtures" / "launchers" / "codex-hook-0.7.4.sh"
+        payload = json.dumps({**self.payload, "session_id": "s"})
+        env = {**self.env, "ZOUJ_SDLC_LIB": str(ROOT / "lib")}
+        r = subprocess.run(["sh", str(launcher), "user-prompt-submit"], input=payload, cwd=self.root, env=env,
+                           capture_output=True, text=True, timeout=60)  # fmt: skip
+        self.assertApproved(r)
 
 
 if __name__ == "__main__":

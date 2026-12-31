@@ -390,7 +390,7 @@ TOKENS = (  # random texts, random.Random(56), 3 to 14 tokens each
     `test_guards.py`, `test_conformance.py`, `test_core_parity.py`
   - Covers: AC-1, AC-2, AC-3, AC-4
 
-- [ ] **S2**: Remove the five hook aliases from the CLI
+- [x] **S2**: Remove the five hook aliases from the CLI
   - Files: `tests/test_human_only_0056.py` (modify: class `Aliases`), `tests/test_cli.py` (modify, below),
     `lib/sdlc_engine/cli.py` (modify: the `cli_hooks` import and `EVENTS` branch in `main`, and the two "Deprecated hook
     aliases" lines of the help, go), `lib/sdlc_engine/cli_hooks.py` (modify: `EVENTS` goes)
@@ -571,3 +571,4 @@ No migration, stored data or setting is involved.
 |---|---|---|---|---|
 | 2026-12-31 | S1 | None in the logic: the sketch's functions and constants as written, and no expectation was edited. Red as predicted: 98, 301 and 27 failures. The one-off comparison with `main`'s `_unbinds`: 2,400,000 texts, 11,350 refused by the old code, 0 answers changed. Where the old answer was empty, 25,104 are now `HUMAN_FORM`, all naming `sdlc`. None of `main`'s 1,603 commit messages is newly refused. | The result S1 asks for. Seeds 5600 to 5623, 100,000 texts each. | S1's commit |
 | 2026-12-31 | S1 | Three texts differ from the sketch: the docstrings of `_unbinds` (words and line breaks) and `_human_only` ("0055 and 0056: … the six"), and where the reason of `G-GATE-07` is split between two source lines; the message itself is the plan's. | Lines within 120 characters, and a docstring that would have been out of date. The fixture hashes are of this text. | S1's commit |
+| 2026-12-31 | S2 | None in the code. `Aliases` was red as predicted: 15 failures. In `test_cli.py`, two tests that the step doesn't list were red too, `CliSurface::test_help_lists_the_version_flag` and `Docs::test_command_count_in_docs`; their text didn't change. | Both count the commands through `Docs::public_commands`, which no longer skips the alias line, so they saw 24 commands until that line went. | S2's commit |

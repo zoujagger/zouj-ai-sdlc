@@ -9,8 +9,6 @@ from pathlib import Path
 from . import asset_resources
 from . import cli
 
-EVENTS = ("pre-edit", "pre-bash", "prompt", "session-start", "post-edit")
-
 
 def bootstrap_text():
     text = asset_resources.read_text("skills/using-zouj-ai-sdlc/SKILL.md")

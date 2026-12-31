@@ -85,9 +85,6 @@ Lifecycle (any user or agent)
   unbind <harness>           remove only this engine-managed harness guidance
   hook <event>               internal harness hook dispatch (called by the plugins and launchers)
 
-Deprecated hook aliases (use `sdlc hook <event>`; removed in 0.8.0):
-  pre-edit · pre-bash · prompt · session-start · post-edit
-
 Human only (refused inside Claude Code, and under `OPENCODE=1`)
   uninstall [--yes]          remove the plugin's unmodified scaffold files (never .aiops/NNNN-*); --dry-run: anyone
   approve <id> intent|spec|plan   open a gate (same as typing `Plan Approved NNNN` in the prompt)
@@ -1165,10 +1162,6 @@ def main(argv=None):
         return _print_version()
     if argv[0] == "hook":
         return hook(argv[1] if len(argv) > 1 else "")
-    from . import cli_hooks
-
-    if argv[0] in cli_hooks.EVENTS:
-        return cli_hooks.dispatch(argv[0])
     if argv[0] == "where":  # needs no repo: not even the lookup of its root
         return cmd_where(None, argv[1:])
     if argv[0] not in COMMANDS:
