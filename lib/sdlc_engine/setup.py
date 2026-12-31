@@ -676,8 +676,10 @@ def steps_for_human(root, profile, pending, review=(), install=True):
         )
     first = no_profile_yet(root)[0]
     if first or ".aiops/config.json" in pending:
+        from . import lifecycle
+
         current = config(root)["profile"]
-        command = f"{shlex.quote(str(cli.PLUGIN_ROOT / 'bin' / 'sdlc'))} setup --profile {profile}"
+        command = lifecycle.human_command("setup", "--profile", profile)
         # a downgrade only from a profile that is set: with none yet, `current` is just the engine default
         if not first and current in PROFILES and PROFILES.index(profile) < PROFILES.index(current):  # solo<team
             steps.append(
@@ -844,8 +846,8 @@ def makefile_block(det, kept_makefile=False):
 
             lines.append(
                 "  Review these commands (they run the repo's own scripts), then wire them by running in your own "
-                f"terminal: `{lifecycle.human_command('setup --stack auto --yes')}` (it wires only this untouched "
-                "stub Makefile), or wire them by hand."
+                f"terminal: `{lifecycle.human_command('setup', '--stack', 'auto', '--yes')}` (it wires only this "
+                "untouched stub Makefile), or wire them by hand."
             )
     return "".join(printable(line) + "\n" for line in lines)
 
@@ -858,7 +860,7 @@ def set_first_profile(root, name, cwd=None):
     directory: a fresh repo is scaffolded only from its top (AC-23)."""
     from . import lifecycle
 
-    terminal = lifecycle.human_command(f"setup --profile {name}")
+    terminal = lifecycle.human_command("setup", "--profile", name)
     if name not in PROFILES:
         why = REMOVED_PROFILES.get(name) or (f"unknown profile {name!r}" if name else "no profile was named")
         return False, (
@@ -888,18 +890,18 @@ def set_first_profile(root, name, cwd=None):
             return False, (
                 f"profile NOT set: {why}. Fix the cause, ask Claude to run `sdlc setup --yes` (it creates only the "
                 "missing files), then type the command again, or run in your own terminal: "
-                f"`{lifecycle.human_command(f'setup --profile {name}')}`."
+                f"`{lifecycle.human_command('setup', '--profile', name)}`."
             )
         if why:
             return False, (
                 f"profile NOT set: {why}. Nothing was written. Fix it and type the command "
-                f"again, or run in your own terminal: `{lifecycle.human_command(f'setup --profile {name}')}`."
+                f"again, or run in your own terminal: `{lifecycle.human_command('setup', '--profile', name)}`."
             )
     ok, why = no_profile_yet(root)
     if not ok:
         return False, (
             f"profile NOT set: {why}. The typed setup command only sets a repo's first profile. To change one, "
-            f"the human runs in their own terminal: `{lifecycle.human_command(f'setup --profile {name}')}`."
+            f"the human runs in their own terminal: `{lifecycle.human_command('setup', '--profile', name)}`."
         )
     rel = ".aiops/config.json"
     template = json.loads((cli.TEMPLATES / "scaffold" / rel).read_text())

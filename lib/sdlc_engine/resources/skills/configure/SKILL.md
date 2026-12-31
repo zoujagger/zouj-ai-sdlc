@@ -32,11 +32,8 @@ terminal after that.
    - **No profile is set yet** (the step reads "Choose the profile"): ask them to type `/zouj-ai-sdlc:setup <profile>`
      (one of `/zouj-ai-sdlc:setup solo|team`) as their whole prompt, and wait for the `profile SET` reminder.
      Never type it for them.
-   - **A profile is set:** give them the command to run in their own terminal, exactly:
-
-     `<python> -I <plugin>/bin/sdlc setup --profile <profile>`
-
-     Use the absolute python and plugin paths from the preview's human steps (`sdlc where` prints them too).
+   - **A profile is set:** the preview's human steps hold the exact command for this engine. Give it to them, whole and
+     unchanged, to run in their own terminal (`sdlc where` prints it without `setup --profile <profile>`).
 
    Then ask them to commit `.aiops/config.json` and anything else that changed, through a reviewed PR. CI reads the
    config from the target branch.

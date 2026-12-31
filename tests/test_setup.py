@@ -123,14 +123,15 @@ class Preflight(SetupCase):
 class Plan(SetupCase):
     def test_neutral_recipe(self):
         self.assertEqual(self.run_sdlc("init").returncode, 0)
-        from sdlc_engine import setup
+        from sdlc_engine import approvals, engine_record, engine_roots, setup
 
         for profile in ("solo", "team"):
-            with self.subTest(profile=profile), mock.patch.object(cli, "PLUGIN_ROOT", Path("/a path")):
+            with self.subTest(profile=profile), mock.patch.object(engine_roots, "engine_dir", lambda: "/a path/lib"):
                 steps = setup.steps_for_human(self.root, profile, {})
                 recipe = "\n".join(steps)
                 self.assertNotIn("/zouj-ai-sdlc:", recipe)
-                self.assertIn(f"'/a path/bin/sdlc' setup --profile {profile}", recipe)
+                prefix = f"{approvals.PYTHON} -I -c '{engine_record.USER_SITE_ENTRY}' '/a path/lib'"
+                self.assertIn(f"       {prefix} setup --profile {profile}\n", recipe)
                 self.assertIn(f'"profile": "{profile}"', recipe)
                 self.assertIn("confirm the diff", recipe)
                 self.assertIn("sdlc new <slug>", steps[-1])
@@ -356,7 +357,7 @@ class Owned(SetupCase):
             self.assertEqual(cfg, scaffold, case)  # no solo keys written
             steps = r.stdout.split("Human steps\n", 1)[1]
             self.assertIn("Apply profile solo in your own terminal", steps, case)  # 0007: first profile
-            self.assertIn("bin/sdlc setup --profile solo", steps, case)  # the terminal way, still named
+            self.assertIn("/lib setup --profile solo\n", steps, case)  # the terminal way, still named
             self.assertIn('"commit_approvals": true', steps, case)
             (self.root / ".aiops" / "config.json").unlink()
         human = self.setup_run("--profile", "solo", "--yes")  # a human run still applies it
@@ -396,14 +397,14 @@ class Owned(SetupCase):
         r = self.setup_run("--profile", "solo", "--yes", env={"CLAUDECODE": "1"})
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         steps = r.stdout.split("Human steps\n", 1)[1]
-        self.assertIn("bin/sdlc setup --profile solo", steps)
+        self.assertIn("/lib setup --profile solo\n", steps)
         self.assertIn("your own terminal", steps)
         before = self.snapshot()
         again = self.setup_run("--profile", "solo", env={"CLAUDECODE": "1"})  # no --yes, no tty
         self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
         self.assertIn("Nothing for the agent to write", again.stdout)
         self.assertNotIn("Applied", again.stdout)
-        self.assertIn("bin/sdlc setup --profile solo", again.stdout.split("Human steps\n", 1)[1])
+        self.assertIn("/lib setup --profile solo\n", again.stdout.split("Human steps\n", 1)[1])
         self.assertEqual(self.snapshot(), before)
 
     def test_diff_shown_before_confirmation(self):
@@ -1518,7 +1519,7 @@ class FirstProfile(SetupCase):
         ok, msg = self.S.set_first_profile(self.root, name)
         self.assertFalse(ok, msg)
         self.assertIn("profile NOT set", msg)
-        self.assertIn(f"bin/sdlc setup --profile {name}", msg)  # the terminal command
+        self.assertIn(f"/lib setup --profile {name}`", msg)  # the terminal command
         self.assertIn(" -I ", msg)
         for needle in needles:
             self.assertIn(needle, msg)

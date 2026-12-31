@@ -34,8 +34,7 @@ class CliSurface(unittest.TestCase):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             self.assertEqual(cli.main(["--help"]), 0)
-        self.assertIn("pre-edit · pre-bash · prompt · session-start · post-edit", out.getvalue())
-        self.assertIn("deprecated", out.getvalue().lower())
+        self.assertNotIn("deprecated", out.getvalue().lower())  # 0056: the hook aliases are gone
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
             self.assertEqual(cli.main(["not-a-command"]), 1)
@@ -166,7 +165,9 @@ class CliSurface(unittest.TestCase):
 
 
 class CliHooks(unittest.TestCase):
-    def test_canonical_dispatch_and_legacy_aliases(self):
+    def test_canonical_dispatch_only(self):
+        import contextlib
+        import io
         import sys
         from unittest.mock import patch
 
@@ -178,9 +179,11 @@ class CliHooks(unittest.TestCase):
             with self.subTest(event=event), patch.object(cli_hooks, "dispatch", return_value=7) as dispatch:
                 self.assertEqual(cli.main(["hook", event]), 7)
                 dispatch.assert_called_once_with(event)
-            with self.subTest(legacy=event), patch.object(cli_hooks, "dispatch", return_value=7) as dispatch:
-                self.assertEqual(cli.main([event]), 7)
-                dispatch.assert_called_once_with(event)
+            with self.subTest(alone=event), patch.object(cli_hooks, "dispatch", return_value=7) as dispatch:
+                with contextlib.redirect_stderr(io.StringIO()) as error:
+                    self.assertEqual(cli.main([event]), 1)  # 0056: an unknown command
+                self.assertIn(f"unknown command {event!r}", error.getvalue())
+                dispatch.assert_not_called()
 
 
 class Init(RepoCase):
@@ -1044,7 +1047,7 @@ class SetupCommand(RepoCase):
         head = git(self.root, "rev-parse", "HEAD")
         ctx = self.context("/zouj-ai-sdlc:setup solo")  # a downgrade: a terminal run only
         self.assertIn("profile NOT set", ctx)
-        self.assertIn("bin/sdlc setup --profile solo", ctx)
+        self.assertIn(f"`{terminal_command()} setup --profile solo`", ctx)
         self.assertEqual((self.profile(), git(self.root, "rev-parse", "HEAD")), ("team", head))
 
     def test_approval_phrases_unchanged(self):
@@ -1057,7 +1060,7 @@ class SetupCommand(RepoCase):
     def test_agent_setup_and_writes_still_cannot_change_config(self):
         r = self.run_sdlc("setup", "--profile", "solo", "--yes", env={"CLAUDECODE": "1"})
         self.assertEqual((self.root / CONFIG).read_bytes(), self.before, r.stdout + r.stderr)
-        self.assertIn("sdlc setup --profile solo", r.stdout)
+        self.assertIn(f"{terminal_command()} setup --profile solo\n", r.stdout)
         self.assertNotIn("Setup Profile", r.stdout)
         self.assertIn('(profile solo)" --', r.stdout)  # the scaffold commit names the chosen profile, not the default
         edit = self.hook("pre-edit", self.hook_input("Write", file_path=str(self.root / CONFIG), content="{}"))
@@ -1090,9 +1093,9 @@ class SetupCommand(RepoCase):
 def terminal_command():
     import shlex
     from helpers import ROOT
-    from sdlc_engine import approvals
+    from sdlc_engine import approvals, engine_record
 
-    return f"{approvals.PYTHON} -I {shlex.quote(str(ROOT / 'bin' / 'sdlc'))}"
+    return f"{approvals.PYTHON} -I -c '{engine_record.USER_SITE_ENTRY}' {shlex.quote(str(ROOT / 'lib'))}"
 
 
 class Where(RepoCase):
@@ -1238,17 +1241,17 @@ class Docs(unittest.TestCase):
 
     @staticmethod
     def public_commands():
-        """The commands `sdlc --help` lists, read from cli.USAGE: one per line indented by two spaces, the deprecated
-        aliases' line (joined by `·`) excluded (0041 R-9, R-12)."""
+        """The commands `sdlc --help` lists, read from cli.USAGE: one per line indented by two spaces (0041 R-9,
+        R-12)."""
         from sdlc_engine import cli
 
-        return {m.group(1) for line in cli.USAGE.splitlines() if "·" not in line
+        return {m.group(1) for line in cli.USAGE.splitlines()
                 for m in [re.match(r"  ([a-z][a-z-]*)(?: |$)", line)] if m}
 
     def test_help_names_the_harnesses(self):
         """0041 R-12 (AC-4): the help calls `hook` a harness dispatch, names OPENCODE=1 among the human-only
-        refusals, no longer mentions signers, and names 0.8.0 (0.7.0 until its release) as the removal release of the deprecated forms; it still
-        lists the 23 public commands."""
+        refusals, and no longer mentions signers or, since 0056, the hook aliases; it still lists the 23 public
+        commands. The retired `legacy-approvals` names 0.8.0 as its removal release."""
         import contextlib
         import io
 
@@ -1258,9 +1261,9 @@ class Docs(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             self.assertEqual(cli.main(["--help"]), 0)
         text = " ".join(out.getvalue().split())
-        for piece in ("OPENCODE=1", "removed in 0.8.0", "harness hook dispatch"):
+        for piece in ("OPENCODE=1", "harness hook dispatch"):
             self.assertIn(piece, text)
-        for piece in ("signers", "Claude hook dispatch"):
+        for piece in ("signers", "Claude hook dispatch", "aliases"):
             self.assertNotIn(piece, text)
         self.assertEqual(self.public_commands(), (set(cli.COMMANDS) - {"legacy-approvals"}) | {"hook"})
         self.assertEqual(len(self.public_commands()), 23)
@@ -1645,23 +1648,29 @@ class Docs(unittest.TestCase):
         self.assertEqual(found, [], found)
 
     def test_command_count_in_docs(self):
-        """0041 R-9 (AC-3): README's Standalone CLI section and docs/adoption.md state the CLI's own public command
-        count, read from cli.USAGE (23)."""
+        """0041 R-9 (AC-3): README's Standalone CLI section, docs/adoption.md and, since 0056, the quick reference
+        state the CLI's own public command count, read from cli.USAGE (23). The quick reference names each one, and the
+        retired `legacy-approvals` apart from them."""
         n = len(self.public_commands())
+        quick = self.text("COMMANDS-QUICK-REF.md").split("\n## Engine commands (terminal)\n", 1)[1]
+        listed, rest = quick.split("\n\n", 1)
+        self.assertEqual(set(re.findall(r"`sdlc ([a-z-]+)`", listed)), self.public_commands())
+        self.assertRegex(" ".join(rest.split()), r"^The retired `sdlc legacy-approvals` ")
+        self.assertNotRegex(" ".join(listed.split()), r"public CLI has \d+ public")
         section = self.text("README.md").split("\n### Standalone CLI\n", 1)[1].split("\n### ", 1)[0]
-        for name, text in (("README.md Standalone CLI", section), ("docs/adoption.md", self.text("docs/adoption.md"))):
+        for name, text in (("README.md Standalone CLI", section), ("docs/adoption.md", self.text("docs/adoption.md")),
+                           ("COMMANDS-QUICK-REF.md", listed)):  # fmt: skip
             flat = " ".join(text.split())
             self.assertIn(f"{n} public commands", flat, name)
             self.assertIsNone(re.search(r"\b(?!%d\b)\d+[- ](?:public )?commands?\b" % n, flat), name)
 
     COMMAND_DOCS = ("README.md", "COMMANDS-QUICK-REF.md", "TROUBLESHOOTING.md")
-    DEPRECATED_ALIASES = {"pre-edit", "pre-bash", "prompt", "session-start", "post-edit"}
 
     def test_documented_commands_exist(self):
         """0041 R-13 (AC-4): every `sdlc <word>` command form in inline code or a fenced block of README.md,
-        docs/*.md, COMMANDS-QUICK-REF.md and TROUBLESHOOTING.md names a key of cli.COMMANDS or `hook`; a deprecated
-        alias only on a line that says "deprecated". `zouj-ai-sdlc`, `sdlc_engine` and `.../sdlc` paths followed by a
-        command are read the same way: the word after `sdlc` is what is checked."""
+        docs/*.md, COMMANDS-QUICK-REF.md and TROUBLESHOOTING.md names a key of cli.COMMANDS or `hook`.
+        `zouj-ai-sdlc`, `sdlc_engine` and `.../sdlc` paths followed by a command are read the same way: the word after
+        `sdlc` is what is checked."""
         from sdlc_engine import cli
 
         known = set(cli.COMMANDS) | {"hook"}
@@ -1677,8 +1686,6 @@ class Docs(unittest.TestCase):
                     for m in word.finditer(line):
                         w = m.group(1)
                         if w in known:
-                            continue
-                        if w in self.DEPRECATED_ALIASES and "deprecated" in line.lower():
                             continue
                         bad.append(f"{name}: sdlc {w}  ({line.strip()[:80]})")
         self.assertEqual(bad, [])

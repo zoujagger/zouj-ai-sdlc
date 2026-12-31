@@ -1,8 +1,9 @@
 """The only writer of the user-level engines record `~/.config/zouj-ai-sdlc/engines` (0053, ADR 0011).
 
 The reader is engine_roots.read_record, which every guarded call runs; a hook imports it only to word a refusal
-(guards/human_only.py, 0054). Imported by cli.py, lifecycle.py and projections.py, inside the commands that need it
-(`bind`, `unbind`, `repair`, `upgrade`).
+(guards/human_only.py, 0054) or to print the human's command (lifecycle.human_command, 0056). Always imported inside a
+function, never at the top of a module: by the commands that read or change the record, such as `bind`, `unbind`, `repair`,
+`upgrade` and `doctor`, and by whatever prints the human's command, such as `where`, `status` and `setup`.
 """
 
 import collections
@@ -380,13 +381,17 @@ def confirm_record(engine, home, opts, ask=None, place="unplaced"):
 USER_SITE_ENTRY = "import sys; sys.path.insert(0, sys.argv.pop(1)); from sdlc_engine.cli import main; sys.exit(main())"
 
 
+def in_own_site(lib):
+    """Whether `lib` is a site directory of the running Python: where its `-I -m` looks for the module (0055, 0056)."""
+    return os.path.realpath(lib) in {os.path.realpath(p) for p in site.getsitepackages()}
+
+
 def engine_command(*args, engine=None):
     """The exact command the human runs in their own terminal: this engine's, not the plugin's (0053 contract 9). It
     names the interpreter and the engine's directory only, never a file beside it: in a directory of its own, the agent
     could have written `bin/sdlc` and any marker of a checkout (0055 contract 3)."""
     engine = engine or running()
-    own = {os.path.realpath(p) for p in site.getsitepackages()}  # where `-I -m` looks for the module
-    run = ["-m", "sdlc_engine.cli"] if os.path.realpath(engine.lib) in own else ["-c", USER_SITE_ENTRY, engine.lib]
+    run = ["-m", "sdlc_engine.cli"] if in_own_site(engine.lib) else ["-c", USER_SITE_ENTRY, engine.lib]
     return " ".join(shlex.quote(a) for a in (engine.py, "-I", *run, *args))
 
 

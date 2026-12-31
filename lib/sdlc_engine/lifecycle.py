@@ -12,7 +12,6 @@ import hashlib
 import json
 import os
 import re
-import shlex
 import sys
 from fnmatch import fnmatchcase
 
@@ -1065,9 +1064,16 @@ def _held_note(name, verb, human, tail=""):
         )
 
 
-def human_command(name):
-    """The exact command the human runs in their own terminal (absolute python and plugin path, isolated)."""
-    return f"{approvals.PYTHON} -I {shlex.quote(str(PLUGIN_ROOT / 'bin' / 'sdlc'))} {name}"
+def human_command(*args):
+    """The exact command the human runs in their own terminal (0056 contract 4): engine_record.engine_command's form,
+    so no file beside the engine is named. An engine in the running Python's own site directory names that Python. Any
+    other names the system's when it exists: `bin/sdlc` runs under the first `python3` on PATH, perhaps a project's."""
+    from . import engine_record, engine_roots
+
+    lib = engine_roots.engine_dir()
+    system = approvals.PYTHON if os.path.isabs(approvals.PYTHON) else ""
+    py = (sys.executable if engine_record.in_own_site(lib) else system or sys.executable) or "python3"
+    return engine_record.engine_command(*args, engine=engine_record.Engine(py, lib, ""))
 
 
 def agent_may_write(root, rel):

@@ -2,6 +2,7 @@
 `bind`, `repair` or `upgrade` may record. Every test has its own HOME (helpers.HomeIsolation)."""
 
 import os
+import shlex
 import shutil
 import stat
 import subprocess
@@ -12,7 +13,7 @@ from unittest import mock
 
 from helpers import ROOT, HomeIsolation
 
-from sdlc_engine import engine_record, engine_roots
+from sdlc_engine import approvals, engine_record, engine_roots, lifecycle
 
 HEADER = engine_roots.HEADER
 RUN = f"-I -c '{engine_record.USER_SITE_ENTRY}'"  # the printed command, between the interpreter and the engine (0055)
@@ -951,9 +952,71 @@ class Command(RecordCase):
         with mock.patch("site.getsitepackages", lambda: ["/nowhere"]):
             self.assertNotIn(" -m ", engine_record.engine_command("bind", "codex", engine=engine))
 
+    def test_where_runs_from_each_layout(self):
+        """0056 AC-3: the first line of `sdlc where`, pasted, runs the engine that printed it, whatever stands beside
+        that engine, first on PATH or in CLAUDE_PLUGIN_ROOT."""
+        venv, traps = self.temp_home / "my venv", self.temp_home / "traps"
+        env = {**os.environ, "PYTHONUSERBASE": str(self.temp_home / "user base")}
+        self.output(sys.executable, "-m", "venv", "--without-pip", str(venv), env=env)
+        venv_py = str(venv / "bin" / "python")
+        site_dir = self.output(venv_py, "-I", "-c", "import site; print(site.getsitepackages()[0])", env=env)
+        user = self.output(sys.executable, "-c", "import site; print(site.getusersitepackages())", env=env)
+        for found in (site_dir, user):  # never outside this test's directory
+            self.assertTrue(engine_roots._inside(os.path.realpath(found.rstrip("\n")), self.home), found)
+        traps.mkdir()
+        self.plant(traps)  # what CLAUDE_PLUGIN_ROOT names
+        for name in ("python3", "sdlc"):  # and what stands first on PATH when the line is pasted
+            (traps / "bin" / name).write_text("#!/bin/sh\necho PLANTED\n")
+            (traps / "bin" / name).chmod(0o755)
+        plugin = self.temp_home / ".claude" / "plugins" / "cache" / "zouj" / "zouj-ai-sdlc" / "9.0.5"
+        layouts = {  # name: (the Python that runs it, its engine's directory, its version)
+            "checkout": (sys.executable, ROOT / "lib", engine_record.running().version),
+            "checkout, a project's virtualenv": (venv_py, ROOT / "lib", engine_record.running().version),
+            "plugin": (sys.executable, self.installed(plugin / "lib", "9.0.5"), "9.0.5"),
+            "virtualenv": (venv_py, self.installed(Path(site_dir.rstrip("\n")), "9.0.3"), "9.0.3"),
+            "user site": (sys.executable, self.installed(Path(user.rstrip("\n")), "9.0.4"), "9.0.4"),
+            "target": (sys.executable, self.installed(self.temp_home / "opt" / "my x" / "lib", "9.0.2"), "9.0.2"),
+        }
+        self.plant(plugin)
+        self.plant(self.temp_home / "opt" / "my x")
+        system = approvals.PYTHON if os.path.isabs(approvals.PYTHON) else ""
+        for layout, (py, lib, version) in layouts.items():
+            with self.subTest(layout):
+                said = self.output(py, "-I", "-c", engine_record.USER_SITE_ENTRY, str(lib), "where", cwd="/",
+                                   env={**env, "CLAUDE_PLUGIN_ROOT": str(traps)})  # fmt: skip
+                line = said.splitlines()[0]
+                own = layout == "virtualenv"
+                self.assertEqual(shlex.split(line)[0], py if own else system or py)
+                self.assertEqual("-m sdlc_engine.cli" in line, own, line)
+                self.assertNotIn("bin/sdlc", line)
+                path = f"{traps / 'bin'}:{os.environ['PATH']}"
+                r = subprocess.run(["sh", "-c", f"{line} --version"], cwd="/", env={**env, "PATH": path}, text=True,
+                                   capture_output=True, stdin=subprocess.DEVNULL, timeout=60)  # fmt: skip
+                self.assertEqual((r.returncode, r.stdout), (0, f"zouj-ai-sdlc {version}\n"), line + r.stderr)
+
+    def test_human_command(self):
+        """0056 contract 4: which Python the line names; each argument is a word of its own."""
+        lib = self.engine("co")
+        cases = (  # (the running Python's own site directory?, the system's Python, the running one, named)
+            (False, "/usr/bin/python3", "/v/bin/python", "/usr/bin/python3"),
+            (False, "python3", "/v/bin/python", "/v/bin/python"),  # no /usr/bin/python3
+            (False, "python3", "", "python3"),
+            (True, "/usr/bin/python3", "/v/bin/python", "/v/bin/python"),
+            (True, "/usr/bin/python3", "", "python3"),
+        )
+        for own, system, running, named in cases:
+            with self.subTest(own=own, system=system, running=running), \
+                    mock.patch("site.getsitepackages", lambda own=own: [lib] if own else ["/nowhere"]), \
+                    mock.patch.object(engine_roots, "engine_dir", lambda: lib), \
+                    mock.patch.object(approvals, "PYTHON", system), mock.patch.object(sys, "executable", running), \
+                    mock.patch.dict(os.environ, {"CLAUDE_PLUGIN_ROOT": "/planted"}):  # fmt: skip
+                run = "-I -m sdlc_engine.cli" if own else f"{RUN} {lib}"
+                self.assertEqual(lifecycle.human_command(), f"{named} {run}")
+                self.assertEqual(lifecycle.human_command("setup", "--profile", "a b;c"),
+                                 f"{named} {run} setup --profile 'a b;c'")  # fmt: skip
+
     def test_user_site(self):
         """0053 review: `-I` leaves the user site out, so `-m` finds no engine of a `pip install --user`."""
-        import shlex
         import shutil
 
         lib = self.temp_home / ".local/lib/a b/site-packages"

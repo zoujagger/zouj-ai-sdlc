@@ -11,7 +11,7 @@ approve with `sdlc approve` in your own terminal). If you're stuck, `sdlc feedba
   install, or one using another plugin directory, won't see the phrase.
 - **Or approve from your own terminal:** `/usr/bin/python3 -I <plugin>/bin/sdlc approve NNNN intent|spec|plan`,
   under `solo` and `team` alike. It refuses inside Claude Code, the `!` prefix included, because approving is a human
-  act. Lost the path? `sdlc where` prints it.
+  act. No plugin install, or no idea where it is? `sdlc where` prints the whole command to paste before `approve`.
 - **Check the gate:** `sdlc status` shows `intent ✓ · spec … · plan …`.
 
 ## Typing `/zouj-ai-sdlc:setup solo` (or `team`) doesn't set the profile, or says `profile NOT set`
@@ -32,8 +32,8 @@ approve with `sdlc approve` in your own terminal). If you're stuck, `sdlc feedba
   `sdlc setup --profile <p>` in your own terminal instead, then set them back. `sdlc approve` and `sdlc doctor`
   refuse the same keys, so a team profile needs them unset anyway.
 - **"a profile is already set here":** the command sets a repo's **first** profile only. To change one, run
-  `sdlc setup --profile <name>` in your own terminal (`sdlc where` prints the command with its full path), then
-  commit `.aiops/config.json` through a reviewed PR.
+  `sdlc setup --profile <name>` in your own terminal (`sdlc where` prints the whole command to paste in place of
+  `sdlc`), then commit `.aiops/config.json` through a reviewed PR.
 - **"config.json was edited after setup":** the command only fills in an untouched config. Use the terminal command
   above, which shows the change as a diff before writing.
 - **"… is already Approved" (or Closed):** a gate was opened under the default profile, so changing how approvals are
@@ -56,8 +56,8 @@ approve with `sdlc approve` in your own terminal). If you're stuck, `sdlc feedba
 - **`doctor` says "`strict` was removed in 0.5.0" or "… is no longer read":** see
   [upgrading to 0.5.0](docs/install.md#upgrading-to-050).
 - **Reviews too heavy for a solo project?** In a repo with no profile yet, type `/zouj-ai-sdlc:setup solo`. If a
-  profile is set, run `sdlc setup --profile solo` in your terminal (`sdlc where` prints the full command). Approvals
-  are then the typed phrase and its approval commit. The workflow and the gates stay the same.
+  profile is set, run `sdlc setup --profile solo` in your terminal (`sdlc where` prints the whole command to paste in place
+  of `sdlc`). Approvals are then the typed phrase and its approval commit. The workflow and the gates stay the same.
 
 ## `git push` fails
 - **"could not read Username":** git has no credential helper. Run `gh auth setup-git`, or configure any helper.
@@ -162,8 +162,8 @@ pager and hooks. Setup's checks, and any git command you run in that checkout, c
 - **`upgrade` says a file is kept (modified):** you changed it, so upgrade only rewrote its CI ref and printed the
   diff against the new template. Merge what you want by hand.
 - **`upgrade` run by Claude left files for you:** human-owned files (workflows, `.claude/settings.json`,
-  `.aiops/config*`, CODEOWNERS) and code under the read-only lock are yours. Run the printed
-  `<python> -I <plugin>/bin/sdlc upgrade` in your own terminal (`sdlc where` prints that prefix), then commit.
+  `.aiops/config*`, CODEOWNERS) and code under the read-only lock are yours. Run the command
+  it printed, which ends in `upgrade`, in your own terminal, then commit.
 - **`! … ZOUJ_SDLC_REF is not a literal`:** your workflow sets the ref with an expression; upgrade leaves it
   alone. Set it to the printed sha yourself.
 - **`upgrade` didn't create a new workflow:** it belongs to a part this repo doesn't have. `upgrade` and `repair` never

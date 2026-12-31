@@ -69,10 +69,11 @@ plugin tree has no drift, and `make validate` passes with warnings. Startup time
 no engine code has changed since but one comment.
 
 **Not verified:** no live Codex or OpenCode session, and no real uv, pipx or system install; the human checks Codex, uv
-and pipx by hand before the release (plan, stress test 3). macOS and the other Python versions run in CI. The installed
-0.7.4 guard blocked some of the reviewers' probes, so they traced those forms by hand; the ones they asked for were then
-judged with the branch's guard by the authoring session, and every prediction held but two, where the guard was the stricter
-one: a path inside this checkout is refused by another rule (`G-FAIL-07`), and so is `sdlc >$(cat $(echo f)) approve …`.
+and pipx by hand before the release (plan, stress test 3). CI runs Ubuntu with Python 3.12 only: it covers neither macOS
+nor other Python versions. The installed 0.7.4 guard blocked some of the reviewers' probes, so they traced those forms by
+hand; the ones they asked for were then judged with the branch's guard by the authoring session, and every prediction held
+but two, where the guard was the stricter one: a path inside this checkout is refused by another rule (`G-FAIL-07`), and
+so is `sdlc >$(cat $(echo f)) approve …`.
 
 ## Score
 | Dimension | Weight | Score | Notes |

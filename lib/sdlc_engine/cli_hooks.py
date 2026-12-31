@@ -9,8 +9,6 @@ from pathlib import Path
 from . import asset_resources
 from . import cli
 
-EVENTS = ("pre-edit", "pre-bash", "prompt", "session-start", "post-edit")
-
 
 def bootstrap_text():
     text = asset_resources.read_text("skills/using-zouj-ai-sdlc/SKILL.md")
@@ -85,7 +83,7 @@ def hook_profile(data, match):
             "profile NOT set: the setup command acts only on the session's repo "
             f"({setup.printable(session or 'unknown')}), and the prompt's working directory resolves to "
             f"{setup.printable(str(root))}. Nothing was written. Type it from the session's repo, or run in your own "
-            f"terminal there: `{lifecycle.human_command(f'setup --profile {name}')}`."
+            f"terminal there: `{lifecycle.human_command('setup', '--profile', name)}`."
         )
     elif any(cli.git(Path(directory), "config", "core.worktree") for directory in (session, data.get("cwd") or session)):
         msg = (
@@ -93,7 +91,7 @@ def hook_profile(data, match):
             f"the session's repo {setup.printable(session)} resolves to {setup.printable(str(root))}. Nothing was "
             "written. Remove it (`git config --unset core.worktree`) and type the command again, or run in your own "
             "terminal there: "
-            f"`{lifecycle.human_command(f'setup --profile {name}')}`."
+            f"`{lifecycle.human_command('setup', '--profile', name)}`."
         )
     else:
         _ok, msg = setup.set_first_profile(root, name, cwd=data.get("cwd"))

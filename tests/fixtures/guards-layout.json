@@ -327,5 +327,14 @@
  "HUMAN_FORM": "human_only",
  "HUMAN_SUB_RE": "human_only",
  "ARRAY_FD_RE": "human_only",
- "EMPTY_WORD_RE": "human_only"
+ "EMPTY_WORD_RE": "human_only",
+ "HIDDEN_SUBS": "human_only",
+ "PROMPT_RE": "human_only",
+ "MAYBE_SUB_RE": "human_only",
+ "LITERAL_RE": "human_only",
+ "RUNNERS": "human_only",
+ "START_WORDS": "human_only",
+ "_could_be_sub": "human_only",
+ "SETS_RE": "human_only",
+ "PART_RE": "human_only"
 }

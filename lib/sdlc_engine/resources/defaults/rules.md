@@ -56,12 +56,25 @@ in a here-string, in a variable that holds the command (`c='sdlc close 1'; $c`),
 are refused as well: `sdlc close` in backquotes in a search, a commit message or a heredoc; `sdlc` in brackets before the
 word, as in `(sdlc) hook`; `sdlc`, a redirect and then the word, even on the next line; `sdlc` right after punctuation
 other than `.` or `-`, and then the word, as in `git log --grep=sdlc hook` or `**sdlc close**`; and `xargs` before a line
-continuation, with `sdlc` and one of the five in the command. A check of the text can't be complete (a variable after a hidden `sdlc` isn't read, for example): a
-form that passes is still human-only.
+continuation, with `sdlc` and one of the five in the command.
+`sdlc prompt` is refused too, plain or hidden in one of those ways (0056). This version has no such command, but in 0.7.4
+and before it does what `sdlc hook prompt` does, so a made-up approval phrase could open a gate. A substitution or
+a variable after a hidden `sdlc` is refused when it could become one of these subcommands, as in `sdlc 2>/dev/null $x` or
+`$(which sdlc) $x`; after a plain `sdlc` it already was. Harmless text is refused with them:
+`sdlc prompt` in a search, a commit message or a heredoc, as in `git commit -m 'the sdlc prompt hook'`; `(sdlc) prompt`;
+`sdlc $x` in backquotes; a line that starts with `sdlc` in backquotes and then another word in backquotes; a wrapper's `sdlc 2>/dev/null "$@"` or `exec "$(command -v sdlc)" "$@"`, also in a heredoc that
+writes the script;
+`which sdlc 2>/dev/null $x` on one line; and a command after a wrapper (`time`, `sudo`, `su`) or a shell, as in
+`time echo "$(which sdlc) $x"` or `sudo cp $(which sdlc) $dir`.
+A check of the text can't be complete (`sdlc ?pprove`, with a glob, isn't read, for example): a form that passes is still
+human-only.
 Instead: ask the human: they type `Intent|Spec|Plan Approved NNNN`, or run the command in their own terminal. To
 change engine files, copy, move or edit them only inside this project (every path inside it, no `cd`), or use the
 Edit/Write tool; run the engine as `sdlc <command>`. If a command only mentions one of the five, leave out `sdlc` and any
-word with `$` or a backquote right before the subcommand, or write the text with the Edit/Write tool. If it only mentions
+word with `$` or a backquote right before the subcommand, or write the text with the Edit/Write tool. The same goes for
+`prompt`, where a colon is enough too (`sdlc: prompt alias`). If a variable follows `sdlc`, write the subcommand before it
+(`sdlc 2>/dev/null status $x`), or write the script with the Edit/Write tool. For the path to `sdlc` after a wrapper, use
+two lines: `S=$(which sdlc)`, then `sudo cp "$S" "$dir"`. If the command only mentions
 an unbind, leave out the harness name, or `sdlc` and any word like `[0054]` right before `unbind`, or write the text with
 the Edit/Write tool.
 

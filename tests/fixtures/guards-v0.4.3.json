@@ -81,6 +81,7 @@
   "GUARDED_HARNESSES",
   "GUARDED_RE",
   "HEAD_MOVERS",
+  "HIDDEN_SUBS",
   "HOME_VAR_RE",
   "HUMAN_FORM",
   "HUMAN_SUBS",
@@ -92,14 +93,17 @@
   "INPLACE",
   "INTENT_DIR_RE",
   "INTENT_TREE_RE",
+  "LITERAL_RE",
   "LS_FILES_BYTES",
   "LS_FILES_CHUNK",
   "MACHINE_LOCAL_FILES",
   "MAKE_WRITERS",
   "MARKERS",
   "MAX_COMMAND_BYTES",
+  "MAYBE_SUB_RE",
   "NEW_BRANCH_OPTS",
   "PARALLEL_VALUE_OPTS",
+  "PART_RE",
   "PATCH_BYTES",
   "PATCH_LIMIT",
   "PATCH_PATH_LIMIT",
@@ -118,6 +122,7 @@
   "PLUGIN_ROOT",
   "PLUMBING",
   "PREFIXES",
+  "PROMPT_RE",
   "PWD_RE",
   "Path",
   "REFS_DELETED",
@@ -127,9 +132,11 @@
   "REPLACE_REFS",
   "RESET",
   "RSYNC_VALUE_OPTS",
+  "RUNNERS",
   "SAFE_READ_COMMANDS",
   "SCAFFOLD_RE",
   "SCHEMAS",
+  "SETS_RE",
   "SHELLS",
   "SHELLS_RE",
   "SHELL_C",
@@ -138,6 +145,7 @@
   "SHELL_RUN_RE",
   "SIGNING_CONFIG_RE",
   "SPACE_RUN_RE",
+  "START_WORDS",
   "SUBSTITUTED_CALL_BYTES",
   "SUBSTITUTED_CALL_LIMIT",
   "SUBSTITUTED_LIMIT",
@@ -196,6 +204,7 @@
   "_computed_declaration",
   "_contains_protected",
   "_copy_in_project",
+  "_could_be_sub",
   "_deadline",
   "_declarations",
   "_deletes_branches",
@@ -1585,7 +1594,7 @@
    "names": [
     "_human_only"
    ],
-   "sha256": "91d1be0f03c9fd89dba534d0aba6ed9fd6e07fa5973b7c9034286295ff90014e",
+   "sha256": "b9ffcd965c7849125edf18909e679ab28f372c2b9039b2c06a1f0d7b12c3abe0",
    "uses": [
     "ENV_RES",
     "FORMAT_TRAILER_RE",
@@ -3661,15 +3670,21 @@
    "names": [
     "_unbind_scan"
    ],
-   "sha256": "e09a47bda07d7b2f0281cd0a31016daa3972748949c0d79e8ba1f0a84fa33f95",
+   "sha256": "0f60aecb5334c2ad94d4ce5eeda8e4cf968dd021d92cffe6d9ab00ebddf15810",
    "uses": [
     "ARRAY_FD_RE",
     "HUMAN_FORM",
     "HUMAN_SUB_RE",
+    "PART_RE",
+    "PROMPT_RE",
+    "RUNNERS",
+    "SETS_RE",
+    "START_WORDS",
     "UNBIND_FD_RE",
     "UNBIND_SDLC_RE",
     "UNBIND_WORD_RE",
     "UNREADABLE_WORD_RE",
+    "_could_be_sub",
     "_unbind_name",
     "re"
    ]
@@ -3678,13 +3693,15 @@
    "names": [
     "_unbinds"
    ],
-   "sha256": "cc4fa2f5f40b56e1328347cf2bc3a3ddfa6f9046bdaf6e020f82f17b92098b26",
+   "sha256": "52f797b96ccc318976b3b863573e24e20522ab79638dd45c41e622bb23e09ecb",
    "uses": [
     "EMPTY_HERE_RE",
     "EMPTY_WORD_RE",
     "HUMAN_FORM",
     "HUMAN_SUB_RE",
     "INNER_SUBST_RE",
+    "MAYBE_SUB_RE",
+    "PROMPT_RE",
     "_unbind_scan",
     "re"
    ]
@@ -3748,6 +3765,86 @@
     "EMPTY_WORD_RE"
    ],
    "sha256": "45b8f0c802eabbb739ed325ecfd6cd1851013dea8689fab6cad0dc2a0a99eecf",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "HIDDEN_SUBS"
+   ],
+   "sha256": "84c838aec76045aea313ccc240daa3adc7e0df54f14e991b2e936940fbfbff8e",
+   "uses": []
+  },
+  {
+   "names": [
+    "PROMPT_RE"
+   ],
+   "sha256": "8a68c8ed52678a429773a8d02aecb6cdc478ea2451c370021d56663baefc5b23",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "MAYBE_SUB_RE"
+   ],
+   "sha256": "772d377e8b5b9ac5fdf3f9599ba3dd15c71d819b37af37a25ca92d888b2111a7",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "LITERAL_RE"
+   ],
+   "sha256": "9b2b08daf035148c7684d4f0f60f15f6f631350c546f865c575743a1ec3b3e4e",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "RUNNERS"
+   ],
+   "sha256": "db98492e4fcd2c1f0ec1c6b01c1b9c9673a9d98bd5604f6cf95f20a478dc4022",
+   "uses": [
+    "START_WORDS",
+    "TEXT_RUNNERS",
+    "WRAPPER_WORDS"
+   ]
+  },
+  {
+   "names": [
+    "START_WORDS"
+   ],
+   "sha256": "1f02c7f20a8af0b15cb54cdbbf67f44051633e69ed16f7df366331fc7f363994",
+   "uses": []
+  },
+  {
+   "names": [
+    "_could_be_sub"
+   ],
+   "sha256": "97b3891b1f2c6a5de719cf8ed881f55bc8885d558d1f937d1442a1fba22d2c3e",
+   "uses": [
+    "HIDDEN_SUBS",
+    "LITERAL_RE"
+   ]
+  },
+  {
+   "names": [
+    "SETS_RE"
+   ],
+   "sha256": "1146104bd2d20843c73ea25d24086d8614e59cb76624011c965b024c6462a610",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "PART_RE"
+   ],
+   "sha256": "9c32ffc1845bc9b956d36f44554eb137fb71e8e62c4f1e6b5c472e20c678eed1",
    "uses": [
     "re"
    ]

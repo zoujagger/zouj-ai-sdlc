@@ -7,13 +7,12 @@ import datetime
 import json
 import os
 import re
-import shlex
 import subprocess
 import tempfile
 from pathlib import Path
 
 from . import artifacts as A
-from .machine import DEFAULT_CONFIG, GIT, PLUGIN_ROOT, SCHEMAS, config, evaluate, gate, git, read
+from .machine import DEFAULT_CONFIG, GIT, SCHEMAS, config, evaluate, gate, git, read
 from .schema import validate
 
 TRAILER = "AIOps-Approval"
@@ -45,12 +44,6 @@ def approver(root):
 
 
 PYTHON = "/usr/bin/python3" if Path("/usr/bin/python3").is_file() else "python3"
-
-
-def approve_command(ident="NNNN", kind="intent|spec|plan"):
-    """The terminal command that approves: the plugin's absolute path (consumer repos have no bin/sdlc), run by an
-    absolute, isolated python so nothing earlier on PATH or in the user site runs inside the approval."""
-    return f"{PYTHON} -I {shlex.quote(str(PLUGIN_ROOT / 'bin' / 'sdlc'))} approve {ident} {kind}"
 
 
 # The approval commit is built without hooks, whatever the repo's config says: anything an agent can write (repo git

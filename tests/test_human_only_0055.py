@@ -56,7 +56,7 @@ STILL_REFUSED = (  # by ENGINE_RES, before and after
 ALLOWED = (  # before and after
     "git commit -m '[0055] close the gap'", "git commit -m \"$x hook\"", "git commit -m 'sdlc: [0055] close the gap'",
     "git commit -m 'fix(sdlc): close the gap'",
-    "git commit -m 'sdlc hooks, `sdlc hooks`, sdlc closes, the sdlc prompt hook'",
+    "git commit -m 'sdlc hooks, `sdlc hooks`, sdlc closes'",
     "git commit -m 'sdlc - close the gap'", "grep -rn 'sdlc.approve' docs", "grep -rn approve docs",
     "sdlc why G-GATE-07", "sdlc draft 0055 spec", "sdlc {a[0]}>/dev/null unbind claude",
     "sdlc unbind <<< \\\n\"\" claude", "echo x <<<\"$(sdlc status)\"", "bin/sdlc --version > v.txt; echo closed",
@@ -68,11 +68,7 @@ GAPS = (  # "Left open by 0055": they pass; a later change that closes one moves
     "sdlc${IFS}approve${IFS}0001${IFS}plan", "${s:-sdlc } approve 0001 plan", "$(f \"$(g)\" y) approve 0001 plan",
     "hash -p /p/sdlc x; x approve 0001 plan", "SDLC approve 0001 plan", "sh ./script-that-approves.sh",
     "sdlc -C /x approve 0001 plan",  # harmless: `sdlc` knows no option there, and exits 1
-    # review round 1: `sdlc $x` is refused, but not once it is hidden (R-3 keeps the older rule)
-    "x=approve; sdlc 2>/dev/null $x 0001 plan", "sdlc 2>/dev/null $(echo approve) 0001 plan",
-    "sdlc 2>/dev/null $'approve' 0001 plan", "x=approve; echo `sdlc $x 0001 plan`",
-    "x=approve; bash <<<\"sdlc $x 0001 plan\"", "x=approve; c=\"sdlc $x 0001 plan\"; $c",
-    "x=approve; sd\\\nlc $x 0001 plan",
+    # review round 1; the rows with a variable after a hidden `sdlc` are refused since 0056
     "echo approve 0001 plan | xargs 2>&1 sdlc", "printf 'approve;0001;plan' | xargs -d ';' sdlc",
     "c=sdlc; c+=' approve 0001 plan'; $c", "bash <<<$'sdlc\\tapprove 0001 plan'", "env -S'sdlc approve 0001 plan'",
     "$s $x 0001 plan", "parallel sdlc ::: approve", "printf 'sdlc %s\\n' approve | sh",
@@ -80,7 +76,6 @@ GAPS = (  # "Left open by 0055": they pass; a later change that closes one moves
     "echo a\\\\\nsdlc appr\\\nove 0001 plan", "echo approve 0001 plan | xargs -d '|' sdlc",
     "echo `sdlc uninstall --yes`", "bash <<<'sdlc uninstall --yes'", "c='sdlc uninstall --yes'; $c",
     "sdlc 2>/dev/null uninstall --yes", "sd\\\nlc uninstall --yes",  # `uninstall` keeps its older pattern
-    "sdlc prompt < payload.json",  # a deprecated alias of `sdlc hook prompt`: the next intent closes it
 )  # fmt: skip
 HEADS = ("unbind sdlc unbind ", "approve sdlc ", "approve sdlc <<<", "approve \\\n{a[")
 HOSTILE = t0054.HOSTILE + (  # repeated after each head, up to the 65,536-byte cap

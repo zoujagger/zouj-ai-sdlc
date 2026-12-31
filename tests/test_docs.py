@@ -1,7 +1,13 @@
 """Documentation assertions for the harness boundary and its approved migration sequence."""
 
+import re
 import unittest
 from pathlib import Path
+
+import test_human_only_0056 as t0056  # the module, not its classes: unittest would run those tests twice
+
+from sdlc_engine import cli
+from sdlc_engine.engine_record import USER_SITE_ENTRY
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -63,8 +69,6 @@ class StandaloneDistribution(unittest.TestCase):
     def test_standalone_install_methods(self):
         """0047 S3 (AC-3, AC-4): the standalone CLI installs with uv (recommended) or pip in a virtualenv, the methods
         CI's install-smoke job tests, each pinned; the harness routes are still there."""
-        import re
-
         pages = {name: (ROOT / name).read_text() for name in
                  ("README.md", "docs/install.md", "docs/adoption.md", "docs/sdlc.md")}
         for name, text in pages.items():
@@ -128,8 +132,6 @@ class ReleaseDocs(unittest.TestCase):
         """0042 S4 (AC-4): CONTRIBUTING.md says how a release is built, right after `make check`, with no step that
         cleans bytecode first. The CHANGELOG entry comes with the 0.7.x release: `[Unreleased]` stays empty while no
         scaffold template changed (test_cli's test_changelog_has_the_release)."""
-        import re
-
         contributing = (ROOT / "CONTRIBUTING.md").read_text()
         section = contributing.split("\n## Building a release\n", 1)[1].split("\n## ", 1)[0]
         flat = " ".join(section.split())
@@ -232,8 +234,6 @@ class Layout0051(unittest.TestCase):
         self.assertEqual(hashlib.sha256(before).hexdigest(), self.ADR_SHA256_BEFORE)
 
     def test_markdown_links_resolve(self):
-        import re
-
         pages = [ROOT / "README.md", ROOT / "CONTRIBUTING.md", ROOT / "CLAUDE.md",
                  *sorted((ROOT / "docs").rglob("*.md"))]
         link = re.compile(r"\[[^\]\n]*\]\(([^)\s]+)\)")
@@ -492,7 +492,7 @@ class Docs0055(unittest.TestCase):
         self.holds(mitigation, "since 0055 their hidden forms", "backquotes", "a here-string", "a variable",
                    "a redirect", "a line continuation")  # fmt: skip
         self.holds(residual, "a script the agent writes", "nothing backs the check up under Codex", "Left open by 0055",
-                   "the deprecated alias `prompt`, which nothing stops under any harness")  # fmt: skip
+                   "Closed by 0056: the alias `prompt`", "a variable after a hidden `sdlc`")  # fmt: skip
 
     def test_left_open_by_0055(self):
         self.row("Left open by 0055 |")
@@ -506,13 +506,19 @@ class Docs0055(unittest.TestCase):
             "`$(f \"$(g)\" y) approve 0001 plan`", "`hash -p <path> x; x approve 0001 plan`", "`SDLC`",
             "`sdlc -C /x approve 0001 plan`", "`sdlc 2>/dev/null $x 0001 plan`", "`xargs 2>&1 sdlc`",
             "`xargs -d ';' sdlc`", "`c=sdlc; c+=' approve 0001 plan'; $c`", "`bash <<<$'sdlc\\tapprove 0001 plan'`",
-            "`env -S'sdlc approve 0001 plan'`", "deprecated aliases of the `hook` command", "before the next release",
+            "`env -S'sdlc approve 0001 plan'`", "deprecated aliases of the `hook` command",
             "`git log --grep=sdlc hook`", "`**sdlc close**`", "splits `sdlc` itself",
             "`init`", "`setup`", "`upgrade`", "`repair`", "`uninstall`",  # their hidden forms
             "commit message", "`(sdlc) hook`", "`sdlc why G-GATE-07`",  # the refused mentions
             "`approve_command`", "`human_command`", "/.claude-plugin/plugin.json`", "`make dev`", "never recorded",
             "longer", "uv, pipx", "No live Codex",
         )  # fmt: skip
+        closed = [b for b in self.entry("0055").split(" - ") if "Closed by 0056" in b]
+        self.assertEqual(len(closed), 3)
+        for bullet, piece in zip(closed, ("aliases of the `hook` command", "`sdlc 2>/dev/null $x 0001 plan`",
+                                          "`approve_command`")):  # fmt: skip
+            self.assertIn(piece, bullet)
+        self.assertIn("Closed by 0056", self.row("Left open by 0055 |"))
 
     def test_left_open_by_0054_is_closed(self):
         bullets = [b for b in self.entry("0054").split(" - ") if "`<engine>/bin/sdlc`" in b]
@@ -527,6 +533,108 @@ class Docs0055(unittest.TestCase):
         self.holds(" ".join(parts[1].split("\n- **", 1)[0].split()), "`G-GATE-07`", "commit message", "in backquotes",
                    "`sdlc why G-GATE-07`", "never names a `bin/sdlc`", "Codex users: upgrade the engine",
                    "`sdlc repair`", "Left open by 0055")  # fmt: skip
+
+
+class Docs0056(unittest.TestCase):
+    """0056 S4 (AC-5): the docs say that the aliases are gone, what the printed line is and which routes stay open."""
+
+    holds, row, entry = Docs0054.holds, Docs0054.row, Docs0055.entry
+
+    def text(self, rel):
+        return " ".join((ROOT / rel).read_text().split())
+
+    def test_aliases_gone(self):
+        for rel in ("README.md", "COMMANDS-QUICK-REF.md"):
+            with self.subTest(rel):
+                self.assertRegex(self.text(rel), r"aliases [^.]*\bare gone\b")
+        for rel in ("README.md", "COMMANDS-QUICK-REF.md", "TROUBLESHOOTING.md", "docs/install.md", "docs/roadmap.md"):
+            for old in ("deprecated and will be removed in 0.8.0", "remain available for", "deprecated hook aliases"):
+                with self.subTest(rel, old=old):
+                    self.assertNotIn(old, self.text(rel))
+        item = self.text("docs/roadmap.md").split("### 0.8.0", 1)[1].split(" - **", 2)[1]
+        self.assertIn("`legacy-approvals`", item)
+        self.assertNotIn("alias", item)
+
+    def test_where_texts(self):
+        install = self.text("docs/install.md")
+        self.holds(install, "`<python> -I -m sdlc_engine.cli`", f"/usr/bin/python3 -I -c '{USER_SITE_ENTRY}' ",
+                   "exists only in a plugin install or a checkout", "3.9 or later",
+                   "the Python's own site directory", "system-wide")  # fmt: skip
+        skills = [f"{base}skills/{name}/SKILL.md" for base in ("", "lib/sdlc_engine/resources/")
+                  for name in ("configure", "setup", "using-zouj-ai-sdlc")]  # fmt: skip
+        texts = {rel: self.text(rel) for rel in (
+            "README.md", "docs/install.md", "docs/adoption.md", "docs/approver-setup.md", "COMMANDS-QUICK-REF.md",
+            "TROUBLESHOOTING.md", *skills)}  # fmt: skip
+        texts["sdlc --help"] = " ".join(cli.USAGE.split())
+        old = re.compile(  # said of what `sdlc where` prints; a sentence without it may still say "the path"
+            r"`?sdlc where`?[^.;]*?(plugin's (full|absolute) path|prints the (full )?path|its full path|that prefix"
+            r"|plugin paths|prints them too|stands for)|plugin paths from the preview|Lost the path")
+        for rel, text in texts.items():
+            with self.subTest(rel):
+                self.assertIn("where", text)
+                self.assertEqual([m.group() for m in old.finditer(text)], [])
+        for rel in skills:
+            if "configure" in rel:  # review round 1: it hands over the preview's own line, not a template to fill in
+                with self.subTest(rel):
+                    self.assertNotIn("bin/sdlc", texts[rel])
+                    self.assertIn("exact command", texts[rel])
+
+    def test_left_open_by_0056(self):
+        row, entry = self.row("Left open by 0056 |"), self.entry("0056")
+        by_hand = t0056.BY_HAND % "…"  # review round 1: the launcher's prompt event, run by the agent
+        self.holds(row, "`.codex/sdlc-hook.sh`")
+        self.holds(self.row("A phrase typed into a Codex session"), by_hand, "0056")
+        changelog = self.text("CHANGELOG.md").split("- **0056", 1)[1].split("- **0055", 1)[0]
+        for text in (row, entry, self.row("A phrase typed into a Codex session"), changelog):  # one certainty everywhere
+            self.holds(text, "by the code", "wasn't run", "recorded engine", "outside the project")
+        self.holds(entry, by_hand, "whatever harness", "To be closed by the next intent, before the next release",
+                   "`sudo cp $(which sdlc) $dir`")  # fmt: skip
+        classes = (  # one example of each class; test_human_only_0056.GAPS has the others
+            "sdlc ?rompt < f", "x=prompt; $s $x < f", "$sdlc $x 0001 plan", "env --split-string=\"sdlc $x 0001 plan\"",
+            "A=\"a b\" $(which sdlc) $x 0001 plan", "$'sdlc' $x 0001 plan", "$(which sdlc)$y $x 0001 plan",
+            "find . -exec $(which sdlc) $x 0001 plan \\;", "echo a\\\\\n$(which sdlc) $x 0001 plan",
+            "$(find / -name sdlc -type f | head -1) $x 0001 plan", "pipx run zouj-ai-sdlc approve 0001 plan",
+        )  # fmt: skip
+        self.assertLessEqual(set(classes), set(t0056.GAPS))
+        self.holds(entry, *(f"`{gap}`".replace("\n", "⏎") for gap in classes))
+        self.holds(
+            entry, "an older `sdlc`", "checks no marker", "A script", "interpreter", "Under `team`",  # flag 1
+            "`sdlc 2>/dev/null \"$@\"`", "`sdlc why G-GATE-07`",  # flag 2
+            "without `/usr/bin/python3`", "inside the project", "`G-FAIL-07`", "`make dev`", "never recorded",  # flag 3
+            "older than 3.9",  # flag 4
+            "No live Codex", "uv, pipx or plugin install", "Ubuntu with Python 3.12 only",
+        )  # fmt: skip
+
+    def test_module_map(self):
+        self.holds(self.row("State & CLI | `engine_record.py`"), "`where`", "`setup`", "Since 0056")
+
+    def test_human_only_lists(self):
+        dormant = Docs0052.arch().split("- **Gates dormant by default.**", 1)[1].split("\n- **", 1)[0]
+        self.holds(" ".join(dormant.split()), "since 0056 the former alias `prompt`")
+        self.holds(self.text("docs/install.md"), "the former alias `prompt`")
+
+    def test_changelog(self):
+        raw = (ROOT / "CHANGELOG.md").read_text().split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
+        parts = raw.split("\n- **0056", 1)
+        self.assertEqual(len(parts), 2)
+        entry = " ".join(parts[1].split("\n- **", 1)[0].split())
+        self.holds(entry, "`pre-edit`", "`pre-bash`", "`prompt`", "`session-start`", "`post-edit`", "`sdlc hook <event>`",
+                   "`G-GATE-07`", "commit message", "`sdlc 2>/dev/null \"$@\"`", "`sdlc why G-GATE-07`", "`sdlc where`",
+                   "upgrade the engine", "`sdlc repair`", "Left open by 0056",
+                   "`sudo cp $(which sdlc) $dir`", "launcher")  # fmt: skip
+        self.assertIn("0056 closed", " ".join(raw.split("\n- **0055", 1)[1].split("\n- **", 1)[0].split()))
+
+    def test_review_records(self):
+        for folder, new, old in (
+            ("0054-refuse-agent-unbind", "it covers neither macOS nor Python 3.9.",
+             "macOS and Python 3.9 run only in CI."),
+            ("0055-hidden-human-only-forms", "it covers neither macOS nor other Python versions.",
+             "macOS and the other Python versions run in CI."),
+        ):  # fmt: skip
+            with self.subTest(folder):
+                text = self.text(f".aiops/{folder}/review.md")
+                self.assertEqual(text.count(f"CI runs Ubuntu with Python 3.12 only: {new}"), 1)
+                self.assertNotIn(old, text)
 
 
 if __name__ == "__main__":

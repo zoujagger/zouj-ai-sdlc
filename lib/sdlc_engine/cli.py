@@ -19,7 +19,6 @@ from . import artifacts as A
 from .machine import (
     KINDS,
     ASSETS,
-    PLUGIN_ROOT,  # noqa: F401  re-exported: setup.py reads cli.PLUGIN_ROOT for its command hint (tests patch it)
     SCHEMAS,
     active_dir,
     config,
@@ -79,14 +78,11 @@ Lifecycle (any user or agent)
   upgrade [--dry-run] [--yes]  bring the scaffold to this plugin version: stale files replaced (diff shown),
                              modified ones kept except the CI ref, every ref pinned to a full sha, migrations listed
   why <id>                   explain a block (e.g. `sdlc why G-ENV-03`): reason, stage, safe alternative
-  where                      print the sdlc command for your own terminal (the plugin's absolute path)
+  where                      print the sdlc command for your own terminal (absolute paths, no PATH lookup)
   doctor                     check tools and wiring
   bind <harness> [--dry-run]  add or refresh harness guidance (claude|codex|gemini|opencode)
   unbind <harness>           remove only this engine-managed harness guidance
   hook <event>               internal harness hook dispatch (called by the plugins and launchers)
-
-Deprecated hook aliases (use `sdlc hook <event>`; removed in 0.8.0):
-  pre-edit · pre-bash · prompt · session-start · post-edit
 
 Human only (refused inside Claude Code, and under `OPENCODE=1`)
   uninstall [--yes]          remove the plugin's unmodified scaffold files (never .aiops/NNNN-*); --dry-run: anyone
@@ -152,7 +148,7 @@ def terminal_lines(root, st=None):
 
     if setup.no_profile_yet(root, history=False)[0]:  # files only: no history walk on every status (0007 r6)
         return [
-            f"- Your terminal: {lifecycle.human_command('').rstrip()}",
+            f"- Your terminal: {lifecycle.human_command()}",
             "- No profile chosen yet. In your terminal, run sdlc setup --profile solo or sdlc setup --profile team. "
             "First-profile setup refuses if a gate was ever opened here.",
         ]
@@ -161,13 +157,13 @@ def terminal_lines(root, st=None):
 
 def cmd_where(root, args):
     """Print the sdlc command for the human's own terminal. `sdlc` is on PATH only inside Claude Code; the commands
-    only a human may run need the plugin's absolute path. Reads nothing from the repo and starts no process."""
+    only a human may run need absolute paths. Reads nothing from the repo and starts no process."""
     from . import lifecycle
 
     if args:
         out("usage: sdlc where   (prints the sdlc command for your own terminal; it takes no arguments)", sys.stderr)
         return 1
-    cmd = lifecycle.human_command("").rstrip()
+    cmd = lifecycle.human_command()
     out(f"""{cmd}
 Run it in your own terminal for the human-only commands (they are refused inside Claude Code):
   … setup --profile solo|team           set or change how approvals are proven
@@ -499,7 +495,7 @@ def human_wire_command(choice=None):
     from . import lifecycle
 
     stack = choice if choice and choice not in ("auto", "none") else "auto"
-    return lifecycle.human_command(f"setup --stack {stack} --yes")
+    return lifecycle.human_command("setup", "--stack", stack, "--yes")
 
 
 def stack_lines(det, mode="wire", choice=None):
@@ -1165,10 +1161,6 @@ def main(argv=None):
         return _print_version()
     if argv[0] == "hook":
         return hook(argv[1] if len(argv) > 1 else "")
-    from . import cli_hooks
-
-    if argv[0] in cli_hooks.EVENTS:
-        return cli_hooks.dispatch(argv[0])
     if argv[0] == "where":  # needs no repo: not even the lookup of its root
         return cmd_where(None, argv[1:])
     if argv[0] not in COMMANDS:
