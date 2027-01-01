@@ -93,6 +93,7 @@
   "INPLACE",
   "INTENT_DIR_RE",
   "INTENT_TREE_RE",
+  "LAUNCHER_WORD_RE",
   "LITERAL_RE",
   "LS_FILES_BYTES",
   "LS_FILES_CHUNK",
@@ -122,6 +123,7 @@
   "PLUGIN_ROOT",
   "PLUMBING",
   "PREFIXES",
+  "PROMPT_EVENT",
   "PROMPT_RE",
   "PWD_RE",
   "Path",
@@ -136,6 +138,7 @@
   "SAFE_READ_COMMANDS",
   "SCAFFOLD_RE",
   "SCHEMAS",
+  "SCRIPT_RUNNERS",
   "SETS_RE",
   "SHELLS",
   "SHELLS_RE",
@@ -267,6 +270,7 @@
   "_is_dry",
   "_is_path",
   "_judge_targets",
+  "_launcher_scan",
   "_listed",
   "_listed_commits",
   "_ln_symbolic",
@@ -308,6 +312,7 @@
   "_resolved",
   "_rewrites_tree_from_rev",
   "_rsync_operands",
+  "_runs_prompt_event",
   "_scaffold_elsewhere",
   "_secret_template",
   "_sed_inplace",
@@ -1594,15 +1599,17 @@
    "names": [
     "_human_only"
    ],
-   "sha256": "b9ffcd965c7849125edf18909e679ab28f372c2b9039b2c06a1f0d7b12c3abe0",
+   "sha256": "47b199a98676355dd5a707010c8236e6cbb33680c7697325866baba9c349bf41",
    "uses": [
     "ENV_RES",
     "FORMAT_TRAILER_RE",
     "HUMAN_FORM",
+    "PROMPT_EVENT",
     "TRAILER_RE",
     "UNINSTALL_RE",
     "_block",
     "_forge_approval",
+    "_runs_prompt_event",
     "_sets_engine_var",
     "_unbind_refusal",
     "_unbinds",
@@ -3846,6 +3853,61 @@
    ],
    "sha256": "9c32ffc1845bc9b956d36f44554eb137fb71e8e62c4f1e6b5c472e20c678eed1",
    "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "PROMPT_EVENT"
+   ],
+   "sha256": "336d4e1e4f477c5a397d58be337ec404f1900862f4f544b172b861cd10d555ca",
+   "uses": []
+  },
+  {
+   "names": [
+    "LAUNCHER_WORD_RE"
+   ],
+   "sha256": "f836bf717a0bab9d6dda2242e45f531bd1a6c88d42c127aea624d1d535593bcd",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "SCRIPT_RUNNERS"
+   ],
+   "sha256": "5e3876cf1e3959c9d3a30e8a497f099e68caa52e4453e5316059c6c3a087b7e2",
+   "uses": [
+    "SHELLS"
+   ]
+  },
+  {
+   "names": [
+    "_launcher_scan"
+   ],
+   "sha256": "f4c226405e791be4b05e897088be285166a83a9fb17c719850c05ce00e5f270c",
+   "uses": [
+    "LAUNCHER_WORD_RE",
+    "PROMPT_EVENT",
+    "RUNNERS",
+    "SCRIPT_RUNNERS",
+    "SETS_RE",
+    "START_WORDS",
+    "UNBIND_FD_RE",
+    "UNREADABLE_WORD_RE",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "_runs_prompt_event"
+   ],
+   "sha256": "13c791a864fad91d67c084a23c06521788c7d0a058396002fa2fd7d80e753276",
+   "uses": [
+    "EMPTY_WORD_RE",
+    "INNER_SUBST_RE",
+    "PROMPT_EVENT",
+    "_launcher_scan",
     "re"
    ]
   }

@@ -62,7 +62,7 @@ def _pipx_as_sdlc(text):  # contract 2; the rewritten text, or "" when nothing m
    fixed. Any other spelling that passes is pinned in `GAPS` and documented.
 
 ## Steps
-- [ ] **S1**: Refuse the launcher's prompt event in the guard (R-1, contracts 1 and 3).
+- [x] **S1**: Refuse the launcher's prompt event in the guard (R-1, contracts 1 and 3).
   - Files: `tests/test_human_only_0057.py` (create), `tests/test_human_only_0056.py` (modify), `lib/sdlc_engine/guards/human_only.py`,
     `lib/sdlc_engine/guards/__init__.py`, `tests/fixtures/guards-layout.json`, `tests/fixtures/guards-v0.4.3.json` (modify: the new
     names, and the hash and uses of `_human_only`)

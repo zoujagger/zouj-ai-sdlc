@@ -675,6 +675,69 @@ def _unbind_refusal(harness):
     )
 
 
+# 0057: a hook launcher's prompt event, run by hand
+PROMPT_EVENT = "user-prompt-submit"
+LAUNCHER_WORD_RE = re.compile(r"\n|[;&|]+|[<>]+[&|]?|[^\s;&|<>]+")
+SCRIPT_RUNNERS = SHELLS | {"source", "."}
+
+
+def _launcher_scan(text):
+    """Whether a script in `text` is given PROMPT_EVENT as its first argument, or a shell as any (0057 contract 1): one
+    forward pass over the words. A script: a command word with a `/`, or one the guard can't read."""
+    start, runner = True, False  # a command starts at the next word; or at any, after a wrapper
+    shell, command = False, ""  # in a shell's arguments; the command word, when it was the last word read
+    target = False  # the next word is a redirect's target
+    for m in LAUNCHER_WORD_RE.finditer(text):
+        w, after = m.group(), text[m.end() : m.end() + 1]
+        if w[0] in "\n;&|":
+            if w != "&" or after not in ("<", ">"):  # `&>f` is a redirect
+                start, runner, shell, command, target = True, False, False, "", False
+            continue
+        if w[0] in "<>":
+            target = True
+            continue
+        opens = max(w.rfind("("), w.rfind("`", 0, -1))  # the last `$(`, `(` or backquote with a word after it
+        if target and opens < 0 or after in ("<", ">") and UNBIND_FD_RE.fullmatch(w):
+            target = False
+            continue
+        target = False
+        if opens >= 0 and w[-1] != ")":
+            start, runner, shell, command = True, False, False, ""
+            w = w[opens + 1 :]
+        elif w == "`":
+            start, runner, shell, command = True, False, False, ""
+            continue
+        bare = w.rstrip(")}`")
+        if bare == PROMPT_EVENT and (shell or "/" in command or UNREADABLE_WORD_RE.search(command)):
+            return True
+        name = bare.rsplit("/", 1)[-1]
+        command = ""
+        if shell:
+            if re.match(r"-\w*c", w):  # the text it runs comes next, or is among the next words
+                start, runner, shell = True, True, False
+        elif not (start or runner) or start and (SETS_RE.match(w) or name in START_WORDS):
+            pass
+        elif name in SCRIPT_RUNNERS:
+            start, shell = False, True
+        elif name in RUNNERS or re.fullmatch(r"python[\d.]*", name):
+            runner = True
+        else:
+            start, command = False, w
+    return False
+
+
+def _runs_prompt_event(cmd):
+    """Whether the command runs a hook launcher's prompt event by hand, under any file name (0057 R-1): the launcher
+    would take its input for what the human typed. Read as written and with its continuations joined, and each with its
+    inner substitutions as one word, `sh "$(git rev-parse --show-toplevel)/x.sh" user-prompt-submit`."""
+    joined = cmd.replace("\\\n", "")
+    for text in dict.fromkeys((cmd, joined)):
+        text = re.sub(r"[\\'\"]", "", EMPTY_WORD_RE.sub(r"\1_", text))
+        if PROMPT_EVENT in text and any(_launcher_scan(t) for t in {text, INNER_SUBST_RE.sub("$", text)}):
+            return True
+    return False
+
+
 def _fold_newline_run(m):
     r"""A whitespace run with three or more newlines keeps what comes before its first and after its last, with two
     newlines between: a single `\s` crosses neither, `\s+` crosses both, so no pattern reads them differently."""
@@ -688,7 +751,8 @@ def _human_only(cmd, plain, hook_sh, human_only, initialized_, copy=False):
     may be another repo's gate, so where the session started says nothing about the risk. `copy`: only the copy
     and import patterns (ENGINE_RES[7..9]) matched, so the refusal says so (0052 S10, contract 9).
     0054: also an unbind of a harness whose hooks call the guards (`_unbinds`), with a message of its own.
-    0055 and 0056: and the hidden forms of the six, with the generic one."""
+    0055 and 0056: and the hidden forms of the six, with the generic one.
+    0057: and a hook launcher's prompt event run by hand."""
     if TRAILER_RE.search(plain) or (
         "AIOps-" in plain  # both alternatives need it; the scan is quadratic on one long word (0025 S17)
         and "Approval" in plain
@@ -722,6 +786,21 @@ def _human_only(cmd, plain, hook_sh, human_only, initialized_, copy=False):
             "`sdlc uninstall` removes the workflow's files; it is human-only.",
             "preview it with `sdlc uninstall --dry-run`; the human runs the real uninstall in their own terminal.",
         )
+    procedure = (
+        "stop and ask the human: they type `Intent|Spec|Plan Approved NNNN` in the prompt, "
+        "or run the command in their own terminal."
+        if initialized_
+        else "stop and ask the human: they type the command or phrase in the prompt themselves "
+        "(`/zouj-ai-sdlc:setup solo|team` sets up this repo), or run it in their own terminal."
+    )
+    if _runs_prompt_event(cmd):
+        return _block(
+            "G-GATE-07",
+            f"running a hook launcher's `{PROMPT_EVENT}` event by hand could approve a gate with a made-up phrase; only "
+            "Codex runs it, for what the human types.",
+            f"{procedure} If the command only mentions it, leave out the script's path, or write the text with the "
+            "Edit/Write tool.",
+        )
     unbound = _unbinds(cmd, plain)
     if unbound == HUMAN_FORM:
         human_only, copy = True, False  # the generic message below; a copy lifted by 0052 lifts nothing here
@@ -741,11 +820,7 @@ def _human_only(cmd, plain, hook_sh, human_only, initialized_, copy=False):
             "G-GATE-07",
             "`sdlc approve|close|unlock|hook|prompt|legacy-approvals` and the plugin's `hooks/engine.sh` are "
             "human-only (or hook-only).",
-            "stop and ask the human: they type `Intent|Spec|Plan Approved NNNN` in the prompt, "
-            "or run the command in their own terminal."
-            if initialized_
-            else "stop and ask the human: they type the command or phrase in the prompt themselves "
-            "(`/zouj-ai-sdlc:setup solo|team` sets up this repo), or run it in their own terminal.",
+            procedure,
         )
     if _forge_approval(plain):  # linear (R2-3); `$G`, `g[h]`, `{gh,}` name no `gh` (R1-1, R2-4)
         return _block(
