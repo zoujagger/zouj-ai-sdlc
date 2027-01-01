@@ -80,7 +80,7 @@ def _pipx_as_sdlc(text):  # contract 2; the rewritten text, or "" when nothing m
   - In `_human_only`, `UNINSTALL_RE` and `_unbinds` run on the text and then on its pipx reading; patterns 0 to 6 of `ENGINE_RES` run
     on the pipx reading. Any refusal there clears `copy`, as 0055's does, so 0052's exemption lifts nothing
   - Covers: AC-2, AC-4
-- [ ] **S3**: The Codex prompt event approves nothing under another harness's marker (R-3, contract 4).
+- [x] **S3**: The Codex prompt event approves nothing under another harness's marker (R-3, contract 4).
   - Files: `tests/test_codex_adapter.py` (modify), `lib/sdlc_engine/adapters/codex.py` (modify)
   - Test first: `test_codex_adapter.py::Prompt::test_agent_marker_approves_nothing` → with `CLAUDECODE=1`, `CLAUDE_CODE_CHILD_SESSION=1`
     or `OPENCODE=1`, the gate opens before the change. After it: exit 0, the message in `additionalContext` and `systemMessage`,
@@ -131,3 +131,6 @@ def _pipx_as_sdlc(text):  # contract 2; the rewritten text, or "" when nothing m
 ## Deviation log
 | Date | Step | Deviation from plan | Reason | Commit |
 |---|---|---|---|---|
+| 2027-01-01 | S1, S2 | The full suite runs split by test class in parallel processes, not through `make test` | One run took nearly ten minutes; the same tests run, and two timing tests that fail under load are run again alone | f18fbd1 |
+| 2027-01-01 | S2 | `test_docs.py` changes here, not only in S4: the `pipx` example leaves `Docs0056`'s list of open forms | That list must be a subset of 0056's `GAPS`, which S2 changes | f18fbd1 |
+| 2027-01-01 | S3 | The message names the typed gate and number, `sdlc approve 0001 plan`, where contract 4 shows `NNNN intent\|spec\|plan` | The phrase already says both, so the human can paste the line; without a number it says `NNNN` | S3 |
