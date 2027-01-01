@@ -341,5 +341,12 @@
  "LAUNCHER_WORD_RE": "human_only",
  "SCRIPT_RUNNERS": "human_only",
  "_launcher_scan": "human_only",
- "_runs_prompt_event": "human_only"
+ "_runs_prompt_event": "human_only",
+ "PIPX_RE": "human_only",
+ "PIPX_VERSION": "human_only",
+ "PIPX_NAME_RE": "human_only",
+ "PIPX_WORD_RE": "human_only",
+ "PIPX_FLAGS": "human_only",
+ "_pipx_end": "human_only",
+ "_pipx_readings": "human_only"
 }

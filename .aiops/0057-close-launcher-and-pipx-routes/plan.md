@@ -72,7 +72,7 @@ def _pipx_as_sdlc(text):  # contract 2; the rewritten text, or "" when nothing m
   - In `test_human_only_0056.py`, `test_codex_launcher_by_hand_stays_open` becomes `…_is_refused`, with the same real engine
     arguments from `.codex/hooks.json`, through the three hook entries
   - Covers: AC-1, AC-4
-- [ ] **S2**: Read `pipx run zouj-ai-sdlc` as `sdlc` (R-2, contract 2).
+- [x] **S2**: Read `pipx run zouj-ai-sdlc` as `sdlc` (R-2, contract 2).
   - Files: `tests/test_human_only_0057.py`, `tests/test_human_only_0056.py` (its two `pipx` rows leave `GAPS`),
     `lib/sdlc_engine/guards/human_only.py`, `lib/sdlc_engine/guards/__init__.py`, the two guard fixtures (modify)
   - Test first: `test_human_only_0057.py::Pipx`, `PipxDecisions`, `PipxRoutes` → the refused rows pass the guard; each one's message

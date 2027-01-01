@@ -118,6 +118,11 @@
   "PATH_BYTES",
   "PATH_LIMIT",
   "PATH_WORD_VALUE_OPTS",
+  "PIPX_FLAGS",
+  "PIPX_NAME_RE",
+  "PIPX_RE",
+  "PIPX_VERSION",
+  "PIPX_WORD_RE",
   "PKG",
   "PLUGIN_DIR_RE",
   "PLUGIN_ROOT",
@@ -297,6 +302,8 @@
   "_path_capped",
   "_pathspec_file",
   "_pathspec_magic",
+  "_pipx_end",
+  "_pipx_readings",
   "_plugin_engine_sh",
   "_plumbing_targets",
   "_pr_subcommand",
@@ -1599,8 +1606,9 @@
    "names": [
     "_human_only"
    ],
-   "sha256": "47b199a98676355dd5a707010c8236e6cbb33680c7697325866baba9c349bf41",
+   "sha256": "4180dbb03098de5cdedd8cebbc1e7dab69a0a1a468e6c911334925929ef345a6",
    "uses": [
+    "ENGINE_RES",
     "ENV_RES",
     "FORMAT_TRAILER_RE",
     "HUMAN_FORM",
@@ -1609,6 +1617,7 @@
     "UNINSTALL_RE",
     "_block",
     "_forge_approval",
+    "_pipx_readings",
     "_runs_prompt_event",
     "_sets_engine_var",
     "_unbind_refusal",
@@ -3908,6 +3917,71 @@
     "INNER_SUBST_RE",
     "PROMPT_EVENT",
     "_launcher_scan",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "PIPX_RE"
+   ],
+   "sha256": "30a8559efb7e40a5fda02255a0f6265f325a4b32626a2525d01fccca1f343329",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "PIPX_VERSION"
+   ],
+   "sha256": "307200abe6abadc3970d26a55372d610ca2d52effd2a21016a16248579b3fc90",
+   "uses": []
+  },
+  {
+   "names": [
+    "PIPX_NAME_RE"
+   ],
+   "sha256": "5262794dcb590300c919a85b5db8f92aa7cdc3155d041fb31a7eb61f6bc5e662",
+   "uses": [
+    "PIPX_VERSION",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "PIPX_WORD_RE"
+   ],
+   "sha256": "1692f5359ea786a7ab478ffaf8133286911bd25db6a5654e5914c2e459a3ffed",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "PIPX_FLAGS"
+   ],
+   "sha256": "213aea3f2c3148498a2811208a200a5a1bd31e8aedd12996b88bba76650aaa18",
+   "uses": []
+  },
+  {
+   "names": [
+    "_pipx_end"
+   ],
+   "sha256": "f38051c3ee997276e167539f150bfab96352ac2c887e3ad26ec266332371d1dc",
+   "uses": [
+    "PIPX_FLAGS",
+    "PIPX_NAME_RE",
+    "PIPX_WORD_RE"
+   ]
+  },
+  {
+   "names": [
+    "_pipx_readings"
+   ],
+   "sha256": "bc4604b6030fa71d7103d6b57e05e18b3f519ed21a672e9c720680bfe618a767",
+   "uses": [
+    "EMPTY_WORD_RE",
+    "PIPX_RE",
+    "_pipx_end",
     "re"
    ]
   }

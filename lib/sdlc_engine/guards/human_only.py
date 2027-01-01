@@ -738,6 +738,69 @@ def _runs_prompt_event(cmd):
     return False
 
 
+# 0057: the engine, started by its package's name. A version may hold a variable or a substitution.
+PIPX_RE = re.compile(r"(?<![\w.-])pipx(?P<closed>[)`}]*)(?=[ \t])")
+PIPX_VERSION = r"(===?|~=|!=|[<>]=?)[ \t]*(?=[\d$`])(\$\([^()]*\)|`[^`]*`|[\w.*+!${}])+"
+PIPX_NAME_RE = re.compile(
+    rf"zouj[-_.]+ai[-_.]+sdlc(?![\w./-])(\[[\w,. -]*\])?([ \t]*{PIPX_VERSION}([ \t]*,[ \t]*{PIPX_VERSION})*)?", re.I
+)
+PIPX_WORD_RE = re.compile(r"[ \t]*([^\s;&|]+)")
+PIPX_FLAGS = frozenset(  # pipx 1.8.0's options that take no value; any other may take one (plan, stress test 2)
+    "-- --no-cache --path --pypackages --system-site-packages --editable -e --fetch-missing-python "
+    "-q --quiet -v --verbose --global".split()
+)
+
+
+def _pipx_end(text, i):
+    """Where the engine's name ends when `text[i:]`, after a `pipx`, is `[options] run [options] <name>`, else 0."""
+    run = value = False  # `run` was read; the next word may be an option's value
+    end = 0
+    while True:
+        m = PIPX_WORD_RE.match(text, i)
+        if not m:
+            return end
+        name = run and PIPX_NAME_RE.match(text, m.start(1))
+        if name:
+            i = end = name.end()
+            if not value:
+                return end
+            value = False  # perhaps only `--spec`'s: the program may follow
+            continue
+        w, i = m.group(1), m.end()
+        if not run:
+            run = w == "run"
+            if not run and w[0] != "-":
+                return 0
+        elif w[0] == "-":
+            value = w.startswith("--pip-args=") or "=" not in w and w not in PIPX_FLAGS
+        elif w == "@":  # `zouj-ai-sdlc @ git+…`, a requirement with its address
+            value = True
+        elif value:
+            value = False
+        else:
+            return end  # another program
+
+
+def _pipx_readings(cmd):
+    """`cmd` with each `pipx run … zouj-ai-sdlc` read as `sdlc`, which it starts (0057 contract 2): as written and with
+    its continuations joined, without quotes and backslashes; none when it has no such run. Only the program that
+    `pipx run` starts is read so: elsewhere the name is a path, a repository or a package. One forward pass."""
+    out = []
+    for text in dict.fromkeys((cmd, cmd.replace("\\\n", ""))):
+        if "pipx" not in text:
+            continue
+        text = re.sub(r"[\\'\"]", "", EMPTY_WORD_RE.sub(r"\1_", text))
+        parts, done = [], 0
+        for m in PIPX_RE.finditer(text):
+            end = _pipx_end(text, m.end()) if m.start() >= done else 0
+            if end:
+                parts += (text[done : m.start()], "sdlc", m.group("closed"), " ")
+                done = end
+        if parts:
+            out.append("".join(parts) + text[done:])
+    return out
+
+
 def _fold_newline_run(m):
     r"""A whitespace run with three or more newlines keeps what comes before its first and after its last, with two
     newlines between: a single `\s` crosses neither, `\s+` crosses both, so no pattern reads them differently."""
@@ -752,7 +815,7 @@ def _human_only(cmd, plain, hook_sh, human_only, initialized_, copy=False):
     and import patterns (ENGINE_RES[7..9]) matched, so the refusal says so (0052 S10, contract 9).
     0054: also an unbind of a harness whose hooks call the guards (`_unbinds`), with a message of its own.
     0055 and 0056: and the hidden forms of the six, with the generic one.
-    0057: and a hook launcher's prompt event run by hand."""
+    0057: and a hook launcher's prompt event run by hand; what is refused after `sdlc` is after `pipx run` of it too."""
     if TRAILER_RE.search(plain) or (
         "AIOps-" in plain  # both alternatives need it; the scan is quadratic on one long word (0025 S17)
         and "Approval" in plain
@@ -780,7 +843,9 @@ def _human_only(cmd, plain, hook_sh, human_only, initialized_, copy=False):
             "leave them alone; the human sets ZOUJ_SDLC_LIB in their own terminal before starting the harness, or runs "
             "sdlc bind or sdlc repair from the engine they want (ZOUJ_SDLC_DEV is set only by make dev).",
         )
-    if any("--dry-run" not in m.group(3).split("#", 1)[0].split() for m in UNINSTALL_RE.finditer(plain)):
+    pipx = _pipx_readings(cmd)  # 0057: `sdlc` under another name, for the checks on `sdlc` below
+    uninstalls = (m.group(3) for text in (plain, *pipx) for m in UNINSTALL_RE.finditer(text))
+    if any("--dry-run" not in rest.split("#", 1)[0].split() for rest in uninstalls):
         return _block(
             "G-GATE-07",
             "`sdlc uninstall` removes the workflow's files; it is human-only.",
@@ -801,11 +866,12 @@ def _human_only(cmd, plain, hook_sh, human_only, initialized_, copy=False):
             f"{procedure} If the command only mentions it, leave out the script's path, or write the text with the "
             "Edit/Write tool.",
         )
-    unbound = _unbinds(cmd, plain)
-    if unbound == HUMAN_FORM:
-        human_only, copy = True, False  # the generic message below; a copy lifted by 0052 lifts nothing here
-    elif unbound:
+    found = [_unbinds(cmd, plain), *(_unbinds(text, text) for text in pipx)]
+    unbound = next((f for f in found if f and f != HUMAN_FORM), "")
+    if unbound:
         return _unbind_refusal(unbound)
+    if HUMAN_FORM in found or any(r.search(text) for text in pipx for r in ENGINE_RES[:7]):  # not the copy patterns
+        human_only, copy = True, False  # the generic message below; a copy lifted by 0052 lifts nothing here
     if human_only and copy:
         return _block(
             "G-GATE-07",

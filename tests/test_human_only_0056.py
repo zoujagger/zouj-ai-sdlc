@@ -157,7 +157,6 @@ GAPS = (  # "Left open by 0056": they pass; a later change that closes one moves
     "<<<\"a b\" $(which sdlc) $x 0001 plan", "2>\"a b\" $(which sdlc) $x 0001 plan", "$'sdlc' $x 0001 plan",
     "echo a\\\\\n$(which sdlc) $x 0001 plan", "$\"sdlc\" $x 0001 plan", "$(which sdlc)$y $x 0001 plan",
     "$(find / -name sdlc -type f | head -1) $x 0001 plan",  # review round 3
-    "pipx run zouj-ai-sdlc approve 0001 plan", "pipx run zouj-ai-sdlc prompt < f",
 )  # fmt: skip
 # review round 1, closed by 0057; `%s` is the engine the launcher asks for, from .codex/hooks.json
 BY_HAND = "sh .codex/sdlc-hook.sh user-prompt-submit %s < payload.json"
