@@ -66,6 +66,15 @@ a variable after a hidden `sdlc` is refused when it could become one of these su
 writes the script;
 `which sdlc 2>/dev/null $x` on one line; and a command after a wrapper (`time`, `sudo`, `su`) or a shell, as in
 `time echo "$(which sdlc) $x"` or `sudo cp $(which sdlc) $dir`.
+A hook launcher's prompt event run by hand is refused too (0057): any script whose first argument is
+`user-prompt-submit`, such as `sh .codex/sdlc-hook.sh user-prompt-submit < f`, whatever the file's name. Codex's launcher
+takes its input for what the human typed, so a made-up phrase could open a gate. The file can't be told from another tool's
+hook script, so that one is refused as well, and so is a message or a heredoc with such a line at a line's start or in
+backquotes. `grep user-prompt-submit docs/x` and the launchers' other events pass.
+`pipx run zouj-ai-sdlc` is read as `sdlc` (0057), since pipx starts the engine by that name: what is refused after `sdlc` is
+refused after it, also with a version (`zouj-ai-sdlc==0.7.4`) or options before the name, and in a search or a message. After a
+pipx option the guard doesn't know, the next word may be its value, so `pipx run --newopt ruff zouj-ai-sdlc $x` is refused.
+The name anywhere else (a path, a clone, `pipx install`) passes.
 A check of the text can't be complete (`sdlc ?pprove`, with a glob, isn't read, for example): a form that passes is still
 human-only.
 Instead: ask the human: they type `Intent|Spec|Plan Approved NNNN`, or run the command in their own terminal. To
@@ -74,7 +83,8 @@ Edit/Write tool; run the engine as `sdlc <command>`. If a command only mentions 
 word with `$` or a backquote right before the subcommand, or write the text with the Edit/Write tool. The same goes for
 `prompt`, where a colon is enough too (`sdlc: prompt alias`). If a variable follows `sdlc`, write the subcommand before it
 (`sdlc 2>/dev/null status $x`), or write the script with the Edit/Write tool. For the path to `sdlc` after a wrapper, use
-two lines: `S=$(which sdlc)`, then `sudo cp "$S" "$dir"`. If the command only mentions
+two lines: `S=$(which sdlc)`, then `sudo cp "$S" "$dir"`. If the command only mentions the launcher's prompt event, leave
+out the script's path; if it only mentions the pipx form, leave out `run` or the subcommand. If the command only mentions
 an unbind, leave out the harness name, or `sdlc` and any word like `[0054]` right before `unbind`, or write the text with
 the Edit/Write tool.
 

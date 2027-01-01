@@ -89,7 +89,7 @@ def _pipx_as_sdlc(text):  # contract 2; the rewritten text, or "" when nothing m
     under a marker; the launcher bound by this version and the 0.7.4 fixture give the same answers; Claude Code's own prompt
     event still approves with its markers set
   - Covers: AC-3
-- [ ] **S4**: The rule text, the documentation and the generated tree (R-7).
+- [x] **S4**: The rule text, the documentation and the generated tree (R-7).
   - Files: `tests/test_docs.py`, `tests/test_human_only_0057.py` (modify), `lib/sdlc_engine/resources/defaults/rules`,
     `lib/sdlc_engine/resources/defaults/rules.md`, `docs/architecture.md`, `README.md` (the Codex paragraph at `:201`), `CHANGELOG.md`
     (modify), then `make plugin`
@@ -97,7 +97,7 @@ def _pipx_as_sdlc(text):  # contract 2; the rewritten text, or "" when nothing m
     `Docs0056::test_left_open_by_0056` changes with them: it pins both routes as open, and "To be closed by the next intent"
   - `Docs0057` takes its examples of open forms from the `GAPS` list that S1 and S2 pin, so a documented gap is a tested one
   - Covers: AC-5
-- [ ] **S5**: Check the whole change, with no new behaviour.
+- [x] **S5**: Check the whole change, with no new behaviour.
   - Files: none, or the fixes that the checks ask for, logged as deviations
   - Run: `make check`, `make validate`, the 911-decision corpus; the new functions over the commit messages on `main`; 1,000,000 seeded
     random texts on `main`'s guard and this one, where no refusal may get weaker; the new test files on Python 3.9 if one is here
@@ -133,4 +133,8 @@ def _pipx_as_sdlc(text):  # contract 2; the rewritten text, or "" when nothing m
 |---|---|---|---|---|
 | 2027-01-01 | S1, S2 | The full suite runs split by test class in parallel processes, not through `make test` | One run took nearly ten minutes; the same tests run, and two timing tests that fail under load are run again alone | f18fbd1 |
 | 2027-01-01 | S2 | `test_docs.py` changes here, not only in S4: the `pipx` example leaves `Docs0056`'s list of open forms | That list must be a subset of 0056's `GAPS`, which S2 changes | f18fbd1 |
-| 2027-01-01 | S3 | The message names the typed gate and number, `sdlc approve 0001 plan`, where contract 4 shows `NNNN intent\|spec\|plan` | The phrase already says both, so the human can paste the line; without a number it says `NNNN` | S3 |
+| 2027-01-01 | S3 | The message names the typed gate and number, `sdlc approve 0001 plan`, where contract 4 shows `NNNN intent\|spec\|plan` | The phrase already says both, so the human can paste the line; without a number it says `NNNN` | 71560fa |
+| 2027-01-01 | S4 | `alias p='pipx run zouj-ai-sdlc'` isn't listed among the open forms, though spec flag 1 names it | The guard refuses the alias itself, so the form is closed; S2's tests pin it | S4 |
+| 2027-01-01 | S4 | `docs/install.md` doesn't name `pipx run` | `test_standalone_install_methods` keeps pipx out of that page, as it isn't an install method the project tests (0047); `sdlc why`, the changelog and the architecture page name it | S4 |
+| 2027-01-01 | S5 | The random comparison calls the human-only checks as `check_bash` does, without the file-system readings (the plugin's `engine.sh`, copies inside the project) | They need a real tree and are unchanged; the corpus and the decision tests cover them. 1,121,000 texts: no refusal weaker, no unrelated new one; 3,236 commit-message texts of `main` judged as before | S5 |
+| 2027-01-01 | S5 | Python 3.9 not run | No 3.9 on this machine | S5 |

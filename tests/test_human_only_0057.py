@@ -5,10 +5,13 @@ gate guard says (contracts 2 and 3), in an initialized repo, one without `.aiops
 `PipxRoutes` the same through each harness's real hook entry. Every command here is only judged, never run.
 """
 
+import subprocess
+import sys
 import time
 import unittest
 
 import test_human_only_0054 as t0054  # the modules, not their classes: unittest would run those tests twice
+import test_human_only_0055 as t0055
 import test_human_only_0056 as t0056
 
 from sdlc_engine.guards import human_only
@@ -257,3 +260,21 @@ class PipxRoutes(t0054.RouteCase):
             with self.subTest(harness, cmd="status"):
                 self.assertEqual(self.bound(harness, f"{P} status"), (0, ""))
         self.assertEqual(self.snapshot(), before)
+
+
+class RuleText(t0054.Placed):
+    """S4: what `sdlc why G-GATE-07` prints about 0057's readings (AC-5)."""
+
+    def test_why(self):
+        r = subprocess.run([sys.executable, "-I", t0055.SDLC, "why", "G-GATE-07"], cwd=self.none, env=self.env,
+                           text=True, capture_output=True, timeout=60)  # fmt: skip
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("a hook launcher's prompt event", r.stdout)  # the title
+        text = " ".join(r.stdout.split())
+        for piece in ("(0057)", f"`sh {L} {E} < f`", "whatever the file's name", "another tool's hook script",
+                      f"`grep {E} docs/x` and the launchers' other events pass", "`pipx run zouj-ai-sdlc` is read as `sdlc`",
+                      "`zouj-ai-sdlc==0.7.4`", "`pipx run --newopt ruff zouj-ai-sdlc $x` is refused", "`pipx install`",
+                      "leave out the script's path", "leave out `run` or the subcommand"):  # fmt: skip
+            with self.subTest(piece=piece):
+                self.assertIn(piece, text)
+        self.assertIn("leave out the script's path", text.split("nstead:", 1)[1])
