@@ -98,6 +98,8 @@ LAUNCHER_GAPS = (  # "Left open by 0057": they pass; a later change that closes 
     f"bash -c '\"$@\"' _ sh {L} {E}", f"sh {L} user-prompt-submi{{t,}}",
     f"$SHELL x {E}", f"./{L} $z {E}", f"f() {{ ./x \"$1\"; }}; f {E}", f"bash -co posix 'sh {L} {E}'",
     "eval \"$(jq -r '.hooks.UserPromptSubmit[0].hooks[0].command' .codex/hooks.json)\" < p",
+    f"bash -c 'A=\"a b\" sh {L} {E}'", f"bash -c '\"./my dir/x.sh\" {E}'", f"x=\"$(A='a b' sh {L} {E})\"",
+    f"A='x\ny' sh {L} {E}",
     f"echo 'sh {L} {E}' | sh", f"echo {E} | xargs ./x", f"parallel ./x ::: {E}", f"./x, {E}",
 )  # fmt: skip
 LAUNCHER_HOSTILE = (
@@ -180,6 +182,7 @@ PIPX_GAPS = (  # "Left open by 0057": they pass
     "pipx run {zouj-ai-sdlc,} approve 0001 plan", f"{P} ?pprove 0001 plan",
     "pipx run git+https://g/x/zouj-ai-sdlc approve 0001 plan",
     "pipx run \"zouj-ai-sdlc; python_version>'3'\" approve 0001 plan",
+    "pipx run --python $(dirname $(which python3))/python3 zouj-ai-sdlc approve 0001 plan",
     "pipx run $OPTS zouj-ai-sdlc approve 0001 plan", "pipx $OPTS run zouj-ai-sdlc approve 0001 plan",
     "uvx pipx@latest run zouj-ai-sdlc approve 0001 plan", "pipx3 run zouj-ai-sdlc approve 0001 plan",
     "pipx.exe run zouj-ai-sdlc approve 0001 plan", "pipx run < <(cat p) zouj-ai-sdlc approve 0001 plan",

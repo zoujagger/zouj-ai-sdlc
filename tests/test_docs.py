@@ -673,6 +673,8 @@ class Docs0057(unittest.TestCase):
             "pipx run $OPTS zouj-ai-sdlc approve 0001 plan", "pipx3 run zouj-ai-sdlc approve 0001 plan",
             "uvx pipx@latest run zouj-ai-sdlc approve 0001 plan", "pipx run < <(cat p) zouj-ai-sdlc approve 0001 plan",
             "sh -c './x \"$@\"' _ user-prompt-submit", "A='a b' sh -c 'sh .codex/sdlc-hook.sh user-prompt-submit'",
+            "bash -c '\"./my dir/x.sh\" user-prompt-submit'",
+            "pipx run --python $(dirname $(which python3))/python3 zouj-ai-sdlc approve 0001 plan",
             "pipx run \"zouj-ai-sdlc; python_version>'3'\" approve 0001 plan",
             "pipx run git+https://g/x/zouj-ai-sdlc approve 0001 plan",
         )  # fmt: skip
