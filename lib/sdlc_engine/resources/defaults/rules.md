@@ -69,8 +69,10 @@ writes the script;
 A hook launcher's prompt event run by hand is refused too (0057): any script whose first argument is
 `user-prompt-submit`, such as `sh .codex/sdlc-hook.sh user-prompt-submit < f`, whatever the file's name. Codex's launcher
 takes its input for what the human typed, so a made-up phrase could open a gate. The file can't be told from another tool's
-hook script, so that one is refused as well, and so is a message or a heredoc with such a line at a line's start or in
-backquotes. `grep user-prompt-submit docs/x` and the launchers' other events pass.
+hook script, so that one is refused as well, and so is any program given by its path or by a variable, as in
+`/usr/bin/grep user-prompt-submit docs/x`. In a message or a heredoc, such a line is refused at a line's start, in backquotes
+or in brackets, and so is a line that starts with a word in backquotes and then the event.
+`grep user-prompt-submit docs/x` and the launchers' other events pass.
 `pipx run zouj-ai-sdlc` is read as `sdlc` (0057), since pipx starts the engine by that name: what is refused after `sdlc` is
 refused after it, also with a version (`zouj-ai-sdlc==0.7.4`) or options before the name, and in a search or a message. After a
 pipx option the guard doesn't know, the next word may be its value, so `pipx run --newopt ruff zouj-ai-sdlc $x` is refused.
@@ -79,14 +81,16 @@ A check of the text can't be complete (`sdlc ?pprove`, with a glob, isn't read, 
 human-only.
 Instead: ask the human: they type `Intent|Spec|Plan Approved NNNN`, or run the command in their own terminal. To
 change engine files, copy, move or edit them only inside this project (every path inside it, no `cd`), or use the
-Edit/Write tool; run the engine as `sdlc <command>`. If a command only mentions one of the five, leave out `sdlc` and any
-word with `$` or a backquote right before the subcommand, or write the text with the Edit/Write tool. The same goes for
-`prompt`, where a colon is enough too (`sdlc: prompt alias`). If a variable follows `sdlc`, write the subcommand before it
-(`sdlc 2>/dev/null status $x`), or write the script with the Edit/Write tool. For the path to `sdlc` after a wrapper, use
-two lines: `S=$(which sdlc)`, then `sudo cp "$S" "$dir"`. If the command only mentions the launcher's prompt event, leave
-out the script's path; if it only mentions the pipx form, leave out `run` or the subcommand. If the command only mentions
-an unbind, leave out the harness name, or `sdlc` and any word like `[0054]` right before `unbind`, or write the text with
-the Edit/Write tool.
+Edit/Write tool; run the engine as `sdlc <command>`.
+If a command only mentions one of these, the Edit/Write tool always works for the text. Or reword it:
+- If a command only mentions one of the five, leave out `sdlc` and any word with `$` or a backquote right before the
+  subcommand. The same goes for `prompt`, where a colon is enough too (`sdlc: prompt alias`).
+- If a variable follows `sdlc`, write the subcommand before it (`sdlc 2>/dev/null status $x`).
+- For the path to `sdlc` after a wrapper, use two lines: `S=$(which sdlc)`, then `sudo cp "$S" "$dir"`.
+- If it only mentions the launcher's prompt event, leave out the script's path. To search for the event, call the program
+  by its bare name (`grep`, not `/usr/bin/grep` or `$GREP`).
+- If it only mentions the pipx form, leave out `run` or the subcommand.
+- If it only mentions an unbind, leave out the harness name, or `sdlc` and any word like `[0054]` right before `unbind`.
 
 ## G-GATE-08
 Why: under the `team` profile, CI reads an APPROVED pull request review by a member of the gate's role as that gate's

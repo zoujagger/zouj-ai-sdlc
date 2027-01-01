@@ -677,59 +677,126 @@ def _unbind_refusal(harness):
 
 # 0057: a hook launcher's prompt event, run by hand
 PROMPT_EVENT = "user-prompt-submit"
-LAUNCHER_WORD_RE = re.compile(r"\n|[;&|]+|[<>]+[&|]?|[^\s;&|<>]+")
+LAUNCHER_TOKEN_RE = re.compile(r"\n|\s|[;&|]+|\(\)|[<>$]?\(|[<>]+[&|]?|[)`$]|[^\s;&|<>()`$]+")
 SCRIPT_RUNNERS = SHELLS | {"source", "."}
+# `time grep -r docs/x user-prompt-submit`: after these wrappers, which take no name of their own, one of these programs
+# is the command, so what follows is no script (`flock grep ./x …` locks a file named grep)
+PLAIN_WRAPPERS = frozenset("builtin command env exec ionice nice nohup setsid stdbuf sudo time timeout xargs".split())
+READERS = frozenset(
+    "ag awk cat cut diff echo egrep fgrep git grep head jq less ls make printf pytest rg sed sort tail wc".split()
+)  # not find, which runs what follows `-exec`
+
+
+class _Words:
+    """The words of one simple command, as `_launcher_scan` reads them, and those of each substitution inside it."""
+
+    def __init__(self, opener=""):
+        self.opener = opener  # what opened this level: `(`, `$(`, `<(`, `>(` or a backquote
+        self.word = ""
+        self.reset()
+
+    def reset(self):
+        """A command starts at the next word."""
+        # or at any, after a wrapper ("plain" after one of PLAIN_WRAPPERS); "-c": at the first that is no option
+        self.start, self.runner = True, False
+        self.option = False  # the word before, after a wrapper, was an option whose value may be this one
+        self.shell, self.command = False, ""  # in a shell's arguments; the command word, when it was the last word read
+        self.maybe = False  # the command word can't be read, so it may be a shell, and only options followed it
+        self.target = False  # the next word is a redirect's target
+
+    def end(self):
+        """The current word is complete: whether it is PROMPT_EVENT, given to a script or to a shell."""
+        w, self.word = self.word, ""
+        if not w:
+            return False
+        if self.target:
+            self.target = False
+            return False
+        bare = w.rstrip(")}")
+        command, self.command = self.command, ""
+        option, self.option = self.option, bool(re.fullmatch(r"-[A-Za-z]|--[\w-]+", w))
+        if bare.lstrip("$") == PROMPT_EVENT and (  # `$'user-prompt-submit'` without its quotes
+            self.shell or "/" in command or UNREADABLE_WORD_RE.search(command)
+        ):
+            return True
+        if self.runner == "-c":
+            if w[0] == "-":
+                return False
+            self.runner = False
+        name = bare.rsplit("/", 1)[-1]
+        if self.shell:
+            if re.match(r"-\w*c", w):  # the text it runs comes next
+                self.start, self.runner, self.shell = True, "-c", False
+        elif w == "{":  # also after `function f`
+            self.reset()
+        elif not (self.start or self.runner):
+            if self.maybe and w[0] != "-":  # `$SHELL x.sh user-prompt-submit`
+                self.maybe = False
+                self.command = "./" + w if "/" in w or w.endswith(".sh") else ""
+        elif self.start and SETS_RE.match(w):
+            self.command = w.partition("=")[2]  # `c='./x user-prompt-submit'; $c`
+        elif self.start and name in START_WORDS:
+            pass
+        elif name in SCRIPT_RUNNERS:
+            self.start, self.shell = False, True
+        elif name in RUNNERS or re.fullmatch(r"python[\d.]*", name):
+            self.runner = "plain" if name in PLAIN_WRAPPERS and self.runner in (False, "plain") else True
+        elif self.runner == "plain" and w in READERS and not option:
+            self.start = self.runner = False
+        else:
+            self.start, self.command = False, "" if w in ("[", "[[") else w
+            self.maybe = bool(UNREADABLE_WORD_RE.search(self.command))
+        return False
 
 
 def _launcher_scan(text):
     """Whether a script in `text` is given PROMPT_EVENT as its first argument, or a shell as any (0057 contract 1): one
-    forward pass over the words. A script: a command word with a `/`, or one the guard can't read."""
-    start, runner = True, False  # a command starts at the next word; or at any, after a wrapper
-    shell, command = False, ""  # in a shell's arguments; the command word, when it was the last word read
-    target = False  # the next word is a redirect's target
-    for m in LAUNCHER_WORD_RE.finditer(text):
-        w, after = m.group(), text[m.end() : m.end() + 1]
-        if w[0] in "\n;&|":
-            if w != "&" or after not in ("<", ">"):  # `&>f` is a redirect
-                start, runner, shell, command, target = True, False, False, "", False
-            continue
-        if w[0] in "<>":
-            target = True
-            continue
-        opens = max(w.rfind("("), w.rfind("`", 0, -1))  # the last `$(`, `(` or backquote with a word after it
-        if target and opens < 0 or after in ("<", ">") and UNBIND_FD_RE.fullmatch(w):
-            target = False
-            continue
-        target = False
-        if opens >= 0 and w[-1] != ")":
-            start, runner, shell, command = True, False, False, ""
-            w = w[opens + 1 :]
-        elif w == "`":
-            start, runner, shell, command = True, False, False, ""
-            continue
-        bare = w.rstrip(")}`")
-        if bare == PROMPT_EVENT and (shell or "/" in command or UNREADABLE_WORD_RE.search(command)):
-            return True
-        name = bare.rsplit("/", 1)[-1]
-        command = ""
-        if shell:
-            if re.match(r"-\w*c", w):  # the text it runs comes next, or is among the next words
-                start, runner, shell = True, True, False
-        elif not (start or runner) or start and (SETS_RE.match(w) or name in START_WORDS):
-            pass
-        elif name in SCRIPT_RUNNERS:
-            start, shell = False, True
-        elif name in RUNNERS or re.fullmatch(r"python[\d.]*", name):
-            runner = True
+    forward pass. A script: a command word with a `/`, or one the guard can't read. A substitution is read as commands
+    of its own, and as `$` in the word it stands in; brackets as `_`. Quotes are gone, so a bracket may be only text:
+    one that is never closed just starts a command."""
+    levels, brackets = [_Words()], 0  # the open levels; how many of them a `)` closes
+    for m in LAUNCHER_TOKEN_RE.finditer(text):
+        t, now = m.group(), levels[-1]
+        before, after = text[m.start() - 1 : m.start()], text[m.end() : m.end() + 1]
+        if t == "`":
+            closes = now.opener == "`" and (not after or after.isspace() or not before.isspace())
         else:
-            start, command = False, w
-    return False
+            closes = t == ")" and brackets > 0
+        if t[0] in "\n;&|" or t == "()":  # an operator, a line's end, or `f()`, before a function's body
+            if now.end():
+                return True
+            if t != "&" or after not in ("<", ">"):  # `&>f` is a redirect
+                now.reset()
+        elif t.isspace():
+            if now.end():
+                return True
+        elif closes:
+            while True:  # also out of a backquote that `)` leaves open
+                level = levels.pop()
+                if level.end():
+                    return True
+                if t == "`" or level.opener != "`":
+                    break
+            brackets -= t == ")"
+            levels[-1].word += "_" if level.opener == "(" else "$"
+        elif t == "`" or t[-1] == "(":
+            levels.append(_Words(t))
+            brackets += t != "`"
+        elif t[0] in "<>":
+            if UNBIND_FD_RE.fullmatch(now.word):  # `2>f`, `{fd}>f`
+                now.word = ""
+            elif now.end():
+                return True
+            now.target = True
+        else:
+            now.word += t
+    return any(level.end() for level in levels)
 
 
 def _runs_prompt_event(cmd):
     """Whether the command runs a hook launcher's prompt event by hand, under any file name (0057 R-1): the launcher
     would take its input for what the human typed. Read as written and with its continuations joined, and each with its
-    inner substitutions as one word, `sh "$(git rev-parse --show-toplevel)/x.sh" user-prompt-submit`."""
+    inner substitutions as one word, for a backquote the scan pairs otherwise."""
     joined = cmd.replace("\\\n", "")
     for text in dict.fromkeys((cmd, joined)):
         text = re.sub(r"[\\'\"]", "", EMPTY_WORD_RE.sub(r"\1_", text))
@@ -741,21 +808,30 @@ def _runs_prompt_event(cmd):
 # 0057: the engine, started by its package's name. A version may hold a variable or a substitution.
 PIPX_RE = re.compile(r"(?<![\w.-])pipx(?P<closed>[)`}]*)(?=[ \t])")
 PIPX_VERSION = r"(===?|~=|!=|[<>]=?)[ \t]*(?=[\d$`])(\$\([^()]*\)|`[^`]*`|[\w.*+!${}])+"
-PIPX_NAME_RE = re.compile(
-    rf"zouj[-_.]+ai[-_.]+sdlc(?![\w./-])(\[[\w,. -]*\])?([ \t]*{PIPX_VERSION}([ \t]*,[ \t]*{PIPX_VERSION})*)?", re.I
+PIPX_NAME_RE = re.compile(  # a version ends its word: `>$HOME/log` after the name is a redirect
+    rf"\$?zouj[-_.]+ai[-_.]+sdlc(?![\w./-])(\[[\w,. -]*\])?"
+    rf"([ \t]*{PIPX_VERSION}([ \t]*,[ \t]*{PIPX_VERSION})*(?![^\s,;&|<>()`]))?",
+    re.I,
 )
-PIPX_WORD_RE = re.compile(r"[ \t]*([^\s;&|]+)")
+PIPX_WORD_RE = re.compile(r"[ \t]*((?:\$\([^()]*\)|`[^`]*`|[^\s;&|<>])+)")
+PIPX_REDIRECT_RE = re.compile(r"[ \t]*(?:\d+|\{\w+\})?(?:&>>?|[<>]+[&|]?)[ \t]*[^\s;&|<>]*")
 PIPX_FLAGS = frozenset(  # pipx 1.8.0's options that take no value; any other may take one (plan, stress test 2)
     "-- --no-cache --path --pypackages --system-site-packages --editable -e --fetch-missing-python "
     "-q --quiet -v --verbose --global".split()
 )
 
 
-def _pipx_end(text, i):
-    """Where the engine's name ends when `text[i:]`, after a `pipx`, is `[options] run [options] <name>`, else 0."""
+def _pipx_end(text, i, seen):
+    """Where the engine's name ends when `text[i:]`, after a `pipx`, is `[options] run [options] <name>`, else 0.
+    Redirects are passed over. `seen`: where earlier searches in `text` stood, as from there they found no name."""
     run = value = False  # `run` was read; the next word may be an option's value
     end = 0
-    while True:
+    while (i, run, value) not in seen:
+        seen.add((i, run, value))
+        m = PIPX_REDIRECT_RE.match(text, i)
+        if m:
+            i = m.end()
+            continue
         m = PIPX_WORD_RE.match(text, i)
         if not m:
             return end
@@ -779,6 +855,7 @@ def _pipx_end(text, i):
             value = False
         else:
             return end  # another program
+    return end
 
 
 def _pipx_readings(cmd):
@@ -790,9 +867,9 @@ def _pipx_readings(cmd):
         if "pipx" not in text:
             continue
         text = re.sub(r"[\\'\"]", "", EMPTY_WORD_RE.sub(r"\1_", text))
-        parts, done = [], 0
+        parts, done, seen = [], 0, set()
         for m in PIPX_RE.finditer(text):
-            end = _pipx_end(text, m.end()) if m.start() >= done else 0
+            end = _pipx_end(text, m.end(), seen) if m.start() >= done else 0
             if end:
                 parts += (text[done : m.start()], "sdlc", m.group("closed"), " ")
                 done = end

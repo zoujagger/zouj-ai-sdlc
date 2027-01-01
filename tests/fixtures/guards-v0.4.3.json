@@ -93,7 +93,7 @@
   "INPLACE",
   "INTENT_DIR_RE",
   "INTENT_TREE_RE",
-  "LAUNCHER_WORD_RE",
+  "LAUNCHER_TOKEN_RE",
   "LITERAL_RE",
   "LS_FILES_BYTES",
   "LS_FILES_CHUNK",
@@ -121,9 +121,11 @@
   "PIPX_FLAGS",
   "PIPX_NAME_RE",
   "PIPX_RE",
+  "PIPX_REDIRECT_RE",
   "PIPX_VERSION",
   "PIPX_WORD_RE",
   "PKG",
+  "PLAIN_WRAPPERS",
   "PLUGIN_DIR_RE",
   "PLUGIN_ROOT",
   "PLUMBING",
@@ -132,6 +134,7 @@
   "PROMPT_RE",
   "PWD_RE",
   "Path",
+  "READERS",
   "REFS_DELETED",
   "REF_WRITERS",
   "RELOCATE_RE",
@@ -189,6 +192,7 @@
   "_SESSION_ROOT",
   "_SUBSTITUTED",
   "_Simple",
+  "_Words",
   "__all__",
   "_added_trees",
   "_aiops_names",
@@ -3874,15 +3878,6 @@
   },
   {
    "names": [
-    "LAUNCHER_WORD_RE"
-   ],
-   "sha256": "f836bf717a0bab9d6dda2242e45f531bd1a6c88d42c127aea624d1d535593bcd",
-   "uses": [
-    "re"
-   ]
-  },
-  {
-   "names": [
     "SCRIPT_RUNNERS"
    ],
    "sha256": "5e3876cf1e3959c9d3a30e8a497f099e68caa52e4453e5316059c6c3a087b7e2",
@@ -3894,24 +3889,18 @@
    "names": [
     "_launcher_scan"
    ],
-   "sha256": "f4c226405e791be4b05e897088be285166a83a9fb17c719850c05ce00e5f270c",
+   "sha256": "a2dcd42008a5c2f338db8b25d207810888426521abf06c2c19d711240a4f3f10",
    "uses": [
-    "LAUNCHER_WORD_RE",
-    "PROMPT_EVENT",
-    "RUNNERS",
-    "SCRIPT_RUNNERS",
-    "SETS_RE",
-    "START_WORDS",
+    "LAUNCHER_TOKEN_RE",
     "UNBIND_FD_RE",
-    "UNREADABLE_WORD_RE",
-    "re"
+    "_Words"
    ]
   },
   {
    "names": [
     "_runs_prompt_event"
    ],
-   "sha256": "13c791a864fad91d67c084a23c06521788c7d0a058396002fa2fd7d80e753276",
+   "sha256": "2e098e24e48532cf9a8eed2cdc617c42d0da675084d4db83c571f557fe776590",
    "uses": [
     "EMPTY_WORD_RE",
     "INNER_SUBST_RE",
@@ -3940,7 +3929,7 @@
    "names": [
     "PIPX_NAME_RE"
    ],
-   "sha256": "5262794dcb590300c919a85b5db8f92aa7cdc3155d041fb31a7eb61f6bc5e662",
+   "sha256": "813868a382d9bfb7d8b2b47e76cad8f7fc477432a9688dac4ecfa1b32f25aac9",
    "uses": [
     "PIPX_VERSION",
     "re"
@@ -3950,7 +3939,7 @@
    "names": [
     "PIPX_WORD_RE"
    ],
-   "sha256": "1692f5359ea786a7ab478ffaf8133286911bd25db6a5654e5914c2e459a3ffed",
+   "sha256": "94ca23a1b55441bf7032f652c0207104ba6832f0f1abba990683bb2181696a3d",
    "uses": [
     "re"
    ]
@@ -3966,10 +3955,11 @@
    "names": [
     "_pipx_end"
    ],
-   "sha256": "f38051c3ee997276e167539f150bfab96352ac2c887e3ad26ec266332371d1dc",
+   "sha256": "0c493172946425f0bb02aaf2d8b29620e42584d6a9a083e1f2285b6aa470b6c9",
    "uses": [
     "PIPX_FLAGS",
     "PIPX_NAME_RE",
+    "PIPX_REDIRECT_RE",
     "PIPX_WORD_RE"
    ]
   },
@@ -3977,11 +3967,60 @@
    "names": [
     "_pipx_readings"
    ],
-   "sha256": "bc4604b6030fa71d7103d6b57e05e18b3f519ed21a672e9c720680bfe618a767",
+   "sha256": "c3b817939a112a594ee446e5ff56517d457da8cf4a65bb1fda1e3213021bb147",
    "uses": [
     "EMPTY_WORD_RE",
     "PIPX_RE",
     "_pipx_end",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "LAUNCHER_TOKEN_RE"
+   ],
+   "sha256": "8b74ba08f5d2c70d6e17cc8d773f74f82968357fa90fff1e91479a0340f04ad1",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "PLAIN_WRAPPERS"
+   ],
+   "sha256": "0e8242edef2287d5fdfb3a013d1f7491b4a003167ba8586593d6bbb5c27f71ce",
+   "uses": []
+  },
+  {
+   "names": [
+    "READERS"
+   ],
+   "sha256": "384643e18b7d302b36fb83d586606fa8cff6a96ded4051bb4119e06061773e1d",
+   "uses": []
+  },
+  {
+   "names": [
+    "_Words"
+   ],
+   "sha256": "4d0c60b6f960fccb4f76a33b786783c9d4269121db58e64b472e0a4a0ea65d72",
+   "uses": [
+    "PLAIN_WRAPPERS",
+    "PROMPT_EVENT",
+    "READERS",
+    "RUNNERS",
+    "SCRIPT_RUNNERS",
+    "SETS_RE",
+    "START_WORDS",
+    "UNREADABLE_WORD_RE",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "PIPX_REDIRECT_RE"
+   ],
+   "sha256": "4b32d4f7f6153f7ccf1cc21e824e51215802fc7b0a10081a77cb1a9f6203b947",
+   "uses": [
     "re"
    ]
   }

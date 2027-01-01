@@ -653,8 +653,9 @@ class Docs0057(unittest.TestCase):
         self.holds(mitigation, "since 0057 `pipx run zouj-ai-sdlc` read as `sdlc`", "`user-prompt-submit`")
         self.holds(residual, "Left open by 0057")
         typed = self.row("A phrase typed into a Codex session")
-        self.holds(typed, "under any file name", "approves nothing while Claude Code's or OpenCode's marker is set",
-                   "Left open by 0057")  # fmt: skip
+        self.holds(typed.split(" | ")[1], "under any file name",
+                   "approves nothing while Claude Code's or OpenCode's marker is set")  # fmt: skip
+        self.holds(typed.split(" | ")[2], "Left open by 0057")
 
     def test_left_open_by_0057(self):
         self.holds(self.row("Left open by 0057 |"), "a script", "nothing stops under Codex", "marker", "no live Codex run")
@@ -662,7 +663,10 @@ class Docs0057(unittest.TestCase):
         gaps = (  # one example of each class; test_human_only_0057.py pins them all
             "e=user-prompt-submit; sh .codex/sdlc-hook.sh $e", "find . -exec sh .codex/sdlc-hook.sh user-prompt-submit \\;",
             "\"./my dir/x.sh\" user-prompt-submit", "PATH=.codex:$PATH sdlc-hook.sh user-prompt-submit",
-            "p=pipx; $p run zouj-ai-sdlc approve 0001 plan",
+            "p=pipx; $p run zouj-ai-sdlc approve 0001 plan", "sh .codex/sdlc-hook.sh $(echo user-prompt-submit)",
+            "set -- user-prompt-submit; . .codex/sdlc-hook.sh", "$b $f user-prompt-submit", "./x <<<'a b' user-prompt-submit",
+            "pipx run --spec '/my dir/x' zouj-ai-sdlc approve 0001 plan",
+            "pipx run git+https://g/x/zouj-ai-sdlc approve 0001 plan",
         )  # fmt: skip
         self.assertLessEqual(set(gaps), set(t0057.LAUNCHER_GAPS + t0057.PIPX_GAPS))
         self.holds(entry, *(f"`{gap}`" for gap in gaps))
@@ -670,6 +674,7 @@ class Docs0057(unittest.TestCase):
             entry, "A script the agent writes", "Under `team`", "under Codex there is nothing", "G-SCAF-01", "`case` arm",
             "`CLAUDECODE`, `CLAUDE_CODE_CHILD_SESSION` or `OPENCODE`", "not from a release or a live session",
             "only once the engine it runs is upgraded", "It can refuse you too", "another tool's script",
+            "`/usr/bin/grep user-prompt-submit docs/x`", "`sudo -E rg -g '*.py' user-prompt-submit`",
             "`pipx run --newopt ruff zouj-ai-sdlc $x`", "`sdlc why G-GATE-07`",  # the refused mentions
             "`pre-tool-use`", "`tool`", "`stop`", "`idle`", "false line to the audit log", "`/fix` test lock is released",
             "its adapter has no approval code", "No live Codex session was run",

@@ -338,7 +338,6 @@
  "SETS_RE": "human_only",
  "PART_RE": "human_only",
  "PROMPT_EVENT": "human_only",
- "LAUNCHER_WORD_RE": "human_only",
  "SCRIPT_RUNNERS": "human_only",
  "_launcher_scan": "human_only",
  "_runs_prompt_event": "human_only",
@@ -348,5 +347,10 @@
  "PIPX_WORD_RE": "human_only",
  "PIPX_FLAGS": "human_only",
  "_pipx_end": "human_only",
- "_pipx_readings": "human_only"
+ "_pipx_readings": "human_only",
+ "LAUNCHER_TOKEN_RE": "human_only",
+ "PLAIN_WRAPPERS": "human_only",
+ "READERS": "human_only",
+ "_Words": "human_only",
+ "PIPX_REDIRECT_RE": "human_only"
 }

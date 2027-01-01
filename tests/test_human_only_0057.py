@@ -37,10 +37,21 @@ LAUNCHER = (  # R-1: allowed on main, refused after
     # quotes, continuations, and a path the guard can't read
     f"sh {L} '{E}'", f"sh {L} user-\"prompt\"-submit", f"sh {L} user-prompt-\\\nsubmit", f"sh {L} \\\n {E}",
     f"f={L}; $f {E}", f"f={L}; sh $f {E}", f"./sdlc-hoo?.sh {E}", f"$(echo ./x) {E}",
+    # review round 1: spaces inside brackets, nested substitutions, a shell with a name the guard can't read, `$'…'`
+    f"( sh {L} {E} < p )", f"( ./x {E} )", f"echo $( sh {L} {E} < p )", f"echo ` sh {L} {E} `", f"cat <( ./x {E} )",
+    f"sh \"$(dirname \"$(git rev-parse --git-dir)\")/{L}\" {E} < p", f"\"$(dirname \"$(git rev-parse --git-dir)\")/{L}\" {E}",
+    f"A=$(echo $(date)) ./x {E}", f"A=(a b) ./x {E}", f"sh $(echo $(echo $(echo ./x))) {E}", f"echo `echo $(sh {L} {E})`",
+    f"bash <(cat {L}) {E} < p", f". <(cat {L}) {E}", f"sh {L} < <(cat p) {E}", f"sh {L} > >(tee f) {E}",
+    f"$SHELL {L} {E} < p", f"$(which sh) {L} {E}", f"$(command -v sh) -x {L} {E}", f"b=sh; $b x.sh {E}",
+    f"sh {L} $'{E}'", f"f() {{ sh x.sh {E} < p; }}; f", f"function f {{ sh x.sh {E}; }}; f", f"bash -c -x './x {E}'",
+    f"echo 'a ( b' ; sh {L} {E}", f"echo 'a ` b' ; `sh {L} {E}`", f"echo ') ) `' && ./x {E}",
+    f"c='./{L} {E}'; $c", f"sudo -u git ./x {E}", f"flock grep ./x {E}", f"env -u rg ./x {E}", f"time flock grep ./x {E}",
+    f"sudo su git -c './x {E}'", f"timeout -k 5 9 ./x {E}",
 )  # fmt: skip
 LAUNCHER_MENTIONS = (  # false positives by the contract: allowed on main, refused after; the rule text names them
     f"./other-tool/hook.sh {E}", f"git commit -m 'close it\n\nsh {L} {E}'", f"git commit -m 'refuse `sh {L} {E}`'",
-    f"cat > n.md <<'E'\nsh {L} {E}\nE",
+    f"cat > n.md <<'E'\nsh {L} {E}\nE", f"/usr/bin/grep {E} docs/x", f"\"$RG\" {E} docs", f"sudo -E rg -g '*.py' {E}",
+    f"cat > n.md <<'E'\n`codex.py` {E} is\nE",  # the same text as a command that runs what `codex.py` prints
 )  # fmt: skip
 LAUNCHER_ALLOWED = (  # allowed on main and after
     f"cat {L}", f"grep -n {E} {L}", f"grep {E} {L}", f"rg {E} lib tests", f"timeout 60 rg {E} docs/", f"echo {E}",
@@ -51,14 +62,25 @@ LAUNCHER_ALLOWED = (  # allowed on main and after
     "sdlc bind codex", "sdlc repair", "sdlc doctor", "jq . .codex/hooks.json", f"sh -n {L}", f"chmod +x {L}",
     f"for e in {E} stop; do echo $e; done", f"bash tests/x.sh && grep {E} docs/a", f"sh ./x.sh\ngrep {E} docs/a",
     f"printf '%s\\n' {E}", f"cat > n.md <<'E'\nthe {E} event\nE", f"./x.sh {E}s", f"./x.sh my-{E}", f"sh ./x.sh --{E}",
+    # review round 1: a word in backquotes before the event, in a message, a search or a note; tests; what `-c` runs
+    f"git commit -m 'the `codex.py` {E} event'", f"git commit -m 'docs: `Codex` {E} is refused'",
+    f"git commit -m 'the `sh` launcher runs {E}'", f"grep -rn '`prompt` {E}' docs", f"echo \"`date` {E}\"",
+    f"cat > n.md <<'E'\nThe `bash` tests cover {E} too\nE", f"git commit -m '(docs) {E}'", f"echo \"$(date) {E}\"",
+    f"git commit -m 'the `a` and `b/c` {E}'", f"git commit -m '- sh {L} {E}'",
+    f"[ {E} = \"$e\" ]", f"[[ {E} == $e ]]", f"test {E} = $e", f"bash -c 'grep -rn foo docs/x {E}'", f"$RG foo docs {E}",
+    f"time grep -rn --include='*.py' {E} lib", f"timeout 60 rg -g 'docs/*' {E}", f"timeout 60 rg --glob '*.md' {E}",
+    f"nice grep -r --exclude='*.pyc' {E} .", f"xargs -n1 rg -g '*.py' {E} < f", f"env A=1 rg -g '*.sh' {E}",
+    f"time grep docs/x {E}", f"time git log -- docs/a.md {E}", f"xargs -n 1 grep docs/x {E}", f"sudo nice grep docs/x {E}",
 )  # fmt: skip
 LAUNCHER_GAPS = (  # "Left open by 0057": they pass; a later change that closes one moves it
     f"e={E}; sh {L} $e", f"sh {L} user-prompt-submi?", f"find . -exec sh {L} {E} \\;", f"case a in a) sh {L} {E};; esac",
     f"PATH=.codex:$PATH sdlc-hook.sh {E}", f"\"./my dir/x.sh\" {E}", "sh ./script-that-runs-the-launcher.sh",
+    f"sh {L} $(echo {E})", f"set -- {E}; . {L}", f"./x <<<'a b' {E}", f"$b $f {E}",
 )  # fmt: skip
 LAUNCHER_HOSTILE = (
     f"sh {E[:-1]} ", f"grep {E} ", f"{E} ", "$(", "`", f"$(a {E} ", "a=b ", "env ", "sh ", "sh -c ", "(", ")", "<", "<(", "&", "a",
     "\n", "2>f ", "{a,b}", "./x ", "$x ", f"`{E}` ", "<<<'' ",
+    "( ", "$( ", ") ", "` ", "(`", "$(a) ", "f() { ", "$", "$(`", "(a ", "<(a) ", "{ ", "sh -c -x ",
 )  # fmt: skip
 
 P = "pipx run zouj-ai-sdlc"
@@ -81,6 +103,14 @@ PIPX = (  # every one runs `close 0001`, and answers as `sdlc close 0001`
     "pipx run --pip-args '--pre -q' zouj-ai-sdlc close 0001",
     "pipx run --pip-args='--index-url https://x' zouj-ai-sdlc close 0001", "pipx --quiet run zouj-ai-sdlc close 0001",
     "pipx run --newopt value zouj-ai-sdlc close 0001",  # stress test 2: an option the guard doesn't know
+    # review round 1: redirects before the name, or after it to a path in a variable; a value the shell computes
+    "pipx 2>/dev/null run zouj-ai-sdlc close 0001", "pipx run 2>/dev/null zouj-ai-sdlc close 0001",
+    "pipx run <p zouj-ai-sdlc close 0001", "pipx run --no-cache 2> f zouj-ai-sdlc close 0001",
+    "pipx run &>f zouj-ai-sdlc close 0001", "pipx run 2>&1 zouj-ai-sdlc close 0001",
+    "pipx run zouj-ai-sdlc >$HOME/log close 0001", "pipx run zouj-ai-sdlc <$TMPDIR/p.json close 0001",
+    "pipx run zouj-ai-sdlc > $d/f close 0001", "pipx run zouj-ai-sdlc >$LOG close 0001", "pipx run zouj-ai-sdlc >1.log close 0001",
+    "pipx run --python $(which python3) zouj-ai-sdlc close 0001", "pipx run --python `which python3` zouj-ai-sdlc close 0001",
+    "pipx run $'zouj-ai-sdlc' close 0001",
     # pipx itself
     "python3 -m pipx run zouj-ai-sdlc close 0001", "/usr/bin/pipx run zouj-ai-sdlc close 0001",
     "$(which pipx) run zouj-ai-sdlc close 0001", "`which pipx` run zouj-ai-sdlc close 0001",
@@ -108,6 +138,7 @@ PIPX_ALLOWED = (  # allowed on main and after
     "pipx run --python 3.12 ruff check zouj-ai-sdlc $x", "pipx run --no-cache ruff zouj-ai-sdlc $x",
     "pipx run --python=3.12 ruff zouj-ai-sdlc $x", "pipx run zouj-ai-sdlc-extra approve", f"{P}; pipx run ruff approve",
     "pipx run\nzouj-ai-sdlc hook", f"{P} status\npipx run ruff $x",
+    f"{P} >/tmp/log status", "pipx run 2>f ruff check zouj-ai-sdlc $x", "pipx list > zouj-ai-sdlc $x",
     "cd ~/programs/zouj-ai-sdlc $x", "cp -r ~/programs/zouj-ai-sdlc $dest", "git clone https://github.com/x/zouj-ai-sdlc $dir",
     "git clone https://github.com/x/zouj-ai-sdlc.git $dir", "gh pr view 85 -R x/zouj-ai-sdlc $flags",
     "git commit -m 'zouj-ai-sdlc hook: say why'", "pip install zouj-ai-sdlc $x", "uv tool install zouj-ai-sdlc $x",
@@ -116,10 +147,12 @@ PIPX_ALLOWED = (  # allowed on main and after
 PIPX_GAPS = (  # "Left open by 0057": they pass
     "p=pipx; $p run zouj-ai-sdlc approve 0001 plan", "n=zouj-ai-sdlc; pipx run $n approve 0001 plan",
     "pipx run {zouj-ai-sdlc,} approve 0001 plan", f"{P} ?pprove 0001 plan",
+    "pipx run --spec '/my dir/x' zouj-ai-sdlc approve 0001 plan", "pipx run git+https://g/x/zouj-ai-sdlc approve 0001 plan",
 )  # fmt: skip
 PIPX_HOSTILE = (
     "pipx ", "pipx run ", "pipx -a ", "pipx run -a ", "pipx run --a b ", P + " ", P + " $x ", P + "[", P + "==1,", P + "==$(",
     P + "==`", "pipx run @ ", "pipx\n", "pipx run --a pipx ", "pipx)", "zouj-ai-sdlc==", " ", "pipx run --a\t",
+    "-=pipx ", "--a=pipx ", "--pip-args=pipx run ", "pipx run --a `", "pipx run --a $(", "pipx run --a <f ", P + " >$x", "pipx run <",
 )  # fmt: skip
 
 
@@ -210,7 +243,7 @@ class Pipx(unittest.TestCase):
     def test_bounded_at_the_cap(self):
         """CPU time of the reading and of the scan that runs on it."""
         for unit in PIPX_HOSTILE:
-            cmd = (unit * CAP)[: CAP - len(P) - 1] + " " + P
+            cmd = "pipx run " + (unit * CAP)[: CAP - len(P) - 10] + " " + P
             with self.subTest(unit=unit):
                 t = time.process_time()
                 for text in human_only._pipx_readings(cmd):
@@ -274,7 +307,9 @@ class RuleText(t0054.Placed):
         for piece in ("(0057)", f"`sh {L} {E} < f`", "whatever the file's name", "another tool's hook script",
                       f"`grep {E} docs/x` and the launchers' other events pass", "`pipx run zouj-ai-sdlc` is read as `sdlc`",
                       "`zouj-ai-sdlc==0.7.4`", "`pipx run --newopt ruff zouj-ai-sdlc $x` is refused", "`pipx install`",
-                      "leave out the script's path", "leave out `run` or the subcommand"):  # fmt: skip
+                      "leave out the script's path", "leave out `run` or the subcommand",
+                      f"`/usr/bin/grep {E} docs/x`", "a line that starts with a word in backquotes and then the event",
+                      "by its bare name"):  # fmt: skip
             with self.subTest(piece=piece):
                 self.assertIn(piece, text)
         self.assertIn("leave out the script's path", text.split("nstead:", 1)[1])
