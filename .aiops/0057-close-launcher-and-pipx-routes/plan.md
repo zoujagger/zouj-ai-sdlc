@@ -1,0 +1,133 @@
+---
+id: 0057
+title: Close the launcher and pipx routes to a gate before the release
+status: Approved
+spec: ./spec.md
+created: 2027-01-01
+approved-by: zoujagger <ulrichjagger@gmail.com>
+approved-at: 2027-01-01T17:27:58Z
+approved-via: prompt
+approved-sha256: ed592f3b88bff29d548cf5bee3fd9da9065336b0b4598fc44001707b78372e95
+---
+
+# Plan: Close the launcher and pipx routes to a gate before the release
+
+<!-- State 3 PLAN, produced read-only: no source or test file was edited to write it.
+     Steps are chronological and file-by-file. Each step is one TDD cycle: proof test first (red), then code (green).
+     Ticking boxes and appending to the Deviation log keep the approval valid; any other change needs re-approval. -->
+
+## Approach
+Two readings are added to `_human_only` (`lib/sdlc_engine/guards/human_only.py:686`), each a small function beside `_unbinds`. One
+finds a script run with `user-prompt-submit`. The other rewrites `pipx run … zouj-ai-sdlc` as `sdlc` and hands the text to the
+checks that exist. Both only add refusals, and `_unbind_scan` isn't touched. Then the Codex prompt event
+(`lib/sdlc_engine/adapters/codex.py:649`) gets its marker check, and the documentation follows.
+
+The guard comes first because it also covers launchers that run an older engine. Each step is one commit, so one part can be
+reverted without the others.
+
+**Reused:** `EMPTY_HERE_RE`, `INNER_SUBST_RE`, `SETS_RE`, `START_WORDS`, `RUNNERS`, `UNREADABLE_WORD_RE`, `UNBIND_FD_RE` and
+`SHELLS` in the guard; `approvals.agent_marker`; in the tests, `Placed` and `RouteCase` of `test_human_only_0054.py`.
+
+**Sketch of S1 and S2,** from the prototype. The tests decide, not the sketch.
+
+```python
+def _launcher_scan(text):  # contract 1; one pass over the words
+    start, runner, shell, command, target = True, False, False, "", False
+    for m in LAUNCHER_WORD_RE.finditer(text):       # \n | [;&|]+ | [<>]+[&|]? | a word
+        w = m.group()
+        # an operator or a line end: reset, start = True (`&>` is a redirect, not an operator)
+        # a redirect: skip its target; a descriptor right before one: skip
+        # `(` or a backquote inside the word: a new command starts after the last one
+        bare = w.rstrip(")}`")
+        if bare == "user-prompt-submit" and (shell or "/" in command or UNREADABLE_WORD_RE.search(command)):
+            return True
+        # in a shell: `-…c` turns to start + runner; anything else stays "in a shell"
+        # at a start, or after a runner: an assignment or keyword keeps it; a shell, `source` or `.` sets `shell`;
+        #   a runner or python sets `runner`; any other word is the command
+        # otherwise: command = "", so only the first argument counts
+    return False
+
+def _pipx_as_sdlc(text):  # contract 2; the rewritten text, or "" when nothing matched
+    # for each `pipx` word: options, `run`, options with at most one value each (PIPX_FLAGS take none);
+    # the first other word must be PIPX_NAME_RE, a value may be; stops at a line end or an operator
+```
+
+**Stress test** (the human's answers, 2027-01-01):
+1. *Live Codex:* the human tries it by hand before the release, not before the merge: a typed phrase opens the gate in a
+   throwaway repository, and the same in a Codex started inside Claude Code doesn't. The review records both as not verified
+   until then.
+2. *A pipx option the guard doesn't know* may take a value, so an unsure reading refuses. `pipx run --newopt ruff
+   zouj-ai-sdlc $x` is a pinned false positive (S2), and `pipx run --newopt value zouj-ai-sdlc approve` is refused.
+3. *Stop rule for review findings:* a form the approved spec says it reads, or an ordinary command that is refused, gets
+   fixed. Any other spelling that passes is pinned in `GAPS` and documented.
+
+## Steps
+- [ ] **S1**: Refuse the launcher's prompt event in the guard (R-1, contracts 1 and 3).
+  - Files: `tests/test_human_only_0057.py` (create), `tests/test_human_only_0056.py` (modify), `lib/sdlc_engine/guards/human_only.py`,
+    `lib/sdlc_engine/guards/__init__.py`, `tests/fixtures/guards-layout.json`, `tests/fixtures/guards-v0.4.3.json` (modify: the new
+    names, and the hash and uses of `_human_only`)
+  - Test first: `test_human_only_0057.py::Launcher`, `LauncherDecisions`, `LauncherRoutes` → every refused launcher row of R-4 is
+    allowed on the whole guard before the change. The allowed rows pass before and after. A refused row that is already blocked
+    before the change corrects R-4's "Today" and goes in the Deviation log
+  - In `test_human_only_0056.py`, `test_codex_launcher_by_hand_stays_open` becomes `…_is_refused`, with the same real engine
+    arguments from `.codex/hooks.json`, through the three hook entries
+  - Covers: AC-1, AC-4
+- [ ] **S2**: Read `pipx run zouj-ai-sdlc` as `sdlc` (R-2, contract 2).
+  - Files: `tests/test_human_only_0057.py`, `tests/test_human_only_0056.py` (its two `pipx` rows leave `GAPS`),
+    `lib/sdlc_engine/guards/human_only.py`, `lib/sdlc_engine/guards/__init__.py`, the two guard fixtures (modify)
+  - Test first: `test_human_only_0057.py::Pipx`, `PipxDecisions`, `PipxRoutes` → the refused rows pass the guard; each one's message
+    must equal that of the same command with `sdlc`, for `close`, `uninstall` and `unbind codex`
+  - In `_human_only`, `UNINSTALL_RE` and `_unbinds` run on the text and then on its pipx reading; patterns 0 to 6 of `ENGINE_RES` run
+    on the pipx reading. Any refusal there clears `copy`, as 0055's does, so 0052's exemption lifts nothing
+  - Covers: AC-2, AC-4
+- [ ] **S3**: The Codex prompt event approves nothing under another harness's marker (R-3, contract 4).
+  - Files: `tests/test_codex_adapter.py` (modify), `lib/sdlc_engine/adapters/codex.py` (modify)
+  - Test first: `test_codex_adapter.py::Prompt::test_agent_marker_approves_nothing` → with `CLAUDECODE=1`, `CLAUDE_CODE_CHILD_SESSION=1`
+    or `OPENCODE=1`, the gate opens before the change. After it: exit 0, the message in `additionalContext` and `systemMessage`,
+    the same `HEAD`, files and status
+  - Also: no marker approves (the control); another prompt, `/zouj-ai-sdlc:setup` and a repository without `.aiops/` print nothing
+    under a marker; the launcher bound by this version and the 0.7.4 fixture give the same answers; Claude Code's own prompt
+    event still approves with its markers set
+  - Covers: AC-3
+- [ ] **S4**: The rule text, the documentation and the generated tree (R-7).
+  - Files: `tests/test_docs.py`, `tests/test_human_only_0057.py` (modify), `lib/sdlc_engine/resources/defaults/rules`,
+    `lib/sdlc_engine/resources/defaults/rules.md`, `docs/architecture.md`, `README.md` (the Codex paragraph at `:201`), `CHANGELOG.md`
+    (modify), then `make plugin`
+  - Test first: `test_human_only_0057.py::RuleText::test_why` and `test_docs.py::Docs0057` → the texts aren't there.
+    `Docs0056::test_left_open_by_0056` changes with them: it pins both routes as open, and "To be closed by the next intent"
+  - `Docs0057` takes its examples of open forms from the `GAPS` list that S1 and S2 pin, so a documented gap is a tested one
+  - Covers: AC-5
+- [ ] **S5**: Check the whole change, with no new behaviour.
+  - Files: none, or the fixes that the checks ask for, logged as deviations
+  - Run: `make check`, `make validate`, the 911-decision corpus; the new functions over the commit messages on `main`; 1,000,000 seeded
+    random texts on `main`'s guard and this one, where no refusal may get weaker; the new test files on Python 3.9 if one is here
+  - Covers: AC-4
+
+## Risks
+| Risk | Likelihood | Impact | Mitigation |
+|---|---|---|---|
+| An ordinary command is refused, in every repository | Medium: both earlier intents' reviews found some | High | R-4's allowed rows, each also inside compound commands (0056's `WRAPS`); the corpus; `main`'s commit messages; S5 |
+| A spelling of either route passes | High: text can't show everything | High under `solo`, as on `main` today | `GAPS` pins the known ones, the docs name them; S3 is a second check in Claude Code and OpenCode |
+| A refusal of today gets weaker through the reordering in `_human_only` | Low | High | Readings only add; the corpus; S5's comparison with `main` |
+| The marker check stops a real approval in Codex | Low | Medium | Only with a marker set; the message names the way out; the control tests |
+| A test opens a real repository's gate | Low | High | Every run is in `RepoCase`'s throwaway repository; hand-run launcher commands are only judged |
+| A slow check blocks every command | Low | High | One pass per reading, CPU tests at the 65,536-byte cap, the watchdog |
+| The suite fails when run under Claude Code, as the markers are inherited | Medium | Low | `helpers.py:277` drops them; S3's tests set them explicitly |
+| The installed 0.7.4 guard refuses commands of this work (`sdlc_engine` in a shell command) | High | Low | Test and fixture text goes in files by the Write tool; a refused command isn't retried another way |
+
+## Test definitions
+<!-- One row per acceptance criterion, at least. -->
+| AC | Test (file::name) | Type | Proves |
+|---|---|---|---|
+| AC-1 | `tests/test_human_only_0057.py::Launcher::test_refused`, `test_allowed_and_gaps` | unit | the reading, row by row: direct, copied, 0.7.x and hidden forms |
+| AC-1 | `tests/test_human_only_0057.py::LauncherDecisions::test_refused` | integration | `G-GATE-07` with its reason and procedure, in an initialized repo, one without `.aiops/` and no repo |
+| AC-1 | `tests/test_human_only_0057.py::LauncherRoutes::test_three_harnesses`; `tests/test_human_only_0056.py::Routes::test_codex_launcher_by_hand_is_refused` | integration | the same through each harness's real hook entry, with the real engine arguments |
+| AC-2 | `tests/test_human_only_0057.py::Pipx::test_refused`; `PipxDecisions::test_same_message_as_sdlc`; `PipxRoutes::test_three_harnesses` | unit, integration | versions, extras, options and hidden forms, refused with `sdlc`'s own message |
+| AC-3 | `tests/test_codex_adapter.py::Prompt::test_agent_marker_approves_nothing`, `test_marker_changes_no_other_prompt`, `test_approval_as_claude_code` | integration | a marker: nothing approved, the message shown; no marker: the gate opens, with both launchers |
+| AC-4 | `tests/test_human_only_0057.py::LauncherDecisions::test_as_before`, `PipxDecisions::test_as_before`; `tests/test_conformance.py`; the 0054 to 0056 test files | integration | ordinary commands pass; today's refusals and the corpus are unchanged |
+| AC-4 | `tests/test_human_only_0057.py::Launcher::test_bounded_at_the_cap`, `Pipx::test_bounded_at_the_cap` | performance | linear on hostile shapes at 65,536 bytes |
+| AC-5 | `tests/test_human_only_0057.py::RuleText::test_why`; `tests/test_docs.py::Docs0057` | docs | what was closed, what stays open, how to reword, what the OpenCode launcher can and can't do |
+
+## Deviation log
+| Date | Step | Deviation from plan | Reason | Commit |
+|---|---|---|---|---|
