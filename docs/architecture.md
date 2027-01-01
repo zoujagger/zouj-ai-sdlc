@@ -1326,12 +1326,23 @@ below hold every form, example and residual.
     - the event in a variable, behind a glob or a brace, from a substitution or from `set`:
       `e=user-prompt-submit; sh .codex/sdlc-hook.sh $e`, `sh .codex/sdlc-hook.sh user-prompt-submi{t,}`,
       `sh .codex/sdlc-hook.sh $(echo user-prompt-submit)`, `set -- user-prompt-submit; . .codex/sdlc-hook.sh`;
-    - a script that gets the event as an argument of `-c`: `sh -c './x "$@"' _ user-prompt-submit`;
+    - a script that gets the event as an argument of `-c` or of a function: `sh -c './x "$@"' _ user-prompt-submit`,
+      `f() { ./x "$1"; }; f user-prompt-submit`;
+    - the command, or the event, piped to a program that runs it: `echo 'sh .codex/sdlc-hook.sh user-prompt-submit' | sh`,
+      `echo user-prompt-submit | xargs ./x`, `parallel ./x ::: user-prompt-submit`;
+    - the command read out of the hooks file, where the event's name never shows:
+      `eval "$(jq -r '.hooks.UserPromptSubmit[0].hooks[0].command' .codex/hooks.json)" < p`;
+    - a word that may be empty before the event, `./.codex/sdlc-hook.sh $z user-prompt-submit`, an option's value after `-c`,
+      `bash -co posix 'sh .codex/sdlc-hook.sh user-prompt-submit'`, and a script whose name ends in a comma or a colon,
+      `./x, user-prompt-submit`;
     - a quoted space before a nested command: `A='a b' sh -c 'sh .codex/sdlc-hook.sh user-prompt-submit'`;
     - a shell and a script that are both hard to tell: `$b $f user-prompt-submit`, `$SHELL x user-prompt-submit`;
     - a runner that isn't on the guard's list, `find . -exec sh .codex/sdlc-hook.sh user-prompt-submit \;`, or a `case` arm;
     - a launcher found on `PATH` by its bare name: `PATH=.codex:$PATH sdlc-hook.sh user-prompt-submit`;
     - `pipx` or the package's name in a variable or a brace: `p=pipx; $p run zouj-ai-sdlc approve 0001 plan`;
+    - options of pipx in a variable, `pipx run $OPTS zouj-ai-sdlc approve 0001 plan`, and pipx under another name,
+      `pipx3 run zouj-ai-sdlc approve 0001 plan`, `uvx pipx@latest run zouj-ai-sdlc approve 0001 plan`;
+    - a process substitution between `run` and the name: `pipx run < <(cat p) zouj-ai-sdlc approve 0001 plan`;
     - the package by its address alone, `pipx run git+https://g/x/zouj-ai-sdlc approve 0001 plan`, or with a marker,
       `pipx run "zouj-ai-sdlc; python_version>'3'" approve 0001 plan`;
     - `init`, `setup`, `upgrade` and `repair` aimed at another repository (G-SCAF-01) after `pipx run zouj-ai-sdlc`.

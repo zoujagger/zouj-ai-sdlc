@@ -47,6 +47,8 @@ LAUNCHER = (  # R-1: allowed on main, refused after
     f"echo 'a ( b' ; sh {L} {E}", f"echo 'a ` b' ; `sh {L} {E}`", f"echo ') ) `' && ./x {E}",
     f"c='./{L} {E}'; $c", f"sudo -u git ./x {E}", f"flock grep ./x {E}", f"env -u rg ./x {E}", f"time flock grep ./x {E}",
     f"sudo su git -c './x {E}'", f"timeout -k 5 9 ./x {E}",
+    f"A=a\\ b sh {L} {E}", f"~/My\\ Projects/{L} {E}", f"A=a\\;b ./x {E}", f". -- {L} {E}", f"source $f {E}", f"time . x.sh {E}",
+    f"timeout 1e1 ./x {E}", f"timeout 0x5 ./x {E}", f"timeout .5s ./x {E}",
     f"A='a b' sh {L} {E}", f"A=\"a; b\" ./x {E}", f"\"./my dir/x.sh\" {E}", f"./x <<<'a b' {E}", f"./x >'a b' {E}",
     f"c='sh x.sh {E}'; $c", f"c='sh -x {L} {E}'; $c", f"alias h='sh {L} {E}'", f"export c='./x {E}'",
     f"sh 'a(b' {E}", f"bash -norc x.sh {E}", f"bash -rcfile /dev/null {L} {E}", f"bash -restricted x.sh {E}",  # review round 2
@@ -82,14 +84,21 @@ LAUNCHER_ALLOWED = (  # allowed on main and after
     f"python3 -m pytest . -k {E}", f"python3 -m pytest -q . -k {E}", f"python3 -m unittest discover -s . -k {E}",
     f"time find . -name {E}", f"sudo find . -name {E}", f"timeout 30 find . -name {E}", f"time tree . -P {E}",
     f"sudo docker build . -t {E}", f"python3 scripts/x.py docs/a {E}", f"time ack docs/x {E}", f"python3 -m pytest docs/x {E}",
-    f"echo 'a b/c' {E}", f"grep -rn 'a b' docs/x {E}",
+    f"echo 'a b/c' {E}", f"grep a\\ b docs/x {E}", f"jq '.[] | select(. == \"{E}\")' f",
+    f"jq '.hooks | keys[] | select(. != \"{E}\")' f", f"jq 'map(. // \"{E}\")' f", f"yq '.a[] | select(. == \"{E}\")' docs/x",
+    f"python3 -c \"open('docs/x', '{E}')\"", f"python3 - <<'X'\ns = s.replace('a/b', '{E}')\nX",
+    f"python3 - <<'X'\np = os.path.join('tests/fixtures', '{E}')\nX", f"cat > t.py <<'X'\n    (\"tests/x.json\", \"{E}\"),\nX",
+    f"cat > t.json <<'X'\n  \"docs/x\": \"{E}\",\nX", f"case \"$e\" in {E}) echo a;; esac", f"awk '$1 == \"{E}\"' docs/x",
+    f"grep -rn 'a b' docs/x {E}",
 )  # fmt: skip
 LAUNCHER_GAPS = (  # "Left open by 0057": they pass; a later change that closes one moves it
     f"e={E}; sh {L} $e", f"sh {L} user-prompt-submi?", f"find . -exec sh {L} {E} \\;", f"case a in a) sh {L} {E};; esac",
     f"PATH=.codex:$PATH sdlc-hook.sh {E}", "sh ./script-that-runs-the-launcher.sh",
     f"sh {L} $(echo {E})", f"set -- {E}; . {L}", f"$b $f {E}", f"sh -c './x \"$@\"' _ {E}", f"A='a b' sh -c 'sh {L} {E}'",
     f"bash -c '\"$@\"' _ sh {L} {E}", f"sh {L} user-prompt-submi{{t,}}",
-    f"$SHELL x {E}",
+    f"$SHELL x {E}", f"./{L} $z {E}", f"f() {{ ./x \"$1\"; }}; f {E}", f"bash -co posix 'sh {L} {E}'",
+    "eval \"$(jq -r '.hooks.UserPromptSubmit[0].hooks[0].command' .codex/hooks.json)\" < p",
+    f"echo 'sh {L} {E}' | sh", f"echo {E} | xargs ./x", f"parallel ./x ::: {E}", f"./x, {E}",
 )  # fmt: skip
 LAUNCHER_HOSTILE = (
     f"sh {E[:-1]} ", f"grep {E} ", f"{E} ", "$(", "`", f"$(a {E} ", "a=b ", "env ", "sh ", "sh -c ", "(", ")", "<", "<(", "&", "a",
@@ -126,7 +135,7 @@ PIPX = (  # every one runs `close 0001`, and answers as `sdlc close 0001`
     "pipx run --python $(which python3) zouj-ai-sdlc close 0001", "pipx run --python `which python3` zouj-ai-sdlc close 0001",
     "pipx run $'zouj-ai-sdlc' close 0001",
     # review round 2: any version, an address, a version in brackets
-    "pipx run --spec '/my dir/x' zouj-ai-sdlc close 0001", "pipx run --pip-args 'a b' zouj-ai-sdlc close 0001",
+    "pipx run --pip-args -q\\ x zouj-ai-sdlc close 0001", "pipx run --spec '/my dir/x' zouj-ai-sdlc close 0001", "pipx run --pip-args 'a b' zouj-ai-sdlc close 0001",
     "python3 pipx.pyz run zouj-ai-sdlc close 0001", "pipx run zouj-ai-sdlc==v0.7.4 close 0001", "pipx run 'zouj-ai-sdlc!=0-1' close 0001", "pipx run zouj-ai-sdlc===x-y+z close 0001",
     "pipx run 'zouj-ai-sdlc (==0.7.4)' close 0001", "pipx run 'zouj-ai-sdlc @ git+https://g/x' close 0001",
     "pipx run 'zouj-ai-sdlc[x]@git+https://g/x' close 0001", "pipx run zouj-ai-sdlc==${V:-0.7.4} close 0001",
@@ -171,6 +180,9 @@ PIPX_GAPS = (  # "Left open by 0057": they pass
     "pipx run {zouj-ai-sdlc,} approve 0001 plan", f"{P} ?pprove 0001 plan",
     "pipx run git+https://g/x/zouj-ai-sdlc approve 0001 plan",
     "pipx run \"zouj-ai-sdlc; python_version>'3'\" approve 0001 plan",
+    "pipx run $OPTS zouj-ai-sdlc approve 0001 plan", "pipx $OPTS run zouj-ai-sdlc approve 0001 plan",
+    "uvx pipx@latest run zouj-ai-sdlc approve 0001 plan", "pipx3 run zouj-ai-sdlc approve 0001 plan",
+    "pipx.exe run zouj-ai-sdlc approve 0001 plan", "pipx run < <(cat p) zouj-ai-sdlc approve 0001 plan",
 )  # fmt: skip
 PIPX_HOSTILE = (
     "pipx ", "pipx run ", "pipx -a ", "pipx run -a ", "pipx run --a b ", P + " ", P + " $x ", P + "[", P + "==1,", P + "==$(",

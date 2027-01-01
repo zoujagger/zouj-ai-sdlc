@@ -685,9 +685,9 @@ QUOTED_RE = re.compile(r"""\\.|"(?:\\.|[^"\\\n])*"|'[^'\n]*'""")
 
 
 def _quotes_as_words(text):
-    """`text` with every quoted string as one word: `A='a b' ./x`, `"./my dir/x.sh"`. Read besides the text without its
-    quotes, never instead, as a string may be commands (`bash -c '…'`)."""
-    return QUOTED_RE.sub(lambda m: re.sub(r"[\s;&|<>()]", "_", m.group()) if m.group()[0] != "\\" else m.group(), text)
+    """`text` with every quoted string or character as one word: `A='a b' ./x`, `"./my dir/x.sh"`, `A=a\\ b ./x`. Read
+    besides the text without its quotes, never instead, as a string may be commands (`bash -c '…'`)."""
+    return QUOTED_RE.sub(lambda m: re.sub(r"[\s;&|<>()]", "_", m.group()), text)
 
 
 # `-c`, `-xc`; bash also takes these long options with one dash
@@ -695,7 +695,7 @@ SHELL_TEXT_RE = re.compile(r"-(?!(?:norc|rcfile|restricted|protected)\b)\w*c")
 # after one of these, which take no name of their own, the first word that is no option, value, number or assignment is
 # the command, and what follows is no script: `time grep docs/x user-prompt-submit` (but `flock f ./x …`)
 PLAIN_WRAPPERS = frozenset("builtin command env exec ionice nice nohup setsid stdbuf sudo time timeout xargs".split())
-WRAPPER_VALUE_RE = re.compile(r"-.*|[\d.]+[smhd]?|\w+\+?=.*", re.S)
+WRAPPER_VALUE_RE = re.compile(r"-.*|\.?\d.*|\w+\+?=.*", re.S)
 
 
 class _Words:
@@ -715,6 +715,7 @@ class _Words:
         self.maybe = False  # the command word can't be read, so it may be a shell, and only options followed it
         self.target = False  # the next word is a redirect's target
         self.python = False  # the last wrapper was python
+        self.sourced = False  # the next word is the script that `.` or `source` reads
 
     def end(self):
         """The current word is complete: whether it is PROMPT_EVENT, given to a script or to a shell."""
@@ -750,7 +751,14 @@ class _Words:
             self.maybe = self.command.rsplit("/", 1)[-1] in SCRIPT_RUNNERS  # `c='sh x.sh user-prompt-submit'; $c`
         elif self.start and (name in START_WORDS or name in SETTERS or self.maybe and w[0] == "-"):
             pass
-        elif name in SCRIPT_RUNNERS and (self.start or name not in (".", "source")):  # `time find . …`
+        elif self.sourced:
+            if w[0] != "-":  # not the `==` of jq's `select(. == "user-prompt-submit")`
+                self.start = self.sourced = False
+                self.command = "./" + w if re.search(r"[\w$`]", w) else ""
+        elif w in (".", "source"):
+            self.sourced = self.start  # not in `time find . …`
+            self.command = ""
+        elif name in SCRIPT_RUNNERS:
             self.start, self.shell = False, True
         elif name in RUNNERS or re.fullmatch(r"python[\d.]*", name):
             plain = name in PLAIN_WRAPPERS or name not in RUNNERS
@@ -765,6 +773,8 @@ class _Words:
             ):
                 self.runner = False
             self.start, self.command = False, "" if w in ("[", "[[") or LIST_MARK_RE.fullmatch(w) else w
+            if w[-1] in ",:":  # `open('docs/x', 'user-prompt-submit')`, `"docs/x": "user-prompt-submit"`
+                self.command = ""
             if self.maybe and w.endswith(".sh"):
                 self.command = "./" + w
             self.maybe = bool(UNREADABLE_WORD_RE.search(self.command))

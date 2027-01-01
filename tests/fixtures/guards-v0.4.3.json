@@ -4004,7 +4004,7 @@
    "names": [
     "_Words"
    ],
-   "sha256": "d6f936490606e6458766c2299ad4a2f0841512e0271a533b95ac5b23b8dfaf4e",
+   "sha256": "5966284591610d3b81bb89c63ef93abf227678affacfa90b8a01b28c06f07adf",
    "uses": [
     "LIST_MARK_RE",
     "PLAIN_WRAPPERS",
@@ -4058,7 +4058,7 @@
    "names": [
     "_quotes_as_words"
    ],
-   "sha256": "cbad5bc5922ba3b7c16348d9483f2ce0fdaa6fec599cbe908ac3d479682999b7",
+   "sha256": "2a263809cf0f36a19fa83d169815ef900c40f3394cc93f64c7b68f7f819cef48",
    "uses": [
     "QUOTED_RE",
     "re"
@@ -4077,7 +4077,7 @@
    "names": [
     "WRAPPER_VALUE_RE"
    ],
-   "sha256": "fa211d6f873bba0a6e10f95bfc6301bc07b2db477aabc21957ce027c30aef488",
+   "sha256": "3a77b6345aee8fccb6776d3ce02875aabf16a93d266f7511867cebe793bf9e5d",
    "uses": [
     "re"
    ]
