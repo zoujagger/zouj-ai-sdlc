@@ -16,8 +16,9 @@ The release intent sorts these into sections.
     message says so. Use `sdlc approve` in your own terminal.
   - **Some harmless text is refused too**, in every repo: another tool's script run with `user-prompt-submit` as its first
     argument, and a search, a commit message or a heredoc that holds one of the refused commands. `sdlc why G-GATE-07` says how
-    to reword it. Searching, reading or committing the launcher files passes, and so do paths, clones and installs of
-    `zouj-ai-sdlc`.
+    to reword it. An ordinary search for the event passes, unless the search program is given by its path or a variable, or
+    follows a wrapper with an option (`sudo -E rg …`). Reading or committing the launcher files passes, and so do paths,
+    clones and installs of `zouj-ai-sdlc`.
   - **Codex users: upgrade the engine, then run `sdlc repair` in each bound repo.** The same goes for OpenCode.
   - Not every form is refused: a script the agent writes still passes, and under Codex nothing else stops it
     (`docs/architecture.md`, "Left open by 0057"). Neither part has been tried in a live Codex session yet.

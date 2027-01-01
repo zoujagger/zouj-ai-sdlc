@@ -350,7 +350,12 @@
  "_pipx_readings": "human_only",
  "LAUNCHER_TOKEN_RE": "human_only",
  "PLAIN_WRAPPERS": "human_only",
- "READERS": "human_only",
  "_Words": "human_only",
- "PIPX_REDIRECT_RE": "human_only"
+ "PIPX_REDIRECT_RE": "human_only",
+ "SETTERS": "human_only",
+ "LIST_MARK_RE": "human_only",
+ "QUOTED_RE": "human_only",
+ "_quotes_as_words": "human_only",
+ "SHELL_TEXT_RE": "human_only",
+ "WRAPPER_VALUE_RE": "human_only"
 }

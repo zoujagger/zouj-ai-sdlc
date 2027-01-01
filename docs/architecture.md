@@ -1323,17 +1323,17 @@ below hold every form, example and residual.
   - A script the agent writes, or an interpreter, still runs either one. Under `team`, the review is the control. Under
     `solo`, the marker check below is all that is left in Claude Code and OpenCode, and under Codex there is nothing.
   - Forms the text check doesn't read:
-    - the event in a variable, behind a glob, from a substitution or from `set`:
-      `e=user-prompt-submit; sh .codex/sdlc-hook.sh $e`, `sh .codex/sdlc-hook.sh $(echo user-prompt-submit)`,
-      `set -- user-prompt-submit; . .codex/sdlc-hook.sh`;
-    - a shell and a script that are both unreadable, `$b $f user-prompt-submit`;
-    - a here-string with a space before the event, `./x <<<'a b' user-prompt-submit`;
+    - the event in a variable, behind a glob or a brace, from a substitution or from `set`:
+      `e=user-prompt-submit; sh .codex/sdlc-hook.sh $e`, `sh .codex/sdlc-hook.sh user-prompt-submi{t,}`,
+      `sh .codex/sdlc-hook.sh $(echo user-prompt-submit)`, `set -- user-prompt-submit; . .codex/sdlc-hook.sh`;
+    - a script that gets the event as an argument of `-c`: `sh -c './x "$@"' _ user-prompt-submit`;
+    - a quoted space before a nested command: `A='a b' sh -c 'sh .codex/sdlc-hook.sh user-prompt-submit'`;
+    - a shell and a script that are both hard to tell: `$b $f user-prompt-submit`, `$SHELL x user-prompt-submit`;
     - a runner that isn't on the guard's list, `find . -exec sh .codex/sdlc-hook.sh user-prompt-submit \;`, or a `case` arm;
     - a launcher found on `PATH` by its bare name: `PATH=.codex:$PATH sdlc-hook.sh user-prompt-submit`;
-    - a path with a space that no shell word precedes: `"./my dir/x.sh" user-prompt-submit`;
     - `pipx` or the package's name in a variable or a brace: `p=pipx; $p run zouj-ai-sdlc approve 0001 plan`;
-    - an option of pipx whose value holds a space, `pipx run --spec '/my dir/x' zouj-ai-sdlc approve 0001 plan`, and the
-      package by its address, `pipx run git+https://g/x/zouj-ai-sdlc approve 0001 plan`;
+    - the package by its address alone, `pipx run git+https://g/x/zouj-ai-sdlc approve 0001 plan`, or with a marker,
+      `pipx run "zouj-ai-sdlc; python_version>'3'" approve 0001 plan`;
     - `init`, `setup`, `upgrade` and `repair` aimed at another repository (G-SCAF-01) after `pipx run zouj-ai-sdlc`.
   - **The marker check is a second check, not a guarantee.** Since 0057 Codex's prompt event approves nothing while
     `CLAUDECODE`, `CLAUDE_CODE_CHILD_SESSION` or `OPENCODE` is `1`. A script can clear them, a Codex agent sets none, and a
@@ -1342,11 +1342,13 @@ below hold every form, example and residual.
     started elsewhere carries its own environment.
   - It can refuse you too: a phrase typed in a Codex that was started from inside a Claude Code or OpenCode session, or from
     a terminal that inherited the marker, approves nothing. The message says so; approve in a terminal of your own.
-  - More harmless text is refused, in every repo: another tool's script run with `user-prompt-submit` as its first argument, or
-    a program given by its path or a variable (`/usr/bin/grep user-prompt-submit docs/x`), or a search after a
-    wrapper's option that may take a value (`sudo -E rg -g '*.py' user-prompt-submit`); a message or a heredoc with such a line; a search or a message with `pipx run zouj-ai-sdlc approve`; and
-    `pipx run --newopt ruff zouj-ai-sdlc $x`, where the option isn't one of pipx 1.8.0's. `sdlc why G-GATE-07` says how to
-    reword them.
+  - More harmless text is refused, in every repo. `sdlc why G-GATE-07` says how to reword it:
+    - another tool's script run with `user-prompt-submit` as its first argument, or by a shell with it at any place;
+    - a program given by its path or by a variable: `/usr/bin/grep user-prompt-submit docs/x`;
+    - a search after a wrapper's option that may take a value: `sudo -E rg -g '*.py' user-prompt-submit`;
+    - a message or a heredoc with one of the refused commands at a line's start, in backquotes or in brackets;
+    - a search or a message with `pipx run zouj-ai-sdlc approve`;
+    - `pipx run --newopt ruff zouj-ai-sdlc $x`, where the option isn't one of pipx 1.8.0's.
   - What the agent can do by running a launcher's other events by hand, which the guard allows, as they open no gate:
     - `pre-tool-use` (Codex) and `tool` (OpenCode) judge a made-up call, and can add a false line to the audit log;
     - `stop` (Codex) and `idle` (OpenCode) can run `make check`, which the agent may run anyway; if it passes, the `/fix`

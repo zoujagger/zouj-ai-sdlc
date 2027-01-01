@@ -662,10 +662,11 @@ class Docs0057(unittest.TestCase):
         entry = self.entry("0057")
         gaps = (  # one example of each class; test_human_only_0057.py pins them all
             "e=user-prompt-submit; sh .codex/sdlc-hook.sh $e", "find . -exec sh .codex/sdlc-hook.sh user-prompt-submit \\;",
-            "\"./my dir/x.sh\" user-prompt-submit", "PATH=.codex:$PATH sdlc-hook.sh user-prompt-submit",
+            "sh .codex/sdlc-hook.sh user-prompt-submi{t,}", "PATH=.codex:$PATH sdlc-hook.sh user-prompt-submit",
             "p=pipx; $p run zouj-ai-sdlc approve 0001 plan", "sh .codex/sdlc-hook.sh $(echo user-prompt-submit)",
-            "set -- user-prompt-submit; . .codex/sdlc-hook.sh", "$b $f user-prompt-submit", "./x <<<'a b' user-prompt-submit",
-            "pipx run --spec '/my dir/x' zouj-ai-sdlc approve 0001 plan",
+            "set -- user-prompt-submit; . .codex/sdlc-hook.sh", "$b $f user-prompt-submit", "$SHELL x user-prompt-submit",
+            "sh -c './x \"$@\"' _ user-prompt-submit", "A='a b' sh -c 'sh .codex/sdlc-hook.sh user-prompt-submit'",
+            "pipx run \"zouj-ai-sdlc; python_version>'3'\" approve 0001 plan",
             "pipx run git+https://g/x/zouj-ai-sdlc approve 0001 plan",
         )  # fmt: skip
         self.assertLessEqual(set(gaps), set(t0057.LAUNCHER_GAPS + t0057.PIPX_GAPS))

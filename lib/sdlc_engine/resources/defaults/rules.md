@@ -67,7 +67,8 @@ writes the script;
 `which sdlc 2>/dev/null $x` on one line; and a command after a wrapper (`time`, `sudo`, `su`) or a shell, as in
 `time echo "$(which sdlc) $x"` or `sudo cp $(which sdlc) $dir`.
 A hook launcher's prompt event run by hand is refused too (0057): any script whose first argument is
-`user-prompt-submit`, such as `sh .codex/sdlc-hook.sh user-prompt-submit < f`, whatever the file's name. Codex's launcher
+`user-prompt-submit`, such as `sh .codex/sdlc-hook.sh user-prompt-submit < f`, whatever the file's name. After a
+shell it is refused at any place, as in `bash run.sh -k user-prompt-submit`. Codex's launcher
 takes its input for what the human typed, so a made-up phrase could open a gate. The file can't be told from another tool's
 hook script, so that one is refused as well, and so is any program given by its path or by a variable, as in
 `/usr/bin/grep user-prompt-submit docs/x`. In a message or a heredoc, such a line is refused at a line's start, in backquotes
@@ -88,7 +89,8 @@ If a command only mentions one of these, the Edit/Write tool always works for th
 - If a variable follows `sdlc`, write the subcommand before it (`sdlc 2>/dev/null status $x`).
 - For the path to `sdlc` after a wrapper, use two lines: `S=$(which sdlc)`, then `sudo cp "$S" "$dir"`.
 - If it only mentions the launcher's prompt event, leave out the script's path. To search for the event, call the program
-  by its bare name (`grep`, not `/usr/bin/grep` or `$GREP`).
+  by its bare name (`grep`, not `/usr/bin/grep` or `$GREP`). After a wrapper with an option, as in
+  `sudo -E rg -g '*.py' user-prompt-submit`, drop the wrapper or put the event before the path or glob.
 - If it only mentions the pipx form, leave out `run` or the subcommand.
 - If it only mentions an unbind, leave out the harness name, or `sdlc` and any word like `[0054]` right before `unbind`.
 

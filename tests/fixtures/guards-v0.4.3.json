@@ -94,6 +94,7 @@
   "INTENT_DIR_RE",
   "INTENT_TREE_RE",
   "LAUNCHER_TOKEN_RE",
+  "LIST_MARK_RE",
   "LITERAL_RE",
   "LS_FILES_BYTES",
   "LS_FILES_CHUNK",
@@ -134,7 +135,7 @@
   "PROMPT_RE",
   "PWD_RE",
   "Path",
-  "READERS",
+  "QUOTED_RE",
   "REFS_DELETED",
   "REF_WRITERS",
   "RELOCATE_RE",
@@ -148,12 +149,14 @@
   "SCHEMAS",
   "SCRIPT_RUNNERS",
   "SETS_RE",
+  "SETTERS",
   "SHELLS",
   "SHELLS_RE",
   "SHELL_C",
   "SHELL_FED_RE",
   "SHELL_PREFIX",
   "SHELL_RUN_RE",
+  "SHELL_TEXT_RE",
   "SIGNING_CONFIG_RE",
   "SPACE_RUN_RE",
   "START_WORDS",
@@ -184,6 +187,7 @@
   "WRAPPERS",
   "WRAPPER_OPERANDS",
   "WRAPPER_OPTS",
+  "WRAPPER_VALUE_RE",
   "WRAPPER_WORDS",
   "WatchdogExpired",
   "_DEADLINE",
@@ -313,6 +317,7 @@
   "_pr_subcommand",
   "_prefix_dir",
   "_protected_files_under",
+  "_quotes_as_words",
   "_realpath",
   "_record_refusal",
   "_ref_destinations",
@@ -3900,12 +3905,13 @@
    "names": [
     "_runs_prompt_event"
    ],
-   "sha256": "2e098e24e48532cf9a8eed2cdc617c42d0da675084d4db83c571f557fe776590",
+   "sha256": "677e7d990c181bafeef9f527f13534277caa742a7c1d8d88880f374edc72d2bc",
    "uses": [
     "EMPTY_WORD_RE",
     "INNER_SUBST_RE",
     "PROMPT_EVENT",
     "_launcher_scan",
+    "_quotes_as_words",
     "re"
    ]
   },
@@ -3913,7 +3919,7 @@
    "names": [
     "PIPX_RE"
    ],
-   "sha256": "30a8559efb7e40a5fda02255a0f6265f325a4b32626a2525d01fccca1f343329",
+   "sha256": "c0a1ed0f2dda56cf1f970c0a9c197c86b831750bfe51c0edd7742d52b3583d85",
    "uses": [
     "re"
    ]
@@ -3922,14 +3928,14 @@
    "names": [
     "PIPX_VERSION"
    ],
-   "sha256": "307200abe6abadc3970d26a55372d610ca2d52effd2a21016a16248579b3fc90",
+   "sha256": "94ebb5df5bfb743cde25c46adfc7ee08e00b8f86039d02f6612a5dcde290b730",
    "uses": []
   },
   {
    "names": [
     "PIPX_NAME_RE"
    ],
-   "sha256": "813868a382d9bfb7d8b2b47e76cad8f7fc477432a9688dac4ecfa1b32f25aac9",
+   "sha256": "4092eced5e4fe9b31fd4787e6236fde414cdc0de4f9bd61a95617d9c53dba79b",
    "uses": [
     "PIPX_VERSION",
     "re"
@@ -3955,7 +3961,7 @@
    "names": [
     "_pipx_end"
    ],
-   "sha256": "0c493172946425f0bb02aaf2d8b29620e42584d6a9a083e1f2285b6aa470b6c9",
+   "sha256": "99257d2e53bdc05ff5aeffcc866e223ab0e4912da1e142e6c1c98e2939594918",
    "uses": [
     "PIPX_FLAGS",
     "PIPX_NAME_RE",
@@ -3967,11 +3973,14 @@
    "names": [
     "_pipx_readings"
    ],
-   "sha256": "c3b817939a112a594ee446e5ff56517d457da8cf4a65bb1fda1e3213021bb147",
+   "sha256": "d7311688c646f1de996e64c334166a6421967ece561c9c91aa51317b490e397f",
    "uses": [
     "EMPTY_WORD_RE",
     "PIPX_RE",
+    "SPACE_RUN_RE",
+    "_fold_newline_run",
     "_pipx_end",
+    "_quotes_as_words",
     "re"
    ]
   },
@@ -3993,25 +4002,21 @@
   },
   {
    "names": [
-    "READERS"
-   ],
-   "sha256": "384643e18b7d302b36fb83d586606fa8cff6a96ded4051bb4119e06061773e1d",
-   "uses": []
-  },
-  {
-   "names": [
     "_Words"
    ],
-   "sha256": "4d0c60b6f960fccb4f76a33b786783c9d4269121db58e64b472e0a4a0ea65d72",
+   "sha256": "d6f936490606e6458766c2299ad4a2f0841512e0271a533b95ac5b23b8dfaf4e",
    "uses": [
+    "LIST_MARK_RE",
     "PLAIN_WRAPPERS",
     "PROMPT_EVENT",
-    "READERS",
     "RUNNERS",
     "SCRIPT_RUNNERS",
     "SETS_RE",
+    "SETTERS",
+    "SHELL_TEXT_RE",
     "START_WORDS",
     "UNREADABLE_WORD_RE",
+    "WRAPPER_VALUE_RE",
     "re"
    ]
   },
@@ -4020,6 +4025,59 @@
     "PIPX_REDIRECT_RE"
    ],
    "sha256": "4b32d4f7f6153f7ccf1cc21e824e51215802fc7b0a10081a77cb1a9f6203b947",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "SETTERS"
+   ],
+   "sha256": "32b069377df0a0c8ddbba8c526d3e5629dc2362977ef3d24d96f54c02ffd2b24",
+   "uses": []
+  },
+  {
+   "names": [
+    "LIST_MARK_RE"
+   ],
+   "sha256": "277b766d07f46e5120273ad618646e549c3a442dff503e7c4fca8b16bc3d057e",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "QUOTED_RE"
+   ],
+   "sha256": "9dd9606b1d0c6417f33f5d0b758ec784d86e0c44debb3a1297482bccc566d228",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "_quotes_as_words"
+   ],
+   "sha256": "cbad5bc5922ba3b7c16348d9483f2ce0fdaa6fec599cbe908ac3d479682999b7",
+   "uses": [
+    "QUOTED_RE",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "SHELL_TEXT_RE"
+   ],
+   "sha256": "60ea6731426690459a917d986a86b98f9977e5ce973fd9935d1ef52e54781c81",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "WRAPPER_VALUE_RE"
+   ],
+   "sha256": "fa211d6f873bba0a6e10f95bfc6301bc07b2db477aabc21957ce027c30aef488",
    "uses": [
     "re"
    ]

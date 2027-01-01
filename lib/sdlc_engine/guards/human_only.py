@@ -15,7 +15,7 @@ from ..shell import DECLARE, segments, tokenize
 from ..machine import PLUGIN_ROOT
 from .bounds import _block, PATH_BYTES, PATH_LIMIT, ENGINE_MENTIONS, ENGINE_MENTIONS_LIMIT, _deadline
 from .paths import _resolved, DIR_ELSEWHERE_RE, DIR_CMD_RE, PLUGIN_DIR_RE, UNREADABLE_PATH_RE
-from .commands import WRAPPER_WORDS, CMD_POS, SHELL_FED_RE, SHELL_PREFIX, CD_OPTION_RE, SHELL_RUN_RE, SHELLS
+from .commands import WRAPPER_WORDS, CMD_POS, SHELL_FED_RE, SHELL_PREFIX, CD_OPTION_RE, SHELL_RUN_RE, SHELLS, SPACE_RUN_RE
 
 
 HUMAN_SUBS = r"(approve|close|unlock|hook|legacy-approvals)"
@@ -679,12 +679,23 @@ def _unbind_refusal(harness):
 PROMPT_EVENT = "user-prompt-submit"
 LAUNCHER_TOKEN_RE = re.compile(r"\n|\s|[;&|]+|\(\)|[<>$]?\(|[<>]+[&|]?|[)`$]|[^\s;&|<>()`$]+")
 SCRIPT_RUNNERS = SHELLS | {"source", "."}
-# `time grep -r docs/x user-prompt-submit`: after these wrappers, which take no name of their own, one of these programs
-# is the command, so what follows is no script (`flock grep ./x …` locks a file named grep)
+SETTERS = frozenset("alias declare export local readonly typeset".split())  # the next word may be an assignment
+LIST_MARK_RE = re.compile(r"\*+|\*+[^*/$?\[{]+\*+|\[[^]/$]*\]")  # `*`, `**Codex**`, `[0057]`: text, not a script
+QUOTED_RE = re.compile(r"""\\.|"(?:\\.|[^"\\\n])*"|'[^'\n]*'""")
+
+
+def _quotes_as_words(text):
+    """`text` with every quoted string as one word: `A='a b' ./x`, `"./my dir/x.sh"`. Read besides the text without its
+    quotes, never instead, as a string may be commands (`bash -c '…'`)."""
+    return QUOTED_RE.sub(lambda m: re.sub(r"[\s;&|<>()]", "_", m.group()) if m.group()[0] != "\\" else m.group(), text)
+
+
+# `-c`, `-xc`; bash also takes these long options with one dash
+SHELL_TEXT_RE = re.compile(r"-(?!(?:norc|rcfile|restricted|protected)\b)\w*c")
+# after one of these, which take no name of their own, the first word that is no option, value, number or assignment is
+# the command, and what follows is no script: `time grep docs/x user-prompt-submit` (but `flock f ./x …`)
 PLAIN_WRAPPERS = frozenset("builtin command env exec ionice nice nohup setsid stdbuf sudo time timeout xargs".split())
-READERS = frozenset(
-    "ag awk cat cut diff echo egrep fgrep git grep head jq less ls make printf pytest rg sed sort tail wc".split()
-)  # not find, which runs what follows `-exec`
+WRAPPER_VALUE_RE = re.compile(r"-.*|[\d.]+[smhd]?|\w+\+?=.*", re.S)
 
 
 class _Words:
@@ -703,6 +714,7 @@ class _Words:
         self.shell, self.command = False, ""  # in a shell's arguments; the command word, when it was the last word read
         self.maybe = False  # the command word can't be read, so it may be a shell, and only options followed it
         self.target = False  # the next word is a redirect's target
+        self.python = False  # the last wrapper was python
 
     def end(self):
         """The current word is complete: whether it is PROMPT_EVENT, given to a script or to a shell."""
@@ -714,7 +726,7 @@ class _Words:
             return False
         bare = w.rstrip(")}")
         command, self.command = self.command, ""
-        option, self.option = self.option, bool(re.fullmatch(r"-[A-Za-z]|--[\w-]+", w))
+        option, self.option = self.option, bool(re.fullmatch(r"-[A-Za-z]+|--[\w-]+", w))
         if bare.lstrip("$") == PROMPT_EVENT and (  # `$'user-prompt-submit'` without its quotes
             self.shell or "/" in command or UNREADABLE_WORD_RE.search(command)
         ):
@@ -725,7 +737,7 @@ class _Words:
             self.runner = False
         name = bare.rsplit("/", 1)[-1]
         if self.shell:
-            if re.match(r"-\w*c", w):  # the text it runs comes next
+            if SHELL_TEXT_RE.match(w):  # the text it runs comes next
                 self.start, self.runner, self.shell = True, "-c", False
         elif w == "{":  # also after `function f`
             self.reset()
@@ -735,16 +747,26 @@ class _Words:
                 self.command = "./" + w if "/" in w or w.endswith(".sh") else ""
         elif self.start and SETS_RE.match(w):
             self.command = w.partition("=")[2]  # `c='./x user-prompt-submit'; $c`
-        elif self.start and name in START_WORDS:
+            self.maybe = self.command.rsplit("/", 1)[-1] in SCRIPT_RUNNERS  # `c='sh x.sh user-prompt-submit'; $c`
+        elif self.start and (name in START_WORDS or name in SETTERS or self.maybe and w[0] == "-"):
             pass
-        elif name in SCRIPT_RUNNERS:
+        elif name in SCRIPT_RUNNERS and (self.start or name not in (".", "source")):  # `time find . …`
             self.start, self.shell = False, True
         elif name in RUNNERS or re.fullmatch(r"python[\d.]*", name):
-            self.runner = "plain" if name in PLAIN_WRAPPERS and self.runner in (False, "plain") else True
-        elif self.runner == "plain" and w in READERS and not option:
-            self.start = self.runner = False
+            plain = name in PLAIN_WRAPPERS or name not in RUNNERS
+            self.runner = "plain" if plain and self.runner in (False, "plain") else True
+            self.python = name not in RUNNERS
+        elif self.python and w == "-m":  # a module and its arguments
+            self.reset()
+            self.start = False
         else:
-            self.start, self.command = False, "" if w in ("[", "[[") else w
+            if self.runner == "plain" and not (
+                option or WRAPPER_VALUE_RE.fullmatch(w) or UNREADABLE_WORD_RE.search(w)
+            ):
+                self.runner = False
+            self.start, self.command = False, "" if w in ("[", "[[") or LIST_MARK_RE.fullmatch(w) else w
+            if self.maybe and w.endswith(".sh"):
+                self.command = "./" + w
             self.maybe = bool(UNREADABLE_WORD_RE.search(self.command))
         return False
 
@@ -796,22 +818,25 @@ def _launcher_scan(text):
 def _runs_prompt_event(cmd):
     """Whether the command runs a hook launcher's prompt event by hand, under any file name (0057 R-1): the launcher
     would take its input for what the human typed. Read as written and with its continuations joined, and each with its
-    inner substitutions as one word, for a backquote the scan pairs otherwise."""
+    inner substitutions as one word, for a backquote the scan pairs otherwise; and with each quoted string as one."""
     joined = cmd.replace("\\\n", "")
-    for text in dict.fromkeys((cmd, joined)):
+    if PROMPT_EVENT not in re.sub(r"[\\'\"]", "", joined):
+        return False
+    for text in dict.fromkeys((cmd, joined, _quotes_as_words(joined))):
         text = re.sub(r"[\\'\"]", "", EMPTY_WORD_RE.sub(r"\1_", text))
         if PROMPT_EVENT in text and any(_launcher_scan(t) for t in {text, INNER_SUBST_RE.sub("$", text)}):
             return True
     return False
 
 
-# 0057: the engine, started by its package's name. A version may hold a variable or a substitution.
-PIPX_RE = re.compile(r"(?<![\w.-])pipx(?P<closed>[)`}]*)(?=[ \t])")
-PIPX_VERSION = r"(===?|~=|!=|[<>]=?)[ \t]*(?=[\d$`])(\$\([^()]*\)|`[^`]*`|[\w.*+!${}])+"
-PIPX_NAME_RE = re.compile(  # a version ends its word: `>$HOME/log` after the name is a redirect
-    rf"\$?zouj[-_.]+ai[-_.]+sdlc(?![\w./-])(\[[\w,. -]*\])?"
-    rf"([ \t]*{PIPX_VERSION}([ \t]*,[ \t]*{PIPX_VERSION})*(?![^\s,;&|<>()`]))?",
-    re.I,
+# 0057: the engine, started by its package's name
+PIPX_RE = re.compile(r"(?<![\w.-])pipx(?:\.pyz)?(?P<closed>[)`}]*)(?=[ \t])")
+# what may follow the name: versions and addresses, whatever they hold, and redirects, which look like versions
+PIPX_VERSION = (
+    r"[ \t]*(?:\([^()]*\)|(?:===?|~=|!=|@|[<>](?![<>(])=?)[ \t]*(?:\$\([^()]*\)|`[^`]*`|[^\s;&|<>()`])+)"
+)
+PIPX_NAME_RE = re.compile(
+    rf"\$?zouj[-_.]+ai[-_.]+sdlc(?![\w./-])(?:\[[\w,. -]*\])?(?:{PIPX_VERSION})*", re.I
 )
 PIPX_WORD_RE = re.compile(r"[ \t]*((?:\$\([^()]*\)|`[^`]*`|[^\s;&|<>])+)")
 PIPX_REDIRECT_RE = re.compile(r"[ \t]*(?:\d+|\{\w+\})?(?:&>>?|[<>]+[&|]?)[ \t]*[^\s;&|<>]*")
@@ -848,7 +873,7 @@ def _pipx_end(text, i, seen):
             if not run and w[0] != "-":
                 return 0
         elif w[0] == "-":
-            value = w.startswith("--pip-args=") or "=" not in w and w not in PIPX_FLAGS
+            value = "=" not in w and w not in PIPX_FLAGS
         elif w == "@":  # `zouj-ai-sdlc @ git+…`, a requirement with its address
             value = True
         elif value:
@@ -860,12 +885,14 @@ def _pipx_end(text, i, seen):
 
 def _pipx_readings(cmd):
     """`cmd` with each `pipx run … zouj-ai-sdlc` read as `sdlc`, which it starts (0057 contract 2): as written and with
-    its continuations joined, without quotes and backslashes; none when it has no such run. Only the program that
-    `pipx run` starts is read so: elsewhere the name is a path, a repository or a package. One forward pass."""
+    its continuations joined, without quotes and backslashes, and with each quoted string as one word; none when it has
+    no such run. Only the program that `pipx run` starts is read so: elsewhere the name is a path, a repository or a
+    package. One forward pass each."""
     out = []
-    for text in dict.fromkeys((cmd, cmd.replace("\\\n", ""))):
-        if "pipx" not in text:
-            continue
+    joined = cmd.replace("\\\n", "")
+    if "pipx" not in re.sub(r"[\\'\"]", "", joined):
+        return out
+    for text in dict.fromkeys((cmd, joined, _quotes_as_words(joined))):
         text = re.sub(r"[\\'\"]", "", EMPTY_WORD_RE.sub(r"\1_", text))
         parts, done, seen = [], 0, set()
         for m in PIPX_RE.finditer(text):
@@ -874,8 +901,8 @@ def _pipx_readings(cmd):
                 parts += (text[done : m.start()], "sdlc", m.group("closed"), " ")
                 done = end
         if parts:
-            out.append("".join(parts) + text[done:])
-    return out
+            out.append(SPACE_RUN_RE.sub(_fold_newline_run, "".join(parts) + text[done:]))  # as `plain` is (0025)
+    return list(dict.fromkeys(out))
 
 
 def _fold_newline_run(m):

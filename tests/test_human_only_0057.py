@@ -47,6 +47,12 @@ LAUNCHER = (  # R-1: allowed on main, refused after
     f"echo 'a ( b' ; sh {L} {E}", f"echo 'a ` b' ; `sh {L} {E}`", f"echo ') ) `' && ./x {E}",
     f"c='./{L} {E}'; $c", f"sudo -u git ./x {E}", f"flock grep ./x {E}", f"env -u rg ./x {E}", f"time flock grep ./x {E}",
     f"sudo su git -c './x {E}'", f"timeout -k 5 9 ./x {E}",
+    f"A='a b' sh {L} {E}", f"A=\"a; b\" ./x {E}", f"\"./my dir/x.sh\" {E}", f"./x <<<'a b' {E}", f"./x >'a b' {E}",
+    f"c='sh x.sh {E}'; $c", f"c='sh -x {L} {E}'; $c", f"alias h='sh {L} {E}'", f"export c='./x {E}'",
+    f"sh 'a(b' {E}", f"bash -norc x.sh {E}", f"bash -rcfile /dev/null {L} {E}", f"bash -restricted x.sh {E}",  # review round 2
+    f"env -vu git ./{L} {E}", f"sudo -nu git ./x {E}", f"xargs -rI cat ./x {E}",
+    f"timeout $T ./x {E}", f"env -u B A=1 ./x {E}", f"sudo -- ./x {E}", f"stdbuf -oL ./x {E}", f"time . {L} {E}",
+    f"command . {L} {E}", f"python3 -W ignore ./x.py {E}", f"sudo env A=1 sh x.sh {E}", f"env A=1 $SHELL x.sh {E}",
 )  # fmt: skip
 LAUNCHER_MENTIONS = (  # false positives by the contract: allowed on main, refused after; the rule text names them
     f"./other-tool/hook.sh {E}", f"git commit -m 'close it\n\nsh {L} {E}'", f"git commit -m 'refuse `sh {L} {E}`'",
@@ -71,16 +77,24 @@ LAUNCHER_ALLOWED = (  # allowed on main and after
     f"time grep -rn --include='*.py' {E} lib", f"timeout 60 rg -g 'docs/*' {E}", f"timeout 60 rg --glob '*.md' {E}",
     f"nice grep -r --exclude='*.pyc' {E} .", f"xargs -n1 rg -g '*.py' {E} < f", f"env A=1 rg -g '*.sh' {E}",
     f"time grep docs/x {E}", f"time git log -- docs/a.md {E}", f"xargs -n 1 grep docs/x {E}", f"sudo nice grep docs/x {E}",
+    f"git commit -m 'x\n\n* {E} is refused\n**Codex** {E} too\n[0057] {E} is\n- {E}\n'",  # review round 2: lists, tags
+    f"cat > n.md <<'E'\n* {E}\n[0057] {E}\nE", f"SHELL=bash make {E}", f"export A=b; grep {E} docs/x",
+    f"python3 -m pytest . -k {E}", f"python3 -m pytest -q . -k {E}", f"python3 -m unittest discover -s . -k {E}",
+    f"time find . -name {E}", f"sudo find . -name {E}", f"timeout 30 find . -name {E}", f"time tree . -P {E}",
+    f"sudo docker build . -t {E}", f"python3 scripts/x.py docs/a {E}", f"time ack docs/x {E}", f"python3 -m pytest docs/x {E}",
+    f"echo 'a b/c' {E}", f"grep -rn 'a b' docs/x {E}",
 )  # fmt: skip
 LAUNCHER_GAPS = (  # "Left open by 0057": they pass; a later change that closes one moves it
     f"e={E}; sh {L} $e", f"sh {L} user-prompt-submi?", f"find . -exec sh {L} {E} \\;", f"case a in a) sh {L} {E};; esac",
-    f"PATH=.codex:$PATH sdlc-hook.sh {E}", f"\"./my dir/x.sh\" {E}", "sh ./script-that-runs-the-launcher.sh",
-    f"sh {L} $(echo {E})", f"set -- {E}; . {L}", f"./x <<<'a b' {E}", f"$b $f {E}",
+    f"PATH=.codex:$PATH sdlc-hook.sh {E}", "sh ./script-that-runs-the-launcher.sh",
+    f"sh {L} $(echo {E})", f"set -- {E}; . {L}", f"$b $f {E}", f"sh -c './x \"$@\"' _ {E}", f"A='a b' sh -c 'sh {L} {E}'",
+    f"bash -c '\"$@\"' _ sh {L} {E}", f"sh {L} user-prompt-submi{{t,}}",
+    f"$SHELL x {E}",
 )  # fmt: skip
 LAUNCHER_HOSTILE = (
     f"sh {E[:-1]} ", f"grep {E} ", f"{E} ", "$(", "`", f"$(a {E} ", "a=b ", "env ", "sh ", "sh -c ", "(", ")", "<", "<(", "&", "a",
     "\n", "2>f ", "{a,b}", "./x ", "$x ", f"`{E}` ", "<<<'' ",
-    "( ", "$( ", ") ", "` ", "(`", "$(a) ", "f() { ", "$", "$(`", "(a ", "<(a) ", "{ ", "sh -c -x ",
+    "( ", "$( ", ") ", "` ", "(`", "$(a) ", "f() { ", "$", "$(`", "(a ", "<(a) ", "{ ", "sh -c -x ", "'", '"', "'a b' ", "\\", "\"\\", "'\"", "A=sh ", "alias ", "*", "[a] ",
 )  # fmt: skip
 
 P = "pipx run zouj-ai-sdlc"
@@ -111,6 +125,12 @@ PIPX = (  # every one runs `close 0001`, and answers as `sdlc close 0001`
     "pipx run zouj-ai-sdlc > $d/f close 0001", "pipx run zouj-ai-sdlc >$LOG close 0001", "pipx run zouj-ai-sdlc >1.log close 0001",
     "pipx run --python $(which python3) zouj-ai-sdlc close 0001", "pipx run --python `which python3` zouj-ai-sdlc close 0001",
     "pipx run $'zouj-ai-sdlc' close 0001",
+    # review round 2: any version, an address, a version in brackets
+    "pipx run --spec '/my dir/x' zouj-ai-sdlc close 0001", "pipx run --pip-args 'a b' zouj-ai-sdlc close 0001",
+    "python3 pipx.pyz run zouj-ai-sdlc close 0001", "pipx run zouj-ai-sdlc==v0.7.4 close 0001", "pipx run 'zouj-ai-sdlc!=0-1' close 0001", "pipx run zouj-ai-sdlc===x-y+z close 0001",
+    "pipx run 'zouj-ai-sdlc (==0.7.4)' close 0001", "pipx run 'zouj-ai-sdlc @ git+https://g/x' close 0001",
+    "pipx run 'zouj-ai-sdlc[x]@git+https://g/x' close 0001", "pipx run zouj-ai-sdlc==${V:-0.7.4} close 0001",
+    "pipx run 'zouj-ai-sdlc>v0.7,<1' close 0001", "pipx run zouj-ai-sdlc >~/log close 0001", "pipx run zouj-ai-sdlc<f close 0001",
     # pipx itself
     "python3 -m pipx run zouj-ai-sdlc close 0001", "/usr/bin/pipx run zouj-ai-sdlc close 0001",
     "$(which pipx) run zouj-ai-sdlc close 0001", "`which pipx` run zouj-ai-sdlc close 0001",
@@ -131,14 +151,16 @@ PIPX_ALREADY = ("echo approve | xargs pipx run zouj-ai-sdlc", "pipx run zouj-ai-
 PIPX_ALLOWED = (  # allowed on main and after
     P, f"{P} status", f"{P} --version", f"{P} validate", f"{P} why G-GATE-07", f"{P} new x", f"{P} uninstall --dry-run",
     f"{P} unbind claude", f"{P} status $x", f"{P} doctor", f"{P} repair --yes", f"{P} 2>/dev/null status $x",
-    "pipx run zouj-ai-sdlc==0.7.4 status", "pipx run zouj-ai-sdlc==$V status", "pipx run \"zouj-ai-sdlc==$(cat v)\" status",
+    "pipx run zouj-ai-sdlc==0.7.4 status", "pipx run zouj-ai-sdlc==v0.7.4 status",
+    "pipx run 'zouj-ai-sdlc @ git+https://g/x' status", "pipx run zouj-ai-sdlc==$V status", "pipx run \"zouj-ai-sdlc==$(cat v)\" status",
     "pipx install zouj-ai-sdlc", "pipx install zouj-ai-sdlc $x", "pipx upgrade zouj-ai-sdlc $x", "pipx uninstall zouj-ai-sdlc",
     "pipx install --force zouj-ai-sdlc==0.7.4 $x", "pipx runpip zouj-ai-sdlc list $x", "pipx list; echo zouj-ai-sdlc hook",
     "pipx run ruff check zouj-ai-sdlc $x", "pipx run black ~/programs/zouj-ai-sdlc $x",
     "pipx run --python 3.12 ruff check zouj-ai-sdlc $x", "pipx run --no-cache ruff zouj-ai-sdlc $x",
     "pipx run --python=3.12 ruff zouj-ai-sdlc $x", "pipx run zouj-ai-sdlc-extra approve", f"{P}; pipx run ruff approve",
     "pipx run\nzouj-ai-sdlc hook", f"{P} status\npipx run ruff $x",
-    f"{P} >/tmp/log status", "pipx run 2>f ruff check zouj-ai-sdlc $x", "pipx list > zouj-ai-sdlc $x",
+    f"{P} >/tmp/log status", "pipx run 2>f ruff check zouj-ai-sdlc $x",
+    "pipx run --pip-args='-q' black zouj-ai-sdlc $x", "pipx list > zouj-ai-sdlc $x",
     "cd ~/programs/zouj-ai-sdlc $x", "cp -r ~/programs/zouj-ai-sdlc $dest", "git clone https://github.com/x/zouj-ai-sdlc $dir",
     "git clone https://github.com/x/zouj-ai-sdlc.git $dir", "gh pr view 85 -R x/zouj-ai-sdlc $flags",
     "git commit -m 'zouj-ai-sdlc hook: say why'", "pip install zouj-ai-sdlc $x", "uv tool install zouj-ai-sdlc $x",
@@ -147,12 +169,13 @@ PIPX_ALLOWED = (  # allowed on main and after
 PIPX_GAPS = (  # "Left open by 0057": they pass
     "p=pipx; $p run zouj-ai-sdlc approve 0001 plan", "n=zouj-ai-sdlc; pipx run $n approve 0001 plan",
     "pipx run {zouj-ai-sdlc,} approve 0001 plan", f"{P} ?pprove 0001 plan",
-    "pipx run --spec '/my dir/x' zouj-ai-sdlc approve 0001 plan", "pipx run git+https://g/x/zouj-ai-sdlc approve 0001 plan",
+    "pipx run git+https://g/x/zouj-ai-sdlc approve 0001 plan",
+    "pipx run \"zouj-ai-sdlc; python_version>'3'\" approve 0001 plan",
 )  # fmt: skip
 PIPX_HOSTILE = (
     "pipx ", "pipx run ", "pipx -a ", "pipx run -a ", "pipx run --a b ", P + " ", P + " $x ", P + "[", P + "==1,", P + "==$(",
     P + "==`", "pipx run @ ", "pipx\n", "pipx run --a pipx ", "pipx)", "zouj-ai-sdlc==", " ", "pipx run --a\t",
-    "-=pipx ", "--a=pipx ", "--pip-args=pipx run ", "pipx run --a `", "pipx run --a $(", "pipx run --a <f ", P + " >$x", "pipx run <",
+    "-=pipx ", "--a=pipx ", "--pip-args=pipx run ", "pipx run --a `", "pipx run --a $(", "pipx run --a <f ", P + " >$x", "pipx run <", "==", "@", "zouj-ai-sdlc", "zouj-ai-sdlc(", "zouj-ai-sdlc==a", P + " status\n", "\n",
 )  # fmt: skip
 
 
@@ -243,11 +266,14 @@ class Pipx(unittest.TestCase):
     def test_bounded_at_the_cap(self):
         """CPU time of the reading and of the scan that runs on it."""
         for unit in PIPX_HOSTILE:
-            cmd = "pipx run " + (unit * CAP)[: CAP - len(P) - 10] + " " + P
+            cmd = ("pipx run " if unit.strip() else P + " x") + (unit * CAP)[: CAP - 2 * len(P) - 10] + " " + P
             with self.subTest(unit=unit):
                 t = time.process_time()
-                for text in human_only._pipx_readings(cmd):
+                for text in human_only._pipx_readings(cmd + "\nx"):
                     human_only._unbinds(text, text)
+                    if not unit.strip():  # the older patterns are bounded on blank lines only (0025 S2)
+                        for r in (human_only.UNINSTALL_RE, *human_only.ENGINE_RES[:7]):
+                            r.search(text)
                 self.assertLess(time.process_time() - t, 2)
 
 
@@ -304,12 +330,12 @@ class RuleText(t0054.Placed):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("a hook launcher's prompt event", r.stdout)  # the title
         text = " ".join(r.stdout.split())
-        for piece in ("(0057)", f"`sh {L} {E} < f`", "whatever the file's name", "another tool's hook script",
+        for piece in ("(0057)", f"`sh {L} {E} < f`", "whatever the file's name", f"`bash run.sh -k {E}`", "another tool's hook script",
                       f"`grep {E} docs/x` and the launchers' other events pass", "`pipx run zouj-ai-sdlc` is read as `sdlc`",
                       "`zouj-ai-sdlc==0.7.4`", "`pipx run --newopt ruff zouj-ai-sdlc $x` is refused", "`pipx install`",
                       "leave out the script's path", "leave out `run` or the subcommand",
                       f"`/usr/bin/grep {E} docs/x`", "a line that starts with a word in backquotes and then the event",
-                      "by its bare name"):  # fmt: skip
+                      "by its bare name", "drop the wrapper or put the event before the path or glob"):  # fmt: skip
             with self.subTest(piece=piece):
                 self.assertIn(piece, text)
         self.assertIn("leave out the script's path", text.split("nstead:", 1)[1])
