@@ -125,6 +125,16 @@ def hook_prompt(data):
             "nothing was approved. Ask which intent they mean (e.g. `Plan Approved 0001`)."
         )
     else:
+        from . import compat
+
+        versions = compat.repository(root)  # before anything is written; a terminal's `approve` only says it (0059 R-7)
+        if versions.level == "block":
+            msg = compat.refused(versions, kind, intent.name[:4])
+            cli.out(json.dumps({
+                "systemMessage": msg,
+                "hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": msg},
+            }))  # fmt: skip
+            return 0
         ok, msg = cli.approvals.approve(root, intent, kind, via="prompt")
         msg = f"zouj-ai-sdlc gate {'OPENED' if ok else 'NOT opened'}. {msg}"
     cli.out(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": msg}}))

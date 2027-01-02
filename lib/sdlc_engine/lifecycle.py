@@ -53,6 +53,26 @@ def load(root):
     return merge_local(root, migrate(st)) if isinstance(st, dict) and isinstance(st.get("files"), dict) else None
 
 
+def state_problem(root):
+    """Why an install-state that exists can't be read, else "": load() says None for that and for a missing one."""
+    import stat
+
+    f = root / STATE
+    try:
+        if not stat.S_ISREG(os.lstat(f).st_mode):
+            return "it isn't a regular file"
+        st = json.loads(f.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return ""
+    except OSError as e:
+        return e.strerror or type(e).__name__
+    except (ValueError, RecursionError):
+        return "it isn't JSON"
+    if not isinstance(st, dict) or not isinstance(st.get("files"), dict):
+        return "it holds no `files` object"
+    return "" if isinstance(st.get("projections", {}), dict) else "its `projections` isn't an object"
+
+
 # ---------------------------------------------------------------- the machine-local ledger (0053 contract 15, ADR 0012)
 
 LOCAL_LEDGER = ".aiops/state/local-projections.json"  # ignored by git and protected with .aiops/state/

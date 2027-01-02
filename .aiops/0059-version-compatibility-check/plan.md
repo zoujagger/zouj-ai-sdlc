@@ -116,7 +116,7 @@ release bump breaks none.
   - Relabelling changes install-state only, never the file. An edited file keeps its label, a file shared by two harnesses is
     relabelled for both, and "Nothing to upgrade" is said only when no label is old either
   - Covers: AC-3, AC-4
-- [ ] **S7**: Report a repository from another version, and refuse the typed approval (R-7, contracts 2 and 3).
+- [x] **S7**: Report a repository from another version, and refuse the typed approval (R-7, contracts 2 and 3).
   - Files: `tests/test_compat_repo.py` (create), `lib/sdlc_engine/compat.py`, `lib/sdlc_engine/cli.py` (the card, `doctor`),
     `lib/sdlc_engine/cli_hooks.py` (`hook_prompt`), `lib/sdlc_engine/lifecycle.py` (modify: tell an unreadable install-state from
     a missing one)
@@ -190,3 +190,5 @@ release bump breaks none.
 | 2027-01-02 | S5 | A mismatch that blocks is also shown once at a session's first Codex prompt, and by stop and idle; the plan named only the warn-only cases | The human would otherwise learn of it only from what the agent relays | S5's |
 | 2027-01-02 | S5 | `fallback.py` changed too (its marker's path is now a function) | `compat.once` and the tests name the same marker | S5's |
 | 2027-01-02 | S6 | The backwards check also reads the recorded files' own versions, not only `plugin_version`; `projections.py` gained the function that finds old labels | `sdlc bind` by a newer engine records its files' versions and leaves `plugin_version`, so an older `upgrade` would still have put those files back | S6's |
+| 2027-01-02 | S7 | An unedited older file this engine no longer ships, and a recorded file missing from disk, only warn. The spec names neither | `sdlc upgrade` leaves the first as it is, so refusing would leave no way out; the second isn't a file from another version | S7's |
+| 2027-01-02 | S7 | The state card prints the full command instead of `sdlc upgrade`, and for an edited file says to move the edited copy away and run `repair` | `sdlc` on the human's PATH may be another engine, and `upgrade` never touches an edited file | S7's |

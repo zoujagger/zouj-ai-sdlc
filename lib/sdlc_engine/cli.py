@@ -143,16 +143,19 @@ def card(root, st):
 
 
 def terminal_lines(root, st=None):
-    """Show terminal setup choices until a profile is selected."""
-    from . import lifecycle, setup
+    """Show terminal setup choices until a profile is selected, and a repository from another version (0059 R-7)."""
+    from . import compat, lifecycle, setup
 
+    versions = compat.card_line(root)
+    versions = [versions] if versions else []
     if setup.no_profile_yet(root, history=False)[0]:  # files only: no history walk on every status (0007 r6)
         return [
             f"- Your terminal: {lifecycle.human_command()}",
             "- No profile chosen yet. In your terminal, run sdlc setup --profile solo or sdlc setup --profile team. "
             "First-profile setup refuses if a gate was ever opened here.",
+            *versions,
         ]
-    return []
+    return versions
 
 
 def cmd_where(root, args):
@@ -394,6 +397,11 @@ def cmd_approve(root, args):
         return 1
     ok, msg = approvals.approve(root, _resolve(root, args[0]), args[1], via="cli")
     out(msg, sys.stdout if ok else sys.stderr)
+    from . import compat
+
+    versions = compat.repository(root)  # said, never refused: this is the human's terminal (0059 R-11)
+    if versions.level != "ok":
+        out(compat.warning(versions, calls=False).rstrip("\n"), sys.stderr)
     return 0 if ok else 1
 
 
@@ -994,6 +1002,14 @@ def cmd_doctor(root, args):
             "remove them (`git config --local --unset <key>`): approvals refuse keys that can run code or change "
             "how git behaves",
         )
+    if initialized(root) and os.path.lexists(root / ".aiops" / "install-state.json"):  # 0059 R-7
+        from . import compat
+
+        versions = compat.repository(root)
+        if versions.level == "ok":
+            out(f"  ✓ this repository's recorded files match the engine ({plugin_version()})")
+        else:
+            out(f"  ! {versions.reason}\n      fix: {versions.you}" + (f": {versions.command}" if versions.command else ""))
     if initialized(root):  # which engine this machine's launchers run (0053 contracts 13, 15)
         from . import lifecycle
 

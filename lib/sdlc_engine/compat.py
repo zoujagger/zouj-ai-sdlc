@@ -1,8 +1,10 @@
 """The version compatibility check, G-VER-01 (0059, ADR 0010 Contract 2): whether the launcher that started this engine
-comes from a version that works with it, and the words the human reads when it doesn't.
+comes from a version that works with it, whether the repository's recorded files do, and the words the human reads when
+they don't.
 
-It decides on versions only, never on a tool call, so it isn't in core/. The adapters ask `launcher()` once per event.
-Everything that can't be compared blocks, an error raised here included. Equal versions cost one string comparison.
+It decides on versions only, never on a tool call, so it isn't in core/. The adapters ask `launcher()` once per event;
+`repository()` is asked where an approval is typed and by the commands that report, never by a guarded call. Everything
+that can't be compared blocks, an error raised here included. Equal versions cost one string comparison.
 """
 
 import os
@@ -19,29 +21,31 @@ RELEASED = {
 FILES = {"codex": ".codex/sdlc-hook.sh", "opencode": ".opencode/sdlc-hook.sh"}
 NAMES = {"codex": "Codex launcher", "opencode": "OpenCode launcher"}
 MAX_LAUNCHER = 65536
+CHECKED_FROM = (0, 8)  # the repository's files recorded by an engine from before this check only warn
 REVIEW = ", then review the hooks in /hooks"  # Codex skips a changed hook until the human has reviewed it
 
 
 class Verdict:
     """level: ok | warn | block. `reason` is a clause with both versions; `they` and `you` lead to `command`, worded for
-    a block the agent relays and for a line the human reads."""
+    a block the agent relays and for a line the human reads. `run` is the subcommand that fixes it, "" when none can."""
 
-    __slots__ = ("level", "reason", "they", "you", "repair")
+    __slots__ = ("level", "reason", "they", "you", "run", "binds")
 
-    def __init__(self, level, reason="", they="", you="", repair=True):
-        self.level, self.reason, self.they, self.you, self.repair = level, reason, they, you, repair
+    def __init__(self, level, reason="", they="", you="", run="repair", binds=True):
+        self.level, self.reason, self.they, self.you, self.run, self.binds = level, reason, they, you, run, binds
 
     @property
     def command(self):
-        """This engine's own `repair`, or "" when repairing can't help. Worded only when a message is shown."""
-        if not self.repair or self.level == "ok":
+        """This engine's own command, or "" when none can help. Worded only when a message is shown. One that `binds`
+        names the running Python, which the launcher will record; any other, the one for the human's terminal."""
+        if not self.run or self.level == "ok":
             return ""
         try:
-            from . import engine_record
+            from . import engine_record, lifecycle
 
-            return engine_record.engine_command("repair")
+            return (engine_record.engine_command if self.binds else lifecycle.human_command)(self.run)
         except Exception:  # noqa: BLE001 - the verdict stands even when its command can't be worded
-            return "sdlc repair"
+            return f"sdlc {self.run}"
 
 
 def parts(text):
@@ -96,7 +100,7 @@ def _launcher(harness, version, readable, start):
     ours, who = _version.VERSION, NAMES[harness]
     if parts(ours) is None:
         fix = "reinstall the zouj-ai-sdlc engine"
-        return Verdict("block", "the engine can't read its own version", f"they {fix}", fix.capitalize(), repair=False)
+        return Verdict("block", "the engine can't read its own version", f"they {fix}", fix.capitalize(), run="")
     if readable and version is not None and version == ours:
         return Verdict("ok")
     if readable and version is None and _released(harness, start or os.getcwd()):
@@ -150,6 +154,117 @@ def _released(harness, start):
     return hashlib.sha256(data).hexdigest() == RELEASED[harness]
 
 
+def repository(root):
+    """The Verdict on the files the repository's install-state records (R-7): `block` refuses a typed approval. Here
+    `they` continues "The human"."""
+    try:
+        return _repository(root)
+    except Exception as e:  # noqa: BLE001 - files that can't be compared never pass
+        return _unreadable(f"this repository's files can't be compared with the engine ({type(e).__name__}: {e})")
+
+
+def _unreadable(reason):
+    from .lifecycle import STATE
+
+    fix = f"restore {STATE} with git, or finish its merge"
+    return Verdict("block", reason, fix.replace("restore", "restores", 1).replace("finish", "finishes", 1),
+                   fix[0].upper() + fix[1:], run="")  # fmt: skip
+
+
+def _old_or_new(level, found):
+    """The Verdict on the repository's files at version `found`: R-10's last two rows."""
+    ours = _version.VERSION
+    reason = f"this repository's files are {found} and the engine is {ours}"
+    if _numbers(found) > _numbers(ours):
+        fix = f"the zouj-ai-sdlc engine to {found}"
+        return Verdict(level, reason, f"upgrades {fix}", f"Upgrade {fix}", run="")
+    return Verdict(level, reason, "runs this in their own terminal", "In your own terminal, run this", "upgrade", binds=False)
+
+
+def _numbers(version):
+    """(major, minor) of a recorded version, the `0.2.0-alpha.3` form of old releases included, or None."""
+    import re
+
+    old = re.fullmatch(r"(\d{1,9})\.(\d{1,9})\.\d{1,9}-[A-Za-z0-9.]{1,32}", version) if isinstance(version, str) else None
+    return (int(old.group(1)), int(old.group(2))) if old else parts(version)
+
+
+def _repository(root):
+    from . import lifecycle, projections
+
+    ours = _version.VERSION
+    problem = lifecycle.state_problem(root)
+    if problem:
+        return _unreadable(f"{lifecycle.STATE} can't be read ({problem}) and the engine is {ours}")
+    st = lifecycle.load(root)
+    if st is None:
+        return Verdict("ok")
+
+    def differs(version):
+        return _numbers(version) is not None and _numbers(version) != _numbers(ours)
+
+    ledger, found = st.get("projections") or {}, {}
+    for path, entry in ledger.items():
+        owners = entry.get("owners") if isinstance(entry, dict) and path not in lifecycle.LOCAL_PATHS else None
+        for harness, owner in owners.items() if isinstance(owners, dict) else ():
+            if isinstance(owner, dict) and differs(owner.get("version")):
+                found[path, harness] = owner["version"]
+    refuse, warn, edited, dropped, shipped = [], [], [], [], {}
+    for path, _kind, harness, state in projections.status(root, {p: ledger[p] for p, _h in found}):
+        version = found.get((path, harness))
+        if version is None:  # another owner of the same file, at this engine's version
+            continue
+        if state == "modified":  # edited, or an entry the engine never wrote: `upgrade` leaves both alone
+            edited.append((path, version))
+        elif _numbers(version) < _numbers(ours) and path not in shipped.setdefault(harness, _shipped(harness)):
+            dropped.append((path, version))  # `upgrade` leaves it too
+        else:
+            (refuse if state == "current" and _numbers(version) >= CHECKED_FROM else warn).append(version)
+    if not refuse and differs(st.get("plugin_version")):
+        warn.append(st["plugin_version"])
+    for level, versions in (("block", refuse), ("warn", warn)):
+        if versions:  # a newer one first: the engine has to be upgraded before the older ones can be
+            newest = max(versions, key=_numbers)
+            return _old_or_new(level, newest if _numbers(newest) > _numbers(ours) else min(versions, key=_numbers))
+    if edited:
+        return _left(edited, "you edited", "move{s} the edited copy away, then ")
+    if dropped:
+        return _left(dropped, "this engine no longer has", "delete{s} what isn't needed, or unbind{s} the harness and "
+                     "bind{s} it again, and ", run="list-installed")  # fmt: skip
+    return Verdict("ok")
+
+
+def _shipped(harness):
+    from . import projections
+
+    return {spec.path for spec in projections.desired(harness)}
+
+
+def _left(files, which, fix, run="repair"):
+    """The warning for the files `upgrade` leaves as they are, naming the first."""
+    from . import setup
+
+    ours, version = _version.VERSION, max((v for _p, v in files), key=_numbers)
+    names = sorted({setup.printable(path) for path, _v in files})
+    reason = (f"{len(names)} file{'s' if len(names) > 1 else ''} {which} {'are' if len(names) > 1 else 'is'} from "
+              f"{version} and the engine is {ours}: {names[0]}" + (", …" if len(names) > 1 else ""))  # fmt: skip
+    if _numbers(version) > _numbers(ours):
+        engine = f"the zouj-ai-sdlc engine to {version}"
+        return Verdict("warn", reason, f"upgrades {engine}", f"Upgrade {engine}", run="")
+    they, you = fix.replace("{s}", "s"), fix.replace("{s}", "")
+    return Verdict("warn", reason, f"{they}runs this in their own terminal", f"{you[0].upper()}{you[1:]}in your own "
+                   "terminal, run this", run, binds=False)  # fmt: skip
+
+
+def card_line(root):
+    """The state card's line, or ""."""
+    verdict = repository(root)
+    if verdict.level == "ok":
+        return ""
+    tail = f": {verdict.command}" if verdict.command else "."
+    return f"- ⚠️ Versions: {verdict.reason}. The human {verdict.they}{tail}"
+
+
 def blocked(verdict, hook):
     """The Decision of a guarded call."""
     from .core.model import Decision
@@ -158,10 +273,10 @@ def blocked(verdict, hook):
     return Decision.block(RULE, hook, f"{verdict.reason}, so the call is blocked.", f"tell the human; {verdict.they}{run}")
 
 
-def warning(verdict):
-    """One line, which the OpenCode plugin relays by its first words."""
+def warning(verdict, calls=True):
+    """One line, which the OpenCode plugin relays by its first words. `calls`: whether a block stops guarded calls."""
     tail = f": {verdict.command}" if verdict.command else "."
-    blocks = ", so every guarded call is blocked" if verdict.level == "block" else ""
+    blocks = ", so every guarded call is blocked" if calls and verdict.level == "block" else ""
     return f"zouj-ai-sdlc: warning: {verdict.reason}{blocks}. {verdict.you}{tail}\n"
 
 
