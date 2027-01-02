@@ -155,7 +155,25 @@ def blocked(verdict, hook):
 def warning(verdict):
     """One line, which the OpenCode plugin relays by its first words."""
     tail = f": {verdict.command}" if verdict.command else "."
-    return f"zouj-ai-sdlc: warning: {verdict.reason}. {verdict.you}{tail}\n"
+    blocks = ", so every guarded call is blocked" if verdict.level == "block" else ""
+    return f"zouj-ai-sdlc: warning: {verdict.reason}{blocks}. {verdict.you}{tail}\n"
+
+
+def route(harness, place):
+    return f"version {harness} {place}"
+
+
+def once(verdict, harness, place, session_id):
+    """The warning the first time this session shows one at `place`, else "": `prompt`, where Codex shows a hook's
+    message, or `call`, every other event. 0053's marker, and like it every time without a usable session id."""
+    if verdict.level == "ok":
+        return ""
+    try:
+        from . import fallback
+
+        return warning(verdict) if fallback.warn_once(route(harness, place), "", session_id) else ""
+    except Exception:  # noqa: BLE001 - a warning can't turn into a failed guard
+        return ""
 
 
 def refused(verdict, kind, ident):

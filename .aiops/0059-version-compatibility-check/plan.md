@@ -99,7 +99,7 @@ release bump breaks none.
   - The tests' stand-in engines get a `_version.py`. The 0.7.4 fixtures don't change
   - The import goes on an existing line: both launchers are at their 40-line limit, which a test holds
   - Covers: AC-1
-- [ ] **S5**: Show each warning once per session, where the human can see it (R-6, contract 3).
+- [x] **S5**: Show each warning once per session, where the human can see it (R-6, contract 3).
   - Files: `tests/test_compat_routes.py`, `tests/test_opencode_plugin.py` (modify), `lib/sdlc_engine/adapters/codex.py`,
     `lib/sdlc_engine/adapters/opencode.py`, `lib/sdlc_engine/compat.py` (modify)
   - Test first: `test_compat_routes.py::Warnings` → nothing is printed for a patch difference or a 0.7.x launcher. After: Codex's
@@ -187,3 +187,5 @@ release bump breaks none.
 ## Deviation log
 | Date | Step | Deviation from plan | Reason | Commit |
 |---|---|---|---|---|
+| 2027-01-02 | S5 | A mismatch that blocks is also shown once at a session's first Codex prompt, and by stop and idle; the plan named only the warn-only cases | The human would otherwise learn of it only from what the agent relays | S5's |
+| 2027-01-02 | S5 | `fallback.py` changed too (its marker's path is now a function) | `compat.once` and the tests name the same marker | S5's |

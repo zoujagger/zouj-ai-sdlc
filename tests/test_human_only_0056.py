@@ -390,7 +390,7 @@ class Aliases(RepoCase):
         """0.7.4's Codex launcher (a pinned fixture) hands the human's phrase to its adapter, not to an alias."""
         put_old_launcher(self.root, "codex")
         launcher = self.root / ".codex" / "sdlc-hook.sh"
-        payload = json.dumps({**self.payload, "session_id": "s"})
+        payload = json.dumps({**self.payload, "session_id": "no marker"})
         env = {**self.env, "ZOUJ_SDLC_LIB": str(ROOT / "lib")}
         r = subprocess.run(["sh", str(launcher), "user-prompt-submit"], input=payload, cwd=self.root, env=env,
                            capture_output=True, text=True, timeout=60)  # fmt: skip

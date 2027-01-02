@@ -344,7 +344,8 @@ class Prompt(PlacedEngine, RepoCase):
                 ("0.7.4 launcher", ["sh", str(self.OLD_LAUNCHER), "user-prompt-submit"], {"ZOUJ_SDLC_LIB": str(LIB)}))
 
     def typed(self, argv, prompt, **env):
-        data = {**payload("user-prompt-submit.json"), "prompt": prompt, "cwd": str(self.root)}
+        data = {**payload("user-prompt-submit.json"), "prompt": prompt, "cwd": str(self.root),
+                "session_id": "no marker"}  # a 0.7 launcher warns, each time (0059)
         r = subprocess.run(argv, input=json.dumps(data), capture_output=True, text=True, cwd=self.root,
                            env={**self.env, **env}, timeout=60)
         return r.returncode, r.stdout, r.stderr
@@ -373,7 +374,8 @@ class Prompt(PlacedEngine, RepoCase):
                     got = json.loads(out)
                     self.assertEqual(got["hookSpecificOutput"]["hookEventName"], "UserPromptSubmit")
                     said = got["systemMessage"]
-                    self.assertEqual(said, got["hookSpecificOutput"]["additionalContext"])
+                    context = got["hookSpecificOutput"]["additionalContext"]
+                    self.assertEqual(said.partition("\nzouj-ai-sdlc: warning:")[0], context)
                     self.assertTrue(said.startswith("zouj-ai-sdlc gate NOT opened."), said)
                     self.assertIn("OpenCode" if "OPENCODE" in marker else "Claude Code", said)
                     self.assertIn("`sdlc approve 0001 plan` in a terminal of your own, or start Codex from one", said)

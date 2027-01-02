@@ -348,9 +348,9 @@ class Adapters(InProject):
                 self.assertNothingDone()
 
     def test_second_stop_stays_first(self):
-        for module, event in (("claude_code", "stop-verify"), ("codex", "stop")):
+        for module, argv in (("claude_code", ["stop-verify"]), ("codex", ["stop", *VERSION_ARGS])):
             with self.subTest(module):
-                got = self.run_hook(module, [event], {"cwd": str(self.proj), "stop_hook_active": True})
+                got = self.run_hook(module, argv,{"cwd": str(self.proj), "stop_hook_active": True})
                 self.assertEqual(got, (0, "", ""))
 
     def test_engine_outside_as_before(self):

@@ -432,9 +432,9 @@ class AdapterArgs(Case):
     def adapter(self, harness, event, args=(), command="ls"):
         """(status, stdout, stderr, integration_version) of the real adapter's main, in its own process."""
         payload = {"codex": {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": command},
-                             "cwd": str(self.repo), "session_id": "s", "prompt": "hello"},
+                             "cwd": str(self.repo), "session_id": "no marker", "prompt": "hello"},
                    "opencode": {"v": 1, "event": event, "tool": "shell", "input": {"command": command}, "codemode": False,
-                                "sessionID": "s", "agent": "build", "cwd": str(self.repo)}}[harness]  # fmt: skip
+                                "sessionID": "no marker", "agent": "build", "cwd": str(self.repo)}}[harness]  # fmt: skip
         code = ("import sys; sys.path.insert(0, sys.argv[1]); from sdlc_engine.adapters import codex, opencode\n"
                 "rc = getattr(sys.modules['sdlc_engine.adapters.' + sys.argv[2]], 'main')(sys.argv[3:])\n"
                 "sys.stdout.flush()\nsys.stderr.write('\\nVERSION %r' % (codex.integration_version[0],)); sys.exit(rc)")  # fmt: skip
@@ -447,7 +447,9 @@ class AdapterArgs(Case):
     def test_accepted(self):
         for harness, event in GUARD.items():
             with self.subTest(harness=harness):
-                self.assertEqual(self.adapter(harness, event), (0, "", "", "None"))
+                rc, out, err, version = self.adapter(harness, event)
+                self.assertEqual((rc, out, version), (0, "", "None"))
+                self.assertRegex(err, r"\A(zouj-ai-sdlc: warning: the Codex launcher was written by a 0\.7 release[^\n]*\n)?\Z")
                 self.assertEqual(self.adapter(harness, event, VERSION_ARGS), (0, "", "", repr(VERSION_ARGS[1])))
 
     def test_refused_on_guard_events(self):
@@ -472,7 +474,7 @@ class AdapterArgs(Case):
     def test_warn_on_other_events(self):
         for harness, events in OTHERS.items():
             for event in events:
-                plain = self.adapter(harness, event)
+                plain = self.adapter(harness, event, VERSION_ARGS)
                 for args in self.BAD:
                     with self.subTest(harness=harness, event=event, args=args):
                         rc, out, err, version = self.adapter(harness, event, args)
@@ -511,9 +513,9 @@ class PreF2(Case):
         lib = str(ROOT / "lib")
         calls = {
             "codex": lambda c: {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": c},
-                                "cwd": str(repo), "session_id": "s"},
+                                "cwd": str(repo), "session_id": "no marker"},
             "opencode": lambda c: {"v": 1, "event": "tool", "tool": "shell", "input": {"command": c}, "codemode": False,
-                                   "sessionID": "s", "agent": "build", "cwd": str(repo)},
+                                   "sessionID": "no marker", "agent": "build", "cwd": str(repo)},
         }  # fmt: skip
         env = {"PATH": "/usr/bin:/bin", "HOME": str(self.home), "SDLC_AUDIT_LOG": "off"}
         for harness, (name, _) in PRE_F2.items():

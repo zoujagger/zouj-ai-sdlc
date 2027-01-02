@@ -613,6 +613,18 @@ def _warn_fallback(route, say=cc._emit):
         say(warning + "\n")
 
 
+def _version_warning(verdict, place):
+    """compat.once() for the session the payload names: "" when the versions are equal. OpenCode's adapter uses it too."""
+    if verdict.level == "ok":
+        return ""
+    try:
+        data = json.loads(_raw[0])
+        session = data.get("session_id", data.get("sessionID"))
+    except Exception:  # noqa: BLE001 - an unreadable payload names no session: the warning shows
+        session = None
+    return compat.once(verdict, actor[0], place, session)
+
+
 def _parse(raw):
     try:
         data = json.loads(raw)
@@ -769,6 +781,8 @@ def main(argv):
     actor[0], _raw[0] = "codex", ""
     event, known, verdict = _launcher_args(argv)
     status = _main(event, known, verdict)
+    if event == "stop" or (event == "pre-tool-use" and verdict.level == "warn"):  # a block has said it already
+        cc._emit(_version_warning(verdict, "call"))
     _warn_fallback("codex")
     return status
 
@@ -778,6 +792,12 @@ def _main(event, known, verdict):
         cc._emit(ARGS_WARNING)
     if event == "user-prompt-submit":
         out, err = _prompt_main(verdict)
+        warning = "" if compat.RULE in out else _version_warning(verdict, "prompt").strip()
+        if warning:  # where Codex shows the human a hook's message; a refused approval has said it already
+            response = json.loads(out) if out else {}
+            said = response.get("systemMessage")
+            response["systemMessage"] = f"{said}\n{warning}" if said else warning
+            out = json.dumps(response)
         if out:
             print(out)
         if err:

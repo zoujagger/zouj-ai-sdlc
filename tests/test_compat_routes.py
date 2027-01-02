@@ -7,13 +7,14 @@ import re
 import subprocess
 import sys
 import unittest
+import uuid
 from unittest import mock
 
 from helpers import (
     INTENT, PLAN, ROOT, SPEC, VERSION_ARGS, PlacedEngine, RepoCase, git, put_old_launcher, render_launcher,
 )  # fmt: skip
 
-from sdlc_engine import _version, compat, engine_record
+from sdlc_engine import _version, compat, engine_record, fallback
 
 LIB = str(ROOT / "lib")
 OURS = _version.VERSION
@@ -48,6 +49,13 @@ class Case(RepoCase):
         git(self.root, "add", "-A")
         git(self.root, "commit", "-qm", "ready")
         self.env.pop("SDLC_AUDIT_LOG", None)
+        self.clean_session()
+
+    def clean_session(self):
+        """A session of this test's own, whose markers in /tmp go with it."""
+        self.session = uuid.uuid4().hex
+        markers = [fallback.marker(compat.route(h, place), "", self.session) for h in GUARD for place in ("prompt", "call")]
+        self.addCleanup(lambda: [os.rmdir(m) for m in markers if os.path.isdir(m)])
 
     def path(self, harness):
         return self.root / f".{harness}" / "sdlc-hook.sh"
@@ -60,7 +68,8 @@ class Case(RepoCase):
         else:
             render_launcher(harness, self.path(harness), sys.executable, LIB, version)
 
-    def payload(self, harness, tool, inp, session="s1"):
+    def payload(self, harness, tool, inp, session=None):
+        session = session or self.session
         if harness == "codex":
             return {"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": inp, "cwd": str(self.root),
                     "session_id": session}  # fmt: skip
@@ -135,7 +144,8 @@ class Blocks(Case):
         for harness, event, extra in (("codex", "stop", {"stop_hook_active": False}), ("opencode", "idle", {}),
                                       ("codex", "user-prompt-submit", {"prompt": "hello"})):  # fmt: skip
             self.bind_as(harness, NEWER)
-            payload = {"v": 1, "event": event, "sessionID": "s1", "session_id": "s1", "cwd": str(self.root), **extra}
+            payload = {"v": 1, "event": event, "sessionID": self.session, "session_id": self.session,
+                       "cwd": str(self.root), **extra}
             with self.subTest(harness, event=event):
                 rc, out, err = self.launch(harness, event, payload, NEWER)
                 self.assertEqual(rc, 0, err)
@@ -201,6 +211,7 @@ class Approval(Case):
 
     def setUp(self):
         RepoCase.setUp(self)
+        self.clean_session()
         self.write("intent", INTENT)
         self.approve("intent")
         self.write("spec", SPEC)
@@ -209,8 +220,9 @@ class Approval(Case):
         git(self.root, "add", "-A")
         git(self.root, "commit", "-qm", "draft plan")
 
-    def typed(self, version, prompt="Plan Approved 0001", session="s1", **env):
-        payload = {"hook_event_name": "UserPromptSubmit", "prompt": prompt, "cwd": str(self.root), "session_id": session}
+    def typed(self, version, prompt="Plan Approved 0001", session=None, **env):
+        payload = {"hook_event_name": "UserPromptSubmit", "prompt": prompt, "cwd": str(self.root),
+                   "session_id": session or self.session}
         rc, out, err = self.launch("codex", "user-prompt-submit", payload, version, **env)
         self.assertEqual(rc, 0, err)
         return (json.loads(out) if out else {}), err
@@ -261,6 +273,111 @@ class Approval(Case):
             self.assertNotIn("NOT opened", json.dumps(self.typed(NEWER)[0]))
         finally:
             self.root = saved
+
+
+class Warnings(Approval):
+    """R-6: each warning once per session, where the human sees it, and no decision changes."""
+
+    test_refused = test_refused_for_an_edited_launcher = test_opens = test_silent_without_aiops = None
+    LEVELS = (NEXT_PATCH, None)  # a patch difference, and a 0.7 launcher
+
+    def text(self, harness, version):
+        part = "was written by a 0.7 release" if version is None else f"is {version} and the engine is {OURS}"
+        return f"zouj-ai-sdlc: warning: the {WHO[harness]} {part}"
+
+    def test_codex_first_prompt(self):
+        for version in self.LEVELS:
+            with self.subTest(version=version):
+                self.clean_session()
+                self.bind_as("codex", version)
+                first, err = self.typed(version, "hello")
+                self.assertEqual((list(first), err), (["systemMessage"], ""))
+                self.assertTrue(first["systemMessage"].startswith(self.text("codex", version)), first)
+                self.assertIn(engine_record.engine_command("repair"), first["systemMessage"])
+                self.assertEqual(self.typed(version, "again"), ({}, ""))
+                self.clean_session()
+                self.assertEqual(self.typed(version, "hello")[0], first)
+                for _ in range(2):  # no usable session id: each time
+                    self.assertEqual(self.typed(version, "hello", session="no marker")[0], first)
+
+    def test_codex_approval_keeps_its_message(self):
+        self.bind_as("codex", NEXT_PATCH)
+        said = self.typed(NEXT_PATCH)[0]
+        self.assertIn("gate OPENED", said["systemMessage"])
+        self.assertIn(self.text("codex", NEXT_PATCH), said["systemMessage"])
+        self.assertNotIn("warning", said["hookSpecificOutput"]["additionalContext"])
+        self.assertEqual(self.typed(NEXT_PATCH, "again")[0], {})
+
+    def test_codex_mismatch_is_shown_at_a_prompt(self):
+        self.bind_as("codex", NEWER)
+        said = self.typed(NEWER, "hello")[0]["systemMessage"]
+        self.assertIn(f"is {NEWER} and the engine is {OURS}, so every guarded call is blocked.", said)
+        self.assertEqual(self.typed(NEWER, "again")[0], {})
+        self.clean_session()
+        self.assertEqual(self.typed(NEWER)[0]["systemMessage"].count("Codex launcher"), 1)  # the refusal says it all
+
+    def test_codex_guarded_call(self):
+        for version in self.LEVELS:
+            for command, status in (("ls", 0), ("git push --force origin main", 2)):
+                with self.subTest(version=version, command=command):
+                    self.clean_session()
+                    call = self.payload("codex", "shell", {"command": command})
+                    self.bind_as("codex", OURS)
+                    plain = self.launch("codex", "pre-tool-use", call, OURS)
+                    self.assertEqual(plain[0], status)
+                    self.bind_as("codex", version)
+                    rc, out, err = self.launch("codex", "pre-tool-use", call, version)
+                    self.assertEqual((rc, out), plain[:2])
+                    self.assertTrue(err.startswith(plain[2] + self.text("codex", version)), err)
+                    self.assertEqual(self.launch("codex", "pre-tool-use", call, version), plain)
+                    self.assertIn("systemMessage", self.typed(version, "hello")[0])  # the prompt's own once
+
+    def test_opencode_tool_call(self):
+        """A plugin that relays warnings comes with a launcher that names its version; a 0.7 plugin drops them."""
+        ok = self.payload("opencode", "shell", {"command": "ls"})
+        refused = self.payload("opencode", "shell", {"command": "git push --force origin main"})
+        self.bind_as("opencode", NEXT_PATCH)
+        rc, _, err = self.launch("opencode", "tool", refused, NEXT_PATCH)
+        self.assertEqual((rc, "warning" in err), (2, False))  # the agent reads a refusal, not the log
+        rc, out, err = self.launch("opencode", "tool", ok, NEXT_PATCH)
+        self.assertEqual((rc, out), (0, ""))
+        self.assertTrue(err.startswith(self.text("opencode", NEXT_PATCH)), err)
+        self.assertEqual(err.count("\n"), 1)
+        self.assertEqual(self.launch("opencode", "tool", ok, NEXT_PATCH), (0, "", ""))
+
+    def test_idle_and_stop(self):
+        (self.root / "Makefile").write_text("check:\n\t@echo checked\n")
+        for version in (*self.LEVELS, NEWER):
+            with self.subTest(version=version):
+                self.clean_session()
+                self.bind_as("opencode", version)
+                if version is None:  # it waits for what a 0.7 plugin shows
+                    ok = self.payload("opencode", "shell", {"command": "ls"})
+                    self.assertEqual(self.launch("opencode", "tool", ok), (0, "", ""))
+                idle = {"v": 1, "event": "idle", "sessionID": self.session, "cwd": str(self.root)}
+                rc, out, err = self.launch("opencode", "idle", idle, version)
+                self.assertEqual((rc, err), (0, ""))
+                self.assertTrue(out.startswith("sdlc idle check: PASS\n" + self.text("opencode", version)), out)
+                self.assertEqual(self.launch("opencode", "idle", idle, version), (0, "sdlc idle check: PASS\n", ""))
+                self.bind_as("codex", version)
+                stop = {"hook_event_name": "Stop", "session_id": self.session, "cwd": str(self.root), "stop_hook_active": False}
+                rc, out, err = self.launch("codex", "stop", stop, version)
+                self.assertEqual(rc, 0, err)
+                self.assertIn(self.text("codex", version), err)
+                self.assertNotIn("warning", self.launch("codex", "stop", stop, version)[2])
+
+    def test_equal_versions_say_nothing(self):
+        (self.root / "Makefile").write_text("check:\n\t@true\n")
+        for harness in GUARD:
+            self.bind_as(harness, OURS)
+            self.assertEqual(self.guarded(harness, "shell", OURS), (0, "", ""))
+        self.assertEqual(self.typed(OURS, "hello"), ({}, ""))
+        idle = {"v": 1, "event": "idle", "sessionID": self.session, "cwd": str(self.root)}
+        self.assertEqual(self.launch("opencode", "idle", idle, OURS), (0, "sdlc idle check: PASS\n", ""))
+
+    def test_a_warning_that_fails_changes_nothing(self):
+        with mock.patch.object(fallback, "warn_once", side_effect=OSError("no /tmp")):
+            self.assertEqual(compat.once(compat.Verdict("warn", "x"), "codex", "call", self.session), "")
 
 
 if __name__ == "__main__":
