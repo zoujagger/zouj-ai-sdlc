@@ -74,8 +74,9 @@ Run `sdlc repair` in your own terminal, from the engine you want, when:
 - **`sdlc doctor` or `sdlc status` reports a hook file** that is changed, names another engine or records one that is
   gone;
 - **you moved or removed the engine:** the hooks block with `G-FAIL-04` until you do;
-- **you upgraded the engine in place** (`uv tool upgrade`): nothing blocks, but the hook files keep the old version's
-  text and label;
+- **you upgraded the engine** (`uv tool upgrade`): the hook files keep the version they were bound at. From another minor
+  version (0.8 to 0.9) every guarded call blocks with `G-VER-01` until you run it; after a patch release you get one
+  warning per session. See [Versions that don't match](#versions-that-dont-match);
 - **you edited a hook file:** `sdlc repair` shows the difference and overwrites it only with `--force`;
 - **the engines record can't be read** (every guarded call then blocks with `G-FAIL-05`): `sdlc repair` moves it aside
   as `engines.bak` and writes a readable one from the lines it could keep.
@@ -83,6 +84,25 @@ Run `sdlc repair` in your own terminal, from the engine you want, when:
 **Bound before 0.8?** Those hook files were committed. `sdlc repair` rewrites them and prints what is left to do:
 `git rm --cached` on the files it names, then a commit. Tell your team first: when they pull that commit, git deletes
 the files from their trees, and each of them has to run `sdlc repair`.
+
+### Versions that don't match
+The hook files, the repository's skills and agents, and the engine each have a version, and the major and minor numbers
+have to be the same. A message about a mismatch names both versions and prints the command for your own terminal.
+
+| What differs | What happens | Fix |
+|---|---|---|
+| Codex or OpenCode hook files from another minor version, or that can't be identified | every guarded call blocks (`G-VER-01`); a typed approval is refused | `sdlc repair`, then `/hooks` in Codex |
+| Hook files newer than the engine | the same | upgrade the engine, or `sdlc repair` to bind the one you have |
+| Hook files a 0.7 release wrote | one warning per session, until 1.0 | `sdlc repair` |
+| The repository's skills, agents or guidance from another minor version | a line in `sdlc status` and the session card; a typed approval is refused, except for files from before 0.8 and files you edited | `sdlc upgrade`, then commit |
+| The engine older than some of the repository's files | the same, and `sdlc upgrade` refuses to run, for a patch difference too | upgrade the engine first, then `sdlc upgrade` |
+| A file you edited, from another minor version | a line in `sdlc status` and the session card | what the line says: `sdlc upgrade` never touches it |
+| Only the patch number | one warning per session for the hook files | `sdlc repair`, when it suits you |
+
+`sdlc approve` in your own terminal is never blocked by a version: it prints the mismatch and goes on. After an engine
+upgrade: `sdlc upgrade`, commit, then `sdlc repair` on each machine. `sdlc doctor` lists the engines it knows, with their
+directories and versions. If a release gets this check wrong, `sdlc unbind` or the previous 0.8 release and `sdlc repair`
+get you working again; going back to 0.7.x needs `sdlc unbind` first.
 
 > **Official sources only:** the repository `github.com/zoujagger/zouj-ai-sdlc` and the marketplace/plugin id
 > `zouj-ai-sdlc@zouj`. Copies elsewhere aren't reviewed.
@@ -197,14 +217,12 @@ deprecation notice shows in `sdlc doctor`, the session card and the release note
 `sdlc upgrade` writes the CI pin file and refreshes the projections; the notice shows in `sdlc doctor` and the
 release notes. The old behavior may go at 1.0 (F6).
 
-**If a repo is bound for Codex or OpenCode today.** It keeps working through 0.x, and an old launcher keeps running:
-once F3 ships, a launcher bound before F2 (today's), one bound by F2, and the skills and agents bound with them get a
-deprecation warning, not a block, until 1.0. After F2 and F3, `sdlc repair` (or `sdlc upgrade`) rewrites the launcher
-with the recorded interpreter, engine directory and version; then do Codex's `/hooks` review or check OpenCode's log, as
-today. The notice shows in `sdlc doctor`, as a warning from the old launcher's calls, and in the release notes. Old
-launchers without a recorded engine may go at 1.0 (F6). One exception: a launcher you edited by hand is blocked once F3
-ships; `sdlc list-installed` shows it as `modified`, and restoring or removing the edit, then `sdlc repair`, brings it
-back.
+**If a repo is bound for Codex or OpenCode today.** It keeps working through 0.x: a launcher that a 0.7 release wrote gets
+a warning once per session, not a block, until 1.0. `sdlc repair` rewrites it with the recorded interpreter, engine
+directory and version; then do Codex's `/hooks` review or check OpenCode's log, as today. Old launchers without a recorded
+engine may go at 1.0 (F6). Two exceptions block with `G-VER-01`: a launcher you edited by hand (`sdlc list-installed` shows
+it as `modified`: undo the edit, then `sdlc repair`), and one bound from an unreleased `main`, which carries a version and is
+compared like any other.
 
 ## Profiles
 Profiles change only how a human approval is proven. The workflow and every gate are the same:

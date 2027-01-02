@@ -13,12 +13,14 @@ hooks/**, bin/**, templates/{artifacts,docs,scaffold,stacks}/** and skills/<adap
 resources/ (bytes, mode 755 when the source has an execute bit, else 644); skills/<portable>/ and agents/ <-
 resources/canonical/, rendered by `canonical.generated`. marketplace.json and icon.png are hand-edited and never
 written; marketplace.json's zouj-ai-sdlc entry and metadata `version`, when present, must equal pyproject.toml's.
+lib/sdlc_engine/_version.py is pyproject.toml's version again, as the constant that hooks compare (0059).
 __pycache__/ and *.py[cod] are neither copied nor reported. Edit lib/sdlc_engine/resources/, then run `make plugin`.
 """
 
 import argparse
 import json
 import os
+import re
 import stat
 import sys
 import tempfile
@@ -37,6 +39,13 @@ MANIFEST = ".claude-plugin/plugin.json"
 RES_MANIFEST = f"{RES}/{MANIFEST}"
 MARKETPLACE = ".claude-plugin/marketplace.json"
 VERSION_PROCEDURE = f"edit {RES_MANIFEST} (the version: pyproject.toml), then run `make plugin`"
+CONSTANT = "lib/sdlc_engine/_version.py"
+CONSTANT_TEXT = '''"""The engine's version, which a hook compares with its launcher's (0059). Generated from pyproject.toml by
+`make plugin`: never edit it. New launchers import this module, so it can't be renamed or moved."""
+
+VERSION = "{}"
+'''
+CONSTANT_PROCEDURE = "set the version in pyproject.toml, then run `make plugin`"
 MARKETPLACE_PROCEDURE = "remove the field, or set it to {} by hand (marketplace.json is hand-edited until 1.0)"
 SYMLINK = "stray (a symlink; generated files are regular files)"
 NO_SOURCE = f"stray (no source in {RES}/)"
@@ -134,6 +143,15 @@ def version_drift(path, expected):
     return None
 
 
+def constant_drift(path, wanted):
+    """What is wrong with _version.py, whose text isn't the one `wanted` generates."""
+    text = path.read_bytes().decode("utf-8", "replace")
+    had = re.search(r'^VERSION = "([^"\n]*)"$', text, re.M)
+    if had and text == CONSTANT_TEXT.format(had.group(1)):
+        return f"version says {had.group(1)}, pyproject.toml says {wanted}"
+    return "differs from what pyproject.toml's version generates"
+
+
 def marketplace_findings(root, wanted):
     """[(path, what, "hand")] for each `version` in marketplace.json's metadata or zouj-ai-sdlc entry that differs
     from pyproject.toml's. No field passes (spec open question 2); the file is read, never written."""
@@ -214,6 +232,7 @@ def rows(root, problems):
                             f"`make plugin`.")
             return out
         out[MANIFEST] = out[RES_MANIFEST] = (data, mode, MANIFEST)
+    out[CONSTANT] = (CONSTANT_TEXT.format(wanted).encode("utf-8"), 0o644, "")
     for d in COPY_DIRS + tuple(f"skills/{s}" for s in mapping.get("adapter_skills") or []):
         add_dir(d)
     if (res / "canonical").is_dir() and not os.path.islink(res / "canonical"):
@@ -280,6 +299,8 @@ def compare(root, gen):
             continue
         if not stat.S_ISREG(st.st_mode):
             found.append((dest, "not a regular file", "stray"))
+        elif dest == CONSTANT and p.read_bytes() != data:
+            found.append((dest, constant_drift(p, version_span(gen[MANIFEST][0])[2]), "version"))
         elif p.read_bytes() != data:
             drift = version_drift(p, data) if dest in (MANIFEST, RES_MANIFEST) else None
             if drift:
@@ -344,6 +365,8 @@ def main(argv=None):
     def procedure(rel, kind="drift"):
         if kind == "stray":
             return STRAY_PROCEDURE
+        if rel == CONSTANT:
+            return CONSTANT_PROCEDURE
         if kind == "version":
             return VERSION_PROCEDURE
         if kind == "hand":

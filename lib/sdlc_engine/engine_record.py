@@ -43,10 +43,11 @@ class RecordRefused(ValueError):
 
 
 def running():
-    """The engine of this process, which is the one a launcher written now would run."""
-    from . import cli
+    """The engine of this process, which is the one a launcher written now would run. Its version is the constant that
+    the hooks compare with the launcher's (0059 R-1), so a launcher always matches the engine that wrote it."""
+    from ._version import VERSION
 
-    return Engine(sys.executable, engine_roots.engine_dir(), cli.plugin_version())
+    return Engine(sys.executable, engine_roots.engine_dir(), VERSION)
 
 
 def shown(path, home):

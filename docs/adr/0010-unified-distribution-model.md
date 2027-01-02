@@ -203,41 +203,36 @@ Gemini adapter.
   `codex-hook.sh:25-27`); the prompt and stop hooks warn, as today (`codex-hook.sh:20-24`).
 
 ### Contract 2: version compatibility
+Implemented for Codex and OpenCode in 0059 (F3), which settled what this contract left open; F5 brings Claude Code's launcher.
 - *Integration version:* a bound launcher's version (Claude Code, Codex and OpenCode alike), written into it by
-  `sdlc bind` and passed to the adapter as an argument. F2 already writes it, before F3 checks it, so every launcher
-  F2 or later writes carries a version; the deprecated plugin's `plugin.json` until 1.0; for projected
+  `sdlc bind` and passed to the adapter as an argument; the deprecated plugin's `plugin.json` until 1.0; for projected
   skills and agents, the version already recorded per owner in install-state's `projections` ledger (ADR 0008).
-- *Bound before F3:* one rule for everything whose version predates F3, launchers and projections alike. Through
-  0.x it isn't a mismatch: the call is decided as usual and a deprecation warning names `sdlc repair`, which
-  rewrites the files with their version. From 1.0 (F6) it counts as a minor mismatch.
-  - *A launcher bound before F2* passes no version (`codex-hook.sh:13`). Those launchers are today's fixed templates,
-    so it counts as pre-F3 only if its bytes hash to one of the released pre-F2 launcher templates, whose sha256
-    values ship with the engine as a fixed list in its package. A launcher with no version whose bytes match no
-    listed hash is a minor mismatch and fails closed (`G-VER-01`). That includes one the human edited (a hook file is
-    the human's): an accepted exception to "keeps working through 0.x", whose procedure is `sdlc list-installed`
-    (reported `modified`), then restoring or removing the edit and running `sdlc repair` (ADR 0008 keeps modified
-    content).
-  - *A launcher bound by F2*, before F3 ships, carries a version older than F3's release, and warns the same way.
-  - *Projections* (skills, agents, guidance regions) recorded in the ledger with a version older than F3's release
-    (a 0.7.x bind records `version: 0.7.x` per owner, `lib/sdlc_engine/projections.py:233`) warn the same way. They
-    are compared where install-state is already read (the session-start card, `sdlc doctor`, `upgrade`, `repair`),
-    never per guard call.
-  - **Requirement:** a projection recorded by F3 or later whose minor version differs from the engine's must not pass
-    silently. **Open question for F3:** where it fails closed (the session card, `sdlc doctor`, the approval phrase,
-    or the guard calls), since projections aren't read per call.
+- *Compared:* the major and minor numbers. Whatever follows them (the patch number, `rc1`, `.dev0`) is a patch
+  difference. Both sides read one constant, `sdlc_engine/_version.py`, generated from `pyproject.toml` (0059).
+- *From a 0.7 release:* not a mismatch through 0.x. The call is decided as usual and a warning names the fix.
+  - *A launcher* from a 0.7 release passes no version. It is known by its bytes: the sha256 of each released template
+    ships with the engine. From 1.0 (F6) it counts as a minor mismatch. A launcher with no version whose bytes match
+    no listed hash fails closed (`G-VER-01`). That includes one the human edited: an accepted exception to "keeps
+    working through 0.x", whose procedure is `sdlc list-installed` (reported `modified`), undoing the edit, then
+    `sdlc repair` (ADR 0008 keeps modified content).
+  - *Repository files* (skills, agents, guidance regions) recorded before 0.8 warn in the session card and in `sdlc doctor`.
+  - *A launcher that carries a version* is compared like any other, also one bound from an unreleased `main` between
+    F2 and F3: another minor version is an ordinary mismatch (decided in 0059).
 - *Detected by:* the engine, at hook entry, by comparing the launcher's version argument with its own: one
-  comparison, with no I/O beyond the call's budget (Contract 1's Cost). An F3-or-later launcher whose version is
-  unreadable or corrupt counts as a minor mismatch and fails closed.
+  comparison, with no I/O beyond the call's budget (Contract 1's Cost). A version that is unreadable or corrupt
+  counts as a minor mismatch and fails closed. A new launcher also checks that its engine is one that compares
+  versions, so an engine older than 0059 blocks too.
 - *Equal:* nothing.
-- *Patch differs:* the call is decided as usual and a warning is shown (stderr, or the session card and
-  `systemMessage` under Claude Code):
-  `zouj-ai-sdlc: the <integration> files are X.Y.Z and the engine is X.Y.W. Run \`sdlc upgrade\` in your terminal.`
+- *Patch differs:* the call is decided as usual and a warning is shown once per session.
 - *Minor or major differs:* every guard call blocks, and an approval phrase is refused with no commit:
-  `BLOCKED [G-VER-01] by <hook>: the <integration> files are 0.7.4 and the engine is 0.8.0, so the call is blocked.`
-  `Procedure: in your own terminal, run \`sdlc upgrade\` (\`sdlc upgrade --user\` for the user-level hooks), or install`
-  `zouj-ai-sdlc==0.7.4, so both are the same minor version. (details: \`sdlc why G-VER-01\`)`. The message states the
-  reason and the procedure (CLAUDE.md rule 2).
-  The id `G-VER-01` is **provisional**: it isn't registered today, and F3 registers it in `defaults/rules`.
+  `BLOCKED [G-VER-01] by <hook>: the Codex launcher is 0.8.0 and the engine is 0.9.0, so the call is blocked.`
+  The fix depends on what is older: `sdlc repair` for a launcher, `sdlc upgrade` for the repository's files, and for an
+  engine older than either, upgrading the engine. The message prints the exact command of the running engine.
+- *The repository's files* are compared where install-state is already read (the session card, `sdlc status`,
+  `sdlc doctor`) and where an approval is typed, never per guard call. A minor mismatch there refuses the typed approval,
+  for unedited files recorded by 0.8 or later, and so does an install-state that can't be read; guard calls go on
+  (decided in 0059). An edited file only warns, as `sdlc upgrade` never overwrites it.
+- *Going back:* `sdlc upgrade` from an engine older than the repository's files writes nothing and exits 1.
 - *Stop and idle hooks:* warn only, as every stop hook does today.
 - *The human's terminal:* `sdlc approve`, `sdlc doctor` and every other command the human runs report a mismatch
   clearly and never block (decided 2026-12-26). The blocks apply to the agent's and the hooks' runtime.
@@ -337,8 +332,7 @@ lifecycle table like any other. `sdlc bind gemini` stays what it is today: guida
   checkout and 22.2 ms from a uv tool's site-packages, under the 25 ms budget (0032); resolution adds no process and
   no network call.
 - **Version skew:** Contract 2. The engine detects it at hook entry; a patch difference warns, a minor or major one
-  blocks (`G-VER-01`, provisional), everything bound before F3 (a listed launcher, older projections) only warns
-  until 1.0, and the human's terminal only reports.
+  blocks (`G-VER-01`), what a 0.7 release wrote only warns until 1.0, and the human's terminal only reports.
 - **The CI audit's engine:** the same pinned installed package the human runs, read from the base branch (Contract 3),
   not a git ref.
 - **Gemini CLI:** out of the target until it has an adapter, which then follows Contracts 1 and 2.
@@ -391,10 +385,10 @@ patch-contract release rule.
    request shows the version and the source (Contract 3). This repository keeps auditing itself with the base
    branch's checkout (`.github/workflows/ci.yml:59-73`). Owner: maintainers (F4).
 5. **Version skew failing open.** An old integration running a new engine, or the reverse, could skip a rule or read
-   a payload differently. Mitigation: minor and major differences block, and an F3-or-later integration with no
-   readable version counts as minor; everything bound before F3 (a launcher whose bytes match a released pre-F2
-   template hash, projections recorded with an older version) only warns, naming `sdlc repair`, until 1.0, and a
-   versionless launcher that matches no listed hash blocks.
+   a payload differently. Mitigation: minor and major differences block, and an integration with no
+   readable version counts as minor; what a 0.7 release wrote (a launcher whose bytes match a released template's
+   hash, projections recorded before 0.8) only warns, naming the fix, until 1.0, and a versionless launcher that
+   matches no listed hash blocks.
    A patch difference only warns, so patch releases must keep the integration-engine contract unchanged (the release
    rule under Consequences). Owner: the human; maintainers enforce the release rule (F3).
 6. **The mismatch block as a denial of service.** With the Claude hooks bound at user level and the engine upgraded
@@ -495,7 +489,7 @@ migration step, and the old behavior may go only at 1.0 (F6).
 |---|---|---|---|---|---|
 | The Claude Code marketplace plugin | keeps working | install the package; `/plugin disable`; in your own terminal `sdlc bind claude --user` (refused while the plugin is enabled, so the guards never run twice); `sdlc doctor` shows the user-level hooks; `/plugin uninstall`; then `sdlc bind claude` per repo. Between the disable and the bind no always-on guard runs: close the session after `/plugin disable` | `sdlc doctor`, the session card, the release notes | F5 | at 1.0 (F6) |
 | PyPI 0.7.x | keeps working; old commands unchanged | `sdlc upgrade` writes the pin file and refreshes the projections | `sdlc doctor`, the release notes | F4 | the old behavior, at 1.0 (F6) |
-| Repos bound for Codex or OpenCode | keep working; an old launcher keeps running | `sdlc repair` (or `sdlc upgrade`) rewrites the launcher (machine-local, git-ignored, so once per clone) with the recorded interpreter, engine directory and version; then Codex's `/hooks` review, OpenCode's log check, as today. A pre-F2 launcher the human edited is the exception: it blocks once F3 ships, until the edit is restored or removed and `sdlc repair` runs | `sdlc doctor`, a warning from the old launcher's calls, the release notes | F2, F3 | old launchers without a recorded engine, at 1.0 (F6) |
+| Repos bound for Codex or OpenCode | keep working; an old launcher keeps running | `sdlc repair` (or `sdlc upgrade`) rewrites the launcher (machine-local, git-ignored, so once per clone) with the recorded interpreter, engine directory and version; then Codex's `/hooks` review, OpenCode's log check, as today. A pre-F2 launcher the human edited is the exception: it blocks since F3, until the edit is restored or removed and `sdlc repair` runs | `sdlc doctor`, a warning from the old launcher's calls, the release notes | F2, F3 | old launchers without a recorded engine, at 1.0 (F6) |
 | The CI audit's `ZOUJ_SDLC_REF` | keeps working when no pin file exists | `sdlc upgrade` writes `.aiops/config/engine-pin`; the human commits the scaffold's new workflow in a reviewed pull request | the job log, `sdlc doctor`, the release notes | F4 | at 1.0 (F6) |
 | The `python3`-on-`PATH` fallback | keeps working on a machine with no `/usr/bin/python3` | `sdlc bind` or `sdlc repair` records an interpreter in the machine-local, git-ignored launcher | a warning naming the step, from the hooks and `sdlc doctor`; the release notes | F2 | at 1.0 (F6) |
 
@@ -554,9 +548,9 @@ In order. None is a Draft intent yet; each gets its own intent, spec and plan.
   `PATH`-fallback deprecation. Open questions: how re-pointing a launcher stays human-only under Codex (no marker),
   and when the engines record is written and pruned. Specced at `medium` risk or higher.
 - **F3 Version compatibility check** (gap 4): Contract 2, the recorded integration versions, the shipped list of
-  pre-F2 launcher hashes and the warning for everything whose version predates F3, `G-VER-01` registered,
+  released 0.7 launcher hashes and the warning for what those releases wrote, `G-VER-01` registered,
   `sdlc doctor` listing every engine, and `sdlc doctor` and `sdlc approve` warning when the running engine isn't a
-  recorded one. Open question: where a minor mismatch of an F3-or-later projection fails closed.
+  recorded one. Done in 0059 for Codex and OpenCode.
 - **F4 The CI audit from the pinned package** (gap 7): Contract 3, the release's hash list, the scaffold workflows on
   GitHub and GitLab, `sdlc_engine/__main__.py` or the console script, `init` and `upgrade` writing the pin, the
   `ZOUJ_SDLC_REF` deprecation. Open question: the hosts and endpoints the hash check reads. Specced at `medium` risk

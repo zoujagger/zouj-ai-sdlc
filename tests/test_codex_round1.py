@@ -14,7 +14,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
-from helpers import ROOT, RepoCase
+from helpers import ROOT, VERSION_ARGS, RepoCase
 
 from test_codex_adapter import CODEX, LIB, payload
 from test_codex_patch import INTENT_FILE, Case, add, delete, patch, update
@@ -124,7 +124,7 @@ class Deadline(Case):
                 for p in patches:
                     p.start()
                 try:
-                    rc = codex.main(["pre-tool-use"])
+                    rc = codex.main(["pre-tool-use", *VERSION_ARGS])
                 finally:
                     for p in patches:
                         p.stop()
@@ -223,7 +223,7 @@ class EngineFiles(RepoCase):
         self.to_execution()
 
     def codex(self, lib, data):
-        r = subprocess.run([sys.executable, "-I", "-c", CODEX, str(lib), "pre-tool-use"],
+        r = subprocess.run([sys.executable, "-I", "-c", CODEX, str(lib), "pre-tool-use", *VERSION_ARGS],
                            input=json.dumps({"hook_event_name": "PreToolUse", "cwd": str(self.root), **data}),
                            capture_output=True, text=True, cwd=self.root, env=self.env, timeout=60)
         return r.returncode, r.stderr

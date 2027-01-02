@@ -10,7 +10,8 @@ from helpers import ROOT, SDLC
 from sdlc_engine import rules
 
 ID_RE = re.compile(r"^G-[A-Z]+-\d\d$")
-AREAS = {"BASH", "ENV", "SEC", "FILE", "TOOL", "GATE", "LOCK", "ART", "MERGE", "DEPLOY", "TEST", "STOP", "SCAF", "FAIL"}
+AREAS = {"BASH", "ENV", "SEC", "FILE", "TOOL", "GATE", "LOCK", "ART", "MERGE", "DEPLOY", "TEST", "STOP", "SCAF", "FAIL",
+         "VER"}  # fmt: skip
 
 
 def why(*args):
@@ -80,6 +81,13 @@ class Why(unittest.TestCase):
         r = why("G-ENV-03")
         self.assertEqual(r.returncode, 0, r.stderr)
         for needle in ("G-ENV-03", "class: heuristic", "protects:", "why:", "instead:", "allowable class"):
+            self.assertIn(needle, r.stdout)
+
+    def test_version_rule(self):
+        """0059 (AC-4): `sdlc why G-VER-01` explains both sides' fix, and nothing can allow it."""
+        r = why("G-VER-01")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        for needle in ("class: safety", "no allowance", "sdlc repair", "sdlc upgrade", "/hooks", "0.7"):
             self.assertIn(needle, r.stdout)
 
     def test_gate_rule_says_no_allowance(self):

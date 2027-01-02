@@ -1,6 +1,7 @@
 """The warning of a hook that ran the first `python3` on PATH because /usr/bin/python3 can't be run (0053 contract 13):
 the plugin's hooks, and a Codex or OpenCode launcher written before 0.8. Deprecated, gone at 1.0. Imported only on that
-branch (engine_roots.fallback_warning). It never changes a decision or an exit status.
+branch (engine_roots.fallback_warning), and for its marker by a version warning (compat.once, 0059). It never
+changes a decision or an exit status.
 """
 
 import hashlib
@@ -24,14 +25,18 @@ FIX_PLUGIN = (
 )
 
 
+def marker(route, root, session_id):
+    key = f"{route}\0{root}\0{session_id}".encode("utf-8", "surrogateescape")
+    return os.path.join(MARKER_DIR, f"zouj-ai-sdlc-warned.{os.geteuid()}.{hashlib.sha256(key).hexdigest()[:32]}")
+
+
 def warn_once(route, root, session_id):
     """Whether the caller shows the warning: once per route, project and session, kept as an empty directory in /tmp.
     `mkdir` follows no link and truncates nothing, and its name holds no id or path. A name that is taken by anything
     but this user's own directory is left as it is, and the warning shows; so it does without a usable session id."""
     if not isinstance(session_id, str) or not re.fullmatch(SESSION, session_id):
         return True
-    key = f"{route}\0{root}\0{session_id}".encode("utf-8", "surrogateescape")
-    path = os.path.join(MARKER_DIR, f"zouj-ai-sdlc-warned.{os.geteuid()}.{hashlib.sha256(key).hexdigest()[:32]}")
+    path = marker(route, root, session_id)
     try:
         os.mkdir(path, 0o700)
         return True

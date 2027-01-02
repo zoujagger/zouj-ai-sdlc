@@ -15,7 +15,7 @@ if [ "$#" -ne 5 ] || [ "$2" != --engine ] || [ "$3" != "$engine_py" ] || [ "$4" 
 elif [ ! -x "$engine_py" ] || [ ! -d "$engine_lib/sdlc_engine" ]; then
   why=missing
 else
-  "$engine_py" -I -c 'import sys; sys.path.insert(0, sys.argv[1]); from sdlc_engine.adapters.opencode import main
+  "$engine_py" -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import sdlc_engine._version; from sdlc_engine.adapters.opencode import main
 sys.exit(main(sys.argv[2:]))' "$engine_lib" "$event" --launcher-version "$engine_version"
   rc=$?
   case $rc in 0 | 2) exit "$rc" ;; esac

@@ -12,7 +12,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from helpers import ROOT, PlacedEngine, RepoCase, engine_placed, render_launcher
+from helpers import ROOT, VERSION_ARGS, PlacedEngine, RepoCase, engine_placed, render_launcher
 
 from sdlc_engine import engine_record, engine_roots, lifecycle, projections
 
@@ -116,6 +116,15 @@ class Bind(Case):
             before = self.snapshot()
             self.assertNotIn("Engines record", self.ok("bind", "codex"))
             self.assertEqual(self.snapshot(), before)
+
+    def test_launcher_names_the_constant(self):
+        """0059 S1 (R-1): the launcher's version is the one its engine compares it with, even in a build whose metadata
+        says another. Otherwise every call would be blocked, and no repair could fix it."""
+        from sdlc_engine import _version, cli
+
+        with mock.patch.object(cli, "plugin_version", lambda: "9.9.9"):
+            self.ok("bind", "codex")
+        self.assertIn(f"engine_version='{_version.VERSION}'\n", (self.root / ".codex/sdlc-hook.sh").read_text())
 
     def test_a_full_record_writes_nothing(self):
         """Review round 5: refused before the files, with the way out."""
@@ -475,12 +484,12 @@ class Repair(LifecycleCase):
     def test_unreadable_record(self):
         self.unreadable()
         lib = str(ROOT / "lib")
-        launcher = render_launcher("codex", self.temp_home / "sdlc-hook.sh", sys.executable, lib, "0.8.0")
+        launcher = render_launcher("codex", self.temp_home / "sdlc-hook.sh", sys.executable, lib, VERSION_ARGS[1])
         call = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "ls"},
                            "cwd": str(self.root), "session_id": "s"})  # fmt: skip
 
         def guard():
-            return subprocess.run(["sh", str(launcher), "pre-tool-use", "--engine", sys.executable, lib, "0.8.0"],
+            return subprocess.run(["sh", str(launcher), "pre-tool-use", "--engine", sys.executable, lib, VERSION_ARGS[1]],
                                   input=call, cwd=self.root, env=self.env, capture_output=True, text=True)  # fmt: skip
 
         r = guard()

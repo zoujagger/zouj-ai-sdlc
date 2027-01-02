@@ -25,6 +25,7 @@ case "$STUB_MODE" in
   0) exit 0 ;;
   2) echo "BLOCKED [G-TEST-01] by test: refused." >&2; echo "Procedure: none." >&2; exit 2 ;;
   2silent) exit 2 ;;
+  warn) echo "$STUB_WARNING" >&2; exit 0 ;;
   1) exit 1 ;;
   sleep) sleep 30 ;;
   kill) kill -9 $$ ;;
@@ -84,6 +85,14 @@ class Plugin(unittest.TestCase):
         out = self.run_plugin("tool", "2silent")
         self.assertEqual(out["outcome"], "thrown")
         self.assertIn("BLOCKED [G-FAIL-04]", out["message"])
+
+    def test_logs_a_version_warning(self):
+        """0059 S5: the warning an allowed call prints reaches OpenCode's log, whole and on its own."""
+        from sdlc_engine import compat
+
+        line = compat.warning(compat.launcher("opencode", "0.0.1", start=str(self.tmp))).strip()
+        out = self.run_plugin("tool", "warn", STUB_WARNING=line)
+        self.assertEqual((out["outcome"], out["warnings"]), ("allowed", [line]))
 
     def test_every_failure_throws(self):
         cases = {"1": "status 1", "kill": "SIGKILL", "sleep": "no answer within 0.5 s"}

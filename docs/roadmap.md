@@ -137,11 +137,11 @@ removed at 1.0. These follow-ups implement it, in order, each with its own inten
      and `unbind` prunes it, and `sdlc repair` rebuilds an unreadable one; the `python3`-on-`PATH` fallback warns.
      Under Codex, an engine outside the toolchain directories needs the human's typed `record`, and any re-point asks
      for a `/hooks` review. Gap 1.
-3. **F3 Version compatibility check.** Contract 2: the recorded integration versions, `G-VER-01` registered in
-   `defaults/rules`, one rule for everything whose version predates F3 (versionless launchers matched by a shipped
-   list of released pre-F2 template hashes, F2's launchers, and projections) warned rather than blocked until 1.0,
-   `sdlc doctor` listing every engine it finds, `sdlc doctor` and `sdlc approve` warning when the running engine
-   isn't a recorded one. Open question: where a minor mismatch of a newer projection fails closed. Gap 4.
+3. **F3 Version compatibility check: done in 0059.** Contract 2 for Codex and OpenCode: a launcher from another minor
+   version blocks every guarded call (`G-VER-01`), one that a 0.7 release wrote only warns until 1.0, and repository files
+   from another minor version refuse the typed approval, which answers the contract's open question. `sdlc upgrade`
+   relabels unchanged files and refuses to go backwards; `sdlc doctor` lists every engine it finds, and it and `sdlc approve`
+   warn when the running engine isn't a recorded one. Claude Code's launcher gets the check with F5. Gap 4.
 4. **F4 The CI audit from the pinned package.** Contract 3: `.aiops/config/engine-pin` read from the base branch, the
    release workflow's published hash list, the scaffold workflows on GitHub and GitLab, `sdlc_engine/__main__.py` or
    the console script, `init` and `upgrade` writing the pin, the `ZOUJ_SDLC_REF` deprecation. Open question: the hosts

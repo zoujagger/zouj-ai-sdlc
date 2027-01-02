@@ -53,6 +53,26 @@ def load(root):
     return merge_local(root, migrate(st)) if isinstance(st, dict) and isinstance(st.get("files"), dict) else None
 
 
+def state_problem(root):
+    """Why an install-state that exists can't be read, else "": load() says None for that and for a missing one."""
+    import stat
+
+    f = root / STATE
+    try:
+        if not stat.S_ISREG(os.lstat(f).st_mode):
+            return "it isn't a regular file"
+        st = json.loads(f.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return ""
+    except OSError as e:
+        return e.strerror or type(e).__name__
+    except (ValueError, RecursionError):
+        return "it isn't JSON"
+    if not isinstance(st, dict) or not isinstance(st.get("files"), dict):
+        return "it holds no `files` object"
+    return "" if isinstance(st.get("projections", {}), dict) else "its `projections` isn't an object"
+
+
 # ---------------------------------------------------------------- the machine-local ledger (0053 contract 15, ADR 0012)
 
 LOCAL_LEDGER = ".aiops/state/local-projections.json"  # ignored by git and protected with .aiops/state/
@@ -250,10 +270,30 @@ def _names_engine(text, py, lib, version):
         return all(json.dumps(v) in text for v in values)
 
 
+def _launcher_engine(text):
+    """(interpreter, engine directory, version) a launcher's text records, each "" when it holds none."""
+    found = LAUNCHER_LINE_RE.findall(text)
+    values = tuple(next((m[i] for m in found if m[i]), "") for i in (1, 2, 3))
+    return values if any(m[0].startswith("#") for m in found) and all(values) else ("", "", "")
+
+
+def bound_engines(root):
+    """[(harness, engine directory, version)] of the launchers in this repository that record an engine and can be read."""
+    from . import compat
+
+    out = []
+    for harness, (launcher, _other) in LOCAL_FILES.items():
+        data = None if cli.symlink_on_path(root, launcher) else compat._small_file(root / launcher)
+        _py, lib, version = _launcher_engine((data or b"").decode("utf-8", "replace"))
+        if lib:
+            out.append((harness, lib, version))
+    return out
+
+
 def _launcher_row(root, harness, ledger):
     """One harness's (ok, message): a tick only when both its files are as the engine wrote them, name the same engine,
     and that engine is there (0053 review C-6), as anything else runs no guard or blocks every call."""
-    from . import engine_record, projections
+    from . import compat, engine_record, projections
 
     launcher, other = LOCAL_FILES[harness]
     names = {launcher: f"{harness} launcher {launcher}: ", other: f"{harness} hooks {other}: "}
@@ -266,10 +306,11 @@ def _launcher_row(root, harness, ledger):
         if states != {"current"}:
             return False, name + "changed since the engine wrote it: run sdlc repair to see the difference"
     text = {p: (root / p).read_text(encoding="utf-8", errors="replace") for p in names}
-    found = LAUNCHER_LINE_RE.findall(text[launcher])
-    py, lib, version = (next((m[i] for m in found if m[i]), "") for i in (1, 2, 3))
-    if not (any(m[0].startswith("#") for m in found) and py and lib and version):
-        return None, names[launcher] + "written before 0.8: run sdlc repair"
+    py, lib, version = _launcher_engine(text[launcher])
+    if not lib:
+        return None, names[launcher] + (
+            f"written by a 0.7 release, which works until 1.0, and the engine is {compat._version.VERSION}: run sdlc "
+            "repair")
     if not _names_engine(text[other], py, lib, version):
         return False, names[other] + "names another engine than the launcher: run sdlc repair"
     home = os.environ.get("HOME", "")
@@ -277,7 +318,8 @@ def _launcher_row(root, harness, ledger):
     if not os.access(py, os.X_OK) or not os.path.isdir(os.path.join(lib, "sdlc_engine")):
         return False, (f"{names[launcher]}the engine it records is gone ({engine}): run sdlc repair from the engine "
                        "this repository should run")  # fmt: skip
-    return True, f"{names[launcher]}records {engine}"
+    ok, msg = compat.moved(names[launcher], lib, version)  # an engine upgraded in place (0059 R-12)
+    return (ok, msg) if msg else (True, f"{names[launcher]}records {engine}")
 
 
 def launcher_rows(root):
@@ -292,7 +334,10 @@ def launcher_rows(root):
     for entry in ledger.values():
         if isinstance(entry, dict) and isinstance(entry.get("owners"), dict):
             owners.update(entry["owners"])
-    return [(*_launcher_row(root, harness, ledger), "") for harness in LOCAL_FILES if harness in owners]
+    from . import compat
+
+    rows = [(*_launcher_row(root, harness, ledger), "") for harness in LOCAL_FILES if harness in owners]
+    return rows + [(None, line, "") for line in compat.bound_lines(root, skip=owners)]  # one no ledger names (0059)
 
 
 def migration_note(files):
@@ -1375,6 +1420,20 @@ def plan_upgrade(root, st, ref, agent):
     return actions, human, advice
 
 
+def newer_files(st, version):
+    """The newest version among this repository's recorded files when it is newer than `version`, else None (0059 R-9).
+    `bind` by a newer engine records its files' versions and leaves `plugin_version`. The machine-local files don't
+    count: binding an older engine is allowed."""
+    from . import compat
+
+    found = [(st or {}).get("plugin_version")]
+    for path, entry in ((st or {}).get("projections") or {}).items():
+        owners = entry.get("owners") if isinstance(entry, dict) and path not in LOCAL_PATHS else None
+        found += [o.get("version") for o in owners.values() if isinstance(o, dict)] if isinstance(owners, dict) else []
+    newest = max((v for v in found if compat.numbers(v)), key=compat.numbers, default=None)
+    return newest if newest and compat.numbers(newest) > (compat.numbers(version) or ()) else None
+
+
 def cmd_upgrade(root, args):
     """Bring the repo's scaffold to the running plugin: replace stale files (diff shown), create missing and new ones,
     keep modified files except for the CI ref, pin every ref to a full sha, list migrations. No network."""
@@ -1397,6 +1456,11 @@ def cmd_upgrade(root, args):
     except LedgerVersionError as exc:
         out(str(exc), sys.stderr)
         return 1
+    newer = newer_files(st, version)
+    if newer:
+        out(f"upgrade refused: this repository's files are {newer} and this engine is {version}, so it would put older "
+            f"files back. Upgrade the engine to {newer} first. Nothing was written.", sys.stderr)  # fmt: skip
+        return 1
     if st is None:
         st, adopted = adopt(root), True
     if refuse_local(st, "upgrade"):
@@ -1411,6 +1475,8 @@ def cmd_upgrade(root, args):
     engine = _engine_files(root, st, "upgrade", opts, agent, proj, proj_human)
     if engine is None:
         return 1
+    relabel = [(path, harness) for path, harness in projections.old_labels(
+        root, st["projections"], _desired_projections(root, st["projections"]), version) if path not in LOCAL_PATHS]  # fmt: skip
     replaced = {a.spec.path for a in engine.forced}
     proj_kept = [(path, harness) for path, harness in proj_kept if path not in replaced]
     note_unplaced(unplaced)
@@ -1420,7 +1486,7 @@ def cmd_upgrade(root, args):
     if warning:
         out(f"! {warning}")
     if (
-        not (actions or human or adopted or finished or proj or regions or engine.work)
+        not (actions or human or adopted or finished or proj or regions or relabel or engine.work)
         and st.get("plugin_version") == version
         and st.get("ref") == ref
     ):
@@ -1456,6 +1522,8 @@ def cmd_upgrade(root, args):
         out(f"  = kept {path} ({harness}): modified since the engine wrote it, never overwritten")
     if regions:
         out(f"  + record the v1 guidance regions found without a record in {STATE}")
+    if relabel:
+        out(f"  ~ record {len(relabel)} unchanged projection(s) as {version} in {STATE}; the files stay as they are")
     for rel, status in classify(root, st).items():
         if status == "declined":
             out(f"  ! {rel} is declined (removed before adoption); upgrade never re-creates it")
@@ -1486,6 +1554,8 @@ def cmd_upgrade(root, args):
                 write_scaffold(root, st, rel, data)
             written.append(rel)
         st["plugin_version"] = version
+        for path, harness in relabel:
+            st["projections"][path]["owners"][harness]["version"] = version
         if not human:
             st["ref"] = ref
         st["migrations"] = sorted(done | set(finished))

@@ -143,16 +143,19 @@ def card(root, st):
 
 
 def terminal_lines(root, st=None):
-    """Show terminal setup choices until a profile is selected."""
-    from . import lifecycle, setup
+    """Show terminal setup choices until a profile is selected, and a repository from another version (0059 R-7)."""
+    from . import compat, lifecycle, setup
 
+    versions = compat.card_line(root)
+    versions = [versions] if versions else []
     if setup.no_profile_yet(root, history=False)[0]:  # files only: no history walk on every status (0007 r6)
         return [
             f"- Your terminal: {lifecycle.human_command()}",
             "- No profile chosen yet. In your terminal, run sdlc setup --profile solo or sdlc setup --profile team. "
             "First-profile setup refuses if a gate was ever opened here.",
+            *versions,
         ]
-    return []
+    return versions
 
 
 def cmd_where(root, args):
@@ -394,7 +397,25 @@ def cmd_approve(root, args):
         return 1
     ok, msg = approvals.approve(root, _resolve(root, args[0]), args[1], via="cli")
     out(msg, sys.stdout if ok else sys.stderr)
+    _say_versions(root)
     return 0 if ok else 1
+
+
+def _say_versions(root):
+    """Every version mismatch and an unrecorded engine, on stderr: this is the human's terminal, so nothing is refused
+    for them, and nothing here changes the result (0059 R-11, R-12)."""
+    from . import compat
+
+    versions = compat.repository(root)
+    if versions.level != "ok":
+        out(compat.warning(versions, calls=False).rstrip("\n"), sys.stderr)
+    try:
+        missing = compat.unrecorded(os.environ.get("HOME", ""))
+        lines = compat.bound_lines(root) + ([f"{missing[0]}. Fix: {missing[1]}."] if missing else [])
+    except Exception as e:  # noqa: BLE001 - the gate's result is already decided
+        lines = [f"the engines' versions can't be compared ({type(e).__name__}: {e})"]
+    for line in lines:
+        out(f"zouj-ai-sdlc: warning: {line}", sys.stderr)
 
 
 def cmd_close(root, args):
@@ -944,6 +965,13 @@ def cmd_doctor(root, args):
 
         said, _, fix = fallback.text("claude-plugin").partition("warning: ")[2].partition(" Fix: ")
         out(f"  ! {said}\n      fix: {fix}")
+    from . import compat
+
+    for ok, msg, fix in compat.engines(root, os.environ.get("HOME", "")):  # 0059 R-12
+        if ok is None:
+            out(f"  ! {msg}" + (f"\n      fix: {fix}" if fix else ""))
+        else:
+            row(ok, msg, fix)
     row(initialized(root), f"{root} initialized (.aiops/)", "sdlc init")
     if initialized(root) and (root / "Makefile").exists():
         mk = (root / "Makefile").read_text()
@@ -994,6 +1022,12 @@ def cmd_doctor(root, args):
             "remove them (`git config --local --unset <key>`): approvals refuse keys that can run code or change "
             "how git behaves",
         )
+    if initialized(root) and os.path.lexists(root / ".aiops" / "install-state.json"):  # 0059 R-7
+        versions = compat.repository(root)
+        if versions.level == "ok":
+            out(f"  ✓ this repository's recorded files match the engine ({plugin_version()})")
+        else:
+            out(f"  ! {versions.reason}\n      fix: {versions.you}" + (f": {versions.command}" if versions.command else ""))
     if initialized(root):  # which engine this machine's launchers run (0053 contracts 13, 15)
         from . import lifecycle
 

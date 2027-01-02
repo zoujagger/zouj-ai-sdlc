@@ -261,7 +261,8 @@ class Docs0052(unittest.TestCase):
     # sha256 of ADR 0010's `## Decision` section before 0052 S12 (this branch at 2770afa): the ADR is `Proposed`, and
     # S12 adds one note to its header only, so the decision itself is pinned by bytes, never compared with main.
     # 0053 S21 updates the pin: Contract 1's *Run* names G-FAIL-07, and the bound launchers are machine-local, git-ignored.
-    DECISION_SHA256 = "4dd89970d1e47eb9ff85cfee2f28e65c0e2b26c8dbebe3d4bcf78dec1d12e086"
+    # 0059 S9 updates it: Contract 2 as F3 built it, and the sentences that repeat it.
+    DECISION_SHA256 = "63a9e369bb6a2bc8272326f950419d298dbc841ac03bad305925906cf6ac8364"
 
     @staticmethod
     def arch():
@@ -742,6 +743,57 @@ class Docs0058(unittest.TestCase):
         for rel, target in (("README.md", "](docs/known-gaps.md)"), ("docs/enforcement.md", "](known-gaps.md)")):
             with self.subTest(page=rel):
                 self.assertIn(target, (ROOT / rel).read_text())
+
+
+class Docs0059(unittest.TestCase):
+    """0059 S9 (AC-4, R-13): what a version mismatch does, how to fix it, and what the check can't see."""
+
+    holds, row, entry, text = Docs0054.holds, Docs0054.row, Docs0055.entry, Docs0056.text
+
+    def test_left_open(self):
+        self.holds(self.row("Left open by 0059 |"), "0.7", "same version", "script", "live")
+        self.holds(
+            self.entry("0059"), "0.7.x launcher with a 0.7.x engine", "the same version number", "A script the agent writes",
+            "an installed 0.7.x engine", "`sdlc upgrade`", "No live Codex or OpenCode session", "before the release",
+            "no switch", "`sdlc unbind`", "`0.8.0rc1`", "Claude Code's plugin",
+        )  # fmt: skip
+        self.holds(self.entry("0053"), "Closed by 0059: an upgrade in the same directory")
+        self.assertLess((ROOT / "docs" / "architecture.md").stat().st_size, 150_000)
+
+    def test_contract_2(self):
+        adr = (ROOT / "docs/adr/0010-unified-distribution-model.md").read_text()
+        contract = " ".join(adr.split("### Contract 2: version compatibility", 1)[1].split("\n### ", 1)[0].split())
+        self.holds(contract, "0059", "`sdlc repair` for a launcher", "`sdlc upgrade` for the repository's files",
+                   "refuses the typed approval", "an ordinary mismatch", "`G-VER-01`")  # fmt: skip
+        for stale in ("provisional", "Open question for F3", "warns the same way"):
+            self.assertNotIn(stale, contract)
+        self.assertIn("\n- Status: Proposed\n", adr)
+
+    def test_pages(self):
+        install = self.text("docs/install.md")
+        self.holds(install, "`G-VER-01`", "0.7 release", "until 1.0", "then `sdlc repair`", "`sdlc upgrade`")
+        arch = self.text("docs/architecture.md")
+        self.holds(arch, "| `compat.py` |", "`_version.py`", "done in 0059")
+        self.holds(self.row("The launcher and the engine come from different versions"), "`G-VER-01`", "Left open by 0059")
+        self.holds(self.text("docs/roadmap.md"), "**F3 Version compatibility check: done in 0059.**")
+        self.holds(self.text("TROUBLESHOOTING.md"), "| `G-VER-01` |", "`sdlc repair`", "`sdlc upgrade`")
+
+    def test_no_page_promises_a_warning_for_an_unreleased_launcher(self):
+        for name in ("docs/install.md", "docs/architecture.md", "docs/roadmap.md", "docs/known-gaps.md",
+                     "docs/adr/0010-unified-distribution-model.md"):  # fmt: skip
+            text = self.text(name)
+            with self.subTest(name):
+                for stale in ("one bound by F2, and", "F2's launchers, and projections) warned", "once F3 ships",
+                              "which F3 will check", "the version check is F3 |", "F3 compares versions",
+                              "ships until F3", "everything bound before F3", "whose version predates F3"):  # fmt: skip
+                    self.assertNotIn(stale, text)
+
+    def test_changelog(self):
+        raw = (ROOT / "CHANGELOG.md").read_text()
+        parts = raw.split("\n- **0059", 1)
+        self.assertEqual(len(parts), 2)
+        self.holds(" ".join(parts[1].split("\n- **", 1)[0].split()), "`G-VER-01`", "run `sdlc repair` in each bound repo",
+                   "until 1.0", "`sdlc upgrade`", "`sdlc doctor`", "Left open by 0059", "unreleased")  # fmt: skip
 
 
 if __name__ == "__main__":

@@ -20,7 +20,7 @@ from unittest import mock
 
 import test_fallback_warning  # the modules, not their classes: unittest would run those tests twice
 import test_human_only_0055 as t0055
-from helpers import INTENT, ROOT, RepoCase, git
+from helpers import INTENT, ROOT, RepoCase, git, put_old_launcher
 
 from sdlc_engine import cli
 from sdlc_engine.guards import human_only
@@ -388,8 +388,9 @@ class Aliases(RepoCase):
 
     def test_released_codex_launcher_still_approves(self):
         """0.7.4's Codex launcher (a pinned fixture) hands the human's phrase to its adapter, not to an alias."""
-        launcher = ROOT / "tests" / "fixtures" / "launchers" / "codex-hook-0.7.4.sh"
-        payload = json.dumps({**self.payload, "session_id": "s"})
+        put_old_launcher(self.root, "codex")
+        launcher = self.root / ".codex" / "sdlc-hook.sh"
+        payload = json.dumps({**self.payload, "session_id": "no marker"})
         env = {**self.env, "ZOUJ_SDLC_LIB": str(ROOT / "lib")}
         r = subprocess.run(["sh", str(launcher), "user-prompt-submit"], input=payload, cwd=self.root, env=env,
                            capture_output=True, text=True, timeout=60)  # fmt: skip

@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from helpers import INTENT, PLAN, ROOT, SDLC, SPEC, HomeIsolation, RepoCase, git
+from helpers import INTENT, PLAN, ROOT, SDLC, SPEC, VERSION_ARGS, HomeIsolation, RepoCase, git
 
 from sdlc_engine import engine_roots
 from sdlc_engine.core import errors, model, port
@@ -295,11 +295,11 @@ class InProject(RepoCase):
             "claude files": ("claude_code", ["files"], claude("Write", file_path="src/new.py", content="x\n")),
             "claude read": ("claude_code", ["read"], claude("Read", file_path="README.md")),
             "claude bash": ("claude_code", ["bash"], claude("Bash", command="ls")),
-            "codex shell": ("codex", ["pre-tool-use"], claude("shell", command="ls")),
-            "codex apply_patch": ("codex", ["pre-tool-use"], claude("apply_patch", command=patch)),
-            "opencode shell": ("opencode", ["tool"], oc("shell", command="ls")),
-            "opencode write": ("opencode", ["tool"], oc("write", path="src/new.py", content="x\n")),
-            "opencode read": ("opencode", ["tool"], oc("read", path="README.md")),
+            "codex shell": ("codex", ["pre-tool-use", *VERSION_ARGS], claude("shell", command="ls")),
+            "codex apply_patch": ("codex", ["pre-tool-use", *VERSION_ARGS], claude("apply_patch", command=patch)),
+            "opencode shell": ("opencode", ["tool", *VERSION_ARGS], oc("shell", command="ls")),
+            "opencode write": ("opencode", ["tool", *VERSION_ARGS], oc("write", path="src/new.py", content="x\n")),
+            "opencode read": ("opencode", ["tool", *VERSION_ARGS], oc("read", path="README.md")),
         }
 
     def assertNothingDone(self):
@@ -331,9 +331,9 @@ class Adapters(InProject):
         return {
             "claude stop-verify": ("claude_code", ["stop-verify"], {"cwd": cwd}),
             "claude post-edit-format": ("claude_code", ["post-edit-format"], edited),
-            "codex user-prompt-submit": ("codex", ["user-prompt-submit"], prompt),
-            "codex stop": ("codex", ["stop"], {"cwd": cwd}),
-            "opencode idle": ("opencode", ["idle"], {"v": 1, "event": "idle", "sessionID": "ses_1", "cwd": cwd}),
+            "codex user-prompt-submit": ("codex", ["user-prompt-submit", *VERSION_ARGS], prompt),
+            "codex stop": ("codex", ["stop", *VERSION_ARGS], {"cwd": cwd}),
+            "opencode idle": ("opencode", ["idle", *VERSION_ARGS], {"v": 1, "event": "idle", "sessionID": "ses_1", "cwd": cwd}),
         }
 
     def test_other_hooks_warn(self):
@@ -348,9 +348,9 @@ class Adapters(InProject):
                 self.assertNothingDone()
 
     def test_second_stop_stays_first(self):
-        for module, event in (("claude_code", "stop-verify"), ("codex", "stop")):
+        for module, argv in (("claude_code", ["stop-verify"]), ("codex", ["stop", *VERSION_ARGS])):
             with self.subTest(module):
-                got = self.run_hook(module, [event], {"cwd": str(self.proj), "stop_hook_active": True})
+                got = self.run_hook(module, argv,{"cwd": str(self.proj), "stop_hook_active": True})
                 self.assertEqual(got, (0, "", ""))
 
     def test_engine_outside_as_before(self):

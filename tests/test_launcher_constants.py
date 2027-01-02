@@ -14,7 +14,7 @@ import time
 import unittest
 from pathlib import Path
 
-from helpers import ROOT, HomeIsolation, render_binding, render_launcher
+from helpers import ROOT, VERSION_ARGS, HomeIsolation, put_old_launcher, render_binding, render_launcher
 
 NODE = shutil.which("node")
 FIXTURES = ROOT / "tests" / "fixtures" / "launchers"
@@ -45,10 +45,12 @@ if __name__ == "__main__":
 """
 
 
-def fake_engine(lib, who="recorded"):
+def fake_engine(lib, who="recorded", checks=True):
     pkg = Path(lib) / "sdlc_engine" / "adapters"
     pkg.mkdir(parents=True)
     (pkg.parent / "__init__.py").write_text("")
+    if checks:  # 0059: an engine that compares versions has this module; an older one doesn't
+        (pkg.parent / "_version.py").write_text(f'VERSION = "{VERSION}"\n')
     (pkg / "__init__.py").write_text("")
     for name in ("codex", "opencode"):
         (pkg / f"{name}.py").write_text(FAKE % who)
@@ -134,6 +136,24 @@ class Launchers(Case):
                         r = self.run_it(harness, event, args=args)
                         self.assertEqual((r.returncode, r.stdout), (0, ""))
                         self.assertRegex(r.stderr, r"\Azouj-ai-sdlc: the recorded engine [^\n]*\(mismatch\)[^\n]*\n\Z")
+            self.assertEqual(self.ran(), [])
+
+    def test_older_engine(self):
+        """0059 S4 (R-5): an engine from before the version check can't judge a launcher that relies on it, even the one
+        recorded here, moved back in place by a downgrade. Nothing of its adapter runs."""
+        lib = fake_engine(self.home / "old" / "lib", "older", checks=False)
+        for harness in self.each():
+            launcher = self.launcher(harness, lib=lib)
+            args = ("--engine", self.py, lib, VERSION)
+            r = self.run_it(harness, args=args, launcher=launcher)
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertIn("No module named 'sdlc_engine._version'", r.stderr)
+            self.assertIn("BLOCKED [G-FAIL-04] by sdlc-hook: the recorded zouj-ai-sdlc engine (", r.stderr)
+            self.assertIn("run sdlc repair in their own terminal", r.stderr)
+            for event in OTHERS[harness]:
+                r = self.run_it(harness, event, args=args, launcher=launcher)
+                self.assertEqual((r.returncode, r.stdout), (0, ""))
+                self.assertIn(f"so its {event} hook was skipped. Run sdlc repair in your own terminal.", r.stderr)
             self.assertEqual(self.ran(), [])
 
     def test_missing_engine(self):
@@ -397,22 +417,24 @@ class CodexHooks(Case):
 
 
 class AdapterArgs(Case):
-    """S13 (contract 3): `[event]` (a pre-F2 launcher) or `[event, "--launcher-version", v]`, and nothing else."""
+    """S13 (contract 3): `[event]` (a pre-F2 launcher) or `[event, "--launcher-version", v]`, and nothing else. Since 0059
+    the version decides: one that can't be read, or another minor one, is G-VER-01."""
 
-    BAD = (("--launcher-version",), ("--launcher-version", "1.0"), ("--x", "1"), ("--launcher-version", "0.7.4", "y"),
-           ("--launcher-version", "0.7.4\n"), ("",))  # fmt: skip
+    BAD = (("--x", "1"), ("--launcher-version", "0.7.4", "y"), ("",))
+    UNREADABLE = (("--launcher-version",), ("--launcher-version", "1.0"), ("--launcher-version", "0.7.4\n"))
 
     def setUp(self):
         super().setUp()
         self.repo = self.tmp / "repo"
         subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
+        put_old_launcher(self.repo)
 
     def adapter(self, harness, event, args=(), command="ls"):
         """(status, stdout, stderr, integration_version) of the real adapter's main, in its own process."""
         payload = {"codex": {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": command},
-                             "cwd": str(self.repo), "session_id": "s", "prompt": "hello"},
+                             "cwd": str(self.repo), "session_id": "no marker", "prompt": "hello"},
                    "opencode": {"v": 1, "event": event, "tool": "shell", "input": {"command": command}, "codemode": False,
-                                "sessionID": "s", "agent": "build", "cwd": str(self.repo)}}[harness]  # fmt: skip
+                                "sessionID": "no marker", "agent": "build", "cwd": str(self.repo)}}[harness]  # fmt: skip
         code = ("import sys; sys.path.insert(0, sys.argv[1]); from sdlc_engine.adapters import codex, opencode\n"
                 "rc = getattr(sys.modules['sdlc_engine.adapters.' + sys.argv[2]], 'main')(sys.argv[3:])\n"
                 "sys.stdout.flush()\nsys.stderr.write('\\nVERSION %r' % (codex.integration_version[0],)); sys.exit(rc)")  # fmt: skip
@@ -425,8 +447,10 @@ class AdapterArgs(Case):
     def test_accepted(self):
         for harness, event in GUARD.items():
             with self.subTest(harness=harness):
-                self.assertEqual(self.adapter(harness, event), (0, "", "", "None"))
-                self.assertEqual(self.adapter(harness, event, ("--launcher-version", "0.7.4")), (0, "", "", "'0.7.4'"))
+                rc, out, err, version = self.adapter(harness, event)
+                self.assertEqual((rc, out, version), (0, "", "None"))
+                self.assertRegex(err, r"\A(zouj-ai-sdlc: warning: the Codex launcher was written by a 0\.7 release[^\n]*\n)?\Z")
+                self.assertEqual(self.adapter(harness, event, VERSION_ARGS), (0, "", "", repr(VERSION_ARGS[1])))
 
     def test_refused_on_guard_events(self):
         for harness, event in GUARD.items():
@@ -438,10 +462,19 @@ class AdapterArgs(Case):
                     self.assertIn("the launcher passed arguments this engine doesn't know", err)
                     self.assertIn("Procedure: run sdlc repair in your own terminal", err)
 
+    def test_unreadable_version_is_a_mismatch(self):
+        for harness, event in GUARD.items():
+            for args in self.UNREADABLE:
+                with self.subTest(harness=harness, args=args):
+                    rc, _, err, version = self.adapter(harness, event, args)
+                    self.assertEqual((rc, version), (2, "None"))
+                    self.assertTrue(err.startswith("BLOCKED [G-VER-01] by "), err)
+                    self.assertIn("has no version this engine can read", err)
+
     def test_warn_on_other_events(self):
         for harness, events in OTHERS.items():
             for event in events:
-                plain = self.adapter(harness, event)
+                plain = self.adapter(harness, event, VERSION_ARGS)
                 for args in self.BAD:
                     with self.subTest(harness=harness, event=event, args=args):
                         rc, out, err, version = self.adapter(harness, event, args)
@@ -450,14 +483,19 @@ class AdapterArgs(Case):
                                          "zouj-ai-sdlc: warning: the launcher passed arguments this engine doesn't know; "
                                          "run sdlc repair in your own terminal.")  # fmt: skip
 
-    def test_decides_nothing(self):
+    def test_decides(self):
+        """0059: turned round. The same version changes no decision; another minor one blocks both commands."""
         for harness, event in GUARD.items():
             for command in ("ls", "git push --force origin main"):
                 with self.subTest(harness=harness, command=command):
                     a = self.adapter(harness, event, (), command)
-                    b = self.adapter(harness, event, ("--launcher-version", "9.9.9"), command)
-                    self.assertEqual(a[:3], b[:3])
+                    b = self.adapter(harness, event, VERSION_ARGS, command)
                     self.assertEqual(a[0], 0 if command == "ls" else 2)
+                    self.assertEqual(a[:2], b[:2])
+                    self.assertEqual(a[2].partition("zouj-ai-sdlc: warning:")[0], b[2])
+                    c = self.adapter(harness, event, ("--launcher-version", "9.9.9"), command)
+                    self.assertEqual(c[0], 2)
+                    self.assertTrue(c[2].startswith("BLOCKED [G-VER-01] by "), c[2])
 
 
 class PreF2(Case):
@@ -471,22 +509,23 @@ class PreF2(Case):
     def test_old_launchers_run(self):
         repo = self.tmp / "repo"
         subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        put_old_launcher(repo)
         lib = str(ROOT / "lib")
         calls = {
             "codex": lambda c: {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": c},
-                                "cwd": str(repo), "session_id": "s"},
+                                "cwd": str(repo), "session_id": "no marker"},
             "opencode": lambda c: {"v": 1, "event": "tool", "tool": "shell", "input": {"command": c}, "codemode": False,
-                                   "sessionID": "s", "agent": "build", "cwd": str(repo)},
+                                   "sessionID": "no marker", "agent": "build", "cwd": str(repo)},
         }  # fmt: skip
         env = {"PATH": "/usr/bin:/bin", "HOME": str(self.home), "SDLC_AUDIT_LOG": "off"}
         for harness, (name, _) in PRE_F2.items():
-            new = self.launcher(harness, py=sys.executable, lib=lib)
+            new = self.launcher(harness, py=sys.executable, lib=lib, version=VERSION_ARGS[1])
             for command, want in (("ls", 0), ("git push --force origin main", 2)):
                 with self.subTest(harness=harness, command=command):
                     stdin = json.dumps(calls[harness](command))
                     old = subprocess.run(["sh", str(FIXTURES / name), GUARD[harness]], input=stdin, cwd=repo, text=True,
                                          capture_output=True, env=dict(env, ZOUJ_SDLC_LIB=lib), timeout=60)  # fmt: skip
-                    now = subprocess.run(["sh", str(new), GUARD[harness], "--engine", sys.executable, lib, VERSION],
+                    now = subprocess.run(["sh", str(new), GUARD[harness], "--engine", sys.executable, lib, VERSION_ARGS[1]],
                                          input=stdin, cwd=repo, text=True, capture_output=True, env=env, timeout=60)  # fmt: skip
                     ids = [re.findall(r"BLOCKED \[(G-[A-Z]+-\d+)\]", r.stderr) for r in (old, now)]
                     self.assertEqual((old.returncode, now.returncode), (want, want), old.stderr + now.stderr)

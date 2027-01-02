@@ -15,6 +15,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from helpers import VERSION_ARGS
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 
@@ -525,7 +527,7 @@ class AdapterCase(HookCase):
 
     def adapter(self, module, event, payload, **env):
         code = (f"import sys; sys.path.insert(0, {str(ROOT / 'lib')!r}); "
-                f"from sdlc_engine.adapters.{module} import main; sys.exit(main([{event!r}]))")  # fmt: skip
+                f"from sdlc_engine.adapters.{module} import main; sys.exit(main([{event!r}, *{VERSION_ARGS!r}]))")  # fmt: skip
         return self.run_hook([sys.executable, "-I", "-c", code], payload, **env)
 
     def check(self, cases, run):

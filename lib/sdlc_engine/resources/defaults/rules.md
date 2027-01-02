@@ -468,6 +468,20 @@ no toolchain directory they type `record` when asked. This repository's own deve
 `make dev`, the one exception, and only for the guards: never at `bind`, `repair` or `upgrade`. The installed Claude Code
 plugin can't be moved, so a session whose project holds it (`~/.claude`) has to be started in another directory.
 
+## G-VER-01
+Why: the engine and what it works with come from different versions (0059, ADR 0010 Contract 2), so it may misread the
+call or the approval. Versions match when their major and minor numbers do. Two cases:
+- The Codex or OpenCode launcher is from another minor version, has a version that can't be read, or names none and isn't
+  an unedited launcher of a 0.7 release. Every guarded call is blocked, and a phrase typed in Codex opens no gate. A
+  patch difference, and an unedited 0.7 launcher (until 1.0), only warn once per session.
+- The repository's recorded skills, agents or guidance are from another minor version, or `.aiops/install-state.json`
+  can't be read. A typed approval is refused under Claude Code and Codex; calls go on. Files edited by hand or recorded
+  before 0.8 only warn.
+Instead: tell the human. The message names both versions and the command, for their own terminal. A launcher needs
+`sdlc repair` from the engine this repository should run, then, under Codex, a review of the hooks in `/hooks`. Older
+repository files need `sdlc upgrade`. When the engine is the older side, they upgrade the engine first. `sdlc doctor`
+lists the engines and their versions, and `sdlc approve` in a terminal is never refused for a version.
+
 ## G-BASH-01
 Why: shells nested more than three deep can't be inspected, so the guard can't tell what they write.
 Instead: run the inner command directly.

@@ -6,7 +6,7 @@ engine_version='{{sdlc:engine-version}}'
 # zouj-ai-sdlc's Codex hook launcher, written by `sdlc bind codex` for this machine (human-owned and git-ignored:
 # change it with `sdlc repair` in your own terminal). It runs the engine recorded above on the hook's stdin and parses
 # nothing itself; no environment variable, PATH or file of this working tree chooses another one. .codex/hooks.json
-# names the same engine. A guard call the engine can't decide is blocked (exit 2).
+# names the same engine. A guard call the engine can't decide is blocked (exit 2), as is one by an engine without _version.
 trap 'echo "BLOCKED [G-FAIL-05] by sdlc-hook: interrupted, so the call is blocked." >&2; exit 2' TERM INT HUP
 event=${1:-}
 if [ "$#" -ne 5 ] || [ "$2" != --engine ] || [ "$3" != "$engine_py" ] || [ "$4" != "$engine_lib" ] ||
@@ -15,7 +15,7 @@ if [ "$#" -ne 5 ] || [ "$2" != --engine ] || [ "$3" != "$engine_py" ] || [ "$4" 
 elif [ ! -x "$engine_py" ] || [ ! -d "$engine_lib/sdlc_engine" ]; then
   why=missing
 else
-  "$engine_py" -I -c 'import sys; sys.path.insert(0, sys.argv[1]); from sdlc_engine.adapters.codex import main
+  "$engine_py" -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import sdlc_engine._version; from sdlc_engine.adapters.codex import main
 sys.exit(main(sys.argv[2:]))' "$engine_lib" "$event" --launcher-version "$engine_version"
   rc=$?
   case $rc in 0 | 2) exit "$rc" ;; esac
