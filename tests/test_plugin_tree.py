@@ -135,7 +135,7 @@ class Script(ScriptCase):
     def test_check_in_sync(self):
         r = self.run_script("--check")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        n = len([p for p in tracked() if p not in EXEMPT]) + 1  # + resources/.claude-plugin/plugin.json (S7)
+        n = len([p for p in tracked() if p not in EXEMPT]) + 2  # + resources/.claude-plugin/plugin.json (S7), _version.py
         self.assertEqual(r.stdout.strip(), f"plugin-tree: {n} generated files in sync")
         self.assertEqual(r.stderr, "")
 
@@ -361,6 +361,8 @@ class Script(ScriptCase):
 
 PLUGIN_JSON = ".claude-plugin/plugin.json"
 RES_PLUGIN_JSON = "lib/sdlc_engine/resources/.claude-plugin/plugin.json"
+CONSTANT = "lib/sdlc_engine/_version.py"  # 0059 S1
+CONSTANT_PROCEDURE = "Procedure: set the version in pyproject.toml, then run `make plugin`."
 MARKETPLACE = ".claude-plugin/marketplace.json"
 VERSION_PROCEDURE = ("Procedure: edit lib/sdlc_engine/resources/.claude-plugin/plugin.json (the version: "
                      "pyproject.toml), then run `make plugin`.")
@@ -393,12 +395,14 @@ class Version(ScriptCase):
         for rel in (PLUGIN_JSON, RES_PLUGIN_JSON):
             with self.subTest(rel):
                 self.assertIn(f"{rel}: version says {old}, pyproject.toml says {new}. {VERSION_PROCEDURE}", r.stderr)
-        self.assertEqual(len(r.stderr.splitlines()), 2, r.stderr)
+        self.assertIn(f"{CONSTANT}: version says {old}, pyproject.toml says {new}. {CONSTANT_PROCEDURE}", r.stderr)
+        self.assertEqual(len(r.stderr.splitlines()), 3, r.stderr)
         self.assertEqual({rel: (self.root / rel).read_bytes() for rel in before}, before, "--check writes nothing")
         w = self.run_script("--write")
         self.assertEqual(w.returncode, 0, w.stdout + w.stderr)
         self.assertEqual(w.stdout.strip().splitlines()[-1],
-                         f"plugin-tree: wrote {PLUGIN_JSON}, {RES_PLUGIN_JSON}")
+                         f"plugin-tree: wrote {PLUGIN_JSON}, {CONSTANT}, {RES_PLUGIN_JSON}")
+        self.assertIn(f'\nVERSION = "{new}"\n', (self.root / CONSTANT).read_text())
         for rel, data in before.items():
             with self.subTest(rel):
                 old_value, new_value = f'"version": "{old}"'.encode(), f'"version": "{new}"'.encode()
@@ -413,6 +417,23 @@ class Version(ScriptCase):
         rel = subprocess.run([sys.executable, "-I", str(ROOT / "scripts" / "release.py"), "--root", str(self.root),
                               "check-version", f"v{new}"], capture_output=True, text=True, timeout=60)
         self.assertEqual(rel.returncode, 0, rel.stdout + rel.stderr)
+
+    def test_constant_missing_or_edited(self):
+        """0059 S1 (R-1): the constant that hooks compare is generated, so no edit of it passes the check."""
+        path = self.root / CONSTANT
+        good = path.read_bytes()
+        differs = "differs from what pyproject.toml's version generates"
+        for data, what in ((None, "missing"), (good + b"import os\n", differs), (b"", differs), (b"\xff", differs)):
+            with self.subTest(data=data):
+                if data is None:
+                    path.unlink()
+                else:
+                    path.write_bytes(data)
+                r = self.run_script("--check")
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertEqual(r.stderr.strip(), f"{CONSTANT}: {what}. {CONSTANT_PROCEDURE}")
+                self.assertEqual(self.run_script("--write").returncode, 0)
+                self.assertEqual(path.read_bytes(), good)
 
     def test_marketplace_version(self):
         market = self.root / MARKETPLACE

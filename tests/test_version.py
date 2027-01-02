@@ -155,6 +155,23 @@ class Routes(unittest.TestCase):
         self.assertNotIn("Traceback", r.stderr)
 
 
+class Constant(unittest.TestCase):
+    """0059 S1 (R-1): `sdlc_engine._version.VERSION`, generated from pyproject.toml, is what hooks compare."""
+
+    def test_equals_the_engine_version(self):
+        from sdlc_engine import _version, cli, engine_roots
+
+        self.assertEqual(_version.VERSION, cli.plugin_version())
+        self.assertRegex(_version.VERSION, rf"\A{engine_roots.VERSION}\Z")
+
+    def test_is_a_bare_constant(self):
+        import ast
+
+        tree = ast.parse((ROOT / "lib" / "sdlc_engine" / "_version.py").read_text())
+        self.assertEqual([type(n).__name__ for n in tree.body], ["Expr", "Assign"])
+        self.assertIsInstance(tree.body[1].value, ast.Constant)
+
+
 class Imports(unittest.TestCase):
     def test_hooks_never_import_metadata(self):
         """The hook modules stay cold-start cheap: the version reader is imported lazily, only by `plugin_version`."""

@@ -25,7 +25,7 @@ class Fixture(unittest.TestCase):
         self.root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
 
-    def write_versions(self, pyproject="1.2.3", plugin="1.2.3", packaged="1.2.3"):
+    def write_versions(self, pyproject="1.2.3", plugin="1.2.3", packaged="1.2.3", constant="1.2.3"):
         (self.root / "pyproject.toml").write_text(
             '[build-system]\nrequires = ["setuptools"]\n\n[project]\nname = "zouj-ai-sdlc"\n'
             f'version = "{pyproject}"\n\n[tool.other]\nversion = "0.0.0"\n'
@@ -35,6 +35,7 @@ class Fixture(unittest.TestCase):
             path = self.root / rel
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps({"name": "zouj-ai-sdlc", "version": version}))
+        (self.root / "lib/sdlc_engine/_version.py").write_text(f'"""Generated."""\n\nVERSION = "{constant}"\n')
 
 
 class CheckVersion(Fixture):
@@ -59,6 +60,7 @@ class CheckVersion(Fixture):
             "pyproject.toml": {"pyproject": "1.2.4"},
             ".claude-plugin/plugin.json": {"plugin": "1.2.4"},
             "lib/sdlc_engine/resources/.claude-plugin/plugin.json": {"packaged": "1.2.4"},
+            "lib/sdlc_engine/_version.py": {"constant": "1.2.4"},
         }
         for name, versions in cases.items():
             with self.subTest(name=name):
@@ -83,6 +85,21 @@ class CheckVersion(Fixture):
         self.assertEqual(done.returncode, 1)
         self.assertIn(".claude-plugin/plugin.json", done.stdout + done.stderr)
         self.assertNotIn("Traceback", done.stderr)
+
+    def test_unreadable_constant_fails_closed(self):
+        """0059 S1 (R-1): a release whose hooks would compare no version, or another one, stops here."""
+        path = self.root / "lib/sdlc_engine/_version.py"
+        for text in (None, "", "VERSION = 1\n", 'VERSION = "1.2.3" + x\n'):
+            with self.subTest(text=text):
+                self.write_versions()
+                if text is None:
+                    path.unlink()
+                else:
+                    path.write_text(text)
+                done = run("check-version", "v1.2.3", root=self.root)
+                self.assertEqual(done.returncode, 1)
+                self.assertIn("lib/sdlc_engine/_version.py", done.stdout + done.stderr)
+                self.assertNotIn("Traceback", done.stderr)
 
     def test_python39_fallback_reads_the_project_table(self):
         """Without tomllib (Python 3.9/3.10) the [project] table's version is read, not another table's."""

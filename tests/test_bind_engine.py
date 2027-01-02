@@ -117,6 +117,15 @@ class Bind(Case):
             self.assertNotIn("Engines record", self.ok("bind", "codex"))
             self.assertEqual(self.snapshot(), before)
 
+    def test_launcher_names_the_constant(self):
+        """0059 S1 (R-1): the launcher's version is the one its engine compares it with, even in a build whose metadata
+        says another. Otherwise every call would be blocked, and no repair could fix it."""
+        from sdlc_engine import _version, cli
+
+        with mock.patch.object(cli, "plugin_version", lambda: "9.9.9"):
+            self.ok("bind", "codex")
+        self.assertIn(f"engine_version='{_version.VERSION}'\n", (self.root / ".codex/sdlc-hook.sh").read_text())
+
     def test_a_full_record_writes_nothing(self):
         """Review round 5: refused before the files, with the way out."""
         self.record.parent.mkdir(parents=True)

@@ -60,7 +60,7 @@ release bump breaks none.
    any matching or warn-only case that blocks. Other unseen mismatches go under "Left open by 0059".
 
 ## Steps
-- [ ] **S1**: Give hooks the engine's version as one generated constant (R-1).
+- [x] **S1**: Give hooks the engine's version as one generated constant (R-1).
   - Files: `tests/test_version.py`, `tests/test_plugin_tree.py`, `tests/test_release.py`, `tests/test_packaging.py`,
     `tests/test_bind_engine.py` (modify), `scripts/plugin-tree.py`, `scripts/release.py` (modify), `lib/sdlc_engine/_version.py`
     (create, by `make plugin`), `lib/sdlc_engine/engine_record.py` (modify: `running()` takes the constant)
