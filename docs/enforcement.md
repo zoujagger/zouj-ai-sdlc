@@ -2,7 +2,7 @@
 
 The table describes the Claude Code route. Codex CLI (0039) and OpenCode (0040) run the same rules through their
 adapters, with the differences in the [threat model](architecture.md#threat-model) and the
-[known gaps](architecture.md#known-gaps-intent-0006): OpenCode has no approval route, and its idle check only warns.
+[known gaps](known-gaps.md): OpenCode has no approval route, and its idle check only warns.
 
 | Rule | Mechanism |
 |---|---|
@@ -43,7 +43,7 @@ signals, or any signal other than a single TERM, INT or HUP, including one the a
 pattern list swapped by another process between the core's checks and its read; a command under that bound on a host slow enough that the guards' regexes (quadratic in the
 command's length; known before 0020) outlast a 60 s hook timeout; a `tar -x` archive's member list and the git calls
 that judge incoming changes (stash, merge, rebase, cherry-pick), still outside the pre-bash deadline
-([Known gaps](architecture.md#known-gaps-intent-0006)); under the `/fix` test lock, a write through a
+([Known gaps](known-gaps.md)); under the `/fix` test lock, a write through a
 repo symlink to a test file from a shell command (`guard-bash` normalises `..` as text but doesn't follow links), and
 the shell scan's secret check, which follows no symlink either; and a hook script that can't start or times out.
 

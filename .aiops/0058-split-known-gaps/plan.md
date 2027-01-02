@@ -40,7 +40,7 @@ def architecture():  # tests/helpers.py
 Pages and tests go into one commit, so no commit has failing tests.
 
 ## Steps
-- [ ] **S1**: Split the pages, with a test that holds them together, and let the tests read both
+- [x] **S1**: Split the pages, with a test that holds them together, and let the tests read both
   - Files: `tests/helpers.py`, `tests/test_docs.py` (the reads, and a new class `Docs0058`), `tests/test_cli.py`,
     `tests/test_codex_round2.py`, `tests/test_codex_round3.py`, `tests/test_codex_round4.py`, `tests/test_audit.py`,
     `tests/test_shell_hooks.py` (modify); `docs/known-gaps.md` (create); `docs/architecture.md`, `docs/enforcement.md`,

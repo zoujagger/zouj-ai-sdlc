@@ -24,6 +24,14 @@ SDLC = str(ROOT / "bin" / "sdlc")
 REAL_RECORD_PATH = os.path.join(pwd.getpwuid(os.getuid()).pw_dir, ".config", "zouj-ai-sdlc", "engines")
 
 
+def architecture():
+    """docs/architecture.md with the detailed gap notes of docs/known-gaps.md put back where it links to them."""
+    page, notes = ((ROOT / "docs" / n).read_text() for n in ("architecture.md", "known-gaps.md"))
+    link = "**Detailed gap notes (by intent):** [known-gaps.md](known-gaps.md).\n"
+    assert page.count(link) == 1, "docs/architecture.md must link to known-gaps.md once"
+    return page.replace(link, notes[notes.index("<details>\n") :])
+
+
 def record_snapshot(path):
     """(lexists, st_mtime_ns, st_size, sha256) of a record: never through a link, never more than 64 KiB read."""
     try:

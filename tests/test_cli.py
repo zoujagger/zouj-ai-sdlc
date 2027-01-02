@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from helpers import INTENT, RepoCase, git
+from helpers import INTENT, RepoCase, architecture, git
 
 DEFAULTS = "lib/sdlc_engine/resources/defaults"  # the shipped lists' one source (0051), relative to the checkout
 
@@ -1237,6 +1237,8 @@ class Docs(unittest.TestCase):
         self.root = ROOT
 
     def text(self, rel):
+        if rel == "docs/architecture.md":
+            return architecture()  # with its gap notes (0058)
         return (self.root / rel).read_text()
 
     @staticmethod

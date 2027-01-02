@@ -825,9 +825,12 @@ class Doctor(HookCase):
             self.assertNotRegex(done.stdout, r"(?m)^  ✓ fake")
 
     def test_audit_log_is_documented(self):
+        from helpers import architecture
+
         texts = {n: " ".join((ROOT / n).read_text().split()) for n in (
             "docs/install.md", "docs/architecture.md", "docs/roadmap.md", "templates/scaffold/.aiops/README.md",
             "lib/sdlc_engine/core/contracts.py")}  # fmt: skip
+        texts["docs/architecture.md"] = " ".join(architecture().split())  # with its gap notes (0058)
         for name in ("docs/install.md", "templates/scaffold/.aiops/README.md"):
             for piece in ("`audit_log`", "`SDLC_AUDIT_LOG"):
                 self.assertIn(piece, texts[name], name)

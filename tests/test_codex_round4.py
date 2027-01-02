@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from helpers import ROOT
+from helpers import architecture
 
 from test_codex_patch import INTENT_FILE, Case, delete, patch
 
@@ -107,7 +107,7 @@ class NestedRepositoryReading(_Outside):
 
 class Docs(unittest.TestCase):
     def test_named(self):
-        text = " ".join((ROOT / "docs" / "architecture.md").read_text().split())
+        text = " ".join(architecture().split())
         for phrase in ("both joined and as written", "git init src", "written file by file",
                        "echo a\\\\⏎apply_\\⏎patch", "GIT_DIR=src/.git git init", "--git-dir src/.git",
                        "--separate-git-dir=src/g ."):

@@ -6,6 +6,7 @@ from pathlib import Path
 
 import test_human_only_0056 as t0056  # the modules, not their classes: unittest would run those tests twice
 import test_human_only_0057 as t0057
+from helpers import architecture
 
 from sdlc_engine import cli
 from sdlc_engine.engine_record import USER_SITE_ENTRY
@@ -264,7 +265,7 @@ class Docs0052(unittest.TestCase):
 
     @staticmethod
     def arch():
-        return (ROOT / "docs" / "architecture.md").read_text()
+        return architecture()
 
     def test_module_map_names_engine_roots(self):
         modules = self.arch().split("## Module map", 1)[1].split("\n## ", 1)[0]
@@ -342,7 +343,8 @@ class Docs0053(unittest.TestCase):
 
     @staticmethod
     def text(name):
-        return " ".join((ROOT / name).read_text().split())  # wrapped at 120
+        raw = architecture() if name == "docs/architecture.md" else (ROOT / name).read_text()
+        return " ".join(raw.split())  # wrapped at 120
 
     def test_architecture(self):
         arch = self.text("docs/architecture.md")
@@ -361,7 +363,7 @@ class Docs0053(unittest.TestCase):
         self.assertNotIn("the launcher half is F2b", arch)
 
     def test_left_open_by_0053(self):
-        raw = (ROOT / "docs" / "architecture.md").read_text()
+        raw = architecture()
         self.assertRegex(raw, r"(?m)^\| Left open by 0053 \|")
         entry = raw.split("- **Left open by 0053**", 1)[1].split("\n- **", 1)[0].split("</details>", 1)[0]
         entry = " ".join(entry.split())
@@ -703,6 +705,43 @@ class Docs0057(unittest.TestCase):
         self.holds(" ".join(parts[1].split("\n- **", 1)[0].split()), "`G-GATE-07`", "`pipx run zouj-ai-sdlc approve`",
                    "launcher", "no longer opens a gate", "another tool's script", "commit message", "`sdlc why G-GATE-07`",
                    "upgrade the engine, then run `sdlc repair`", "Left open by 0057", "live Codex session")  # fmt: skip
+
+
+class Docs0058(unittest.TestCase):
+    """0058 (AC-1 to AC-3): the detailed gap notes are in docs/known-gaps.md, and docs/architecture.md keeps the table."""
+
+    PAGE, NOTES = ROOT / "docs" / "architecture.md", ROOT / "docs" / "known-gaps.md"
+
+    def section(self):
+        return self.PAGE.read_text().split("\n## Known gaps (intent 0006)\n", 1)[1].split("\n## ", 1)[0]
+
+    def test_page_is_split(self):
+        self.assertLess(self.PAGE.stat().st_size, 150_000)
+        section = self.section()
+        self.assertIn("**At a glance.**", section)
+        self.assertIn("\n| Gap | Scope | Impact / Mitigation |\n", section)
+        self.assertIn("[known-gaps.md](known-gaps.md).\n", section.split("| Gap |", 1)[1])  # below the table
+        self.assertNotIn("<details>", section)
+        self.assertNotIn("\n- **", section)
+        self.assertEqual(self.NOTES.read_text().count("<summary>Detailed gap notes (by intent)</summary>"), 1)
+
+    def test_entries_and_rows(self):
+        rows = re.findall(r"(?m)^\| Left open by (\d{4}) \|", self.section())
+        entries = re.findall(r"(?m)^- \*\*Left open by (\d{4})\*\*", self.NOTES.read_text())
+        self.assertGreater(len(rows), 15)
+        self.assertEqual(sorted(rows), sorted(entries))  # a new gap needs both
+
+    def test_links_to_the_notes(self):
+        """The old anchor leads to the table: only the contents line and the notes' own introduction use it."""
+        anchor = "#known-gaps-intent-0006"
+        for page in (ROOT / "README.md", *sorted((ROOT / "docs").rglob("*.md"))):
+            rel = page.relative_to(ROOT).as_posix()
+            want = 1 if page in (self.PAGE, self.NOTES) else 0
+            with self.subTest(page=rel):
+                self.assertEqual(page.read_text().count(anchor), want)
+        for rel, target in (("README.md", "](docs/known-gaps.md)"), ("docs/enforcement.md", "](known-gaps.md)")):
+            with self.subTest(page=rel):
+                self.assertIn(target, (ROOT / rel).read_text())
 
 
 if __name__ == "__main__":
