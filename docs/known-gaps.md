@@ -564,8 +564,8 @@ Every known gap, with its forms, examples and residuals. The summary table is in
     Python elsewhere: the one a virtualenv was made from (`~/anaconda3`, say), or another one you confirmed with
     `record`. An Edit there changes what the Codex or OpenCode launcher runs, with no `/hooks` review. The engine's own
     sessions protect it. Recording the Python needs a new record format (ADR 0011).
-  - An upgrade in the same directory (`uv tool upgrade`) isn't noticed: the launcher runs the new code under the old
-    version label until `sdlc repair`. F3 compares versions.
+  - Closed by 0059: an upgrade in the same directory (`uv tool upgrade`) wasn't noticed. Another minor version now blocks
+    with `G-VER-01` until `sdlc repair`, and a patch difference warns.
   - Not tested: a Mac with Python from python.org. Its `/Library/Frameworks/Python.framework` is normally writable by
     the `admin` group, which `bind` accepts for Homebrew only, so it probably refuses an engine run by that Python.
   - A package manager writes the agent's code under a path that needs no question, perhaps with the same version, so
@@ -629,8 +629,8 @@ Every known gap, with its forms, examples and residuals. The summary table is in
     `env ZOUJ_SDLC_${x}=…`), and a declaration word the scan doesn't place at a command's start. An `export {` or
     `export *` line in a heredoc, a search or a message is text, unless a shell reads that heredoc (`bash <<E`, `| sh`)
     or an unquoted heredoc stands before it in the command.
-  - A launcher written before 0.8 that no ledger records is refused as "not recorded", as before: no list of released
-    launcher hashes ships until F3 (flag 10).
+  - A launcher written before 0.8 that no ledger records is refused as "not recorded", as before. 0059 ships the
+    hashes of the released launchers for its version check only, not for `repair` (flag 10).
   - A removed engine, two hook files that name different engines, or an engine in the project block every guard call of
     the repo until the human runs `sdlc repair`; there is deliberately no fallback (flag 11).
   - An older engine can't read the machine-local ledger: run the newer engine's `sdlc unbind <harness>` before
@@ -829,5 +829,26 @@ Every known gap, with its forms, examples and residuals. The summary table is in
       test lock is released, as at a real stop;
     - any other event of the OpenCode launcher, a prompt included, is refused as unknown: its adapter has no approval code.
   - No live Codex session was run, and no pipx but 1.8.0's source was read.
+- **Left open by 0059** (F3, the version check `G-VER-01`; for a later intent). Its flags are in
+  `.aiops/0059-version-compatibility-check/spec.md`:
+  - A 0.7.x launcher with a 0.7.x engine has no check at all, as neither side holds one. Upgrading the engine starts the
+    warnings, and `sdlc repair` replaces the launcher.
+  - Two builds with the same version number look equal. That includes every checkout of `main` between two releases, which
+    still carries the last release's number. The suffix counts as a patch difference, so `0.8.0rc1` against `0.8.0` only warns.
+  - A script the agent writes, or an interpreter, can put a false version into a launcher, or the hash of an edited file into
+    install-state. The guards refuse the agent's own edits of both; CI's audit is the guarantee.
+  - A launcher that passes no version is judged by the file at the path the 0.7 hooks run. A hook of your own that starts
+    a copy from elsewhere is judged by that file too (flag 4).
+  - Only the newer engine refuses to go backwards: `sdlc upgrade` run with an installed 0.7.x engine still puts older files
+    back. Typed approvals are then refused or not by what those files record (before 0.8, they only warn).
+  - Claude Code's plugin has no launcher to compare until F5: its hooks run the engine beside them. The repository's files
+    are compared there.
+  - There is no switch that turns the check off. If it is wrong, the way out is in your own terminal: `sdlc repair`,
+    `sdlc unbind`, or the previous 0.8 release and then `sdlc repair`. Going back to 0.7.x needs `sdlc unbind` first.
+  - A file you edited, and one a newer engine no longer ships, keep their old version, so the state card shows them until
+    you act on them.
+  - `sdlc doctor` shows "version unknown" for an engine whose `_version.py` is a link, as some installers make.
+  - No live Codex or OpenCode session was run: the tests start the real launchers and the real plugin with made-up calls. Both are
+    to be tried by hand before the release.
 
 </details>

@@ -136,7 +136,7 @@ release bump breaks none.
   - No warning: an empty or absent record, a recorded engine, Claude Code's plugin folder. An unreadable record is reported as
     today. `approve` still succeeds with the warning
   - Covers: AC-5, AC-4
-- [ ] **S9**: The documents and the generated tree (R-13).
+- [x] **S9**: The documents and the generated tree (R-13).
   - Files: `tests/test_docs.py` (modify), `docs/adr/0010-unified-distribution-model.md` (Contract 2, as the spec lists),
     `docs/install.md`, `docs/architecture.md`, `docs/known-gaps.md`, `docs/roadmap.md`, `TROUBLESHOOTING.md`,
     `CHANGELOG.md` (modify), then `make plugin`
@@ -194,3 +194,4 @@ release bump breaks none.
 | 2027-01-02 | S7 | The state card prints the full command instead of `sdlc upgrade`, and for an edited file says to move the edited copy away and run `repair` | `sdlc` on the human's PATH may be another engine, and `upgrade` never touches an edited file | S7's |
 | 2027-01-02 | S8 | `doctor` fails on an engines record that can't be read. The plan said "reported as today", but `doctor` never read it | Every guarded call is blocked by it, so a "ready" would be false | S8's |
 | 2027-01-02 | S8 | A launcher whose engine's version can't be read gets a warning, not a failed row | The file may be a link an installer made, and that engine works | S8's |
+| 2027-01-02 | S9 | `Docs0052` pins the bytes of ADR 0010's Decision section; its hash is updated, and two sentences outside Contract 2 that repeat it changed too | The spec edits Contract 2 in place | S9's |

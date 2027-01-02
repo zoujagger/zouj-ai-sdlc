@@ -12,6 +12,9 @@ approve with `sdlc approve` in your own terminal). If you're stuck, `sdlc feedba
 - **Or approve from your own terminal:** `/usr/bin/python3 -I <plugin>/bin/sdlc approve NNNN intent|spec|plan`,
   under `solo` and `team` alike. It refuses inside Claude Code, the `!` prefix included, because approving is a human
   act. No plugin install, or no idea where it is? `sdlc where` prints the whole command to paste before `approve`.
+- **The reply says `gate NOT opened [G-VER-01]`:** the repository's files or the Codex launcher come from another version
+  than the engine. Run the command it prints (`sdlc upgrade` or `sdlc repair`) and type the phrase again, or approve in your
+  own terminal.
 - **Check the gate:** `sdlc status` shows `intent ✓ · spec … · plan …`.
 
 ## Typing `/zouj-ai-sdlc:setup solo` (or `team`) doesn't set the profile, or says `profile NOT set`
@@ -78,6 +81,7 @@ see the reason, the playbook stage the rule protects and the safe alternative. T
 | `G-FILE-*`, `G-TOOL-*` | Protected paths, your shell startup files, PATH, git config, the installed plugin | A human changes those |
 | `G-FILE-05` | The command deletes or moves the repo, a directory above it, or a directory holding protected or tracked secret files | Name the paths you mean (`rm -rf build/`) |
 | `G-FILE-06` | An archive, a stash, a merge or a pull would bring in `.aiops/config*`, settings or a protected path | `git fetch`, then `git merge <ref>`; a human changes human-owned config. Merging from main is always fine. An archive piped in (`curl … \| tar xz`) or with symlink members can't be inspected: download it, then extract it outside the repo |
+| `G-VER-01` | The Codex or OpenCode hook files and the engine come from different versions, often after an engine upgrade | In your own terminal, run the command the message prints: `sdlc repair` for the hook files. If the engine is the older one, upgrade it ([Versions that don't match](docs/install.md#versions-that-dont-match)) |
 | `G-SEC-*`, `G-ENV-01`, `G-ENV-04` | Secret files and tokens never enter the session | Use `.env.example` or the docs for names |
 
 **A false positive** (a safe command that's blocked): the static parser is strict on purpose. Run `sdlc why <id>`.
@@ -161,6 +165,8 @@ pager and hooks. Setup's checks, and any git command you run in that checkout, c
   what adoption would record.
 - **`upgrade` says a file is kept (modified):** you changed it, so upgrade only rewrote its CI ref and printed the
   diff against the new template. Merge what you want by hand.
+- **`upgrade refused: this repository's files are …`:** a newer engine wrote them, and this one would put older files back.
+  Upgrade the engine first. To go back on purpose, revert the commit of that upgrade.
 - **`upgrade` run by Claude left files for you:** human-owned files (workflows, `.claude/settings.json`,
   `.aiops/config*`, CODEOWNERS) and code under the read-only lock are yours. Run the command
   it printed, which ends in `upgrade`, in your own terminal, then commit.

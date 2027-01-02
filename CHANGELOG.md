@@ -7,6 +7,23 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 The release intent sorts these into sections.
 
+- **0059 — Hook files, repository and engine have to be the same version** (`.aiops/0059-version-compatibility-check/`, ADR
+  0010 F3). Codex's and OpenCode's hook files pass the version they were bound at, and the engine compares it at every call.
+  Another minor version, or a hook file it can't identify, blocks every guarded call with `G-VER-01`, and the message prints
+  the command that fixes it. A patch difference warns once per session.
+  - **After every minor engine upgrade: run `sdlc repair` in each bound repo**, on each machine, in your own terminal. Then
+    review the hooks in Codex's `/hooks`. Until you do, the agent's calls are blocked there.
+  - **Hook files a 0.7 release wrote keep working until 1.0**, with a warning once per session. Ones you edited by hand, or
+    bound from an unreleased `main`, don't count as such and may block.
+  - **Typed approvals** are refused, in Claude Code and Codex, while the repository's skills, agents or guidance come from
+    another minor version (0.8 or later), or `.aiops/install-state.json` can't be read, for example in the middle of a
+    merge. Run `sdlc upgrade`, or `sdlc approve` in your own terminal, which only prints the mismatch.
+  - **`sdlc upgrade`** now records the new version for unchanged files too, and refuses to run with an engine older than the
+    repository's files.
+  - **`sdlc doctor`** lists the engines on this machine with their versions, fails for a launcher whose engine was upgraded
+    under it, and says when the engine you run isn't a recorded one.
+  - It can't see everything, and no live Codex or OpenCode session has been tried yet (`docs/architecture.md`, "Left open by
+    0059").
 - **0057 — Two more ways for the agent to open its own gate are refused** (`.aiops/0057-close-launcher-and-pipx-routes/`).
   Under `solo`, the agent could run Codex's hook launcher by hand with a made-up approval phrase, or call the human-only
   commands as `pipx run zouj-ai-sdlc approve`. Both are now refused (`G-GATE-07`) under Claude Code, Codex and OpenCode,
@@ -70,7 +87,7 @@ The release intent sorts these into sections.
   Python, directory and version into the launcher, and the hooks run that engine only: not `ZOUJ_SDLC_LIB`, not the
   first `python3` on `PATH`, not the working tree. A `uv tool install` or virtualenv engine now
   counts. If its directory or its Python is gone, guard calls block with `G-FAIL-04` and name `sdlc repair`; an upgrade in
-  the same directory isn't noticed yet (F3).
+  the same directory wasn't noticed until 0059.
   - **Run `sdlc repair` in each bound repo after every engine upgrade**, in your own terminal, from the new engine.
     Codex then asks for a `/hooks` review. If you edited a hook file, `sdlc repair` shows the
     difference and overwrites it only with `--force`.
