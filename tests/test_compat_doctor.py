@@ -203,6 +203,8 @@ class Launchers(PlacedEngine, RepoCase):
         (self.root / ".codex").symlink_to("real")
         line, = compat.bound_lines(self.root)
         self.assertEqual(line, "codex launcher .codex/sdlc-hook.sh: it or its folder is a link, so its version isn't read")
+        (self.root / "real" / "sdlc-hook.sh").unlink()
+        self.assertEqual(compat.bound_lines(self.root), [])  # no launcher, nothing to say (round 3)
 
     def test_terminal_says_it_and_approves(self):
         """R-11: `sdlc approve` prints the mismatch of a bound launcher too."""

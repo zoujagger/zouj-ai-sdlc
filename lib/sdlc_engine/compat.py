@@ -210,16 +210,14 @@ def bound_lines(root, skip=()):
 
     bound, lines = {h: (lib, v) for h, lib, v in lifecycle.bound_engines(root)}, []
     for harness, path in FILES.items():
-        if harness in skip:
+        if harness in skip or not os.path.lexists(os.path.join(root, path)):
             continue
         if cli.symlink_on_path(root, path):
             ok, line = None, f"{harness} launcher {path}: it or its folder is a link, so its version isn't read"
         elif harness in bound:
             ok, line = moved(f"{harness} launcher {path}: ", *bound[harness])
-        elif os.path.lexists(os.path.join(root, path)):  # a 0.7 release's, or one no engine can identify
+        else:  # a 0.7 release's, or one no engine can identify
             ok, line = False, warning(launcher(harness, None, start=str(root))).partition("warning: ")[2].strip()
-        else:
-            continue
         lines += [] if ok else [line]
     return lines
 
