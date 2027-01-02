@@ -141,9 +141,9 @@ class Docs(unittest.TestCase):
     """R2-2, R2-3: the residuals are named."""
 
     def test_named(self):
-        from helpers import ROOT
+        from helpers import architecture
 
-        text = " ".join((ROOT / "docs" / "architecture.md").read_text().split())
+        text = " ".join(architecture().split())
         for phrase in ("$'\\x61pply_patch'", "appl?_patch", "k=core.work; git config ${k}tree"):
             self.assertIn(phrase, text)
 

@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from helpers import ROOT
+from helpers import ROOT, architecture
 
 from test_codex_patch import INTENT_FILE, Case, add, delete, patch, update
 from test_codex_round1 import Deadline
@@ -162,7 +162,7 @@ class SurvivingMutants(Case):
 
 class Docs(unittest.TestCase):
     def test_named(self):
-        text = " ".join((ROOT / "docs" / "architecture.md").read_text().split())
+        text = " ".join(architecture().split())
         for phrase in ("git config --get core.worktree", "--template", "line continuation"):
             self.assertIn(phrase, text)
         self.assertNotIn("a command naming it is refused", text)

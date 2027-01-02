@@ -575,8 +575,11 @@ class Boundaries(unittest.TestCase):
 
     def test_projection_docs(self):
         """0037 S6: the docs name the projection targets and the packaged copy."""
+        from helpers import architecture
+
         docs = {n: (ROOT / n).read_text() for n in ("README.md", "CHANGELOG.md", "CONTRIBUTING.md",
                                                      "docs/architecture.md")}
+        docs["docs/architecture.md"] = architecture()  # with its gap notes (0058)
         for name in ("README.md", "CHANGELOG.md", "docs/architecture.md"):
             with self.subTest(name):
                 self.assertIn(".agents/skills/sdlc-", docs[name])

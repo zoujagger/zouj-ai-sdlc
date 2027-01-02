@@ -9,7 +9,7 @@ import sys
 import unittest
 
 import record_lib_sh
-from helpers import ROOT, LockWork, RepoCase, git
+from helpers import ROOT, LockWork, RepoCase, architecture, git
 
 HOOKS = ROOT / "hooks"
 FAKE_AWS_KEY = "AKIA" + "ABCDEFGHIJKLMNOP"  # assembled at runtime so secret scanners don't flag this file
@@ -469,7 +469,7 @@ class ShellHooks(RepoCase):
         """Review 0003 round 4: the docs describe the code as it is."""
         # 0005: the shell-write gaps are closed, so no doc may still describe them as open
         for rel in ("README.md", "docs/architecture.md"):
-            text = (ROOT / rel).read_text()
+            text = architecture() if rel == "docs/architecture.md" else (ROOT / rel).read_text()
             self.assertNotIn("intent 0005", text, rel)
             self.assertNotIn("only in initialized repos", text, rel)
         arch = (ROOT / "docs" / "architecture.md").read_text()

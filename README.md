@@ -73,7 +73,7 @@ flowchart TD
   `sdlc approve`, the human merges, and code is read-only until the plan is approved ([state
   machine](docs/state-machine.md)). Under `team`, CI accepts an approval only with a pull request review (or a GitLab
   merge request approval) by a member of the gate's role, and the agent can't give one (G-GATE-08); under `solo`, a
-  session the agent starts could type a phrase too ([known gaps](docs/architecture.md#known-gaps-intent-0006)).
+  session the agent starts could type a phrase too ([known gaps](docs/known-gaps.md)).
 - **The test lock (TDD).** Each plan step runs proof test, see it fail, code, green. `/zouj-ai-sdlc:fix` locks the
   approved failing test, and `guard-tests` refuses edits to the locked test files until the fix is green
   (`G-TEST-01`, `G-TEST-02`; [the rules](lib/sdlc_engine/resources/defaults/rules.md)).
@@ -187,7 +187,7 @@ and type `/zouj-ai-sdlc:setup solo`. Commit the scaffold with the command the re
 `/zouj-ai-sdlc:intent "greet people in French"`, walk the five states, and delete the directory.
 
 Known gaps: the [threat model](docs/architecture.md#threat-model) and the
-[known gaps](docs/architecture.md#known-gaps-intent-0006) (the Claude Code rows and entries).
+[known gaps](docs/known-gaps.md) (the Claude Code rows and entries).
 
 <a id="codex-hooks"></a>
 ### Codex CLI (hooks)
@@ -237,8 +237,8 @@ In a repo with `.aiops/`, `bind codex` also installs the guards for Codex:
 
 </details>
 
-Known gaps: "Left open by 0039" in [docs/architecture.md](docs/architecture.md#known-gaps-intent-0006), and the
-Codex rows of its threat model.
+Known gaps: "Left open by 0039" in [known-gaps.md](docs/known-gaps.md), and the Codex rows of the
+[threat model](docs/architecture.md#threat-model).
 
 <a id="opencode-plugin"></a>
 ### OpenCode (plugin)
@@ -301,8 +301,8 @@ API (the source at that tag is what the adapter was checked against):
 
 </details>
 
-Known gaps: "Left open by 0040" in [docs/architecture.md](docs/architecture.md#known-gaps-intent-0006), and the
-OpenCode rows of its threat model.
+Known gaps: "Left open by 0040" in [known-gaps.md](docs/known-gaps.md), and the OpenCode rows of the
+[threat model](docs/architecture.md#threat-model).
 
 ### Standalone CLI
 The `sdlc` command is the engine on its own, without a harness: every lifecycle command (state cards, drafts,
