@@ -18,6 +18,8 @@ from unittest import mock
 
 from helpers import INTENT, ROOT, VERSION_ARGS, PlacedEngine, RepoCase, put_old_launcher, render_launcher
 
+from sdlc_engine import compat, fallback
+
 HOOKS = ROOT / "lib" / "sdlc_engine" / "resources" / "hooks"
 FIXTURES = ROOT / "tests" / "fixtures" / "launchers"
 WARNING = "zouj-ai-sdlc: warning: /usr/bin/python3 is missing, so this hook ran the first python3 on PATH ("
@@ -286,8 +288,9 @@ class Routes(Case):
                     self.warned(run(old), LAUNCHER_FIX, status=status)
                     self.silent(run(old), status=status)
                 finally:
-                    if os.path.isdir(marker):
-                        os.rmdir(marker)
+                    for path in (marker, fallback.marker(compat.route(harness, "call"), "", session)):  # and 0059's
+                        if os.path.isdir(path):
+                            os.rmdir(path)
 
 
 class Cost(Case):
