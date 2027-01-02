@@ -49,7 +49,7 @@ Pages and tests go into one commit, so no commit has failing tests.
     150,000 bytes and there is no `docs/known-gaps.md`. On the split pages, before the helper is used, the 16 known tests fail
   - Commit: `chore(docs): split detailed known gaps out of architecture.md`
   - Covers: AC-1, AC-2, AC-3, AC-4
-- [ ] **S2**: Prove that nothing was lost
+- [x] **S2**: Prove that nothing was lost
   - Files: `.aiops/0058-split-known-gaps/plan.md` (results in the Deviation log, only if something differs)
   - Test first: none, as this step only checks. The block compared with `9d4fc1d` byte for byte; each of the 7 test files fails when a
     text it checks is changed in, or a text it forbids is added to, a scratch copy of `docs/known-gaps.md`; `wc -c docs/architecture.md`;
