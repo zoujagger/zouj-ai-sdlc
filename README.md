@@ -205,6 +205,8 @@ In a repo with `.aiops/`, `bind codex` also installs the guards for Codex:
 - **Limits.** Codex sets no `CLAUDECODE` equivalent, so the engine can't tell the agent's commands from yours: a script
   the agent writes can run `sdlc approve` under `solo`, and a phrase typed into a session it starts (`codex exec`)
   approves. CI's approval audit, and under `team` the role member's review, are what hold.
+- **Start Codex from a terminal of your own.** In a Codex started from inside Claude Code or OpenCode, a typed phrase
+  approves nothing, as their agent could have started it; the message says so. `sdlc approve` in your own terminal works.
 
 <details>
 <summary>Technical details & limits</summary>

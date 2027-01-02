@@ -93,6 +93,8 @@
   "INPLACE",
   "INTENT_DIR_RE",
   "INTENT_TREE_RE",
+  "LAUNCHER_TOKEN_RE",
+  "LIST_MARK_RE",
   "LITERAL_RE",
   "LS_FILES_BYTES",
   "LS_FILES_CHUNK",
@@ -117,14 +119,23 @@
   "PATH_BYTES",
   "PATH_LIMIT",
   "PATH_WORD_VALUE_OPTS",
+  "PIPX_FLAGS",
+  "PIPX_NAME_RE",
+  "PIPX_RE",
+  "PIPX_REDIRECT_RE",
+  "PIPX_VERSION",
+  "PIPX_WORD_RE",
   "PKG",
+  "PLAIN_WRAPPERS",
   "PLUGIN_DIR_RE",
   "PLUGIN_ROOT",
   "PLUMBING",
   "PREFIXES",
+  "PROMPT_EVENT",
   "PROMPT_RE",
   "PWD_RE",
   "Path",
+  "QUOTED_RE",
   "REFS_DELETED",
   "REF_WRITERS",
   "RELOCATE_RE",
@@ -136,13 +147,16 @@
   "SAFE_READ_COMMANDS",
   "SCAFFOLD_RE",
   "SCHEMAS",
+  "SCRIPT_RUNNERS",
   "SETS_RE",
+  "SETTERS",
   "SHELLS",
   "SHELLS_RE",
   "SHELL_C",
   "SHELL_FED_RE",
   "SHELL_PREFIX",
   "SHELL_RUN_RE",
+  "SHELL_TEXT_RE",
   "SIGNING_CONFIG_RE",
   "SPACE_RUN_RE",
   "START_WORDS",
@@ -173,6 +187,7 @@
   "WRAPPERS",
   "WRAPPER_OPERANDS",
   "WRAPPER_OPTS",
+  "WRAPPER_VALUE_RE",
   "WRAPPER_WORDS",
   "WatchdogExpired",
   "_DEADLINE",
@@ -181,6 +196,7 @@
   "_SESSION_ROOT",
   "_SUBSTITUTED",
   "_Simple",
+  "_Words",
   "__all__",
   "_added_trees",
   "_aiops_names",
@@ -267,6 +283,7 @@
   "_is_dry",
   "_is_path",
   "_judge_targets",
+  "_launcher_scan",
   "_listed",
   "_listed_commits",
   "_ln_symbolic",
@@ -293,11 +310,14 @@
   "_path_capped",
   "_pathspec_file",
   "_pathspec_magic",
+  "_pipx_end",
+  "_pipx_readings",
   "_plugin_engine_sh",
   "_plumbing_targets",
   "_pr_subcommand",
   "_prefix_dir",
   "_protected_files_under",
+  "_quotes_as_words",
   "_realpath",
   "_record_refusal",
   "_ref_destinations",
@@ -308,6 +328,7 @@
   "_resolved",
   "_rewrites_tree_from_rev",
   "_rsync_operands",
+  "_runs_prompt_event",
   "_scaffold_elsewhere",
   "_secret_template",
   "_sed_inplace",
@@ -1594,15 +1615,19 @@
    "names": [
     "_human_only"
    ],
-   "sha256": "b9ffcd965c7849125edf18909e679ab28f372c2b9039b2c06a1f0d7b12c3abe0",
+   "sha256": "4180dbb03098de5cdedd8cebbc1e7dab69a0a1a468e6c911334925929ef345a6",
    "uses": [
+    "ENGINE_RES",
     "ENV_RES",
     "FORMAT_TRAILER_RE",
     "HUMAN_FORM",
+    "PROMPT_EVENT",
     "TRAILER_RE",
     "UNINSTALL_RE",
     "_block",
     "_forge_approval",
+    "_pipx_readings",
+    "_runs_prompt_event",
     "_sets_engine_var",
     "_unbind_refusal",
     "_unbinds",
@@ -3845,6 +3870,214 @@
     "PART_RE"
    ],
    "sha256": "9c32ffc1845bc9b956d36f44554eb137fb71e8e62c4f1e6b5c472e20c678eed1",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "PROMPT_EVENT"
+   ],
+   "sha256": "336d4e1e4f477c5a397d58be337ec404f1900862f4f544b172b861cd10d555ca",
+   "uses": []
+  },
+  {
+   "names": [
+    "SCRIPT_RUNNERS"
+   ],
+   "sha256": "5e3876cf1e3959c9d3a30e8a497f099e68caa52e4453e5316059c6c3a087b7e2",
+   "uses": [
+    "SHELLS"
+   ]
+  },
+  {
+   "names": [
+    "_launcher_scan"
+   ],
+   "sha256": "a2dcd42008a5c2f338db8b25d207810888426521abf06c2c19d711240a4f3f10",
+   "uses": [
+    "LAUNCHER_TOKEN_RE",
+    "UNBIND_FD_RE",
+    "_Words"
+   ]
+  },
+  {
+   "names": [
+    "_runs_prompt_event"
+   ],
+   "sha256": "677e7d990c181bafeef9f527f13534277caa742a7c1d8d88880f374edc72d2bc",
+   "uses": [
+    "EMPTY_WORD_RE",
+    "INNER_SUBST_RE",
+    "PROMPT_EVENT",
+    "_launcher_scan",
+    "_quotes_as_words",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "PIPX_RE"
+   ],
+   "sha256": "c0a1ed0f2dda56cf1f970c0a9c197c86b831750bfe51c0edd7742d52b3583d85",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "PIPX_VERSION"
+   ],
+   "sha256": "94ebb5df5bfb743cde25c46adfc7ee08e00b8f86039d02f6612a5dcde290b730",
+   "uses": []
+  },
+  {
+   "names": [
+    "PIPX_NAME_RE"
+   ],
+   "sha256": "4092eced5e4fe9b31fd4787e6236fde414cdc0de4f9bd61a95617d9c53dba79b",
+   "uses": [
+    "PIPX_VERSION",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "PIPX_WORD_RE"
+   ],
+   "sha256": "94ca23a1b55441bf7032f652c0207104ba6832f0f1abba990683bb2181696a3d",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "PIPX_FLAGS"
+   ],
+   "sha256": "213aea3f2c3148498a2811208a200a5a1bd31e8aedd12996b88bba76650aaa18",
+   "uses": []
+  },
+  {
+   "names": [
+    "_pipx_end"
+   ],
+   "sha256": "99257d2e53bdc05ff5aeffcc866e223ab0e4912da1e142e6c1c98e2939594918",
+   "uses": [
+    "PIPX_FLAGS",
+    "PIPX_NAME_RE",
+    "PIPX_REDIRECT_RE",
+    "PIPX_WORD_RE"
+   ]
+  },
+  {
+   "names": [
+    "_pipx_readings"
+   ],
+   "sha256": "d7311688c646f1de996e64c334166a6421967ece561c9c91aa51317b490e397f",
+   "uses": [
+    "EMPTY_WORD_RE",
+    "PIPX_RE",
+    "SPACE_RUN_RE",
+    "_fold_newline_run",
+    "_pipx_end",
+    "_quotes_as_words",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "LAUNCHER_TOKEN_RE"
+   ],
+   "sha256": "8b74ba08f5d2c70d6e17cc8d773f74f82968357fa90fff1e91479a0340f04ad1",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "PLAIN_WRAPPERS"
+   ],
+   "sha256": "0e8242edef2287d5fdfb3a013d1f7491b4a003167ba8586593d6bbb5c27f71ce",
+   "uses": []
+  },
+  {
+   "names": [
+    "_Words"
+   ],
+   "sha256": "5966284591610d3b81bb89c63ef93abf227678affacfa90b8a01b28c06f07adf",
+   "uses": [
+    "LIST_MARK_RE",
+    "PLAIN_WRAPPERS",
+    "PROMPT_EVENT",
+    "RUNNERS",
+    "SCRIPT_RUNNERS",
+    "SETS_RE",
+    "SETTERS",
+    "SHELL_TEXT_RE",
+    "START_WORDS",
+    "UNREADABLE_WORD_RE",
+    "WRAPPER_VALUE_RE",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "PIPX_REDIRECT_RE"
+   ],
+   "sha256": "4b32d4f7f6153f7ccf1cc21e824e51215802fc7b0a10081a77cb1a9f6203b947",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "SETTERS"
+   ],
+   "sha256": "32b069377df0a0c8ddbba8c526d3e5629dc2362977ef3d24d96f54c02ffd2b24",
+   "uses": []
+  },
+  {
+   "names": [
+    "LIST_MARK_RE"
+   ],
+   "sha256": "277b766d07f46e5120273ad618646e549c3a442dff503e7c4fca8b16bc3d057e",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "QUOTED_RE"
+   ],
+   "sha256": "9dd9606b1d0c6417f33f5d0b758ec784d86e0c44debb3a1297482bccc566d228",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "_quotes_as_words"
+   ],
+   "sha256": "2a263809cf0f36a19fa83d169815ef900c40f3394cc93f64c7b68f7f819cef48",
+   "uses": [
+    "QUOTED_RE",
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "SHELL_TEXT_RE"
+   ],
+   "sha256": "60ea6731426690459a917d986a86b98f9977e5ce973fd9935d1ef52e54781c81",
+   "uses": [
+    "re"
+   ]
+  },
+  {
+   "names": [
+    "WRAPPER_VALUE_RE"
+   ],
+   "sha256": "3a77b6345aee8fccb6776d3ce02875aabf16a93d266f7511867cebe793bf9e5d",
    "uses": [
     "re"
    ]

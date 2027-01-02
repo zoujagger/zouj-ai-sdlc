@@ -19,7 +19,7 @@ import re
 import shutil
 import tempfile
 
-from helpers import INTENT, PLAN, ROOT, SPEC, HomeIsolation, RepoCase, git
+from helpers import INTENT, PLAN, ROOT, SPEC, HomeIsolation, PlacedEngine, RepoCase, git
 
 import guard_corpus
 
@@ -277,7 +277,7 @@ class Mcp(unittest.TestCase):
             fx.close()
 
 
-class Prompt(RepoCase):
+class Prompt(PlacedEngine, RepoCase):
     def to_plan(self, root=None):
         self.write("intent", INTENT)
         self.approve("intent")
@@ -326,6 +326,86 @@ class Prompt(RepoCase):
         self.assertEqual(self.masked((twin / ".aiops/0001-csv-export/plan.md").read_text(), twin),
                          self.masked((self.d / "plan.md").read_text(), self.root))
         self.assertIn("approved-via: prompt", (twin / ".aiops/0001-csv-export/plan.md").read_text())
+
+    MARKERS = ({"CLAUDECODE": "1"}, {"CLAUDE_CODE_CHILD_SESSION": "1"}, {"OPENCODE": "1"})
+    OLD_LAUNCHER = ROOT / "tests" / "fixtures" / "launchers" / "codex-hook-0.7.4.sh"
+
+    def routes(self):
+        """The prompt event's argv and environment by each route: the adapter, the launcher `bind` writes and 0.7.4's."""
+        r = self.run_sdlc("bind", "codex")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "bind codex")
+        hooks = json.loads((self.root / ".codex" / "hooks.json").read_text())["hooks"]
+        return (("adapter", [sys.executable, "-I", "-c", CODEX, str(LIB), "user-prompt-submit"], {}),
+                ("launcher", ["sh", "-c", hooks["UserPromptSubmit"][0]["hooks"][0]["command"]], {}),
+                ("0.7.4 launcher", ["sh", str(self.OLD_LAUNCHER), "user-prompt-submit"], {"ZOUJ_SDLC_LIB": str(LIB)}))
+
+    def typed(self, argv, prompt, **env):
+        data = {**payload("user-prompt-submit.json"), "prompt": prompt, "cwd": str(self.root)}
+        r = subprocess.run(argv, input=json.dumps(data), capture_output=True, text=True, cwd=self.root,
+                           env={**self.env, **env}, timeout=60)
+        return r.returncode, r.stdout, r.stderr
+
+    def state(self):
+        return (git(self.root, "rev-parse", "HEAD"), git(self.root, "status", "--porcelain"),
+                (self.d / "plan.md").read_bytes())
+
+    def test_agent_marker_approves_nothing(self):
+        """0057 R-3: under Claude Code's or OpenCode's marker the phrase may be an agent's. Without one it approves."""
+        self.to_plan()
+        routes = self.routes()
+        before = self.state()
+        for route, argv, env in routes:
+            for marker in self.MARKERS:
+                with self.subTest(route, marker=marker):
+                    rc, out, err = self.typed(argv, "Plan Approved 0001", **env, **marker)
+                    self.assertEqual((rc, self.state()), (0, before), err)
+                    got = json.loads(out)
+                    self.assertEqual(got["hookSpecificOutput"]["hookEventName"], "UserPromptSubmit")
+                    said = got["systemMessage"]
+                    self.assertEqual(said, got["hookSpecificOutput"]["additionalContext"])
+                    self.assertTrue(said.startswith("zouj-ai-sdlc gate NOT opened."), said)
+                    self.assertIn("OpenCode" if "OPENCODE" in marker else "Claude Code", said)
+                    self.assertIn("`sdlc approve 0001 plan` in a terminal of your own, or start Codex from one", said)
+        for route, argv, env in routes:  # the control, each time from the same commit
+            with self.subTest(route, marker=None):
+                rc, out, err = self.typed(argv, "Plan Approved 0001", **env)
+                self.assertEqual(rc, 0, err)
+                self.assertIn("gate OPENED", json.loads(out)["systemMessage"])
+                self.assertNotEqual(self.state(), before)
+                git(self.root, "reset", "-q", "--hard", before[0])
+
+    def test_marker_names_no_intent(self):
+        """A phrase with no number, and one marker that is set to something else."""
+        self.to_plan()
+        _, argv, _ = self.routes()[0]
+        said = json.loads(self.typed(argv, "Plan Approved", OPENCODE="1")[1])["systemMessage"]
+        self.assertIn("`sdlc approve NNNN plan`", said)
+        self.assertIn("gate OPENED", self.typed(argv, "Plan Approved", OPENCODE="0", CLAUDECODE="")[1])
+
+    def test_marker_changes_no_other_prompt(self):
+        self.to_plan()
+        _, argv, _ = self.routes()[0]
+        before = self.state()
+        for marker in self.MARKERS:
+            for prompt in ("hello", "Plan Approved 0001 please", "/zouj-ai-sdlc:setup solo"):
+                with self.subTest(marker=marker, prompt=prompt):
+                    self.assertEqual(self.typed(argv, prompt, **marker), (0, "", ""))
+        self.assertEqual(self.state(), before)
+        bare = Path(tempfile.mkdtemp(prefix="codex-bare-"))
+        self.addCleanup(shutil.rmtree, bare, True)
+        git(bare, "init", "-q", "-b", "main")
+        with mock.patch.dict(self.env, {"CLAUDECODE": "1"}):
+            self.assertEqual(self.codex("Plan Approved 0001", bare)[:2], (0, ""))
+
+    def test_claude_code_keeps_its_own_event(self):
+        """Claude Code sets its markers for its real hooks too, so its prompt event isn't checked."""
+        self.to_plan()
+        r = self.hook("prompt", {"prompt": "Plan Approved 0001", "cwd": str(self.root),
+                                 "hook_event_name": "UserPromptSubmit"},
+                      env={"CLAUDE_PROJECT_DIR": str(self.root), "CLAUDECODE": "1", "CLAUDE_CODE_CHILD_SESSION": "1"})
+        self.assertIn("gate OPENED", r.stdout, r.stderr)
 
     def test_other_prompts_do_nothing(self):
         self.to_plan()

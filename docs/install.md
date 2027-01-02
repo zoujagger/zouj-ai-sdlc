@@ -223,8 +223,8 @@ Without `.aiops/`, the plugin's **SDLC gates are dormant** until you run setup o
 every repo:
 - secret reads, and environment dumps (`env`, `printenv`, `export -p`, a bare `set`, `ps e`);
 - the human-only engine commands (`sdlc approve|close|unlock|hook`, the former alias `prompt`, a real `sdlc uninstall`),
-  approval trailers and
-  changes to `CLAUDECODE` (ADR 0004): they may name another repo's gate;
+  however the engine is started, a hook launcher's prompt event run by hand, approval trailers and changes to
+  `CLAUDECODE` (ADR 0004): they may name another repo's gate;
 - the agent approving a pull request or merge request in the forge (`gh pr review --approve`, `glab mr approve` and
   their `api` forms, G-GATE-08);
 - force-push and history rewrites;

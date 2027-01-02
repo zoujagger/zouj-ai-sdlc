@@ -15,7 +15,7 @@ from ..shell import DECLARE, segments, tokenize
 from ..machine import PLUGIN_ROOT
 from .bounds import _block, PATH_BYTES, PATH_LIMIT, ENGINE_MENTIONS, ENGINE_MENTIONS_LIMIT, _deadline
 from .paths import _resolved, DIR_ELSEWHERE_RE, DIR_CMD_RE, PLUGIN_DIR_RE, UNREADABLE_PATH_RE
-from .commands import WRAPPER_WORDS, CMD_POS, SHELL_FED_RE, SHELL_PREFIX, CD_OPTION_RE, SHELL_RUN_RE, SHELLS
+from .commands import WRAPPER_WORDS, CMD_POS, SHELL_FED_RE, SHELL_PREFIX, CD_OPTION_RE, SHELL_RUN_RE, SHELLS, SPACE_RUN_RE
 
 
 HUMAN_SUBS = r"(approve|close|unlock|hook|legacy-approvals)"
@@ -675,6 +675,246 @@ def _unbind_refusal(harness):
     )
 
 
+# 0057: a hook launcher's prompt event, run by hand
+PROMPT_EVENT = "user-prompt-submit"
+LAUNCHER_TOKEN_RE = re.compile(r"\n|\s|[;&|]+|\(\)|[<>$]?\(|[<>]+[&|]?|[)`$]|[^\s;&|<>()`$]+")
+SCRIPT_RUNNERS = SHELLS | {"source", "."}
+SETTERS = frozenset("alias declare export local readonly typeset".split())  # the next word may be an assignment
+LIST_MARK_RE = re.compile(r"\*+|\*+[^*/$?\[{]+\*+|\[[^]/$]*\]")  # `*`, `**Codex**`, `[0057]`: text, not a script
+QUOTED_RE = re.compile(r"""\\.|"(?:\\.|[^"\\\n])*"|'[^'\n]*'""")
+
+
+def _quotes_as_words(text):
+    """`text` with every quoted string or character as one word: `A='a b' ./x`, `"./my dir/x.sh"`, `A=a\\ b ./x`. Read
+    besides the text without its quotes, never instead, as a string may be commands (`bash -c '…'`)."""
+    return QUOTED_RE.sub(lambda m: re.sub(r"[\s;&|<>()]", "_", m.group()), text)
+
+
+# `-c`, `-xc`; bash also takes these long options with one dash
+SHELL_TEXT_RE = re.compile(r"-(?!(?:norc|rcfile|restricted|protected)\b)\w*c")
+# after one of these, which take no name of their own, the first word that is no option, value, number or assignment is
+# the command, and what follows is no script: `time grep docs/x user-prompt-submit` (but `flock f ./x …`)
+PLAIN_WRAPPERS = frozenset("builtin command env exec ionice nice nohup setsid stdbuf sudo time timeout xargs".split())
+WRAPPER_VALUE_RE = re.compile(r"-.*|\.?\d.*|\w+\+?=.*", re.S)
+
+
+class _Words:
+    """The words of one simple command, as `_launcher_scan` reads them, and those of each substitution inside it."""
+
+    def __init__(self, opener=""):
+        self.opener = opener  # what opened this level: `(`, `$(`, `<(`, `>(` or a backquote
+        self.word = ""
+        self.reset()
+
+    def reset(self):
+        """A command starts at the next word."""
+        # or at any, after a wrapper ("plain" after one of PLAIN_WRAPPERS); "-c": at the first that is no option
+        self.start, self.runner = True, False
+        self.option = False  # the word before, after a wrapper, was an option whose value may be this one
+        self.shell, self.command = False, ""  # in a shell's arguments; the command word, when it was the last word read
+        self.maybe = False  # the command word can't be read, so it may be a shell, and only options followed it
+        self.target = False  # the next word is a redirect's target
+        self.python = False  # the last wrapper was python
+        self.sourced = False  # the next word is the script that `.` or `source` reads
+
+    def end(self):
+        """The current word is complete: whether it is PROMPT_EVENT, given to a script or to a shell."""
+        w, self.word = self.word, ""
+        if not w:
+            return False
+        if self.target:
+            self.target = False
+            return False
+        bare = w.rstrip(")}")
+        command, self.command = self.command, ""
+        option, self.option = self.option, bool(re.fullmatch(r"-[A-Za-z]+|--[\w-]+", w))
+        if bare.lstrip("$") == PROMPT_EVENT and (  # `$'user-prompt-submit'` without its quotes
+            self.shell or "/" in command or UNREADABLE_WORD_RE.search(command)
+        ):
+            return True
+        if self.runner == "-c":
+            if w[0] == "-":
+                return False
+            self.runner = False
+        name = bare.rsplit("/", 1)[-1]
+        if self.shell:
+            if SHELL_TEXT_RE.match(w):  # the text it runs comes next
+                self.start, self.runner, self.shell = True, "-c", False
+        elif w == "{":  # also after `function f`
+            self.reset()
+        elif not (self.start or self.runner):
+            if self.maybe and w[0] != "-":  # `$SHELL x.sh user-prompt-submit`
+                self.maybe = False
+                self.command = "./" + w if "/" in w or w.endswith(".sh") else ""
+        elif self.start and SETS_RE.match(w):
+            self.command = w.partition("=")[2]  # `c='./x user-prompt-submit'; $c`
+            self.maybe = self.command.rsplit("/", 1)[-1] in SCRIPT_RUNNERS  # `c='sh x.sh user-prompt-submit'; $c`
+        elif self.start and (name in START_WORDS or name in SETTERS or self.maybe and w[0] == "-"):
+            pass
+        elif self.sourced:
+            if w[0] != "-":  # not the `==` of jq's `select(. == "user-prompt-submit")`
+                self.start = self.sourced = False
+                self.command = "./" + w if re.search(r"[\w$`]", w) else ""
+        elif w in (".", "source"):
+            self.sourced = self.start  # not in `time find . …`
+            self.command = ""
+        elif name in SCRIPT_RUNNERS:
+            self.start, self.shell = False, True
+        elif name in RUNNERS or re.fullmatch(r"python[\d.]*", name):
+            plain = name in PLAIN_WRAPPERS or name not in RUNNERS
+            self.runner = "plain" if plain and self.runner in (False, "plain") else True
+            self.python = name not in RUNNERS
+        elif self.python and w == "-m":  # a module and its arguments
+            self.reset()
+            self.start = False
+        else:
+            if self.runner == "plain" and not (
+                option or WRAPPER_VALUE_RE.fullmatch(w) or UNREADABLE_WORD_RE.search(w)
+            ):
+                self.runner = False
+            self.start, self.command = False, "" if w in ("[", "[[") or LIST_MARK_RE.fullmatch(w) else w
+            if w[-1] in ",:":  # `open('docs/x', 'user-prompt-submit')`, `"docs/x": "user-prompt-submit"`
+                self.command = ""
+            if self.maybe and w.endswith(".sh"):
+                self.command = "./" + w
+            self.maybe = bool(UNREADABLE_WORD_RE.search(self.command))
+        return False
+
+
+def _launcher_scan(text):
+    """Whether a script in `text` is given PROMPT_EVENT as its first argument, or a shell as any (0057 contract 1): one
+    forward pass. A script: a command word with a `/`, or one the guard can't read. A substitution is read as commands
+    of its own, and as `$` in the word it stands in; brackets as `_`. Quotes are gone, so a bracket may be only text:
+    one that is never closed just starts a command."""
+    levels, brackets = [_Words()], 0  # the open levels; how many of them a `)` closes
+    for m in LAUNCHER_TOKEN_RE.finditer(text):
+        t, now = m.group(), levels[-1]
+        before, after = text[m.start() - 1 : m.start()], text[m.end() : m.end() + 1]
+        if t == "`":
+            closes = now.opener == "`" and (not after or after.isspace() or not before.isspace())
+        else:
+            closes = t == ")" and brackets > 0
+        if t[0] in "\n;&|" or t == "()":  # an operator, a line's end, or `f()`, before a function's body
+            if now.end():
+                return True
+            if t != "&" or after not in ("<", ">"):  # `&>f` is a redirect
+                now.reset()
+        elif t.isspace():
+            if now.end():
+                return True
+        elif closes:
+            while True:  # also out of a backquote that `)` leaves open
+                level = levels.pop()
+                if level.end():
+                    return True
+                if t == "`" or level.opener != "`":
+                    break
+            brackets -= t == ")"
+            levels[-1].word += "_" if level.opener == "(" else "$"
+        elif t == "`" or t[-1] == "(":
+            levels.append(_Words(t))
+            brackets += t != "`"
+        elif t[0] in "<>":
+            if UNBIND_FD_RE.fullmatch(now.word):  # `2>f`, `{fd}>f`
+                now.word = ""
+            elif now.end():
+                return True
+            now.target = True
+        else:
+            now.word += t
+    return any(level.end() for level in levels)
+
+
+def _runs_prompt_event(cmd):
+    """Whether the command runs a hook launcher's prompt event by hand, under any file name (0057 R-1): the launcher
+    would take its input for what the human typed. Read as written and with its continuations joined, and each with its
+    inner substitutions as one word, for a backquote the scan pairs otherwise; and with each quoted string as one."""
+    joined = cmd.replace("\\\n", "")
+    if PROMPT_EVENT not in re.sub(r"[\\'\"]", "", joined):
+        return False
+    for text in dict.fromkeys((cmd, joined, _quotes_as_words(joined))):
+        text = re.sub(r"[\\'\"]", "", EMPTY_WORD_RE.sub(r"\1_", text))
+        if PROMPT_EVENT in text and any(_launcher_scan(t) for t in {text, INNER_SUBST_RE.sub("$", text)}):
+            return True
+    return False
+
+
+# 0057: the engine, started by its package's name
+PIPX_RE = re.compile(r"(?<![\w.-])pipx(?:\.pyz)?(?P<closed>[)`}]*)(?=[ \t])")
+# what may follow the name: versions and addresses, whatever they hold, and redirects, which look like versions
+PIPX_VERSION = (
+    r"[ \t]*(?:\([^()]*\)|(?:===?|~=|!=|@|[<>](?![<>(])=?)[ \t]*(?:\$\([^()]*\)|`[^`]*`|[^\s;&|<>()`])+)"
+)
+PIPX_NAME_RE = re.compile(
+    rf"\$?zouj[-_.]+ai[-_.]+sdlc(?![\w./-])(?:\[[\w,. -]*\])?(?:{PIPX_VERSION})*", re.I
+)
+PIPX_WORD_RE = re.compile(r"[ \t]*((?:\$\([^()]*\)|`[^`]*`|[^\s;&|<>])+)")
+PIPX_REDIRECT_RE = re.compile(r"[ \t]*(?:\d+|\{\w+\})?(?:&>>?|[<>]+[&|]?)[ \t]*[^\s;&|<>]*")
+PIPX_FLAGS = frozenset(  # pipx 1.8.0's options that take no value; any other may take one (plan, stress test 2)
+    "-- --no-cache --path --pypackages --system-site-packages --editable -e --fetch-missing-python "
+    "-q --quiet -v --verbose --global".split()
+)
+
+
+def _pipx_end(text, i, seen):
+    """Where the engine's name ends when `text[i:]`, after a `pipx`, is `[options] run [options] <name>`, else 0.
+    Redirects are passed over. `seen`: where earlier searches in `text` stood, as from there they found no name."""
+    run = value = False  # `run` was read; the next word may be an option's value
+    end = 0
+    while (i, run, value) not in seen:
+        seen.add((i, run, value))
+        m = PIPX_REDIRECT_RE.match(text, i)
+        if m:
+            i = m.end()
+            continue
+        m = PIPX_WORD_RE.match(text, i)
+        if not m:
+            return end
+        name = run and PIPX_NAME_RE.match(text, m.start(1))
+        if name:
+            i = end = name.end()
+            if not value:
+                return end
+            value = False  # perhaps only `--spec`'s: the program may follow
+            continue
+        w, i = m.group(1), m.end()
+        if not run:
+            run = w == "run"
+            if not run and w[0] != "-":
+                return 0
+        elif w[0] == "-":
+            value = "=" not in w and w not in PIPX_FLAGS
+        elif w == "@":  # `zouj-ai-sdlc @ git+…`, a requirement with its address
+            value = True
+        elif value:
+            value = False
+        else:
+            return end  # another program
+    return end
+
+
+def _pipx_readings(cmd):
+    """`cmd` with each `pipx run … zouj-ai-sdlc` read as `sdlc`, which it starts (0057 contract 2): as written and with
+    its continuations joined, without quotes and backslashes, and with each quoted string as one word; none when it has
+    no such run. Only the program that `pipx run` starts is read so: elsewhere the name is a path, a repository or a
+    package. One forward pass each."""
+    out = []
+    joined = cmd.replace("\\\n", "")
+    if "pipx" not in re.sub(r"[\\'\"]", "", joined):
+        return out
+    for text in dict.fromkeys((cmd, joined, _quotes_as_words(joined))):
+        text = re.sub(r"[\\'\"]", "", EMPTY_WORD_RE.sub(r"\1_", text))
+        parts, done, seen = [], 0, set()
+        for m in PIPX_RE.finditer(text):
+            end = _pipx_end(text, m.end(), seen) if m.start() >= done else 0
+            if end:
+                parts += (text[done : m.start()], "sdlc", m.group("closed"), " ")
+                done = end
+        if parts:
+            out.append(SPACE_RUN_RE.sub(_fold_newline_run, "".join(parts) + text[done:]))  # as `plain` is (0025)
+    return list(dict.fromkeys(out))
+
+
 def _fold_newline_run(m):
     r"""A whitespace run with three or more newlines keeps what comes before its first and after its last, with two
     newlines between: a single `\s` crosses neither, `\s+` crosses both, so no pattern reads them differently."""
@@ -688,7 +928,8 @@ def _human_only(cmd, plain, hook_sh, human_only, initialized_, copy=False):
     may be another repo's gate, so where the session started says nothing about the risk. `copy`: only the copy
     and import patterns (ENGINE_RES[7..9]) matched, so the refusal says so (0052 S10, contract 9).
     0054: also an unbind of a harness whose hooks call the guards (`_unbinds`), with a message of its own.
-    0055 and 0056: and the hidden forms of the six, with the generic one."""
+    0055 and 0056: and the hidden forms of the six, with the generic one.
+    0057: and a hook launcher's prompt event run by hand; what is refused after `sdlc` is after `pipx run` of it too."""
     if TRAILER_RE.search(plain) or (
         "AIOps-" in plain  # both alternatives need it; the scan is quadratic on one long word (0025 S17)
         and "Approval" in plain
@@ -716,17 +957,35 @@ def _human_only(cmd, plain, hook_sh, human_only, initialized_, copy=False):
             "leave them alone; the human sets ZOUJ_SDLC_LIB in their own terminal before starting the harness, or runs "
             "sdlc bind or sdlc repair from the engine they want (ZOUJ_SDLC_DEV is set only by make dev).",
         )
-    if any("--dry-run" not in m.group(3).split("#", 1)[0].split() for m in UNINSTALL_RE.finditer(plain)):
+    pipx = _pipx_readings(cmd)  # 0057: `sdlc` under another name, for the checks on `sdlc` below
+    uninstalls = (m.group(3) for text in (plain, *pipx) for m in UNINSTALL_RE.finditer(text))
+    if any("--dry-run" not in rest.split("#", 1)[0].split() for rest in uninstalls):
         return _block(
             "G-GATE-07",
             "`sdlc uninstall` removes the workflow's files; it is human-only.",
             "preview it with `sdlc uninstall --dry-run`; the human runs the real uninstall in their own terminal.",
         )
-    unbound = _unbinds(cmd, plain)
-    if unbound == HUMAN_FORM:
-        human_only, copy = True, False  # the generic message below; a copy lifted by 0052 lifts nothing here
-    elif unbound:
+    procedure = (
+        "stop and ask the human: they type `Intent|Spec|Plan Approved NNNN` in the prompt, "
+        "or run the command in their own terminal."
+        if initialized_
+        else "stop and ask the human: they type the command or phrase in the prompt themselves "
+        "(`/zouj-ai-sdlc:setup solo|team` sets up this repo), or run it in their own terminal."
+    )
+    if _runs_prompt_event(cmd):
+        return _block(
+            "G-GATE-07",
+            f"running a hook launcher's `{PROMPT_EVENT}` event by hand could approve a gate with a made-up phrase; only "
+            "Codex runs it, for what the human types.",
+            f"{procedure} If the command only mentions it, leave out the script's path, or write the text with the "
+            "Edit/Write tool.",
+        )
+    found = [_unbinds(cmd, plain), *(_unbinds(text, text) for text in pipx)]
+    unbound = next((f for f in found if f and f != HUMAN_FORM), "")
+    if unbound:
         return _unbind_refusal(unbound)
+    if HUMAN_FORM in found or any(r.search(text) for text in pipx for r in ENGINE_RES[:7]):  # not the copy patterns
+        human_only, copy = True, False  # the generic message below; a copy lifted by 0052 lifts nothing here
     if human_only and copy:
         return _block(
             "G-GATE-07",
@@ -741,11 +1000,7 @@ def _human_only(cmd, plain, hook_sh, human_only, initialized_, copy=False):
             "G-GATE-07",
             "`sdlc approve|close|unlock|hook|prompt|legacy-approvals` and the plugin's `hooks/engine.sh` are "
             "human-only (or hook-only).",
-            "stop and ask the human: they type `Intent|Spec|Plan Approved NNNN` in the prompt, "
-            "or run the command in their own terminal."
-            if initialized_
-            else "stop and ask the human: they type the command or phrase in the prompt themselves "
-            "(`/zouj-ai-sdlc:setup solo|team` sets up this repo), or run it in their own terminal.",
+            procedure,
         )
     if _forge_approval(plain):  # linear (R2-3); `$G`, `g[h]`, `{gh,}` name no `gh` (R1-1, R2-4)
         return _block(

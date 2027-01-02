@@ -646,17 +646,32 @@ def _guard_main():
     return 2, message
 
 
+MARKED = {"claude": "Claude Code", "opencode": "OpenCode"}  # approvals.agent_marker()'s answers
+
+
+def _marked(marker, match):
+    """What the human reads when a phrase arrives under another harness's marker (0057 contract 4)."""
+    kind, ident = match.group(1).lower(), match.group(2) or "NNNN"
+    return (
+        f"zouj-ai-sdlc gate NOT opened. This Codex session carries the marker of {MARKED[marker]}, so the engine can't "
+        "tell your phrase from an agent's, and nothing was approved. "
+        f"Run `sdlc approve {ident} {kind}` in a terminal of your own, or start Codex from one."
+    )
+
+
 def _prompt_main():
     """(stdout, stderr) of user-prompt-submit: an `Intent|Spec|Plan Approved [NNNN]` typed as the whole prompt is
     approved by cli_hooks.hook_prompt's approval branch (approvals.approve, via="prompt"); its message is shown to the
     human as systemMessage too. `/zouj-ai-sdlc:setup` and every other prompt pass untouched, as does an error: it
-    approves nothing and never blocks the prompt (spec R-6, R-7)."""
+    approves nothing and never blocks the prompt (spec R-6, R-7). Under Claude Code's or OpenCode's marker nothing is
+    approved (0057 R-3): one of their agents may have started this Codex, or run the launcher by hand."""
     try:
         from .. import cli, cli_hooks
 
         data = _parse(_read())
         prompt = data.get("prompt")
-        if not isinstance(prompt, str) or not cli.APPROVE_RE.match(prompt):
+        match = cli.APPROVE_RE.match(prompt) if isinstance(prompt, str) else None
+        if not match:
             return "", ""
         cwd = _string(data, "cwd")
         if not os.path.isabs(cwd) or not os.path.isdir(cwd):
@@ -665,6 +680,11 @@ def _prompt_main():
         warning = cc.location_warning(root, os.environ)
         if warning:  # an approval is never made by an engine the agent can change (0053 contract 7)
             return "", warning
+        marker = cli.approvals.agent_marker()
+        if marker and cli.initialized(Path(root)):
+            said = _marked(marker, match)
+            inner = {"hookEventName": "UserPromptSubmit", "additionalContext": said}
+            return json.dumps({"hookSpecificOutput": inner, "systemMessage": said}), ""
         os.environ["CLAUDE_PROJECT_DIR"] = root
         os.chdir(root)
         saved = sys.stdout

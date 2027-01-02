@@ -4,7 +4,8 @@ import re
 import unittest
 from pathlib import Path
 
-import test_human_only_0056 as t0056  # the module, not its classes: unittest would run those tests twice
+import test_human_only_0056 as t0056  # the modules, not their classes: unittest would run those tests twice
+import test_human_only_0057 as t0057
 
 from sdlc_engine import cli
 from sdlc_engine.engine_record import USER_SITE_ENTRY
@@ -582,18 +583,23 @@ class Docs0056(unittest.TestCase):
     def test_left_open_by_0056(self):
         row, entry = self.row("Left open by 0056 |"), self.entry("0056")
         by_hand = t0056.BY_HAND % "…"  # review round 1: the launcher's prompt event, run by the agent
-        self.holds(row, "`.codex/sdlc-hook.sh`")
-        self.holds(self.row("A phrase typed into a Codex session"), by_hand, "0056")
+        self.holds(row, "`.codex/sdlc-hook.sh`", "Closed by 0057")
+        self.holds(self.row("A phrase typed into a Codex session"), by_hand, "Closed by 0057")
         changelog = self.text("CHANGELOG.md").split("- **0056", 1)[1].split("- **0055", 1)[0]
-        for text in (row, entry, self.row("A phrase typed into a Codex session"), changelog):  # one certainty everywhere
-            self.holds(text, "by the code", "wasn't run", "recorded engine", "outside the project")
-        self.holds(entry, by_hand, "whatever harness", "To be closed by the next intent, before the next release",
-                   "`sudo cp $(which sdlc) $dir`")  # fmt: skip
+        for text in (row, entry, self.row("A phrase typed into a Codex session"), changelog):  # 0057: nowhere still open
+            for old in ("to be closed", "To be closed", "No guard refuses", "no guard refuses"):
+                self.assertNotIn(old, text)
+        self.assertIn("closed by 0057", changelog)
+        self.holds(entry, by_hand, "whatever harness", "`sudo cp $(which sdlc) $dir`")
+        closed = [b for b in entry.split(" - ") if "Closed by 0057" in b]
+        self.assertEqual(len(closed), 2)
+        self.holds(closed[0], by_hand)
+        self.holds(closed[1], "`pipx run zouj-ai-sdlc approve 0001 plan`")
         classes = (  # one example of each class; test_human_only_0056.GAPS has the others
             "sdlc ?rompt < f", "x=prompt; $s $x < f", "$sdlc $x 0001 plan", "env --split-string=\"sdlc $x 0001 plan\"",
             "A=\"a b\" $(which sdlc) $x 0001 plan", "$'sdlc' $x 0001 plan", "$(which sdlc)$y $x 0001 plan",
             "find . -exec $(which sdlc) $x 0001 plan \\;", "echo a\\\\\n$(which sdlc) $x 0001 plan",
-            "$(find / -name sdlc -type f | head -1) $x 0001 plan", "pipx run zouj-ai-sdlc approve 0001 plan",
+            "$(find / -name sdlc -type f | head -1) $x 0001 plan",
         )  # fmt: skip
         self.assertLessEqual(set(classes), set(t0056.GAPS))
         self.holds(entry, *(f"`{gap}`".replace("\n", "⏎") for gap in classes))
@@ -635,6 +641,68 @@ class Docs0056(unittest.TestCase):
                 text = self.text(f".aiops/{folder}/review.md")
                 self.assertEqual(text.count(f"CI runs Ubuntu with Python 3.12 only: {new}"), 1)
                 self.assertNotIn(old, text)
+
+
+class Docs0057(unittest.TestCase):
+    """0057 S4 (AC-5): the docs say that the two routes are closed, what stays open and what Codex users must know."""
+
+    holds, row, entry, text = Docs0054.holds, Docs0054.row, Docs0055.entry, Docs0056.text
+
+    def test_threat_rows(self):
+        _, mitigation, residual = self.row("The agent runs a human-only engine command").split(" | ")
+        self.holds(mitigation, "since 0057 `pipx run zouj-ai-sdlc` read as `sdlc`", "`user-prompt-submit`")
+        self.holds(residual, "Left open by 0057")
+        typed = self.row("A phrase typed into a Codex session")
+        self.holds(typed.split(" | ")[1], "under any file name",
+                   "approves nothing while Claude Code's or OpenCode's marker is set")  # fmt: skip
+        self.holds(typed.split(" | ")[2], "Left open by 0057")
+
+    def test_left_open_by_0057(self):
+        self.holds(self.row("Left open by 0057 |"), "a script", "nothing stops under Codex", "marker", "no live Codex run")
+        entry = self.entry("0057")
+        gaps = (  # one example of each class; test_human_only_0057.py pins them all
+            "e=user-prompt-submit; sh .codex/sdlc-hook.sh $e", "find . -exec sh .codex/sdlc-hook.sh user-prompt-submit \\;",
+            "sh .codex/sdlc-hook.sh user-prompt-submi{t,}", "PATH=.codex:$PATH sdlc-hook.sh user-prompt-submit",
+            "p=pipx; $p run zouj-ai-sdlc approve 0001 plan", "sh .codex/sdlc-hook.sh $(echo user-prompt-submit)",
+            "set -- user-prompt-submit; . .codex/sdlc-hook.sh", "$b $f user-prompt-submit", "$SHELL x user-prompt-submit",
+            "f() { ./x \"$1\"; }; f user-prompt-submit", "echo user-prompt-submit | xargs ./x",
+            "echo 'sh .codex/sdlc-hook.sh user-prompt-submit' | sh", "parallel ./x ::: user-prompt-submit",
+            "eval \"$(jq -r '.hooks.UserPromptSubmit[0].hooks[0].command' .codex/hooks.json)\" < p",
+            "./.codex/sdlc-hook.sh $z user-prompt-submit", "./x, user-prompt-submit",
+            "bash -co posix 'sh .codex/sdlc-hook.sh user-prompt-submit'",
+            "pipx run $OPTS zouj-ai-sdlc approve 0001 plan", "pipx3 run zouj-ai-sdlc approve 0001 plan",
+            "uvx pipx@latest run zouj-ai-sdlc approve 0001 plan", "pipx run < <(cat p) zouj-ai-sdlc approve 0001 plan",
+            "sh -c './x \"$@\"' _ user-prompt-submit", "A='a b' sh -c 'sh .codex/sdlc-hook.sh user-prompt-submit'",
+            "bash -c '\"./my dir/x.sh\" user-prompt-submit'",
+            "pipx run --python $(dirname $(which python3))/python3 zouj-ai-sdlc approve 0001 plan",
+            "pipx run \"zouj-ai-sdlc; python_version>'3'\" approve 0001 plan",
+            "pipx run git+https://g/x/zouj-ai-sdlc approve 0001 plan",
+        )  # fmt: skip
+        self.assertLessEqual(set(gaps), set(t0057.LAUNCHER_GAPS + t0057.PIPX_GAPS))
+        self.holds(entry, *(f"`{gap}`" for gap in gaps))
+        self.holds(
+            entry, "A script the agent writes", "Under `team`", "under Codex there is nothing", "G-SCAF-01", "`case` arm",
+            "`CLAUDECODE`, `CLAUDE_CODE_CHILD_SESSION` or `OPENCODE`", "not from a release or a live session",
+            "only once the engine it runs is upgraded", "It can refuse you too", "another tool's script",
+            "`/usr/bin/grep user-prompt-submit docs/x`", "`sudo -E rg -g '*.py' user-prompt-submit`",
+            "`pipx run --newopt ruff zouj-ai-sdlc $x`", "`sdlc why G-GATE-07`",  # the refused mentions
+            "`pre-tool-use`", "`tool`", "`stop`", "`idle`", "false line to the audit log", "`/fix` test lock is released",
+            "its adapter has no approval code", "No live Codex session was run",
+        )  # fmt: skip
+
+    def test_where_people_look(self):
+        self.holds(self.text("README.md"), "**Start Codex from a terminal of your own.**")
+        self.holds(self.text("docs/install.md"), "a hook launcher's prompt event run by hand")
+        dormant = Docs0052.arch().split("- **Gates dormant by default.**", 1)[1].split("\n- **", 1)[0]
+        self.holds(" ".join(dormant.split()), "since 0057 any of them after `pipx run zouj-ai-sdlc`")
+
+    def test_changelog(self):
+        raw = (ROOT / "CHANGELOG.md").read_text()
+        parts = raw.split("\n- **0057", 1)
+        self.assertEqual(len(parts), 2)
+        self.holds(" ".join(parts[1].split("\n- **", 1)[0].split()), "`G-GATE-07`", "`pipx run zouj-ai-sdlc approve`",
+                   "launcher", "no longer opens a gate", "another tool's script", "commit message", "`sdlc why G-GATE-07`",
+                   "upgrade the engine, then run `sdlc repair`", "Left open by 0057", "live Codex session")  # fmt: skip
 
 
 if __name__ == "__main__":

@@ -7,6 +7,21 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 The release intent sorts these into sections.
 
+- **0057 — Two more ways for the agent to open its own gate are refused** (`.aiops/0057-close-launcher-and-pipx-routes/`).
+  Under `solo`, the agent could run Codex's hook launcher by hand with a made-up approval phrase, or call the human-only
+  commands as `pipx run zouj-ai-sdlc approve`. Both are now refused (`G-GATE-07`) under Claude Code, Codex and OpenCode,
+  wherever their hooks run.
+  - **Start Codex from a terminal of your own.** Codex's prompt event now approves nothing when it finds Claude Code's or
+    OpenCode's session marker. If you start Codex from inside one of them, a phrase you type there no longer opens a gate; the
+    message says so. Use `sdlc approve` in your own terminal.
+  - **Some harmless text is refused too**, in every repo: another tool's script run with `user-prompt-submit` as its first
+    argument, and a search, a commit message or a heredoc that holds one of the refused commands. `sdlc why G-GATE-07` says how
+    to reword it. An ordinary search for the event passes, unless the search program is given by its path or a variable, or
+    follows a wrapper with an option (`sudo -E rg …`). Reading or committing the launcher files passes, and so do paths,
+    clones and installs of `zouj-ai-sdlc`.
+  - **Codex users: upgrade the engine, then run `sdlc repair` in each bound repo.** The same goes for OpenCode.
+  - Not every form is refused: a script the agent writes still passes, and under Codex nothing else stops it
+    (`docs/architecture.md`, "Left open by 0057"). Neither part has been tried in a live Codex session yet.
 - **0056 — The hook aliases are gone, and the guard refuses `prompt`** (`.aiops/0056-close-prompt-alias/`). `sdlc` no longer
   takes `pre-edit`, `pre-bash`, `prompt`, `session-start` or `post-edit` as commands: each is an unknown command, exit 1.
   The alias `prompt` let the agent open a gate under `solo` with a made-up approval phrase. If a script of yours calls an
@@ -25,10 +40,8 @@ The release intent sorts these into sections.
     before. It hasn't been pasted from a real uv, pipx or plugin install yet.
   - **Codex users: upgrade the engine, then run `sdlc repair` in each bound repo.** The same goes for OpenCode. An older
     `sdlc` left on the machine keeps its aliases.
-  - What still gets through is in `docs/architecture.md`, "Left open by 0056". One route is to be closed before the next
-    release: in a repo bound to Codex, no guard refuses the agent's own run of the Codex launcher's prompt event with a
-    made-up approval phrase. That run checks no agent marker, so by the code it opens a gate under `solo` while the
-    recorded engine is there and outside the project; the opening itself wasn't run.
+  - What still gets through is in `docs/architecture.md`, "Left open by 0056". The route it left through the Codex launcher is
+    closed by 0057.
 - **0055 — Hidden forms of the human-only commands are refused** (`.aiops/0055-hidden-human-only-forms/`). The agent's
   `sdlc approve`, `close`, `unlock`, `hook` and `legacy-approvals` passed the guard when written in backquotes, in a
   here-string, in a variable, behind a redirect or with a line continuation. They are now refused with `G-GATE-07`, as the

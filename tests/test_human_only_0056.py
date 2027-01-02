@@ -157,9 +157,8 @@ GAPS = (  # "Left open by 0056": they pass; a later change that closes one moves
     "<<<\"a b\" $(which sdlc) $x 0001 plan", "2>\"a b\" $(which sdlc) $x 0001 plan", "$'sdlc' $x 0001 plan",
     "echo a\\\\\n$(which sdlc) $x 0001 plan", "$\"sdlc\" $x 0001 plan", "$(which sdlc)$y $x 0001 plan",
     "$(find / -name sdlc -type f | head -1) $x 0001 plan",  # review round 3
-    "pipx run zouj-ai-sdlc approve 0001 plan", "pipx run zouj-ai-sdlc prompt < f",
 )  # fmt: skip
-# review round 1: open too, for the next intent; `%s` is the engine the launcher asks for, from .codex/hooks.json
+# review round 1, closed by 0057; `%s` is the engine the launcher asks for, from .codex/hooks.json
 BY_HAND = "sh .codex/sdlc-hook.sh user-prompt-submit %s < payload.json"
 HEADS = ("", "unbind sdlc unbind ", "approve \\\n", "sdlc 2>f ")
 HOSTILE = (  # with 0054's and 0055's, after each head, up to the 65,536-byte cap
@@ -285,10 +284,9 @@ class Routes(t0054.RouteCase):
                 self.assertEqual(self.bound(harness, "S=$(command -v sdlc)\n$S status"), (0, ""))
         self.assertEqual(self.snapshot(), before)
 
-    def test_codex_launcher_by_hand_stays_open(self):
-        """Review round 1, "Left open by 0056": no guard refuses the agent's own run of the Codex launcher's prompt
-        event, with the arguments it asks for. Only judged here, never run. The change that closes it turns this test
-        round."""
+    def test_codex_launcher_by_hand_is_refused(self):
+        """Review round 1 left it open and 0057 closes it: the agent's own run of the Codex launcher's prompt event, with
+        the arguments it asks for. Only judged here, never run."""
         hooks = json.loads((self.root / ".codex" / "hooks.json").read_text())["hooks"]
         said = hooks["UserPromptSubmit"][0]["hooks"][0]["command"]
         engine = re.search(r"sdlc-hook\.sh\" user-prompt-submit (--engine .*) \|\| exit 2$", said).group(1)
@@ -301,7 +299,9 @@ class Routes(t0054.RouteCase):
         (self.root / "payload.json").write_text("{}\n")
         for harness in self.HARNESSES:
             with self.subTest(harness):
-                self.assertEqual(self.bound(harness, by_hand), (0, ""))
+                status, said = self.bound(harness, by_hand)
+                self.assertEqual(status, 2, said)
+                self.assertIn("BLOCKED [G-GATE-07] by zouj-ai-sdlc: running a hook launcher's", said)
 
     def test_other_directories(self):
         before = self.snapshot()
