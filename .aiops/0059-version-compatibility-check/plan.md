@@ -68,7 +68,7 @@ release bump breaks none.
     `test_plugin_tree.py` → a drifted or missing constant isn't reported. `test_release.py::CheckVersion` → a wrong one passes.
     `test_bind_engine.py` → a build whose two sources differ gets a launcher that its own engine would refuse
   - Covers: AC-1, AC-2
-- [ ] **S2**: Compare versions and word the messages; register `G-VER-01` (R-2, R-4, R-10, R-13, contracts 1 to 3).
+- [x] **S2**: Compare versions and word the messages; register `G-VER-01` (R-2, R-4, R-10, R-13, contracts 1 to 3).
   - Files: `tests/test_compat.py` (create), `tests/test_rules.py` (modify), `lib/sdlc_engine/compat.py` (create),
     `lib/sdlc_engine/resources/defaults/rules`, `lib/sdlc_engine/resources/defaults/rules.md` (modify)
   - Test first: `test_compat.py::Compare`, `Launcher`, `Messages` → no module. The cases are every row of R-3, `rc` and `.dev`
