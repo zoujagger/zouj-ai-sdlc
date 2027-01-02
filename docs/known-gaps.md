@@ -856,11 +856,11 @@ Every known gap, with its forms, examples and residuals. The summary table is in
     mismatch.
   - For a launcher from a 0.7 release, Codex's check starts one more `git` process per call, to find the file.
   - A recorded file that can't be read counts as an edited one, since its hash can't be checked: from another minor version it
-    only warns, where a readable one refuses a typed approval. For a guidance file (`AGENTS.md`, `GEMINI.md`) the advised
-    `sdlc upgrade` then ends in a traceback naming the file, and for a bound launcher `sdlc repair` refuses; `sdlc unbind`
-    refuses for either. Restore the file's permissions first, or delete the launcher and run `sdlc repair`.
+    only warns, where a readable one refuses a typed approval. For a guidance file (`AGENTS.md`, `GEMINI.md`) `sdlc upgrade`,
+    `sdlc repair` and `sdlc list-installed` then end in a traceback naming the file, even where a message advises one of them,
+    and for a bound launcher `sdlc repair` refuses; `sdlc unbind` refuses for either. Restore the file's permissions first, or delete the launcher and run `sdlc repair`.
   - `sdlc doctor` and the terminal's approval print the engine directory written in a launcher, one committed to a clone
-    included, whatever its length or wording. Control characters are replaced, so it can't forge a line. On an older Python, a
+    included, cut to 200 bytes but whatever its wording. Control characters are replaced, so it can't forge a line. On an older Python, a
     path of more than 255 characters in install-state could also show in an error's text, escaped (not reproduced).
   - `sdlc doctor` shows "version unknown" for an engine whose `_version.py` is a link, as some installers make.
   - No live Codex or OpenCode session was run: the tests start the real launchers and the real plugin with made-up calls. Both are
