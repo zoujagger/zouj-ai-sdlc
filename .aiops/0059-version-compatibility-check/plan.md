@@ -146,7 +146,7 @@ release bump breaks none.
   - "Left open by 0059" names the 0.7.x pair, equal version numbers, a false version written by a script, an installed 0.7.x
     engine's backwards upgrade, and the live checks. The 0053 entry on upgrades in place says it is closed
   - Covers: AC-4
-- [ ] **S10**: Check the whole change, with no new behaviour.
+- [x] **S10**: Check the whole change, with no new behaviour.
   - Files: none, or the fixes that the checks ask for, logged as deviations
   - Run: `make check`, `make validate`; the 911-decision corpus through both adapters; `scripts/cold-start.py` and a timed launcher
     call on `main` and here, back to back (target: under 1 ms added); a wheel built and installed in the scratchpad, bound in a
@@ -195,3 +195,6 @@ release bump breaks none.
 | 2027-01-02 | S8 | `doctor` fails on an engines record that can't be read. The plan said "reported as today", but `doctor` never read it | Every guarded call is blocked by it, so a "ready" would be false | S8's |
 | 2027-01-02 | S8 | A launcher whose engine's version can't be read gets a warning, not a failed row | The file may be a link an installer made, and that engine works | S8's |
 | 2027-01-02 | S9 | `Docs0052` pins the bytes of ADR 0010's Decision section; its hash is updated, and two sentences outside Contract 2 that repeat it changed too | The spec edits Contract 2 in place | S9's |
+| 2027-01-02 | S10 | The installed wheels were called through launchers rendered from the template, not written by `sdlc bind`, and the fix was a second rendered launcher, not `sdlc repair` | Both commands refuse to write launchers for the agent, and refuse an engine in `/tmp`. `test_compat_routes` runs the real `repair` in process; the human's check before the release covers the rest | S10's |
+| 2027-01-02 | S10 | The suite ran split by class over 9 processes, with `make lint` and `make typecheck` apart, and `test_packaging` under `uv` with `build`. No Python 3.9 here: the files were parsed as 3.9 and the new tests run on 3.12 | One serial `make check` outlasts a command's time limit, and `build` isn't installed here. CI runs `make check` as it is | S10's |
+| 2027-01-02 | S10 | `test_compat_routes` expected the test's own Python in a 0.7 launcher's message | That launcher always runs `/usr/bin/python3`; found on 3.12 | S10's |

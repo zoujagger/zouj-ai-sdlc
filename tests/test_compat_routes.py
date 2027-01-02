@@ -293,7 +293,10 @@ class Warnings(Approval):
                 first, err = self.typed(version, "hello")
                 self.assertEqual((list(first), err), (["systemMessage"], ""))
                 self.assertTrue(first["systemMessage"].startswith(self.text("codex", version)), first)
-                self.assertIn(engine_record.engine_command("repair"), first["systemMessage"])
+                engine = engine_record.running()
+                if version is None and os.access("/usr/bin/python3", os.X_OK):  # what a 0.7 launcher runs
+                    engine = engine._replace(py="/usr/bin/python3")
+                self.assertIn(engine_record.engine_command("repair", engine=engine), first["systemMessage"])
                 self.assertEqual(self.typed(version, "again"), ({}, ""))
                 self.clean_session()
                 self.assertEqual(self.typed(version, "hello")[0], first)
