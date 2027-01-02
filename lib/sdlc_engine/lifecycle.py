@@ -334,7 +334,10 @@ def launcher_rows(root):
     for entry in ledger.values():
         if isinstance(entry, dict) and isinstance(entry.get("owners"), dict):
             owners.update(entry["owners"])
-    return [(*_launcher_row(root, harness, ledger), "") for harness in LOCAL_FILES if harness in owners]
+    from . import compat
+
+    rows = [(*_launcher_row(root, harness, ledger), "") for harness in LOCAL_FILES if harness in owners]
+    return rows + [(None, line, "") for line in compat.bound_lines(root, skip=owners)]  # one no ledger names (0059)
 
 
 def migration_note(files):

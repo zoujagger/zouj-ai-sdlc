@@ -13,6 +13,7 @@ from helpers import PlacedEngine, RepoCase, put_old_launcher
 from test_compat_repo import Engines as Repo
 
 from sdlc_engine import _version, compat, engine_record, engine_roots
+from test_shell_hooks import AS_ROOT, ROOT_SKIP
 
 
 def version_file(lib, text):
@@ -190,6 +191,19 @@ class Launchers(PlacedEngine, RepoCase):
             self.assertTrue(row.startswith("  ! "), row)
             self.assertIn("is from 1.2.3 and the version of the engine in ~/opt/lib can't be read", row)
 
+    @unittest.skipIf(AS_ROOT, ROOT_SKIP)
+    def test_bound_launcher_that_cannot_be_read(self):
+        """Round 2: recorded in the ledger, which is the usual case."""
+        (self.root / ".codex" / "sdlc-hook.sh").chmod(0)
+        for command in ("doctor", "status"):
+            self.assertIn("codex launcher .codex/sdlc-hook.sh: changed since the engine wrote it", self.rows(command)[1][0])
+
+    def test_launcher_behind_a_link(self):
+        (self.root / ".codex").rename(self.root / "real")
+        (self.root / ".codex").symlink_to("real")
+        line, = compat.bound_lines(self.root)
+        self.assertEqual(line, "codex launcher .codex/sdlc-hook.sh: it or its folder is a link, so its version isn't read")
+
     def test_terminal_says_it_and_approves(self):
         """R-11: `sdlc approve` prints the mismatch of a bound launcher too."""
         version_file(self.lib, "1.3.0")
@@ -244,6 +258,7 @@ class OtherLaunchers(Recorded):
                 r = self.sdlc("0.9.0", "doctor")
                 self.assertEqual(r.stderr, "")
                 self.assertIn("\ndoctor: ", r.stdout)
+                self.assertIn("  ! the Codex launcher names no version", r.stdout)  # no ledger names it (round 2)
         self.assertIn("the Codex launcher names no version", self.approve())
 
 

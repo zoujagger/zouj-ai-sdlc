@@ -23,6 +23,7 @@ NAMES = {"codex": "Codex launcher", "opencode": "OpenCode launcher"}
 MAX_LAUNCHER = 65536
 MAX_VERSION = 64  # characters: int() refuses a number of thousands of digits
 UNKNOWN = "an unknown version"
+EDITED = "you edited or that can't be read"
 CHECKED_FROM = (0, 8)  # the repository's files recorded by an engine from before this check only warn
 REVIEW = ", then review the hooks in /hooks"  # Codex skips a changed hook until the human has reviewed it
 
@@ -202,13 +203,18 @@ def moved(name, lib, version):
         f"{name}is from {shown(version, '')} and the engine in {where} is now {now}{blocks}: run sdlc repair")
 
 
-def bound_lines(root):
-    """What the human's terminal says about each launcher here that isn't from its engine's version (R-11)."""
-    from . import lifecycle
+def bound_lines(root, skip=()):
+    """What the human's terminal says about each launcher here that isn't from its engine's version (R-11), but for the
+    harnesses in `skip`."""
+    from . import cli, lifecycle
 
     bound, lines = {h: (lib, v) for h, lib, v in lifecycle.bound_engines(root)}, []
     for harness, path in FILES.items():
-        if harness in bound:
+        if harness in skip:
+            continue
+        if cli.symlink_on_path(root, path):
+            ok, line = None, f"{harness} launcher {path}: it or its folder is a link, so its version isn't read"
+        elif harness in bound:
             ok, line = moved(f"{harness} launcher {path}: ", *bound[harness])
         elif os.path.lexists(os.path.join(root, path)):  # a 0.7 release's, or one no engine can identify
             ok, line = False, warning(launcher(harness, None, start=str(root))).partition("warning: ")[2].strip()
@@ -293,7 +299,8 @@ def _outdated(level, found, newer):
             reason = f"this repository's files are {newer} and the engine is {ours}"
         fix = f"the zouj-ai-sdlc engine to {newer}"
         return Verdict(level, reason, f"upgrades {fix}", f"Upgrade {fix}", run="")
-    return Verdict(level, reason, "runs this in their own terminal", "In your own terminal, run this", "upgrade", binds=False)
+    return Verdict(level, reason, "runs this in their own terminal", "In your own terminal, run this", "upgrade",
+                   binds=False)  # fmt: skip
 
 
 def _key(version):
@@ -318,8 +325,8 @@ def _repository(root):
     ledger, found, invalid = st.get("projections") or {}, {}, 0
     for path, entry in ledger.items():
         owners = entry.get("owners") if isinstance(entry, dict) and path not in lifecycle.LOCAL_PATHS else None
-        differ = {h: o.get("version") for h, o in owners.items() if isinstance(o, dict) and _key(o.get("version")) != _key(ours)
-                  } if isinstance(owners, dict) else {}  # fmt: skip
+        labels = {h: o.get("version") for h, o in owners.items() if isinstance(o, dict)} if isinstance(owners, dict) else {}
+        differ = {h: v for h, v in labels.items() if _key(v) != _key(ours)}
         if differ:
             try:
                 projections.validate_entry(root, path, entry)
@@ -345,34 +352,45 @@ def _repository(root):
     if whole is not None and _key(whole) != _key(ours):
         warn.append(whole if _key(whole) > (-1, -1) else UNKNOWN)
     newer = lifecycle.newer_files(st, ours)
+    if st.get("schema") != lifecycle.SCHEMA and not newer:  # no command of this engine would write this file
+        schema = st.get("schema") if isinstance(st.get("schema"), int) else "unknown"
+        reason = f"{lifecycle.STATE} is schema {str(schema)[:20]}, which engine {ours} doesn't know"
+        fix = "the zouj-ai-sdlc engine"
+        return Verdict("block" if refuse else "warn", reason, f"upgrades {fix}", f"Upgrade {fix}", run="")
     for level, versions in (("block", refuse), ("warn", warn)):
         if versions:
             return _outdated(level, min(versions, key=_key), newer)
     if regions:
-        return _left(regions, "you edited", "delete{s} the zouj-ai-sdlc section with its two markers, and nothing else", "repair")
+        fix = "delete{s} the zouj-ai-sdlc section with its two markers, and nothing else"
+        return _left(regions, EDITED, fix, "repair")
     if edited:
-        return _left(edited, "you edited", "move{s} the edited copy away", "repair")
+        return _left(edited, EDITED, "move{s} the edited copy away", "repair")
     if dropped:
         return _left(dropped, "this engine no longer has", "delete{s} it, or rename{s} it to keep it", "")
     if invalid:
-        fix = f"with git, or unbind and bind the harness again: `sdlc list-installed` shows {'it' if invalid == 1 else 'them'}"
-        return Verdict("warn", f"{invalid} {'entry' if invalid == 1 else 'entries'} of {lifecycle.STATE} "
-                       f"{'isn' if invalid == 1 else 'aren'}'t {'one' if invalid == 1 else 'ones'} the engine writes, and the "
-                       f"engine is {ours}", f"restores that file {fix}", f"Restore that file {fix}", run="")  # fmt: skip
-    if st.get("schema") != lifecycle.SCHEMA:
-        schema = st.get("schema") if isinstance(st.get("schema"), int) else "unknown"
-        return Verdict("warn", f"{lifecycle.STATE} is schema {str(schema)[:20]}, which engine {ours} doesn't know",
-                       "upgrades the zouj-ai-sdlc engine", "Upgrade the zouj-ai-sdlc engine", run="")  # fmt: skip
+        one = invalid == 1
+        entries = f"{'that entry' if one else 'those entries'} from the file by hand, or, if the folder is a link,"
+        reason = (f"{invalid} {'entry' if one else 'entries'} of {lifecycle.STATE} {'isn' if one else 'aren'}'t "
+                  f"{'one' if one else 'ones'} the engine writes, or in a linked folder, and the engine is {ours}")
+        return Verdict("warn", reason, f"removes {entries} replaces the link with a real one",
+                       f"Remove {entries} replace the link with a real one", run="")  # fmt: skip
     return Verdict("ok")
 
 
 def _left(files, which, fix, run):
     """The warning for the files `upgrade` leaves as they are, naming the first. Once `fix` is done, `run` finishes it."""
+    import re
+
     ours, version = _version.VERSION, max((v for _p, v in files), key=_key)
-    names = sorted({path if len(path) <= 200 else path[:200] + "…" for path, _v in files})
+    names = sorted({path for path, _v in files})
+    plain = [name for name in names if re.fullmatch(r"[A-Za-z0-9._/-]{1,200}", name)]  # an entry can hold any text
     many = len(names) > 1
     reason = (f"{len(names)} file{'s' if many else ''} {which} {'are' if many else 'is'} from {version} and the engine is "
-              f"{ours}: {names[0]}" + (", …" if many else ""))  # fmt: skip
+              f"{ours}")  # fmt: skip
+    if plain:
+        reason += f": {plain[0]}" + (", …" if many else "")
+    else:
+        reason += " (their names hold unusual characters)" if many else " (its name holds unusual characters)"
     if _key(version) > _key(ours):
         engine = f"the zouj-ai-sdlc engine to {version}"
         return Verdict("warn", reason, f"upgrades {engine}", f"Upgrade {engine}", run="")

@@ -512,7 +512,10 @@ def _as_on_disk(root, spec, ledger):
 
 
 def _owner_state(root, path, kind, owner):
-    return _impl(kind).state(Path(root), path, owner)
+    try:
+        return _impl(kind).state(Path(root), path, owner)
+    except OSError:  # it can't be read, so it can't be told from an edited one (0059 review round 2)
+        return "modified"
 
 
 def validate_entry(root, path, entry):

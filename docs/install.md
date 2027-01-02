@@ -87,7 +87,7 @@ the files from their trees, and each of them has to run `sdlc repair`.
 
 ### Versions that don't match
 The hook files, the repository's skills and agents, and the engine each have a version, and the major and minor numbers
-have to be the same. Every message names both versions and prints the command for your own terminal.
+have to be the same. A message about a mismatch names both versions and prints the command for your own terminal.
 
 | What differs | What happens | Fix |
 |---|---|---|
