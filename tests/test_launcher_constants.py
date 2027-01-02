@@ -45,10 +45,12 @@ if __name__ == "__main__":
 """
 
 
-def fake_engine(lib, who="recorded"):
+def fake_engine(lib, who="recorded", checks=True):
     pkg = Path(lib) / "sdlc_engine" / "adapters"
     pkg.mkdir(parents=True)
     (pkg.parent / "__init__.py").write_text("")
+    if checks:  # 0059: an engine that compares versions has this module; an older one doesn't
+        (pkg.parent / "_version.py").write_text(f'VERSION = "{VERSION}"\n')
     (pkg / "__init__.py").write_text("")
     for name in ("codex", "opencode"):
         (pkg / f"{name}.py").write_text(FAKE % who)
@@ -134,6 +136,24 @@ class Launchers(Case):
                         r = self.run_it(harness, event, args=args)
                         self.assertEqual((r.returncode, r.stdout), (0, ""))
                         self.assertRegex(r.stderr, r"\Azouj-ai-sdlc: the recorded engine [^\n]*\(mismatch\)[^\n]*\n\Z")
+            self.assertEqual(self.ran(), [])
+
+    def test_older_engine(self):
+        """0059 S4 (R-5): an engine from before the version check can't judge a launcher that relies on it, even the one
+        recorded here, moved back in place by a downgrade. Nothing of its adapter runs."""
+        lib = fake_engine(self.home / "old" / "lib", "older", checks=False)
+        for harness in self.each():
+            launcher = self.launcher(harness, lib=lib)
+            args = ("--engine", self.py, lib, VERSION)
+            r = self.run_it(harness, args=args, launcher=launcher)
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertIn("No module named 'sdlc_engine._version'", r.stderr)
+            self.assertIn("BLOCKED [G-FAIL-04] by sdlc-hook: the recorded zouj-ai-sdlc engine (", r.stderr)
+            self.assertIn("run sdlc repair in their own terminal", r.stderr)
+            for event in OTHERS[harness]:
+                r = self.run_it(harness, event, args=args, launcher=launcher)
+                self.assertEqual((r.returncode, r.stdout), (0, ""))
+                self.assertIn(f"so its {event} hook was skipped. Run sdlc repair in your own terminal.", r.stderr)
             self.assertEqual(self.ran(), [])
 
     def test_missing_engine(self):

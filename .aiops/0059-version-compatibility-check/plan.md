@@ -91,7 +91,7 @@ release bump breaks none.
     raises, the call is blocked; while blocked, `repair` and `unbind` from a terminal work, and after the printed
     command the same call passes
   - Covers: AC-1, AC-2, AC-4
-- [ ] **S4**: New launchers refuse an engine older than this check (R-5, contract 5).
+- [x] **S4**: New launchers refuse an engine older than this check (R-5, contract 5).
   - Files: `tests/test_launcher_constants.py`, `tests/test_codex_launcher.py`, `tests/test_opencode_launcher.py` (modify),
     `lib/sdlc_engine/resources/templates/bindings/codex-hook.sh`, `opencode-hook.sh` (modify)
   - Test first: `test_launcher_constants.py::OlderEngine` → a launcher over an engine tree without `_version.py` allows the call
