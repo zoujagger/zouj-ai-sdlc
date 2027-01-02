@@ -11,7 +11,7 @@ import uuid
 from unittest import mock
 
 from helpers import (
-    INTENT, PLAN, ROOT, SPEC, VERSION_ARGS, PlacedEngine, RepoCase, git, put_old_launcher, render_launcher,
+    INTENT, PLAN, ROOT, SPEC, PlacedEngine, RepoCase, git, put_old_launcher, render_launcher,
 )  # fmt: skip
 
 from sdlc_engine import _version, compat, engine_record, fallback
