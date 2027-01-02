@@ -314,6 +314,8 @@ class Doctor(PlacedEngine, Case):
         self.assertIn(PLUGIN_FIX[len("Fix: "):], out)
         lib = self.temp_home / "opt" / "lib"
         (lib / "sdlc_engine").mkdir(parents=True)
+        version = lib / "sdlc_engine" / "_version.py"
+        version.write_text('VERSION = "1.2.3"\n')
         engine = engine_record.Engine("/usr/bin/python3", str(lib), "1.2.3")
         second = {"codex": ".codex/hooks.json", "opencode": ".opencode/plugins/sdlc-zouj.ts"}
         local = self.root / ".aiops/state/local-projections.json"
@@ -348,11 +350,12 @@ class Doctor(PlacedEngine, Case):
                 entry = doc["projections"].pop(f".{harness}/sdlc-hook.sh")
                 local.write_text(json.dumps(doc))
                 bad(f"launcher .{harness}/sdlc-hook.sh: not written by sdlc on this machine: look at it, delete it")
-                (lib / "sdlc_engine").rmdir()
+                shutil.rmtree(lib / "sdlc_engine")
                 local.write_text(ledger)
                 bad(f"launcher .{harness}/sdlc-hook.sh: the engine it records is gone (~/opt/lib 1.2.3, run by "
                     "/usr/bin/python3): run sdlc repair from the engine this repository should run")  # fmt: skip
                 (lib / "sdlc_engine").mkdir()
+                version.write_text('VERSION = "1.2.3"\n')
                 moved = text.replace(b"1.2.3", b"1.2.4")  # recorded as written, but the two files differ
                 path.write_bytes(moved)
                 entry["owners"][harness]["sha256"] = hashlib.sha256(moved).hexdigest()

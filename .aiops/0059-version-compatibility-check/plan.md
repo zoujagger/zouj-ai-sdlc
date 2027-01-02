@@ -126,7 +126,7 @@ release bump breaks none.
     own rows differ. Refused: install-state that exists and can't be read
   - Also: `sdlc approve` in a terminal opens the gate and prints the mismatch; no guarded call opens install-state
   - Covers: AC-3, AC-4
-- [ ] **S8**: `sdlc doctor` lists the engines, and `doctor` and `approve` warn about an unrecorded one (R-11, R-12).
+- [x] **S8**: `sdlc doctor` lists the engines, and `doctor` and `approve` warn about an unrecorded one (R-11, R-12).
   - Files: `tests/test_compat_doctor.py` (create), `tests/test_fallback_warning.py` (modify: its `Doctor` rows),
     `lib/sdlc_engine/cli.py`, `lib/sdlc_engine/lifecycle.py` (`_launcher_row`), `lib/sdlc_engine/compat.py` (modify)
   - Test first: `test_compat_doctor.py::Engines` → no list. `Launchers` → a launcher whose engine was upgraded in place passes
@@ -192,3 +192,5 @@ release bump breaks none.
 | 2027-01-02 | S6 | The backwards check also reads the recorded files' own versions, not only `plugin_version`; `projections.py` gained the function that finds old labels | `sdlc bind` by a newer engine records its files' versions and leaves `plugin_version`, so an older `upgrade` would still have put those files back | S6's |
 | 2027-01-02 | S7 | An unedited older file this engine no longer ships, and a recorded file missing from disk, only warn. The spec names neither | `sdlc upgrade` leaves the first as it is, so refusing would leave no way out; the second isn't a file from another version | S7's |
 | 2027-01-02 | S7 | The state card prints the full command instead of `sdlc upgrade`, and for an edited file says to move the edited copy away and run `repair` | `sdlc` on the human's PATH may be another engine, and `upgrade` never touches an edited file | S7's |
+| 2027-01-02 | S8 | `doctor` fails on an engines record that can't be read. The plan said "reported as today", but `doctor` never read it | Every guarded call is blocked by it, so a "ready" would be false | S8's |
+| 2027-01-02 | S8 | A launcher whose engine's version can't be read gets a warning, not a failed row | The file may be a link an installer made, and that engine works | S8's |

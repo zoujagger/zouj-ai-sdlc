@@ -397,12 +397,25 @@ def cmd_approve(root, args):
         return 1
     ok, msg = approvals.approve(root, _resolve(root, args[0]), args[1], via="cli")
     out(msg, sys.stdout if ok else sys.stderr)
-    from . import compat
+    _say_versions(root)
+    return 0 if ok else 1
 
-    versions = compat.repository(root)  # said, never refused: this is the human's terminal (0059 R-11)
+
+def _say_versions(root):
+    """Every version mismatch and an unrecorded engine, on stderr: this is the human's terminal, so nothing is refused
+    for them, and nothing here changes the result (0059 R-11, R-12)."""
+    from . import compat, lifecycle
+
+    versions = compat.repository(root)
     if versions.level != "ok":
         out(compat.warning(versions, calls=False).rstrip("\n"), sys.stderr)
-    return 0 if ok else 1
+    try:
+        missing = compat.unrecorded(os.environ.get("HOME", ""))
+        lines = lifecycle.version_rows(root) + ([f"{missing[0]}. Fix: {missing[1]}."] if missing else [])
+    except Exception as e:  # noqa: BLE001 - the gate's result is already decided
+        lines = [f"the engines' versions can't be compared ({type(e).__name__}: {e})"]
+    for line in lines:
+        out(f"zouj-ai-sdlc: warning: {line}", sys.stderr)
 
 
 def cmd_close(root, args):
@@ -952,6 +965,13 @@ def cmd_doctor(root, args):
 
         said, _, fix = fallback.text("claude-plugin").partition("warning: ")[2].partition(" Fix: ")
         out(f"  ! {said}\n      fix: {fix}")
+    from . import compat
+
+    for ok, msg, fix in compat.engines(root, os.environ.get("HOME", "")):  # 0059 R-12
+        if ok is None:
+            out(f"  ! {msg}" + (f"\n      fix: {fix}" if fix else ""))
+        else:
+            row(ok, msg, fix)
     row(initialized(root), f"{root} initialized (.aiops/)", "sdlc init")
     if initialized(root) and (root / "Makefile").exists():
         mk = (root / "Makefile").read_text()
@@ -1003,8 +1023,6 @@ def cmd_doctor(root, args):
             "how git behaves",
         )
     if initialized(root) and os.path.lexists(root / ".aiops" / "install-state.json"):  # 0059 R-7
-        from . import compat
-
         versions = compat.repository(root)
         if versions.level == "ok":
             out(f"  ✓ this repository's recorded files match the engine ({plugin_version()})")

@@ -135,23 +135,115 @@ def _patch(version):
 def _released(harness, start):
     """Whether the launcher at the path the 0.7 hooks run is the released file, byte for byte. Codex's hook command finds
     it in the git top level of its own directory; OpenCode's plugin starts it in the project."""
-    import stat
-
     from .machine import project_root
 
     path = os.path.join(str(project_root(start)) if harness == "codex" else start, FILES[harness])
-    try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))
-    except OSError:
+    data = _small_file(path)
+    if data is None:
         return False
-    with open(fd, "rb") as f:
-        st = os.fstat(f.fileno())
-        if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_LAUNCHER:
-            return False
-        data = f.read(MAX_LAUNCHER + 1)
     import hashlib
 
     return hashlib.sha256(data).hexdigest() == RELEASED[harness]
+
+
+def _small_file(path):
+    """The bytes of a regular file of at most 64 KiB, else None. Follows no link at its last name, and never waits."""
+    import stat
+
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))
+    except OSError:
+        return None
+    with open(fd, "rb") as f:
+        st = os.fstat(f.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_LAUNCHER:
+            return None
+        return f.read(MAX_LAUNCHER)
+
+
+# ---------------------------------------------------------------- the engines on this machine (R-12)
+
+
+def version_in(lib):
+    """The version of the engine in the directory `lib`, or "" when it can't be told. Read as text, so nothing there
+    runs: the constant, or the `plugin.json` a 0.7 package holds instead."""
+    import json
+    import re
+
+    package = os.path.join(lib, "sdlc_engine")
+    constant = os.path.join(package, "_version.py")
+    try:
+        if os.path.lexists(constant):
+            found = re.findall(r'^VERSION = "([^"\n]*)"$', (_small_file(constant) or b"").decode("utf-8"), re.M)
+            version = found[0] if len(found) == 1 else None
+        else:
+            data = _small_file(os.path.join(package, "resources", ".claude-plugin", "plugin.json"))
+            version = json.loads(data).get("version") if data else None
+    except (ValueError, AttributeError, RecursionError):
+        return ""
+    return version if parts(version) else ""
+
+
+def moved(name, lib, version):
+    """(ok, message) on a launcher that records `version` of the engine in `lib`, against what is there now: True, None
+    for a warning, or False when it blocks every guarded call. `name` starts the message."""
+    from .engine_record import shown
+
+    now, where = version_in(lib), shown(lib, os.environ.get("HOME", ""))
+    if not now:
+        return None, f"{name}is from {shown(version, '')} and the version of the engine in {where} can't be read: run sdlc repair"
+    order = compare(version, now)
+    if order == "same":
+        return True, ""
+    blocks = "" if order == "patch" else ", so every guarded call is blocked"
+    return (None if order == "patch" else False), (
+        f"{name}is from {shown(version, '')} and the engine in {where} is now {now}{blocks}: run sdlc repair")
+
+
+def engines(root, home):
+    """`sdlc doctor`'s [(ok, message, fix)]: the running engine, each recorded one and each launcher's, then an engines
+    record that can't be read, or a running engine it doesn't name."""
+    from . import engine_record, lifecycle
+    from .core import errors
+
+    here, found, rows = engine_roots.engine_dir(), {}, []
+    found[here] = ["running"]
+    try:
+        for lib in engine_roots.read_record(home):
+            found.setdefault(lib, []).append("recorded")
+    except errors.EngineRecordUnusable as e:
+        rows.append((False, f"{engine_record.RECORD} can't be read ({e.reason}), so every guarded call is blocked",
+                     "run sdlc repair in your own terminal, in a repository bound to Codex or OpenCode"))  # fmt: skip
+    for harness, lib, _version_bound in lifecycle.bound_engines(root):
+        found.setdefault(lib, []).append(f"{harness} launcher")
+    listed = []
+    for lib, roles in found.items():
+        version = _version.VERSION if lib == here else version_in(lib)
+        there = os.path.isdir(os.path.join(lib, "sdlc_engine"))
+        said = version or ("version unknown" if there else "not there")
+        listed.append((True if version else None, f"engine {engine_record.shown(lib, home)}: {said} ({', '.join(roles)})", ""))
+    missing = unrecorded(home)
+    return listed + rows + ([(None, *missing)] if missing else [])
+
+
+def unrecorded(home):
+    """(message, fix) when an engines record names other engines and not the one that runs, else None. The guards already
+    protect Claude Code's plugin folder, whose engine no command records."""
+    from . import engine_record
+    from .core import errors
+
+    here = os.path.realpath(engine_roots.engine_dir())
+    try:
+        recorded = engine_roots.read_record(home)
+    except errors.EngineRecordUnusable:
+        return None  # reported on its own, and every guarded call says so
+    plugins = os.path.realpath(os.path.join(home, ".claude", "plugins"))
+    if not recorded or here in map(os.path.realpath, recorded) or engine_roots._inside(here, plugins):
+        return None
+    return (f"the engine that ran this ({engine_record.shown(engine_roots.engine_dir(), home)} {_version.VERSION}) isn't in "
+            f"{engine_record.RECORD}, so sessions that run another engine don't protect it from the agent",
+            f"use a recorded one ({engine_record.shown(recorded[0], home)}), or bind this one: run sdlc repair with it in a "
+            "repository bound to Codex or OpenCode")  # fmt: skip
 
 
 def repository(root):

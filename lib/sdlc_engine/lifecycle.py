@@ -270,10 +270,36 @@ def _names_engine(text, py, lib, version):
         return all(json.dumps(v) in text for v in values)
 
 
+def _launcher_engine(text):
+    """(interpreter, engine directory, version) a launcher's text records, each "" when it holds none."""
+    found = LAUNCHER_LINE_RE.findall(text)
+    values = tuple(next((m[i] for m in found if m[i]), "") for i in (1, 2, 3))
+    return values if any(m[0].startswith("#") for m in found) and all(values) else ("", "", "")
+
+
+def bound_engines(root):
+    """[(harness, engine directory, version)] of the launchers in this repository that record an engine."""
+    out = []
+    for harness, (launcher, _other) in LOCAL_FILES.items():
+        if not cli.symlink_on_path(root, launcher) and (root / launcher).is_file():
+            _py, lib, version = _launcher_engine((root / launcher).read_text(encoding="utf-8", errors="replace"))
+            if lib:
+                out.append((harness, lib, version))
+    return out
+
+
+def version_rows(root):
+    """What the human's terminal says about a launcher from another version than its engine (0059 R-11)."""
+    from . import compat
+
+    rows = [compat.moved(f"{h} launcher {LOCAL_FILES[h][0]}: ", lib, version) for h, lib, version in bound_engines(root)]
+    return [msg for ok, msg in rows if not ok]
+
+
 def _launcher_row(root, harness, ledger):
     """One harness's (ok, message): a tick only when both its files are as the engine wrote them, name the same engine,
     and that engine is there (0053 review C-6), as anything else runs no guard or blocks every call."""
-    from . import engine_record, projections
+    from . import compat, engine_record, projections
 
     launcher, other = LOCAL_FILES[harness]
     names = {launcher: f"{harness} launcher {launcher}: ", other: f"{harness} hooks {other}: "}
@@ -286,9 +312,8 @@ def _launcher_row(root, harness, ledger):
         if states != {"current"}:
             return False, name + "changed since the engine wrote it: run sdlc repair to see the difference"
     text = {p: (root / p).read_text(encoding="utf-8", errors="replace") for p in names}
-    found = LAUNCHER_LINE_RE.findall(text[launcher])
-    py, lib, version = (next((m[i] for m in found if m[i]), "") for i in (1, 2, 3))
-    if not (any(m[0].startswith("#") for m in found) and py and lib and version):
+    py, lib, version = _launcher_engine(text[launcher])
+    if not lib:
         return None, names[launcher] + "written before 0.8: run sdlc repair"
     if not _names_engine(text[other], py, lib, version):
         return False, names[other] + "names another engine than the launcher: run sdlc repair"
@@ -297,7 +322,8 @@ def _launcher_row(root, harness, ledger):
     if not os.access(py, os.X_OK) or not os.path.isdir(os.path.join(lib, "sdlc_engine")):
         return False, (f"{names[launcher]}the engine it records is gone ({engine}): run sdlc repair from the engine "
                        "this repository should run")  # fmt: skip
-    return True, f"{names[launcher]}records {engine}"
+    ok, msg = compat.moved(names[launcher], lib, version)  # an engine upgraded in place (0059 R-12)
+    return (ok, msg) if msg else (True, f"{names[launcher]}records {engine}")
 
 
 def launcher_rows(root):
