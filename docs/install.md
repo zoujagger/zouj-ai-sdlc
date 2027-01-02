@@ -95,7 +95,8 @@ have to be the same. Every message names both versions and prints the command fo
 | Hook files newer than the engine | the same | upgrade the engine, or `sdlc repair` to bind the one you have |
 | Hook files a 0.7 release wrote | one warning per session, until 1.0 | `sdlc repair` |
 | The repository's skills, agents or guidance from another minor version | a line in `sdlc status` and the session card; a typed approval is refused, except for files from before 0.8 and files you edited | `sdlc upgrade`, then commit |
-| The engine older than the repository's files | the same, and `sdlc upgrade` refuses to run | upgrade the engine |
+| The engine older than some of the repository's files | the same, and `sdlc upgrade` refuses to run, for a patch difference too | upgrade the engine first, then `sdlc upgrade` |
+| A file you edited, from another minor version | a line in `sdlc status` and the session card | what the line says: `sdlc upgrade` never touches it |
 | Only the patch number | one warning per session for the hook files | `sdlc repair`, when it suits you |
 
 `sdlc approve` in your own terminal is never blocked by a version: it prints the mismatch and goes on. After an engine

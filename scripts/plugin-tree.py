@@ -46,7 +46,7 @@ CONSTANT_TEXT = '''"""The engine's version, which a hook compares with its launc
 VERSION = "{}"
 '''
 CONSTANT_PROCEDURE = "set the version in pyproject.toml, then run `make plugin`"
-MARKETPLACE_PROCEDURE ="remove the field, or set it to {} by hand (marketplace.json is hand-edited until 1.0)"
+MARKETPLACE_PROCEDURE = "remove the field, or set it to {} by hand (marketplace.json is hand-edited until 1.0)"
 SYMLINK = "stray (a symlink; generated files are regular files)"
 NO_SOURCE = f"stray (no source in {RES}/)"
 STRAY_PROCEDURE = f"move it into {RES}/ or remove it by hand"

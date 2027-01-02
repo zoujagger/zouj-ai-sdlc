@@ -278,22 +278,16 @@ def _launcher_engine(text):
 
 
 def bound_engines(root):
-    """[(harness, engine directory, version)] of the launchers in this repository that record an engine."""
-    out = []
-    for harness, (launcher, _other) in LOCAL_FILES.items():
-        if not cli.symlink_on_path(root, launcher) and (root / launcher).is_file():
-            _py, lib, version = _launcher_engine((root / launcher).read_text(encoding="utf-8", errors="replace"))
-            if lib:
-                out.append((harness, lib, version))
-    return out
-
-
-def version_rows(root):
-    """What the human's terminal says about a launcher from another version than its engine (0059 R-11)."""
+    """[(harness, engine directory, version)] of the launchers in this repository that record an engine and can be read."""
     from . import compat
 
-    rows = [compat.moved(f"{h} launcher {LOCAL_FILES[h][0]}: ", lib, version) for h, lib, version in bound_engines(root)]
-    return [msg for ok, msg in rows if not ok]
+    out = []
+    for harness, (launcher, _other) in LOCAL_FILES.items():
+        data = None if cli.symlink_on_path(root, launcher) else compat._small_file(root / launcher)
+        _py, lib, version = _launcher_engine((data or b"").decode("utf-8", "replace"))
+        if lib:
+            out.append((harness, lib, version))
+    return out
 
 
 def _launcher_row(root, harness, ledger):
@@ -314,7 +308,9 @@ def _launcher_row(root, harness, ledger):
     text = {p: (root / p).read_text(encoding="utf-8", errors="replace") for p in names}
     py, lib, version = _launcher_engine(text[launcher])
     if not lib:
-        return None, names[launcher] + "written before 0.8: run sdlc repair"
+        return None, names[launcher] + (
+            f"written by a 0.7 release, which works until 1.0, and the engine is {compat._version.VERSION}: run sdlc "
+            "repair")
     if not _names_engine(text[other], py, lib, version):
         return False, names[other] + "names another engine than the launcher: run sdlc repair"
     home = os.environ.get("HOME", "")

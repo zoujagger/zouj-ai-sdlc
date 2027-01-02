@@ -847,6 +847,14 @@ Every known gap, with its forms, examples and residuals. The summary table is in
     `sdlc unbind`, or the previous 0.8 release and then `sdlc repair`. Going back to 0.7.x needs `sdlc unbind` first.
   - A file you edited, and one a newer engine no longer ships, keep their old version, so the state card shows them until
     you act on them.
+  - Suffixes aren't ordered: an engine at `0.9.0rc1` may run `sdlc upgrade` in a repository at `0.9.0`, and puts the release
+    candidate's files back.
+  - A Codex launcher that passes arguments this engine doesn't know, as a later release's might, blocks every guarded call
+    (`G-FAIL-05`), but a phrase you type there still opens the gate, with a warning. That was so before 0059.
+  - The marker that keeps a warning to once per session is a directory in `/tmp` with a name that can be computed, so the agent
+    could create it first and hide the warning (0053's design). A block never depends on it, and `sdlc doctor` still shows the
+    mismatch.
+  - For a launcher from a 0.7 release, Codex's check starts one more `git` process per call, to find the file.
   - `sdlc doctor` shows "version unknown" for an engine whose `_version.py` is a link, as some installers make.
   - No live Codex or OpenCode session was run: the tests start the real launchers and the real plugin with made-up calls. Both are
     to be tried by hand before the release.

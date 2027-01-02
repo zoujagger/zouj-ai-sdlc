@@ -545,8 +545,8 @@ document; the entries there hold every form, example and residual.
 | Left open by 0054 | G-GATE-07, `unbind` | A script or a hidden form that runs `unbind`, which nothing stops under Codex; refused mentions; `unbind claude` until F5 |
 | Left open by 0055 | G-GATE-07, printed commands | A script, or a hidden form the text check doesn't read, that runs `approve`, which nothing stops under Codex; hidden forms of `uninstall`; refused mentions. Closed by 0056: the alias `prompt`, a variable after a hidden `sdlc`, and three printed paths to `bin/sdlc` |
 | Left open by 0056 | G-GATE-07, the Codex launcher, printed commands | An older `sdlc`, whose alias `prompt` checks no marker, run by a script or a form the text check doesn't read; more refused mentions, and wrappers such as `sdlc 2>/dev/null "$@"`; the printed line without a system Python 3.9, or for an engine inside the project. Closed by 0057: the agent running `.codex/sdlc-hook.sh` by hand, and `pipx run zouj-ai-sdlc` |
-| Left open by 0059 | the version check | A 0.7.x launcher with a 0.7.x engine, two builds with the same version number, or a false version written by a script: none is seen. An installed 0.7.x engine's `sdlc upgrade` still puts older files back. No live Codex or OpenCode run |
 | Left open by 0057 | G-GATE-07, the Codex prompt event | The launcher's prompt event, or `pipx run zouj-ai-sdlc approve`, in a script or a form the text check doesn't read, which nothing stops under Codex; the marker check, which a cleared marker, an older engine or a Codex that doesn't pass it on gets round; more refused mentions; no live Codex run |
+| Left open by 0059 | the version check | A 0.7.x launcher with a 0.7.x engine, two builds with the same version number, or a false version written by a script: none is seen. An installed 0.7.x engine's `sdlc upgrade` still puts older files back. No live Codex or OpenCode run |
 
 **Detailed gap notes (by intent):** [known-gaps.md](known-gaps.md).
 

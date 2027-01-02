@@ -9,7 +9,7 @@ import sys
 import unittest
 from unittest import mock
 
-from helpers import PlacedEngine, RepoCase
+from helpers import PlacedEngine, RepoCase, put_old_launcher
 from test_compat_repo import Engines as Repo
 
 from sdlc_engine import _version, compat, engine_record, engine_roots
@@ -78,12 +78,15 @@ class Engines(Recorded):
         fifo.unlink()
         os.mkfifo(fifo)
         bad = plugin_json(self.opt / "json", "[")
-        self.put_record(*libs.values(), self.opt / "link", self.opt / "fifo", bad)
+        folder = version_file(self.opt / "folder", "0.8.0") / "sdlc_engine" / "_version.py"
+        folder.unlink()
+        folder.mkdir()
+        self.put_record(*libs.values(), self.opt / "link", self.opt / "fifo", self.opt / "folder", bad)
         out = self.doctor()
         for name, (_text, version) in cases.items():
             mark, said = ("✓", version) if version else ("!", "version unknown")
             self.assertIn(f"  {mark} engine ~/opt/{name.replace(' ', '-')}: {said} (recorded)\n", out)
-        for name in ("link", "fifo", "json"):
+        for name in ("link", "fifo", "folder", "json"):
             self.assertIn(f"  ! engine ~/opt/{name}: version unknown (recorded)\n", out)
         self.assertFalse(ran.exists())
         self.assertNotIn("\x1b", out)
@@ -198,6 +201,50 @@ class Launchers(PlacedEngine, RepoCase):
         for harness in ("codex", "opencode"):
             self.assertIn(f"zouj-ai-sdlc: warning: {harness} launcher .{harness}/sdlc-hook.sh: is from 1.2.3 and the engine "
                           "in ~/opt/lib is now 1.3.0", r.stderr)  # fmt: skip
+
+
+class OtherLaunchers(Recorded):
+    """Review round 1 (M-2, R-11): launchers that record no engine, or can't be read."""
+
+    def put(self, harness, text=None):
+        put_old_launcher(self.root, harness)
+        path = self.root / f".{harness}" / "sdlc-hook.sh"
+        if text:
+            path.write_text(text)
+        return path
+
+    def approve(self, kind="plan"):
+        if kind != "plan":
+            return super().approve(kind)
+        r = self.sdlc("0.9.0", "approve", "0001", "plan")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+        return r.stderr
+
+    def test_terminal_names_every_mismatch(self):
+        self.put("codex")
+        self.put("opencode", "#!/bin/sh\nexit 0\n")
+        said = self.approve()
+        self.assertIn("zouj-ai-sdlc: warning: the Codex launcher was written by a 0.7 release, which works until 1.0, and the "
+                      "engine is 0.9.0. In your own terminal, run this", said)  # fmt: skip
+        self.assertIn("zouj-ai-sdlc: warning: the OpenCode launcher names no version and isn't one a 0.7 release wrote, and the "
+                      "engine is 0.9.0, so every guarded call is blocked.", said)  # fmt: skip
+
+    def test_launcher_that_cannot_be_read(self):
+        path = self.put("codex")
+        for what in ("mode 000", "a directory"):
+            with self.subTest(what):
+                if what == "mode 000":
+                    if not os.geteuid():
+                        continue
+                    path.chmod(0)
+                else:
+                    path.unlink()
+                    path.mkdir()
+                r = self.sdlc("0.9.0", "doctor")
+                self.assertEqual(r.stderr, "")
+                self.assertIn("\ndoctor: ", r.stdout)
+        self.assertIn("the Codex launcher names no version", self.approve())
 
 
 class Text(unittest.TestCase):

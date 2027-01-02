@@ -404,14 +404,14 @@ def cmd_approve(root, args):
 def _say_versions(root):
     """Every version mismatch and an unrecorded engine, on stderr: this is the human's terminal, so nothing is refused
     for them, and nothing here changes the result (0059 R-11, R-12)."""
-    from . import compat, lifecycle
+    from . import compat
 
     versions = compat.repository(root)
     if versions.level != "ok":
         out(compat.warning(versions, calls=False).rstrip("\n"), sys.stderr)
     try:
         missing = compat.unrecorded(os.environ.get("HOME", ""))
-        lines = lifecycle.version_rows(root) + ([f"{missing[0]}. Fix: {missing[1]}."] if missing else [])
+        lines = compat.bound_lines(root) + ([f"{missing[0]}. Fix: {missing[1]}."] if missing else [])
     except Exception as e:  # noqa: BLE001 - the gate's result is already decided
         lines = [f"the engines' versions can't be compared ({type(e).__name__}: {e})"]
     for line in lines:

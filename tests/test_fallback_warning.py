@@ -369,7 +369,7 @@ class Doctor(PlacedEngine, Case):
                 path.write_bytes(old)
                 entry["owners"][harness]["sha256"] = hashlib.sha256(old).hexdigest()
                 local.write_text(json.dumps(doc))
-                self.assertIn(f"! {row}written before 0.8: run sdlc repair", self.run_sdlc("doctor").stdout)
+                self.assertIn(f"! {row}written by a 0.7 release, which works until 1.0, and the engine is {VERSION_ARGS[1]}: run sdlc repair", self.run_sdlc("doctor").stdout)
                 path.unlink()
                 r = self.run_sdlc("doctor")
                 self.assertIn(f"✗ {row}missing on this machine: run sdlc repair", r.stdout)

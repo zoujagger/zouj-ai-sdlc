@@ -1,6 +1,7 @@
 """The warning of a hook that ran the first `python3` on PATH because /usr/bin/python3 can't be run (0053 contract 13):
 the plugin's hooks, and a Codex or OpenCode launcher written before 0.8. Deprecated, gone at 1.0. Imported only on that
-branch (engine_roots.fallback_warning), and for its marker by a version warning (compat.once, 0059). It never changes a decision or an exit status.
+branch (engine_roots.fallback_warning), and for its marker by a version warning (compat.once, 0059). It never
+changes a decision or an exit status.
 """
 
 import hashlib

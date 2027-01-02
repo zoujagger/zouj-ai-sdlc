@@ -859,8 +859,8 @@ class Backwards(RepoCase):
         self.assertRefused(self.older("--yes", files="99.0.0"), "99.0.0")
 
     def test_same_or_unreadable_version_goes_on(self):
-        for found in (VERSION, VERSION + "rc1", "0.1.0", "0.2.0-alpha.3", "x", 8, None):
-            with self.subTest(found=found):
+        for found in (VERSION, VERSION + "rc1", "0.1.0", "0.2.0-alpha.3", "x", 8, None, "0.9." + "9" * 5000):
+            with self.subTest(found=str(found)[:20]):
                 r = self.older("--dry-run", plugin=found)
                 self.assertEqual(r.returncode, 0, r.stderr)
 
