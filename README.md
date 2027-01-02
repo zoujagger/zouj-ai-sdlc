@@ -237,8 +237,8 @@ In a repo with `.aiops/`, `bind codex` also installs the guards for Codex:
 
 </details>
 
-Known gaps: "Left open by 0039" in [known-gaps.md](docs/known-gaps.md), and the [threat model](docs/architecture.md#threat-model)'s
-Codex rows.
+Known gaps: "Left open by 0039" in [known-gaps.md](docs/known-gaps.md), and the Codex rows of the
+[threat model](docs/architecture.md#threat-model).
 
 <a id="opencode-plugin"></a>
 ### OpenCode (plugin)
@@ -301,8 +301,8 @@ API (the source at that tag is what the adapter was checked against):
 
 </details>
 
-Known gaps: "Left open by 0040" in [known-gaps.md](docs/known-gaps.md), and the [threat model](docs/architecture.md#threat-model)'s
-OpenCode rows.
+Known gaps: "Left open by 0040" in [known-gaps.md](docs/known-gaps.md), and the OpenCode rows of the
+[threat model](docs/architecture.md#threat-model).
 
 ### Standalone CLI
 The `sdlc` command is the engine on its own, without a harness: every lifecycle command (state cards, drafts,

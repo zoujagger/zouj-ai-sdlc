@@ -1696,7 +1696,7 @@ class Docs(unittest.TestCase):
 
     def test_readme_harness_routes(self):
         """0041 R-8 (AC-3): under `## Quick start`, the three harnesses have a route each at one heading level, each
-        with a known-gaps link to docs/architecture.md; the old `#codex-hooks` and `#opencode-plugin` anchors still
+        with known-gaps links to docs/known-gaps.md and docs/architecture.md (0058); the old `#codex-hooks` and `#opencode-plugin` anchors still
         resolve; Antigravity is only "a later intent"; Gemini CLI is guidance-only."""
         readme = self.text("README.md")
         quick = readme.split("\n## Quick start\n", 1)[1].split("\n## ", 1)[0]
@@ -1707,7 +1707,9 @@ class Docs(unittest.TestCase):
             bodies[route] = quick[m.end():].split("\n### ", 1)[0]
         for route, body in bodies.items():
             with self.subTest(route=route):
-                self.assertRegex(body, r"Known gaps[^\n]*\]\(docs/architecture\.md[^)]*\)")
+                gaps = body.split("\nKnown gaps: ", 1)[1].split("\n\n", 1)[0]
+                self.assertIn("](docs/known-gaps.md)", gaps)
+                self.assertRegex(gaps, r"\]\(docs/architecture\.md[^)]*\)")
         for anchor in ("codex-hooks", "opencode-plugin"):
             self.assertIn(f'<a id="{anchor}"></a>', readme)
         flat = " ".join(readme.split())

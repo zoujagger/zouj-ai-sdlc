@@ -87,3 +87,4 @@ Pages and tests go into one commit, so no commit has failing tests.
 ## Deviation log
 | Date | Step | Deviation from plan | Reason | Commit |
 |---|---|---|---|---|
+| 2027-01-02 | S1 | `tests/test_cli.py::Docs::test_readme_harness_routes` now asks each route for a link to `docs/known-gaps.md` and one to `docs/architecture.md`, in its "Known gaps" paragraph instead of on its first line; `tests/test_canonical.py` reads through `architecture()` too; two README lines and one in `docs/architecture.md` rewrapped | Review round 1: the routes could lose the link to the notes unseen, and R-5 covers `test_canonical.py` | the commit with this row |

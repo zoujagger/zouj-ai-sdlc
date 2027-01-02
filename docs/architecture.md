@@ -502,8 +502,8 @@ open by 0025 (the last entries). The 0005 ones are no weaker than 0.2.0-alpha.3;
 one arrived with the typed setup command. The 0023 ones were found while moving the guards onto the core, and each is
 for a later intent. 0026 closed git plumbing, the commands that move HEAD (`switch`, `checkout <branch>`, `reset`,
 `revert`, ref plumbing), case-insensitive names (ADR 0005) and the environment dumps by name; what they leave open is
-named in the entries of [known-gaps.md](known-gaps.md), the git routes for 0027 (stress-test decision 3), and what its review rounds 1 to 17 left
-in the "Git commands" entry and the entries below it.
+named in the entries of [known-gaps.md](known-gaps.md), the git routes for 0027 (stress-test decision 3), and what its
+review rounds 1 to 17 left in the "Git commands" entry and the entries below it.
 
 **At a glance.** One row per entry of [known-gaps.md](known-gaps.md), plus two design limits stated elsewhere in this
 document; the entries there hold every form, example and residual.
