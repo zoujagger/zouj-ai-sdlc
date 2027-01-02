@@ -1,7 +1,7 @@
 ---
 id: 0059
 verdict: PASS   # PASS | CHANGES_REQUESTED (the human still decides the merge)
-commit: 204cbd1a27d1d0bf72efdcca20706e9d6f4ea8bb
+commit: 30be191ac3f261a3c956f56197e5b5f7074bbad2
 score: 94/100
 reviewers: verifier, code-reviewer, security-reviewer
 created: 2027-01-02
@@ -21,7 +21,8 @@ before the release.**
 What each reviewer read last:
 - verifier and security-reviewer: `b577626`.
 - code-reviewer: `b04cba5`, which stops one needless warning.
-- nobody: `204cbd1`, the commit named above. It only rewords two sentences in `docs/known-gaps.md`, as the code-reviewer asked.
+- nobody: `204cbd1`, which rewords two sentences in `docs/known-gaps.md`, as the code-reviewer asked, and `30be191`, the commit
+  named above, which removes an unused import from `tests/test_compat_routes.py` that `ruff` refused in CI.
 
 The same three reviewers did every round, so rounds 2 to 4 weren't a first look.
 
@@ -63,13 +64,14 @@ including round 1's claim that turned out too wide and round 2's small change to
   the reviewers didn't replay those red runs.
 - In round 1 the verifier put older code back, and the tests turned red.
 - At `b04cba5` the whole suite passed: 2,113 tests, and the 22 of `test_packaging` run separately under `uv`. At `204cbd1`, only
-  `test_docs` and `test_plugin_tree` were run again. `make lint typecheck` last passed just before `b04cba5` was committed, on the
-  same content.
+  `test_docs` and `test_plugin_tree` were run again, and for `30be191` only `test_compat_routes` and `test_core.Hygiene`.
+- `make lint` passes at `30be191` with CI's `ruff` 0.6.9 and with `shellcheck`. `make typecheck` last passed just before `b04cba5`
+  was committed, on the same content.
 
 Not verified:
 - A live Codex or OpenCode session.
 - The printed `repair` command, run as printed from an installed engine.
-- Python 3.9, which isn't installed here (the files parse as 3.9), and `ruff` and `shellcheck`, which aren't either: CI runs them.
+- Python 3.9, which isn't installed here (the files parse as 3.9).
 - `make check` as one command: its parts were run one by one.
 - The verifier couldn't confirm the "under 1 ms added" target.
 

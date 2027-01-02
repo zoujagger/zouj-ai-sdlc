@@ -2,7 +2,7 @@
 ## Refuse a hook whose launcher and engine versions don't match (G-VER-01)
 
 **Intent:** `.aiops/0059-version-compatibility-check/` ([intent](intent.md) · [spec](spec.md) · [plan](plan.md) · [review](review.md))
-**Review:** PASS, 94/100 at `204cbd1`
+**Review:** PASS, 94/100 at `30be191`
 
 ### What and why
 A Codex or OpenCode launcher and the engine it runs can come from different versions, and so can the files `sdlc bind` wrote
