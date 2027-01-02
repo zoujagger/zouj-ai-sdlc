@@ -16,7 +16,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 
-from sdlc_engine import approvals  # noqa: E402
+from sdlc_engine import _version, approvals  # noqa: E402
 
 SDLC = str(ROOT / "bin" / "sdlc")
 
@@ -83,6 +83,19 @@ def engine_placed():
     with mock.patch.object(engine_record, "location_problems", lambda *a: []), \
             mock.patch.object(engine_record, "placement", lambda *a: "static"):  # fmt: skip
         yield
+
+
+# 0059: what a launcher bound to the engine under test passes after the event, and where a 0.7 launcher, which passes
+# nothing, has to be for the engine to know it by its bytes
+VERSION_ARGS = ("--launcher-version", _version.VERSION)
+
+
+def put_old_launcher(root, *harnesses):
+    """The launcher every 0.7 release wrote, at the path its hooks run."""
+    for harness in harnesses or ("codex", "opencode"):
+        path = Path(root) / f".{harness}" / "sdlc-hook.sh"
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes((ROOT / "tests" / "fixtures" / "launchers" / f"{harness}-hook-0.7.4.sh").read_bytes())
 
 
 class PlacedEngine:

@@ -19,7 +19,7 @@ import re
 import shutil
 import tempfile
 
-from helpers import INTENT, PLAN, ROOT, SPEC, HomeIsolation, PlacedEngine, RepoCase, git
+from helpers import INTENT, PLAN, ROOT, SPEC, VERSION_ARGS, HomeIsolation, PlacedEngine, RepoCase, git
 
 import guard_corpus
 
@@ -50,7 +50,8 @@ def codex_env(fx):
 
 def run_codex(fx, event, data, raw=None, env=None):
     stdin = raw if raw is not None else json.dumps(fx.fill(data))
-    r = subprocess.run([sys.executable, "-I", "-c", CODEX, str(LIB), event], input=stdin, capture_output=True,
+    r = subprocess.run([sys.executable, "-I", "-c", CODEX, str(LIB), event, *VERSION_ARGS],
+                       input=stdin, capture_output=True,
                        text=True, env=env or codex_env(fx), cwd=fx.root, timeout=60)
     return r.returncode, fx.unfill(r.stderr), r.stdout
 
@@ -213,7 +214,7 @@ class FailClosed(HomeIsolation, unittest.TestCase):
         try:
             with mock.patch("sys.stdin", io.StringIO(json.dumps(data))), redirect_stderr(err), \
                     redirect_stdout(out), patch:
-                rc = codex.main(["pre-tool-use"])
+                rc = codex.main(["pre-tool-use", *VERSION_ARGS])
         finally:
             os.chdir(cwd)
             os.environ.clear()
@@ -241,7 +242,7 @@ class FailClosed(HomeIsolation, unittest.TestCase):
                 "guards.WATCHDOG_SECONDS = 1\n"
                 "guards.check_bash = lambda data: time.sleep(30)\n"
                 "from sdlc_engine.adapters.codex import main\n"
-                "sys.exit(main(['pre-tool-use']))")
+                f"sys.exit(main(['pre-tool-use', *{VERSION_ARGS!r}]))")
         data = {"hook_event_name": "PreToolUse", "cwd": str(self.fx.root), "tool_name": "shell",
                 "tool_input": {"command": "ls"}}
         r = subprocess.run([sys.executable, "-I", "-c", code, str(LIB)], input=json.dumps(data), capture_output=True,
@@ -290,7 +291,8 @@ class Prompt(PlacedEngine, RepoCase):
     def codex(self, prompt, root, run_in=None):
         data = payload("user-prompt-submit.json")
         data.update(prompt=prompt, cwd=str(root))
-        r = subprocess.run([sys.executable, "-I", "-c", CODEX, str(LIB), "user-prompt-submit"], input=json.dumps(data),
+        r = subprocess.run([sys.executable, "-I", "-c", CODEX, str(LIB), "user-prompt-submit", *VERSION_ARGS],
+                           input=json.dumps(data),
                            capture_output=True, text=True, cwd=run_in or root, env=self.env, timeout=60)
         return r.returncode, r.stdout, r.stderr
 
@@ -337,7 +339,7 @@ class Prompt(PlacedEngine, RepoCase):
         git(self.root, "add", "-A")
         git(self.root, "commit", "-qm", "bind codex")
         hooks = json.loads((self.root / ".codex" / "hooks.json").read_text())["hooks"]
-        return (("adapter", [sys.executable, "-I", "-c", CODEX, str(LIB), "user-prompt-submit"], {}),
+        return (("adapter", [sys.executable, "-I", "-c", CODEX, str(LIB), "user-prompt-submit", *VERSION_ARGS], {}),
                 ("launcher", ["sh", "-c", hooks["UserPromptSubmit"][0]["hooks"][0]["command"]], {}),
                 ("0.7.4 launcher", ["sh", str(self.OLD_LAUNCHER), "user-prompt-submit"], {"ZOUJ_SDLC_LIB": str(LIB)}))
 
@@ -355,8 +357,15 @@ class Prompt(PlacedEngine, RepoCase):
         """0057 R-3: under Claude Code's or OpenCode's marker the phrase may be an agent's. Without one it approves."""
         self.to_plan()
         routes = self.routes()
+        bound = (self.root / ".codex" / "sdlc-hook.sh").read_bytes()
+
+        def place(route):  # the file the route's hook runs, git-ignored: the engine reads a 0.7 one (0059)
+            (self.root / ".codex" / "sdlc-hook.sh").write_bytes(
+                self.OLD_LAUNCHER.read_bytes() if route == "0.7.4 launcher" else bound)
+
         before = self.state()
         for route, argv, env in routes:
+            place(route)
             for marker in self.MARKERS:
                 with self.subTest(route, marker=marker):
                     rc, out, err = self.typed(argv, "Plan Approved 0001", **env, **marker)
@@ -369,6 +378,7 @@ class Prompt(PlacedEngine, RepoCase):
                     self.assertIn("OpenCode" if "OPENCODE" in marker else "Claude Code", said)
                     self.assertIn("`sdlc approve 0001 plan` in a terminal of your own, or start Codex from one", said)
         for route, argv, env in routes:  # the control, each time from the same commit
+            place(route)
             with self.subTest(route, marker=None):
                 rc, out, err = self.typed(argv, "Plan Approved 0001", **env)
                 self.assertEqual(rc, 0, err)
@@ -435,7 +445,7 @@ class Stop(RepoCase):
     def stop(self, active=False, code=None):
         data = payload("stop.json")
         data.update(cwd=str(self.root / "src"), stop_hook_active=active)
-        argv = [sys.executable, "-I", "-c", code or CODEX, str(LIB), "stop"]
+        argv = [sys.executable, "-I", "-c", code or CODEX, str(LIB), "stop", *VERSION_ARGS]
         return subprocess.run(argv, input=json.dumps(data), capture_output=True, text=True, cwd=self.root / "src",
                               env=self.env, timeout=120)
 

@@ -23,6 +23,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from .. import compat
 from ..core import errors, port
 from ..core.model import Decision, ToolCall
 from ..engine_roots import SYSTEM_PYTHON, VERSION, fallback_warning
@@ -622,6 +623,18 @@ def _parse(raw):
     return data
 
 
+def _mismatched(verdict):
+    """(2, message) of a guarded call whose launcher and engine don't match (0059 R-3). Before any other rule, a payload
+    that can't be read included: an engine of another version may misread the call. OpenCode's adapter uses it too."""
+    try:
+        data = _parse(_read())
+    except Exception:  # noqa: BLE001 - only the tool's name for the log is lost
+        data = None
+    message = compat.blocked(verdict, HOOK).message()
+    _log_refusal(data, message)
+    return 2, message
+
+
 def _guard_main():
     data = None
     try:
@@ -659,12 +672,19 @@ def _marked(marker, match):
     )
 
 
-def _prompt_main():
+def _say(text):
+    """A UserPromptSubmit response: `text` for the model and, as systemMessage, for the human."""
+    inner = {"hookEventName": "UserPromptSubmit", "additionalContext": text}
+    return json.dumps({"hookSpecificOutput": inner, "systemMessage": text})
+
+
+def _prompt_main(verdict):
     """(stdout, stderr) of user-prompt-submit: an `Intent|Spec|Plan Approved [NNNN]` typed as the whole prompt is
     approved by cli_hooks.hook_prompt's approval branch (approvals.approve, via="prompt"); its message is shown to the
     human as systemMessage too. `/zouj-ai-sdlc:setup` and every other prompt pass untouched, as does an error: it
     approves nothing and never blocks the prompt (spec R-6, R-7). Under Claude Code's or OpenCode's marker nothing is
-    approved (0057 R-3): one of their agents may have started this Codex, or run the launcher by hand."""
+    approved (0057 R-3): one of their agents may have started this Codex, or run the launcher by hand. Nor is anything
+    when the launcher comes from another version (0059 R-3)."""
     try:
         from .. import cli, cli_hooks
 
@@ -682,9 +702,9 @@ def _prompt_main():
             return "", warning
         marker = cli.approvals.agent_marker()
         if marker and cli.initialized(Path(root)):
-            said = _marked(marker, match)
-            inner = {"hookEventName": "UserPromptSubmit", "additionalContext": said}
-            return json.dumps({"hookSpecificOutput": inner, "systemMessage": said}), ""
+            return _say(_marked(marker, match)), ""
+        if verdict.level == "block" and cli.initialized(Path(root)):
+            return _say(compat.refused(verdict, match.group(1).lower(), match.group(2))), ""
         os.environ["CLAUDE_PROJECT_DIR"] = root
         os.chdir(root)
         saved = sys.stdout
@@ -725,36 +745,39 @@ def _stop_main():
         return 2, cc._inner_failed(e, "stop-verify").message()
 
 
-integration_version = [None]  # the version the launcher was written by, or None (a pre-F2 one); F3 compares it
+integration_version = [None]  # the version the launcher was written by, or None (a pre-F2 one)
 ARGS_PROBLEM = "the launcher passed arguments this engine doesn't know"
 ARGS_FIX = "run sdlc repair in your own terminal"
 ARGS_WARNING = f"zouj-ai-sdlc: warning: {ARGS_PROBLEM}; {ARGS_FIX}.\n"
 
 
 def _launcher_args(argv):
-    """(event, known) of a launcher's arguments (0053 contract 3): `[event]`, or `[event, "--launcher-version", v]`,
-    whose version is kept in `integration_version` and decides nothing. OpenCode's adapter uses it too."""
+    """(event, known, verdict) of a launcher's arguments (0053 contract 3): `[event]`, or `[event, "--launcher-version",
+    v]`, whose version is kept in `integration_version`; `known` false for anything else. The verdict (0059) is on the
+    version, one that is missing or can't be read included. OpenCode's adapter uses it too."""
     integration_version[0] = None
     rest = list(argv[1:])
-    known = not rest or (len(rest) == 2 and rest[0] == "--launcher-version" and bool(re.fullmatch(VERSION, rest[1])))
-    if known and rest:
+    known = not rest or (len(rest) <= 2 and rest[0] == "--launcher-version")
+    readable = not rest or (len(rest) == 2 and bool(re.fullmatch(VERSION, rest[1])))
+    if known and rest and readable:
         integration_version[0] = rest[1]
-    return (argv[0] if argv else ""), known
+    verdict = compat.launcher(actor[0], integration_version[0], readable) if known else compat.Verdict("ok")
+    return (argv[0] if argv else ""), known, verdict
 
 
 def main(argv):
     actor[0], _raw[0] = "codex", ""
-    event, known = _launcher_args(argv)
-    status = _main(event, known)
+    event, known, verdict = _launcher_args(argv)
+    status = _main(event, known, verdict)
     _warn_fallback("codex")
     return status
 
 
-def _main(event, known):
+def _main(event, known, verdict):
     if not known and event in ("user-prompt-submit", "stop"):
         cc._emit(ARGS_WARNING)
     if event == "user-prompt-submit":
-        out, err = _prompt_main()
+        out, err = _prompt_main(verdict)
         if out:
             print(out)
         if err:
@@ -774,6 +797,8 @@ def _main(event, known):
         elif not known:
             status, message = cc.encode_decision(_refused(f"{ARGS_PROBLEM}, so the guard fails closed.", f"{ARGS_FIX}."))
             _log_refusal(None, message)
+        elif verdict.level == "block":
+            status, message = _mismatched(verdict)
         else:
             status, message = _guard_main()
     else:

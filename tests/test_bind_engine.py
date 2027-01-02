@@ -12,7 +12,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from helpers import ROOT, PlacedEngine, RepoCase, engine_placed, render_launcher
+from helpers import ROOT, VERSION_ARGS, PlacedEngine, RepoCase, engine_placed, render_launcher
 
 from sdlc_engine import engine_record, engine_roots, lifecycle, projections
 
@@ -484,12 +484,12 @@ class Repair(LifecycleCase):
     def test_unreadable_record(self):
         self.unreadable()
         lib = str(ROOT / "lib")
-        launcher = render_launcher("codex", self.temp_home / "sdlc-hook.sh", sys.executable, lib, "0.8.0")
+        launcher = render_launcher("codex", self.temp_home / "sdlc-hook.sh", sys.executable, lib, VERSION_ARGS[1])
         call = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "ls"},
                            "cwd": str(self.root), "session_id": "s"})  # fmt: skip
 
         def guard():
-            return subprocess.run(["sh", str(launcher), "pre-tool-use", "--engine", sys.executable, lib, "0.8.0"],
+            return subprocess.run(["sh", str(launcher), "pre-tool-use", "--engine", sys.executable, lib, VERSION_ARGS[1]],
                                   input=call, cwd=self.root, env=self.env, capture_output=True, text=True)  # fmt: skip
 
         r = guard()

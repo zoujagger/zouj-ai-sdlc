@@ -77,7 +77,7 @@ release bump breaks none.
   - `Messages` checks that each text names both versions, says the older side's fix, and offers a `sdlc upgrade` only when the
     repository's files are the older side
   - Covers: AC-1, AC-2, AC-4
-- [ ] **S3**: Block the mismatches in both adapters, and refuse Codex's typed approval (R-3, R-4).
+- [x] **S3**: Block the mismatches in both adapters, and refuse Codex's typed approval (R-3, R-4).
   - Files: `tests/helpers.py`, `tests/test_launcher_constants.py`, `tests/test_codex_adapter.py`, `tests/test_opencode_adapter.py`,
     `tests/test_conformance.py`, the other tests that call an adapter (modify), `tests/test_compat_routes.py` (create),
     `lib/sdlc_engine/adapters/codex.py`, `lib/sdlc_engine/adapters/opencode.py` (modify)

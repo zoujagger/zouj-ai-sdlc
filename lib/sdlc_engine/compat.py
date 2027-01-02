@@ -79,11 +79,11 @@ def launcher(harness, version, readable=True, start=None):
             *_run(harness))  # fmt: skip
 
 
-def _run(harness, they="", you=""):
-    """The (they, you) that lead to the command, after an optional first part."""
+def _run(harness, they="they ", you=""):
+    """The (they, you) that lead to the command, after an optional first part of each."""
     review = REVIEW if harness == "codex" else ""
     you = f"{you}in your own terminal, run this{review}"
-    return f"{they}they run this in their own terminal{review}", you[0].upper() + you[1:]
+    return f"{they}run this in their own terminal{review}", you[0].upper() + you[1:]
 
 
 def _launcher(harness, version, readable, start):
@@ -99,7 +99,7 @@ def _launcher(harness, version, readable, start):
             *_run(harness))  # fmt: skip
     order = compare(version, ours) if readable and version is not None else None
     if order is None:
-        what = "names no version and isn't one a 0.7 release wrote" if readable and version is None else (
+        what = "names no version and isn't one a 0.7 release wrote," if readable and version is None else (
             "has no version this engine can read")  # fmt: skip
         look = f"look at {FILES[harness]} with `sdlc list-installed`, undo an edit of it, and "
         return Verdict("block", f"the {who} {what} and the engine is {ours}", *_run(harness, f"they {look}", look))
@@ -108,7 +108,7 @@ def _launcher(harness, version, readable, start):
     newer = order == "newer" or (order == "patch" and _patch(version) > _patch(ours))
     if newer:
         fix = f"upgrade the zouj-ai-sdlc engine to {version}, or bind the engine"
-        return Verdict(level, reason, *_run(harness, f"they {fix} they have: ", f"{fix} you have: "))
+        return Verdict(level, reason, *_run(harness, f"they {fix} they have: they ", f"{fix} you have: "))
     return Verdict(level, reason, *_run(harness))
 
 

@@ -7,7 +7,7 @@ import subprocess
 import sys
 import unittest
 
-from helpers import RepoCase
+from helpers import VERSION_ARGS, RepoCase
 
 import guard_corpus
 from test_codex_adapter import CODEX, LIB
@@ -119,7 +119,7 @@ class Case(RepoCase):
     """Codex's adapter in the fixture repo, compared with Claude Code's hooks on the same change."""
 
     def codex(self, data):
-        r = subprocess.run([sys.executable, "-I", "-c", CODEX, str(LIB), "pre-tool-use"],
+        r = subprocess.run([sys.executable, "-I", "-c", CODEX, str(LIB), "pre-tool-use", *VERSION_ARGS],
                            input=json.dumps({"hook_event_name": "PreToolUse", "cwd": str(self.root), **data}),
                            capture_output=True, text=True, cwd=self.root, env=self.env, timeout=60)
         return r.returncode, r.stderr

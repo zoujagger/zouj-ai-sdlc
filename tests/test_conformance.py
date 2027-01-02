@@ -28,7 +28,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import guard_corpus
-from helpers import ROOT, RepoCase, render_launcher
+from helpers import ROOT, VERSION_ARGS, RepoCase, render_launcher
 
 LIB = ROOT / "lib"
 FIXTURES = ROOT / "tests" / "fixtures"
@@ -36,9 +36,9 @@ UNEXPRESSIBLE = FIXTURES / "codex-unexpressible.json"
 DIFFERENCES = FIXTURES / "codex-differences.json"
 # 0053 S11: launchers bound to this checkout's engine, as `sdlc bind` writes them
 _BOUND = tempfile.TemporaryDirectory(prefix="conformance-launchers-")
-LAUNCHER, OPENCODE_LAUNCHER = (render_launcher(h, Path(_BOUND.name) / f"{h}.sh", sys.executable, LIB, "0.0.0")
+LAUNCHER, OPENCODE_LAUNCHER = (render_launcher(h, Path(_BOUND.name) / f"{h}.sh", sys.executable, LIB, VERSION_ARGS[1])
                                for h in ("codex", "opencode"))  # fmt: skip
-ENGINE_ARGS = ("--engine", sys.executable, str(LIB), "0.0.0")
+ENGINE_ARGS = ("--engine", sys.executable, str(LIB), VERSION_ARGS[1])
 OPENCODE_UNEXPRESSIBLE = FIXTURES / "opencode-unexpressible.json"
 OPENCODE_DIFFERENCES = FIXTURES / "opencode-differences.json"
 CORPUS_SIZE = 911

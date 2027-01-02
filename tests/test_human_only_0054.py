@@ -19,7 +19,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from helpers import ROOT, SDLC, PlacedEngine, RepoCase, git
+from helpers import ROOT, SDLC, VERSION_ARGS, PlacedEngine, RepoCase, git
 
 from sdlc_engine import engine_record, engine_roots, guards, lifecycle
 from sdlc_engine.guards import human_only
@@ -302,7 +302,8 @@ class RouteCase(Placed):
             return self.claude(command, cwd)
         code = ("import sys; sys.path.insert(0, sys.argv[1])\n"
                 f"from sdlc_engine.adapters.{harness} import main\nsys.exit(main(sys.argv[2:]))")  # fmt: skip
-        argv = [sys.executable, "-I", "-c", code, str(ROOT / "lib"), {"codex": "pre-tool-use"}.get(harness, "tool")]
+        argv = [sys.executable, "-I", "-c", code, str(ROOT / "lib"), {"codex": "pre-tool-use"}.get(harness, "tool"),
+                *VERSION_ARGS]
         return self.run_entry(argv, self.payload(harness, command, cwd, **inp), cwd)
 
 

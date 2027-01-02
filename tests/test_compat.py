@@ -173,8 +173,10 @@ class Messages(Case):
     def test_no_usable_version(self):
         text = compat.blocked(self.check("opencode", readable=False), "h").message()
         self.assertIn("the OpenCode launcher has no version this engine can read and the engine is 0.9.1", text)
+        self.assertIn("they look at .opencode/sdlc-hook.sh with `sdlc list-installed`, undo an edit of it, and run this in "
+                      "their own terminal:", text)
         text = compat.blocked(self.check("opencode"), "h").message()
-        self.assertIn("the OpenCode launcher names no version and isn't one a 0.7 release wrote", text)
+        self.assertIn("the OpenCode launcher names no version and isn't one a 0.7 release wrote, and the engine is 0.9.1", text)
         for part in ("sdlc list-installed", ".opencode/sdlc-hook.sh", self.repair):
             self.assertIn(part, text)
 

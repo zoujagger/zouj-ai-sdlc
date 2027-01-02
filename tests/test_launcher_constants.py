@@ -14,7 +14,7 @@ import time
 import unittest
 from pathlib import Path
 
-from helpers import ROOT, HomeIsolation, render_binding, render_launcher
+from helpers import ROOT, VERSION_ARGS, HomeIsolation, put_old_launcher, render_binding, render_launcher
 
 NODE = shutil.which("node")
 FIXTURES = ROOT / "tests" / "fixtures" / "launchers"
@@ -397,15 +397,17 @@ class CodexHooks(Case):
 
 
 class AdapterArgs(Case):
-    """S13 (contract 3): `[event]` (a pre-F2 launcher) or `[event, "--launcher-version", v]`, and nothing else."""
+    """S13 (contract 3): `[event]` (a pre-F2 launcher) or `[event, "--launcher-version", v]`, and nothing else. Since 0059
+    the version decides: one that can't be read, or another minor one, is G-VER-01."""
 
-    BAD = (("--launcher-version",), ("--launcher-version", "1.0"), ("--x", "1"), ("--launcher-version", "0.7.4", "y"),
-           ("--launcher-version", "0.7.4\n"), ("",))  # fmt: skip
+    BAD = (("--x", "1"), ("--launcher-version", "0.7.4", "y"), ("",))
+    UNREADABLE = (("--launcher-version",), ("--launcher-version", "1.0"), ("--launcher-version", "0.7.4\n"))
 
     def setUp(self):
         super().setUp()
         self.repo = self.tmp / "repo"
         subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
+        put_old_launcher(self.repo)
 
     def adapter(self, harness, event, args=(), command="ls"):
         """(status, stdout, stderr, integration_version) of the real adapter's main, in its own process."""
@@ -426,7 +428,7 @@ class AdapterArgs(Case):
         for harness, event in GUARD.items():
             with self.subTest(harness=harness):
                 self.assertEqual(self.adapter(harness, event), (0, "", "", "None"))
-                self.assertEqual(self.adapter(harness, event, ("--launcher-version", "0.7.4")), (0, "", "", "'0.7.4'"))
+                self.assertEqual(self.adapter(harness, event, VERSION_ARGS), (0, "", "", repr(VERSION_ARGS[1])))
 
     def test_refused_on_guard_events(self):
         for harness, event in GUARD.items():
@@ -437,6 +439,15 @@ class AdapterArgs(Case):
                     self.assertIn("BLOCKED [G-FAIL-05] by ", err)
                     self.assertIn("the launcher passed arguments this engine doesn't know", err)
                     self.assertIn("Procedure: run sdlc repair in your own terminal", err)
+
+    def test_unreadable_version_is_a_mismatch(self):
+        for harness, event in GUARD.items():
+            for args in self.UNREADABLE:
+                with self.subTest(harness=harness, args=args):
+                    rc, _, err, version = self.adapter(harness, event, args)
+                    self.assertEqual((rc, version), (2, "None"))
+                    self.assertTrue(err.startswith("BLOCKED [G-VER-01] by "), err)
+                    self.assertIn("has no version this engine can read", err)
 
     def test_warn_on_other_events(self):
         for harness, events in OTHERS.items():
@@ -450,14 +461,19 @@ class AdapterArgs(Case):
                                          "zouj-ai-sdlc: warning: the launcher passed arguments this engine doesn't know; "
                                          "run sdlc repair in your own terminal.")  # fmt: skip
 
-    def test_decides_nothing(self):
+    def test_decides(self):
+        """0059: turned round. The same version changes no decision; another minor one blocks both commands."""
         for harness, event in GUARD.items():
             for command in ("ls", "git push --force origin main"):
                 with self.subTest(harness=harness, command=command):
                     a = self.adapter(harness, event, (), command)
-                    b = self.adapter(harness, event, ("--launcher-version", "9.9.9"), command)
-                    self.assertEqual(a[:3], b[:3])
+                    b = self.adapter(harness, event, VERSION_ARGS, command)
                     self.assertEqual(a[0], 0 if command == "ls" else 2)
+                    self.assertEqual(a[:2], b[:2])
+                    self.assertEqual(a[2].partition("zouj-ai-sdlc: warning:")[0], b[2])
+                    c = self.adapter(harness, event, ("--launcher-version", "9.9.9"), command)
+                    self.assertEqual(c[0], 2)
+                    self.assertTrue(c[2].startswith("BLOCKED [G-VER-01] by "), c[2])
 
 
 class PreF2(Case):
@@ -471,6 +487,7 @@ class PreF2(Case):
     def test_old_launchers_run(self):
         repo = self.tmp / "repo"
         subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        put_old_launcher(repo)
         lib = str(ROOT / "lib")
         calls = {
             "codex": lambda c: {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": c},
@@ -480,13 +497,13 @@ class PreF2(Case):
         }  # fmt: skip
         env = {"PATH": "/usr/bin:/bin", "HOME": str(self.home), "SDLC_AUDIT_LOG": "off"}
         for harness, (name, _) in PRE_F2.items():
-            new = self.launcher(harness, py=sys.executable, lib=lib)
+            new = self.launcher(harness, py=sys.executable, lib=lib, version=VERSION_ARGS[1])
             for command, want in (("ls", 0), ("git push --force origin main", 2)):
                 with self.subTest(harness=harness, command=command):
                     stdin = json.dumps(calls[harness](command))
                     old = subprocess.run(["sh", str(FIXTURES / name), GUARD[harness]], input=stdin, cwd=repo, text=True,
                                          capture_output=True, env=dict(env, ZOUJ_SDLC_LIB=lib), timeout=60)  # fmt: skip
-                    now = subprocess.run(["sh", str(new), GUARD[harness], "--engine", sys.executable, lib, VERSION],
+                    now = subprocess.run(["sh", str(new), GUARD[harness], "--engine", sys.executable, lib, VERSION_ARGS[1]],
                                          input=stdin, cwd=repo, text=True, capture_output=True, env=env, timeout=60)  # fmt: skip
                     ids = [re.findall(r"BLOCKED \[(G-[A-Z]+-\d+)\]", r.stderr) for r in (old, now)]
                     self.assertEqual((old.returncode, now.returncode), (want, want), old.stderr + now.stderr)

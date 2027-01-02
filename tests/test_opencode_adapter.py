@@ -17,7 +17,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
-from helpers import ROOT, HomeIsolation, RepoCase
+from helpers import ROOT, VERSION_ARGS, HomeIsolation, RepoCase
 
 import guard_corpus
 
@@ -54,7 +54,8 @@ def oc_env(fx):
 
 def run_opencode(fx, event, data, raw=None, env=None):
     stdin = raw if raw is not None else json.dumps(fx.fill(data))
-    r = subprocess.run([sys.executable, "-I", "-c", OPENCODE, str(LIB), event], input=stdin, capture_output=True,
+    r = subprocess.run([sys.executable, "-I", "-c", OPENCODE, str(LIB), event, *VERSION_ARGS],
+                       input=stdin, capture_output=True,
                        text=True, env=env or oc_env(fx), cwd=fx.root, timeout=60)
     return r.returncode, fx.unfill(r.stderr), r.stdout
 
@@ -251,7 +252,7 @@ class FailClosed(HomeIsolation, unittest.TestCase):
         try:
             with mock.patch("sys.stdin", io.StringIO(json.dumps(data))), redirect_stderr(err), \
                     redirect_stdout(out), patch:
-                rc = opencode.main(["tool"])
+                rc = opencode.main(["tool", *VERSION_ARGS])
         finally:
             os.chdir(cwd)
             os.environ.clear()
@@ -296,7 +297,8 @@ class ToolTable(unittest.TestCase):
 def run_codex_patch(fx, text):
     code = "import sys; sys.path.insert(0, sys.argv[1])\nfrom sdlc_engine.adapters.codex import main\nsys.exit(main(sys.argv[2:]))"
     data = {"hook_event_name": "PreToolUse", "cwd": "{root}", "tool_name": "apply_patch", "tool_input": {"command": text}}
-    r = subprocess.run([sys.executable, "-I", "-c", code, str(LIB), "pre-tool-use"], input=json.dumps(fx.fill(data)),
+    r = subprocess.run([sys.executable, "-I", "-c", code, str(LIB), "pre-tool-use", *VERSION_ARGS],
+                       input=json.dumps(fx.fill(data)),
                        capture_output=True, text=True, env=oc_env(fx), cwd=fx.root, timeout=60)
     return r.returncode, fx.unfill(r.stderr)
 
@@ -380,7 +382,8 @@ class EditArtifact(RepoCase):
         line = next(ln for ln in text.splitlines() if ln.startswith("approved-sha256:"))
         data = call("edit", {"path": ".aiops/0001-csv-export/plan.md", "oldString": line,
                              "newString": "approved-sha256: " + "0" * 64}, cwd=str(self.root))
-        r = subprocess.run([sys.executable, "-I", "-c", OPENCODE, str(LIB), "tool"], input=json.dumps(data),
+        r = subprocess.run([sys.executable, "-I", "-c", OPENCODE, str(LIB), "tool", *VERSION_ARGS],
+                           input=json.dumps(data),
                            capture_output=True, text=True, cwd=self.root, env=self.env, timeout=60)
         self.assertEqual(r.returncode, 2, r.stderr)
         self.assertIn("BLOCKED [G-GATE-04]", r.stderr)  # the gate guard's rule for approval fields, as in Claude Code
@@ -481,7 +484,7 @@ class Idle(RepoCase):
 
     def idle(self, code=None, raw=None):
         data = {"v": 1, "event": "idle", "sessionID": "ses_1", "cwd": str(self.root / "src")}
-        argv = [sys.executable, "-I", "-c", code or OPENCODE, str(LIB), "idle"]
+        argv = [sys.executable, "-I", "-c", code or OPENCODE, str(LIB), "idle", *VERSION_ARGS]
         return subprocess.run(argv, input=raw if raw is not None else json.dumps(data), capture_output=True,
                               text=True, cwd=self.root / "src", env=self.env, timeout=120)
 
@@ -529,7 +532,8 @@ class NoApprovals(RepoCase):
         for tool, inp in (("question", {"text": "Intent Approved 0001"}), ("subagent", {"prompt": "Intent Approved 0001"}),
                           ("shell", {"command": "echo 'Intent Approved 0001'"})):
             data = call(tool, inp, cwd=str(self.root))
-            subprocess.run([sys.executable, "-I", "-c", OPENCODE, str(LIB), "tool"], input=json.dumps(data),
+            subprocess.run([sys.executable, "-I", "-c", OPENCODE, str(LIB), "tool", *VERSION_ARGS],
+                           input=json.dumps(data),
                            capture_output=True, text=True, cwd=self.root, env=self.env, timeout=60)
         r = subprocess.run([sys.executable, "-I", "-c", OPENCODE, str(LIB), "prompt"],
                            input=json.dumps({"prompt": "Intent Approved 0001", "cwd": str(self.root)}),

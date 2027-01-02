@@ -458,8 +458,8 @@ def to_call(name, data, raw, env):
 
 def main(argv):
     codex.actor[0], codex._raw[0] = "opencode", ""
-    event, known = codex._launcher_args(argv)
-    status = _main(event, known)
+    event, known, verdict = codex._launcher_args(argv)
+    status = _main(event, known, verdict)
     # Only a plugin written before 0.8 gets here with a warning: it drops what an allowed call prints, and logs idle's
     # stdout, so the once-per-session warning is kept for what it shows (0053 review V-2).
     if event == "idle":
@@ -470,7 +470,7 @@ def main(argv):
     return status
 
 
-def _main(event, known):
+def _main(event, known, verdict):
     if event == "idle":
         if not known:
             cc._emit(codex.ARGS_WARNING)
@@ -488,6 +488,8 @@ def _main(event, known):
             status, message = cc.encode_decision(
                 codex._refused(f"{codex.ARGS_PROBLEM}, so the guard fails closed.", f"{codex.ARGS_FIX}."))
             codex._log_refusal(None, message)
+        elif verdict.level == "block":
+            status, message = codex._mismatched(verdict)
         else:
             status, message = _tool_main()
     else:

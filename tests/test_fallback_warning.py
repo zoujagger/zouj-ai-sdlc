@@ -16,7 +16,7 @@ import unittest
 import uuid
 from unittest import mock
 
-from helpers import INTENT, ROOT, PlacedEngine, RepoCase, render_launcher
+from helpers import INTENT, ROOT, VERSION_ARGS, PlacedEngine, RepoCase, put_old_launcher, render_launcher
 
 HOOKS = ROOT / "lib" / "sdlc_engine" / "resources" / "hooks"
 FIXTURES = ROOT / "tests" / "fixtures" / "launchers"
@@ -67,6 +67,8 @@ class Case(RepoCase):
 
     def call(self, route, *args, session="s1", command="ls", missing=True, markers=None, cwd=None, env=None, **more):
         cwd = str(cwd or self.root)
+        if route in ("codex", "opencode"):
+            put_old_launcher(self.root, route)  # a call with no version comes from one (0059)
         payload = {
             "opencode": {"v": 1, "event": args[0] if args else "tool", "tool": "shell", "input": {"command": command},
                          "codemode": False, "sessionID": session, "agent": "build", "cwd": cwd},
@@ -247,7 +249,7 @@ class Routes(Case):
     def test_recorded_launcher_never_warns(self):
         for route, event in (("codex", "pre-tool-use"), ("opencode", "tool")):
             with self.subTest(route):
-                r = self.call(route, event, "--launcher-version", "0.8.0", markers="", env={"SHOW_MODULES": "1"})
+                r = self.call(route, event, *VERSION_ARGS, markers="", env={"SHOW_MODULES": "1"})
                 self.silent(r)
                 self.assertNotIn("sdlc_engine.fallback", r.stdout)
 
@@ -261,13 +263,14 @@ class Routes(Case):
                         "sys.argv = ['-c'] + sys.argv[i + 2:]\nexec(compile(code, '-c', 'exec'))\n")  # fmt: skip
         fake.chmod(0o755)
         env = {**self.env, "PATH": f"{bindir}:/usr/bin:/bin", "ZOUJ_SDLC_LIB": str(ROOT / "lib")}
+        put_old_launcher(self.root)
         for harness, event in (("codex", "pre-tool-use"), ("opencode", "tool")):
             session, command = uuid.uuid4().hex, "ls" if harness == "codex" else "git push --force origin x"
             status = 0 if harness == "codex" else 2
             marker = os.path.join("/tmp", Marker.name(self, session, harness))
             old = self.temp_home / f"{harness}-old.sh"
             old.write_text((FIXTURES / f"{harness}-hook-0.7.4.sh").read_text().replace("/usr/bin/python3", "/usr/bin/no-python3"))
-            new = render_launcher(harness, self.temp_home / f"{harness}-new.sh", fake, ROOT / "lib", "0.8.0")
+            new = render_launcher(harness, self.temp_home / f"{harness}-new.sh", fake, ROOT / "lib", VERSION_ARGS[1])
             payload = {"codex": {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": command},
                                  "cwd": str(self.root), "session_id": session},
                        "opencode": {"v": 1, "event": "tool", "tool": "shell", "input": {"command": command},
@@ -279,7 +282,7 @@ class Routes(Case):
 
             with self.subTest(harness):
                 try:
-                    self.silent(run(new, "--engine", str(fake), str(ROOT / "lib"), "0.8.0"), status=status)
+                    self.silent(run(new, "--engine", str(fake), str(ROOT / "lib"), VERSION_ARGS[1]), status=status)
                     self.warned(run(old), LAUNCHER_FIX, status=status)
                     self.silent(run(old), status=status)
                 finally:

@@ -17,7 +17,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from helpers import ROOT, RepoCase
+from helpers import ROOT, VERSION_ARGS, RepoCase
 from test_codex_patch import add, patch, update
 
 sys.path.insert(0, str(ROOT / "lib"))
@@ -297,11 +297,11 @@ class RouteCase(unittest.TestCase):
                                "tool_input": {"file_path": target, "content": "x\n"}}  # fmt: skip
         if harness == "codex":
             body = patch(add(target, "x")) if op == "add" else patch(update(target, "@@", f"-{line}", f"+{line}#"))
-            return ["pre-tool-use"], {"hook_event_name": "PreToolUse", "cwd": cwd, "tool_name": "apply_patch",
+            return ["pre-tool-use", *VERSION_ARGS], {"hook_event_name": "PreToolUse", "cwd": cwd, "tool_name": "apply_patch",
                                       "tool_input": {"command": body}}  # fmt: skip
         inp = ({"filePath": target, "content": "x\n"} if op == "write"
                else {"filePath": target, "oldString": line, "newString": line + "#"})  # fmt: skip
-        return ["tool"], {"v": 1, "event": "tool", "tool": op, "input": inp, "codemode": False, "sessionID": "ses_1",
+        return ["tool", *VERSION_ARGS], {"v": 1, "event": "tool", "tool": op, "input": inp, "codemode": False, "sessionID": "ses_1",
                           "agent": "build", "cwd": cwd}  # fmt: skip
 
     def run_adapter(self, form, harness, argv, data, env=None):
@@ -399,7 +399,7 @@ class Routes(RouteCase):
         calls = [("claude", ["read"], {"tool_name": "Read", "tool_input": {"file_path": "README.md"}}, "guard-read"),
                  ("claude", ["files"], write, "guard-files"), ("claude", ["bash"], bash, "guard-bash"),
                  ("claude", ["deploy"], bash, "guard-deploy"), ("claude", ["tests"], write, "guard-tests"),
-                 ("codex", ["pre-tool-use"], {"tool_name": "shell", "tool_input": {"command": ["ls"]}}, "guard-bash")]
+                 ("codex", ["pre-tool-use", *VERSION_ARGS], {"tool_name": "shell", "tool_input": {"command": ["ls"]}}, "guard-bash")]
         for harness, argv, data, hook in calls:
             with self.subTest(harness=harness, guard=argv[0]):
                 rc, err = self.run_adapter("b", harness, argv, dict(data, hook_event_name="PreToolUse", cwd=cwd))
@@ -703,7 +703,7 @@ class SessionRoot(RepoCase):
             data = {"hook_event_name": "PreToolUse", "cwd": str(self.checkout), "tool_name": tool, "tool_input": inp}
             with self.subTest(tool=tool):
                 r = subprocess.run([sys.executable, "-I", "-c", RUN.format(mod="codex"), str(self.checkout / "lib"),
-                                    "pre-tool-use"], input=json.dumps(data), capture_output=True, text=True, env=env,
+                                    "pre-tool-use", *VERSION_ARGS], input=json.dumps(data), capture_output=True, text=True, env=env,
                                    cwd=self.checkout, timeout=60)  # fmt: skip
                 self.assertEqual(r.returncode, 0, r.stderr)
 
