@@ -68,6 +68,12 @@ def compare(found, engine):
     return "older" if a < b else "newer"
 
 
+def numbers(text):
+    """(major, minor, patch) of a version, suffixes ignored, or None."""
+    found = parts(text)
+    return None if found is None else (*found, _patch(text))
+
+
 def launcher(harness, version, readable=True, start=None):
     """The Verdict on the launcher that started this process: `version` as it passed it, None when it passed none;
     `readable` false when what it passed can't be read; `start` the directory the hook process started in."""
@@ -113,7 +119,7 @@ def _launcher(harness, version, readable, start):
 
 
 def _patch(version):
-    """The patch number, for which side to call newer; suffixes aren't ordered."""
+    """The patch number, for which side is newer; suffixes aren't ordered."""
     digits = ""
     for c in version.split(".")[2]:
         if not c.isdigit():

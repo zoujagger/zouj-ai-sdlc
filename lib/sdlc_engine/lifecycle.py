@@ -1375,6 +1375,20 @@ def plan_upgrade(root, st, ref, agent):
     return actions, human, advice
 
 
+def newer_files(st, version):
+    """The newest version among this repository's recorded files when it is newer than `version`, else None (0059 R-9).
+    `bind` by a newer engine records its files' versions and leaves `plugin_version`. The machine-local files don't
+    count: binding an older engine is allowed."""
+    from . import compat
+
+    found = [(st or {}).get("plugin_version")]
+    for path, entry in ((st or {}).get("projections") or {}).items():
+        owners = entry.get("owners") if isinstance(entry, dict) and path not in LOCAL_PATHS else None
+        found += [o.get("version") for o in owners.values() if isinstance(o, dict)] if isinstance(owners, dict) else []
+    newest = max((v for v in found if compat.numbers(v)), key=compat.numbers, default=None)
+    return newest if newest and compat.numbers(newest) > (compat.numbers(version) or ()) else None
+
+
 def cmd_upgrade(root, args):
     """Bring the repo's scaffold to the running plugin: replace stale files (diff shown), create missing and new ones,
     keep modified files except for the CI ref, pin every ref to a full sha, list migrations. No network."""
@@ -1397,6 +1411,11 @@ def cmd_upgrade(root, args):
     except LedgerVersionError as exc:
         out(str(exc), sys.stderr)
         return 1
+    newer = newer_files(st, version)
+    if newer:
+        out(f"upgrade refused: this repository's files are {newer} and this engine is {version}, so it would put older "
+            f"files back. Upgrade the engine to {newer} first. Nothing was written.", sys.stderr)  # fmt: skip
+        return 1
     if st is None:
         st, adopted = adopt(root), True
     if refuse_local(st, "upgrade"):
@@ -1411,6 +1430,8 @@ def cmd_upgrade(root, args):
     engine = _engine_files(root, st, "upgrade", opts, agent, proj, proj_human)
     if engine is None:
         return 1
+    relabel = [(path, harness) for path, harness in projections.old_labels(
+        root, st["projections"], _desired_projections(root, st["projections"]), version) if path not in LOCAL_PATHS]  # fmt: skip
     replaced = {a.spec.path for a in engine.forced}
     proj_kept = [(path, harness) for path, harness in proj_kept if path not in replaced]
     note_unplaced(unplaced)
@@ -1420,7 +1441,7 @@ def cmd_upgrade(root, args):
     if warning:
         out(f"! {warning}")
     if (
-        not (actions or human or adopted or finished or proj or regions or engine.work)
+        not (actions or human or adopted or finished or proj or regions or relabel or engine.work)
         and st.get("plugin_version") == version
         and st.get("ref") == ref
     ):
@@ -1456,6 +1477,8 @@ def cmd_upgrade(root, args):
         out(f"  = kept {path} ({harness}): modified since the engine wrote it, never overwritten")
     if regions:
         out(f"  + record the v1 guidance regions found without a record in {STATE}")
+    if relabel:
+        out(f"  ~ record {len(relabel)} unchanged projection(s) as {version} in {STATE}; the files stay as they are")
     for rel, status in classify(root, st).items():
         if status == "declined":
             out(f"  ! {rel} is declined (removed before adoption); upgrade never re-creates it")
@@ -1486,6 +1509,8 @@ def cmd_upgrade(root, args):
                 write_scaffold(root, st, rel, data)
             written.append(rel)
         st["plugin_version"] = version
+        for path, harness in relabel:
+            st["projections"][path]["owners"][harness]["version"] = version
         if not human:
             st["ref"] = ref
         st["migrations"] = sorted(done | set(finished))

@@ -5,6 +5,7 @@ import io
 import itertools
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -792,6 +793,83 @@ class OpenCodeRoundTrip(Round1Case):
         self.assertIn(self.PLUGIN, err)
         self.assertIn("Procedure:", err)
         self.assertEqual(tree(self.root), before)
+
+
+class Relabel(Case):
+    """0059 S6 (AC-3, R-8): after `sdlc upgrade` every unedited file that holds what this engine writes says so. Without
+    that, a file no release changed would keep its old version, and a typed approval would stay refused."""
+
+    OLD = "0.0.9"
+    SKILL = ".agents/skills/sdlc-intent/SKILL.md"
+
+    def old(self, *harnesses):
+        from unittest import mock
+
+        from sdlc_engine import cli
+
+        with mock.patch.object(cli, "plugin_version", lambda: self.OLD):
+            for h in harnesses:
+                self.ok("bind", h)
+
+    def labels(self):
+        from sdlc_engine import lifecycle
+
+        return {(path, h): o["version"] for path, e in self.ledger().items() if path not in lifecycle.LOCAL_PATHS
+                for h, o in e["owners"].items()}  # fmt: skip
+
+    def test_unchanged_files(self):
+        from sdlc_engine import _version
+
+        self.old("claude", "codex", "gemini")
+        before = tree(self.root)
+        self.assertEqual(set(self.labels().values()), {self.OLD})
+        dry = self.ok("upgrade", "--dry-run")
+        self.assertRegex(dry, rf"record \d+ unchanged projection\(s\) as {re.escape(_version.VERSION)} in ")
+        refreshed = set(re.findall(r"refresh projection (\S+)", dry))  # those that name the release's tag
+        self.assertNotIn(self.SKILL, refreshed)
+        self.assertEqual(set(self.labels().values()), {self.OLD})
+        self.ok("upgrade", "--yes")
+        self.assertEqual(set(self.labels().values()), {_version.VERSION})
+        self.assertIn((self.SKILL, "codex"), self.labels())
+        self.assertIn((self.SKILL, "gemini"), self.labels())  # co-owned
+        after = tree(self.root)
+        self.assertEqual({k: after.get(k) for k in before if k not in refreshed},
+                         {k: v for k, v in before.items() if k not in refreshed})  # fmt: skip
+        self.assertIn("Nothing to upgrade", self.ok("upgrade", "--yes"))
+
+    def test_only_a_label_is_old(self):
+        """The repository is at this version already, so the label is the only work left."""
+        from sdlc_engine import _version
+
+        self.old("codex")
+        self.ok("upgrade", "--yes")
+        state = self.root / ".aiops" / "install-state.json"
+        st = json.loads(state.read_text())
+        st["projections"][self.SKILL]["owners"]["codex"]["version"] = self.OLD
+        state.write_text(json.dumps(st))
+        out = self.ok("upgrade", "--yes")
+        self.assertNotIn("Nothing to upgrade", out)
+        self.assertEqual(self.labels()[(self.SKILL, "codex")], _version.VERSION)
+
+    def test_edited_file_keeps_its_label(self):
+        self.old("codex")
+        with (self.root / self.SKILL).open("a") as f:
+            f.write("ours\n")
+        self.ok("upgrade", "--yes")
+        old = [k for k, v in self.labels().items() if v == self.OLD]
+        self.assertEqual(old, [(self.SKILL, "codex")])
+
+    def test_a_dropped_file_keeps_its_label(self):
+        """A skill this engine no longer ships isn't what it would write."""
+        from unittest import mock
+
+        from sdlc_engine import projections
+
+        self.old("codex")
+        real = projections.desired
+        with mock.patch.object(projections, "desired", lambda h: [s for s in real(h) if s.path != self.SKILL]):
+            self.ok("upgrade", "--yes")
+        self.assertEqual([k for k, v in self.labels().items() if v == self.OLD], [(self.SKILL, "codex")])
 
 
 if __name__ == "__main__":

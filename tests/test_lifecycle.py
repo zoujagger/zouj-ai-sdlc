@@ -813,6 +813,58 @@ class Upgrade(RepoCase):
         )
         self.assertEqual(st["ref"], st0["ref"])  # the human finishes the ref bump
 
+class Backwards(RepoCase):
+    """0059 S6 (AC-4, R-9, contract 4): an engine older than the repository's files changes nothing."""
+
+    def setUp(self):
+        super().setUp()
+        shutil.rmtree(self.root / ".aiops")
+        self.assertEqual(self.run_sdlc("init").returncode, 0)
+
+    def older(self, *args, plugin=VERSION, files=VERSION):
+        """Record these versions, then run `sdlc upgrade`: it must change no byte."""
+        path = self.root / STATE
+        st = json.loads(path.read_text())
+        st["plugin_version"] = plugin
+        for entry in st["projections"].values():
+            for owner in entry["owners"].values():
+                owner["version"] = files
+        path.write_text(json.dumps(st))
+
+        def snapshot():
+            return {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file() and ".git" not in p.parts}
+
+        before = snapshot()
+        r = self.run_sdlc("upgrade", *args)
+        self.assertEqual(snapshot(), before)
+        return r
+
+    def assertRefused(self, r, found):
+        self.assertEqual((r.returncode, r.stdout), (1, ""), r.stderr)
+        self.assertEqual(r.stderr, (
+            f"upgrade refused: this repository's files are {found} and this engine is {VERSION}, so it would put older "
+            f"files back. Upgrade the engine to {found} first. Nothing was written.\n"))  # fmt: skip
+
+    def test_refused(self):
+        major, minor, patch = (int(x) for x in VERSION.split("."))
+        for found in (f"{major}.{minor}.{patch + 1}", f"{major}.{minor + 1}.0", f"{major + 1}.0.0",
+                      f"{major}.{minor + 1}.0rc1"):  # fmt: skip
+            for args in ((), ("--dry-run",), ("--yes",)):
+                with self.subTest(found=found, args=args):
+                    self.assertRefused(self.older(*args, plugin=found), found)
+
+    def test_files_bound_by_a_newer_engine(self):
+        """`sdlc bind` by a newer engine changes the files' versions, not `plugin_version`."""
+        self.assertEqual(self.run_sdlc("bind", "claude").returncode, 0)
+        self.assertRefused(self.older("--yes", files="99.0.0"), "99.0.0")
+
+    def test_same_or_unreadable_version_goes_on(self):
+        for found in (VERSION, VERSION + "rc1", "0.1.0", "0.2.0-alpha.3", "x", 8, None):
+            with self.subTest(found=found):
+                r = self.older("--dry-run", plugin=found)
+                self.assertEqual(r.returncode, 0, r.stderr)
+
+
 class Uninstall(RepoCase):
     """sdlc uninstall: human-only; removes only unmodified managed scaffold files, never artifacts (0004 S14)."""
 

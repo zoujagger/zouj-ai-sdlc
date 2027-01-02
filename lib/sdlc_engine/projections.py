@@ -680,6 +680,22 @@ def status(root, ledger, desired=None):
     return rows
 
 
+def old_labels(root, ledger, desired, version):
+    """[(path, harness)] recorded at another version although the file is unedited and holds what this engine writes:
+    only the record is old (0059 R-8). A file the engine no longer projects, or refuses, isn't one."""
+    want, found = {(s.path, s.harness): s for s in desired}, []
+    for path, _kind, harness, state in status(root, ledger, desired):
+        spec = want.get((path, harness))
+        if state != "current" or spec is None or ledger[path]["owners"][harness].get("version") == version:
+            continue
+        try:
+            if _impl(spec.kind).plan(Path(root), spec, ledger).op == "noop":
+                found.append((path, harness))
+        except ProjectionRefused:
+            pass
+    return found
+
+
 def _rmdirs(root, dirs):
     for rel in sorted(dirs, key=lambda d: -d.count("/")):
         try:

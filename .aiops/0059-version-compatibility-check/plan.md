@@ -108,7 +108,7 @@ release bump breaks none.
   - Also: equal versions print nothing on any event; the decision and exit status are the same with and without a warning, for
     an allowed and a blocked command
   - Covers: AC-2
-- [ ] **S6**: `sdlc upgrade` relabels unchanged files and doesn't go backwards (R-8, R-9, contract 4).
+- [x] **S6**: `sdlc upgrade` relabels unchanged files and doesn't go backwards (R-8, R-9, contract 4).
   - Files: `tests/test_lifecycle.py`, `tests/test_projection_integration.py` (modify), `lib/sdlc_engine/lifecycle.py` (modify)
   - Test first: `test_projection_integration.py::Relabel` → after an upgrade, an unchanged skill keeps its old version.
     `test_lifecycle.py::Backwards` → an older engine rewrites the files. After: exit 1, contract 4's text, every byte the same,
@@ -189,3 +189,4 @@ release bump breaks none.
 |---|---|---|---|---|
 | 2027-01-02 | S5 | A mismatch that blocks is also shown once at a session's first Codex prompt, and by stop and idle; the plan named only the warn-only cases | The human would otherwise learn of it only from what the agent relays | S5's |
 | 2027-01-02 | S5 | `fallback.py` changed too (its marker's path is now a function) | `compat.once` and the tests name the same marker | S5's |
+| 2027-01-02 | S6 | The backwards check also reads the recorded files' own versions, not only `plugin_version`; `projections.py` gained the function that finds old labels | `sdlc bind` by a newer engine records its files' versions and leaves `plugin_version`, so an older `upgrade` would still have put those files back | S6's |
